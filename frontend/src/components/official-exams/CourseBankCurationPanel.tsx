@@ -25,6 +25,12 @@ import { QuestionDifficultyBadge } from './QuestionDifficultyBadge'
 
 type BandFilter = 'ALL' | BankCurationBand
 
+function formatSimilarityPercent(value: number): string {
+  if (!Number.isFinite(value)) return '0%'
+  const rounded = Math.round(value * 10) / 10
+  return `${Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1)}%`
+}
+
 function bandLabel(band: string) {
   if (band === 'RED_80_PLUS') return 'Trùng cao (≥ 80%)'
   if (band === 'YELLOW_70_79') return 'Cần đối chiếu (70%–79%)'
@@ -38,7 +44,7 @@ function bandChipClass(band: string) {
   if (band === 'YELLOW_70_79') {
     return 'inline-flex items-center rounded-full border border-[#edd08b] bg-[#fff9e9] px-2.5 py-0.5 text-xs font-bold text-[#9a630a]'
   }
-  return 'inline-flex items-center rounded-full border border-[#a9dfc7] bg-[#eaf8f1] px-2.5 py-0.5 text-xs font-bold text-[#16836a]'
+  return 'inline-flex items-center rounded-full border border-[#a9dfc7] bg-[#eaf8f1] px-2.5 py-0.5 text-xs font-bold text-[#14765e]'
 }
 
 export function CourseBankCurationPanel({
@@ -243,7 +249,7 @@ export function CourseBankCurationPanel({
                   type="button"
                   className={cn(
                     ds.outlineButton,
-                    'border-[#c2415b] text-[#c2415b] hover:border-[#a83249] hover:bg-[#fff1f3]',
+                    'border-[#c2415b] text-[#9f1239] hover:border-[#9f1239] hover:bg-[#fff1f3]',
                   )}
                   disabled={loading}
                   onClick={() => openConfirm(selectedIds, 'EXCLUDED_FROM_BANK')}
@@ -309,7 +315,7 @@ export function CourseBankCurationPanel({
           </div>
 
           {!loading && !error && items.length > 0 && (
-            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-y border-[#82aedb]/45 bg-[#F4FBFD] px-5 py-2.5">
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-y border-[#CBD8E6] bg-[#F4FBFD] px-5 py-2.5">
               <button
                 type="button"
                 onClick={toggleAll}
@@ -318,11 +324,11 @@ export function CourseBankCurationPanel({
                 {allVisibleSelected ? (
                   <CheckSquare className="size-3.5 text-[#1C4D8D]" />
                 ) : (
-                  <Square className="size-3.5 text-[#5b6b84]" />
+                  <Square className="size-3.5 text-[#1E3A5F]" />
                 )}
                 {allVisibleSelected ? 'Bỏ chọn tất cả' : 'Chọn tất cả'}
               </button>
-              <span className="text-xs font-semibold text-[#5b6b84]">
+              <span className="text-xs font-semibold text-[#1E3A5F]">
                 Đã chọn {selectedIds.length}/{items.length} câu trong nhóm hiện tại
               </span>
             </div>
@@ -414,7 +420,7 @@ export function CourseBankCurationPanel({
           }
         >
           <div className="space-y-3">
-            <p className="text-sm leading-relaxed text-[#4a5d75]">
+            <p className="text-sm leading-relaxed text-[#1E3A5F]">
               {confirmState.decision === 'CURATED_INTO_BANK'
                 ? `Bạn sắp nạp ${confirmState.questionIds.length} câu hỏi vào ngân hàng dùng chung cho các kỳ tiếp theo.`
                 : `Bạn sắp loại ${confirmState.questionIds.length} câu hỏi khỏi danh sách nạp kho. Dữ liệu trong các bài thi lịch sử vẫn được giữ nguyên.`}
@@ -451,10 +457,10 @@ function CandidateComparisonCard({
     <article
       className={cn(
         'rounded-2xl border bg-white p-4 transition-colors',
-        selected ? 'border-[#1C4D8D] bg-[#F7FBFF]' : 'border-[#82aedb]/55',
+        selected ? 'border-[#1C4D8D] bg-[#F7FBFF]' : 'border-[#9EB7D2]',
       )}
     >
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-[#82aedb]/35 pb-3">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-[#CBD8E6] pb-3">
         <div className="flex flex-wrap items-center gap-2">
           <input
             type="checkbox"
@@ -464,7 +470,8 @@ function CandidateComparisonCard({
             className="size-4 shrink-0 accent-[#1C4D8D]"
           />
           <span className={bandChipClass(candidate.highestBand)}>
-            {bandLabel(candidate.highestBand)} · {Math.round(candidate.maxSimilarityPercent)}%
+            {bandLabel(candidate.highestBand)} ·{' '}
+            {formatSimilarityPercent(candidate.maxSimilarityPercent)}
           </span>
           {candidate.sourceSetCodes.map((code) => (
             <span key={code} className={ds.infoChip}>
@@ -485,7 +492,7 @@ function CandidateComparisonCard({
             type="button"
             className={cn(
               ds.outlineButton,
-              'border-[#c2415b] text-[#c2415b] hover:border-[#a83249] hover:bg-[#fff1f3]',
+              'border-[#c2415b] text-[#9f1239] hover:border-[#9f1239] hover:bg-[#fff1f3]',
             )}
             onClick={() => onDecide('EXCLUDED_FROM_BANK')}
           >
@@ -496,7 +503,7 @@ function CandidateComparisonCard({
       </div>
 
       <div className="grid gap-4 lg:grid-cols-2">
-        <div className="rounded-xl border border-[#82aedb]/45 bg-[#F9FCFF] p-3.5">
+        <div className="rounded-xl border border-[#CBD8E6] bg-[#F9FCFF] p-3.5">
           <p className="text-xs font-bold tracking-[0.06em] text-[#1C4D8D] uppercase">
             Câu hỏi tạo tay đề xuất
           </p>
@@ -509,19 +516,19 @@ function CandidateComparisonCard({
           <p className="mt-2 text-sm leading-relaxed whitespace-pre-wrap wrap-anywhere text-[#0F2854]">
             {candidate.content}
           </p>
-          <p className="mt-3 text-xs text-[#5b6b84]">
+          <p className="mt-3 text-xs text-[#1E3A5F]">
             {candidate.submittedByName ? `Người soạn: ${candidate.submittedByName} · ` : ''}
             {DIFFICULTY_LABELS[candidate.difficulty.toLowerCase()] ?? candidate.difficulty} ·{' '}
             {preparationDate(candidate.createdAt)}
           </p>
         </div>
 
-        <div className="rounded-xl border border-[#82aedb]/45 bg-white p-3.5">
-          <p className="text-xs font-bold tracking-[0.06em] text-[#5b6b84] uppercase">
+        <div className="rounded-xl border border-[#CBD8E6] bg-white p-3.5">
+          <p className="text-xs font-bold tracking-[0.06em] text-[#1E3A5F] uppercase">
             Câu hỏi tương đồng ({candidate.matches.length})
           </p>
           {candidate.matches.length === 0 ? (
-            <div className="mt-3 rounded-xl border border-[#a9dfc7] bg-[#eaf8f1] px-3 py-2.5 text-sm text-[#16836a]">
+            <div className="mt-3 rounded-xl border border-[#a9dfc7] bg-[#eaf8f1] px-3 py-2.5 text-sm text-[#14765e]">
               Không phát hiện câu hỏi trùng lặp trong ngân hàng hoặc các đề tạo tay khác (&lt; 70%).
             </div>
           ) : (
@@ -529,14 +536,14 @@ function CandidateComparisonCard({
               {candidate.matches.map((match) => (
                 <div
                   key={match.comparedQuestionId}
-                  className="rounded-xl border border-[#82aedb]/45 bg-[#F9FCFF] p-3"
+                  className="rounded-xl border border-[#CBD8E6] bg-[#F9FCFF] p-3"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="text-sm font-bold wrap-anywhere text-[#0F2854]">
                       {match.title}
                     </span>
                     <span className={bandChipClass(match.band)}>
-                      {Math.round(match.similarityPercent)}%
+                      {formatSimilarityPercent(match.similarityPercent)}
                     </span>
                   </div>
                   <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
@@ -549,7 +556,7 @@ function CandidateComparisonCard({
                       </span>
                     ))}
                   </div>
-                  <p className="mt-2 text-xs leading-relaxed whitespace-pre-wrap wrap-anywhere text-[#4a5d75]">
+                  <p className="mt-2 text-xs leading-relaxed whitespace-pre-wrap wrap-anywhere text-[#1E3A5F]">
                     {match.content}
                   </p>
                 </div>

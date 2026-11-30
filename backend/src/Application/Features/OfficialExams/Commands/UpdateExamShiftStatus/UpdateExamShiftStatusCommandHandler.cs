@@ -84,6 +84,15 @@ public sealed class UpdateExamShiftStatusCommandHandler(IApplicationDbContext co
                     return Result<ExamShiftResponse>.Failure($"CONFLICT: Không thể chuyển ca thi từ trạng thái '{oldStatus}' sang '{ExamShiftWindow.InProgress}'.");
                 }
 
+                var ticketCount = await context.StudentExamTickets
+                    .AsNoTracking()
+                    .CountAsync(t => t.ShiftId == shift.Id, ct);
+
+                if (ticketCount == 0)
+                {
+                    return Result<ExamShiftResponse>.Failure("CONFLICT: Ca thi chưa có thí sinh nào được phân bổ vé. Không thể mở ca thi khi có 0 sinh viên.");
+                }
+
                 if (!shift.IsExamPublished)
                 {
                     var hasUnassignedTicket = await context.StudentExamTickets
@@ -106,24 +115,75 @@ public sealed class UpdateExamShiftStatusCommandHandler(IApplicationDbContext co
             }
             else if (targetStatus == ExamShiftWindow.Cancelled)
             {
-                var hasActiveOrSubmittedTickets = await context.StudentExamTickets
+                var shiftTicketsQuery = context.StudentExamTickets.Where(t => t.ShiftId == shift.Id);
+                var hasActiveOrSubmittedTickets = await shiftTicketsQuery
                     .AsNoTracking()
-                    .Where(t => t.ShiftId == shift.Id)
                     .AnyAsync(t => t.Submissions.Any()
                         || t.IsLocked
-                        || t.Status == ExamTicketStatus.InProgress
-                        || t.Status == ExamTicketStatus.Submitted
-                        || t.Status == ExamTicketStatus.AiGraded
-                        || t.Status == ExamTicketStatus.Audited
-                        || t.Status == ExamTicketStatus.Published
-                        || t.Status == ExamTicketStatus.Locked, ct);
+                        || t.DeviceId != null
+                        || t.DeviceUnlockCount > 0
+                        || t.SubmittedAt.HasValue
+                        || t.GradesPublishedAt.HasValue
+                        || t.AudioObjectKey != null
+                        || t.AudioR2Url != null
+                        || t.AudioHashSha256 != null
+                        || t.AudioVerifiedAt.HasValue
+                        || t.LecturerAudit != null
+                        || t.Status != ExamTicketStatus.Scheduled, ct);
 
-                if (hasActiveOrSubmittedTickets)
+                var hasAntiCheatLogs = await context.ExamAntiCheatLogs
+                    .AsNoTracking()
+                    .AnyAsync(log => log.ShiftId == shift.Id || shiftTicketsQuery.Any(t => t.Id == log.TicketId), ct);
+
+                var hasAppeals = await context.AppealRequests
+                    .AsNoTracking()
+                    .AnyAsync(a => shiftTicketsQuery.Any(t => t.Id == a.TicketId), ct);
+
+                var inProgressStatus = "status=" + ExamTicketStatus.InProgress;
+                var attendanceHistory = await context.AuditLogs
+                    .AsNoTracking()
+                    .Where(log => log.Action == "PROCTOR_ATTENDANCE_UPDATED"
+                        && log.EntityName == "student_exam_tickets"
+                        && shiftTicketsQuery.Any(t => t.Id == log.EntityId))
+                    .Select(log => new { log.OldValues, log.NewValues })
+                    .ToListAsync(ct);
+                var hasInProgressAttendance = attendanceHistory.Any(log =>
+                    log.OldValues == inProgressStatus
+                    || (log.NewValues?.StartsWith(inProgressStatus + ";", StringComparison.Ordinal) ?? false));
+
+                if (hasActiveOrSubmittedTickets || hasAntiCheatLogs || hasAppeals || hasInProgressAttendance)
                 {
-                    return Result<ExamShiftResponse>.Failure("CONFLICT: Ca thi đã có thí sinh đang thi, đã nộp bài hoặc vé đã khóa, không thể hủy.");
+                    return Result<ExamShiftResponse>.Failure("CONFLICT: Ca thi đã có thí sinh đang thi, đã nộp bài, có nhật ký giám sát, đơn phúc khảo hoặc vé đã khóa, không thể hủy.");
+                }
+
+                var scheduledTickets = await shiftTicketsQuery.ToListAsync(ct);
+                if (scheduledTickets.Count > 0)
+                {
+                    context.StudentExamTickets.RemoveRange(scheduledTickets);
                 }
 
                 shift.Status = ExamShiftWindow.Cancelled;
+                context.AuditLogs.Add(new AuditLog
+                {
+                    UserId = request.ActorUserId,
+                    Action = "OFFICIAL_EXAM_SHIFT_STATUS_UPDATED",
+                    EntityName = nameof(RealExamSessionShift),
+                    EntityId = shift.Id,
+                    OldValues = JsonSerializer.Serialize(new { status = oldStatus, isExamPublished = oldIsExamPublished }),
+                    NewValues = JsonSerializer.Serialize(new
+                    {
+                        status = shift.Status,
+                        isExamPublished = shift.IsExamPublished,
+                        publishedAt = shift.PublishedAt,
+                        revokedTicketCount = scheduledTickets.Count,
+                        revokedTicketIds = scheduledTickets.Select(t => t.Id).ToArray()
+                    }),
+                    CreatedAt = DateTime.UtcNow
+                });
+
+                await context.SaveChangesAsync(ct);
+
+                return Result<ExamShiftResponse>.Success(await BuildShiftResponseAsync(shift, ct));
             }
             else if (targetStatus == ExamShiftWindow.Scheduled)
             {

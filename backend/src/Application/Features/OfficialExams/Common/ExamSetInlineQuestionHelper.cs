@@ -122,16 +122,18 @@ internal static class ExamSetInlineQuestionHelper
                     $"UNPROCESSABLE: {QuestionImageUrlValidator.InvalidImageUrlError}");
             }
 
-            Guid? resolvedCloId = null;
-            if (item.CloId.HasValue && item.CloId.Value != Guid.Empty)
+            if (!item.CloId.HasValue || item.CloId.Value == Guid.Empty)
             {
-                if (!validCloIds.Contains(item.CloId.Value))
-                {
-                    return Result<BuiltInlineQuestions>.Failure(
-                        "UNPROCESSABLE: CLO của câu hỏi tạo tay không tồn tại, đã ngừng hoạt động hoặc không thuộc môn học này.");
-                }
-                resolvedCloId = item.CloId.Value;
+                return Result<BuiltInlineQuestions>.Failure(
+                    "UNPROCESSABLE: Câu hỏi tạo tay bắt buộc phải gắn với một CLO đang hoạt động của môn học.");
             }
+
+            if (!validCloIds.Contains(item.CloId.Value))
+            {
+                return Result<BuiltInlineQuestions>.Failure(
+                    "UNPROCESSABLE: CLO của câu hỏi tạo tay không tồn tại, đã ngừng hoạt động hoặc không thuộc môn học này.");
+            }
+            Guid? resolvedCloId = item.CloId.Value;
 
             Guid resolvedRubricId;
             if (item.Rubric is not null)

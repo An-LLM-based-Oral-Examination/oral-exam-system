@@ -7,6 +7,7 @@ import { PortalHeader } from '@/components/layout/PortalChrome'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { canonicalRole } from '@/routes/routeAccess'
 import {
+  AlertTriangle,
   BarChart3,
   Bell,
   Mic2,
@@ -15,12 +16,13 @@ import {
   BookOpen,
   CalendarDays,
   FileCheck2,
+  FilePenLine,
   FileText,
   ClipboardCheck,
+  ClipboardList,
   LayoutDashboard,
   LogOut,
   Menu,
-  ServerCog,
   ShieldAlert,
   SlidersHorizontal,
   TicketCheck,
@@ -52,7 +54,7 @@ const PAGE_META: Record<string, { label: string; icon: LucideIcon }> = {
   [ROUTE_PATHS.lecturer.createQuestion]: { label: 'Câu hỏi luyện tập', icon: BookOpenCheck },
   '/question-bank': { label: 'Câu hỏi luyện tập', icon: BookOpenCheck },
   '/question-bank/create': { label: 'Câu hỏi luyện tập', icon: BookOpenCheck },
-  '/lecturer/audit': { label: 'Hậu kiểm điểm', icon: ClipboardCheck },
+  '/lecturer/audit': { label: 'Hậu kiểm điểm', icon: FileCheck2 },
   [ROUTE_PATHS.lecturer.appeals]: { label: 'Phúc khảo được giao', icon: ClipboardCheck },
   [ROUTE_PATHS.departmentHead.dashboard]: { label: 'Tổng quan', icon: LayoutDashboard },
   [ROUTE_PATHS.departmentHead.questionReview]: { label: 'Quản lý câu hỏi', icon: BookOpenCheck },
@@ -61,21 +63,21 @@ const PAGE_META: Record<string, { label: string; icon: LucideIcon }> = {
   [ROUTE_PATHS.departmentHead.courses]: { label: 'Quản lý môn học', icon: BookOpen },
   '/department-head/lecturer-assignments': { label: 'Phân công giảng viên', icon: UsersRound },
   '/department-head/clos': { label: 'Chuẩn đầu ra (CLO)', icon: BookOpenCheck },
-  '/lecturer/exam-authoring': { label: 'Soạn đề thi', icon: FileCheck2 },
-  '/department-head/exam-structures': { label: 'Chuẩn bị đề thi', icon: FileCheck2 },
+  '/lecturer/exam-authoring': { label: 'Soạn đề thi', icon: FilePenLine },
+  '/department-head/exam-structures': { label: 'Chuẩn bị đề thi', icon: ClipboardList },
   '/official-exams/manage': { label: 'Kỳ thi chính thức', icon: TicketCheck },
   '/appeals': { label: 'Phúc khảo', icon: ClipboardCheck },
   '/proctor/attendance': { label: 'Điểm danh', icon: UsersRound },
-  '/dlq': { label: 'Lỗi chấm AI', icon: ServerCog },
+  '/dlq': { label: 'Bài chấm cần xử lý', icon: AlertTriangle },
   '/admin': { label: 'Tổng quan quản trị', icon: LayoutDashboard },
   [ROUTE_PATHS.admin.dashboard]: { label: 'Tổng quan quản trị', icon: LayoutDashboard },
   [ROUTE_PATHS.admin.users]: { label: 'Quản lý người dùng', icon: UsersRound },
   [ROUTE_PATHS.admin.semesters]: { label: 'Học kỳ & Môn mở', icon: CalendarDays },
   [ROUTE_PATHS.admin.courses]: { label: 'Môn học, CTĐT & CLO', icon: BookOpen },
-  [ROUTE_PATHS.admin.configs]: { label: 'Cấu hình MF-01', icon: SlidersHorizontal },
-  [ROUTE_PATHS.admin.notifications]: { label: 'Thông báo 3NF', icon: Bell },
+  [ROUTE_PATHS.admin.configs]: { label: 'Cấu hình luyện tập', icon: SlidersHorizontal },
+  [ROUTE_PATHS.admin.notifications]: { label: 'Thông báo hệ thống', icon: Bell },
   [ROUTE_PATHS.admin.auditLogs]: { label: 'Nhật ký kiểm toán', icon: FileText },
-  [ROUTE_PATHS.admin.dlq]: { label: 'Lỗi chấm MF-01/02/05', icon: ServerCog },
+  [ROUTE_PATHS.admin.dlq]: { label: 'Bài chấm cần xử lý', icon: AlertTriangle },
   '/profile': { label: 'Hồ sơ cá nhân', icon: UserRound },
 }
 
@@ -200,10 +202,10 @@ export function Navbar({ onOpenSidebar }: NavbarProps) {
           <button
             type="button"
             onClick={onOpenSidebar}
-            className="flex size-11 shrink-0 items-center justify-center rounded-xl border border-[#4988C4]/30 bg-[#BDE8F5] text-[#0F2854] transition-colors duration-150 hover:bg-[#4988C4]/20 focus-visible:outline-2 focus-visible:outline-[#1C4D8D] motion-reduce:transition-none md:hidden"
+            className="flex size-11 shrink-0 items-center justify-center rounded-xl border border-[#1C4D8D] bg-[#BDE8F5] text-[#0F2854] transition-colors duration-150 hover:bg-[#4988C4]/20 focus-visible:outline-2 focus-visible:outline-[#1C4D8D] motion-reduce:transition-none md:hidden"
             aria-label="Mở menu điều hướng"
           >
-            <Menu className="size-5" strokeWidth={1.5} aria-hidden="true" />
+            <Menu className="size-5" strokeWidth={1.9} aria-hidden="true" />
           </button>
 
           <span className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-[#1C4D8D] text-white shadow-[0_8px_16px_rgba(28,77,141,0.28)]">
@@ -230,9 +232,9 @@ export function Navbar({ onOpenSidebar }: NavbarProps) {
             aria-expanded={isNotificationOpen}
             aria-controls="student-notification-drawer"
           >
-            <Bell className="size-[17px]" strokeWidth={1.5} />
+            <Bell className="size-[17px]" strokeWidth={1.9} />
             {notifications.unreadCount > 0 ? (
-              <span className="absolute -top-1 -right-1 flex min-h-4 min-w-4 items-center justify-center rounded-full bg-[#ef5c72] px-1 text-[9px] leading-none font-bold text-white tabular-nums ring-2 ring-white">
+              <span className="absolute -top-1 -right-1 flex min-h-4 min-w-4 items-center justify-center rounded-full bg-[#be123c] px-1 text-[9px] leading-none font-bold text-white tabular-nums ring-2 ring-white">
                 {notifications.unreadCount > 99 ? '99+' : notifications.unreadCount}
               </span>
             ) : null}
@@ -268,10 +270,10 @@ export function Navbar({ onOpenSidebar }: NavbarProps) {
           <button
             type="button"
             onClick={handleLogout}
-            className="flex size-11 items-center justify-center rounded-xl border border-[#f3c2c8] bg-[#fdecec] text-[#c2415b] transition-colors duration-150 hover:bg-[#f8d5d8] focus-visible:outline-2 focus-visible:outline-[#c2415b] motion-reduce:transition-none"
+            className="flex size-11 items-center justify-center rounded-xl border border-rose-600 bg-[#fdecec] text-[#9f1239] transition-colors duration-150 hover:border-rose-700 hover:bg-[#f8d5d8] focus-visible:outline-2 focus-visible:outline-[#9f1239] motion-reduce:transition-none"
             aria-label="Đăng xuất"
           >
-            <LogOut className="size-4" strokeWidth={1.5} aria-hidden="true" />
+            <LogOut className="size-4" strokeWidth={1.9} aria-hidden="true" />
           </button>
         </div>
     </PortalHeader>

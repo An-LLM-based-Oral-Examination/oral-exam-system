@@ -130,12 +130,18 @@ public sealed class BatchCreateOfficialExamSessionsCommandHandler(IApplicationDb
         var semester = await context.Semesters
             .AsNoTracking()
             .Where(item => item.Id == request.SemesterId)
-            .Select(item => new { item.Id, item.Code })
+            .Select(item => new { item.Id, item.Code, item.IsActive })
             .FirstOrDefaultAsync(cancellationToken);
 
         if (semester is null)
         {
             return Result<BatchCreateOfficialExamSessionsResponse>.Failure(OfficialExamErrors.SemesterNotFound);
+        }
+
+        if (!semester.IsActive)
+        {
+            return Result<BatchCreateOfficialExamSessionsResponse>.Failure(
+                "UNPROCESSABLE: Học kỳ được chọn không còn hoạt động.");
         }
 
         var requestedCourseIds = courseItems.Select(item => item.CourseId).Distinct().ToList();

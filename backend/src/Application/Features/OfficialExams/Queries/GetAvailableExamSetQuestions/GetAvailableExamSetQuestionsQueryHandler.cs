@@ -98,18 +98,14 @@ public sealed class GetAvailableExamSetQuestionsQueryHandler(IApplicationDbConte
                     esq.ExamSet.CourseId == structure.CourseId
                     && esq.ExamSet.IsSampleSet
                     && esq.ExamSet.IsActive
-                    && esq.ExamSet.Status != ExamSetStatus.Rejected
-                    && (!esq.ExamSet.CreatedBy.HasValue
-                        || context.Users.Any(u =>
-                            u.Id == esq.ExamSet.CreatedBy.Value
-                            && u.Role == UserRole.DepartmentHead)))
+                    && esq.ExamSet.Status != ExamSetStatus.Rejected)
                 .Select(esq => esq.SourceQuestionId ?? esq.ExamQuestion.OriginQuestionId ?? esq.ExamQuestionId)
                 .Distinct()
                 .ToListAsync(cancellationToken);
             var assignmentYellowPendingIds = (await context.ExamSetQuestions
                 .AsNoTracking()
                 .Where(esq =>
-                    (esq.ExamSet.SessionId == sessionId.Value || esq.ExamSet.StructureId == structure.Id)
+                    esq.ExamSet.SessionId == sessionId.Value
                     && esq.ExamSet.IsActive
                     && !esq.ExamSet.IsSampleSet
                     && esq.ExamSet.Status == ExamSetStatus.SubmittedForReview
@@ -169,11 +165,12 @@ public sealed class GetAvailableExamSetQuestionsQueryHandler(IApplicationDbConte
             .Distinct()
             .ToListAsync(cancellationToken);
 
-        // 2. Ẩn toàn bộ câu hỏi đã được duyệt trong bộ đề OFFICIAL / HANDED_OVER của cùng cấu trúc đề (cùng đợt thi)
+        // 2. Ẩn toàn bộ câu hỏi đã được duyệt trong bộ đề OFFICIAL / HANDED_OVER của cùng cấu trúc đề và cùng phiên thi (cô lập legacy SessionId == null)
         var approvedInStructureIds = await context.ExamSetQuestions
             .AsNoTracking()
             .Where(esq =>
                 esq.ExamSet.StructureId == structure.Id
+                && esq.ExamSet.SessionId == request.SessionId
                 && esq.ExamSet.IsActive
                 && !esq.ExamSet.IsSampleSet
                 && (esq.ExamSet.Status == ExamSetStatus.Official || esq.ExamSet.Status == ExamSetStatus.HandedOver))
@@ -181,7 +178,7 @@ public sealed class GetAvailableExamSetQuestionsQueryHandler(IApplicationDbConte
             .Distinct()
             .ToListAsync(cancellationToken);
 
-        // 3. Với Giảng viên: ẩn câu hỏi chính GV đó đã chọn ở các bộ đề trước (khác REJECTED) trong cùng cấu trúc
+        // 3. Với Giảng viên: ẩn câu hỏi chính GV đó đã chọn ở các bộ đề trước (khác REJECTED) trong cùng cấu trúc và cùng phiên thi
         List<Guid> ownSelectedIds = [];
         if (isLecturer)
         {
@@ -189,6 +186,7 @@ public sealed class GetAvailableExamSetQuestionsQueryHandler(IApplicationDbConte
                 .AsNoTracking()
                 .Where(esq =>
                     esq.ExamSet.StructureId == structure.Id
+                    && esq.ExamSet.SessionId == request.SessionId
                     && esq.ExamSet.IsActive
                     && !esq.ExamSet.IsSampleSet
                     && esq.ExamSet.CreatedBy == actor.Id
@@ -202,11 +200,12 @@ public sealed class GetAvailableExamSetQuestionsQueryHandler(IApplicationDbConte
         hiddenIds.UnionWith(approvedInStructureIds);
         hiddenIds.UnionWith(ownSelectedIds);
 
-        // 4. Nhãn vàng ẩn danh: câu đang nằm trong bộ đề SUBMITTED_FOR_REVIEW của GV khác trong cùng cấu trúc
+        // 4. Nhãn vàng ẩn danh: câu đang nằm trong bộ đề SUBMITTED_FOR_REVIEW của GV khác trong cùng cấu trúc và cùng phiên thi
         var yellowPendingIds = (await context.ExamSetQuestions
             .AsNoTracking()
             .Where(esq =>
                 esq.ExamSet.StructureId == structure.Id
+                && esq.ExamSet.SessionId == request.SessionId
                 && esq.ExamSet.IsActive
                 && !esq.ExamSet.IsSampleSet
                 && esq.ExamSet.Status == ExamSetStatus.SubmittedForReview

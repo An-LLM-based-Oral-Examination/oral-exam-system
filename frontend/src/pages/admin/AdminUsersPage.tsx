@@ -44,6 +44,7 @@ import {
 } from '@/services/admin.service'
 import {
   ADMIN_ROLE_OPTIONS,
+  getAdminRoleBadgeClass,
   getAdminRoleShortLabel,
   normalizeAdminRoleValue,
   USER_STATUS_FILTER_OPTIONS,
@@ -175,9 +176,11 @@ export function AdminUsersPage() {
   const [resetDialogProblem, setResetDialogProblem] = useState<NormalizedProblem | null>(null)
   const [isResettingPwd, setIsResettingPwd] = useState(false)
 
-  const loadUsers = useCallback(async () => {
+  const loadUsers = useCallback(async (options?: { silent?: boolean }) => {
     const requestId = ++requestIdRef.current
-    setLoading(true)
+    if (!options?.silent) {
+      setLoading(true)
+    }
     setListProblem(null)
     try {
       const result = await adminService.getUsers({
@@ -196,7 +199,7 @@ export function AdminUsersPage() {
       const parsed = extractProblemDetails(err, 'Không thể tải danh sách người dùng.')
       setListProblem(parsed)
     } finally {
-      if (requestId === requestIdRef.current) {
+      if (requestId === requestIdRef.current && !options?.silent) {
         setLoading(false)
       }
     }
@@ -382,19 +385,20 @@ export function AdminUsersPage() {
           : { username: normalizedUsername || null, studentCode: null }),
       }
       const updated = await adminService.updateUser(editProfileUser.id, payload)
+      setUsers((prev) => prev.map((u) => (u.id === updated.id ? updated : u)))
       const emailChanged = normalizedEmail !== editProfileUser.email.trim().toLowerCase()
       const usernameChanged =
-        !isStudent &&
-        (normalizedUsername || null) !== (editProfileUser.username?.trim().toLowerCase() || null)
+        (updated.username?.trim().toLowerCase() || null) !==
+        (editProfileUser.username?.trim().toLowerCase() || null)
       const authNotice =
         emailChanged || usernameChanged
-          ? ' (đã tăng auth_version và thu hồi phiên đăng nhập cũ)'
+          ? ' (đã thu hồi các phiên đăng nhập cũ)'
           : ''
       const successMsg = `Đã cập nhật hồ sơ cho ${updated.email}${authNotice}.`
       toast.success(successMsg)
       setStatusMessage(successMsg)
       setEditProfileUser(null)
-      void loadUsers()
+      await loadUsers({ silent: true })
     } catch (err: unknown) {
       const parsed = extractProblemDetails(err, 'Không thể cập nhật thông tin tài khoản.')
       setEditProfileFieldErrors(
@@ -489,7 +493,7 @@ export function AdminUsersPage() {
       })
       const successMsg = targetActive
         ? `Đã mở khóa tài khoản ${statusUser.email}.`
-        : `Đã khóa tài khoản ${statusUser.email} và tăng auth_version để thu hồi phiên.`
+        : `Đã khóa tài khoản ${statusUser.email} và thu hồi các phiên đăng nhập hiện tại.`
       toast.success(successMsg)
       setStatusMessage(successMsg)
       setStatusUser(null)
@@ -529,7 +533,7 @@ export function AdminUsersPage() {
         temporaryPassword: tempPassword,
         reason: resetReason.trim() || undefined,
       })
-      const successMsg = `Đã cấp lại mật khẩu tạm thời cho ${resetPwdUser.email} (mustChangePassword = true).`
+      const successMsg = `Đã cấp lại mật khẩu tạm thời cho ${resetPwdUser.email} (buộc đổi mật khẩu khi đăng nhập).`
       toast.success(successMsg)
       setStatusMessage(successMsg)
       setResetPwdUser(null)
@@ -564,7 +568,7 @@ export function AdminUsersPage() {
             >
               <RefreshCw
                 className={cn('size-4 motion-reduce:animate-none', loading && 'animate-spin')}
-                strokeWidth={1.75}
+                strokeWidth={1.9}
                 aria-hidden="true"
               />
               Làm mới
@@ -574,11 +578,11 @@ export function AdminUsersPage() {
               onClick={() => setShowImportDialog(true)}
               className={adminUi.btnSecondary}
             >
-              <FileSpreadsheet className="size-4" strokeWidth={1.75} aria-hidden="true" />
+              <FileSpreadsheet className="size-4" strokeWidth={1.9} aria-hidden="true" />
               Nhập từ Excel
             </button>
             <button type="button" onClick={handleOpenCreate} className={adminUi.btnPrimary}>
-              <UserPlus className="size-4" strokeWidth={1.75} aria-hidden="true" />
+              <UserPlus className="size-4" strokeWidth={1.9} aria-hidden="true" />
               Tạo tài khoản mới
             </button>
           </>
@@ -679,11 +683,11 @@ export function AdminUsersPage() {
                       onClick={() => setShowImportDialog(true)}
                       className={adminUi.btnSecondary}
                     >
-                      <FileSpreadsheet className="size-4" strokeWidth={1.75} aria-hidden="true" />
+                      <FileSpreadsheet className="size-4" strokeWidth={1.9} aria-hidden="true" />
                       Nhập từ Excel
                     </button>
                     <button type="button" onClick={handleOpenCreate} className={adminUi.btnPrimary}>
-                      <UserPlus className="size-4" strokeWidth={1.75} aria-hidden="true" />
+                      <UserPlus className="size-4" strokeWidth={1.9} aria-hidden="true" />
                       Tạo tài khoản mới
                     </button>
                   </div>
@@ -710,26 +714,33 @@ export function AdminUsersPage() {
                   {users.map((item) => {
                     const isSelf = item.id === currentUser?.id
                     return (
-                      <tr key={item.id} className={adminUi.tr}>
+                      <tr
+                        key={item.id}
+                        className={cn(
+                          adminUi.tr,
+                          !item.isActive &&
+                            'bg-rose-50 hover:bg-rose-100 [box-shadow:inset_4px_0_0_#e11d48]',
+                        )}
+                      >
                         <td className="px-5 py-3.5">
                           <div className="min-w-0">
                             <p className="text-sm font-semibold text-[#0F2854]">
                               {item.fullName}
                               {isSelf ? (
-                                <span className={cn(adminUi.badgeInfo, 'ml-2')}>
+                                <span className="ml-2 inline-flex items-center gap-1 rounded-full border border-[#0F2854] bg-[#0F2854] px-2.5 py-0.5 text-xs font-semibold text-white">
                                   Tài khoản hiện tại
                                 </span>
                               ) : null}
                             </p>
-                            <p className="mt-0.5 text-[13px] text-slate-600">{item.email}</p>
+                            <p className="mt-0.5 text-[13px] text-[#1E3A5F]">{item.email}</p>
                           </div>
                         </td>
-                        <td className="px-4 py-3.5 font-mono text-[13px] font-medium text-slate-700">
+                        <td className="px-4 py-3.5 font-mono text-[13px] font-medium text-[#0F2854]">
                           {item.studentCode ? (
                             <div>
                               <span className="font-semibold text-[#0F2854]">{item.studentCode}</span>
                               {item.username ? (
-                                <p className="mt-0.5 text-xs text-slate-600">@{item.username}</p>
+                                <p className="mt-0.5 text-xs text-[#1E3A5F]">@{item.username}</p>
                               ) : null}
                             </div>
                           ) : item.username ? (
@@ -739,7 +750,7 @@ export function AdminUsersPage() {
                           )}
                         </td>
                         <td className="px-4 py-3.5">
-                          <span className={adminUi.badgeInfo}>
+                          <span className={getAdminRoleBadgeClass(item.role)}>
                             {getAdminRoleShortLabel(item.role)}
                           </span>
                         </td>
@@ -749,9 +760,9 @@ export function AdminUsersPage() {
                               className={item.isActive ? adminUi.badgeSuccess : adminUi.badgeDanger}
                             >
                               {item.isActive ? (
-                                <UserCheck className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                                <UserCheck className="size-3.5" strokeWidth={1.85} aria-hidden="true" />
                               ) : (
-                                <UserX className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                                <UserX className="size-3.5" strokeWidth={1.85} aria-hidden="true" />
                               )}
                               {item.isActive ? 'Hoạt động' : 'Đã khóa'}
                             </span>
@@ -760,7 +771,7 @@ export function AdminUsersPage() {
                             ) : null}
                           </div>
                         </td>
-                        <td className="px-4 py-3.5 text-[13px] font-medium text-slate-600 tabular-nums">
+                        <td className="px-4 py-3.5 text-[13px] font-medium text-[#1E3A5F] tabular-nums">
                           {formatDate(item.createdAt)}
                         </td>
                         <td className="px-5 py-3.5">
@@ -770,7 +781,7 @@ export function AdminUsersPage() {
                               onClick={() => handleOpenEditProfile(item)}
                               className={adminUi.btnRowPrimary}
                             >
-                              <Pencil className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                              <Pencil className="size-3.5" strokeWidth={1.85} aria-hidden="true" />
                               Sửa
                             </button>
                             <button
@@ -793,12 +804,12 @@ export function AdminUsersPage() {
                             >
                               {item.isActive ? (
                                 <>
-                                  <Lock className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                                  <Lock className="size-3.5" strokeWidth={1.85} aria-hidden="true" />
                                   Khóa
                                 </>
                               ) : (
                                 <>
-                                  <Unlock className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                                  <Unlock className="size-3.5" strokeWidth={1.85} aria-hidden="true" />
                                   Mở khóa
                                 </>
                               )}
@@ -815,7 +826,7 @@ export function AdminUsersPage() {
                               }}
                               className={adminUi.btnRowNeutral}
                             >
-                              <KeyRound className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                              <KeyRound className="size-3.5" strokeWidth={1.85} aria-hidden="true" />
                               Cấp lại MK
                             </button>
                           </div>
@@ -832,11 +843,17 @@ export function AdminUsersPage() {
               {users.map((item) => {
                 const isSelf = item.id === currentUser?.id
                 return (
-                  <article key={item.id} className={adminUi.mobileCard}>
+                  <article
+                    key={item.id}
+                    className={cn(
+                      adminUi.mobileCard,
+                      !item.isActive && 'border-rose-400 border-l-4 border-l-rose-600 bg-rose-50',
+                    )}
+                  >
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
                         <p className="text-sm font-bold text-[#0F2854]">{item.fullName}</p>
-                        <p className="mt-0.5 text-[13px] text-slate-600 break-all">{item.email}</p>
+                        <p className="mt-0.5 text-[13px] text-[#1E3A5F] break-all">{item.email}</p>
                       </div>
                       <span
                         className={cn(
@@ -848,8 +865,10 @@ export function AdminUsersPage() {
                       </span>
                     </div>
 
-                    <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-slate-700">
-                      <span className={adminUi.badgeInfo}>{getAdminRoleShortLabel(item.role)}</span>
+                    <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-[#1E3A5F]">
+                      <span className={getAdminRoleBadgeClass(item.role)}>
+                        {getAdminRoleShortLabel(item.role)}
+                      </span>
                       {item.mustChangePassword ? (
                         <span className={adminUi.badgeWarning}>Đổi MK lần đầu</span>
                       ) : null}
@@ -859,10 +878,12 @@ export function AdminUsersPage() {
                         </span>
                       ) : null}
                       {item.username ? (
-                        <span className="font-mono text-slate-700">@{item.username}</span>
+                        <span className="font-mono text-[#1E3A5F]">@{item.username}</span>
                       ) : null}
                       {isSelf ? (
-                        <span className="font-semibold text-[#1C4D8D]">(Tài khoản hiện tại)</span>
+                        <span className="inline-flex items-center gap-1 rounded-full border border-[#0F2854] bg-[#0F2854] px-2.5 py-0.5 text-xs font-semibold text-white">
+                          Tài khoản hiện tại
+                        </span>
                       ) : null}
                     </div>
 
@@ -872,7 +893,7 @@ export function AdminUsersPage() {
                         onClick={() => handleOpenEditProfile(item)}
                         className={adminUi.btnMobilePrimary}
                       >
-                        <Pencil className="size-4" strokeWidth={1.75} aria-hidden="true" />
+                        <Pencil className="size-4" strokeWidth={1.9} aria-hidden="true" />
                         Sửa
                       </button>
                       <button
@@ -907,7 +928,7 @@ export function AdminUsersPage() {
                         }}
                         className={adminUi.btnMobileNeutral}
                       >
-                        <KeyRound className="size-4" strokeWidth={1.75} aria-hidden="true" />
+                        <KeyRound className="size-4" strokeWidth={1.9} aria-hidden="true" />
                         Cấp lại MK
                       </button>
                     </div>
@@ -952,7 +973,7 @@ export function AdminUsersPage() {
       >
         <form id="admin-create-user-form" noValidate onSubmit={handleCreateUser} className="space-y-3">
           <div className={adminUi.infoBox}>
-            Tài khoản mới luôn đặt <strong className="font-semibold text-[#0F2854]">mustChangePassword = true</strong> để bắt buộc đổi mật khẩu ngay lần đăng nhập đầu tiên.
+            Tài khoản mới sẽ tự động yêu cầu <strong className="font-semibold text-[#0F2854]">đổi mật khẩu ngay lần đăng nhập đầu tiên</strong>.
           </div>
 
           {createDialogProblem ? <AdminStateBanner problem={createDialogProblem} /> : null}
@@ -1008,7 +1029,7 @@ export function AdminUsersPage() {
           <div className="grid gap-3 sm:grid-cols-2">
             <div>
               <label htmlFor="create-user-role" className={adminUi.label}>
-                Vai trò RBAC
+                Vai trò tài khoản
               </label>
               <select
                 id="create-user-role"
@@ -1072,7 +1093,7 @@ export function AdminUsersPage() {
                   aria-label={showCreatePassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
                   aria-pressed={showCreatePassword}
                   onClick={() => setShowCreatePassword((visible) => !visible)}
-                  className="absolute top-1/2 right-1.5 flex size-9 -translate-y-1/2 items-center justify-center rounded-lg text-slate-600 transition-colors hover:bg-[#E7F3FB] hover:text-[#1C4D8D] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#1C4D8D] motion-reduce:transition-none"
+                  className="absolute top-1/2 right-1.5 flex size-9 -translate-y-1/2 items-center justify-center rounded-lg text-[#1E3A5F] transition-colors hover:bg-[#E7F3FB] hover:text-[#1C4D8D] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#1C4D8D] motion-reduce:transition-none"
                 >
                   {showCreatePassword ? (
                     <EyeOff className="size-4" aria-hidden="true" />
@@ -1115,7 +1136,7 @@ export function AdminUsersPage() {
           ) : (
             <div>
               <label htmlFor="create-user-username" className={adminUi.label}>
-                Tên đăng nhập (username — tùy chọn)
+                Tên đăng nhập (tùy chọn)
               </label>
               <input
                 id="create-user-username"
@@ -1174,7 +1195,7 @@ export function AdminUsersPage() {
           >
             <div className={adminUi.infoBox}>
               <div className="flex flex-wrap items-center gap-2">
-                <span className={adminUi.badgeInfo}>
+                <span className={getAdminRoleBadgeClass(editProfileUser.role)}>
                   {getAdminRoleShortLabel(editProfileUser.role)}
                 </span>
                 {normalizeAdminRoleValue(editProfileUser.role) === 'student' &&
@@ -1185,9 +1206,7 @@ export function AdminUsersPage() {
                 ) : null}
               </div>
               <p className="mt-2">
-                Thay đổi Email hoặc Tên đăng nhập (username) sẽ tự động tăng{' '}
-                <strong className="font-semibold text-[#0F2854]">auth_version</strong> và thu hồi mọi
-                phiên đăng nhập đang hoạt động.
+                Thay đổi Email hoặc Tên đăng nhập sẽ tự động thu hồi mọi phiên đăng nhập đang hoạt động để đảm bảo an toàn.
               </p>
             </div>
 
@@ -1268,7 +1287,7 @@ export function AdminUsersPage() {
             ) : (
               <div>
                 <label htmlFor="edit-user-username" className={adminUi.label}>
-                  Tên đăng nhập (username — tùy chọn)
+                  Tên đăng nhập (tùy chọn)
                 </label>
                 <input
                   id="edit-user-username"
@@ -1322,9 +1341,9 @@ export function AdminUsersPage() {
           <form id="admin-edit-role-form" noValidate onSubmit={handleUpdateRole} className="space-y-3">
             <div className={adminUi.infoBox}>
               <p className="text-sm font-semibold text-[#0F2854]">{editRoleUser.fullName}</p>
-              <p className="mt-0.5 text-slate-600">{editRoleUser.email}</p>
+              <p className="mt-0.5 text-[#1E3A5F]">{editRoleUser.email}</p>
               <p className="mt-2">
-                Đổi vai trò sẽ tự động tăng <strong className="font-semibold text-[#0F2854]">auth_version</strong> và thu hồi mọi phiên đăng nhập cũ.
+                Đổi vai trò sẽ tự động thu hồi mọi phiên đăng nhập cũ của người dùng.
               </p>
             </div>
 
@@ -1333,7 +1352,7 @@ export function AdminUsersPage() {
                 role="status"
                 className="rounded-xl border border-amber-400 bg-amber-50 p-3 text-xs font-medium text-amber-900"
               >
-                Lưu ý: Hệ thống không cho phép tự hạ quyền Admin của chính tài khoản đang đăng nhập (HTTP 409).
+                Lưu ý: Hệ thống không cho phép tự hạ quyền Quản trị viên của chính tài khoản đang đăng nhập.
               </div>
             ) : null}
 
@@ -1424,7 +1443,7 @@ export function AdminUsersPage() {
           <div className="space-y-3">
             {statusUser.id === currentUser?.id && statusUser.isActive ? (
               <p className="rounded-xl border border-amber-400 bg-amber-50 p-2.5 text-xs font-medium text-amber-900">
-                Lưu ý: Tài khoản Admin không thể tự khóa chính mình (HTTP 409).
+                Lưu ý: Tài khoản Quản trị viên không thể tự khóa chính mình.
               </p>
             ) : null}
             {statusDialogProblem ? <AdminStateBanner problem={statusDialogProblem} /> : null}
@@ -1471,9 +1490,9 @@ export function AdminUsersPage() {
           <form id="admin-reset-password-form" noValidate onSubmit={handleResetPassword} className="space-y-3">
             <div className={adminUi.infoBox}>
               <p className="text-sm font-semibold text-[#0F2854]">{resetPwdUser.fullName}</p>
-              <p className="mt-0.5 text-slate-600">{resetPwdUser.email}</p>
+              <p className="mt-0.5 text-[#1E3A5F]">{resetPwdUser.email}</p>
               <p className="mt-2">
-                Hệ thống sẽ đặt <strong className="font-semibold text-[#0F2854]">mustChangePassword = true</strong> và thu hồi phiên đăng nhập cũ.
+                Hệ thống sẽ yêu cầu <strong className="font-semibold text-[#0F2854]">đổi mật khẩu ở lần đăng nhập kế tiếp</strong> và thu hồi phiên đăng nhập cũ.
               </p>
             </div>
 
@@ -1506,7 +1525,7 @@ export function AdminUsersPage() {
                   aria-label={showResetPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
                   aria-pressed={showResetPassword}
                   onClick={() => setShowResetPassword((visible) => !visible)}
-                  className="absolute top-1/2 right-1.5 flex size-9 -translate-y-1/2 items-center justify-center rounded-lg text-slate-600 transition-colors hover:bg-[#E7F3FB] hover:text-[#1C4D8D] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#1C4D8D] motion-reduce:transition-none"
+                  className="absolute top-1/2 right-1.5 flex size-9 -translate-y-1/2 items-center justify-center rounded-lg text-[#1E3A5F] transition-colors hover:bg-[#E7F3FB] hover:text-[#1C4D8D] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#1C4D8D] motion-reduce:transition-none"
                 >
                   {showResetPassword ? (
                     <EyeOff className="size-4" aria-hidden="true" />

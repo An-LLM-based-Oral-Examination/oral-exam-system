@@ -43,14 +43,6 @@ public sealed class CreateDraftQuestionCommandHandler : IRequestHandler<CreateDr
         if (actor == null || !actor.IsActive || (actor.Role != UserRole.Lecturer && actor.Role != UserRole.DepartmentHead))
             return Result<Guid>.Failure("Người dùng không có quyền biên soạn câu hỏi.");
 
-        if (request.CloId.HasValue && !await _context.CourseClos.AsNoTracking()
-            .AnyAsync(c => c.Id == request.CloId.Value && c.CourseId == request.CourseId && c.IsActive, cancellationToken))
-            return Result<Guid>.Failure("VALIDATION: CLO không tồn tại, không hoạt động hoặc không thuộc môn học của câu hỏi.");
-
-        if (request.StructureId.HasValue && request.StructureId.Value != Guid.Empty && !await _context.ExamStructures.AsNoTracking()
-            .AnyAsync(s => s.Id == request.StructureId.Value && s.CourseId == request.CourseId && s.IsActive, cancellationToken))
-            return Result<Guid>.Failure("VALIDATION: Cấu trúc đề (ExamStructure) không tồn tại, không hoạt động hoặc không thuộc môn học của câu hỏi.");
-
         if (actor.Role == UserRole.Lecturer)
         {
             if (request.LecturerId != actor.Id)
@@ -81,6 +73,20 @@ public sealed class CreateDraftQuestionCommandHandler : IRequestHandler<CreateDr
                 }
             }
         }
+
+        if (!request.CloId.HasValue || request.CloId.Value == Guid.Empty)
+            return Result<Guid>.Failure("VALIDATION: Câu hỏi bắt buộc phải gắn với một CLO đang hoạt động của môn học.");
+
+        if (!await _context.CourseClos.AsNoTracking()
+            .AnyAsync(c => c.Id == request.CloId.Value && c.CourseId == request.CourseId && c.IsActive, cancellationToken))
+            return Result<Guid>.Failure("VALIDATION: CLO không tồn tại, không hoạt động hoặc không thuộc môn học của câu hỏi.");
+
+        if (request.StructureId == Guid.Empty)
+            return Result<Guid>.Failure("VALIDATION: StructureId không được là Guid.Empty.");
+
+        if (request.StructureId.HasValue && !await _context.ExamStructures.AsNoTracking()
+            .AnyAsync(s => s.Id == request.StructureId.Value && s.CourseId == request.CourseId && s.IsActive, cancellationToken))
+            return Result<Guid>.Failure("VALIDATION: Cấu trúc đề (ExamStructure) không tồn tại, không hoạt động hoặc không thuộc môn học của câu hỏi.");
 
         if (string.IsNullOrWhiteSpace(request.Title) || request.Title.Trim().Length > 300)
         {

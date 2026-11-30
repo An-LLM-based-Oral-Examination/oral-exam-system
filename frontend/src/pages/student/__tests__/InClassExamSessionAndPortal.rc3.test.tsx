@@ -209,7 +209,7 @@ describe('Student MF-05 Portal & Session Refresh Resilience (RC-3)', () => {
     expect(
       await screen.findByText(/Khi nào tách riêng Command và Query trong ứng dụng/i),
     ).toBeInTheDocument()
-    const draftArea = screen.getByLabelText(/Transcript để kiểm tra và chỉnh sửa/i) as HTMLTextAreaElement
+    const draftArea = screen.getByLabelText(/Nội dung trả lời để kiểm tra và chỉnh sửa/i) as HTMLTextAreaElement
     expect(draftArea.value).toBe('Bản nháp câu 2 đang gõ dở trước khi F5')
     expect(draftArea.disabled).toBe(false)
 
@@ -220,7 +220,7 @@ describe('Student MF-05 Portal & Session Refresh Resilience (RC-3)', () => {
         screen.getByText(/Trình bày chiều phụ thuộc giữa Domain và Infrastructure/i),
       ).toBeInTheDocument()
     })
-    const submittedArea = screen.getByLabelText(/Transcript để kiểm tra và chỉnh sửa/i) as HTMLTextAreaElement
+    const submittedArea = screen.getByLabelText(/Nội dung trả lời để kiểm tra và chỉnh sửa/i) as HTMLTextAreaElement
     expect(submittedArea.value).toBe('Domain nằm ở tâm và không phụ thuộc Infrastructure.')
     expect(submittedArea.disabled).toBe(true)
 
@@ -234,5 +234,27 @@ describe('Student MF-05 Portal & Session Refresh Resilience (RC-3)', () => {
 
     expect(inClassShiftService.enterStudentShift).not.toHaveBeenCalled()
     expect(inClassShiftService.resumeStudentShift).toHaveBeenCalledWith('shift-refresh-1')
+  })
+
+  it('M5-2: renders Vắng mặt badge and hides join button when student participation status is ABSENT', async () => {
+    vi.mocked(inClassShiftService.listStudentShifts).mockResolvedValue([
+      buildShift({
+        id: 'sh-absent',
+        title: 'Ca Vắng Mặt',
+        status: 'ACTIVE',
+        myParticipationStatus: 'ABSENT',
+      }),
+    ])
+
+    render(
+      <MemoryRouter initialEntries={['/in-class-exam']}>
+        <StudentInClassExamPage />
+      </MemoryRouter>,
+    )
+
+    expect(await screen.findByText('Ca Vắng Mặt')).toBeInTheDocument()
+    expect(screen.getByText('Vắng mặt')).toBeInTheDocument()
+    expect(screen.getByText('Vắng mặt · Không thể tham gia')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Tham gia/i })).toBeNull()
   })
 })

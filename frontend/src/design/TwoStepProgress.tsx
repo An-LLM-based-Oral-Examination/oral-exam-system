@@ -17,7 +17,7 @@ export function TwoStepProgress({
   canAdvance?: boolean
 }) {
   return (
-    <nav className="shrink-0 border-b border-[#82aedb]/55 bg-white py-3" aria-label={label}>
+    <nav className="shrink-0 border-b border-[#9EB7D2] bg-white py-3" aria-label={label}>
       <ol className="relative flex w-full items-start justify-center">
         <span aria-hidden="true" className="absolute top-3.5 inset-x-[27.5%] h-0.5 rounded-full bg-[#c5d6ea]" />
         <span
@@ -41,12 +41,12 @@ export function TwoStepProgress({
                   'flex size-7 items-center justify-center rounded-full text-xs font-black transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] disabled:cursor-not-allowed',
                   visual === 'done' && 'bg-[#1C4D8D] text-white',
                   visual === 'current' && 'bg-[#1C4D8D] text-white ring-[3px] ring-[#1C4D8D]/22',
-                  visual === 'upcoming' && 'border-2 border-[#82aedb]/55 bg-white text-[#1C4D8D]',
+                  visual === 'upcoming' && 'border-2 border-[#7290B0] bg-white text-[#1C4D8D]',
                 )}
               >
                 {visual === 'done' ? <Check className="size-3.5 stroke-[3]" aria-hidden="true" /> : item.id}
               </button>
-              <p className={cn('mt-2 text-center text-xs font-bold', visual === 'current' ? 'text-[#1C4D8D]' : 'text-[#5b6b84]')}>
+              <p className={cn('mt-2 text-center text-xs font-bold', visual === 'current' ? 'text-[#1C4D8D]' : 'text-[#1E3A5F]')}>
                 {item.title}
               </p>
             </li>

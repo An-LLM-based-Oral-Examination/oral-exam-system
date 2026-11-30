@@ -26,6 +26,7 @@ export interface MockExamQuestion {
   imageAlt?: string | null
   bloomLevel: string
   difficulty: string
+  cloCode?: string | null
   rubricCriteria: MockExamRubricCriterion[]
 }
 
@@ -41,6 +42,8 @@ export interface StartMockExamResponse {
   courseName: string
   hasFollowUp: boolean
   durationMinutes: number
+  transcriptBufferSeconds?: number
+  maxFollowUps?: number
   startedAt: string
   expiresAt: string
   usedQuota: number
@@ -86,6 +89,7 @@ export interface MockExamCriterionScore {
   criterionId: string
   criterionName: string
   bloomLevel: string | null
+  cloCode?: string | null
   maxScore: number
   score: number
   comment: string | null
@@ -100,6 +104,7 @@ export interface MockExamQuestionScore {
   imageAlt?: string | null
   bloomLevel: string
   difficulty: string
+  cloCode?: string | null
   transcript: string | null
   score: number
   feedback: string | null
@@ -115,6 +120,9 @@ export interface MockExamScorecard {
   courseId: string
   courseCode: string
   courseName: string
+  cloCode?: string | null
+  transcriptBufferSeconds?: number
+  maxFollowUps?: number
   totalScore: number
   classification: string
   isGradingPending?: boolean

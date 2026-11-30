@@ -145,13 +145,25 @@ public sealed class BatchApproveQuestionsCommandHandler
                 }
             }
 
-            if (item.CloId.HasValue && item.CloId.Value != Guid.Empty && !validCloIds.Contains(item.CloId.Value))
+            if (!item.CloId.HasValue || item.CloId.Value == Guid.Empty)
+            {
+                return Result<BatchApproveQuestionsResponseDto>.Failure(
+                    $"INVARIANT: Câu hỏi tại vị trí index [{i}] ('{trimmedTitle}') bắt buộc phải gắn với một CLO đang hoạt động của môn học.");
+            }
+
+            if (!validCloIds.Contains(item.CloId.Value))
             {
                 return Result<BatchApproveQuestionsResponseDto>.Failure(
                     $"INVARIANT: Câu hỏi tại vị trí index [{i}] ('{trimmedTitle}') tham chiếu CLO không tồn tại, đã ngừng hoạt động hoặc không thuộc môn học này.");
             }
 
-            if (item.StructureId.HasValue && item.StructureId.Value != Guid.Empty && !validStructureIds.Contains(item.StructureId.Value))
+            if (item.StructureId == Guid.Empty)
+            {
+                return Result<BatchApproveQuestionsResponseDto>.Failure(
+                    $"INVARIANT: Câu hỏi tại vị trí index [{i}] ('{trimmedTitle}') có StructureId không hợp lệ (Guid.Empty).");
+            }
+
+            if (item.StructureId.HasValue && !validStructureIds.Contains(item.StructureId.Value))
             {
                 return Result<BatchApproveQuestionsResponseDto>.Failure(
                     $"INVARIANT: Câu hỏi tại vị trí index [{i}] ('{trimmedTitle}') tham chiếu cấu trúc đề (StructureId) không tồn tại, đã ngừng hoạt động hoặc không thuộc môn học này.");

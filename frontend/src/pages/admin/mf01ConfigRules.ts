@@ -24,10 +24,13 @@ export const MF01_CONFIG_RULES: Record<string, MF01ConfigRule> = {
   },
   MinMixedPracticeQuestions: {
     min: 3,
-    max: 10,
+    max: 50,
     defaultValue: '3',
-    description: 'Số câu hỏi tối thiểu trong phiên Progressive/Mixed (3 đến 10 câu).',
+    description: 'Số câu hỏi tối thiểu trong phiên luyện tập hỗn hợp (3 đến 50 câu, không vượt quá số tối đa).',
     validate: (val, allConfigs) => {
+      if (!Number.isInteger(val) || val < 3 || val > 50) {
+        return 'Giá trị [MinMixedPracticeQuestions] phải nằm trong khoảng từ 3 đến 50.'
+      }
       const maxCfg = allConfigs.find(c => c.key === 'MaxMixedPracticeQuestions')
       if (maxCfg) {
         const maxVal = parseInt(maxCfg.value, 10)
@@ -40,10 +43,13 @@ export const MF01_CONFIG_RULES: Record<string, MF01ConfigRule> = {
   },
   MaxMixedPracticeQuestions: {
     min: 3,
-    max: 10,
+    max: 50,
     defaultValue: '10',
-    description: 'Số câu hỏi tối đa trong phiên Progressive/Mixed (3 đến 10 câu, phải >= Min).',
+    description: 'Số câu hỏi tối đa trong phiên luyện tập hỗn hợp (3 đến 50 câu, không nhỏ hơn số tối thiểu).',
     validate: (val, allConfigs) => {
+      if (!Number.isInteger(val) || val < 3 || val > 50) {
+        return 'Giá trị [MaxMixedPracticeQuestions] phải nằm trong khoảng từ 3 đến 50.'
+      }
       const minCfg = allConfigs.find(c => c.key === 'MinMixedPracticeQuestions')
       if (minCfg) {
         const minVal = parseInt(minCfg.value, 10)
@@ -58,12 +64,12 @@ export const MF01_CONFIG_RULES: Record<string, MF01ConfigRule> = {
     min: 10,
     max: 300,
     defaultValue: '60',
-    description: 'Thời gian đệm nghe audio/sửa transcript (10 đến 300 giây, mặc định 60s).',
+    description: 'Thời gian đệm nghe lại âm thanh và chỉnh sửa nội dung (10 đến 300 giây, mặc định 60 giây).',
   },
   SessionInactivityTimeoutMinutes: {
     min: 1,
     max: 60,
     defaultValue: '5',
-    description: 'Thời gian không tương tác trước khi tự động đóng phiên (1 đến 60 phút, mặc định 5p).',
+    description: 'Thời gian không tương tác trước khi tự động đóng phiên (1 đến 60 phút, mặc định 5 phút).',
   },
 }

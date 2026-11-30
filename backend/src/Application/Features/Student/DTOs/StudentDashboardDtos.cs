@@ -70,6 +70,8 @@ public sealed class StudentOfficialExamSummaryDto
     public decimal? FinalScore { get; init; }
     public bool IsLocked { get; init; }
     public string StudentAcknowledgementStatus { get; init; } = "PENDING";
+    public bool IsGradesPublished { get; init; }
+    public DateTime? GradesPublishedAt { get; init; }
 }
 
 /// <summary>

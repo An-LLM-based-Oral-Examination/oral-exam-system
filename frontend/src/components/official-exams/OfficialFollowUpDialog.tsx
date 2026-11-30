@@ -104,7 +104,7 @@ export function OfficialFollowUpDialog({
             aria-invalid={Boolean(invalid)}
             className={cn(
               ds.field,
-              'mt-1.5 h-10 disabled:bg-slate-100 disabled:text-[#78879a]',
+              'mt-1.5 h-10 disabled:bg-[#EEF3F8] disabled:text-[#1E3A5F]',
               invalid && fieldInvalidClass,
             )}
             onChange={(e) => {

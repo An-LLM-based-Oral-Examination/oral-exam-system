@@ -12,7 +12,7 @@ export function LoadingState({
     <div
       role="status"
       className={cn(
-        'flex min-h-32 items-center justify-center gap-2 text-sm text-[#5b6b84]',
+        'flex min-h-32 items-center justify-center gap-2 text-sm text-[#1E3A5F]',
         className,
       )}
     >

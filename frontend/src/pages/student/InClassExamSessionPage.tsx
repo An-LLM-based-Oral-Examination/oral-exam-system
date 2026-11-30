@@ -633,7 +633,7 @@ export function InClassExamSessionPage() {
           setDrafts(nextDrafts)
           setReRecording(false)
           if (failedChunkCount > 0) {
-            const chunkWarning = `Có ${failedChunkCount} đoạn ghi âm (20 giây) gặp lỗi kết nối khi nhận diện giọng nói nên transcript có thể chưa đầy đủ. Nội dung nhận diện được vẫn được giữ — vui lòng kiểm tra/chỉnh sửa lại hoặc ghi âm lại.`
+            const chunkWarning = `Có ${failedChunkCount} đoạn ghi âm (20 giây) gặp lỗi kết nối khi nhận diện giọng nói nên nội dung ghi nhận có thể chưa đầy đủ. Phần đã nhận diện vẫn được giữ — vui lòng kiểm tra/chỉnh sửa lại hoặc ghi âm lại.`
             setSegmentWarning(chunkWarning)
             toast.warning(chunkWarning)
           }
@@ -985,14 +985,61 @@ export function InClassExamSessionPage() {
 
       const nextSubmitted: Record<string, boolean> = { ...submittedRef.current }
       const serverTranscripts: Record<string, string> = {}
+      const latestRowByQuestion = new Map<
+        string,
+        (typeof mySubmissions)[number] & { turnIndex: number }
+      >()
+      const submittedTurnSet = new Map<string, Set<number>>()
+
       for (const row of mySubmissions) {
-        const key = getTurnKey(row.questionId, row.isFollowUp ? row.followUpIndex || 1 : 0)
+        const turnIndex = row.isFollowUp ? row.followUpIndex || 1 : 0
+        const key = getTurnKey(row.questionId, turnIndex)
         if (row.transcript?.trim()) {
           nextSubmitted[key] = true
           if (!row.isFollowUp) {
             nextSubmitted[row.questionId] = true
           }
           serverTranscripts[key] = row.transcript
+        }
+        const turns = submittedTurnSet.get(row.questionId) ?? new Set<number>()
+        turns.add(turnIndex)
+        submittedTurnSet.set(row.questionId, turns)
+
+        const prev = latestRowByQuestion.get(row.questionId)
+        if (
+          !prev ||
+          turnIndex > prev.turnIndex ||
+          (turnIndex === prev.turnIndex && Boolean(row.nextFollowUpPrompt?.trim()))
+        ) {
+          latestRowByQuestion.set(row.questionId, { ...row, turnIndex })
+        }
+      }
+
+      const maxFollowUpsForShift = latestShift.hasFollowUp
+        ? Math.max(0, latestShift.maxFollowUpQuestions || 0)
+        : 0
+      const reconstructedFollowUps: Record<string, FollowUpTurnState> = {}
+      for (const [qId, latest] of latestRowByQuestion.entries()) {
+        const turns = submittedTurnSet.get(qId)
+        const pendingPrompt = latest.nextFollowUpPrompt?.trim()
+        const nextIndex = latest.turnIndex + 1
+        if (
+          pendingPrompt &&
+          maxFollowUpsForShift > 0 &&
+          nextIndex <= maxFollowUpsForShift &&
+          !turns?.has(nextIndex)
+        ) {
+          reconstructedFollowUps[qId] = {
+            followUpIndex: nextIndex,
+            parentSubmissionId: latest.submissionId,
+            followUpPrompt: pendingPrompt,
+          }
+        } else if (latest.turnIndex > 0) {
+          reconstructedFollowUps[qId] = {
+            followUpIndex: latest.turnIndex,
+            parentSubmissionId: latest.parentSubmissionId ?? null,
+            followUpPrompt: latest.followUpPrompt ?? null,
+          }
         }
       }
 
@@ -1009,6 +1056,18 @@ export function InClassExamSessionPage() {
       setExamEndsAt(resolvedEndsAt)
       setSecondsLeft(Math.max(0, Math.floor((resolvedEndsAt - Date.now()) / 1000)))
       setSubmitted(nextSubmitted)
+      if (Object.keys(reconstructedFollowUps).length > 0) {
+        setFollowUpTurns((current) => {
+          const merged = { ...current }
+          for (const [qId, restored] of Object.entries(reconstructedFollowUps)) {
+            const existing = merged[qId]
+            if (!existing || restored.followUpIndex >= existing.followUpIndex) {
+              merged[qId] = restored
+            }
+          }
+          return merged
+        })
+      }
       setDrafts((current) => {
         const merged = { ...serverTranscripts }
         for (const [k, v] of Object.entries(current)) {
@@ -1567,7 +1626,7 @@ export function InClassExamSessionPage() {
     return (
       <div className="flex min-h-dvh flex-col items-center justify-center gap-3 bg-[#F4FBFD] text-[#0F2854]">
         <LoaderCircle className="size-8 animate-spin text-[#1C4D8D] motion-reduce:animate-none" />
-        <p className="text-sm font-semibold text-[#5b6b84]">
+        <p className="text-sm font-semibold text-[#1E3A5F]">
           Đang đồng bộ bộ câu hỏi và thời gian làm bài từ máy chủ...
         </p>
       </div>
@@ -1580,12 +1639,12 @@ export function InClassExamSessionPage() {
         role="dialog"
         aria-modal="true"
         aria-labelledby="in-class-session-title"
-        className="flex max-h-[calc(100dvh-1.5rem)] w-full max-w-5xl flex-col overflow-y-auto rounded-[22px] border border-[#82aedb]/55 bg-white shadow-[0_24px_60px_rgba(16,32,61,0.22)] sm:max-h-[calc(100dvh-2rem)]"
+        className="flex max-h-[calc(100dvh-1.5rem)] w-full max-w-5xl flex-col overflow-y-auto rounded-[22px] border border-[#9EB7D2] bg-white shadow-[0_24px_60px_rgba(16,32,61,0.22)] sm:max-h-[calc(100dvh-2rem)]"
       >
-        <header className="relative z-20 shrink-0 bg-[linear-gradient(118deg,#0F2854_0%,#1C4D8D_58%,#4988C4_100%)] text-white">
+        <header className="relative z-20 shrink-0 bg-[linear-gradient(118deg,#0F2854_0%,#163E74_58%,#1C4D8D_100%)] text-white">
           <div className="flex items-center justify-between gap-2.5 px-4 py-3.5 sm:px-5">
             <div className="min-w-0">
-              <p className="text-xs font-bold tracking-[0.08em] text-white/75 uppercase">
+              <p className="text-xs font-bold tracking-[0.08em] text-[#E2F1FA] uppercase">
                 {shift.courseCode || shift.className}
               </p>
               <h1 id="in-class-session-title" className="truncate text-base font-bold sm:text-lg">
@@ -1613,14 +1672,14 @@ export function InClassExamSessionPage() {
                   aria-label="Cài đặt phòng thi"
                   aria-expanded={settingsOpen}
                   onClick={() => setSettingsOpen((current) => !current)}
-                  className="flex size-10 items-center justify-center rounded-full border border-white/30 bg-white/10 text-white transition hover:bg-white/20"
+                  className="flex size-10 items-center justify-center rounded-full border border-white/60 bg-white/10 text-white transition hover:bg-white/20"
                 >
                   <Settings className="size-5" />
                 </button>
                 {settingsOpen && (
                   <div
                     data-space-ignore="true"
-                    className="absolute top-12 right-0 z-30 w-72 rounded-2xl border border-[#82aedb]/55 bg-white p-3 text-left text-[#0F2854] shadow-[0_18px_50px_rgba(15,40,84,0.18)]"
+                    className="absolute top-12 right-0 z-30 w-72 rounded-2xl border border-[#9EB7D2] bg-white p-3 text-left text-[#0F2854] shadow-[0_18px_50px_rgba(15,40,84,0.18)]"
                   >
                     <button
                       type="button"
@@ -1635,14 +1694,14 @@ export function InClassExamSessionPage() {
                     >
                       <span>
                         <span className="block text-sm font-semibold">Tự động đọc câu</span>
-                        <span className="mt-1 block text-xs leading-relaxed text-[#5b6b84]">
+                        <span className="mt-1 block text-xs leading-relaxed text-[#1E3A5F]">
                           Đọc câu hỏi khi chuyển câu. Tắt thì không phát giọng nói.
                         </span>
                       </span>
                       <span
                         className={cn(
                           'relative h-6 w-11 shrink-0 rounded-full transition',
-                          autoRead ? 'bg-[#3dce7a]' : 'bg-[#d5deea]',
+                          autoRead ? 'bg-[#16836a]' : 'bg-[#64748b]',
                         )}
                       >
                         <span
@@ -1659,7 +1718,7 @@ export function InClassExamSessionPage() {
             </div>
           </div>
           <div className="flex items-center gap-2.5 border-t border-white/15 px-4 py-2.5 sm:px-5">
-            <span className="text-xs font-bold text-white/90">
+            <span className="text-xs font-bold text-white">
               Câu {questions.length === 0 ? 0 : questionIndex + 1}/{questions.length}
               {maxFollowUps > 0 && currentTurn.followUpIndex > 0
                 ? ` · Phụ ${currentTurn.followUpIndex}/${maxFollowUps}`
@@ -1714,9 +1773,9 @@ export function InClassExamSessionPage() {
               )}
               <div className="flex flex-wrap items-center justify-between gap-2.5">
                 <div className="flex flex-wrap items-center gap-2">
-                  <p className="text-sm font-semibold text-[#5b6b84]">{question.title}</p>
+                  <p className="text-sm font-semibold text-[#1E3A5F]">{question.title}</p>
                   {maxFollowUps > 0 && (
-                    <span className="inline-flex items-center gap-1 rounded-full border border-[#82aedb]/65 bg-[#F4FBFD] px-2.5 py-0.5 text-xs font-bold text-[#1C4D8D]">
+                    <span className="inline-flex items-center gap-1 rounded-full border border-[#9EB7D2] bg-[#F4FBFD] px-2.5 py-0.5 text-xs font-bold text-[#1C4D8D]">
                       <MessageSquarePlus className="size-3.5" />
                       {currentTurn.followUpIndex > 0
                         ? `Câu hỏi phụ ${currentTurn.followUpIndex}/${maxFollowUps}`
@@ -1732,8 +1791,8 @@ export function InClassExamSessionPage() {
                   className={cn(
                     'inline-flex min-h-10 items-center gap-2 rounded-xl border px-3 text-sm font-bold transition',
                     isReadingQuestion
-                      ? 'border-[#ff8fa0] bg-[#fff1f3] text-[#c43b52] hover:bg-[#ffe4e9]'
-                      : 'border-[#4988C4] bg-white text-[#1C4D8D] hover:bg-[#F4FBFD]',
+                      ? 'border-rose-600 bg-[#fff1f3] text-[#9f1239] hover:border-rose-700 hover:bg-[#ffe4e9]'
+                      : 'border-[#4988C4] bg-white text-[#1C4D8D] hover:border-[#1C4D8D] hover:bg-[#F4FBFD]',
                   )}
                 >
                   {isReadingQuestion ? <VolumeX className="size-4" /> : <Volume2 className="size-4" />}
@@ -1744,14 +1803,14 @@ export function InClassExamSessionPage() {
               {currentTurn.followUpIndex > 0 && currentTurn.followUpPrompt ? (
                 <div className="rounded-2xl border border-[#1C4D8D]/40 bg-[#F4FBFD] p-3.5">
                   <p className="text-xs font-bold tracking-[0.06em] text-[#1C4D8D] uppercase">
-                    Câu hỏi phụ #{currentTurn.followUpIndex}/{maxFollowUps} (Phát vấn theo ngữ cảnh)
+                    Câu hỏi phụ #{currentTurn.followUpIndex}/{maxFollowUps} · Phát vấn theo ngữ cảnh
                   </p>
                   <p className="mt-1.5 text-base leading-snug font-semibold text-[#0F2854]">
                     {currentTurn.followUpPrompt}
                   </p>
                 </div>
               ) : (
-                <div className="overflow-hidden rounded-2xl border border-[#82aedb]/55 bg-white">
+                <div className="overflow-hidden rounded-2xl border border-[#9EB7D2] bg-white">
                   <div className="p-3.5">
                     <h2 className="text-[18px] leading-snug font-semibold whitespace-pre-line text-[#0F2854]">
                       <span className="font-semibold">Câu {questionIndex + 1}. </span>
@@ -1780,8 +1839,8 @@ export function InClassExamSessionPage() {
                     className={cn(
                       'flex size-[7.5rem] flex-col items-center justify-center gap-1 rounded-full border text-sm font-bold shadow-[0_12px_28px_rgba(28,77,141,0.16)] transition select-none disabled:opacity-60',
                       isRecordingNow
-                        ? 'border-[#d97788] bg-[#b4233c] text-white shadow-[0_12px_28px_rgba(180,35,60,0.24)]'
-                        : 'border-[#82aedb]/55 bg-[#F4FBFD] text-[#0F2854] hover:bg-[#BDE8F5]',
+                        ? 'border-[#881337] bg-[#b4233c] text-white shadow-[0_12px_28px_rgba(180,35,60,0.24)]'
+                        : 'border-[#7290B0] bg-[#F4FBFD] text-[#0F2854] hover:border-[#1C4D8D] hover:bg-[#BDE8F5]',
                     )}
                   >
                     <Mic className={cn('size-7', isRecordingNow && 'animate-pulse motion-reduce:animate-none')} />
@@ -1799,10 +1858,10 @@ export function InClassExamSessionPage() {
                           : 'Nhấn để bắt đầu ghi âm'}
                   </p>
                   {!isRecordingNow && !isTranscribing && (
-                    <p className="text-center text-xs leading-relaxed text-[#5b6b84]">
+                    <p className="text-center text-xs leading-relaxed text-[#1E3A5F]">
                       Nhấn nút hoặc phím{' '}
                       <kbd className="rounded bg-[#F4FBFD] px-1.5 py-0.5 font-bold text-[#0F2854]">Space</kbd>{' '}
-                      để bật/tắt. Dừng để xem transcript.
+                      để bật/tắt. Dừng để xem nội dung đã ghi.
                     </p>
                   )}
                 </div>
@@ -1812,10 +1871,10 @@ export function InClassExamSessionPage() {
                 <div className="flex flex-col gap-2">
                   <label htmlFor="in-class-transcript" className="text-sm font-semibold text-[#0F2854]">
                     {currentTurn.followUpIndex > 0
-                      ? `Transcript câu trả lời phụ #${currentTurn.followUpIndex}`
-                      : 'Transcript để kiểm tra và chỉnh sửa'}
+                      ? `Nội dung câu trả lời phụ #${currentTurn.followUpIndex}`
+                      : 'Nội dung trả lời để kiểm tra và chỉnh sửa'}
                   </label>
-                  <p className="text-xs leading-relaxed text-[#5b6b84]">
+                  <p className="text-xs leading-relaxed text-[#1E3A5F]">
                     Nội dung chỉnh sửa được lưu khi chuyển câu hoặc nộp bài.
                   </p>
                   {isTranscribing && (
@@ -1889,8 +1948,8 @@ export function InClassExamSessionPage() {
                         className={cn(
                           'flex size-[7.5rem] flex-col items-center justify-center gap-1 rounded-full border text-sm font-bold shadow-[0_12px_28px_rgba(28,77,141,0.16)] transition select-none disabled:opacity-60',
                           isRecordingNow
-                            ? 'border-[#d97788] bg-[#b4233c] text-white shadow-[0_12px_28px_rgba(180,35,60,0.24)]'
-                            : 'border-[#82aedb]/55 bg-[#F4FBFD] text-[#0F2854] hover:bg-[#BDE8F5]',
+                            ? 'border-[#881337] bg-[#b4233c] text-white shadow-[0_12px_28px_rgba(180,35,60,0.24)]'
+                            : 'border-[#7290B0] bg-[#F4FBFD] text-[#0F2854] hover:border-[#1C4D8D] hover:bg-[#BDE8F5]',
                         )}
                       >
                         <Mic
@@ -1931,7 +1990,7 @@ export function InClassExamSessionPage() {
                   aria-live="polite"
                   className="flex items-start gap-2.5 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs font-semibold leading-relaxed text-amber-900"
                 >
-                  <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-600" aria-hidden="true" />
+                  <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-700" aria-hidden="true" />
                   <span>{segmentWarning}</span>
                 </div>
               )}
@@ -1951,7 +2010,7 @@ export function InClassExamSessionPage() {
                 }}
               />
               {(answerError || (useRecorderFallback ? recorder.error : speech.error)) && (
-                <p className="text-sm leading-relaxed text-[#c2415b]">
+                <p className="text-sm leading-relaxed text-[#9f1239]">
                   {answerError || (useRecorderFallback ? recorder.error : speech.error)}
                 </p>
               )}
@@ -2067,7 +2126,7 @@ export function InClassExamSessionPage() {
                 {warnings.map((warning) => <li key={warning}>{warning}</li>)}
               </ul>
             )}
-            <p className="leading-relaxed text-[#5b6b84]">
+            <p className="leading-relaxed text-[#1E3A5F]">
               {warnings.length ? 'Bạn có thể làm tiếp hoặc nộp bài ngay.' : 'Bạn có chắc muốn nộp bài?'}
             </p>
           </div>
@@ -2092,7 +2151,7 @@ export function InClassExamSessionPage() {
           }}
         >
           <div className="space-y-3 text-sm">
-            <p className="leading-relaxed text-[#5b6b84]">{remoteCloseWarning.message}</p>
+            <p className="leading-relaxed text-[#1E3A5F]">{remoteCloseWarning.message}</p>
             <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-amber-900">
               <p className="font-semibold">Các câu chưa kịp nộp lên máy chủ:</p>
               <ul className="mt-1.5 list-disc space-y-1 pl-5">
@@ -2101,7 +2160,7 @@ export function InClassExamSessionPage() {
                 ))}
               </ul>
             </div>
-            <p className="text-xs leading-relaxed text-[#5b6b84]">
+            <p className="text-xs leading-relaxed text-[#1E3A5F]">
               Bản nháp trên trình duyệt không bị xóa để bạn đối chiếu hoặc báo giảng viên nếu cần.
             </p>
           </div>

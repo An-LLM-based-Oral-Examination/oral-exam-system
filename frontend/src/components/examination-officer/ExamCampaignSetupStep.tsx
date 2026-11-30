@@ -20,6 +20,7 @@ import { cn } from '@/lib/utils'
 import { EmptyState } from '@/components/common/EmptyState'
 import { toast } from '@/components/common/toastStore'
 import { userMessage } from '@/lib/userMessage'
+import { formatAttemptTypeLabel } from './eoFormatters'
 import { getLocalTodayDate } from './shiftStaffHelpers'
 
 interface ExamCampaignSetupStepProps {
@@ -121,7 +122,8 @@ export function ExamCampaignSetupStep({
           examAttemptType,
         })),
       })
-      const successMessage = `Đã khởi tạo ${response.createdCount} kỳ thi đợt ${examAttemptType} trong học kỳ ${activeSemester?.code ?? ''}.`
+      const attemptText = formatAttemptTypeLabel(examAttemptType)
+      const successMessage = `Đã khởi tạo ${response.createdCount} đợt ${attemptText} trong học kỳ ${activeSemester?.code ?? ''}.`
       setNotice(successMessage)
       toast.success(successMessage)
       setSelectedCourseIds([])
@@ -136,13 +138,15 @@ export function ExamCampaignSetupStep({
     }
   }
 
+  const attemptLabel = formatAttemptTypeLabel(examAttemptType)
+
   return (
     <section className={ds.section} aria-labelledby="eo-step-1-heading">
       <SectionHeader
         icon={CalendarPlus}
-        title="Bước 1 · Chọn Đợt thi & Môn thi (FE / RE)"
+        title="Khởi tạo đợt thi theo môn học"
         badge={`${eligibleCourses.length} môn`}
-        hint="Chọn học kỳ và đợt thi (FE / RE), hệ thống tự động lấy danh sách môn học để khởi tạo đợt thi và chuyển sang tạo ca thi."
+        hint="Chọn học kỳ và đợt thi, hệ thống tự động lấy danh sách môn học đủ điều kiện để khởi tạo."
         action={
           <button
             type="button"
@@ -157,7 +161,7 @@ export function ExamCampaignSetupStep({
 
       <div className="space-y-4 p-5">
         <div className="grid gap-3 md:grid-cols-3">
-          <label className="grid gap-1.5 text-xs font-bold text-[#52657d]">
+          <label className="grid gap-1.5 text-xs font-bold text-[#1E3A5F]">
             Học kỳ *
             <select
               aria-label="Học kỳ mở kỳ thi"
@@ -174,10 +178,10 @@ export function ExamCampaignSetupStep({
             </select>
           </label>
 
-          <label className="grid gap-1.5 text-xs font-bold text-[#52657d]">
+          <label className="grid gap-1.5 text-xs font-bold text-[#1E3A5F]">
             Đợt thi *
             <select
-              aria-label="Đợt thi FE hoặc RE"
+              aria-label="Chọn đợt thi"
               className={ds.field}
               value={examAttemptType}
               onChange={(event) => {
@@ -185,12 +189,12 @@ export function ExamCampaignSetupStep({
                 setSelectedCourseIds([])
               }}
             >
-              <option value="FE">FE · Thi lần 1 (Final Exam)</option>
-              <option value="RE">RE · Thi lại (Retake Exam)</option>
+              <option value="FE">Thi lần 1</option>
+              <option value="RE">Thi lại</option>
             </select>
           </label>
 
-          <label className="grid gap-1.5 text-xs font-bold text-[#52657d]">
+          <label className="grid gap-1.5 text-xs font-bold text-[#1E3A5F]">
             Ngày thi dự kiến *
             <input
               type="date"
@@ -209,7 +213,7 @@ export function ExamCampaignSetupStep({
               'flex flex-wrap items-center justify-between gap-2 rounded-xl border px-4 py-3 text-sm font-semibold',
               error
                 ? 'border-[#f3c2c8] bg-[#fdecec] text-[#a43d4b]'
-                : 'border-[#b7e4cf] bg-[#effaf6] text-[#176f58]',
+                : 'border-[#b7e4cf] bg-[#effaf6] text-[#146c54]',
             )}
           >
             <span>{error || notice}</span>
@@ -226,7 +230,7 @@ export function ExamCampaignSetupStep({
         )}
 
         {loading ? (
-          <div className="flex items-center justify-center gap-2 py-10 text-sm font-semibold text-[#5b6b84]">
+          <div className="flex items-center justify-center gap-2 py-10 text-sm font-semibold text-[#1E3A5F]">
             <LoaderCircle className="size-5 animate-spin text-[#1C4D8D]" />
             Đang tải các môn học mở trong học kỳ…
           </div>
@@ -239,9 +243,9 @@ export function ExamCampaignSetupStep({
           />
         ) : (
           <>
-            <div className="overflow-x-auto rounded-xl border border-[#d9e8f2]">
+            <div className="overflow-x-auto rounded-xl border border-[#CBD8E6]">
               <table className="w-full min-w-[860px] text-left text-sm">
-                <thead className="bg-[#F4FBFD] text-xs font-bold text-[#5b6b84] uppercase">
+                <thead className="bg-[#F4FBFD] text-xs font-bold text-[#1E3A5F] uppercase">
                   <tr>
                     <th className="w-12 px-4 py-3">
                       <input
@@ -262,12 +266,12 @@ export function ExamCampaignSetupStep({
                     </th>
                     <th className="px-4 py-3">Môn học</th>
                     <th className="px-4 py-3">Cấu trúc &amp; Bộ đề</th>
-                    <th className="px-4 py-3">Follow-up (Trưởng BM)</th>
-                    <th className="px-4 py-3">Đợt FE (Lần 1)</th>
-                    <th className="px-4 py-3">Đợt RE (Thi lại)</th>
+                    <th className="px-4 py-3">Câu hỏi phụ</th>
+                    <th className="px-4 py-3">Thi lần 1</th>
+                    <th className="px-4 py-3">Thi lại</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[#d9e8f2] bg-white">
+                <tbody className="divide-y divide-[#CBD8E6] bg-white">
                   {eligibleCourses.map((course) => {
                     const alreadyHasTarget =
                       examAttemptType === 'FE'
@@ -287,9 +291,11 @@ export function ExamCampaignSetupStep({
                         </td>
                         <td className="px-4 py-3">
                           <strong className="block text-[#0F2854]">{course.courseCode}</strong>
-                          <span className="text-xs text-[#5b6b84]">{course.courseName}</span>
+                          <span className="text-xs font-medium text-[#1E3A5F]">
+                            {course.courseName}
+                          </span>
                         </td>
-                        <td className="px-4 py-3 text-xs text-[#52657d]">
+                        <td className="px-4 py-3 text-xs text-[#1E3A5F]">
                           <div>
                             {course.activeExamStructureName ? (
                               <span className="font-semibold text-[#0F2854]">
@@ -299,17 +305,18 @@ export function ExamCampaignSetupStep({
                               <span className={ds.dangerChip}>Thiếu cấu trúc đề</span>
                             )}
                           </div>
-                          <span className="mt-1 block text-[#5b6b84]">
-                            Bộ đề HANDED_OVER: <strong>{course.handedOverExamSetCount}</strong>
+                          <span className="mt-1 block font-medium text-[#1E3A5F]">
+                            Bộ đề đã bàn giao:{' '}
+                            <strong className="text-[#0F2854]">{course.handedOverExamSetCount}</strong>
                           </span>
                         </td>
                         <td className="px-4 py-3">
                           <span className={ds.infoChip}>
                             {course.hasFollowUp
                               ? `Bật · tối đa ${course.maxFollowUpQuestions} câu`
-                              : 'Tắt (mặc định)'}
+                              : 'Tắt'}
                           </span>
-                          <span className="mt-1 block text-[11px] text-[#687a91]">
+                          <span className="mt-1 block text-[11px] font-medium text-[#1E3A5F]">
                             Do Trưởng BM cấu hình
                           </span>
                         </td>
@@ -317,26 +324,28 @@ export function ExamCampaignSetupStep({
                           {course.feSession ? (
                             <Link
                               to={`/examination-officer/exams/${course.feSession.sessionId}`}
-                              className="inline-flex items-center gap-1 rounded-lg border border-[#b7e4cf] bg-[#effaf6] px-2.5 py-1 text-xs font-bold text-[#176f58] hover:bg-[#dff4eb]"
+                              className="inline-flex items-center gap-1 rounded-lg border border-emerald-600 bg-[#effaf6] px-2.5 py-1 text-xs font-bold text-[#146c54] hover:border-emerald-700 hover:bg-[#dff4eb]"
                             >
-                              <CheckCircle2 className="size-3.5" /> Tạo ca FE ({course.feSession.candidateCount} SV)
+                              <CheckCircle2 className="size-3.5" /> Mở ca Thi lần 1 (
+                              {course.feSession.candidateCount} SV)
                               <ArrowRight className="size-3" />
                             </Link>
                           ) : (
-                            <span className="text-xs text-[#7c8ca1]">Chưa mở</span>
+                            <span className="text-xs font-medium text-[#1E3A5F]">Chưa mở</span>
                           )}
                         </td>
                         <td className="px-4 py-3">
                           {course.reSession ? (
                             <Link
                               to={`/examination-officer/exams/${course.reSession.sessionId}`}
-                              className="inline-flex items-center gap-1 rounded-lg border border-[#82aedb]/55 bg-[#F4FBFD] px-2.5 py-1 text-xs font-bold text-[#1C4D8D] hover:bg-[#e5f2fb]"
+                              className="inline-flex items-center gap-1 rounded-lg border border-[#7290B0] bg-[#F4FBFD] px-2.5 py-1 text-xs font-bold text-[#1C4D8D] hover:border-[#1C4D8D] hover:bg-[#e5f2fb]"
                             >
-                              <CheckCircle2 className="size-3.5" /> Tạo ca RE ({course.reSession.candidateCount} SV)
+                              <CheckCircle2 className="size-3.5" /> Mở ca Thi lại (
+                              {course.reSession.candidateCount} SV)
                               <ArrowRight className="size-3" />
                             </Link>
                           ) : (
-                            <span className="text-xs text-[#7c8ca1]">Chưa mở</span>
+                            <span className="text-xs font-medium text-[#1E3A5F]">Chưa mở</span>
                           )}
                         </td>
                       </tr>
@@ -347,13 +356,13 @@ export function ExamCampaignSetupStep({
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <label className="inline-flex items-center gap-2 text-xs font-semibold text-[#52657d]">
+              <label className="inline-flex items-center gap-2 text-xs font-semibold text-[#1E3A5F]">
                 <input
                   type="checkbox"
                   checked={skipExisting}
                   onChange={(event) => setSkipExisting(event.target.checked)}
                 />
-                Bỏ qua môn đã tồn tại đợt {examAttemptType} (tránh lỗi 409)
+                Bỏ qua môn đã mở đợt {attemptLabel}
               </label>
               <button
                 type="button"
@@ -366,7 +375,7 @@ export function ExamCampaignSetupStep({
                 ) : (
                   <CalendarPlus className="size-4" />
                 )}
-                Khởi tạo {selectedCourseIds.length} kỳ thi đợt {examAttemptType}
+                Khởi tạo {selectedCourseIds.length} đợt {attemptLabel}
               </button>
             </div>
           </>

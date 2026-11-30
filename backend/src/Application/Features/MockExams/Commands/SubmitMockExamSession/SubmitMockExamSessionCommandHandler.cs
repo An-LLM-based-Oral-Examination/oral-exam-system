@@ -213,7 +213,8 @@ public sealed class SubmitMockExamSessionCommandHandler(
                     c.BloomLevel,
                     c.MaxScore,
                     0.0m,
-                    reason
+                    reason,
+                    q.Clo?.CloCode
                 )).ToList() ?? new List<MockExamCriterionScoreDto>();
 
                 var emptyQuestionScore = new MockExamQuestionScoreDto(
@@ -277,7 +278,8 @@ public sealed class SubmitMockExamSessionCommandHandler(
                         c.BloomLevel,
                         c.MaxScore,
                         score,
-                        comment
+                        comment,
+                        q.Clo?.CloCode
                     ));
                 }
 
@@ -541,7 +543,8 @@ public sealed class SubmitMockExamSessionCommandHandler(
                     c.BloomLevel,
                     c.MaxScore,
                     score,
-                    comment
+                    comment,
+                    q.Clo?.CloCode
                 ));
 
                 evalDetails.Add(new AiEvaluationDetail
@@ -1107,6 +1110,22 @@ public sealed class SubmitMockExamSessionCommandHandler(
                 : baseDuration;
             int durationMinutes = Math.Min(computedDuration, baseDuration);
 
+            var sysBufferStr = await _context.SystemConfigs
+                .AsNoTracking()
+                .Where(c => c.Key == "TranscriptBufferSeconds")
+                .Select(c => c.Value)
+                .FirstOrDefaultAsync(lockCt);
+
+            var transcriptBufferSeconds = int.TryParse(sysBufferStr, out var parsedBuffer)
+                ? Math.Clamp(parsedBuffer, 10, 300)
+                : (trackedSession.Course is { TranscriptBufferSeconds: > 0 }
+                    ? Math.Clamp(trackedSession.Course.TranscriptBufferSeconds, 10, 300)
+                    : 60);
+
+            var maxFollowUps = trackedSession.HasFollowUp
+                ? Math.Clamp(trackedSession.Course is { MaxFollowUpQuestions: > 0 } ? trackedSession.Course.MaxFollowUpQuestions : 2, 1, 5)
+                : 0;
+
             var scorecard = new MockExamScorecardDto(
                 SessionId: trackedSession.Id,
                 CourseId: trackedSession.CourseId,
@@ -1120,7 +1139,9 @@ public sealed class SubmitMockExamSessionCommandHandler(
                 IsOverdue: isOverdue,
                 StartedAt: trackedSession.StartedAt,
                 SubmittedAt: submittedAt,
-                Questions: results.Select(r => r.score).ToList()
+                Questions: results.Select(r => r.score).ToList(),
+                TranscriptBufferSeconds: transcriptBufferSeconds,
+                MaxFollowUps: maxFollowUps
             );
 
             return Result<MockExamScorecardDto>.Success(scorecard);

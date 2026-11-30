@@ -82,7 +82,7 @@ const MY_STATUS_TABS: Array<{
   {
     value: 'DRAFT',
     label: 'Bản nháp',
-    countIdleClass: 'bg-[#eef1f5] text-[#52647d]',
+    countIdleClass: 'bg-[#eef1f5] text-[#1E3A5F]',
     dotClass: 'bg-[#7a8aa0]',
   },
   {
@@ -122,7 +122,7 @@ const BLOOM_OPTIONS = [
 ]
 
 const STATUS_META: Record<QuestionApprovalStatus, { label: string; className: string }> = {
-  DRAFT: { label: 'Bản nháp', className: 'border-[#82aedb]/55 bg-[#f3f6fa] text-[#52647d]' },
+  DRAFT: { label: 'Bản nháp', className: 'border-[#9EB7D2] bg-[#f3f6fa] text-[#1E3A5F]' },
   SUBMITTED_FOR_REVIEW: {
     label: 'Chờ duyệt',
     className: 'border-[#ead5a7] bg-[#fff8e9] text-[#8d6118]',
@@ -982,7 +982,7 @@ export function QuestionStudioPage() {
           {!isDepartmentWorkspace && (
           <div
             className={cn(
-              'grid w-full gap-1 rounded-2xl border border-[#82aedb]/55 bg-white/80 p-1 shadow-[inset_0_1px_0_rgba(255,255,255,0.9)]',
+              'grid w-full gap-1 rounded-2xl border border-[#9EB7D2] bg-white p-1 shadow-[inset_0_1px_0_rgba(255,255,255,0.9)]',
               canReviewQuestions ? 'grid-cols-3' : 'grid-cols-2',
             )}
             role="tablist"
@@ -998,13 +998,13 @@ export function QuestionStudioPage() {
                   'group inline-flex h-10 items-center justify-center gap-2 rounded-[14px] px-3 py-2 text-[15px] font-bold transition duration-200',
                   workspace === 'review'
                     ? 'bg-[#1C4D8D] text-white shadow-[0_8px_18px_rgba(28,77,141,0.28)]'
-                    : 'text-[#5f7088] hover:bg-[#F4FBFD] hover:text-[#0F2854]',
+                    : 'text-[#1E3A5F] hover:bg-[#F4FBFD] hover:text-[#0F2854]',
                 )}
               >
                 <ShieldCheck
                   className={cn(
                     'size-4 shrink-0 transition',
-                    workspace === 'review' ? 'text-[#BDE8F5]' : 'text-[#7d8fa3] group-hover:text-[#1C4D8D]',
+                    workspace === 'review' ? 'text-[#BDE8F5]' : 'text-[#1E3A5F] group-hover:text-[#1C4D8D]',
                   )}
                   aria-hidden="true"
                 />
@@ -1032,13 +1032,13 @@ export function QuestionStudioPage() {
                 'group inline-flex h-10 items-center justify-center gap-2 rounded-[14px] px-3 py-2 text-[15px] font-bold transition duration-200',
                 workspace === 'mine'
                   ? 'bg-[#1C4D8D] text-white shadow-[0_8px_18px_rgba(28,77,141,0.28)]'
-                  : 'text-[#5f7088] hover:bg-[#F4FBFD] hover:text-[#0F2854]',
+                  : 'text-[#1E3A5F] hover:bg-[#F4FBFD] hover:text-[#0F2854]',
               )}
             >
               <UserRound
                 className={cn(
                   'size-4 shrink-0 transition',
-                  workspace === 'mine' ? 'text-[#BDE8F5]' : 'text-[#7d8fa3] group-hover:text-[#1C4D8D]',
+                  workspace === 'mine' ? 'text-[#BDE8F5]' : 'text-[#1E3A5F] group-hover:text-[#1C4D8D]',
                 )}
                 aria-hidden="true"
               />
@@ -1053,13 +1053,13 @@ export function QuestionStudioPage() {
                 'group inline-flex h-10 items-center justify-center gap-2 rounded-[14px] px-3 py-2 text-[15px] font-bold transition duration-200',
                 workspace === 'bank'
                   ? 'bg-[#1C4D8D] text-white shadow-[0_8px_18px_rgba(28,77,141,0.28)]'
-                  : 'text-[#5f7088] hover:bg-[#F4FBFD] hover:text-[#0F2854]',
+                  : 'text-[#1E3A5F] hover:bg-[#F4FBFD] hover:text-[#0F2854]',
               )}
             >
               <Library
                 className={cn(
                   'size-4 shrink-0 transition',
-                  workspace === 'bank' ? 'text-[#BDE8F5]' : 'text-[#7d8fa3] group-hover:text-[#1C4D8D]',
+                  workspace === 'bank' ? 'text-[#BDE8F5]' : 'text-[#1E3A5F] group-hover:text-[#1C4D8D]',
                 )}
                 aria-hidden="true"
               />
@@ -1125,8 +1125,8 @@ export function QuestionStudioPage() {
                   title="Chỉ hiển thị câu hỏi do bạn phê duyệt"
                   onClick={() => { setApprovedByMe((value) => !value); setPageNumber(1) }}
                   className={cn('inline-flex h-10 shrink-0 items-center justify-center gap-2.5 whitespace-nowrap rounded-full border px-3 text-sm font-semibold text-[#1C4D8D] transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D]',
-                    approvedByMe ? 'border-[#1C4D8D] bg-[#E7F3FB]' : 'border-[#82aedb] bg-white hover:border-[#1C4D8D]')}>
-                  <span aria-hidden="true" className={cn('relative h-5 w-9 shrink-0 rounded-full transition-colors', approvedByMe ? 'bg-[#1C4D8D]' : 'bg-[#c6d6e6]')}>
+                    approvedByMe ? 'border-[#1C4D8D] bg-[#E7F3FB]' : 'border-[#7290B0] bg-white hover:border-[#1C4D8D]')}>
+                  <span aria-hidden="true" className={cn('relative h-5 w-9 shrink-0 rounded-full transition-colors', approvedByMe ? 'bg-[#1C4D8D]' : 'bg-[#64748b]')}>
                     <span className={cn('absolute top-0.5 left-0.5 size-4 rounded-full bg-white shadow-sm transition-transform motion-reduce:transition-none', approvedByMe && 'translate-x-4')} />
                   </span>
                   Của tôi duyệt
@@ -1190,7 +1190,7 @@ export function QuestionStudioPage() {
                     } else searchInput.onKeyDown(event)
                   }}
                   placeholder="Tìm tiêu đề, nội dung..."
-                  className={cn('h-10 w-full rounded-full border border-[#4988C4] bg-white py-0 pr-4 pl-9 text-sm font-semibold text-[#0F2854] shadow-[0_2px_8px_rgba(23,48,96,0.04)] outline-none placeholder:font-medium placeholder:text-[#8aa0b8] focus:border-[#4988C4] focus:ring-2 focus:ring-[#1C4D8D]/15', workspace === 'bank' && 'pr-10')}
+                  className={cn('h-10 w-full rounded-full border border-[#4988C4] bg-white py-0 pr-4 pl-9 text-sm font-semibold text-[#0F2854] shadow-[0_2px_8px_rgba(23,48,96,0.04)] outline-none placeholder:font-medium placeholder:text-[#27476E] focus:border-[#4988C4] focus:ring-2 focus:ring-[#1C4D8D]/15', workspace === 'bank' && 'pr-10')}
                 />
                 {workspace === 'bank' && (
                   <button
@@ -1200,7 +1200,7 @@ export function QuestionStudioPage() {
                       searchInput.change('')
                       setIsBankSearchOpen(false)
                     }}
-                    className="absolute right-2 top-1/2 flex size-7 -translate-y-1/2 items-center justify-center rounded-full text-[#5b6b84] hover:text-[#1C4D8D]"
+                    className="absolute right-2 top-1/2 flex size-7 -translate-y-1/2 items-center justify-center rounded-full text-[#1E3A5F] hover:text-[#1C4D8D]"
                   >
                     <X className="size-4" aria-hidden="true" />
                   </button>
@@ -1237,7 +1237,7 @@ export function QuestionStudioPage() {
           {showActionToolbar && (
             <div
               className={cn(
-                'flex flex-wrap items-center gap-2 border-b border-[#82aedb]/55 bg-[#F4FBFD] px-4 py-3 sm:px-6',
+                'flex flex-wrap items-center gap-2 border-b border-[#9EB7D2] bg-[#F4FBFD] px-4 py-3 sm:px-6',
                 workspace === 'mine' ? undefined : 'border-t-0',
               )}
             >
@@ -1247,7 +1247,7 @@ export function QuestionStudioPage() {
                     type="button"
                     onClick={toggleAllDrafts}
                     disabled={draftQuestions.length === 0}
-                    className="inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-[#4988C4] bg-white px-3 text-xs font-bold text-[#5b6b84] transition duration-200 hover:-translate-y-0.5 hover:bg-white disabled:cursor-not-allowed disabled:opacity-45 motion-reduce:transform-none"
+                    className="inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-[#4988C4] bg-white px-3 text-xs font-bold text-[#1E3A5F] transition duration-200 hover:-translate-y-0.5 hover:bg-white disabled:cursor-not-allowed disabled:opacity-45 motion-reduce:transform-none"
                   >
                     {allSelectableDraftsChecked ? (
                       <X className="size-3.5" aria-hidden="true" />
@@ -1277,7 +1277,7 @@ export function QuestionStudioPage() {
                     type="button"
                     onClick={toggleAllReviewQuestions}
                     disabled={approvablePendingQuestions.length === 0}
-                    className="inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-[#4988C4] bg-white px-3 text-xs font-bold text-[#5b6b84] transition duration-200 hover:-translate-y-0.5 hover:bg-white disabled:cursor-not-allowed disabled:opacity-45 motion-reduce:transform-none"
+                    className="inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-[#4988C4] bg-white px-3 text-xs font-bold text-[#1E3A5F] transition duration-200 hover:-translate-y-0.5 hover:bg-white disabled:cursor-not-allowed disabled:opacity-45 motion-reduce:transform-none"
                   >
                     <Check className="size-3.5" aria-hidden="true" />
                     {allApprovableChecked ? 'Bỏ chọn' : 'Chọn tất cả'}
@@ -1311,7 +1311,7 @@ export function QuestionStudioPage() {
         {isLoading ? (
           <div className="flex min-h-72 flex-col items-center justify-center px-5 text-center">
             <LoaderCircle className="size-7 animate-spin text-[#1C4D8D] motion-reduce:animate-none" />
-            <p className="mt-3 text-sm font-semibold text-[#5b6b84]">
+            <p className="mt-3 text-sm font-semibold text-[#1E3A5F]">
               Đang tải ngân hàng câu hỏi...
             </p>
           </div>
@@ -1424,7 +1424,7 @@ export function QuestionStudioPage() {
                             'rounded-full px-2 py-1 text-xs font-bold',
                             selfSubmitted
                               ? 'bg-[#fff4df] text-[#8d6118]'
-                              : 'bg-[#f1f3f6] text-[#52647d]',
+                              : 'bg-[#f1f3f6] text-[#1E3A5F]',
                           )}
                         >
                           {selfSubmitted ? 'Của bạn · Không thể tự duyệt' : 'Giảng viên gửi'}
@@ -1436,7 +1436,7 @@ export function QuestionStudioPage() {
                               'rounded-full px-2 py-1 text-xs font-bold',
                               selfSubmitted || isOwned
                                 ? 'bg-[#eaf9f4] text-[#17745b]'
-                                : 'bg-[#f1f3f6] text-[#6f7c8e]',
+                                : 'bg-[#f1f3f6] text-[#1E3A5F]',
                             )}
                           >
                             {selfSubmitted || isOwned ? 'Của bạn' : 'Giảng viên khác'}
@@ -1447,7 +1447,7 @@ export function QuestionStudioPage() {
                     <h3 className="mt-1 line-clamp-2 text-sm leading-snug wrap-anywhere font-bold text-[#0F2854]">
                       {question.title}
                     </h3>
-                    <p className="mt-1 text-xs text-[#8794a6]">
+                    <p className="mt-1 text-xs text-[#1E3A5F]">
                       {workspace === 'bank' && question.approvedAt
                         ? `Ngày duyệt ${formatDate(question.approvedAt)}`
                         : `Tạo ngày ${formatDate(question.createdAt)}`} · Nguồn{' '}
@@ -1467,7 +1467,7 @@ export function QuestionStudioPage() {
                       'inline-flex min-h-9 items-center justify-center gap-1.5 rounded-xl border px-3 text-xs font-bold transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D]',
                       isViewing
                         ? 'border-[#1C4D8D] bg-[#1C4D8D] text-white'
-                        : 'border-[#4988C4] bg-white text-[#49617f] hover:border-[#4988C4] hover:bg-[#4988C4]/18',
+                        : 'border-[#4988C4] bg-white text-[#1E3A5F] hover:border-[#4988C4] hover:bg-[#4988C4]/18',
                     )}
                   >
                     <Eye className="size-3.5" aria-hidden="true" />
@@ -1518,7 +1518,7 @@ export function QuestionStudioPage() {
             event.preventDefault()
             void submitForReview()
           }}>
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#82aedb]/55 bg-[#F4FBFD] px-3 py-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#9EB7D2] bg-[#F4FBFD] px-3 py-2.5">
               <p className="text-sm font-semibold text-[#0F2854]">{selectedQuestions.length} bản nháp được chọn</p>
               <span className={ds.infoChip}>{selectedQuestions[0]?.courseCode}</span>
             </div>
@@ -1546,7 +1546,7 @@ export function QuestionStudioPage() {
                   {selectedQuestion.courseCode}
                 </span>
                 {selectedQuestion.cloCode && (
-                  <span className="inline-flex items-center rounded-full border border-[#82aedb]/55 bg-[#F4FBFD] px-2 py-0.5 text-xs font-bold text-[#1C4D8D]">
+                  <span className="inline-flex items-center rounded-full border border-[#9EB7D2] bg-[#F4FBFD] px-2 py-0.5 text-xs font-bold text-[#1C4D8D]">
                     {selectedQuestion.cloCode}
                   </span>
                 )}
@@ -1556,7 +1556,7 @@ export function QuestionStudioPage() {
                     className={cn(
                       'inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-bold',
                       selectedQuestion.isActive
-                        ? 'border-[#b7e4cf] bg-[#e8f8f1] text-[#16836a]'
+                        ? 'border-[#b7e4cf] bg-[#e8f8f1] text-[#14765e]'
                         : 'border-[#e5c5d4] bg-[#fff2f7] text-[#963b66]',
                     )}
                   >
@@ -1564,7 +1564,7 @@ export function QuestionStudioPage() {
                   </span>
                 )}
                 {detailIndex >= 0 && (
-                  <span className="text-[11px] font-semibold text-[#7a8aa0]">
+                  <span className="text-[11px] font-semibold text-[#1E3A5F]">
                     {detailIndex + 1}/{questions.length}
                   </span>
                 )}
@@ -1620,7 +1620,7 @@ export function QuestionStudioPage() {
                           type="button"
                           disabled={isSubmitting || isMutatingQuestion}
                           onClick={() => setIsDeleteConfirmOpen(true)}
-                          className="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl border border-[#efc8cc] bg-[#fff2f3] px-3 text-xs font-bold text-[#a93d48] transition duration-200 hover:-translate-y-0.5 hover:bg-[#fde4e7] disabled:cursor-not-allowed disabled:opacity-60 motion-reduce:transform-none"
+                          className="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl border border-rose-500 bg-[#fff2f3] px-3 text-xs font-bold text-[#a93d48] transition duration-200 hover:-translate-y-0.5 hover:bg-[#fde4e7] disabled:cursor-not-allowed disabled:opacity-60 motion-reduce:transform-none"
                         >
                           <Trash2 className="size-3.5 shrink-0" />
                           Thu hồi bản nháp
@@ -1655,8 +1655,8 @@ export function QuestionStudioPage() {
                     className={cn(
                       'inline-flex h-10 w-full items-center justify-center gap-2 rounded-xl border px-4 text-sm font-bold transition duration-200 hover:-translate-y-0.5 disabled:cursor-not-allowed disabled:opacity-60 motion-reduce:transform-none',
                       selectedQuestion.isActive
-                        ? 'border-[#efc8cc] bg-[#fff2f3] text-[#a93d48] hover:bg-[#fde4e7]'
-                        : 'border-[#b7e4cf] bg-[#e8f8f1] text-[#16836a] hover:bg-[#d8f3e7]',
+                        ? 'border-rose-500 bg-[#fff2f3] text-[#a93d48] hover:bg-[#fde4e7]'
+                        : 'border-emerald-600 bg-[#e8f8f1] text-[#14765e] hover:bg-[#d8f3e7]',
                     )}
                   >
                     {isMutatingQuestion ? (
@@ -1693,7 +1693,7 @@ export function QuestionStudioPage() {
                           type="button"
                           disabled={isReviewing}
                           onClick={() => void handleReviewDecision('NEEDS_REVISION')}
-                          className="inline-flex h-10 items-center justify-center gap-1 rounded-xl bg-[#b86b14] px-2 text-xs font-bold text-white transition duration-200 hover:-translate-y-0.5 hover:bg-[#96550d] disabled:cursor-not-allowed disabled:opacity-50 motion-reduce:transform-none"
+                          className="inline-flex h-10 items-center justify-center gap-1 rounded-xl bg-[#96550d] px-2 text-xs font-bold text-white transition duration-200 hover:-translate-y-0.5 hover:bg-[#7c440a] disabled:cursor-not-allowed disabled:opacity-50 motion-reduce:transform-none"
                         >
                           <RefreshCw className="size-3.5 shrink-0" />
                           Yêu cầu sửa
@@ -1717,7 +1717,7 @@ export function QuestionStudioPage() {
           {isDetailLoading ? (
             <div className="flex min-h-[50vh] flex-col items-center justify-center">
               <LoaderCircle className="size-7 animate-spin text-[#1C4D8D] motion-reduce:animate-none" />
-              <p className="mt-3 text-sm font-semibold text-[#708096]">
+              <p className="mt-3 text-sm font-semibold text-[#1E3A5F]">
                 Đang tải chi tiết...
               </p>
             </div>
@@ -1744,7 +1744,7 @@ export function QuestionStudioPage() {
 
               {canReviewQuestions &&
                 selectedQuestion.approvalStatus === 'SUBMITTED_FOR_REVIEW' && (
-                  <section className={cn('space-y-2 rounded-2xl border border-[#82aedb]/55 bg-[#F4FBFD] p-4', ds.panelShadow)}>
+                  <section className={cn('space-y-2 rounded-2xl border border-[#9EB7D2] bg-[#F4FBFD] p-4', ds.panelShadow)}>
                     <TextareaField
                       label="Nhận xét thẩm định"
                       error={reviewNotesError}

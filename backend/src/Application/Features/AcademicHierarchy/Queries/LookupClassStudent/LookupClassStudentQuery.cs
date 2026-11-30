@@ -17,7 +17,7 @@ public sealed class LookupClassStudentQueryHandler(IApplicationDbContext context
     : IRequestHandler<LookupClassStudentQuery, Result<ClassStudentLookupDto>>
 {
     private static readonly Regex StudentCodePattern = new(
-        "^[A-Z]{2}[0-9]{6}$",
+        @"^(?=.*\d)[A-Z0-9]{4,20}$",
         RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
     public async Task<Result<ClassStudentLookupDto>> Handle(
@@ -36,7 +36,7 @@ public sealed class LookupClassStudentQueryHandler(IApplicationDbContext context
             var email = term.ToLowerInvariant();
             match = await context.Users
                 .AsNoTracking()
-                .Where(user => user.Email == email || user.Email == term)
+                .Where(user => user.Email.ToLower() == email)
                 .Select(user => new UserMatch(user.Id, user.FullName, user.Email, user.StudentCode, user.Role, user.IsActive))
                 .FirstOrDefaultAsync(cancellationToken);
         }
@@ -50,7 +50,7 @@ public sealed class LookupClassStudentQueryHandler(IApplicationDbContext context
 
             match = await context.Users
                 .AsNoTracking()
-                .Where(user => user.StudentCode == code || user.StudentCode == term)
+                .Where(user => user.StudentCode != null && user.StudentCode.ToUpper() == code)
                 .Select(user => new UserMatch(user.Id, user.FullName, user.Email, user.StudentCode, user.Role, user.IsActive))
                 .FirstOrDefaultAsync(cancellationToken);
         }

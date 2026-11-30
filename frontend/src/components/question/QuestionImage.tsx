@@ -59,7 +59,7 @@ export function QuestionImage({
         <button
           type="button"
           onClick={() => setIsExpanded(true)}
-          className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[#c4d8ec] px-2.5 py-1.5 text-xs font-semibold text-[#1C4D8D] hover:bg-[#f4faff] focus-visible:outline-2"
+          className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[#7290B0] px-2.5 py-1.5 text-xs font-semibold text-[#1C4D8D] hover:bg-[#f4faff] focus-visible:outline-2"
         >
           <Maximize2 className="size-3.5" aria-hidden="true" />
           {triggerLabel}
@@ -68,7 +68,7 @@ export function QuestionImage({
         className={cn(
           'overflow-hidden',
           framed &&
-            'rounded-2xl border border-[#82aedb]/55 bg-[#F8FBFE] p-2 shadow-[0_6px_20px_rgba(31,61,105,0.05)]',
+            'rounded-2xl border border-[#9EB7D2] bg-[#F8FBFE] p-2 shadow-[0_6px_20px_rgba(31,61,105,0.05)]',
           fillHeight && 'relative flex h-full min-h-0 flex-col',
           className,
         )}
@@ -110,7 +110,7 @@ export function QuestionImage({
           </button>
         </div>
         {showCaption && caption ? (
-          <figcaption className="relative z-10 mt-auto shrink-0 px-1 pb-1 text-center text-xs leading-relaxed text-[#5b6b84]">
+          <figcaption className="relative z-10 mt-auto shrink-0 px-1 pb-1 text-center text-xs leading-relaxed text-[#1E3A5F]">
             {caption}
           </figcaption>
         ) : null}
@@ -131,7 +131,7 @@ export function QuestionImage({
               type="button"
               onClick={() => setIsExpanded(false)}
               aria-label="Đóng hình phóng to"
-              className="absolute right-4 top-4 flex size-10 items-center justify-center rounded-full border border-white/35 bg-white/15 text-white shadow-lg transition hover:bg-white/25 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white sm:right-7 sm:top-7"
+              className="absolute right-4 top-4 flex size-10 items-center justify-center rounded-full border border-white/60 bg-white/15 text-white shadow-lg transition hover:bg-white/25 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white sm:right-7 sm:top-7"
             >
               <X className="size-5" />
             </button>

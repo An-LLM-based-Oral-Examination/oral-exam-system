@@ -119,7 +119,31 @@ public class Task09OfficialAuthorizationTests
     {
         await using var context = Context();
         var actor = Actor(role);
-        var (_, _, shift) = await Seed(context, actor);
+        var (course, session, shift) = await Seed(context, actor);
+        var student = Actor(UserRole.Student);
+        var examSet = new ExamSet
+        {
+            Id = Guid.NewGuid(),
+            CourseId = course.Id,
+            StructureId = session.ExamStructureId ?? Guid.NewGuid(),
+            SessionId = session.Id,
+            SetCode = "TASK09-PUB-01",
+            Status = ExamSetStatus.HandedOver,
+            IsActive = true
+        };
+        context.Users.Add(student);
+        context.ExamSets.Add(examSet);
+        context.StudentExamTickets.Add(new StudentExamTicket
+        {
+            Id = Guid.NewGuid(),
+            ShiftId = shift.Id,
+            StudentId = student.Id,
+            ExamSetId = examSet.Id,
+            SeatNumber = 1,
+            Status = ExamTicketStatus.Scheduled
+        });
+        await context.SaveChangesAsync();
+
         var examinerId = shift.ExaminerUserId;
         var result = await new PublishExamShiftCommandHandler(context).Handle(new(shift.Id, actor.Id, role), default);
         result.IsSuccess.Should().Be(role == UserRole.ExaminationOfficer);

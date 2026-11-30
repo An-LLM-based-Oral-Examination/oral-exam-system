@@ -168,7 +168,7 @@ export function WaveformPlayer({
           setPlaybackErrorKey(null)
           return nextUrl
         } catch (error) {
-          setRefreshError(userMessage(error, 'Không thể làm mới liên kết âm thanh R2.'))
+          setRefreshError(userMessage(error, 'Không thể làm mới liên kết bản ghi âm.'))
           return null
         } finally {
           setRefreshingUrl(false)
@@ -287,9 +287,9 @@ export function WaveformPlayer({
   return (
     <section
       aria-labelledby="evidence-audio-title"
-      className="overflow-hidden rounded-2xl border border-[#82aedb]/55 bg-white shadow-[0_10px_34px_rgba(31,61,105,0.06)]"
+      className="overflow-hidden rounded-2xl border border-[#9EB7D2] bg-white shadow-[0_8px_22px_rgba(31,61,105,0.06)]"
     >
-      <div className="flex flex-col gap-3 border-b border-[#82aedb]/55 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
+      <div className="flex flex-col gap-3 border-b border-[#CBD8E6] px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
         <div className="flex min-w-0 items-center gap-3">
           <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-[#4988C4]/16 text-[#1C4D8D]">
             <FileAudio2 className="size-[18px]" aria-hidden="true" />
@@ -298,7 +298,7 @@ export function WaveformPlayer({
             <h3 id="evidence-audio-title" className="text-sm font-bold text-[#0F2854]">
               Bằng chứng âm thanh gốc
             </h3>
-            <p className="mt-0.5 truncate font-mono text-xs font-semibold text-[#527099]">
+            <p className="mt-0.5 truncate font-mono text-xs font-semibold text-[#1E3A5F]">
               {fileName}
             </p>
           </div>
@@ -307,7 +307,7 @@ export function WaveformPlayer({
         {effectiveHash ? (
           <span className="inline-flex w-fit items-center gap-1.5 rounded-full border border-[#bfe9dc] bg-[#effbf7] px-2.5 py-1 text-xs font-bold text-[#14745d]">
             <ShieldCheck className="size-3.5" aria-hidden="true" />
-            SHA-256 đã ghi nhận
+            Mã xác thực toàn vẹn đã ghi nhận
           </span>
         ) : (
           <span className="inline-flex w-fit items-center gap-1.5 rounded-full border border-[#f1dec0] bg-[#fff9ed] px-2.5 py-1 text-xs font-bold text-[#956319]">
@@ -318,11 +318,11 @@ export function WaveformPlayer({
 
       <div className="space-y-4 p-4 sm:p-5">
         {activeAudioUrl ? (
-          <div className="rounded-2xl border border-[#82aedb]/55 bg-[linear-gradient(135deg,#BDE8F5,#edf5ff)] p-4">
-            <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-sm font-semibold text-[#3e5f89]">
+          <div className="rounded-2xl border border-[#9EB7D2] bg-[linear-gradient(135deg,#BDE8F5,#edf5ff)] p-4">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-sm font-semibold text-[#1E3A5F]">
               <span className="flex items-center gap-2">
                 <Volume2 className="size-4 text-[#1C4D8D]" aria-hidden="true" />
-                Nghe lại bản ghi trên Cloudflare R2
+                Nghe lại bản ghi âm
               </span>
               <div className="flex flex-wrap items-center gap-2">
                 {canRefresh &&
@@ -337,13 +337,13 @@ export function WaveformPlayer({
                     {refreshingUrl ? 'Đang làm mới…' : 'Làm mới liên kết âm thanh'}
                   </button>
                 ) : null}
-                <label className="inline-flex items-center gap-2 text-xs font-bold text-[#527099]">
+                <label className="inline-flex items-center gap-2 text-xs font-bold text-[#1C4D8D]">
                   Tốc độ
                   <select
                     value={playbackRate}
                     onChange={(event) => setPlaybackRate(Number(event.target.value))}
-                    className="rounded-lg border border-[#4988C4] bg-white px-2 py-1 text-xs font-bold text-[#2c4d78] outline-none focus:border-[#4988C4] focus:ring-2 focus:ring-[#4988C4]/30"
-                    aria-label="Tốc độ phát audio"
+                    className="rounded-lg border border-[#4988C4] bg-white px-2 py-1 text-xs font-bold text-[#0F2854] outline-none focus:border-[#4988C4] focus:ring-2 focus:ring-[#4988C4]/30"
+                    aria-label="Tốc độ phát bản ghi âm"
                   >
                     <option value={1}>1.0x</option>
                     <option value={1.25}>1.25x</option>
@@ -353,23 +353,23 @@ export function WaveformPlayer({
               </div>
             </div>
 
-            <div className="rounded-xl border border-[#82aedb]/55 bg-white/75 px-3 py-2">
+            <div className="rounded-xl border border-[#9EB7D2] bg-white px-3 py-2">
               <canvas
                 ref={canvasRef}
                 className="h-16 w-full"
                 aria-label="Dạng sóng của bản ghi âm"
                 role="img"
               />
-              <div className="mt-1 flex items-center gap-2 text-xs text-[#7185a1]" aria-live="polite">
+              <div className="mt-1 flex items-center gap-2 text-xs text-[#1E3A5F]" aria-live="polite">
                 {(waveformState === 'loading' || refreshingUrl) && (
                   <LoaderCircle className="size-3 animate-spin" />
                 )}
                 {refreshingUrl
-                  ? 'Liên kết âm thanh hết hạn, đang cấp lại đường dẫn R2 mới…'
+                  ? 'Liên kết bản ghi âm hết hạn, đang tải lại…'
                   : waveformState === 'loading'
                     ? 'Đang phân tích dạng sóng…'
                     : waveformState === 'unavailable'
-                      ? 'Không thể dựng dạng sóng từ URL hiện tại; vẫn có thể nghe audio hoặc làm mới liên kết.'
+                      ? 'Không thể hiển thị dạng sóng lúc này; bạn vẫn có thể nghe lại bản ghi âm hoặc làm mới liên kết.'
                       : waveformState === 'ready'
                         ? `${duration > 0 ? `${duration.toFixed(1)} giây` : 'Đã sẵn sàng'} · ${Math.round(progress * 100)}%`
                         : null}
@@ -382,7 +382,7 @@ export function WaveformPlayer({
                 className="mt-2.5 rounded-xl border border-[#f3c2c8] bg-[#fdecec] px-3 py-2 text-xs font-semibold text-[#a43d4b]"
               >
                 {refreshError ||
-                  'Không thể phát âm thanh (liên kết ký tạm thời có thể đã hết hạn sau 15 phút). Nhấn “Làm mới liên kết âm thanh” để thử lại.'}
+                  'Không thể phát bản ghi âm vì liên kết nghe lại có thể đã hết hạn. Nhấn “Làm mới liên kết âm thanh” để thử lại.'}
               </p>
             ) : null}
 
@@ -397,7 +397,7 @@ export function WaveformPlayer({
               onEnded={() => setProgress(1)}
               onError={handleAudioError}
             >
-              Trình duyệt của bạn không hỗ trợ phát tệp âm thanh WebM.
+              Trình duyệt của bạn không hỗ trợ phát tệp âm thanh này.
             </audio>
           </div>
         ) : (
@@ -422,12 +422,12 @@ export function WaveformPlayer({
           />
         )}
 
-        <div className="rounded-xl border border-[#82aedb]/55 bg-white px-3 py-2.5">
-          <p className="text-xs font-bold tracking-[0.08em] text-[#7e8da1] uppercase">
-            Mã băm toàn vẹn
+        <div className="rounded-xl border border-[#9EB7D2] bg-white px-3 py-2.5">
+          <p className="text-xs font-bold tracking-[0.08em] text-[#1E3A5F] uppercase">
+            Mã xác thực toàn vẹn
           </p>
-          <p className="mt-1 font-mono text-xs leading-relaxed break-all text-[#465a75]">
-            {effectiveHash ?? 'Không có dữ liệu SHA-256 để đối chiếu.'}
+          <p className="mt-1 font-mono text-xs leading-relaxed break-all text-[#1E3A5F]">
+            {effectiveHash ?? 'Chưa có mã xác thực toàn vẹn để đối chiếu.'}
           </p>
         </div>
       </div>

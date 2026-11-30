@@ -120,6 +120,7 @@ export interface QuestionFilters {
   pageNumber?: number
   pageSize?: number
   bankReadyOnly?: boolean
+  excludeRealExamSets?: boolean
 }
 
 export interface CreateDraftQuestionRequest {
@@ -162,7 +163,8 @@ export interface UpdateQuestionDraftRequest {
 
 export interface GeneratedQuestionDraft {
   tempId: string
-  cloCode: string
+  cloId?: string | null
+  cloCode?: string | null
   title: string
   content: string
   imageUrl?: string | null

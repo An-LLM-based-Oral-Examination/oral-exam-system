@@ -82,9 +82,9 @@ describe('AdminConfigsPage — MF-01 Configs Validation & Management (M3)', () =
     expect(MF01_CONFIG_RULES.MaxPracticeFollowUpQuestions.min).toBe(1)
     expect(MF01_CONFIG_RULES.MaxPracticeFollowUpQuestions.max).toBe(5)
     expect(MF01_CONFIG_RULES.MinMixedPracticeQuestions.min).toBe(3)
-    expect(MF01_CONFIG_RULES.MinMixedPracticeQuestions.max).toBe(10)
+    expect(MF01_CONFIG_RULES.MinMixedPracticeQuestions.max).toBe(50)
     expect(MF01_CONFIG_RULES.MaxMixedPracticeQuestions.min).toBe(3)
-    expect(MF01_CONFIG_RULES.MaxMixedPracticeQuestions.max).toBe(10)
+    expect(MF01_CONFIG_RULES.MaxMixedPracticeQuestions.max).toBe(50)
     expect(MF01_CONFIG_RULES.MaxPracticeQuestionsPerSession.min).toBe(1)
     expect(MF01_CONFIG_RULES.MaxPracticeQuestionsPerSession.max).toBe(50)
     expect(MF01_CONFIG_RULES.MaxPracticeQuestionsPerSession.defaultValue).toBe('10')
@@ -103,6 +103,8 @@ describe('AdminConfigsPage — MF-01 Configs Validation & Management (M3)', () =
 
     await waitFor(() => {
       expect(mockGetSystemConfigs).toHaveBeenCalled()
+      expect(screen.getByRole('heading', { name: 'Cấu hình luyện tập' })).toBeInTheDocument()
+      expect(screen.queryByText(/MF-01/i)).toBeNull()
       expect(screen.getAllByText('TranscriptBufferSeconds').length).toBeGreaterThan(0)
     })
     expect(screen.queryByText('MaxPracticeFollowUpQuestions')).not.toBeInTheDocument()
@@ -421,7 +423,7 @@ describe('AdminConfigsPage — MF-01 Configs Validation & Management (M3)', () =
     fireEvent.click(screen.getByRole('button', { name: 'Làm mới' }))
     await waitFor(() => {
       expect(
-        screen.getByText('Chưa có tham số hệ thống nào trong bảng system_configs.'),
+        screen.getByText('Chưa có tham số cấu hình luyện tập nào.'),
       ).toBeInTheDocument()
     })
 
@@ -430,7 +432,7 @@ describe('AdminConfigsPage — MF-01 Configs Validation & Management (M3)', () =
     await waitFor(() => {
       expect(screen.getByRole('link', { name: 'Đăng nhập lại' })).toHaveAttribute('href', '/login')
       expect(
-        screen.queryByText('Chưa có tham số hệ thống nào trong bảng system_configs.'),
+        screen.queryByText('Chưa có tham số cấu hình luyện tập nào.'),
       ).toBeNull()
     })
 
@@ -451,7 +453,7 @@ describe('AdminConfigsPage — MF-01 Configs Validation & Management (M3)', () =
       expect(alert).toHaveTextContent('Không thể tải danh sách cấu hình hệ thống.')
       expect(alert).not.toHaveTextContent(/Npgsql|42703|secret_col/i)
       expect(
-        screen.queryByText('Chưa có tham số hệ thống nào trong bảng system_configs.'),
+        screen.queryByText('Chưa có tham số cấu hình luyện tập nào.'),
       ).toBeNull()
     })
 
@@ -555,5 +557,86 @@ describe('AdminConfigsPage — MF-01 Configs Validation & Management (M3)', () =
           'Số lượng câu hỏi luyện tập tối đa trong một phiên đơn mức độ (1 đến 50 câu, mặc định 10).',
       })
     })
+  })
+
+  it('11. M1-3: MaxMixedPracticeQuestions & MinMixedPracticeQuestions chấp nhận tới 50 và từ chối 51', async () => {
+    mockUpdateSystemConfig.mockResolvedValueOnce({
+      id: 'cfg-3',
+      key: 'MaxMixedPracticeQuestions',
+      value: '50',
+      description: 'Số câu hỏi tối đa trong phiên Progressive/Mixed (1 đến 50 câu, >= Min).',
+      updatedAt: '2026-11-29T00:00:00Z',
+    })
+
+    render(
+      <MemoryRouter>
+        <AdminConfigsPage />
+      </MemoryRouter>,
+    )
+
+    await waitFor(() => {
+      expect(screen.getAllByText('MaxMixedPracticeQuestions').length).toBeGreaterThan(0)
+    })
+
+    fireEvent.click(
+      screen.getAllByRole('button', { name: 'Chỉnh sửa MaxMixedPracticeQuestions' })[0],
+    )
+    const input = screen.getByLabelText(/Giá trị cấu hình/i)
+
+    fireEvent.change(input, { target: { value: '51' } })
+    fireEvent.click(screen.getByRole('button', { name: /lưu cấu hình/i }))
+    expect(screen.getByText(/phải nằm trong khoảng từ 3 đến 50/i)).toBeInTheDocument()
+    expect(mockUpdateSystemConfig).not.toHaveBeenCalled()
+
+    fireEvent.change(input, { target: { value: '50' } })
+    fireEvent.click(screen.getByRole('button', { name: /lưu cấu hình/i }))
+    await waitFor(() => {
+      expect(mockUpdateSystemConfig).toHaveBeenCalledWith(
+        'MaxMixedPracticeQuestions',
+        expect.objectContaining({
+          value: '50',
+        }),
+      )
+    })
+  })
+
+  it('12. M1-3: Chặn cận dưới 2 cho MinMixedPracticeQuestions và MaxMixedPracticeQuestions (3..50)', async () => {
+    expect(MF01_CONFIG_RULES.MinMixedPracticeQuestions.validate?.(2, initialMF01Configs)).toBe(
+      'Giá trị [MinMixedPracticeQuestions] phải nằm trong khoảng từ 3 đến 50.',
+    )
+    expect(MF01_CONFIG_RULES.MaxMixedPracticeQuestions.validate?.(2, initialMF01Configs)).toBe(
+      'Giá trị [MaxMixedPracticeQuestions] phải nằm trong khoảng từ 3 đến 50.',
+    )
+
+    render(
+      <MemoryRouter>
+        <AdminConfigsPage />
+      </MemoryRouter>,
+    )
+
+    await waitFor(() => {
+      expect(screen.getAllByText('MinMixedPracticeQuestions').length).toBeGreaterThan(0)
+    })
+
+    fireEvent.click(
+      screen.getAllByRole('button', { name: 'Chỉnh sửa MinMixedPracticeQuestions' })[0],
+    )
+    fireEvent.change(screen.getByLabelText(/Giá trị cấu hình/i), { target: { value: '2' } })
+    fireEvent.click(screen.getByRole('button', { name: /lưu cấu hình/i }))
+    expect(screen.getByText(/phải nằm trong khoảng từ 3 đến 50/i)).toBeInTheDocument()
+    expect(mockUpdateSystemConfig).not.toHaveBeenCalled()
+
+    fireEvent.keyDown(window, { key: 'Escape' })
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    })
+
+    fireEvent.click(
+      screen.getAllByRole('button', { name: 'Chỉnh sửa MaxMixedPracticeQuestions' })[0],
+    )
+    fireEvent.change(screen.getByLabelText(/Giá trị cấu hình/i), { target: { value: '2' } })
+    fireEvent.click(screen.getByRole('button', { name: /lưu cấu hình/i }))
+    expect(screen.getByText(/phải nằm trong khoảng từ 3 đến 50/i)).toBeInTheDocument()
+    expect(mockUpdateSystemConfig).not.toHaveBeenCalled()
   })
 })

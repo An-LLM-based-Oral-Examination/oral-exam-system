@@ -468,4 +468,56 @@ describe('InClassExamSessionPage M3 UX hardening', () => {
       'Bản nháp câu 1 chưa kịp nộp trước khi FINALIZED',
     )
   })
+
+  it('M5-3: reconstructs pending followUpTurns on F5 reload from my-submissions nextFollowUpPrompt', async () => {
+    const activeShift = buildShift({
+      status: 'ACTIVE',
+      hasFollowUp: true,
+      maxFollowUpQuestions: 2,
+      questionCount: 1,
+    })
+    vi.mocked(inClassShiftService.getStudentShift).mockResolvedValue(activeShift)
+    vi.mocked(inClassShiftService.resumeStudentShift).mockResolvedValue({
+      questions: [QUESTIONS[0]],
+      joinedAt: new Date(Date.now() - 120_000).toISOString(),
+      examEndsAt: new Date(Date.now() + 900_000).toISOString(),
+      remainingSeconds: 900,
+      timedOut: false,
+      status: 'IN_PROGRESS',
+    })
+    vi.mocked(inClassShiftService.listStudentResults).mockResolvedValue([
+      {
+        submissionId: 'sub-main-f5',
+        questionId: QUESTIONS[0].questionId,
+        title: QUESTIONS[0].title,
+        content: QUESTIONS[0].content,
+        transcript: 'Phân vùng tương đương chia miền đầu vào thành các lớp.',
+        aiScore: null,
+        aiFeedback: null,
+        finalScore: null,
+        lecturerNotes: null,
+        status: 'SUBMITTED',
+        isFollowUp: false,
+        followUpIndex: 0,
+        parentSubmissionId: null,
+        followUpPrompt: null,
+        nextFollowUpPrompt: 'Hãy cho một ví dụ áp dụng phân vùng tương đương cho tuổi từ 18–60?',
+      },
+    ])
+
+    const router = createMemoryRouter(
+      [
+        { path: '/in-class-exam/session', element: <InClassExamSessionPage /> },
+        { path: '/in-class-exam', element: <PortalProbe /> },
+      ],
+      { initialEntries: ['/in-class-exam/session?shiftId=shift-m3-1'] },
+    )
+    render(<RouterProvider router={router} />)
+
+    expect(
+      await screen.findByText('Hãy cho một ví dụ áp dụng phân vùng tương đương cho tuổi từ 18–60?'),
+    ).toBeInTheDocument()
+    const fuTextarea = screen.getByLabelText(/Nội dung câu trả lời phụ #1/i) as HTMLTextAreaElement
+    expect(fuTextarea.disabled).toBe(false)
+  })
 })

@@ -56,7 +56,7 @@ const MIC_STATUS: Record<MicState, { title: string; helper: string; color: strin
   idle: {
     title: 'Chưa kiểm tra micro',
     helper: 'Nói thử một câu trước khi vào ca.',
-    color: 'text-[#5d6d83]',
+    color: 'text-[#1E3A5F]',
     dot: 'bg-[#9aa9bc]',
   },
   checking: {
@@ -74,19 +74,19 @@ const MIC_STATUS: Record<MicState, { title: string; helper: string; color: strin
   ready: {
     title: 'Micro đã sẵn sàng',
     helper: 'Đã thu được giọng nói.',
-    color: 'text-[#16836a]',
+    color: 'text-[#14765e]',
     dot: 'bg-[#33c391] shadow-[0_0_8px_rgba(51,195,145,0.65)]',
   },
   error: {
     title: 'Không thể truy cập micro',
     helper: 'Hãy cấp quyền micro rồi kiểm tra lại.',
-    color: 'text-[#cf4b61]',
+    color: 'text-[#b8344b]',
     dot: 'bg-[#ed6075]',
   },
   unsupported: {
     title: 'Trình duyệt chưa hỗ trợ kiểm tra',
     helper: 'Thử Chrome hoặc Edge phiên bản mới.',
-    color: 'text-[#a26812]',
+    color: 'text-[#855209]',
     dot: 'bg-[#e1a13f]',
   },
 }
@@ -102,21 +102,22 @@ function examDurationMinutesOf(shift: InClassShift) {
 
 const SHIFT_STATUS = {
   SCHEDULED: { label: 'Ca chưa mở', chip: 'border-[#e6d3ad] bg-[#fdf7ea] text-[#8d6118]' },
-  ACTIVE: { label: 'Đang mở', chip: 'border-[#b7e4cf] bg-[#e8f8f1] text-[#16836a]' },
-  FINALIZED: { label: 'Đã khóa · Chốt điểm', chip: 'border-[#82aedb]/65 bg-[#eef5fb] text-[#0F2854]' },
-  CLOSED: { label: 'Hết giờ · Đã đóng ca', chip: 'border-[#cbd6e4] bg-[#f3f6fa] text-[#42556f]' },
+  ACTIVE: { label: 'Đang mở', chip: 'border-[#b7e4cf] bg-[#e8f8f1] text-[#14765e]' },
+  FINALIZED: { label: 'Đã khóa · Chốt điểm', chip: 'border-[#9EB7D2] bg-[#eef5fb] text-[#0F2854]' },
+  CLOSED: { label: 'Hết giờ · Đã đóng ca', chip: 'border-[#cbd6e4] bg-[#f3f6fa] text-[#1E3A5F]' },
 } as const
 
 const MY_PARTICIPATION_STATUS: Record<string, { label: string; chip: string }> = {
-  JOINED: { label: 'Đang làm bài', chip: 'border-[#82aedb]/65 bg-[#F4FBFD] text-[#1C4D8D]' },
-  IN_PROGRESS: { label: 'Đang làm bài', chip: 'border-[#82aedb]/65 bg-[#F4FBFD] text-[#1C4D8D]' },
-  SUBMITTED: { label: 'Đang chấm AI', chip: 'border-[#82aedb]/65 bg-[#F4FBFD] text-[#1C4D8D]' },
-  GRADING: { label: 'Đang chấm AI', chip: 'border-[#82aedb]/65 bg-[#F4FBFD] text-[#1C4D8D]' },
-  AI_GRADED: { label: 'Đã chấm AI', chip: 'border-[#b7e4cf] bg-[#e8f8f1] text-[#16836a]' },
-  GRADED: { label: 'Đã chấm AI', chip: 'border-[#b7e4cf] bg-[#e8f8f1] text-[#16836a]' },
-  AUDITED: { label: 'Đã hậu kiểm', chip: 'border-[#b7e4cf] bg-[#e8f8f1] text-[#16836a]' },
-  FINALIZED: { label: 'Đã khóa · Chốt điểm', chip: 'border-[#82aedb]/65 bg-[#eef5fb] text-[#0F2854]' },
-  COMPLETED: { label: 'Đã nộp bài', chip: 'border-[#b7e4cf] bg-[#e8f8f1] text-[#16836a]' },
+  JOINED: { label: 'Đang làm bài', chip: 'border-[#9EB7D2] bg-[#F4FBFD] text-[#1C4D8D]' },
+  IN_PROGRESS: { label: 'Đang làm bài', chip: 'border-[#9EB7D2] bg-[#F4FBFD] text-[#1C4D8D]' },
+  SUBMITTED: { label: 'Đang chấm AI', chip: 'border-[#9EB7D2] bg-[#F4FBFD] text-[#1C4D8D]' },
+  GRADING: { label: 'Đang chấm AI', chip: 'border-[#9EB7D2] bg-[#F4FBFD] text-[#1C4D8D]' },
+  AI_GRADED: { label: 'Đã chấm AI', chip: 'border-[#b7e4cf] bg-[#e8f8f1] text-[#14765e]' },
+  GRADED: { label: 'Đã chấm AI', chip: 'border-[#b7e4cf] bg-[#e8f8f1] text-[#14765e]' },
+  AUDITED: { label: 'Đã hậu kiểm', chip: 'border-[#b7e4cf] bg-[#e8f8f1] text-[#14765e]' },
+  FINALIZED: { label: 'Đã khóa · Chốt điểm', chip: 'border-[#9EB7D2] bg-[#eef5fb] text-[#0F2854]' },
+  COMPLETED: { label: 'Đã nộp bài', chip: 'border-[#b7e4cf] bg-[#e8f8f1] text-[#14765e]' },
+  ABSENT: { label: 'Vắng mặt', chip: 'border-[#f0c5c9] bg-[#fff5f6] text-[#a43c47]' },
 }
 
 function formatExamWindow(shift: InClassShift) {
@@ -201,7 +202,7 @@ const STATUS_FILTERS: Array<{
   {
     value: 'FINALIZED',
     label: 'Đã có kết quả',
-    countIdleClass: 'bg-[#eef1f5] text-[#52647d]',
+    countIdleClass: 'bg-[#eef1f5] text-[#1E3A5F]',
     dotClass: 'bg-[#7a8aa0]',
   },
 ]
@@ -398,6 +399,10 @@ export function StudentInClassExamPage() {
   )
 
   const openJoin = useCallback((shift: InClassShift, mode: 'enter' | 'resume' = 'enter') => {
+    if ((shift.myParticipationStatus ?? '').toUpperCase() === 'ABSENT') {
+      setError('Bạn đã được đánh dấu vắng mặt trong ca này và không thể tham gia.')
+      return
+    }
     if (participationDone(shift.myParticipationStatus)) {
       setError('Bạn đã hoàn thành ca này và không thể tham gia lại.')
       return
@@ -641,9 +646,15 @@ export function StudentInClassExamPage() {
     if (!target) return
 
     const timer = window.setTimeout(() => {
+      const isAbsent = target.myParticipationStatus?.toUpperCase() === 'ABSENT'
       if (resultId && target.status === 'FINALIZED' && participationDone(target.myParticipationStatus)) {
         void openResults(target)
-      } else if (shiftId && target.status === 'ACTIVE' && !participationDone(target.myParticipationStatus)) {
+      } else if (
+        shiftId &&
+        target.status === 'ACTIVE' &&
+        !participationDone(target.myParticipationStatus) &&
+        !isAbsent
+      ) {
         const status = target.myParticipationStatus?.toUpperCase()
         openJoin(target, status === 'JOINED' || status === 'IN_PROGRESS' ? 'resume' : 'enter')
       }
@@ -766,7 +777,7 @@ export function StudentInClassExamPage() {
           extras={
             <>
               <BannerFact icon={KeyRound}>
-                Nhập mã OTP 6 chữ số trong popup
+                Nhập mã vào phòng 6 chữ số
               </BannerFact>
               <BannerFact icon={Mic2}>
                 Kiểm tra micro trước khi vào
@@ -857,7 +868,7 @@ export function StudentInClassExamPage() {
 
         <div className={cn(ds.sectionBody, 'space-y-4 border-t-0 pt-4')}>
           {loading ? (
-            <div className="flex items-center gap-2 text-sm font-semibold text-[#5b6b84]">
+            <div className="flex items-center gap-2 text-sm font-semibold text-[#1E3A5F]">
               <LoaderCircle className="size-4 animate-spin text-[#1C4D8D]" />
               Đang tải ca kiểm tra…
             </div>
@@ -868,7 +879,7 @@ export function StudentInClassExamPage() {
               description={orderedShifts.length ? "Chọn trạng thái khác để xem danh sách ca." : classId ? "Các ca do giảng viên tạo cho lớp sẽ hiển thị tại đây." : "Tham gia lớp học phần để xem các ca kiểm tra."}
             />
           ) : (
-            <ul className="divide-y divide-[#4988C4]/25 overflow-hidden rounded-2xl border border-[#82aedb]/55">
+            <ul className="divide-y divide-[#CBD8E6] overflow-hidden rounded-2xl border border-[#9EB7D2]">
               {filteredShifts.map((shift) => {
                 const alreadyDone = participationDone(shift.myParticipationStatus)
                 const myStatusKey = (shift.myParticipationStatus ?? '').toUpperCase()
@@ -918,6 +929,10 @@ export function StudentInClassExamPage() {
                           </div>
                         )}
                       </div>
+                    ) : myStatusKey === 'ABSENT' ? (
+                      <div className="inline-flex min-h-10 w-full items-center justify-center gap-2 rounded-xl border border-[#f0c5c9] bg-[#fff5f6] px-4 text-sm font-bold text-[#a43c47]">
+                        Vắng mặt · Không thể tham gia
+                      </div>
                     ) : shift.status === 'ACTIVE' ? (
                       <div>
                         <button
@@ -930,11 +945,11 @@ export function StudentInClassExamPage() {
                         </button>
                       </div>
                     ) : shift.status === 'FINALIZED' ? (
-                      <p className="text-xs font-semibold text-[#6f7f93]">
+                      <p className="text-xs font-semibold text-[#1E3A5F]">
                         Đã khóa sổ điểm · Chưa tham gia
                       </p>
                     ) : (
-                      <p className="text-xs font-semibold text-[#6f7f93]">
+                      <p className="text-xs font-semibold text-[#1E3A5F]">
                         {shift.status === 'SCHEDULED' ? 'Ca chưa mở' : 'Hết giờ · Ca đã đóng'}
                       </p>
                     )}
@@ -991,24 +1006,24 @@ export function StudentInClassExamPage() {
                   ? 'border-[#c2415b] bg-[#fff7f8]'
                   : otpComplete
                   ? 'border-[#b7e4cf] bg-[linear-gradient(180deg,#f3fbf7_0%,#e8f8f1_100%)]'
-                  : 'border-[#82aedb]/55 bg-[linear-gradient(180deg,#f7fbfe_0%,#eef5fb_100%)]',
+                  : 'border-[#9EB7D2] bg-[linear-gradient(180deg,#f7fbfe_0%,#eef5fb_100%)]',
               )}
             >
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
                   <p className="text-[11px] font-bold tracking-[0.12em] text-[#1C4D8D] uppercase">
-                    Mã vào ca · {OTP_LENGTH} số
+                    Mã vào phòng · {OTP_LENGTH} chữ số
                   </p>
-                  <p className="mt-1 text-sm font-semibold text-[#5b6b84]">
-                    Nhập đúng mã đang chiếu trên màn hình giảng viên.
+                  <p className="mt-1 text-sm font-semibold text-[#1E3A5F]">
+                    Nhập đúng mã vào phòng đang chiếu trên màn hình giảng viên.
                   </p>
                 </div>
                 <span
                   className={cn(
                     'inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-bold',
                     otpComplete
-                      ? 'border-[#b7e4cf] bg-white text-[#16836a]'
-                      : 'border-[#82aedb]/55 bg-white text-[#1C4D8D]',
+                      ? 'border-[#b7e4cf] bg-white text-[#0f765b]'
+                      : 'border-[#9EB7D2] bg-white text-[#1C4D8D]',
                   )}
                 >
                   <KeyRound className="size-3" aria-hidden="true" />
@@ -1019,7 +1034,7 @@ export function StudentInClassExamPage() {
               <div
                 className="mt-3 flex items-center justify-center gap-2 sm:gap-2.5"
                 role="group"
-                aria-label={`Nhập mã OTP ${OTP_LENGTH} số`}
+                aria-label={`Nhập mã vào phòng ${OTP_LENGTH} chữ số`}
               >
                 {otpDigits.map((digit, index) => (
                   <input
@@ -1044,7 +1059,7 @@ export function StudentInClassExamPage() {
                       'focus:border-[#1C4D8D] focus:ring-2 focus:ring-[#4988C4]/25',
                       digit
                         ? 'border-[#4988C4] bg-[#f4f9fd]'
-                        : 'border-[#82aedb]/70',
+                        : 'border-[#7290B0]',
                       otpError && fieldInvalidClass,
                       entering && 'opacity-60',
                     )}
@@ -1064,7 +1079,7 @@ export function StudentInClassExamPage() {
                     ? 'border-[#c2415b] bg-[#fff7f8]'
                     : micState === 'error'
                     ? 'border-[#f3c2c8] bg-[#fdecec]'
-                    : 'border-[#82aedb]/55 bg-[#F4FBFD]',
+                    : 'border-[#9EB7D2] bg-[#F4FBFD]',
               )}
             >
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -1075,7 +1090,7 @@ export function StudentInClassExamPage() {
                       ? 'Chưa nghe thấy giọng nói'
                       : micStatus.title}
                   </p>
-                  <p className="mt-1 text-xs leading-relaxed text-[#5b6b84]">
+                  <p className="mt-1 text-xs leading-relaxed text-[#1E3A5F]">
                     {micState === 'error' && micIssue === 'silent'
                       ? 'Hãy nói gần micro một câu ngắn rồi thử lại.'
                       : micState === 'ready' && micName
@@ -1148,17 +1163,17 @@ export function StudentInClassExamPage() {
           maxHeight="max-h-[min(40rem,92dvh)]"
         >
           {resultsLoading ? (
-            <p className="flex items-center gap-2 text-sm text-[#5b6b84]"><LoaderCircle className="size-4 animate-spin text-[#1C4D8D]" /> Đang tải kết quả...</p>
+            <p className="flex items-center gap-2 text-sm text-[#1E3A5F]"><LoaderCircle className="size-4 animate-spin text-[#1C4D8D]" /> Đang tải kết quả...</p>
           ) : results.length === 0 ? (
             <EmptyState compact icon={ClipboardCheck} title="Chưa có bài nộp trong ca này" />
           ) : (
             <div className="space-y-3">
-              <div className="rounded-2xl border border-[#82aedb]/55 bg-white px-4 py-3">
+              <div className="rounded-2xl border border-[#9EB7D2] bg-white px-4 py-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <p className="text-[11px] font-bold tracking-[0.06em] text-[#5b6b84] uppercase">
+                  <p className="text-[11px] font-bold tracking-[0.06em] text-[#1E3A5F] uppercase">
                     Điểm cả bài
                   </p>
-                  <span className="rounded-full border border-[#82aedb]/55 bg-[#F4FBFD] px-2.5 py-0.5 text-xs font-bold text-[#1C4D8D]">
+                  <span className="rounded-full border border-[#9EB7D2] bg-[#F4FBFD] px-2.5 py-0.5 text-xs font-bold text-[#1C4D8D]">
                     {resultsShift.status === 'FINALIZED' || resultsShift.isLocked
                       ? 'Đã khóa · Chốt điểm'
                       : 'Chờ giảng viên chốt sổ'}
@@ -1180,7 +1195,7 @@ export function StudentInClassExamPage() {
                   return (
                     <li
                       key={item.submissionId}
-                      className="rounded-2xl border border-[#82aedb]/55 bg-white p-3.5"
+                      className="rounded-2xl border border-[#9EB7D2] bg-white p-3.5"
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <p className="text-[11px] font-bold tracking-[0.04em] text-[#1C4D8D] uppercase">
@@ -1189,7 +1204,7 @@ export function StudentInClassExamPage() {
                             : `Câu ${mainNo}`}
                         </p>
                         <div className="flex items-center gap-2">
-                          <span className="rounded-full bg-[#F4FBFD] px-2 py-0.5 text-[11px] font-semibold text-[#5b6b84]">
+                          <span className="rounded-full bg-[#F4FBFD] px-2 py-0.5 text-[11px] font-semibold text-[#1E3A5F]">
                             {resultRowStatusLabel(
                               item.status,
                               resultsShift.status === 'FINALIZED' || Boolean(resultsShift.isLocked),
@@ -1209,12 +1224,12 @@ export function StudentInClassExamPage() {
                         </p>
                       )}
                       {item.transcript && (
-                        <p className="mt-2 text-sm leading-relaxed text-[#33445f]">
+                        <p className="mt-2 text-sm leading-relaxed text-[#0F2854]">
                           {item.transcript}
                         </p>
                       )}
                       {item.aiFeedback && (
-                        <p className="mt-2 text-sm leading-relaxed text-[#5b6b84]">
+                        <p className="mt-2 text-sm leading-relaxed text-[#1E3A5F]">
                           AI: {item.aiFeedback}
                         </p>
                       )}

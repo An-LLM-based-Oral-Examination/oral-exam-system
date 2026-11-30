@@ -535,7 +535,7 @@ public class AdversarialMilestone3ChallengerTests
 
     #region 4. Rà soát logic handler: chặn trùng đơn & gán department_head tự động
 
-    [Fact(DisplayName = "ADV-22: Handler tự động gán Trưởng Bộ Môn (department_head) khi có user role department_head active")]
+    [Fact(DisplayName = "ADV-22: Handler để AssignedTo = null ở bước 1 và gửi thông báo tới Trưởng Bộ Môn (department_head) active")]
     public async Task Handler_Must_Auto_Assign_Active_DepartmentHead()
     {
         using var context = CreateDbContext();
@@ -552,11 +552,12 @@ public class AdversarialMilestone3ChallengerTests
         var result = await handler.Handle(command, CancellationToken.None);
 
         result.IsSuccess.Should().BeTrue();
-        result.Value.AssignedTo.Should().Be(deptHead.Id);
-        result.Value.AssignedToName.Should().Be(deptHead.FullName);
+        result.Value.AssignedTo.Should().BeNull();
+        result.Value.AssignedToName.Should().BeNull();
+        (await context.Notifications.AnyAsync(n => n.UserId == deptHead.Id && n.RelatedEntityId == result.Value.Id)).Should().BeTrue();
     }
 
-    [Fact(DisplayName = "ADV-23: Handler tự động fallback sang admin khi không có department_head active")]
+    [Fact(DisplayName = "ADV-23: Handler vẫn tạo đơn với AssignedTo = null khi không có department_head active")]
     public async Task Handler_Must_Fail_When_DepartmentHead_Inactive()
     {
         using var context = CreateDbContext();
@@ -576,8 +577,9 @@ public class AdversarialMilestone3ChallengerTests
 
         var result = await handler.Handle(command, CancellationToken.None);
 
-        result.IsSuccess.Should().BeFalse();
-        result.Error.Should().Contain("Không tìm thấy người phụ trách");
+        result.IsSuccess.Should().BeTrue();
+        result.Value.AssignedTo.Should().BeNull();
+        result.Value.AssignedToName.Should().BeNull();
     }
 
     [Fact(DisplayName = "ADV-24: Handler PHẢI chặn nộp trùng đơn khi đơn cũ đang có trạng thái PENDING")]

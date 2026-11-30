@@ -43,9 +43,9 @@ public sealed class GetPracticeRuntimeConfigQueryHandler(IApplicationDbContext c
             .Where(c => ConfigKeys.Contains(c.Key))
             .ToDictionaryAsync(c => c.Key, c => c.Value, cancellationToken);
 
-        var minMixed = ReadInt(configs, "MinMixedPracticeQuestions", defaultValue: 3, min: 1, max: 10);
-        var maxMixed = ReadInt(configs, "MaxMixedPracticeQuestions", defaultValue: 10, min: minMixed, max: 20);
-        var maxPerSession = ReadInt(configs, "MaxPracticeQuestionsPerSession", defaultValue: 10, min: 1, max: 20);
+        var minMixed = ReadInt(configs, "MinMixedPracticeQuestions", defaultValue: 3, min: 3, max: 50);
+        var maxMixed = ReadInt(configs, "MaxMixedPracticeQuestions", defaultValue: 10, min: minMixed, max: 50);
+        var maxPerSession = ReadInt(configs, "MaxPracticeQuestionsPerSession", defaultValue: 10, min: 1, max: 50);
         var maxFollowUps = ReadInt(configs, "MaxPracticeFollowUpQuestions", defaultValue: 2, min: 1, max: 5);
         var timeoutMinutes = ReadInt(configs, "SessionInactivityTimeoutMinutes", defaultValue: 5, min: 1, max: 60);
 

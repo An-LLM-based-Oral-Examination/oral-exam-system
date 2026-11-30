@@ -5,17 +5,17 @@ import { studentCardTone } from './studentCardTones'
 import { ds } from './system'
 
 const bannerFactTone = {
-  blue: 'border-[#82aedb]/50 bg-[#4988C4]/30 text-[#EAF6FF]',
+  blue: 'border-[#7CB0E0] bg-[#4988C4]/30 text-[#EAF6FF]',
   amber: 'border-[#f3d19a]/45 bg-[#c26a12]/28 text-[#FFF4E4]',
   green: 'border-[#9ddec4]/45 bg-[#16836a]/28 text-[#E7FFF6]',
   violet: 'border-[#c4afe8]/45 bg-[#6d4cc4]/28 text-[#F3ECFF]',
 } as const
 
 const calmBannerFactTone = {
-  blue: 'border-[#0F2854]/10 bg-[#F4FBFD] text-[#1C4D8D]',
-  amber: 'border-[#f3ddb0] bg-[#fff8eb] text-[#9a6b12]',
-  green: 'border-[#b7e4cf] bg-[#e8f8f1] text-[#16836a]',
-  violet: 'border-[#0F2854]/10 bg-[#F8FBFD] text-[#0F2854]',
+  blue: 'border-[#9EB7D2] bg-[#F4FBFD] text-[#1C4D8D]',
+  amber: 'border-[#f3ddb0] bg-[#fff8eb] text-[#855209]',
+  green: 'border-[#b7e4cf] bg-[#e8f8f1] text-[#14765e]',
+  violet: 'border-[#9EB7D2] bg-[#F8FBFD] text-[#0F2854]',
 } as const
 
 export function BannerFact({
@@ -38,7 +38,7 @@ export function BannerFact({
           : cn('rounded-full py-1.5 font-semibold', bannerFactTone[tone]),
       )}
     >
-      {Icon ? <Icon className="size-3.5 shrink-0 opacity-95" strokeWidth={1.5} aria-hidden="true" /> : null}
+      {Icon ? <Icon className="size-3.5 shrink-0 opacity-95" strokeWidth={1.9} aria-hidden="true" /> : null}
       {children}
     </span>
   )
@@ -77,7 +77,7 @@ export function PageBanner({
     <section
       className={cn(
         isCalm
-          ? 'relative overflow-hidden rounded-2xl border border-[#0F2854]/10 bg-white'
+          ? 'relative overflow-hidden rounded-2xl border border-[#9EB7D2] bg-white'
           : ds.banner,
         className,
       )}
@@ -108,11 +108,11 @@ export function PageBanner({
             <span
               className={
                 isCalm
-                  ? 'inline-flex w-fit items-center gap-2 rounded-lg border border-[#0F2854]/10 bg-[#F4FBFD] px-2.5 py-1 text-xs font-medium text-[#1C4D8D]'
+                  ? 'inline-flex w-fit items-center gap-2 rounded-lg border border-[#9EB7D2] bg-[#F4FBFD] px-2.5 py-1 text-xs font-medium text-[#1C4D8D]'
                   : ds.bannerChip
               }
             >
-              {Icon ? <Icon className="size-4" strokeWidth={1.5} aria-hidden="true" /> : null}
+              {Icon ? <Icon className="size-4" strokeWidth={1.9} aria-hidden="true" /> : null}
               {eyebrow}
             </span>
           ) : null}
@@ -126,7 +126,7 @@ export function PageBanner({
             {title}
           </h1>
           {description ? (
-            <p className={isCalm ? 'mt-2 max-w-3xl text-sm leading-relaxed text-[#5b6b84]' : ds.bannerText}>
+            <p className={isCalm ? 'mt-2 max-w-3xl text-sm leading-relaxed text-[#1E3A5F]' : ds.bannerText}>
               {description}
             </p>
           ) : null}
@@ -206,7 +206,7 @@ export function SectionHeader({
           <span
             className={
               isCalm
-                ? 'rounded-md border border-[#0F2854]/10 bg-white px-2 py-0.5 text-xs font-medium text-[#1C4D8D] tabular-nums'
+                ? 'rounded-md border border-[#9EB7D2] bg-white px-2 py-0.5 text-xs font-medium text-[#1C4D8D] tabular-nums'
                 : ds.sectionBadge
             }
           >
@@ -220,7 +220,7 @@ export function SectionHeader({
     <div
       className={cn(
         isCalm
-          ? 'rounded-t-2xl border-b border-[#0F2854]/10 bg-[#F8FBFD] px-5 py-3.5 sm:px-6'
+          ? 'rounded-t-2xl border-b border-[#CBD8E6] bg-[#F8FBFD] px-5 py-3.5 sm:px-6'
           : ds.sectionHeader,
         action && 'flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between',
         className,
@@ -232,11 +232,11 @@ export function SectionHeader({
             <span
               className={
                 isCalm
-                  ? 'flex size-8 shrink-0 items-center justify-center rounded-lg border border-[#0F2854]/10 bg-white text-[#1C4D8D]'
+                  ? 'flex size-8 shrink-0 items-center justify-center rounded-lg border border-[#9EB7D2] bg-white text-[#1C4D8D]'
                   : ds.sectionIconWrap
               }
             >
-              <Icon className={ds.sectionIcon} strokeWidth={1.5} aria-hidden="true" />
+              <Icon className={ds.sectionIcon} strokeWidth={1.9} aria-hidden="true" />
             </span>
           ) : null}
           <TitleTag

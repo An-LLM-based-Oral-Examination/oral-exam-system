@@ -194,8 +194,8 @@ public class CreateAppealCommandHandlerTests
         return (student, deptHead, ticket, submission);
     }
 
-    [Fact(DisplayName = "1. Handle nộp đơn phúc khảo thành công và tự động gán Trưởng Bộ Môn (department_head)")]
-    public async Task Handle_Should_Create_Appeal_And_Auto_Assign_DepartmentHead()
+    [Fact(DisplayName = "1. Handle nộp đơn phúc khảo thành công và giữ AssignedTo = null ở bước 1 (chưa gán trước cho Officer/TBM)")]
+    public async Task Handle_Should_Create_Appeal_And_Leave_AssignedTo_Null()
     {
         using var context = CreateDbContext();
         var (student, deptHead, ticket, submission) = await SeedDataAsync(context);
@@ -215,14 +215,17 @@ public class CreateAppealCommandHandlerTests
         result.Value.TicketId.Should().Be(ticket.Id);
         result.Value.StudentId.Should().Be(student.Id);
         result.Value.Status.Should().Be(AppealStatus.Pending);
-        result.Value.AssignedTo.Should().Be(deptHead.Id);
-        result.Value.AssignedToName.Should().Be(deptHead.FullName);
+        result.Value.AssignedTo.Should().BeNull();
+        result.Value.AssignedToName.Should().BeNull();
         result.Value.OriginalScore.Should().Be(6.50m);
 
         var savedAppeal = await context.AppealRequests.FirstOrDefaultAsync(a => a.Id == result.Value.Id);
         savedAppeal.Should().NotBeNull();
         savedAppeal!.Status.Should().Be(AppealStatus.Pending);
-        savedAppeal.AssignedTo.Should().Be(deptHead.Id);
+        savedAppeal.AssignedTo.Should().BeNull();
+
+        var notified = await context.Notifications.AnyAsync(n => n.UserId == deptHead.Id && n.RelatedEntityId == savedAppeal.Id);
+        notified.Should().BeTrue();
     }
 
     [Fact(DisplayName = "2. Handle trả về Failure khi vé thi không tồn tại")]
@@ -344,13 +347,13 @@ public class CreateAppealCommandHandlerTests
         result.Error.Should().Contain("đã tồn tại và đang chờ xử lý");
     }
 
-    [Fact(DisplayName = "5. Handle tự động gán Quản trị viên (admin) nếu hệ thống chưa có Trưởng Bộ Môn")]
-    public async Task Handle_Should_Fail_When_No_DepartmentHead()
+    [Fact(DisplayName = "5. Handle vẫn nộp đơn thành công với AssignedTo = null ngay cả khi hệ thống chưa có Trưởng Bộ Môn hay Khảo thí")]
+    public async Task Handle_Should_Succeed_With_Null_AssignedTo_When_No_DepartmentHead_Or_Officer()
     {
         using var context = CreateDbContext();
         var (student, deptHead, ticket, _) = await SeedDataAsync(context);
 
-        // Xóa hoặc đổi role deptHead thành lecturer
+        // Đổi role deptHead thành lecturer để không có Officer hay DeptHead nào
         deptHead.Role = UserRole.Lecturer;
 
         var admin = new User
@@ -374,8 +377,9 @@ public class CreateAppealCommandHandlerTests
 
         var result = await handler.Handle(command, CancellationToken.None);
 
-        result.IsSuccess.Should().BeFalse();
-        result.Error.Should().Contain("Không tìm thấy người phụ trách");
+        result.IsSuccess.Should().BeTrue();
+        result.Value.AssignedTo.Should().BeNull();
+        result.Value.AssignedToName.Should().BeNull();
     }
 
     [Theory(DisplayName = "6. Handle trả về Failure khi vé thi chưa ở trạng thái PUBLISHED hoặc LOCKED")]

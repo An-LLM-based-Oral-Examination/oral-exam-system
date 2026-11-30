@@ -41,7 +41,7 @@ import { createInClassShiftHubConnection } from '@/services/signalr.service'
 import type { InClassShift, InClassSubmission } from '@/types/inClassShift.types'
 import { formatDifficultyListLabel, formatPoolModeLabel } from '@/utils/inClassShiftPool'
 
-type SubmissionFilter = 'ALL' | 'PENDING' | 'GRADING' | 'AI' | 'OVERRIDE' | 'LOCKED'
+type SubmissionFilter = 'ALL' | 'PENDING' | 'GRADING' | 'AI' | 'OVERRIDE' | 'LOCKED' | 'ABSENT'
 
 const SUBMISSION_TABS: Array<{
   value: SubmissionFilter
@@ -76,7 +76,7 @@ const SUBMISSION_TABS: Array<{
   {
     value: 'OVERRIDE',
     label: 'Đã hậu kiểm',
-    countIdleClass: 'bg-[#eef1f5] text-[#52647d]',
+    countIdleClass: 'bg-[#eef1f5] text-[#1E3A5F]',
     dotClass: 'bg-[#7a8aa0]',
   },
   {
@@ -84,6 +84,12 @@ const SUBMISSION_TABS: Array<{
     label: 'Đã khóa',
     countIdleClass: 'bg-[#fceef4] text-[#963b66]',
     dotClass: 'bg-[#b04a78]',
+  },
+  {
+    value: 'ABSENT',
+    label: 'Vắng mặt',
+    countIdleClass: 'bg-[#fdecec] text-[#a43c47]',
+    dotClass: 'bg-[#c2415b]',
   },
 ]
 
@@ -95,7 +101,12 @@ function isInProgress(status: InClassSubmission['status']) {
   return status === 'JOINED' || status === 'IN_PROGRESS'
 }
 
+function isAbsent(status: InClassSubmission['status']) {
+  return status === 'ABSENT'
+}
+
 function submissionBucket(item: InClassSubmission): SubmissionFilter {
+  if (isAbsent(item.status)) return 'ABSENT'
   if (isInProgress(item.status)) return 'PENDING'
   if (item.status === 'FINALIZED') return 'LOCKED'
   if (item.overridden || item.status === 'AUDITED') return 'OVERRIDE'
@@ -105,6 +116,12 @@ function submissionBucket(item: InClassSubmission): SubmissionFilter {
 
 function submissionStatusBadge(item: InClassSubmission): { label: string; className: string } {
   const bucket = submissionBucket(item)
+  if (bucket === 'ABSENT') {
+    return {
+      label: 'Vắng mặt',
+      className: 'border-[#f0c5c9] bg-[#fff5f6] text-[#a43c47]',
+    }
+  }
   if (bucket === 'PENDING') {
     return {
       label: 'Đang làm bài',
@@ -114,24 +131,24 @@ function submissionStatusBadge(item: InClassSubmission): { label: string; classN
   if (bucket === 'GRADING') {
     return {
       label: 'Đang chấm AI',
-      className: 'border-[#82aedb]/60 bg-[#F4FBFD] text-[#1C4D8D]',
+      className: 'border-[#9EB7D2] bg-[#F4FBFD] text-[#1C4D8D]',
     }
   }
   if (bucket === 'OVERRIDE') {
     return {
       label: 'Đã hậu kiểm',
-      className: 'border-[#b7e4cf] bg-[#e8f8f1] text-[#16836a]',
+      className: 'border-[#b7e4cf] bg-[#e8f8f1] text-[#14765e]',
     }
   }
   if (bucket === 'LOCKED') {
     return {
       label: 'Đã khóa · Chốt điểm',
-      className: 'border-[#c5d0e0] bg-[#eef3f8] text-[#42556f]',
+      className: 'border-[#c5d0e0] bg-[#eef3f8] text-[#1E3A5F]',
     }
   }
   return {
     label: 'Đã chấm AI',
-    className: 'border-[#b7e4cf] bg-[#e8f8f1] text-[#16836a]',
+    className: 'border-[#b7e4cf] bg-[#e8f8f1] text-[#14765e]',
   }
 }
 
@@ -229,7 +246,9 @@ export function InClassShiftResultsPage() {
       setSubmissions(submissionResult)
       setSelectedId((current) => {
         if (current && submissionResult.some((item) => item.id === current)) return current
-        const firstReady = submissionResult.find((item) => !isInProgress(item.status))
+        const firstReady = submissionResult.find(
+          (item) => !isInProgress(item.status) && !isAbsent(item.status),
+        )
         return firstReady?.id ?? submissionResult[0]?.id ?? null
       })
     } catch (loadError) {
@@ -305,6 +324,7 @@ export function InClassShiftResultsPage() {
   }, [selected?.id])
 
   const viewingInProgress = selected ? isInProgress(selected.status) : false
+  const viewingAbsent = selected ? isAbsent(selected.status) : false
 
   const filtered = useMemo(() => {
     const query = search.trim().toLocaleLowerCase('vi-VN')
@@ -320,18 +340,21 @@ export function InClassShiftResultsPage() {
   }, [submissions, filter, search])
 
   const stats = useMemo(() => {
-    const ready = submissions.filter((item) => !isInProgress(item.status))
+    const activeParticipants = submissions.filter((item) => !isAbsent(item.status))
+    const ready = activeParticipants.filter((item) => !isInProgress(item.status))
     const graded = ready.filter((item) => item.finalScore != null)
     const avg =
       graded.length === 0
         ? null
         : graded.reduce((sum, item) => sum + (item.finalScore ?? 0), 0) / graded.length
-    const inProgressCount = submissions.length - ready.length
+    const inProgressCount = activeParticipants.length - ready.length
+    const absentCount = submissions.length - activeParticipants.length
     return {
       graded: graded.length,
       total: ready.length,
       avg,
       inProgressCount,
+      absentCount,
     }
   }, [submissions])
 
@@ -349,6 +372,7 @@ export function InClassShiftResultsPage() {
       AI: 0,
       OVERRIDE: 0,
       LOCKED: 0,
+      ABSENT: 0,
     }
     for (const item of submissions) {
       counts[submissionBucket(item)] += 1
@@ -421,7 +445,7 @@ export function InClassShiftResultsPage() {
   }, [reviewOpen, gradeDialogOpen, busy, hasPrevReview, hasNextReview, openAdjacentReview])
 
   const openGradeDialog = () => {
-    if (!selected || locked || viewingInProgress) return
+    if (!selected || locked || viewingInProgress || viewingAbsent) return
     const score = selected.finalScore ?? selected.aiScore
     setExamScore(score != null ? String(score) : '')
     setExamComment(selected.overrideReason ?? '')
@@ -438,7 +462,7 @@ export function InClassShiftResultsPage() {
   }
 
   const saveExamGrade = async () => {
-    if (!shiftId || !selected || locked || busy || viewingInProgress) return
+    if (!shiftId || !selected || locked || busy || viewingInProgress || viewingAbsent) return
     const score = Number(examScore)
     if (!examScore.trim() || !Number.isFinite(score) || score < 0 || score > 10) {
       setExamScoreError('Điểm cả bài phải trong khoảng 0–10.')
@@ -488,11 +512,15 @@ export function InClassShiftResultsPage() {
           : current,
       )
       setSubmissions((current) =>
-        current.map((item) => ({
-          ...item,
-          status: 'FINALIZED',
-          finalScore: item.finalScore ?? item.aiScore,
-        })),
+        current.map((item) =>
+          isAbsent(item.status)
+            ? item
+            : {
+                ...item,
+                status: 'FINALIZED',
+                finalScore: item.finalScore ?? item.aiScore,
+              },
+        ),
       )
       setConfirmFinalize(false)
       toast.success(userMessage(result.message, 'Đã chốt điểm ca thi.'))
@@ -595,7 +623,7 @@ export function InClassShiftResultsPage() {
                         className="inline-flex min-h-8 items-center gap-1.5 rounded-lg bg-[#1C4D8D] px-3 py-1.5 text-xs font-bold text-white transition hover:bg-[#0F2854]"
                       >
                         <Presentation className="size-3.5" />
-                        Chiếu mã OTP
+                        Chiếu mã vào phòng
                       </button>
                     )}
                 </div>
@@ -614,7 +642,7 @@ export function InClassShiftResultsPage() {
                 onKeyDown={searchInput.onKeyDown}
                 placeholder="MSSV hoặc họ tên..."
                 aria-label="Tìm sinh viên"
-                className="h-10 w-full rounded-full border border-[#4988C4] bg-white pr-3 pl-9 text-sm font-semibold outline-none focus:ring-2 focus:ring-[#4988C4]/30"
+                className="h-10 w-full rounded-full border border-[#4988C4] bg-white pr-3 pl-9 text-sm font-semibold text-[#0F2854] placeholder:text-[#27476E] outline-none focus:ring-2 focus:ring-[#4988C4]/30"
               />
             </div>
           </div>
@@ -623,7 +651,7 @@ export function InClassShiftResultsPage() {
         {loading ? (
           <div className="flex min-h-72 flex-col items-center justify-center px-5 text-center">
             <LoaderCircle className="size-7 animate-spin text-[#1C4D8D] motion-reduce:animate-none" />
-            <p className="mt-3 text-sm font-semibold text-[#5b6b84]">Đang tải bài nộp...</p>
+            <p className="mt-3 text-sm font-semibold text-[#1E3A5F]">Đang tải bài nộp...</p>
           </div>
         ) : filtered.length === 0 ? (
           <div className="p-4 sm:p-5">
@@ -634,13 +662,15 @@ export function InClassShiftResultsPage() {
             />
           </div>
         ) : (
-          <div className="divide-y divide-[#4988C4]/30">
+          <div className="divide-y divide-[#CBD8E6]">
             {filtered.map((item) => {
               const viewing = reviewOpen && item.id === selectedId
               const inProgress = isInProgress(item.status)
-              const aiLabel = inProgress || item.aiScore == null ? '—' : item.aiScore.toFixed(1)
+              const absent = isAbsent(item.status)
+              const aiLabel =
+                inProgress || absent || item.aiScore == null ? '—' : item.aiScore.toFixed(1)
               const finalLabel =
-                inProgress || item.finalScore == null ? '—' : item.finalScore.toFixed(1)
+                inProgress || absent || item.finalScore == null ? '—' : item.finalScore.toFixed(1)
               const badge = submissionStatusBadge(item)
               return (
                 <article
@@ -660,7 +690,6 @@ export function InClassShiftResultsPage() {
                     viewing
                       ? 'bg-[#D7F1F8] shadow-[inset_4px_0_0_0_#1C4D8D] ring-1 ring-inset ring-[#4988C4]/55'
                       : 'hover:bg-[#F4FBFD]',
-                    inProgress && !viewing && 'opacity-80',
                   )}
                 >
                   {viewing && (
@@ -682,38 +711,40 @@ export function InClassShiftResultsPage() {
                         {badge.label}
                       </span>
                     </div>
-                    <p className="mt-1 text-sm text-[#8794a6]">
-                      {inProgress
-                        ? 'Đang làm bài'
-                        : item.submittedAt
-                          ? `Nộp ${formatStamp(item.submittedAt)}`
-                          : 'Chưa có giờ nộp'}
+                    <p className="mt-1 text-sm text-[#1E3A5F]">
+                      {absent
+                        ? 'Vắng mặt · Không dự thi'
+                        : inProgress
+                          ? 'Đang làm bài'
+                          : item.submittedAt
+                            ? `Nộp ${formatStamp(item.submittedAt)}`
+                            : 'Chưa có giờ nộp'}
                     </p>
                   </div>
 
                   <div className="flex items-center gap-2 lg:block">
-                    <span className="text-sm font-semibold text-[#8995a6] lg:block">MSSV</span>
+                    <span className="text-sm font-semibold text-[#1E3A5F] lg:block">MSSV</span>
                     <p className="mt-0.5 font-mono text-sm font-bold text-[#1C4D8D]">
                       {item.studentCode !== '—' ? item.studentCode : 'Chưa có'}
                     </p>
                   </div>
 
                   <div className="flex min-w-0 items-center gap-2 lg:block">
-                    <span className="text-sm font-semibold text-[#8995a6] lg:block">Email</span>
+                    <span className="text-sm font-semibold text-[#1E3A5F] lg:block">Email</span>
                     <p className="mt-0.5 truncate text-sm font-semibold text-[#1C4D8D]">
                       {item.studentEmail || '—'}
                     </p>
                   </div>
 
                   <div className="flex items-center gap-2 lg:block">
-                    <span className="text-sm font-semibold text-[#8995a6] lg:block">AI cả bài</span>
+                    <span className="text-sm font-semibold text-[#1E3A5F] lg:block">AI cả bài</span>
                     <span className="mt-0.5 inline-flex rounded-lg bg-[#4988C4]/16 px-2.5 py-1 text-sm font-bold text-[#1C4D8D]">
                       {aiLabel}
                     </span>
                   </div>
 
                   <div className="flex items-center gap-2 lg:block">
-                    <span className="text-sm font-semibold text-[#8995a6] lg:block">Điểm cuối</span>
+                    <span className="text-sm font-semibold text-[#1E3A5F] lg:block">Điểm cuối</span>
                     <span className="mt-0.5 text-base font-black text-[#0F2854]">{finalLabel}</span>
                   </div>
 
@@ -727,7 +758,7 @@ export function InClassShiftResultsPage() {
                       'inline-flex min-h-10 items-center justify-center gap-1.5 rounded-xl border px-3.5 text-sm font-bold transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D]',
                       viewing
                         ? 'border-[#1C4D8D] bg-[#1C4D8D] text-white'
-                        : 'border-[#4988C4] bg-white text-[#49617f] hover:border-[#4988C4] hover:bg-[#4988C4]/18',
+                        : 'border-[#4988C4] bg-white text-[#1E3A5F] hover:border-[#4988C4] hover:bg-[#4988C4]/18',
                     )}
                   >
                     <Eye className="size-4" aria-hidden="true" />
@@ -807,24 +838,26 @@ export function InClassShiftResultsPage() {
                         {selected.studentEmail}
                       </span>
                     ) : null}
-                    <span className="rounded-full bg-[#eef3f8] px-2.5 py-1 text-xs font-semibold text-[#5b6b84]">
-                      {viewingInProgress
-                        ? 'Đang làm bài'
-                        : selected.submittedAt
-                          ? `Nộp ${formatStamp(selected.submittedAt)}`
-                          : 'Chưa có giờ nộp'}
+                    <span className="rounded-full bg-[#eef3f8] px-2.5 py-1 text-xs font-semibold text-[#1E3A5F]">
+                      {viewingAbsent
+                        ? 'Vắng mặt'
+                        : viewingInProgress
+                          ? 'Đang làm bài'
+                          : selected.submittedAt
+                            ? `Nộp ${formatStamp(selected.submittedAt)}`
+                            : 'Chưa có giờ nộp'}
                     </span>
                   </div>
-                  {!viewingInProgress && (
+                  {!viewingInProgress && !viewingAbsent && (
                     <div className="mt-3 grid grid-cols-2 gap-3">
                       <div className="rounded-xl bg-[#D7F1F8] px-3 py-3 transition hover:bg-[#BDE8F5]">
-                        <p className="text-[11px] font-bold text-[#5b6b84] uppercase">Điểm AI</p>
+                        <p className="text-[11px] font-bold text-[#1E3A5F] uppercase">Điểm AI</p>
                         <p className="mt-1 font-mono text-2xl font-black text-[#1C4D8D]">
                           {selected.aiScore != null ? selected.aiScore.toFixed(1) : '—'}
                         </p>
                       </div>
                       <div className="rounded-xl bg-[#D7F1F8] px-3 py-3 transition hover:bg-[#BDE8F5]">
-                        <p className="text-[11px] font-bold text-[#5b6b84] uppercase">Điểm cuối</p>
+                        <p className="text-[11px] font-bold text-[#1E3A5F] uppercase">Điểm cuối</p>
                         <p className="mt-1 font-mono text-2xl font-black text-[#0F2854]">
                           {selected.finalScore != null ? selected.finalScore.toFixed(1) : '—'}
                         </p>
@@ -839,8 +872,8 @@ export function InClassShiftResultsPage() {
                   ) : null}
                 </div>
 
-                {!viewingInProgress && answers.length > 0 && (
-                  <div className="flex shrink-0 gap-2 overflow-x-auto border-b border-[#82aedb]/55 bg-white px-5 py-3">
+                {!viewingInProgress && !viewingAbsent && answers.length > 0 && (
+                  <div className="flex shrink-0 gap-2 overflow-x-auto border-b border-[#9EB7D2] bg-white px-5 py-3">
                     {answers.map((answer, index) => {
                       const active = index === answerIndex
                       const mainNo = answer.mainOrderIndex ?? index + 1
@@ -868,7 +901,15 @@ export function InClassShiftResultsPage() {
 
                 <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
                   <div className="space-y-4 px-5 pt-5 pb-6">
-                    {viewingInProgress ? (
+                    {viewingAbsent ? (
+                      <section className="rounded-2xl border border-[#f0c5c9] bg-[#fff5f6] p-4">
+                        <p className="text-xs font-bold text-[#a43c47]">Sinh viên vắng mặt</p>
+                        <p className="mt-2 text-sm leading-relaxed text-[#7f2d36]">
+                          Sinh viên được đánh dấu vắng mặt trong ca kiểm tra này nên không có bài
+                          nộp và không áp dụng chấm điểm.
+                        </p>
+                      </section>
+                    ) : viewingInProgress ? (
                       <section className="rounded-2xl bg-[#fff9ec] p-4">
                         <p className="text-xs font-bold text-[#8a5e17]">Sinh viên đang làm bài</p>
                         <p className="mt-2 text-sm leading-relaxed text-[#755826]">
@@ -885,8 +926,8 @@ export function InClassShiftResultsPage() {
                       />
                     ) : (
                       <>
-                        <section className={cn('rounded-2xl border border-[#82aedb]/55 bg-white p-4', ds.panelShadow)}>
-                          <p className="text-xs font-bold tracking-[0.07em] text-[#5b6b84] uppercase">
+                        <section className={cn('rounded-2xl border border-[#9EB7D2] bg-white p-4', ds.panelShadow)}>
+                          <p className="text-xs font-bold tracking-[0.07em] text-[#1E3A5F] uppercase">
                             {activeAnswer.isFollowUp
                               ? `Câu hỏi phụ AI #${activeAnswer.followUpIndex || 1}`
                               : 'Đề bài'}
@@ -894,7 +935,7 @@ export function InClassShiftResultsPage() {
                           <h3 className="mt-2 text-base leading-snug font-bold text-[#0F2854]">
                             {activeAnswer.title}
                           </h3>
-                          <p className="mt-3 text-[15px] leading-relaxed whitespace-pre-wrap text-[#24364f]">
+                          <p className="mt-3 text-[15px] leading-relaxed whitespace-pre-wrap text-[#0F2854]">
                             {activeAnswer.isFollowUp
                               ? activeAnswer.followUpPrompt?.trim() ||
                                 activeAnswer.content?.trim() ||
@@ -902,8 +943,8 @@ export function InClassShiftResultsPage() {
                               : activeAnswer.content?.trim() || 'Không có nội dung đề bài.'}
                           </p>
                         </section>
-                        <section className={cn('rounded-2xl border border-[#82aedb]/55 bg-white p-4', ds.panelShadow)}>
-                          <p className="text-xs font-bold tracking-[0.07em] text-[#5b6b84] uppercase">
+                        <section className={cn('rounded-2xl border border-[#9EB7D2] bg-white p-4', ds.panelShadow)}>
+                          <p className="text-xs font-bold tracking-[0.07em] text-[#1E3A5F] uppercase">
                             Câu trả lời
                           </p>
                           <p className="mt-2 text-[15px] leading-relaxed whitespace-pre-wrap text-[#0F2854]">
@@ -925,7 +966,7 @@ export function InClassShiftResultsPage() {
                   </div>
                 </div>
 
-                {!viewingInProgress && (
+                {!viewingInProgress && !viewingAbsent && (
                   <div className={cn(overlay.footer, 'bg-white')}>
                     {!locked ? (
                       <button
@@ -937,7 +978,7 @@ export function InClassShiftResultsPage() {
                         Chỉnh điểm cả bài
                       </button>
                     ) : (
-                      <p className="w-full rounded-xl border border-[#82aedb]/55 bg-[#f3f6fa] px-3 py-2.5 text-center text-xs text-[#5b6b84]">
+                      <p className="w-full rounded-xl border border-[#9EB7D2] bg-[#f3f6fa] px-3 py-2.5 text-center text-xs text-[#1E3A5F]">
                         Ca đã chốt. Không thể chỉnh điểm.
                       </p>
                     )}
@@ -948,13 +989,14 @@ export function InClassShiftResultsPage() {
           )}
 
       {!locked && (
-        <footer className={cn('fixed right-0 bottom-0 left-0 z-40 border-t border-[#82aedb]/55 bg-white/95 px-4 py-3 backdrop-blur-sm md:left-[220px] xl:left-[240px]', reviewOpen && 'lg:right-[42rem]')}>
+        <footer className={cn('fixed right-0 bottom-0 left-0 z-40 border-t border-[#9EB7D2] bg-white px-4 py-3 md:left-[220px] xl:left-[240px]', reviewOpen && 'lg:right-[42rem]')}>
           <div className="mx-auto flex max-w-[1380px] flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <p className="text-sm text-[#5b6b84]">
+            <p className="text-sm text-[#1E3A5F]">
               Đã có điểm <strong className="text-[#0F2854]">{stats.graded}/{stats.total}</strong>
               {stats.inProgressCount > 0 && (
                 <> · {stats.inProgressCount} SV đang làm (chưa mở điểm)</>
               )}
+              {stats.absentCount > 0 && <> · {stats.absentCount} SV vắng mặt</>}
               {stats.avg != null && (
                 <>
                   {' '}
@@ -976,7 +1018,7 @@ export function InClassShiftResultsPage() {
         </footer>
       )}
 
-      {gradeDialogOpen && selected && !locked && !viewingInProgress && (
+      {gradeDialogOpen && selected && !locked && !viewingInProgress && !viewingAbsent && (
         <FormDialog
           titleId="grade-exam-dialog-title"
           eyebrow="Kết quả ca kiểm tra"
@@ -1001,14 +1043,14 @@ export function InClassShiftResultsPage() {
           )}
         >
           <div className="grid grid-cols-2 gap-2">
-            <div className="rounded-xl border border-[#82aedb]/55 bg-white px-3 py-2.5">
-              <p className="text-[11px] font-bold text-[#5b6b84] uppercase">Điểm AI</p>
+            <div className="rounded-xl border border-[#9EB7D2] bg-white px-3 py-2.5">
+              <p className="text-[11px] font-bold text-[#1E3A5F] uppercase">Điểm AI</p>
               <p className="mt-1 font-mono text-lg font-black text-[#1C4D8D]">
                 {selected.aiScore != null ? selected.aiScore.toFixed(1) : '—'}
               </p>
             </div>
-            <div className="rounded-xl border border-[#82aedb]/55 bg-white px-3 py-2.5">
-              <p className="text-[11px] font-bold text-[#5b6b84] uppercase">Điểm cuối hiện tại</p>
+            <div className="rounded-xl border border-[#9EB7D2] bg-white px-3 py-2.5">
+              <p className="text-[11px] font-bold text-[#1E3A5F] uppercase">Điểm cuối hiện tại</p>
               <p className="mt-1 font-mono text-lg font-black text-[#0F2854]">
                 {selected.finalScore != null ? selected.finalScore.toFixed(1) : '—'}
               </p>
@@ -1051,7 +1093,7 @@ export function InClassShiftResultsPage() {
                 rows={3}
                 placeholder="Nhập lý do điều chỉnh điểm hoặc nhận xét hậu kiểm..."
                 className={cn(
-                  'mt-1 min-h-20 w-full resize-y rounded-xl border border-[#4988C4] bg-white px-3 py-2.5 text-sm outline-none focus:ring-2 focus:ring-[#4988C4]/30',
+                  'mt-1 min-h-20 w-full resize-y rounded-xl border border-[#4988C4] bg-white px-3 py-2.5 text-sm text-[#0F2854] placeholder:text-[#27476E] outline-none focus:ring-2 focus:ring-[#4988C4]/30',
                   examCommentError && fieldInvalidClass,
                 )}
               />
@@ -1065,7 +1107,7 @@ export function InClassShiftResultsPage() {
         <ConfirmDialog
           tone="warning"
           icon={Lock}
-          title="Chốt One-Way Lock?"
+          title="Chốt bảng điểm chính thức?"
           message="Sau khi chốt, bảng điểm thành phần của ca này không thể chỉnh sửa. Hành động không hoàn tác."
           confirmLabel="Xác nhận chốt"
           cancelLabel="Hủy"

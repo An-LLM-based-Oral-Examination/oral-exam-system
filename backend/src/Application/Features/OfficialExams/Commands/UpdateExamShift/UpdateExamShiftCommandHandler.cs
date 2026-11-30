@@ -34,7 +34,7 @@ public sealed class UpdateExamShiftCommandHandler(IApplicationDbContext context)
                 && u.Role == UserRole.Proctor, ct);
             if (!proctorValid) return Result.Failure(OfficialExamErrors.ProctorInvalid);
             var examinerValid = await context.Users.AnyAsync(u => u.Id == request.ExaminerUserId && u.IsActive
-                && (u.Role == UserRole.Lecturer || u.Role == UserRole.DepartmentHead), ct);
+                && u.Role == UserRole.Lecturer, ct);
             if (!examinerValid) return Result.Failure("Giảng viên chấm thi phải là giảng viên đang hoạt động.");
             var scheduleConflict = await OfficialExamSchedulingHelper.FindShiftScheduleConflictAsync(
                 context,

@@ -134,16 +134,16 @@ describe('ExaminationOfficerRosterImportPage', () => {
     commitTicketRosterImport.mockResolvedValue({ shiftId: 'shift-1', createdTicketCount: 1, tickets: [] })
 
     renderPage()
-    const input = await screen.findByLabelText('Chọn file roster')
+    const input = await screen.findByLabelText('Chọn tệp danh sách thí sinh')
     fireEvent.change(input, { target: { files: [file] } })
-    fireEvent.click(screen.getByRole('button', { name: 'Preview roster' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Kiểm tra danh sách' }))
 
     await waitFor(() => expect(previewTicketRosterImport).toHaveBeenCalledWith('shift-1', file))
     expect(await screen.findByText('Nguyen An')).toBeInTheDocument()
     expect(screen.getByText('SET-01')).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: 'Xác nhận phát vé hàng loạt' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Xác nhận import' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Xác nhận phát vé' }))
 
     await waitFor(() => expect(commitTicketRosterImport).toHaveBeenCalledWith('shift-1', file))
     await waitFor(() => expect(getShiftAttendance).toHaveBeenCalledWith('shift-1'))
@@ -177,9 +177,9 @@ describe('ExaminationOfficerRosterImportPage', () => {
     })
 
     renderPage()
-    const input = await screen.findByLabelText('Chọn file roster')
+    const input = await screen.findByLabelText('Chọn tệp danh sách thí sinh')
     fireEvent.change(input, { target: { files: [file] } })
-    fireEvent.click(screen.getByRole('button', { name: 'Preview roster' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Kiểm tra danh sách' }))
 
     await waitFor(() => expect(previewTicketRosterImport).toHaveBeenCalled())
     expect(screen.getByRole('button', { name: 'Xác nhận phát vé hàng loạt' })).toBeDisabled()
@@ -207,19 +207,19 @@ describe('ExaminationOfficerRosterImportPage', () => {
     })
 
     renderPage()
-    const input = await screen.findByLabelText('Chọn file roster')
+    const input = await screen.findByLabelText('Chọn tệp danh sách thí sinh')
     fireEvent.change(input, { target: { files: [file] } })
-    fireEvent.click(screen.getByRole('button', { name: 'Preview roster' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Kiểm tra danh sách' }))
     await waitFor(() => expect(previewTicketRosterImport).toHaveBeenCalledWith('shift-1', file))
 
     fireEvent.click(screen.getByRole('button', { name: 'Xác nhận phát vé hàng loạt' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Xác nhận import' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Xác nhận phát vé' }))
 
     await waitFor(() => expect(commitTicketRosterImport).toHaveBeenCalledWith('shift-1', file))
     expect(await screen.findByRole('alert')).toHaveTextContent('Ghế hoặc bộ đề đã được sử dụng bởi một lượt import khác.')
     expect(screen.getByRole('alert')).toHaveTextContent('BULK_IMPORT_STALE')
     expect(screen.getByText('stale-roster.csv')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Preview roster' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Kiểm tra danh sách' })).toBeInTheDocument()
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 
@@ -237,9 +237,9 @@ describe('ExaminationOfficerRosterImportPage', () => {
     })
 
     renderPage()
-    const input = await screen.findByLabelText('Chọn file roster')
+    const input = await screen.findByLabelText('Chọn tệp danh sách thí sinh')
     fireEvent.change(input, { target: { files: [file] } })
-    fireEvent.click(screen.getByRole('button', { name: 'Preview roster' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Kiểm tra danh sách' }))
 
     await waitFor(() => expect(previewTicketRosterImport).toHaveBeenCalled())
     expect(screen.getByText('Header không hợp lệ.')).toBeInTheDocument()
@@ -250,12 +250,12 @@ describe('ExaminationOfficerRosterImportPage', () => {
     const oversizedFile = new File([new Uint8Array(1_048_577)], 'oversized.csv', { type: 'text/csv' })
 
     renderPage()
-    const input = await screen.findByLabelText('Chọn file roster')
+    const input = await screen.findByLabelText('Chọn tệp danh sách thí sinh')
     fireEvent.change(input, { target: { files: [oversizedFile] } })
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Dung lượng file không được vượt quá 1 MB.')
     expect(previewTicketRosterImport).not.toHaveBeenCalled()
-    expect(screen.queryByRole('button', { name: 'Preview roster' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Kiểm tra danh sách' })).not.toBeInTheDocument()
   })
 
   it('displays pre-upload capacity and valid seat range 1–maxSeats and never persists roster in browser storage', async () => {
@@ -300,9 +300,9 @@ describe('ExaminationOfficerRosterImportPage', () => {
     expect(await screen.findByText('Sức chứa ca thi: 24')).toBeInTheDocument()
     expect(screen.getByText('Ghế hợp lệ: 1–24')).toBeInTheDocument()
 
-    const input = await screen.findByLabelText('Chọn file roster')
+    const input = await screen.findByLabelText('Chọn tệp danh sách thí sinh')
     fireEvent.change(input, { target: { files: [file] } })
-    fireEvent.click(screen.getByRole('button', { name: 'Preview roster' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Kiểm tra danh sách' }))
 
     expect(
       await screen.findByText('Số ghế phải nằm trong khoảng 1 đến 24 của ca thi.'),

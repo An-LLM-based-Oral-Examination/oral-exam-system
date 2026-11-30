@@ -71,7 +71,7 @@ public sealed class RemoveSessionCandidateCommandHandler(IApplicationDbContext c
 
         var sessionShiftIds = await context.RealExamSessionShifts
             .AsNoTracking()
-            .Where(sh => sh.SessionId == request.SessionId)
+            .Where(sh => sh.SessionId == request.SessionId && sh.Status.ToLower() != ExamShiftWindow.Cancelled)
             .Select(sh => sh.Id)
             .ToListAsync(cancellationToken);
 

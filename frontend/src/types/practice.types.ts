@@ -212,5 +212,16 @@ export interface ScorecardPayload {
   followUpQuestion?: string
 }
 
+/** Cấu hình runtime cho chế độ luyện tập tự do MF-01 từ GET /api/v1/practice/config. */
+export interface PracticeRuntimeConfigDto {
+  minMixedPracticeQuestions: number
+  maxMixedPracticeQuestions: number
+  maxPracticeQuestionsPerSession: number
+  maxPracticeFollowUpQuestions: number
+  sessionInactivityTimeoutMinutes: number
+  transcriptBufferSeconds: number
+  courseId?: string | null
+}
+
 /** Tên tương thích cho những component cũ còn dùng PracticeSession. */
 export type PracticeSession = PracticeSessionDetail

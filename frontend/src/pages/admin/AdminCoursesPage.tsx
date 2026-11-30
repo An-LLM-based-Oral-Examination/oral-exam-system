@@ -347,7 +347,7 @@ export function AdminCoursesPage() {
         setStatusMessage(msg)
       }
       setShowProgramModal(false)
-      void loadData()
+      await loadData()
     } catch (err: unknown) {
       const parsed = extractProblemDetails(err, 'Lưu chương trình đào tạo thất bại.')
       setProgramFieldErrors(
@@ -367,6 +367,7 @@ export function AdminCoursesPage() {
   const handleOpenCreateCourse = () => {
     const activeFilteredProgram =
       programFilter && programMap.get(programFilter)?.isActive ? programFilter : ''
+    const defaultSemesterId = (semesters.find((s) => s.isActive) ?? semesters[0])?.id ?? ''
     setEditingCourse(null)
     setCourseCode('')
     setCourseName('')
@@ -375,7 +376,7 @@ export function AdminCoursesPage() {
     setCourseDescription('')
     setCourseProgramId(activeFilteredProgram)
     setCourseDeptHeadId('')
-    setCourseSemesterId(semesters.length > 0 ? semesters[0].id : '')
+    setCourseSemesterId(defaultSemesterId)
     setCourseIsActive(true)
     setCourseFieldErrors({})
     setCourseDialogProblem(null)
@@ -383,6 +384,7 @@ export function AdminCoursesPage() {
   }
 
   const handleOpenEditCourse = (c: AdminCourseItem) => {
+    const defaultSemesterId = (semesters.find((s) => s.isActive) ?? semesters[0])?.id ?? ''
     setEditingCourse(c)
     setCourseCode(c.code)
     setCourseName(c.name)
@@ -391,7 +393,7 @@ export function AdminCoursesPage() {
     setCourseDescription(c.description || '')
     setCourseProgramId(c.academicProgramId || '')
     setCourseDeptHeadId(c.departmentHeadUserId || '')
-    setCourseSemesterId(c.semesterId || (semesters.length > 0 ? semesters[0].id : ''))
+    setCourseSemesterId(c.semesterId || defaultSemesterId)
     setCourseIsActive(c.isActive)
     setCourseFieldErrors({})
     setCourseDialogProblem(null)
@@ -421,7 +423,7 @@ export function AdminCoursesPage() {
     }
     if (Number.isNaN(maxMock) || maxMock < 1 || maxMock > 20) {
       errors.maxMockExamsPerDay =
-        'Hạn ngạch thi thử mỗi ngày (max_mock_exams_per_day) phải từ 1 đến 20 lượt.'
+        'Hạn ngạch thi thử mỗi ngày phải từ 1 đến 20 lượt.'
     }
     if (!courseSemesterId.trim()) {
       errors.semesterId = 'Vui lòng chọn học kỳ áp dụng cho môn học.'
@@ -471,7 +473,7 @@ export function AdminCoursesPage() {
         setStatusMessage(msg)
       }
       setShowCourseModal(false)
-      void loadData()
+      await loadData()
     } catch (err: unknown) {
       const parsed = extractProblemDetails(err, 'Lưu môn học thất bại.')
       setCourseFieldErrors(
@@ -516,7 +518,7 @@ export function AdminCoursesPage() {
       toast.success(msg)
       setStatusMessage(msg)
       setAssignHeadCourse(null)
-      void loadData()
+      await loadData()
     } catch (err: unknown) {
       const parsed = extractProblemDetails(err, 'Gán Trưởng bộ môn thất bại.')
       setAssignHeadProblem(parsed)
@@ -550,7 +552,7 @@ export function AdminCoursesPage() {
       toast.success(msg)
       setStatusMessage(msg)
       setAssignProgram(null)
-      void loadData()
+      await loadData()
     } catch (err: unknown) {
       const parsed = extractProblemDetails(err, 'Gán Trưởng bộ môn cho chương trình thất bại.')
       setAssignProgramProblem(parsed)
@@ -592,13 +594,13 @@ export function AdminCoursesPage() {
             >
               <RefreshCw
                 className={cn('size-4 motion-reduce:animate-none', loading && 'animate-spin')}
-                strokeWidth={1.75}
+                strokeWidth={1.9}
                 aria-hidden="true"
               />
               Làm mới
             </button>
             <button type="button" onClick={handleOpenCreateCourse} className={adminUi.btnPrimary}>
-              <Plus className="size-4" strokeWidth={1.75} aria-hidden="true" />
+              <Plus className="size-4" strokeWidth={1.9} aria-hidden="true" />
               Thêm môn học mới
             </button>
           </>
@@ -620,14 +622,14 @@ export function AdminCoursesPage() {
       <section className={adminUi.card}>
         <div className={adminUi.sectionBar}>
           <div className="flex items-center gap-2.5">
-            <span className="flex size-8 items-center justify-center rounded-lg border border-[#94b8da] bg-white text-[#1C4D8D]">
-              <GraduationCap className="size-4" strokeWidth={1.75} aria-hidden="true" />
+            <span className="flex size-8 items-center justify-center rounded-lg border border-[#9EB7D2] bg-white text-[#1C4D8D]">
+              <GraduationCap className="size-4" strokeWidth={1.85} aria-hidden="true" />
             </span>
             <h2 className={adminUi.sectionTitle}>Chương trình đào tạo</h2>
             <span className={adminUi.sectionCount}>{programs.length}</span>
           </div>
           <button type="button" onClick={handleOpenCreateProgram} className={adminUi.btnSecondary}>
-            <Plus className="size-4" strokeWidth={1.75} aria-hidden="true" />
+            <Plus className="size-4" strokeWidth={1.85} aria-hidden="true" />
             Thêm chương trình ĐT
           </button>
         </div>
@@ -654,7 +656,7 @@ export function AdminCoursesPage() {
                     onClick={handleOpenCreateProgram}
                     className={adminUi.btnPrimary}
                   >
-                    <Plus className="size-4" strokeWidth={1.75} aria-hidden="true" />
+                    <Plus className="size-4" strokeWidth={1.85} aria-hidden="true" />
                     Thêm chương trình ĐT
                   </button>
                 }
@@ -665,7 +667,7 @@ export function AdminCoursesPage() {
               {programs.map((program) => (
                 <article
                   key={program.id}
-                  className="flex flex-col justify-between gap-3 rounded-xl border border-slate-300 bg-[#f7fafd] p-4 sm:flex-row sm:items-center"
+                  className="flex flex-col justify-between gap-3 rounded-xl border border-[#94A3B8] bg-[#f7fafd] p-4 sm:flex-row sm:items-center"
                 >
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
@@ -677,16 +679,20 @@ export function AdminCoursesPage() {
                       >
                         {program.isActive ? 'Hoạt động' : 'Tạm khóa'}
                       </span>
-                      <span className="text-xs font-medium text-slate-600 tabular-nums">
+                      <span className="text-xs font-medium text-[#1E3A5F] tabular-nums">
                         {program.coursesCount} môn học
                       </span>
                     </div>
                     <p className="mt-1 text-sm font-semibold text-[#0F2854]">{program.name}</p>
-                    <p className="mt-1 text-[13px] text-slate-600">
-                      Trưởng BM ngành:{' '}
-                      <span className="font-semibold text-[#0F2854]">
-                        {program.departmentHeadName || 'Chưa phân công'}
-                      </span>
+                    <p className="mt-1 flex flex-wrap items-center gap-1.5 text-[13px] text-[#1E3A5F]">
+                      <span>Trưởng BM ngành:</span>
+                      {program.departmentHeadName ? (
+                        <span className="font-semibold text-[#0F2854]">
+                          {program.departmentHeadName}
+                        </span>
+                      ) : (
+                        <span className={adminUi.badgeWarning}>Chưa phân công</span>
+                      )}
                     </p>
                   </div>
 
@@ -697,7 +703,7 @@ export function AdminCoursesPage() {
                       onClick={() => handleOpenEditProgram(program)}
                       className={cn(adminUi.btnRowNeutral, 'min-h-11 md:min-h-9')}
                     >
-                      <Pencil className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                      <Pencil className="size-3.5" strokeWidth={1.85} aria-hidden="true" />
                       Sửa
                     </button>
                     <button
@@ -706,7 +712,7 @@ export function AdminCoursesPage() {
                       onClick={() => handleOpenAssignProgramHead(program)}
                       className={cn(adminUi.btnRowPrimary, 'min-h-11 md:min-h-9')}
                     >
-                      <GraduationCap className="size-4" strokeWidth={1.75} aria-hidden="true" />
+                      <GraduationCap className="size-4" strokeWidth={1.85} aria-hidden="true" />
                       Gán Trưởng BM ngành
                     </button>
                   </div>
@@ -721,8 +727,8 @@ export function AdminCoursesPage() {
       <section className={adminUi.card}>
         <div className={adminUi.sectionBar}>
           <div className="flex items-center gap-2.5">
-            <span className="flex size-8 items-center justify-center rounded-lg border border-[#94b8da] bg-white text-[#1C4D8D]">
-              <BookOpen className="size-4" strokeWidth={1.75} aria-hidden="true" />
+            <span className="flex size-8 items-center justify-center rounded-lg border border-[#9EB7D2] bg-white text-[#1C4D8D]">
+              <BookOpen className="size-4" strokeWidth={1.85} aria-hidden="true" />
             </span>
             <h2 className={adminUi.sectionTitle}>Danh sách môn học</h2>
             <span className={adminUi.sectionCount}>{filteredCourses.length}</span>
@@ -818,7 +824,7 @@ export function AdminCoursesPage() {
                       onClick={handleOpenCreateCourse}
                       className={adminUi.btnPrimary}
                     >
-                      <Plus className="size-4" strokeWidth={1.75} aria-hidden="true" />
+                      <Plus className="size-4" strokeWidth={1.9} aria-hidden="true" />
                       Thêm môn học mới
                     </button>
                   )
@@ -879,13 +885,13 @@ export function AdminCoursesPage() {
                             <span className="inline-flex items-center gap-1.5 font-semibold text-[#0F2854]">
                               <GraduationCap
                                 className="size-4 text-[#1C4D8D]"
-                                strokeWidth={1.75}
+                                strokeWidth={1.85}
                                 aria-hidden="true"
                               />
                               {c.departmentHeadName}
                             </span>
                           ) : (
-                            <span className="text-slate-500">Chưa phân công</span>
+                            <span className={adminUi.badgeWarning}>Chưa phân công</span>
                           )}
                         </td>
                         <td className="px-4 py-3.5 font-mono text-[13px] font-semibold text-[#1C4D8D] tabular-nums">
@@ -906,7 +912,7 @@ export function AdminCoursesPage() {
                             >
                               <BookOpenCheck
                                 className="size-3.5"
-                                strokeWidth={1.75}
+                                strokeWidth={1.9}
                                 aria-hidden="true"
                               />
                               CLO
@@ -925,7 +931,7 @@ export function AdminCoursesPage() {
                               onClick={() => handleOpenEditCourse(c)}
                               className={adminUi.btnRowNeutral}
                             >
-                              <Pencil className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                              <Pencil className="size-3.5" strokeWidth={1.9} aria-hidden="true" />
                               Sửa
                             </button>
                           </div>
@@ -955,7 +961,7 @@ export function AdminCoursesPage() {
                           <span className="font-mono text-sm font-bold text-[#0F2854]">
                             {c.code}
                           </span>
-                          <span className="text-xs font-semibold text-slate-600 tabular-nums">
+                          <span className="text-xs font-semibold text-[#1E3A5F] tabular-nums">
                             {c.credits} TC
                           </span>
                           {program ? (
@@ -979,15 +985,19 @@ export function AdminCoursesPage() {
                       </span>
                     </div>
 
-                    <div className="mt-3 space-y-1 text-[13px] text-slate-600">
-                      <p>
-                        Trưởng BM:{' '}
-                        <span className="font-semibold text-[#0F2854]">
-                          {c.departmentHeadName || 'Chưa phân công'}
-                        </span>
+                    <div className="mt-3 space-y-1 text-[13px] text-[#1E3A5F]">
+                      <p className="flex flex-wrap items-center gap-1.5">
+                        <span>Trưởng BM:</span>
+                        {c.departmentHeadName ? (
+                          <span className="font-semibold text-[#0F2854]">
+                            {c.departmentHeadName}
+                          </span>
+                        ) : (
+                          <span className={adminUi.badgeWarning}>Chưa phân công</span>
+                        )}
                       </p>
                       <p className="font-mono font-semibold text-[#1C4D8D] tabular-nums">
-                        Quota thi thử: {c.maxMockExamsPerDay} lượt/ngày (GMT+7)
+                        Hạn ngạch thi thử: {c.maxMockExamsPerDay} lượt/ngày (GMT+7)
                       </p>
                     </div>
 
@@ -998,7 +1008,7 @@ export function AdminCoursesPage() {
                         onClick={() => setClosCourse(c)}
                         className={adminUi.btnMobilePrimary}
                       >
-                        <BookOpenCheck className="size-4" strokeWidth={1.75} aria-hidden="true" />
+                        <BookOpenCheck className="size-4" strokeWidth={1.9} aria-hidden="true" />
                         CLO
                       </button>
                       <button
@@ -1015,7 +1025,7 @@ export function AdminCoursesPage() {
                         onClick={() => handleOpenEditCourse(c)}
                         className={adminUi.btnMobileNeutral}
                       >
-                        <Pencil className="size-4" strokeWidth={1.75} aria-hidden="true" />
+                        <Pencil className="size-4" strokeWidth={1.9} aria-hidden="true" />
                         Sửa
                       </button>
                     </div>
@@ -1291,7 +1301,7 @@ export function AdminCoursesPage() {
               id="course-is-active"
               checked={courseIsActive}
               onChange={(event) => setCourseIsActive(event.target.checked)}
-              className="size-4 rounded border-slate-400 text-[#1C4D8D] focus:ring-[#4988C4]"
+              className="size-4 rounded border-[#7290B0] text-[#1C4D8D] focus:ring-[#4988C4]"
             />
             Đang mở giảng dạy
           </label>
@@ -1332,7 +1342,7 @@ export function AdminCoursesPage() {
             <AdminStateBanner problem={assignHeadProblem} />
 
             <div className={adminUi.infoBox}>
-              <p className="text-slate-600">Phân công Trưởng bộ môn phụ trách học thuật cho môn:</p>
+              <p className="text-[#1E3A5F]">Phân công Trưởng bộ môn phụ trách học thuật cho môn:</p>
               <p className="mt-1 text-sm font-bold text-[#0F2854]">
                 {assignHeadCourse.code} — {assignHeadCourse.name}
               </p>
@@ -1404,7 +1414,7 @@ export function AdminCoursesPage() {
             <AdminStateBanner problem={assignProgramProblem} />
 
             <div className={adminUi.infoBox}>
-              <p className="text-slate-600">
+              <p className="text-[#1E3A5F]">
                 Trưởng BM được gán sẽ đồng bộ quyền cho các môn thuộc chương trình:
               </p>
               <p className="mt-1 text-sm font-bold text-[#0F2854]">
@@ -1573,7 +1583,7 @@ export function AdminCoursesPage() {
               id="program-is-active"
               checked={programIsActive}
               onChange={(event) => setProgramIsActive(event.target.checked)}
-              className="size-4 rounded border-slate-400 text-[#1C4D8D] focus:ring-[#4988C4]"
+              className="size-4 rounded border-[#7290B0] text-[#1C4D8D] focus:ring-[#4988C4]"
             />
             Đang hoạt động
           </label>

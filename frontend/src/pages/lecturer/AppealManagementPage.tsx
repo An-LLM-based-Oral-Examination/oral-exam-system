@@ -37,12 +37,31 @@ const MAX_APPEALS_PER_LECTURER = 24
 
 const APPEAL_STATUS_OPTIONS = [
   { value: '', label: 'Tất cả trạng thái' },
-  { value: 'SUBMITTED_TO_EXAM_OFFICE', label: 'Chờ Khảo thí phân công (SUBMITTED_TO_EXAM_OFFICE)' },
-  { value: 'ASSIGNED_TO_LECTURER', label: 'Đã giao GV chấm lại (ASSIGNED_TO_LECTURER)' },
-  { value: 'REGRADED_BY_LECTURER', label: 'GV đã chấm lại — chờ duyệt (REGRADED_BY_LECTURER)' },
-  { value: 'APPROVED', label: 'Đã chấp thuận (APPROVED)' },
-  { value: 'REJECTED', label: 'Đã từ chối (REJECTED)' },
+  { value: 'SUBMITTED_TO_EXAM_OFFICE', label: 'Chờ Khảo thí phân công' },
+  { value: 'ASSIGNED_TO_LECTURER', label: 'Đã giao GV chấm lại' },
+  { value: 'REGRADED_BY_LECTURER', label: 'GV đã chấm lại — chờ duyệt' },
+  { value: 'APPROVED', label: 'Đã chấp thuận' },
+  { value: 'REJECTED', label: 'Đã từ chối' },
 ] as const
+
+function getAppealStatusLabel(status: string): string {
+  switch (status.toUpperCase()) {
+    case 'SUBMITTED_TO_EXAM_OFFICE':
+      return 'Chờ Khảo thí phân công'
+    case 'ASSIGNED_TO_LECTURER':
+      return 'Đã giao GV chấm lại'
+    case 'REGRADED_BY_LECTURER':
+      return 'GV đã chấm lại — chờ duyệt'
+    case 'APPROVED':
+      return 'Đã chấp thuận'
+    case 'REJECTED':
+      return 'Đã từ chối'
+    case 'CANCELLED':
+      return 'Đã hủy'
+    default:
+      return status
+  }
+}
 
 const APPEAL_STEPS = [
   { key: 'SUBMITTED_TO_EXAM_OFFICE', label: '1. SV nộp đơn' },
@@ -79,6 +98,55 @@ function getErrorMessage(error: unknown) {
   return userMessage(error, 'Không thể hoàn tất yêu cầu phúc khảo. Vui lòng thử lại.')
 }
 
+function getLecturerQuotaInfo(summary: LecturerAllocationSummary) {
+  const existingActive = Math.max(0, summary.existingActiveCount ?? 0)
+  const proposedCount = Math.max(0, summary.assignedCount ?? 0)
+  const totalLoad = existingActive + proposedCount
+  const remainingBeforeBatch =
+    typeof summary.remainingQuota === 'number'
+      ? Math.max(0, summary.remainingQuota)
+      : Math.max(0, MAX_APPEALS_PER_LECTURER - existingActive)
+  const remainingAfterBatch = Math.max(0, remainingBeforeBatch - proposedCount)
+  const isAtExistingCap = remainingBeforeBatch <= 0 || existingActive >= MAX_APPEALS_PER_LECTURER
+  const isFullWithBatch = totalLoad >= MAX_APPEALS_PER_LECTURER || remainingAfterBatch <= 0
+  return {
+    existingActive,
+    proposedCount,
+    totalLoad,
+    remainingBeforeBatch,
+    remainingAfterBatch,
+    isAtExistingCap,
+    isFullWithBatch,
+  }
+}
+
+function buildLecturerPoolFromProposal(
+  sourceProposal: AppealAllocationProposal | null,
+  eligibleLecturerIds?: string[],
+): LecturerAllocationSummary[] {
+  if (!sourceProposal) return []
+  const map = new Map<string, LecturerAllocationSummary>()
+  for (const summary of sourceProposal.lecturerSummaries ?? []) {
+    map.set(summary.lecturerId, summary)
+  }
+  for (const item of sourceProposal.items ?? []) {
+    if (item.proposedLecturerId && !map.has(item.proposedLecturerId)) {
+      map.set(item.proposedLecturerId, {
+        lecturerId: item.proposedLecturerId,
+        lecturerName: item.proposedLecturerName || 'Giảng viên',
+        email: '',
+        assignedCount: 0,
+      })
+    }
+  }
+  const list = Array.from(map.values())
+  if (Array.isArray(eligibleLecturerIds)) {
+    const allowed = new Set(eligibleLecturerIds)
+    return list.filter((item) => allowed.has(item.lecturerId))
+  }
+  return list
+}
+
 interface AppealManagementContentProps {
   routeAppealId?: string
   onNavigateToAppeal?: (appealId: string) => void
@@ -106,6 +174,11 @@ function AppealManagementPageContent({
   const [notes, setNotes] = useState('')
 
   const [proposal, setProposal] = useState<AppealAllocationProposal | null>(null)
+  const [sessionProposal, setSessionProposal] = useState<{
+    sessionId: string
+    data: AppealAllocationProposal
+  } | null>(null)
+  const [proposalRefreshTick, setProposalRefreshTick] = useState(0)
   const [showProposalPanel, setShowProposalPanel] = useState(false)
   const [proposalOverrides, setProposalOverrides] = useState<Record<string, string>>({})
 
@@ -149,7 +222,8 @@ function AppealManagementPageContent({
           ? (appeal?.proposedScore?.toString() ?? '')
           : (appeal?.proposedScore?.toString() ?? appeal?.originalScore?.toString() ?? ''),
       )
-      setNotes(appeal?.reviewNotes ?? '')
+      const isDecisionStage = canManageAppeals && appeal?.status === 'REGRADED_BY_LECTURER'
+      setNotes(isDecisionStage ? (appeal?.decisionNotes ?? '') : (appeal?.reviewNotes ?? ''))
       setDecision(appeal?.decision === 'REJECTED' ? 'REJECTED' : 'APPROVED')
       resetFieldErrors()
       if (appeal && syncUrl) {
@@ -245,7 +319,11 @@ function AppealManagementPageContent({
             setScoreError('')
           }
           if (statusChanged) {
-            setNotes(nextSelected.reviewNotes ?? '')
+            const isDecisionStage =
+              canManageAppeals && nextSelected.status === 'REGRADED_BY_LECTURER'
+            setNotes(
+              isDecisionStage ? (nextSelected.decisionNotes ?? '') : (nextSelected.reviewNotes ?? ''),
+            )
             setDecision(nextSelected.decision === 'REJECTED' ? 'REJECTED' : 'APPROVED')
             setNotesError('')
           }
@@ -308,28 +386,55 @@ function AppealManagementPageContent({
     }
   }, [canView, selected])
 
-  const lecturerPool = useMemo<LecturerAllocationSummary[]>(() => {
-    const map = new Map<string, LecturerAllocationSummary>()
-    for (const summary of proposal?.lecturerSummaries ?? []) {
-      map.set(summary.lecturerId, summary)
+  const lecturerPool = useMemo<LecturerAllocationSummary[]>(
+    () => buildLecturerPoolFromProposal(proposal),
+    [proposal],
+  )
+
+  useEffect(() => {
+    if (
+      !canManageAppeals ||
+      !selected?.sessionId ||
+      selected.status !== 'SUBMITTED_TO_EXAM_OFFICE' ||
+      typeof appealsService.getAllocationProposal !== 'function'
+    ) {
+      return
     }
-    for (const item of proposal?.items ?? []) {
-      if (item.proposedLecturerId && !map.has(item.proposedLecturerId)) {
-        map.set(item.proposedLecturerId, {
-          lecturerId: item.proposedLecturerId,
-          lecturerName: item.proposedLecturerName || 'Giảng viên',
-          email: '',
-          assignedCount: 0,
-        })
-      }
+    let cancelled = false
+    const targetSessionId = selected.sessionId
+    void appealsService
+      .getAllocationProposal(targetSessionId)
+      .then((result) => {
+        if (!cancelled) {
+          setSessionProposal({ sessionId: targetSessionId, data: result })
+        }
+      })
+      .catch(() => {
+        // Giữ fallback proposal tổng nếu đề xuất theo kỳ thi chưa sẵn sàng.
+      })
+    return () => {
+      cancelled = true
     }
-    return Array.from(map.values())
-  }, [proposal])
+  }, [canManageAppeals, proposalRefreshTick, selected?.id, selected?.sessionId, selected?.status])
+
+  const singleAssignProposal =
+    selected?.sessionId && sessionProposal?.sessionId === selected.sessionId
+      ? sessionProposal.data
+      : proposal
 
   const selectedProposalItem = useMemo(() => {
-    if (!selected || !proposal) return null
-    return proposal.items.find((item) => item.appealId === selected.id) ?? null
-  }, [proposal, selected])
+    if (!selected || !singleAssignProposal) return null
+    return singleAssignProposal.items.find((item) => item.appealId === selected.id) ?? null
+  }, [selected, singleAssignProposal])
+
+  const singleLecturerPool = useMemo<LecturerAllocationSummary[]>(
+    () =>
+      buildLecturerPoolFromProposal(
+        singleAssignProposal,
+        selectedProposalItem?.eligibleLecturerIds,
+      ),
+    [selectedProposalItem?.eligibleLecturerIds, singleAssignProposal],
+  )
 
   useEffect(() => {
     if (!selected || selected.status !== 'SUBMITTED_TO_EXAM_OFFICE') return
@@ -354,6 +459,7 @@ function AppealManagementPageContent({
         appeal.sessionTitle,
         appeal.reason,
         appeal.status,
+        getAppealStatusLabel(appeal.status),
       ]
         .join(' ')
         .toLowerCase()
@@ -384,6 +490,7 @@ function AppealManagementPageContent({
       toast.success(successMessage)
       await loadAppeals()
       if (canManageAppeals) {
+        setProposalRefreshTick((current) => current + 1)
         await loadProposalSilently()
       }
     } catch (actionError) {
@@ -506,11 +613,11 @@ function AppealManagementPageContent({
       <PageBanner
         icon={ClipboardCheck}
         eyebrow={canManageAppeals ? 'CỔNG KHẢO THÍ · PHÚC KHẢO 5 BƯỚC' : 'GIẢNG VIÊN · CHẤM PHÚC KHẢO'}
-        title={canManageAppeals ? 'Điều phối & Phê duyệt Phúc khảo MF-04' : 'Chấm lại đơn Phúc khảo được phân công'}
+        title={canManageAppeals ? 'Điều phối & Phê duyệt Phúc khảo' : 'Chấm lại đơn Phúc khảo được phân công'}
         description={
           canManageAppeals
-            ? 'Tiếp nhận đơn phúc khảo, cân bằng tải phân công giảng viên độc lập (<= 24 bài/GV, loại trừ Giám khảo đầu) và phê duyệt mở khóa One-Way Lock.'
-            : 'Nghe lại bản ghi âm Cloudflare R2, đối chiếu transcript & AI CoT và gửi biên bản chấm lại cho đơn được Cán bộ Khảo thí phân công.'
+            ? 'Tiếp nhận đơn phúc khảo, cân bằng tải phân công giảng viên độc lập (tối đa 24 bài/GV, loại trừ Giám khảo đầu) và phê duyệt cập nhật bảng điểm đã khóa.'
+            : 'Nghe lại bản ghi âm, đối chiếu nội dung lời nói & nhận xét chấm điểm AI và gửi biên bản chấm lại cho đơn được Cán bộ Khảo thí phân công.'
         }
       />
 
@@ -538,11 +645,11 @@ function AppealManagementPageContent({
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="text-sm font-bold text-[#0F2854]">
-                Phân bổ tự động Giảng viên chấm phúc khảo (Định mức &le; {MAX_APPEALS_PER_LECTURER} bài/GV)
+                Phân bổ tự động Giảng viên chấm phúc khảo
               </h2>
-              <p className="mt-0.5 text-xs text-[#687a91]">
-                Hệ thống tự động cân bằng tải và loại trừ 100% Giám khảo đã chấm ca thi ban đầu của
-                sinh viên.
+              <p className="mt-0.5 text-xs text-[#1E3A5F]">
+                Hệ thống tự động cân bằng tải (tối đa {MAX_APPEALS_PER_LECTURER} bài/GV) và loại
+                trừ 100% Giám khảo đã chấm ca thi ban đầu của sinh viên.
               </p>
             </div>
             <div className="flex flex-wrap gap-2">
@@ -569,7 +676,7 @@ function AppealManagementPageContent({
           </div>
 
           {showProposalPanel && proposal && (
-            <div className="mt-4 space-y-3 rounded-xl border border-[#82aedb]/55 bg-[#f8fbfd] p-4 text-xs text-[#52657d]">
+            <div className="mt-4 space-y-3 rounded-xl border border-[#9EB7D2] bg-[#f8fbfd] p-4 text-xs text-[#1E3A5F]">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="font-semibold text-[#0F2854]">
                   Tổng đơn chờ: {proposal.totalAppeals} · Giảng viên khả dụng:{' '}
@@ -586,11 +693,12 @@ function AppealManagementPageContent({
               {lecturerPool.length > 0 && (
                 <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
                   {lecturerPool.map((summary) => {
+                    const quota = getLecturerQuotaInfo(summary)
                     const percent = Math.min(
                       100,
-                      Math.round((summary.assignedCount / MAX_APPEALS_PER_LECTURER) * 100),
+                      Math.round((quota.totalLoad / MAX_APPEALS_PER_LECTURER) * 100),
                     )
-                    const isFull = summary.assignedCount >= MAX_APPEALS_PER_LECTURER
+                    const isFull = quota.isAtExistingCap || quota.isFullWithBatch
                     return (
                       <div
                         key={summary.lecturerId}
@@ -606,9 +714,14 @@ function AppealManagementPageContent({
                               isFull ? 'text-[#a43c47]' : 'text-[#1C4D8D]',
                             )}
                           >
-                            {summary.assignedCount}/{MAX_APPEALS_PER_LECTURER}
+                            {quota.totalLoad}/{MAX_APPEALS_PER_LECTURER}
                           </span>
                         </div>
+                        <p className="mt-1 text-[11px] text-[#1E3A5F]">
+                          Đang giữ {quota.existingActive}/{MAX_APPEALS_PER_LECTURER} (còn{' '}
+                          {quota.remainingBeforeBatch})
+                          {quota.proposedCount > 0 ? ` · Đề xuất +${quota.proposedCount}` : ''}
+                        </p>
                         <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-[#e6eff8]">
                           <div
                             className={cn(
@@ -629,6 +742,9 @@ function AppealManagementPageContent({
                   {proposal.items.map((item) => {
                     const chosenId =
                       proposalOverrides[item.appealId] ?? item.proposedLecturerId ?? ''
+                    const itemLecturers = Array.isArray(item.eligibleLecturerIds)
+                      ? buildLecturerPoolFromProposal(proposal, item.eligibleLecturerIds)
+                      : lecturerPool
                     return (
                       <div
                         key={item.appealId}
@@ -637,13 +753,13 @@ function AppealManagementPageContent({
                         <p className="font-bold text-[#1C4D8D]">
                           {item.studentCode} · {item.studentName}
                         </p>
-                        <p className="mt-0.5 truncate text-[#52657d]">{item.sessionTitle}</p>
+                        <p className="mt-0.5 truncate text-[#1E3A5F]">{item.sessionTitle}</p>
                         {item.initialExaminerName && (
-                          <p className="mt-1 text-[11px] text-[#687a91]">
+                          <p className="mt-1 text-[11px] text-[#1E3A5F]">
                             Loại trừ GK đầu: <strong>{item.initialExaminerName}</strong>
                           </p>
                         )}
-                        <label className="mt-2 block text-[11px] font-bold text-[#52657d]">
+                        <label className="mt-2 block text-[11px] font-bold text-[#1E3A5F]">
                           GV chấm lại đề xuất
                           <select
                             aria-label={`Chọn giảng viên chấm lại cho ${item.studentCode}`}
@@ -657,12 +773,13 @@ function AppealManagementPageContent({
                             }
                           >
                             <option value="">-- Chưa phân công --</option>
-                            {lecturerPool.map((summary) => {
+                            {itemLecturers.map((summary) => {
+                              const quota = getLecturerQuotaInfo(summary)
                               const isInitialExaminer =
                                 Boolean(item.initialExaminerUserId) &&
                                 summary.lecturerId === item.initialExaminerUserId
                               const isAtQuota =
-                                summary.assignedCount >= MAX_APPEALS_PER_LECTURER &&
+                                (quota.isAtExistingCap || quota.isFullWithBatch) &&
                                 summary.lecturerId !== item.proposedLecturerId
                               return (
                                 <option
@@ -670,8 +787,9 @@ function AppealManagementPageContent({
                                   value={summary.lecturerId}
                                   disabled={isInitialExaminer || isAtQuota}
                                 >
-                                  {summary.lecturerName} ({summary.assignedCount}/
-                                  {MAX_APPEALS_PER_LECTURER})
+                                  {summary.lecturerName} (Đang giữ {quota.existingActive}/
+                                  {MAX_APPEALS_PER_LECTURER}, còn {quota.remainingBeforeBatch} ·{' '}
+                                  {quota.totalLoad}/{MAX_APPEALS_PER_LECTURER})
                                   {isInitialExaminer
                                     ? ' · Giám khảo đầu'
                                     : isAtQuota
@@ -698,7 +816,7 @@ function AppealManagementPageContent({
             icon={Gavel}
             title="Danh sách đơn"
             badge={`${filteredAppeals.length} đơn`}
-            hint="Quy trình phúc khảo 5 bước chuẩn MF-04"
+            hint="Quy trình phúc khảo 5 bước"
             action={
               <button
                 type="button"
@@ -710,11 +828,11 @@ function AppealManagementPageContent({
               </button>
             }
           />
-          <div className="grid gap-2 border-b border-[#d9e8f2] bg-[#F8FBFD] p-3">
+          <div className="grid gap-2 border-b border-[#CBD8E6] bg-[#F8FBFD] p-3">
             <label className="relative block">
               <span className="sr-only">Tìm kiếm đơn phúc khảo</span>
               <Search
-                className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-[#687a91]"
+                className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-[#1E3A5F]"
                 aria-hidden="true"
               />
               <input
@@ -742,7 +860,7 @@ function AppealManagementPageContent({
             </label>
           </div>
           {loading ? (
-            <div className="flex flex-col items-center justify-center gap-2 p-10 text-xs font-semibold text-[#5b6b84]">
+            <div className="flex flex-col items-center justify-center gap-2 p-10 text-xs font-semibold text-[#1E3A5F]">
               <LoaderCircle className="size-7 animate-spin text-[#1C4D8D]" />
               <span>Đang tải danh sách đơn phúc khảo…</span>
             </div>
@@ -757,19 +875,21 @@ function AppealManagementPageContent({
                     'w-full rounded-xl border p-3 text-left transition',
                     selected?.id === appeal.id
                       ? 'border-[#1C4D8D] bg-[#F4FBFD]'
-                      : 'border-[#82aedb]/55 bg-white hover:border-[#1C4D8D]/60',
+                      : 'border-[#7290B0] bg-white hover:border-[#1C4D8D]',
                   )}
                 >
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-mono text-xs font-bold text-[#1C4D8D]">
                       {appeal.studentCode || '—'}
                     </span>
-                    <span className={getStatusChipClass(appeal.status)}>{appeal.status}</span>
+                    <span className={getStatusChipClass(appeal.status)}>
+                      {getAppealStatusLabel(appeal.status)}
+                    </span>
                   </div>
                   <p className="mt-2 text-sm font-bold text-[#0F2854]">
                     {appeal.studentName || 'Sinh viên'}
                   </p>
-                  <p className="mt-1 truncate text-xs text-[#687a91]">
+                  <p className="mt-1 truncate text-xs text-[#1E3A5F]">
                     {appeal.sessionTitle || appeal.reason}
                   </p>
                 </button>
@@ -792,7 +912,7 @@ function AppealManagementPageContent({
               <SectionHeader
                 icon={Gavel}
                 title={`Chi tiết đơn #${selected.id.slice(0, 8)}`}
-                badge={selected.status}
+                badge={getAppealStatusLabel(selected.status)}
                 hint={`${selected.studentName} · ${selected.studentCode}`}
               />
               <div className="space-y-4 p-5">
@@ -809,13 +929,13 @@ function AppealManagementPageContent({
                           'flex items-center gap-1.5 rounded-lg border px-2.5 py-2 text-[11px] font-bold',
                           completed
                             ? 'border-[#1C4D8D]/35 bg-[#F4FBFD] text-[#0F2854]'
-                            : 'border-[#d9e8f2] bg-white text-[#7a8ca3]',
+                            : 'border-[#CBD8E6] bg-white text-[#1E3A5F]',
                         )}
                       >
                         <CheckCircle2
                           className={cn(
                             'size-3.5 shrink-0',
-                            completed ? 'text-[#1C4D8D]' : 'text-[#c4d4e4]',
+                            completed ? 'text-[#1C4D8D]' : 'text-[#7290B0]',
                           )}
                           aria-hidden="true"
                         />
@@ -825,35 +945,45 @@ function AppealManagementPageContent({
                   })}
                 </ol>
 
-                <div className="rounded-xl border border-[#82aedb]/55 bg-[#f8fbfd] p-4 text-sm leading-relaxed text-[#52657d]">
+                <div className="rounded-xl border border-[#9EB7D2] bg-[#f8fbfd] p-4 text-sm leading-relaxed text-[#1E3A5F]">
                   <p>
-                    <strong>Kỳ thi:</strong> {selected.sessionTitle || '—'}
+                    <strong className="text-[#0F2854]">Kỳ thi:</strong> {selected.sessionTitle || '—'}
                   </p>
                   <p className="mt-1.5">
-                    <strong>Lý do khiếu nại:</strong> {selected.reason}
+                    <strong className="text-[#0F2854]">Lý do khiếu nại:</strong> {selected.reason}
                   </p>
                   <p className="mt-2">
-                    <strong>Điểm gốc:</strong> {selected.originalScore ?? '—'} ·{' '}
-                    <strong>Điểm đề xuất chấm lại:</strong> {selected.proposedScore ?? '—'} ·{' '}
-                    <strong>Trạng thái:</strong> {selected.status}
+                    <strong className="text-[#0F2854]">Điểm gốc:</strong> {selected.originalScore ?? '—'} ·{' '}
+                    <strong className="text-[#0F2854]">Điểm đề xuất chấm lại:</strong>{' '}
+                    {selected.proposedScore ?? '—'} ·{' '}
+                    <strong className="text-[#0F2854]">Trạng thái:</strong>{' '}
+                    {getAppealStatusLabel(selected.status)}
                   </p>
-                  {selected.assignedToName && (
+                  {selected.assignedTo && selected.assignedToName ? (
                     <p className="mt-2">
-                      <strong>Giảng viên chấm lại độc lập:</strong> {selected.assignedToName}
+                      <strong className="text-[#0F2854]">Giảng viên chấm lại độc lập:</strong>{' '}
+                      {selected.assignedToName}
                     </p>
-                  )}
-                  {selected.reviewNotes && (
+                  ) : null}
+                  {selected.reviewNotes ? (
                     <p className="mt-2 whitespace-pre-wrap">
-                      <strong>Biên bản / ghi chú:</strong> {selected.reviewNotes}
+                      <strong className="text-[#0F2854]">Biên bản chấm lại của Giảng viên:</strong>{' '}
+                      {selected.reviewNotes}
                     </p>
-                  )}
+                  ) : null}
+                  {selected.decisionNotes ? (
+                    <p className="mt-2 whitespace-pre-wrap">
+                      <strong className="text-[#0F2854]">Quyết định của Khảo thí:</strong>{' '}
+                      {selected.decisionNotes}
+                    </p>
+                  ) : null}
                 </div>
 
-                <div className="rounded-xl border border-[#d9e8f2] bg-white p-4">
+                <div className="rounded-xl border border-[#CBD8E6] bg-white p-4">
                   <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2 text-xs font-bold tracking-[0.06em] text-[#1C4D8D] uppercase">
                       <FileAudio2 className="size-4" aria-hidden="true" />
-                      Bằng chứng bài thi (Single-Ticket BOLA)
+                      Bằng chứng bài thi
                       {evidence?.followUpItems && evidence.followUpItems.length > 0 ? (
                         <span className={ds.infoChip}>
                           {evidence.followUpItems.length} câu phụ
@@ -869,9 +999,9 @@ function AppealManagementPageContent({
                     </button>
                   </div>
                   {evidenceLoading ? (
-                    <div className="flex items-center gap-2 text-xs font-semibold text-[#5b6b84]">
+                    <div className="flex items-center gap-2 text-xs font-semibold text-[#1E3A5F]">
                       <LoaderCircle className="size-4 animate-spin text-[#1C4D8D]" />
-                      Đang tải âm thanh R2, transcript và lập luận AI…
+                      Đang tải bản ghi âm, lời nói và phân tích AI…
                     </div>
                   ) : evidence ? (
                     <div className="space-y-3">
@@ -882,25 +1012,25 @@ function AppealManagementPageContent({
                         seatNumber={evidence.seatNumber}
                         ticketId={evidence.ticketId}
                       />
-                      <div className="grid gap-3 text-xs text-[#52657d] sm:grid-cols-2">
-                        <div className="rounded-xl border border-[#d9e8f2] bg-[#f8fbfd] p-3">
-                          <p className="font-bold text-[#0F2854]">Transcript Whisper</p>
+                      <div className="grid gap-3 text-xs text-[#1E3A5F] sm:grid-cols-2">
+                        <div className="rounded-xl border border-[#CBD8E6] bg-[#f8fbfd] p-3">
+                          <p className="font-bold text-[#0F2854]">Nội dung chuyển từ giọng nói</p>
                           <p className="mt-1 whitespace-pre-wrap leading-relaxed">
-                            {evidence.transcriptWhisper || 'Chưa có transcript.'}
+                            {evidence.transcriptWhisper || 'Chưa có nội dung chuyển từ giọng nói.'}
                           </p>
                         </div>
-                        <div className="rounded-xl border border-[#d9e8f2] bg-[#f8fbfd] p-3">
+                        <div className="rounded-xl border border-[#CBD8E6] bg-[#f8fbfd] p-3">
                           <p className="font-bold text-[#0F2854]">
-                            AI Score: {evidence.aiScore ?? '—'} · Final: {evidence.finalScore ?? '—'}
+                            Điểm AI: {evidence.aiScore ?? '—'} · Điểm cuối: {evidence.finalScore ?? '—'}
                           </p>
                           <p className="mt-1 whitespace-pre-wrap leading-relaxed">
-                            {evidence.cotTrace || 'Chưa có chuỗi lập luận AI CoT.'}
+                            {evidence.cotTrace || 'Chưa có phân tích chấm điểm của AI.'}
                           </p>
                         </div>
                       </div>
                     </div>
                   ) : (
-                    <p className="text-xs text-[#687a91]">
+                    <p className="text-xs text-[#1E3A5F]">
                       {evidenceError || 'Chưa có dữ liệu bằng chứng âm thanh cho đơn này.'}
                     </p>
                   )}
@@ -911,7 +1041,7 @@ function AppealManagementPageContent({
                     {(canDecideAppeal || canRegradeAppeal) && (
                       <div className="grid gap-3 sm:grid-cols-2">
                         {canDecideAppeal && (
-                          <label className="text-xs font-bold text-[#63758e]">
+                          <label className="text-xs font-bold text-[#1E3A5F]">
                             Quyết định của Khảo thí
                             <select
                               className={cn(ds.field, 'mt-1')}
@@ -922,8 +1052,8 @@ function AppealManagementPageContent({
                                 )
                               }
                             >
-                              <option value="APPROVED">APPROVED (Chấp thuận cập nhật điểm)</option>
-                              <option value="REJECTED">REJECTED (Giữ nguyên điểm gốc)</option>
+                              <option value="APPROVED">Chấp thuận cập nhật điểm</option>
+                              <option value="REJECTED">Từ chối — giữ nguyên điểm gốc</option>
                             </select>
                           </label>
                         )}
@@ -939,7 +1069,7 @@ function AppealManagementPageContent({
                             className={cn(
                               ds.field,
                               'mt-1',
-                              canDecideAppeal && !canRegradeAppeal && 'bg-slate-100 text-[#5b6b84]',
+                              canDecideAppeal && !canRegradeAppeal && 'bg-[#F4FBFD] text-[#1E3A5F]',
                               scoreError && fieldInvalidClass,
                             )}
                             value={score}
@@ -951,7 +1081,7 @@ function AppealManagementPageContent({
                             aria-invalid={Boolean(scoreError)}
                           />
                           {canDecideAppeal && !canRegradeAppeal ? (
-                            <p className="mt-1 text-[11px] font-medium text-[#5b6b84]">
+                            <p className="mt-1 text-[11px] font-medium text-[#1E3A5F]">
                               Điểm đề xuất do giảng viên chấm lại khóa cố định (Khảo thí chỉ phê duyệt hoặc giữ điểm gốc).
                             </p>
                           ) : null}
@@ -1001,15 +1131,20 @@ function AppealManagementPageContent({
                               aria-invalid={Boolean(lecturerIdError)}
                             >
                               <option value="">
-                                {lecturerPool.length > 0
+                                {singleLecturerPool.length > 0
                                   ? '-- Chọn giảng viên chấm lại độc lập --'
                                   : '-- Nhấn Đề xuất phân bổ để nạp danh sách GV --'}
                               </option>
-                              {lecturerPool.map((summary) => {
+                              {singleLecturerPool.map((summary) => {
+                                const quota = getLecturerQuotaInfo(summary)
                                 const isInitialExaminer =
                                   Boolean(selectedProposalItem?.initialExaminerUserId) &&
                                   summary.lecturerId === selectedProposalItem?.initialExaminerUserId
-                                const isAtQuota = summary.assignedCount >= MAX_APPEALS_PER_LECTURER
+                                const isAtQuota =
+                                  quota.isAtExistingCap ||
+                                  (summary.existingActiveCount == null &&
+                                    summary.remainingQuota == null &&
+                                    quota.totalLoad >= MAX_APPEALS_PER_LECTURER)
                                 return (
                                   <option
                                     key={summary.lecturerId}
@@ -1017,8 +1152,9 @@ function AppealManagementPageContent({
                                     disabled={isInitialExaminer || isAtQuota}
                                   >
                                     {summary.lecturerName}
-                                    {summary.email ? ` (${summary.email})` : ''} ·{' '}
-                                    {summary.assignedCount}/{MAX_APPEALS_PER_LECTURER}
+                                    {summary.email ? ` (${summary.email})` : ''} · Đang giữ{' '}
+                                    {quota.existingActive}/{MAX_APPEALS_PER_LECTURER} (còn{' '}
+                                    {quota.remainingBeforeBatch})
                                     {isInitialExaminer
                                       ? ' · Giám khảo đầu'
                                       : isAtQuota
@@ -1055,7 +1191,7 @@ function AppealManagementPageContent({
                 ) : (
                   <div className="rounded-xl border border-[#d6e4f2] bg-[#f4f8fc] p-3 text-xs font-semibold text-[#1C4D8D]">
                     {isInstructor
-                      ? 'Đơn phúc khảo này không ở trạng thái chờ bạn chấm lại (ASSIGNED_TO_LECTURER). Bạn có thể xem lại biên bản và bằng chứng ở chế độ chỉ đọc.'
+                      ? 'Đơn phúc khảo này không ở trạng thái chờ bạn chấm lại. Bạn có thể xem lại biên bản và bằng chứng ở chế độ chỉ đọc.'
                       : 'Đơn phúc khảo đang ở trạng thái chờ Giảng viên chấm lại hoặc đã hoàn tất quy trình 5 bước.'}
                   </div>
                 )}
@@ -1079,10 +1215,12 @@ function AppealManagementPageContent({
           eyebrow="BƯỚC 5 · QUYẾT ĐỊNH PHÚC KHẢO"
           title={
             decision === 'APPROVED'
-              ? 'Xác nhận chấp thuận phúc khảo & mở ngoại lệ One-Way Lock?'
+              ? 'Xác nhận chấp thuận phúc khảo & cập nhật bảng điểm đã khóa?'
               : 'Xác nhận từ chối phúc khảo & giữ nguyên điểm gốc?'
           }
-          message={`Sinh viên ${selected.studentCode} (${selected.studentName}) · Quyết định: ${decision}${
+          message={`Sinh viên ${selected.studentCode} (${selected.studentName}) · Quyết định: ${
+            decision === 'APPROVED' ? 'Chấp thuận' : 'Từ chối'
+          }${
             (canDecideAppeal && !canRegradeAppeal && selected?.proposedScore != null
               ? String(selected.proposedScore)
               : score.trim())
@@ -1107,7 +1245,7 @@ function AppealManagementPageContent({
           tone="info"
           eyebrow="BƯỚC 3 · PHÂN CÔNG ĐỒNG LOẠT"
           title={`Phân công ${resolvedProposalAssignments.length} đơn phúc khảo cho giảng viên chấm lại?`}
-          message={`Các giảng viên được chọn đều tuân thủ định mức <= ${MAX_APPEALS_PER_LECTURER} bài/GV và loại trừ Giám khảo chấm ca ban đầu.`}
+          message={`Các giảng viên được chọn đều tuân thủ định mức tối đa ${MAX_APPEALS_PER_LECTURER} bài/GV và loại trừ Giám khảo chấm ca ban đầu.`}
           confirmLabel="Xác nhận phân công hàng loạt"
           cancelLabel="Hủy"
           pending={busy}

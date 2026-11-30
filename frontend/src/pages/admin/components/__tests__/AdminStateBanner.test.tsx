@@ -5,6 +5,7 @@ import { AuthProvider } from '@/context/AuthContext'
 import { useAuth } from '@/hooks/useAuth'
 import type { NormalizedProblem } from '@/lib/problemDetails'
 import { LoginPage } from '@/pages/auth/LoginPage'
+import { adminUi } from '@/pages/admin/components/adminUi'
 import apiClient from '@/services/api.client'
 import { authService } from '@/services/auth.service'
 import { AdminStateBanner } from '../AdminStateBanner'
@@ -93,6 +94,8 @@ describe('AdminStateBanner 401 re-login', () => {
 
     const reLoginLink = screen.getByRole('link', { name: 'Đăng nhập lại' })
     expect(reLoginLink).toHaveAttribute('href', '/login')
+    expect(reLoginLink).toHaveClass('border-rose-500')
+    expect(reLoginLink.className).not.toContain('border-rose-400')
 
     fireEvent.click(reLoginLink)
 
@@ -116,11 +119,55 @@ describe('AdminStateBanner 401 re-login', () => {
 
     const reLoginLink = screen.getByRole('link', { name: 'Đăng nhập lại' })
     expect(reLoginLink).toHaveAttribute('href', '/login')
+    expect(reLoginLink).toHaveClass('border-rose-500')
+    expect(reLoginLink.className).not.toContain('border-rose-400')
 
     fireEvent.click(reLoginLink)
 
     expect(clearSessionSpy).toHaveBeenCalledTimes(1)
     expect(sessionStorage.getItem('access_token')).toBeNull()
     expect(sessionStorage.getItem('user_profile')).toBeNull()
+  })
+
+  it('uses WCAG 1.4.11 >= 3.0:1 borders on retry/neutral admin buttons, preserves 429 bg-[#fff8eb], and sets status icon strokeWidth=1.9', () => {
+    const onRetry = vi.fn()
+    const rateLimitedProblem: NormalizedProblem = {
+      ...problem401,
+      status: 429,
+      title: 'Too Many Requests',
+      detail: 'Quá giới hạn yêu cầu.',
+      errorCode: 'RATE_LIMITED',
+      isAuthError: false,
+      isRateLimited: true,
+    }
+
+    const { rerender } = render(
+      <MemoryRouter initialEntries={['/admin/users']}>
+        <AdminStateBanner problem={rateLimitedProblem} onRetry={onRetry} />
+      </MemoryRouter>,
+    )
+
+    const alert = screen.getByRole('alert')
+    expect(alert.className).toContain('bg-[#fff8eb]')
+    const retryBtn = screen.getByRole('button', { name: 'Thử lại' })
+    expect(retryBtn).toHaveClass('border-[#7290B0]')
+    expect(retryBtn.className).not.toContain('border-[#94A3B8]')
+
+    expect(adminUi.btnSecondary).toContain('border-[#7290B0]')
+    expect(adminUi.btnSubtle).toContain('border-[#7290B0]')
+    expect(adminUi.btnRowNeutral).toContain('border-[#7290B0]')
+    expect(adminUi.btnMobileNeutral).toContain('border-[#7290B0]')
+    expect(adminUi.btnSecondary).not.toContain('border-[#94A3B8]')
+
+    rerender(
+      <MemoryRouter initialEntries={['/admin/users']}>
+        <AdminStateBanner statusMessage="Đã lưu cấu hình thành công." />
+      </MemoryRouter>,
+    )
+
+    const statusBanner = screen.getByRole('status')
+    const statusIcon = statusBanner.querySelector('svg')
+    expect(statusIcon).not.toBeNull()
+    expect(statusIcon).toHaveAttribute('stroke-width', '1.9')
   })
 })

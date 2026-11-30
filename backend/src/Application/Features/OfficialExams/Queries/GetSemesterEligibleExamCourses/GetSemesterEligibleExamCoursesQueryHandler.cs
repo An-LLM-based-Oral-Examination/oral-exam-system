@@ -132,7 +132,7 @@ public sealed class GetSemesterEligibleExamCoursesQueryHandler(IApplicationDbCon
             ? []
             : await context.RealExamSessionShifts
                 .AsNoTracking()
-                .Where(sh => sessionIds.Contains(sh.SessionId))
+                .Where(sh => sessionIds.Contains(sh.SessionId) && sh.Status.ToLower() != ExamShiftWindow.Cancelled)
                 .Select(sh => new { sh.Id, sh.SessionId })
                 .ToListAsync(cancellationToken);
 

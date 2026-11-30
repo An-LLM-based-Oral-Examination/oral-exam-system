@@ -55,8 +55,6 @@ public static class ExamPaperRules
                 esq.ExamSet.IsSampleSet &&
                 esq.ExamSet.IsActive &&
                 esq.ExamSet.Status != ExamSetStatus.Rejected &&
-                esq.ExamSet.CreatedBy.HasValue &&
-                db.Users.Any(u => u.Id == esq.ExamSet.CreatedBy.Value && u.Role == UserRole.DepartmentHead) &&
                 itemSourceIds.Contains(esq.SourceQuestionId ?? esq.ExamQuestion.OriginQuestionId ?? esq.ExamQuestionId), ct))
             return "VALIDATION: Bộ đề chứa câu hỏi thuộc Đề mẫu đang hoạt động. Vui lòng thay thế.";
         if (items.Count(x => x.ExamQuestion.Difficulty == "easy") != structure.EasyCount ||
@@ -85,8 +83,6 @@ public static class ExamPaperRules
                 esq.ExamSet.IsSampleSet &&
                 esq.ExamSet.IsActive &&
                 esq.ExamSet.Status != ExamSetStatus.Rejected &&
-                esq.ExamSet.CreatedBy.HasValue &&
-                db.Users.Any(u => u.Id == esq.ExamSet.CreatedBy.Value && u.Role == UserRole.DepartmentHead) &&
                 origins.Contains(esq.SourceQuestionId ?? esq.ExamQuestion.OriginQuestionId ?? esq.ExamQuestionId), ct))
             return "VALIDATION: Không thể đưa câu hỏi thuộc Đề mẫu vào bộ đề thi thật.";
         db.ExamSetQuestions.RemoveRange(old);

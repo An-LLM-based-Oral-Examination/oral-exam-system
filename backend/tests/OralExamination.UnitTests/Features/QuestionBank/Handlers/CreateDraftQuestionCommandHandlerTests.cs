@@ -59,9 +59,21 @@ public class CreateDraftQuestionCommandHandlerTests
             IsActive = true
         };
 
+        var clo = new CourseClo
+        {
+            Id = Guid.NewGuid(),
+            CourseId = course.Id,
+            CloCode = "CLO1",
+            Description = "CLO 1",
+            BloomLevel = BloomLevel.Apply,
+            OrderIndex = 1,
+            IsActive = true
+        };
+
         context.Users.Add(lecturer);
         context.Semesters.Add(semester);
         context.Courses.Add(course);
+        context.CourseClos.Add(clo);
         if (role == UserRole.Lecturer)
             context.CourseLecturers.Add(new CourseLecturer
             {
@@ -72,13 +84,17 @@ public class CreateDraftQuestionCommandHandlerTests
         return (lecturer, course);
     }
 
+    private static Guid? ResolveDefaultCloId(OralExamDbContext context, Guid courseId) =>
+        context.CourseClos.Local.FirstOrDefault(c => c.CourseId == courseId && c.IsActive)?.Id;
+
     private CreateDraftQuestionCommand CreateCommand(
         Guid courseId,
         Guid lecturerId,
         string usageScope = "official_exam",
         string? sampleAnswer = "Đây là câu trả lời mẫu đạt chuẩn tối thiểu 50 ký tự cho câu hỏi thi vấn đáp phần mềm.",
         decimal totalRubricScore = 10.00m,
-        int criteriaCount = 2)
+        int criteriaCount = 2,
+        Guid? cloId = null)
     {
         var criteria = new List<RubricCriterionDraftDto>();
         decimal scorePerCriteria = totalRubricScore / criteriaCount;
@@ -115,7 +131,8 @@ public class CreateDraftQuestionCommandHandlerTests
             UsageScope: usageScope,
             HasFollowUp: true,
             FollowUpPrompt: "Tại sao Domain không được phụ thuộc trực tiếp vào EF Core?",
-            Rubric: rubric
+            Rubric: rubric,
+            CloId: cloId
         );
     }
 
@@ -126,7 +143,7 @@ public class CreateDraftQuestionCommandHandlerTests
         var (lecturer, course) = await SeedUserAndCourseAsync(context);
         var handler = new CreateDraftQuestionCommandHandler(context);
 
-        var command = CreateCommand(course.Id, lecturer.Id, usageScope: "official_exam");
+        var command = CreateCommand(course.Id, lecturer.Id, usageScope: "official_exam", cloId: ResolveDefaultCloId(context, course.Id));
 
         var result = await handler.Handle(command, CancellationToken.None);
 
@@ -157,7 +174,7 @@ public class CreateDraftQuestionCommandHandlerTests
         var (lecturer, course) = await SeedUserAndCourseAsync(context);
         var handler = new CreateDraftQuestionCommandHandler(context);
 
-        var command = CreateCommand(course.Id, lecturer.Id, usageScope: "practice");
+        var command = CreateCommand(course.Id, lecturer.Id, usageScope: "practice", cloId: ResolveDefaultCloId(context, course.Id));
 
         var result = await handler.Handle(command, CancellationToken.None);
 
@@ -197,7 +214,7 @@ public class CreateDraftQuestionCommandHandlerTests
         var (student, course) = await SeedUserAndCourseAsync(context, role: "student");
         var handler = new CreateDraftQuestionCommandHandler(context);
 
-        var command = CreateCommand(course.Id, student.Id);
+        var command = CreateCommand(course.Id, student.Id, cloId: ResolveDefaultCloId(context, course.Id));
 
         var result = await handler.Handle(command, CancellationToken.None);
 
@@ -212,7 +229,7 @@ public class CreateDraftQuestionCommandHandlerTests
         var (lecturer, course) = await SeedUserAndCourseAsync(context);
         var handler = new CreateDraftQuestionCommandHandler(context);
 
-        var command = CreateCommand(course.Id, lecturer.Id, criteriaCount: 1);
+        var command = CreateCommand(course.Id, lecturer.Id, criteriaCount: 1, cloId: ResolveDefaultCloId(context, course.Id));
 
         var result = await handler.Handle(command, CancellationToken.None);
 
@@ -227,7 +244,7 @@ public class CreateDraftQuestionCommandHandlerTests
         var (lecturer, course) = await SeedUserAndCourseAsync(context);
         var handler = new CreateDraftQuestionCommandHandler(context);
 
-        var command = CreateCommand(course.Id, lecturer.Id, totalRubricScore: 9.00m);
+        var command = CreateCommand(course.Id, lecturer.Id, totalRubricScore: 9.00m, cloId: ResolveDefaultCloId(context, course.Id));
 
         var result = await handler.Handle(command, CancellationToken.None);
 
@@ -242,7 +259,7 @@ public class CreateDraftQuestionCommandHandlerTests
         var (lecturer, course) = await SeedUserAndCourseAsync(context);
         var handler = new CreateDraftQuestionCommandHandler(context);
 
-        var command = CreateCommand(course.Id, lecturer.Id, sampleAnswer: "Câu trả lời quá ngắn dưới 50 ký tự.");
+        var command = CreateCommand(course.Id, lecturer.Id, sampleAnswer: "Câu trả lời quá ngắn dưới 50 ký tự.", cloId: ResolveDefaultCloId(context, course.Id));
 
         var result = await handler.Handle(command, CancellationToken.None);
 
@@ -257,7 +274,7 @@ public class CreateDraftQuestionCommandHandlerTests
         var (lecturer, course) = await SeedUserAndCourseAsync(context);
         var handler = new CreateDraftQuestionCommandHandler(context);
 
-        var command = CreateCommand(course.Id, lecturer.Id, usageScope: "both");
+        var command = CreateCommand(course.Id, lecturer.Id, usageScope: "both", cloId: ResolveDefaultCloId(context, course.Id));
 
         var result = await handler.Handle(command, CancellationToken.None);
 
@@ -274,7 +291,7 @@ public class CreateDraftQuestionCommandHandlerTests
         var (deptHead, course) = await SeedUserAndCourseAsync(context, role: UserRole.DepartmentHead);
         var handler = new CreateDraftQuestionCommandHandler(context);
 
-        var command = CreateCommand(course.Id, deptHead.Id, sampleAnswer: null) with
+        var command = CreateCommand(course.Id, deptHead.Id, sampleAnswer: null, cloId: ResolveDefaultCloId(context, course.Id)) with
         {
             ApprovedBy = deptHead.Id
         };

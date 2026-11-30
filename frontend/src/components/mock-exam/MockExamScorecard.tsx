@@ -8,12 +8,12 @@ import type {
 } from '@/types/mockExam.types'
 
 const CLASSIFICATION_STYLES: Record<string, string> = {
-  'Xuất sắc': 'bg-[#edfbf6] text-[#0f8f6b]',
-  Giỏi: 'bg-[#eefbf4] text-[#16886c]',
+  'Xuất sắc': 'bg-[#edfbf6] text-[#0f765b]',
+  Giỏi: 'bg-[#eefbf4] text-[#14765e]',
   Khá: 'bg-[#4988C4]/16 text-[#1C4D8D]',
-  'Trung bình': 'bg-[#fff8eb] text-[#9a6414]',
-  Yếu: 'bg-[#fff1f3] text-[#c4475c]',
-  'Đang chờ chấm điểm': 'bg-[#fff8eb] text-[#9a6414]',
+  'Trung bình': 'bg-[#fff8eb] text-[#8a5511]',
+  Yếu: 'bg-[#fff1f3] text-[#b8344b]',
+  'Đang chờ chấm điểm': 'bg-[#fff8eb] text-[#8a5511]',
 }
 
 function isQuestionPendingEvaluation(
@@ -85,7 +85,7 @@ function FeedbackBlock({
   if (pendingEvaluation) {
     return (
       <div className="rounded-xl border border-[#f3ddb0] bg-[#fffaf2] p-3">
-        <p className="flex items-center gap-1.5 text-xs font-bold text-[#9a6414]">
+        <p className="flex items-center gap-1.5 text-xs font-bold text-[#8a5511]">
           <Clock3 className="size-3.5" />
           Trạng thái chấm điểm
         </p>
@@ -98,15 +98,15 @@ function FeedbackBlock({
 
   return (
     <div className="rounded-xl border border-[#d9f3ea] bg-[#f4fbf8] p-3">
-      <p className="flex items-center gap-1.5 text-xs font-bold text-[#16886c]">
+      <p className="flex items-center gap-1.5 text-xs font-bold text-[#14765e]">
         <MessageSquareText className="size-3.5" />
         Nhận xét
       </p>
-      <p className="mt-1.5 text-sm leading-relaxed text-[#3f5c52]">
+      <p className="mt-1.5 text-sm leading-relaxed text-[#1E3A5F]">
         {question.feedback?.trim() || 'Chưa có nhận xét cho câu này.'}
       </p>
       {question.confidenceScore !== null && question.confidenceScore !== undefined && (
-        <p className="mt-2 text-xs text-[#5f8f80]">
+        <p className="mt-2 text-xs text-[#1E3A5F]">
           Độ tin cậy {Math.round(question.confidenceScore * 100)}%
         </p>
       )}
@@ -124,9 +124,16 @@ function CriteriaBlock({ question }: { question: MockExamQuestionScore }) {
             ? Math.min(100, Math.max(0, (criterion.score / criterion.maxScore) * 100))
             : 0
         return (
-          <div key={criterion.criterionId} className="rounded-xl border border-[#82aedb]/55 px-3 py-2.5">
+          <div key={criterion.criterionId} className="rounded-xl border border-[#CBD8E6] px-3 py-2.5">
             <div className="flex items-start justify-between gap-3">
-              <p className="text-sm font-bold text-[#25364e]">{criterion.criterionName}</p>
+              <p className="text-sm font-bold text-[#0F2854]">
+                {criterion.criterionName}
+                {criterion.cloCode?.trim() ? (
+                  <span className="ml-1.5 inline-flex rounded-full bg-[#E7F3FB] px-2 py-0.5 text-[11px] font-semibold text-[#1C4D8D]">
+                    {criterion.cloCode.trim()}
+                  </span>
+                ) : null}
+              </p>
               <p className="shrink-0 text-sm font-bold text-[#1C4D8D]">
                 {formatScore(criterion.score, 1)}/{formatScore(criterion.maxScore, 1)}
               </p>
@@ -135,7 +142,7 @@ function CriteriaBlock({ question }: { question: MockExamQuestionScore }) {
               <div className="h-full rounded-full bg-[#4f7df0]" style={{ width: `${ratio}%` }} />
             </div>
             {criterion.comment && (
-              <p className="mt-2 text-sm leading-relaxed text-[#5b6b84]">{criterion.comment}</p>
+              <p className="mt-2 text-sm leading-relaxed text-[#1E3A5F]">{criterion.comment}</p>
             )}
           </div>
         )
@@ -172,21 +179,28 @@ export function MockExamScorecard({ scorecard }: { scorecard: MockExamScorecardD
     mainQuestions[0] ? questionKey(mainQuestions[0]) : null,
   )
   const classificationClassName =
-    CLASSIFICATION_STYLES[displayClassification] ?? 'bg-[#4988C4]/16 text-[#5b6b84]'
+    CLASSIFICATION_STYLES[displayClassification] ?? 'bg-[#4988C4]/16 text-[#1E3A5F]'
 
   return (
     <div className="space-y-3">
-      <section className="overflow-hidden rounded-2xl border border-[#82aedb]/55 bg-white shadow-[0_10px_28px_rgba(23,48,96,0.06)]">
-        <div className="bg-[linear-gradient(118deg,#0F2854_0%,#1C4D8D_58%,#4988C4_100%)] px-5 py-5 text-white">
+      <section className="overflow-hidden rounded-2xl border border-[#9EB7D2] bg-white shadow-[0_6px_18px_rgba(23,48,96,0.06)]">
+        <div className="bg-[linear-gradient(118deg,#0F2854_0%,#163E74_58%,#1C4D8D_100%)] px-5 py-5 text-white">
           <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
             <div className="min-w-0">
               <p className="flex items-center gap-1.5 text-xs font-bold tracking-[0.08em] text-[#BDE8F5] uppercase">
                 <Trophy className="size-3.5" />
                 Bảng điểm thi thử
               </p>
-              <p className="mt-3 inline-flex rounded-full bg-white/15 px-2.5 py-1 text-xs font-bold">
-                {scorecard.courseCode}
-              </p>
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                <p className="inline-flex rounded-full bg-white/15 px-2.5 py-1 text-xs font-bold">
+                  {scorecard.courseCode}
+                </p>
+                {scorecard.cloCode?.trim() ? (
+                  <p className="inline-flex rounded-full bg-white/15 px-2.5 py-1 text-xs font-bold text-[#BDE8F5]">
+                    {scorecard.cloCode.trim()}
+                  </p>
+                ) : null}
+              </div>
               <h2 className="mt-2 text-xl leading-snug font-bold">{scorecard.courseName}</h2>
               <p className="mt-2 text-sm text-[#d5e2f7]">
                 {scorecard.answeredQuestions}/{scorecard.totalQuestions} câu đã trả lời ·{' '}
@@ -218,14 +232,14 @@ export function MockExamScorecard({ scorecard }: { scorecard: MockExamScorecardD
             </div>
           </div>
         </div>
-        <div className="grid gap-1 px-5 py-3 text-sm text-[#5b6b84] sm:grid-cols-2">
+        <div className="grid gap-1 px-5 py-3 text-sm text-[#1E3A5F] sm:grid-cols-2">
           <p>Bắt đầu: {formatDateTime(scorecard.startedAt)}</p>
           <p>Nộp bài: {formatDateTime(scorecard.submittedAt)}</p>
         </div>
         {isGradingPending && (
           <div
             role="status"
-            className="mx-5 mb-4 flex items-start gap-2.5 rounded-xl border border-[#f3ddb0] bg-[#fff8eb] p-3 text-sm leading-relaxed text-[#9a6414]"
+            className="mx-5 mb-4 flex items-start gap-2.5 rounded-xl border border-[#f3ddb0] bg-[#fff8eb] p-3 text-sm leading-relaxed text-[#8a5511]"
           >
             <Clock3 className="mt-0.5 size-4 shrink-0 text-[#b45309]" />
             <span>
@@ -254,7 +268,7 @@ export function MockExamScorecard({ scorecard }: { scorecard: MockExamScorecardD
           return (
             <article
               key={key}
-              className="overflow-hidden rounded-2xl border border-[#82aedb]/55 bg-white"
+              className="overflow-hidden rounded-2xl border border-[#9EB7D2] bg-white"
             >
               <button
                 type="button"
@@ -264,8 +278,9 @@ export function MockExamScorecard({ scorecard }: { scorecard: MockExamScorecardD
               >
                 <span className="min-w-0">
                   <span className="text-xs font-bold text-[#1C4D8D]">
-                    Câu {question.orderIndex} · {question.bloomLevel} ·{' '}
-                    {difficultyLabel(question.difficulty)}
+                    Câu {question.orderIndex}
+                    {question.cloCode?.trim() ? ` · ${question.cloCode.trim()}` : ''} ·{' '}
+                    {question.bloomLevel} · {difficultyLabel(question.difficulty)}
                     {followUps.length > 0 ? ` · ${followUps.length} câu phụ` : ''}
                   </span>
                   <span
@@ -279,7 +294,7 @@ export function MockExamScorecard({ scorecard }: { scorecard: MockExamScorecardD
                 </span>
                 <span className="flex shrink-0 items-center gap-2">
                   {pendingMainEval ? (
-                    <span className="rounded-full border border-[#f3ddb0] bg-[#fff8eb] px-2.5 py-1 text-xs font-bold text-[#9a6414]">
+                    <span className="rounded-full border border-[#f3ddb0] bg-[#fff8eb] px-2.5 py-1 text-xs font-bold text-[#8a5511]">
                       Đang chờ hệ thống chấm điểm tự động
                     </span>
                   ) : (
@@ -288,15 +303,15 @@ export function MockExamScorecard({ scorecard }: { scorecard: MockExamScorecardD
                     </span>
                   )}
                   <ChevronDown
-                    className={cn('size-4 text-[#74839a] transition', isOpen && 'rotate-180')}
+                    className={cn('size-4 text-[#1E3A5F] transition', isOpen && 'rotate-180')}
                   />
                 </span>
               </button>
 
               {isOpen && (
-                <div className="space-y-3 border-t border-[#82aedb]/55 px-4 py-4">
+                <div className="space-y-3 border-t border-[#CBD8E6] px-4 py-4">
                   {question.imageUrl?.trim() ? (
-                    <div className="overflow-hidden rounded-xl border border-[#82aedb]/55 bg-white p-3">
+                    <div className="overflow-hidden rounded-xl border border-[#CBD8E6] bg-white p-3">
                       <QuestionImage
                         imageUrl={question.imageUrl}
                         imageAlt={question.imageAlt}
@@ -325,7 +340,7 @@ export function MockExamScorecard({ scorecard }: { scorecard: MockExamScorecardD
                     return (
                       <div
                         key={questionKey(followUp)}
-                        className="space-y-3 rounded-2xl border border-[#82aedb]/55 bg-[#F4FBFD] p-3.5"
+                        className="space-y-3 rounded-2xl border border-[#9EB7D2] bg-[#F4FBFD] p-3.5"
                       >
                         <div className="flex items-start justify-between gap-3">
                           <div className="min-w-0">
@@ -337,11 +352,11 @@ export function MockExamScorecard({ scorecard }: { scorecard: MockExamScorecardD
                             </p>
                           </div>
                           {pendingFollowUpEval ? (
-                            <span className="shrink-0 rounded-full border border-[#f3ddb0] bg-[#fff8eb] px-2.5 py-1 text-xs font-bold text-[#9a6414]">
+                            <span className="shrink-0 rounded-full border border-[#f3ddb0] bg-[#fff8eb] px-2.5 py-1 text-xs font-bold text-[#8a5511]">
                               Đang chờ hệ thống chấm điểm tự động
                             </span>
                           ) : (
-                            <span className="shrink-0 rounded-full border border-[#82aedb]/55 bg-white px-2.5 py-1 text-sm font-bold text-[#1C4D8D]">
+                            <span className="shrink-0 rounded-full border border-[#9EB7D2] bg-white px-2.5 py-1 text-sm font-bold text-[#1C4D8D]">
                               {showSingleCriterionScale
                                 ? `${formatScore(singleFuCriterion.score, 1)}/${formatScore(singleFuCriterion.maxScore, 1)}đ (${formatScore(followUp.score, 1)}/10)`
                                 : `${formatScore(followUp.score, 1)}/10`}

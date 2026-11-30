@@ -45,23 +45,26 @@ export function RuntimeDiagnosticsPanel({
       data.deadLetterQueue.byFlowType.inClassExam
     : 0
 
+  const has5xx = (data?.performance.serverErrors5xx ?? 0) > 0
+  const hasAdminDlq = adminDlqTotal > 0 || (data?.deadLetterQueue.totalPending ?? 0) > 0
+
   return (
     <section
       aria-label="Chẩn đoán vận hành hệ thống"
       className={cn(adminUi.cardPadded, 'text-[#0F2854]')}
     >
-      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 pb-4">
+      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#CBD8E6] pb-4">
         <div className="min-w-0">
           <div className="flex items-center gap-2.5">
-            <span className="flex size-8 items-center justify-center rounded-lg border border-[#94b8da] bg-[#edf5fd] text-[#1C4D8D]">
-              <Activity className="size-4" strokeWidth={1.75} aria-hidden="true" />
+            <span className="flex size-8 items-center justify-center rounded-lg bg-[#1C4D8D] text-white shadow-xs">
+              <Activity className="size-4" strokeWidth={2} aria-hidden="true" />
             </span>
             <h2 className="text-base font-bold text-[#0F2854]">
               Giám sát Runtime &amp; Hàng đợi chấm
             </h2>
           </div>
           {data ? (
-            <p className="mt-1.5 text-xs font-medium text-slate-600 tabular-nums">
+            <p className="mt-1.5 text-xs font-medium text-[#1E3A5F] tabular-nums">
               Cập nhật: {formatTimestamp(data.timestamp)} · Uptime: {data.uptime}
             </p>
           ) : null}
@@ -75,7 +78,7 @@ export function RuntimeDiagnosticsPanel({
         >
           <RefreshCw
             className={cn('size-4 motion-reduce:animate-none', (loading || refreshing) && 'animate-spin')}
-            strokeWidth={1.75}
+            strokeWidth={1.85}
             aria-hidden="true"
           />
           Làm mới runtime
@@ -98,7 +101,7 @@ export function RuntimeDiagnosticsPanel({
           <div className={adminUi.subCard}>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-[#0F2854]">
-                <ServerCog className="size-4 text-[#1C4D8D]" strokeWidth={1.75} aria-hidden="true" />
+                <ServerCog className="size-4 text-[#1C4D8D]" strokeWidth={1.85} aria-hidden="true" />
                 Hàng đợi chấm điểm
               </span>
               <span className="font-mono text-sm font-bold text-[#0F2854] tabular-nums">
@@ -122,36 +125,44 @@ export function RuntimeDiagnosticsPanel({
 
           {/* Performance 4-metric grid */}
           <div>
-            <p className="mb-2 inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-slate-600">
-              <Gauge className="size-3.5 text-[#1C4D8D]" strokeWidth={1.75} aria-hidden="true" />
+            <p className="mb-2 inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-[#1E3A5F]">
+              <Gauge className="size-3.5 text-[#1C4D8D]" strokeWidth={1.85} aria-hidden="true" />
               Hiệu năng HTTP API
             </p>
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-              <div className="rounded-xl border border-slate-300 bg-white p-3">
-                <p className="text-xs font-medium text-slate-600">Tổng yêu cầu</p>
+              <div className="rounded-xl border border-[#CBD8E6] bg-white p-3">
+                <p className="text-xs font-medium text-[#1E3A5F]">Tổng yêu cầu</p>
                 <p className="mt-1 text-lg font-bold text-[#0F2854] tabular-nums">
                   {data.performance.totalRequests.toLocaleString('vi-VN')}
                 </p>
               </div>
-              <div className="rounded-xl border border-slate-300 bg-white p-3">
-                <p className="text-xs font-medium text-slate-600">Lỗi 5xx</p>
+              <div
+                data-testid="runtime-5xx-card"
+                className={cn(
+                  'rounded-xl border p-3',
+                  has5xx ? 'border-rose-400 bg-rose-50' : 'border-[#CBD8E6] bg-white',
+                )}
+              >
+                <p className={cn('text-xs font-medium', has5xx ? 'text-rose-800' : 'text-[#1E3A5F]')}>
+                  Lỗi 5xx
+                </p>
                 <p
                   className={cn(
                     'mt-1 text-lg font-bold tabular-nums',
-                    data.performance.serverErrors5xx > 0 ? 'text-rose-700' : 'text-[#0F2854]',
+                    has5xx ? 'text-rose-700' : 'text-[#0F2854]',
                   )}
                 >
                   {data.performance.serverErrors5xx} ({data.performance.serverErrorRatePercent.toFixed(2)}%)
                 </p>
               </div>
-              <div className="rounded-xl border border-slate-300 bg-white p-3">
-                <p className="text-xs font-medium text-slate-600">Độ trễ TB</p>
+              <div className="rounded-xl border border-[#CBD8E6] bg-white p-3">
+                <p className="text-xs font-medium text-[#1E3A5F]">Độ trễ TB</p>
                 <p className="mt-1 text-lg font-bold text-[#0F2854] tabular-nums">
                   {data.performance.averageLatencyMs.toFixed(2)} ms
                 </p>
               </div>
-              <div className="rounded-xl border border-slate-300 bg-white p-3">
-                <p className="text-xs font-medium text-slate-600">Độ trễ P95</p>
+              <div className="rounded-xl border border-[#CBD8E6] bg-white p-3">
+                <p className="text-xs font-medium text-[#1E3A5F]">Độ trễ P95</p>
                 <p className="mt-1 text-lg font-bold text-[#0F2854] tabular-nums">
                   {data.performance.p95LatencyMs.toFixed(2)} ms
                 </p>
@@ -161,23 +172,23 @@ export function RuntimeDiagnosticsPanel({
 
           {/* System memory & threads */}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-            <div className="flex items-center justify-between rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-[13px]">
-              <span className="inline-flex items-center gap-1.5 font-medium text-slate-600">
-                <Cpu className="size-4 text-[#1C4D8D]" strokeWidth={1.75} aria-hidden="true" />
+            <div className="flex items-center justify-between rounded-xl border border-[#CBD8E6] bg-white px-3.5 py-2.5 text-[13px]">
+              <span className="inline-flex items-center gap-1.5 font-medium text-[#1E3A5F]">
+                <Cpu className="size-4 text-[#1C4D8D]" strokeWidth={1.85} aria-hidden="true" />
                 Working Set
               </span>
               <span className="font-bold text-[#0F2854] tabular-nums">
                 {data.system.workingSetMb.toFixed(1)} MB
               </span>
             </div>
-            <div className="flex items-center justify-between rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-[13px]">
-              <span className="font-medium text-slate-600">GC Heap</span>
+            <div className="flex items-center justify-between rounded-xl border border-[#CBD8E6] bg-white px-3.5 py-2.5 text-[13px]">
+              <span className="font-medium text-[#1E3A5F]">GC Heap</span>
               <span className="font-bold text-[#0F2854] tabular-nums">
                 {data.system.gcTotalMemoryMb.toFixed(1)} MB
               </span>
             </div>
-            <div className="flex items-center justify-between rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-[13px]">
-              <span className="font-medium text-slate-600">Threads</span>
+            <div className="flex items-center justify-between rounded-xl border border-[#CBD8E6] bg-white px-3.5 py-2.5 text-[13px]">
+              <span className="font-medium text-[#1E3A5F]">Threads</span>
               <span className="font-bold text-[#0F2854] tabular-nums">
                 {data.system.threadCount}
               </span>
@@ -185,14 +196,24 @@ export function RuntimeDiagnosticsPanel({
           </div>
 
           {/* DLQ MF-01 / MF-02 / MF-05 Breakdown */}
-          <div className="flex flex-col gap-3 rounded-xl border border-slate-300 bg-[#f7fafd] p-4 sm:flex-row sm:items-center sm:justify-between">
+          <div
+            data-testid="runtime-dlq-box"
+            className={cn(
+              'flex flex-col gap-3 rounded-xl border p-4 sm:flex-row sm:items-center sm:justify-between',
+              hasAdminDlq ? 'border-amber-400 bg-[#fff8eb]' : 'border-[#CBD8E6] bg-[#f7fafd]',
+            )}
+          >
             <div className="space-y-1">
               <p className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-[#0F2854]">
-                <AlertTriangle className="size-4 text-amber-700" strokeWidth={1.75} aria-hidden="true" />
+                <AlertTriangle
+                  className={cn('size-4', hasAdminDlq ? 'text-amber-700' : 'text-[#1E3A5F]')}
+                  strokeWidth={2}
+                  aria-hidden="true"
+                />
                 Tác vụ DLQ chờ xử lý thuộc phạm vi Admin (MF-01/02/05):{' '}
                 <strong className="font-bold tabular-nums">{adminDlqTotal}</strong>
               </p>
-              <div className="flex flex-wrap gap-3 text-xs font-medium text-slate-600 tabular-nums">
+              <div className="flex flex-wrap gap-3 text-xs font-medium text-[#1E3A5F] tabular-nums">
                 <span>MF-01 (Luyện tập): {data.deadLetterQueue.byFlowType.practice}</span>
                 <span>MF-02 (Thi thử): {data.deadLetterQueue.byFlowType.mockExam}</span>
                 <span>MF-05 (Ca thi trong lớp): {data.deadLetterQueue.byFlowType.inClassExam}</span>
@@ -201,10 +222,10 @@ export function RuntimeDiagnosticsPanel({
             </div>
             <Link
               to={ROUTE_PATHS.admin.dlq}
-              className={cn(adminUi.btnSecondary, 'shrink-0 text-[#1C4D8D]')}
+              className={cn(hasAdminDlq ? adminUi.btnPrimary : adminUi.btnSecondary, 'shrink-0')}
             >
               Mở hàng đợi lỗi MF-01/02/05
-              <ArrowRight className="size-4" strokeWidth={1.75} aria-hidden="true" />
+              <ArrowRight className="size-4" strokeWidth={2} aria-hidden="true" />
             </Link>
           </div>
         </div>

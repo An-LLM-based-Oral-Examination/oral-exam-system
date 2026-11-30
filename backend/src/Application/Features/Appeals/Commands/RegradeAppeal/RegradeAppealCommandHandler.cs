@@ -30,7 +30,7 @@ public sealed class RegradeAppealCommandHandler(IApplicationDbContext context)
             .FirstOrDefaultAsync(u => u.Id == request.LecturerId, cancellationToken);
         if (lecturer is null || !lecturer.IsActive || lecturer.Role != UserRole.Lecturer)
         {
-            return Result<AppealResponseDto>.Failure("Chỉ giảng viên đang hoạt động mới được gửi kết quả chấm lại.");
+            return Result<AppealResponseDto>.Failure("FORBIDDEN: Chỉ giảng viên đang hoạt động mới được gửi kết quả chấm lại.");
         }
 
         var appeal = await _context.AppealRequests
@@ -93,6 +93,7 @@ public sealed class RegradeAppealCommandHandler(IApplicationDbContext context)
             OriginalScore = appeal.OriginalScore,
             ProposedScore = appeal.ProposedScore,
             ReviewNotes = appeal.ReviewNotes,
+            DecisionNotes = appeal.DecisionNotes,
             CreatedAt = appeal.CreatedAt,
             UpdatedAt = appeal.UpdatedAt,
             ResolvedAt = appeal.ResolvedAt

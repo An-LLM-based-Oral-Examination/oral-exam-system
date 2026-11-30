@@ -22,8 +22,8 @@ public class AdminUpdateUserTests
         return new OralExamDbContext(options);
     }
 
-    [Fact(DisplayName = "R3-01: UpdateUser cập nhật thành công sinh viên và giữ nguyên Username khi bỏ trống hoặc giữ nguyên giá trị cũ")]
-    public async Task UpdateUser_ForStudent_ShouldUpdateProfileAndPreserveUsername()
+    [Fact(DisplayName = "R3-01: UpdateUser cập nhật thành công sinh viên và tự động tái tạo Username khi FullName hoặc StudentCode thay đổi")]
+    public async Task UpdateUser_ForStudent_ShouldUpdateProfileAndRegenerateUsername()
     {
         await using var context = CreateDbContext();
         var adminId = Guid.NewGuid();
@@ -33,7 +33,7 @@ public class AdminUpdateUserTests
             Email = "old.student@fpt.edu.vn",
             FullName = "Nguyễn Văn Cũ",
             StudentCode = "SE180001",
-            Username = "cunvse180001",
+            Username = "CuNVSE180001",
             Role = UserRole.Student,
             PasswordHash = "pbkdf2-sha256.hash",
             MustChangePassword = false,
@@ -57,14 +57,14 @@ public class AdminUpdateUserTests
             TargetUserId: student.Id,
             Email: "  NEW.STUDENT@fpt.edu.vn ",
             FullName: "  Nguyễn Văn Mới  ",
-            Username: "CUNVSE180001", // unchanged ignoring case
+            Username: "CUNVSE180001", // unchanged old username from form
             StudentCode: " se180999 "), CancellationToken.None);
 
         result.IsSuccess.Should().BeTrue();
         result.Value.Email.Should().Be("new.student@fpt.edu.vn");
         result.Value.FullName.Should().Be("Nguyễn Văn Mới");
         result.Value.StudentCode.Should().Be("SE180999");
-        result.Value.Username.Should().Be("cunvse180001");
+        result.Value.Username.Should().Be("MoiNVSE180999");
         result.Value.Role.Should().Be(UserRole.Student);
         result.Value.IsActive.Should().BeTrue();
         result.Value.MustChangePassword.Should().BeFalse();
@@ -79,6 +79,7 @@ public class AdminUpdateUserTests
         audit!.UserId.Should().Be(adminId);
         audit.OldValues.Should().Contain("old.student@fpt.edu.vn");
         audit.NewValues.Should().Contain("new.student@fpt.edu.vn");
+        audit.NewValues.Should().Contain("MoiNVSE180999");
     }
 
     [Fact(DisplayName = "R3-02: UpdateUser cho phép non-student cập nhật hoặc xóa Username về null")]
@@ -115,8 +116,8 @@ public class AdminUpdateUserTests
         (await context.Users.FindAsync(lecturer.Id))!.AuthVersion.Should().Be(3);
     }
 
-    [Fact(DisplayName = "R3-03: UpdateUser chỉ sửa FullName hoặc StudentCode không bump AuthVersion và không thu hồi RefreshToken")]
-    public async Task UpdateUser_ChangingOnlyFullNameOrStudentCode_ShouldNotBumpAuthVersionOrRevokeTokens()
+    [Fact(DisplayName = "R3-03: UpdateUser sửa FullName hoặc StudentCode làm đổi Username sẽ bump AuthVersion và thu hồi RefreshToken; giữ nguyên nếu FullName/StudentCode không đổi")]
+    public async Task UpdateUser_ChangingFullNameOrStudentCode_ShouldRegenerateUsernameBumpAuthVersionAndRevokeTokens()
     {
         await using var context = CreateDbContext();
         var student = new User
@@ -125,7 +126,7 @@ public class AdminUpdateUserTests
             Email = "keep.email@fpt.edu.vn",
             FullName = "Old Name",
             StudentCode = "SE180100",
-            Username = "namoldse180100",
+            Username = "NameOSE180100",
             Role = UserRole.Student,
             IsActive = true,
             AuthVersion = 4
@@ -142,19 +143,33 @@ public class AdminUpdateUserTests
         await context.SaveChangesAsync();
 
         var handler = new UpdateUserCommandHandler(context);
+        // 1. Khi không đổi Email, FullName, StudentCode -> không bump AuthVersion và không revoke token
+        var sameRes = await handler.Handle(new UpdateUserCommand(
+            Guid.NewGuid(),
+            student.Id,
+            "KEEP.EMAIL@fpt.edu.vn",
+            "Old Name",
+            null,
+            "se180100"), CancellationToken.None);
+        sameRes.IsSuccess.Should().BeTrue();
+        var unchanged = await context.Users.Include(u => u.RefreshTokens).FirstAsync(u => u.Id == student.Id);
+        unchanged.AuthVersion.Should().Be(4);
+        unchanged.RefreshTokens.Single().RevokedAt.Should().BeNull();
+
+        // 2. Khi đổi FullName & StudentCode -> Username tái tạo thành NameNFSE180200, bump AuthVersion và thu hồi token
         var result = await handler.Handle(new UpdateUserCommand(
             Guid.NewGuid(),
             student.Id,
-            "KEEP.EMAIL@fpt.edu.vn", // same email case-insensitively
+            "KEEP.EMAIL@fpt.edu.vn",
             "New Full Name",
-            null, // omit username -> preserve
+            null,
             "SE180200"), CancellationToken.None);
 
         result.IsSuccess.Should().BeTrue();
         var updated = await context.Users.Include(u => u.RefreshTokens).FirstAsync(u => u.Id == student.Id);
-        updated.AuthVersion.Should().Be(4);
-        updated.RefreshTokens.Single().RevokedAt.Should().BeNull();
-        updated.Username.Should().Be("namoldse180100");
+        updated.AuthVersion.Should().Be(5);
+        updated.RefreshTokens.Single().RevokedAt.Should().NotBeNull();
+        updated.Username.Should().Be("NameNFSE180200");
         updated.StudentCode.Should().Be("SE180200");
     }
 
@@ -578,5 +593,74 @@ public class AdminUpdateUserTests
         page2Res.IsSuccess.Should().BeTrue();
         page1Res.Value.Items.Should().ContainSingle(x => x.Id == highId);
         page2Res.Value.Items.Should().ContainSingle(x => x.Id == lowId);
+    }
+
+    [Theory(DisplayName = "R3-10: UpdateUser từ chối StudentCode sai định dạng Regex ^[A-Za-z]{2}[0-9]{6}$ cho sinh viên")]
+    [InlineData("INVALID")]
+    [InlineData("12345678")]
+    [InlineData("SE12345")]
+    [InlineData("SE1234567")]
+    public async Task UpdateUser_ForStudentWithInvalidStudentCodeFormat_ShouldFailValidation(string invalidCode)
+    {
+        await using var context = CreateDbContext();
+        var student = new User
+        {
+            Id = Guid.NewGuid(),
+            Email = "sv.regex@fpt.edu.vn",
+            FullName = "Nguyễn Văn An",
+            StudentCode = "SE180123",
+            Username = "AnNVSE180123",
+            Role = UserRole.Student,
+            IsActive = true,
+            AuthVersion = 1
+        };
+        context.Users.Add(student);
+        await context.SaveChangesAsync();
+
+        var handler = new UpdateUserCommandHandler(context);
+        var result = await handler.Handle(
+            new UpdateUserCommand(Guid.NewGuid(), student.Id, "sv.regex@fpt.edu.vn", "Nguyễn Văn An", null, invalidCode),
+            CancellationToken.None);
+
+        result.IsSuccess.Should().BeFalse();
+        result.Error.Should().StartWith("VALIDATION:");
+    }
+
+    [Fact(DisplayName = "R3-11: UpdateUser khi đổi FullName của sinh viên tự tái tạo Username, tăng AuthVersion và thu hồi RefreshToken")]
+    public async Task UpdateUser_ForStudentChangingFullNameOnly_RegeneratesUsernameAndRevokesTokens()
+    {
+        await using var context = CreateDbContext();
+        var student = new User
+        {
+            Id = Guid.NewGuid(),
+            Email = "sv.rename@fpt.edu.vn",
+            FullName = "Nguyễn Văn An",
+            StudentCode = "SE180555",
+            Username = "AnNVSE180555",
+            Role = UserRole.Student,
+            IsActive = true,
+            AuthVersion = 4
+        };
+        var token = new RefreshToken
+        {
+            Id = Guid.NewGuid(),
+            UserId = student.Id,
+            TokenHash = "sv-rename-token",
+            ExpiresAt = DateTime.UtcNow.AddDays(3)
+        };
+        context.Users.Add(student);
+        context.RefreshTokens.Add(token);
+        await context.SaveChangesAsync();
+
+        var handler = new UpdateUserCommandHandler(context);
+        var result = await handler.Handle(
+            new UpdateUserCommand(Guid.NewGuid(), student.Id, "sv.rename@fpt.edu.vn", "Trần Thị Bình", null, "SE180555"),
+            CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+        result.Value.Username.Should().Be("BinhTTSE180555");
+        var updated = await context.Users.Include(u => u.RefreshTokens).FirstAsync(u => u.Id == student.Id);
+        updated.AuthVersion.Should().Be(5);
+        updated.RefreshTokens.Single().RevokedAt.Should().NotBeNull();
     }
 }

@@ -18,7 +18,7 @@ import type { AssignmentOffering } from '@/types/lecturerAssignment.types'
 
 const tabs = [
   { id: 'lecturers', label: 'Giảng viên', icon: UsersRound },
-  { id: 'clos', label: 'Chuẩn đầu ra (CLO)', icon: BookOpenCheck },
+  { id: 'clos', label: 'Chuẩn đầu ra CLO', icon: BookOpenCheck },
 ] as const
 
 export default function DepartmentCourseDetailPage() {
@@ -104,9 +104,9 @@ export default function DepartmentCourseDetailPage() {
       <BackLink
         to={ROUTE_PATHS.departmentHead.courses}>Về danh sách</BackLink>
       {!detail ? (
-        <p role="status" className={cn(ds.section, 'p-5 text-sm text-[#5b6b84]')}>Đang tải môn học…</p>
+        <p role="status" className={cn(ds.section, 'p-5 text-sm text-[#1E3A5F]')}>Đang tải môn học…</p>
       ) : detail.error ? (
-        <p role="alert" className={cn(ds.section, 'p-5 text-sm text-[#c2415b]')}>{detail.error}</p>
+        <p role="alert" className={cn(ds.section, 'p-5 text-sm text-[#9f1239]')}>{detail.error}</p>
       ) : !detail.course ? (
         <EmptyState icon={BookOpen} title="Không tìm thấy môn học thuộc bộ môn" />
       ) : (
@@ -125,7 +125,7 @@ export default function DepartmentCourseDetailPage() {
                 <p className={cn(ds.sectionHint, 'leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]')}>{detail.course.description}</p>
               )}
               {(detail.course.academicProgramName || semesterCodes.length > 0) && (
-                <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-[#5b6b84]">
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-[#1E3A5F]">
                   {detail.course.academicProgramName && (
                     <span className="inline-flex items-center gap-1.5">
                       <GraduationCap className="size-4 shrink-0" aria-hidden="true" />
@@ -155,7 +155,7 @@ export default function DepartmentCourseDetailPage() {
                   </span>
                 )}
               </div>
-            <div role="tablist" aria-label="Quản lý môn học" className="grid grid-cols-2 gap-1 rounded-2xl border border-[#82aedb]/55 bg-white/80 p-1">
+            <div role="tablist" aria-label="Quản lý môn học" className="grid grid-cols-2 gap-1 rounded-2xl border border-[#9EB7D2] bg-white p-1">
               {tabs.map(({ id, label, icon: Icon }) => (
                 <button
                   key={id}
@@ -173,10 +173,10 @@ export default function DepartmentCourseDetailPage() {
                     'group inline-flex min-h-10 items-center justify-center gap-2 rounded-[14px] px-2 py-2 text-center text-sm font-bold transition sm:text-[15px]',
                     tab === id
                       ? 'bg-[#1C4D8D] text-white shadow-[0_8px_18px_rgba(28,77,141,0.28)]'
-                      : 'text-[#5f7088] hover:bg-[#F4FBFD] hover:text-[#0F2854]',
+                      : 'text-[#1E3A5F] hover:bg-[#F4FBFD] hover:text-[#0F2854]',
                   )}
                 >
-                  <Icon className={cn('size-4 shrink-0', tab === id ? 'text-[#BDE8F5]' : 'text-[#7d8fa3]')} aria-hidden="true" />
+                  <Icon className={cn('size-4 shrink-0', tab === id ? 'text-[#BDE8F5]' : 'text-[#1E3A5F]')} aria-hidden="true" />
                   {label}
                 </button>
               ))}

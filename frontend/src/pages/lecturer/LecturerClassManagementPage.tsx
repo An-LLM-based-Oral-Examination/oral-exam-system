@@ -28,12 +28,12 @@ function getErrorMessage(error: unknown) {
 }
 
 const COURSE_CODE_TONES = [
-  'border border-[#4988C4]/35 bg-[#4988C4]/16 text-[#1C4D8D]',
-  'border border-[#16836a]/30 bg-[#e8f8f3] text-[#16836a]',
-  'border border-[#c26a12]/30 bg-[#fff4e8] text-[#c26a12]',
+  'border border-[#7CB0E0] bg-[#4988C4]/16 text-[#1C4D8D]',
+  'border border-[#14765e]/30 bg-[#e8f8f3] text-[#14765e]',
+  'border border-[#9a530d]/30 bg-[#fff4e8] text-[#9a530d]',
   'border border-[#6d4cc4]/30 bg-[#f3eefe] text-[#6d4cc4]',
   'border border-[#0e7490]/30 bg-[#e7f6fb] text-[#0e7490]',
-  'border border-[#c2415b]/30 bg-[#fdecef] text-[#c2415b]',
+  'border border-[#b8344b]/30 bg-[#fdecef] text-[#b8344b]',
   'border border-[#3d7a2a]/30 bg-[#eef8e8] text-[#3d7a2a]',
   'border border-[#be185d]/30 bg-[#fff0f6] text-[#be185d]',
 ]
@@ -299,9 +299,9 @@ function LecturerClassCard({
         }
       }}
       className={cn(
-        'group relative flex h-full w-full cursor-pointer flex-col overflow-hidden rounded-[22px] border border-[#82aedb]/55 text-left transition duration-200',
+        'group relative flex h-full w-full cursor-pointer flex-col overflow-hidden rounded-[22px] border border-[#4988C4] text-left transition duration-200',
         'bg-[linear-gradient(180deg,#EAF5FB_0%,#F8FBFD_22%,#FFFFFF_48%,#FFFFFF_100%)]',
-        'hover:-translate-y-0.5 hover:border-[#4988C4] hover:bg-[linear-gradient(180deg,#DCEFFA_0%,#F4FBFD_24%,#F8FBFD_52%,#F8FBFD_100%)] hover:shadow-[0_14px_28px_rgba(15,40,84,0.16)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D]',
+        'hover:-translate-y-0.5 hover:border-[#1C4D8D] hover:bg-[linear-gradient(180deg,#DCEFFA_0%,#F4FBFD_24%,#F8FBFD_52%,#F8FBFD_100%)] hover:shadow-[0_14px_28px_rgba(15,40,84,0.16)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D]',
         ds.panelShadow,
       )}
     >
@@ -323,29 +323,29 @@ function LecturerClassCard({
             >
               {item.courseCode}
             </span>
-            <span className="inline-flex h-7 items-center gap-1 rounded-full border border-[#4988C4]/45 bg-[#F4FBFD] px-2.5 text-xs font-bold text-[#1C4D8D]">
+            <span className="inline-flex h-7 items-center gap-1 rounded-full border border-[#9EB7D2] bg-[#F4FBFD] px-2.5 text-xs font-bold text-[#1C4D8D]">
               <CalendarDays className="size-3 shrink-0" aria-hidden="true" />
               {item.semesterCode}
             </span>
           </div>
         </div>
 
-        <p className="mt-3 text-[11px] font-bold tracking-[0.08em] text-[#5b6b84] uppercase">
+        <p className="mt-3 text-[11px] font-bold tracking-[0.08em] text-[#1E3A5F] uppercase">
           {item.code || 'Mã lớp'}
         </p>
         <h3 className="mt-1 line-clamp-2 text-[1.35rem] leading-snug font-bold tracking-[-0.03em] text-[#0F2854]">
           {item.name}
         </h3>
-        <p className="mt-1 line-clamp-1 text-sm font-semibold text-[#3d5270]">{item.courseName}</p>
+        <p className="mt-1 line-clamp-1 text-sm font-semibold text-[#1E3A5F]">{item.courseName}</p>
 
         <ClassCapacity enrolledCount={item.enrolledCount} maxStudents={item.maxStudents} />
 
-        <p className={cn('mt-3 text-sm font-bold', item.activeShiftCount > 0 ? 'text-[#16836a]' : 'text-[#5b6b84]')}>
+        <p className={cn('mt-3 text-sm font-bold', item.activeShiftCount > 0 ? 'text-[#14765e]' : 'text-[#1E3A5F]')}>
           {classShiftLine(item)}
         </p>
 
         <div className="mt-auto flex items-center justify-between gap-2 pt-0.5">
-          <span className="text-xs font-semibold text-[#5b6b84]">Mở lớp</span>
+          <span className="text-xs font-semibold text-[#1E3A5F]">Mở lớp</span>
           <span className="inline-flex h-9 items-center gap-1 rounded-xl border border-[#4988C4] bg-white px-3 text-xs font-bold text-[#1C4D8D] transition group-hover:border-[#1C4D8D] group-hover:bg-[#E7F3FB]">
             Chi tiết
             <ArrowRight className="size-3.5 transition group-hover:translate-x-0.5" aria-hidden="true" />
@@ -453,7 +453,7 @@ function CreateClassDialog({
         {submitError ? (
           <div
             role="alert"
-            className="rounded-xl border border-[#f3c2c8] bg-[#fdecec] px-3 py-2.5 text-xs font-semibold text-[#c2415b]"
+            className="rounded-xl border border-[#f3c2c8] bg-[#fdecec] px-3 py-2.5 text-xs font-semibold text-[#b8344b]"
           >
             {submitError}
           </div>
@@ -532,7 +532,7 @@ function CreateClassDialog({
                 aria-label={showPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
                 aria-pressed={showPassword}
                 onClick={() => setShowPassword((visible) => !visible)}
-                className="absolute top-1/2 right-2 flex size-8 -translate-y-1/2 items-center justify-center rounded-lg text-[#5b6b84] transition hover:bg-[#E7F3FB] hover:text-[#1C4D8D] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#1C4D8D]"
+                className="absolute top-1/2 right-2 flex size-8 -translate-y-1/2 items-center justify-center rounded-lg text-[#1E3A5F] transition hover:bg-[#E7F3FB] hover:text-[#1C4D8D] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#1C4D8D]"
               >
                 {showPassword ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
               </button>

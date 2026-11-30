@@ -287,7 +287,7 @@ describe('PracticeSessionPage M3 fixes', () => {
     })
 
     expect(
-      await screen.findByText(/Đang đồng bộ kết quả chấm định kỳ mỗi 3 giây \(chế độ dự phòng HTTP\)/i),
+      await screen.findByText(/Đang đồng bộ kết quả chấm định kỳ mỗi 3 giây \(chế độ dự phòng\)/i),
     ).toBeInTheDocument()
 
     await act(async () => {
@@ -1157,5 +1157,113 @@ describe('PracticeSessionPage M3 fixes', () => {
     expect(practiceService.getNextQuestion).toHaveBeenCalledTimes(2)
     expect(screen.queryByText(/Hãy nêu ví dụ cụ thể về White-box testing\?/i)).not.toBeInTheDocument()
     expect(loadPracticeRuntime(SESSION_ID)?.activeFollowUp).toBeNull()
+  })
+
+  it('M1-1: passes sessionId to storageService.uploadPracticeAudio on segment and full-blob STT calls', async () => {
+    setupRuntime()
+    vi.mocked(practiceService.getSession).mockResolvedValue(buildSessionDetail([]))
+    vi.mocked(storageService.uploadPracticeAudio).mockResolvedValue({
+      transcript: 'Black-box kiểm thử theo đặc tả còn White-box kiểm thử cấu trúc mã nguồn.',
+    } as never)
+
+    renderPracticeSession()
+    await screen.findByText(/Phân biệt Black-box testing và White-box testing/i)
+
+    fireEvent.click(screen.getByRole('button', { name: /Bắt đầu ghi âm/i }))
+    await waitFor(() => expect(mockRecorderState.startRecording).toHaveBeenCalledTimes(1))
+    act(() => {
+      mockRecorderState.onSegment?.(new Blob([new Uint8Array(2500)], { type: 'audio/webm' }), 0)
+    })
+    fireEvent.click(screen.getByRole('button', { name: /Dừng ghi âm/i }))
+
+    await waitFor(() => {
+      expect(storageService.uploadPracticeAudio).toHaveBeenCalledWith(
+        expect.any(Blob),
+        expect.objectContaining({
+          sessionId: SESSION_ID,
+        }),
+      )
+    })
+  })
+
+  it('M1-1: handles 410 expiration in submitConfirmedFullSession cleanly without marking fullSessionSubmitted or leaving modal stuck', async () => {
+    const q2Id = '66666666-6666-4666-8666-666666666666'
+    savePracticeRuntime({
+      version: 1,
+      sessionId: SESSION_ID,
+      studentId: STUDENT_ID,
+      transcriptBufferSeconds: 60,
+      config: {
+        courseId: COURSE_ID,
+        courseCode: 'SWT301',
+        courseName: 'Software Testing',
+        mode: 'FULL_SESSION',
+        selectedDifficulties: [],
+        questionCount: 2,
+        microphoneName: '',
+      },
+      questions: [
+        {
+          questionId: QUESTION_ID,
+          content: 'Câu 1 Full Session',
+          rubricCriteria: ['Tiêu chí 1'],
+        },
+        {
+          questionId: q2Id,
+          content: 'Câu 2 Full Session',
+          rubricCriteria: ['Tiêu chí 2'],
+        },
+      ],
+      drafts: [
+        {
+          questionId: QUESTION_ID,
+          answerText: 'Câu trả lời hợp lệ cho câu hỏi một trong phiên.',
+          isFollowUp: false,
+          parentAnswerId: null,
+        },
+      ],
+      currentQuestionIndex: 1,
+      mainQuestionsCompleted: 1,
+      questionDifficulties: {},
+      activeFollowUp: null,
+      pendingSubmission: null,
+      pendingAnswerId: null,
+      resolvedAnswer: null,
+      submittedAnswerIdsByQuestion: {},
+      fullSessionSubmitted: false,
+      draftAnswerText: '',
+      draftAnswerMode: 'text',
+      showBuffer: false,
+      bufferDeadlineTimestamp: null,
+    })
+
+    vi.mocked(practiceService.getSession).mockResolvedValue({
+      ...buildSessionDetail([]),
+      practiceMode: 'full_session',
+    })
+    vi.mocked(practiceService.submitBatchAnswers).mockRejectedValueOnce({
+      status: 410,
+      detail: 'Phiên luyện tập đã hết hạn do quá 5 phút không tương tác.',
+    })
+
+    renderPracticeSession()
+    await screen.findByText(/Câu 2 Full Session/i)
+
+    fireEvent.change(screen.getByLabelText(/Nhập câu trả lời bằng văn bản/i), {
+      target: { value: 'Câu trả lời hợp lệ cho câu hỏi thứ hai trong phiên trọn gói.' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: /Gửi câu trả lời bằng văn bản/i }))
+    const confirmBtn = await screen.findByRole('button', { name: 'Xác nhận nộp bài' })
+    fireEvent.click(confirmBtn)
+
+    await waitFor(() => {
+      expect(practiceService.submitBatchAnswers).toHaveBeenCalledTimes(1)
+      expect(screen.queryByRole('button', { name: 'Xác nhận nộp bài' })).toBeNull()
+    })
+
+    expect(await screen.findByText(/Phiên luyện tập đã hết hạn không tương tác/i)).toBeInTheDocument()
+    const saved = loadPracticeRuntime(SESSION_ID)
+    expect(saved?.fullSessionSubmitted).toBe(false)
+    expect(saved?.mainQuestionsCompleted).toBe(1)
   })
 })

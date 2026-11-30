@@ -138,9 +138,9 @@ export default function DepartmentCoursesPage() {
         </div>
         <div className={ds.sectionBody}>
           {error ? (
-            <p role="alert" className="text-sm text-[#c2415b]">{error}</p>
+            <p role="alert" className="text-sm text-[#9f1239]">{error}</p>
           ) : !data ? (
-            <p role="status" className="flex min-h-32 items-center justify-center gap-2 text-sm text-[#5b6b84]">
+            <p role="status" className="flex min-h-32 items-center justify-center gap-2 text-sm text-[#1E3A5F]">
               <LoaderCircle className="size-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />
               Đang tải môn học…
             </p>
@@ -162,7 +162,7 @@ export default function DepartmentCoursesPage() {
                         pathname: `${ROUTE_PATHS.departmentHead.courses}/${encodeURIComponent(course.id)}`,
                         search: semesterId ? `?semester=${encodeURIComponent(semesterId)}` : '',
                       }}
-                      className={cn(ds.softCard, ds.softCardHover, ds.panelShadow, 'group flex flex-col p-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D]')}
+                      className={cn(ds.softCard, ds.softCardHover, ds.panelShadow, 'group flex flex-col border-[#4988C4] p-4 hover:border-[#1C4D8D] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D]')}
                     >
                       <div className={ds.softCardAccentWrap} aria-hidden="true">
                         <div className={ds.softCardAccentGlow} />
@@ -182,13 +182,13 @@ export default function DepartmentCoursesPage() {
                         </div>
                         <h2 className="mt-3 line-clamp-2 text-lg leading-snug font-bold text-[#0F2854] sm:text-[19px]">{course.name}</h2>
                         {course.academicProgramName && (
-                          <p className="mt-2 flex items-start gap-1.5 text-xs font-semibold text-[#5b6b84]">
+                          <p className="mt-2 flex items-start gap-1.5 text-xs font-semibold text-[#1E3A5F]">
                             <GraduationCap className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
                             {course.academicProgramName}
                           </p>
                         )}
                         {course.description?.trim() && (
-                          <p className="mt-2 line-clamp-3 text-sm leading-relaxed text-[#5b6b84]">{course.description}</p>
+                          <p className="mt-2 line-clamp-3 text-sm leading-relaxed text-[#1E3A5F]">{course.description}</p>
                         )}
                         <div className="mt-auto flex flex-wrap gap-2 pt-2.5">
                           {course.activeCloCount != null && course.totalCloCount != null && (
@@ -208,8 +208,8 @@ export default function DepartmentCoursesPage() {
                         </div>
                         <div className="mt-0.5 flex items-center justify-between gap-2">
                           {course.isActive !== undefined && (
-                            <span className={cn('inline-flex items-center gap-1.5 text-xs font-semibold', course.isActive ? 'text-[#16836a]' : 'text-[#5b6b84]')}>
-                              <span className={cn('size-1.5 shrink-0 rounded-full', course.isActive ? 'bg-[#16836a]' : 'bg-[#8aa0b8]')} aria-hidden="true" />
+                            <span className={cn('inline-flex items-center gap-1.5 text-xs font-semibold', course.isActive ? 'text-[#0f765b]' : 'text-[#1E3A5F]')}>
+                              <span className={cn('size-1.5 shrink-0 rounded-full', course.isActive ? 'bg-[#0f765b]' : 'bg-[#64748B]')} aria-hidden="true" />
                               {course.isActive ? 'Hoạt động' : 'Ngừng hoạt động'}
                             </span>
                           )}

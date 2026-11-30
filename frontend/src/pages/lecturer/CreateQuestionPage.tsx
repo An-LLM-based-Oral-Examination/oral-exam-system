@@ -416,11 +416,17 @@ export function CreatePracticeQuestionForm({
 
   const editGeneratedDraft = (question: GeneratedQuestionDraft) => {
     if (generation) setCourseId(generation.courseId)
+    const normalizedCloCode = (question.cloCode ?? '').trim().toLocaleLowerCase()
     setSelectedCloId(
       findGeneratedClo(question)?.id ??
-        availableClos.find(
-          (clo) => clo.cloCode.toLocaleLowerCase() === question.cloCode.trim().toLocaleLowerCase(),
-        )?.id ??
+        (question.cloId
+          ? availableClos.find((clo) => clo.id === question.cloId)?.id
+          : undefined) ??
+        (normalizedCloCode
+          ? availableClos.find(
+              (clo) => (clo.cloCode ?? '').trim().toLocaleLowerCase() === normalizedCloCode,
+            )?.id
+          : undefined) ??
         '',
     )
     setTitle(question.title)
@@ -483,13 +489,13 @@ export function CreatePracticeQuestionForm({
         (trimmedImageUrl.length > MAX_IMAGE_URL_LENGTH || !isSafeQuestionImageUrl(trimmedImageUrl))
       ) {
         errors.imageUrl =
-          'Đường dẫn hình ảnh không hợp lệ (tối đa 500 ký tự, chỉ chấp nhận /uploads/questions/... hoặc HTTPS công khai an toàn).'
+          'Đường dẫn hình ảnh không hợp lệ (tối đa 500 ký tự, chỉ chấp nhận ảnh tải lên hệ thống hoặc đường dẫn HTTPS an toàn).'
       }
       if (imageDescription.trim().length > MAX_IMAGE_DESCRIPTION_LENGTH) {
         errors.imageDescription = 'Mô tả ảnh không được vượt quá 2000 ký tự.'
       }
     }
-    if (!sampleAnswerIsValid) errors.sampleAnswer = 'Model Answer bắt buộc có ít nhất 50 ký tự.'
+    if (!sampleAnswerIsValid) errors.sampleAnswer = 'Đáp án mẫu bắt buộc có ít nhất 50 ký tự.'
     const trimmedRubricName = rubricName.trim()
     if (!trimmedRubricName) errors.rubricName = 'Vui lòng đặt tên cho Barem Rubric.'
     else if (trimmedRubricName.length > MAX_RUBRIC_NAME_LENGTH)
@@ -633,7 +639,7 @@ export function CreatePracticeQuestionForm({
       })
       setManualNotice(
         result.message ||
-          'Đã gửi câu hỏi luyện tập lên Trưởng Bộ môn. Trạng thái: Chờ duyệt (SUBMITTED_FOR_REVIEW).',
+          'Đã gửi câu hỏi luyện tập lên Trưởng Bộ môn. Trạng thái: Chờ duyệt.',
       )
     } catch (submitError) {
       toast.error(getErrorMessage(submitError))
@@ -716,9 +722,20 @@ export function CreatePracticeQuestionForm({
     })
   }
 
-  const findGeneratedClo = (question: GeneratedQuestionDraft) =>
-    generatedClos.find((clo) => clo.cloCode.trim().toLowerCase() === question.cloCode?.trim().toLowerCase()) ??
+  const findGeneratedClo = (question: GeneratedQuestionDraft) => {
+    const normalizedCloCode = (question.cloCode ?? '').trim().toLowerCase()
+    return (
+      (question.cloId
+        ? generatedClos.find((clo) => clo.id === question.cloId)
+        : undefined) ??
+      (normalizedCloCode
+        ? generatedClos.find(
+            (clo) => (clo.cloCode ?? '').trim().toLowerCase() === normalizedCloCode,
+          )
+        : undefined) ??
       (generatedClos.length === 1 ? generatedClos[0] : undefined)
+    )
+  }
 
   const saveGeneratedDrafts = async () => {
     if (!generation || selectedGenerated.size === 0) return
@@ -782,7 +799,7 @@ export function CreatePracticeQuestionForm({
 
     if (savedCount > 0) {
       setAiNotice(
-        `Đã lưu ${savedCount}/${selected.length} câu hỏi AI vào kho luyện tập (DRAFT). Tiếp tục gửi duyệt tại Ngân hàng câu hỏi luyện tập.`,
+        `Đã lưu ${savedCount}/${selected.length} bản nháp câu hỏi AI vào kho luyện tập. Tiếp tục gửi duyệt tại Ngân hàng câu hỏi luyện tập.`,
       )
       setSavedGeneratedIds((current) => new Set([...current, ...successfulIds]))
       setSelectedGenerated(
@@ -816,7 +833,7 @@ export function CreatePracticeQuestionForm({
             key={id}
             type="button"
             onClick={() => chooseFlow(id)}
-            className="group flex flex-col items-start gap-2 rounded-xl border border-[#c4d8ec] bg-white p-2.5 sm:flex-row sm:gap-3 sm:p-4 text-left shadow-sm transition hover:border-[#4988C4] hover:bg-[#f4faff] hover:shadow-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D]"
+            className="group flex flex-col items-start gap-2 rounded-xl border border-[#7290B0] bg-white p-2.5 sm:flex-row sm:gap-3 sm:p-4 text-left shadow-sm transition hover:border-[#4988C4] hover:bg-[#f4faff] hover:shadow-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D]"
           >
             <span className={cn(
               'grid size-8 shrink-0 place-items-center rounded-xl',
@@ -827,7 +844,7 @@ export function CreatePracticeQuestionForm({
             <span className="flex w-full items-start gap-3">
               <span className="flex-1">
                 <span className="block text-sm font-bold text-[#0F2854]">{label}</span>
-                <span className="mt-1 block text-xs leading-snug text-slate-600">{hint}</span>
+                <span className="mt-1 block text-xs leading-snug text-[#1E3A5F]">{hint}</span>
               </span>
               <ChevronRight className="mt-0.5 size-4 shrink-0 text-[#1C4D8D] motion-safe:transition-transform motion-safe:group-hover:translate-x-0.5" aria-hidden="true" />
             </span>
@@ -990,9 +1007,9 @@ export function CreatePracticeQuestionForm({
       {!isDialog && stepNavigation}
       {step === 1 && <section
         className={cn(
-          'rounded-2xl border border-[#82aedb]/55 p-4',
+          'rounded-2xl border border-[#9EB7D2] p-4',
           ds.panelShadow,
-          isDialog ? 'bg-white' : 'bg-[linear-gradient(135deg,#BDE8F5,#BDE8F5)]',
+          isDialog ? 'bg-white' : 'bg-[#F4FBFD]',
         )}
       >
         <div
@@ -1006,8 +1023,8 @@ export function CreatePracticeQuestionForm({
               className={cn(
                 'flex items-center gap-2 text-xs font-bold tracking-[0.07em] uppercase',
                 (mode === 'manual' ? manualErrors.courseId : aiErrors.courseId)
-                  ? 'text-[#c2415b]'
-                  : 'text-[#5b6b84]',
+                  ? 'text-[#9f1239]'
+                  : 'text-[#1E3A5F]',
               )}
             >
               Môn học
@@ -1029,7 +1046,7 @@ export function CreatePracticeQuestionForm({
           {mode === 'manual' && (
             <>
               <div className="block">
-                <span className="flex items-center text-xs font-bold tracking-[0.07em] text-[#5b6b84] uppercase">Độ khó</span>
+                <span className="flex items-center text-xs font-bold tracking-[0.07em] text-[#1E3A5F] uppercase">Độ khó</span>
                 <FilterDropMenu
                   label="Chọn độ khó"
                   value={difficulty}
@@ -1059,7 +1076,7 @@ export function CreatePracticeQuestionForm({
                 />
                 <FieldError message={manualErrors.cloId || cloLoadError} />
                 {availableClos.find((clo) => clo.id === selectedCloId) && (
-                  <p className="mt-1.5 text-xs text-[#5b6b84]">
+                  <p className="mt-1.5 text-xs text-[#1E3A5F]">
                     Bloom mục tiêu của CLO:{' '}
                     <span className="font-semibold text-[#1C4D8D]">
                       {availableClos.find((clo) => clo.id === selectedCloId)?.bloomLevel}
@@ -1084,9 +1101,9 @@ export function CreatePracticeQuestionForm({
           )}
         </div>
         {!isDialog && (
-          <p className="mt-2 flex items-start gap-1.5 text-xs leading-relaxed text-[#5b6b84]">
-            <CircleHelp className="mt-0.5 size-3.5 shrink-0 text-[#6485b2]" aria-hidden="true" />
-            Chọn môn học được phân công. Câu hỏi sẽ lưu ở trạng thái DRAFT trong kho luyện tập.
+          <p className="mt-2 flex items-start gap-1.5 text-xs leading-relaxed text-[#1E3A5F]">
+            <CircleHelp className="mt-0.5 size-3.5 shrink-0 text-[#1C4D8D]" aria-hidden="true" />
+            Chọn môn học được phân công. Câu hỏi sẽ được lưu ở dạng bản nháp trong kho luyện tập.
           </p>
         )}
       </section>}
@@ -1115,16 +1132,16 @@ export function CreatePracticeQuestionForm({
                       <h3 className="text-sm font-bold text-[#0F2854]">{title}</h3>
                       <QuestionImage imageUrl={imageUrl} imageAlt={imageDescription} triggerLabel="Xem ảnh" />
                     </div>
-                    <p className="whitespace-pre-wrap text-sm text-slate-700">{content}</p>
+                    <p className="whitespace-pre-wrap text-sm text-[#0F2854]">{content}</p>
                   </div>
-                  <div className="space-y-1 rounded-lg bg-slate-50 p-2.5">
+                  <div className="space-y-1 rounded-lg bg-[#F8FBFD] p-2.5">
                     <h4 className="text-xs font-bold text-[#0F2854]">Đáp án mẫu</h4>
-                    <p className="whitespace-pre-wrap text-sm text-slate-700">{sampleAnswer}</p>
+                    <p className="whitespace-pre-wrap text-sm text-[#0F2854]">{sampleAnswer}</p>
                   </div>
                 </div>
               </details>
             )}
-            {step === 1 && <section className={cn('rounded-2xl border border-[#82aedb]/55 bg-white p-3 sm:p-4', ds.panelShadow)}>
+            {step === 1 && <section className={cn('rounded-2xl border border-[#9EB7D2] bg-white p-3 sm:p-4', ds.panelShadow)}>
               <div
                 className={cn(
                   'grid gap-3',
@@ -1142,7 +1159,7 @@ export function CreatePracticeQuestionForm({
                     placeholder="Tên ngắn gọn giúp nhận diện câu hỏi"
                     aria-invalid={Boolean(manualErrors.title)}
                     className={cn(
-                      'mt-1.5 min-h-11 w-full min-w-0 max-w-full rounded-xl border border-[#4988C4] bg-white px-3 text-sm text-[#0F2854] transition outline-none focus:border-[#4988C4] focus:ring-2 focus:ring-[#4988C4]/30',
+                      'mt-1.5 min-h-11 w-full min-w-0 max-w-full rounded-xl border border-[#4988C4] bg-white px-3 text-sm text-[#0F2854] placeholder:text-[#27476E] transition outline-none focus:border-[#4988C4] focus:ring-2 focus:ring-[#4988C4]/30',
                       manualErrors.title && fieldInvalidClass,
                     )}
                   />
@@ -1164,7 +1181,7 @@ export function CreatePracticeQuestionForm({
                   placeholder="Viết đầy đủ yêu cầu mà sinh viên cần trình bày..."
                   aria-invalid={Boolean(manualErrors.content)}
                   className={cn(
-                    'mt-1.5 min-h-[calc(2lh+1.25rem+2px)] w-full min-w-0 max-w-full resize-y [field-sizing:content] rounded-xl border border-[#4988C4] bg-white px-3 py-2.5 text-sm leading-relaxed text-[#0F2854] transition outline-none focus:border-[#4988C4] focus:ring-2 focus:ring-[#4988C4]/30',
+                    'mt-1.5 min-h-[calc(2lh+1.25rem+2px)] w-full min-w-0 max-w-full resize-y [field-sizing:content] rounded-xl border border-[#4988C4] bg-white px-3 py-2.5 text-sm leading-relaxed text-[#0F2854] placeholder:text-[#27476E] transition outline-none focus:border-[#4988C4] focus:ring-2 focus:ring-[#4988C4]/30',
                     manualErrors.content && fieldInvalidClass,
                   )}
                 />
@@ -1193,7 +1210,7 @@ export function CreatePracticeQuestionForm({
                         title="Xóa ảnh đính kèm"
                         onClick={handleRemoveImage}
                         disabled={isUploadingImage}
-                        className="absolute top-2 right-2 grid size-7 place-items-center rounded-full border border-red-200 bg-red-50 text-red-700 enabled:hover:border-red-500 enabled:hover:bg-red-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] disabled:opacity-50"
+                        className="absolute top-2 right-2 grid size-7 place-items-center rounded-full border border-rose-500 bg-red-50 text-red-700 enabled:hover:border-red-500 enabled:hover:bg-red-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] disabled:opacity-50"
                       >
                         <X className="size-3.5" aria-hidden="true" />
                       </button>
@@ -1234,14 +1251,14 @@ export function CreatePracticeQuestionForm({
                         )}
                       />
                     ) : (
-                      <span className="text-xs text-slate-600">PNG, JPG, WebP · tối đa 5 MB</span>
+                      <span className="text-xs text-[#1E3A5F]">PNG, JPG, WebP · tối đa 5 MB</span>
                     )}
                   </div>
                   <FieldError message={manualErrors.imageUrl || manualErrors.imageDescription} />
                 </div>
               ) : (
-                <div className="mt-3 space-y-2 rounded-xl border border-[#82aedb]/45 bg-[#F4FBFD] px-3 py-2.5">
-                  <p className="text-xs text-[#5b6b84]">
+                <div className="mt-3 space-y-2 rounded-xl border border-[#9EB7D2] bg-[#F4FBFD] px-3 py-2.5">
+                  <p className="text-xs text-[#1E3A5F]">
                     Câu hỏi nguồn AI không hỗ trợ đính kèm hình ảnh.
                   </p>
                   {(imageUrl || imageDescription.trim()) && (
@@ -1264,11 +1281,11 @@ export function CreatePracticeQuestionForm({
                     fieldLabelClass(Boolean(manualErrors.sampleAnswer)),
                   )}
                 >
-                  Model Answer
+                  Đáp án mẫu
                   <span
                     className={cn(
                       'normal-case',
-                      sampleAnswerIsValid ? 'text-[#168367]' : 'text-[#b03a46]',
+                      sampleAnswerIsValid ? 'text-[#0f765b]' : 'text-[#b03a46]',
                     )}
                   >
                     {sampleAnswer.trim().length}/50 ký tự tối thiểu
@@ -1284,7 +1301,7 @@ export function CreatePracticeQuestionForm({
                   placeholder="Câu trả lời chuẩn mực dùng làm mốc chấm..."
                   aria-invalid={Boolean(manualErrors.sampleAnswer)}
                   className={cn(
-                    'mt-1.5 min-h-[calc(2lh+1.25rem+2px)] w-full min-w-0 max-w-full resize-y [field-sizing:content] rounded-xl border border-[#4988C4] bg-white px-3 py-2.5 text-sm leading-relaxed text-[#0F2854] transition outline-none focus:border-[#4988C4] focus:ring-2 focus:ring-[#4988C4]/30',
+                    'mt-1.5 min-h-[calc(2lh+1.25rem+2px)] w-full min-w-0 max-w-full resize-y [field-sizing:content] rounded-xl border border-[#4988C4] bg-white px-3 py-2.5 text-sm leading-relaxed text-[#0F2854] placeholder:text-[#27476E] transition outline-none focus:border-[#4988C4] focus:ring-2 focus:ring-[#4988C4]/30',
                     manualErrors.sampleAnswer && fieldInvalidClass,
                   )}
                 />
@@ -1300,7 +1317,7 @@ export function CreatePracticeQuestionForm({
                   value={keyPointsInput}
                   onChange={(event) => setKeyPointsInput(event.target.value)}
                   placeholder={'Khái niệm trọng tâm\nLập luận cần có\nVí dụ hoặc tình huống'}
-                  className="mt-1.5 min-h-24 w-full min-w-0 max-w-full resize-y rounded-xl border border-[#4988C4] bg-white px-3 py-2.5 text-sm leading-relaxed text-[#0F2854] transition outline-none focus:border-[#4988C4] focus:ring-2 focus:ring-[#4988C4]/30"
+                  className="mt-1.5 min-h-24 w-full min-w-0 max-w-full resize-y rounded-xl border border-[#4988C4] bg-white px-3 py-2.5 text-sm leading-relaxed text-[#0F2854] placeholder:text-[#27476E] transition outline-none focus:border-[#4988C4] focus:ring-2 focus:ring-[#4988C4]/30"
                 />
               </details>
 
@@ -1311,7 +1328,7 @@ export function CreatePracticeQuestionForm({
                 <div className="flex items-center gap-3">
                   <div>
                     <h2 className="text-sm font-bold text-[#0F2854] sm:text-base">Tiêu chí chấm điểm</h2>
-                    <p className="mt-0.5 text-xs text-[#5b6b84]">
+                    <p className="mt-0.5 text-xs text-[#1E3A5F]">
                       Tối thiểu hai tiêu chí, tổng điểm bằng chính xác 10.0.
                     </p>
                   </div>
@@ -1329,7 +1346,7 @@ export function CreatePracticeQuestionForm({
                   <button
                     type="button"
                     onClick={addCriterion}
-                    className="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-xl border border-[#82aedb]/55 bg-[#4988C4]/16 px-3 text-xs font-bold text-[#5b6b84] transition duration-200 hover:-translate-y-0.5 hover:bg-[#f0f4fb] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] motion-reduce:transform-none enabled:hover:border-[#1C4D8D]"
+                    className="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-xl border border-[#4988C4] bg-[#4988C4]/16 px-3 text-xs font-bold text-[#0F2854] transition duration-200 hover:-translate-y-0.5 hover:bg-[#f0f4fb] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] motion-reduce:transform-none enabled:hover:border-[#1C4D8D]"
                   >
                     <Plus className="size-3.5" />
                     Thêm tiêu chí
@@ -1350,19 +1367,19 @@ export function CreatePracticeQuestionForm({
                     placeholder="Ví dụ: Rubric đánh giá kiến trúc"
                     aria-invalid={Boolean(manualErrors.rubricName)}
                     className={cn(
-                      'mt-1.5 min-h-11 w-full min-w-0 max-w-full rounded-xl border border-[#4988C4] bg-white px-3 text-sm outline-none focus:border-[#4988C4] focus:ring-2 focus:ring-[#4988C4]/30',
+                      'mt-1.5 min-h-11 w-full min-w-0 max-w-full rounded-xl border border-[#4988C4] bg-white px-3 text-sm text-[#0F2854] placeholder:text-[#27476E] outline-none focus:border-[#4988C4] focus:ring-2 focus:ring-[#4988C4]/30',
                       manualErrors.rubricName && fieldInvalidClass,
                     )}
                   />
                   <FieldError message={manualErrors.rubricName} />
                 </label>
                 <label className="block">
-                  <span className="text-xs font-bold text-[#5b6b84] uppercase">Mô tả</span>
+                  <span className="text-xs font-bold text-[#1E3A5F] uppercase">Mô tả</span>
                   <input
                     value={rubricDescription}
                     onChange={(event) => setRubricDescription(event.target.value)}
                     placeholder="Mục tiêu đánh giá của rubric"
-                    className="mt-1.5 min-h-11 w-full min-w-0 max-w-full rounded-xl border border-[#4988C4] bg-white px-3 text-sm outline-none focus:border-[#4988C4] focus:ring-2 focus:ring-[#4988C4]/30"
+                    className="mt-1.5 min-h-11 w-full min-w-0 max-w-full rounded-xl border border-[#4988C4] bg-white px-3 text-sm text-[#0F2854] placeholder:text-[#27476E] outline-none focus:border-[#4988C4] focus:ring-2 focus:ring-[#4988C4]/30"
                   />
                 </label>
               </div>
@@ -1372,7 +1389,7 @@ export function CreatePracticeQuestionForm({
                   <div key={criterion.localId} className="relative">
                     <details
                       open={criterionErrors[criterion.localId] ? true : undefined}
-                      className="min-w-0 rounded-2xl border border-[#82aedb]/55 bg-white p-3.5"
+                      className="min-w-0 rounded-2xl border border-[#9EB7D2] bg-white p-3.5"
                     >
                       <summary className="cursor-pointer rounded-lg py-1 pr-10 wrap-anywhere text-sm font-semibold text-[#0F2854]">
                         {criterion.criterionName || `Tiêu chí ${index + 1}`} · {criterion.maxScore} điểm
@@ -1391,7 +1408,7 @@ export function CreatePracticeQuestionForm({
                             placeholder="Tên tiêu chí đánh giá"
                             aria-invalid={Boolean(criterionErrors[criterion.localId]?.name)}
                             className={cn(
-                              'mt-1 min-h-10 w-full min-w-0 max-w-full rounded-xl border border-[#4988C4] bg-white px-3 text-xs outline-none focus:border-[#4988C4] focus:ring-2 focus:ring-[#4988C4]/30',
+                              'mt-1 min-h-10 w-full min-w-0 max-w-full rounded-xl border border-[#4988C4] bg-white px-3 text-xs text-[#0F2854] placeholder:text-[#27476E] outline-none focus:border-[#4988C4] focus:ring-2 focus:ring-[#4988C4]/30',
                               criterionErrors[criterion.localId]?.name && fieldInvalidClass,
                             )}
                           />
@@ -1416,7 +1433,7 @@ export function CreatePracticeQuestionForm({
                             }
                             aria-invalid={Boolean(criterionErrors[criterion.localId]?.score)}
                             className={cn(
-                              'mt-1 min-h-10 w-full min-w-0 max-w-full rounded-xl border border-[#4988C4] bg-white px-2 text-center font-mono text-sm font-black outline-none focus:border-[#4988C4] focus:ring-2 focus:ring-[#4988C4]/30',
+                              'mt-1 min-h-10 w-full min-w-0 max-w-full rounded-xl border border-[#4988C4] bg-white px-2 text-center font-mono text-sm font-black text-[#0F2854] outline-none focus:border-[#4988C4] focus:ring-2 focus:ring-[#4988C4]/30',
                               criterionErrors[criterion.localId]?.score && fieldInvalidClass,
                             )}
                           />
@@ -1432,7 +1449,7 @@ export function CreatePracticeQuestionForm({
                             updateCriterion(criterion.localId, 'description', event.target.value)
                           }
                           placeholder="Mô tả biểu hiện đạt điểm của tiêu chí..."
-                          className="w-full min-w-0 max-w-full resize-y rounded-lg border border-[#4988C4] bg-white px-3 py-2 text-xs leading-relaxed outline-none focus:border-[#4988C4] focus:ring-2 focus:ring-[#4988C4]/30"
+                          className="w-full min-w-0 max-w-full resize-y rounded-lg border border-[#4988C4] bg-white px-3 py-2 text-xs leading-relaxed text-[#0F2854] placeholder:text-[#27476E] outline-none focus:border-[#4988C4] focus:ring-2 focus:ring-[#4988C4]/30"
                         />
                       </label>
                     </details>
@@ -1440,7 +1457,7 @@ export function CreatePracticeQuestionForm({
                       type="button"
                       onClick={() => removeCriterion(criterion.localId)}
                       disabled={criteria.length <= 2}
-                      className="absolute top-3 right-3 flex size-8 items-center justify-center rounded-lg border border-red-200 bg-red-50 text-red-700 transition-colors enabled:hover:border-red-500 enabled:hover:bg-red-100 focus-visible:outline-2 focus-visible:outline-[#b43d49] disabled:cursor-not-allowed disabled:opacity-35"
+                      className="absolute top-3 right-3 flex size-8 items-center justify-center rounded-lg border border-rose-500 bg-red-50 text-red-700 transition-colors enabled:hover:border-red-500 enabled:hover:bg-red-100 focus-visible:outline-2 focus-visible:outline-[#b43d49] disabled:cursor-not-allowed disabled:opacity-35"
                       aria-label={`Xóa tiêu chí ${index + 1}`}
                     >
                       <Trash2 className="size-4" />
@@ -1515,7 +1532,7 @@ export function CreatePracticeQuestionForm({
                       <button
                         type="button"
                         onClick={resetManualDraft}
-                        className="inline-flex min-h-10 w-full items-center justify-center gap-2 rounded-xl border border-[#4988C4] bg-white px-4 text-xs font-bold text-[#526780] transition duration-200 hover:-translate-y-0.5 hover:bg-[#4988C4]/18 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] motion-reduce:transform-none enabled:hover:border-[#1C4D8D]"
+                        className="inline-flex min-h-10 w-full items-center justify-center gap-2 rounded-xl border border-[#4988C4] bg-white px-4 text-xs font-bold text-[#1E3A5F] transition duration-200 hover:-translate-y-0.5 hover:bg-[#4988C4]/18 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] motion-reduce:transform-none enabled:hover:border-[#1C4D8D]"
                       >
                         <RotateCcw className="size-3.5" />
                         Soạn câu hỏi khác
@@ -1524,8 +1541,8 @@ export function CreatePracticeQuestionForm({
                   )}
                 </div>
 
-                <p className="rounded-xl border border-[#82aedb]/55 bg-[#4988C4]/16 p-3 text-xs leading-relaxed text-[#5b6b84]">
-                  Luồng này chỉ ghi vào <strong>practice_questions</strong>. Sau khi lưu DRAFT, nhấn
+                <p className="rounded-xl border border-[#9EB7D2] bg-[#4988C4]/16 p-3 text-xs leading-relaxed text-[#1E3A5F]">
+                  Câu hỏi sẽ được lưu ở dạng bản nháp trong kho luyện tập. Sau khi lưu, nhấn
                   “Gửi Trưởng Bộ môn duyệt” hoặc chọn nhiều bản nháp tại Ngân hàng câu hỏi luyện tập.
                 </p>
               </>
@@ -1548,7 +1565,7 @@ export function CreatePracticeQuestionForm({
               !isDialog && 'xl:grid-cols-[minmax(0,1fr)_330px]',
             )}
           >
-            <section className={cn('min-w-0 rounded-2xl border border-[#82aedb]/55 bg-white p-3 sm:p-4', ds.panelShadow)}>
+            <section className={cn('min-w-0 rounded-2xl border border-[#9EB7D2] bg-white p-3 sm:p-4', ds.panelShadow)}>
               <div className="min-w-0">
                 <span className={fieldLabelClass(Boolean(aiErrors.clo))}>CLO của môn học</span>
                 <FilterDropMenu
@@ -1572,7 +1589,7 @@ export function CreatePracticeQuestionForm({
               </div>
 
               <div className="mt-3">
-                <span className="text-xs font-bold text-[#5b6b84] uppercase">
+                <span className="text-xs font-bold text-[#1E3A5F] uppercase">
                   Bậc Bloom mục tiêu
                 </span>
                 <div className="mt-2 grid grid-cols-2 gap-1.5 min-[420px]:grid-cols-3">
@@ -1586,8 +1603,8 @@ export function CreatePracticeQuestionForm({
                         className={cn(
                           'inline-flex min-h-8 items-center justify-center gap-1 rounded-lg border px-1 text-xs font-bold transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D]',
                           selected
-                            ? 'border-emerald-500 bg-emerald-100 text-emerald-900 hover:border-emerald-600 hover:bg-emerald-200'
-                            : 'border-[#82aedb]/55 bg-white text-[#6d7d91] hover:border-[#4988C4] hover:bg-[#f3f6fa]',
+                            ? 'border-emerald-600 bg-emerald-100 text-emerald-900 hover:border-emerald-700 hover:bg-emerald-200'
+                            : 'border-[#7290B0] bg-white text-[#1E3A5F] hover:border-[#4988C4] hover:bg-[#f3f6fa]',
                         )}
                         aria-pressed={selected}
                       >
@@ -1601,10 +1618,10 @@ export function CreatePracticeQuestionForm({
 
               <div className="mt-3 border-t border-slate-200 pt-3">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-bold text-[#5b6b84] uppercase">
+                  <span className="text-xs font-bold text-[#1E3A5F] uppercase">
                     Phân bổ độ khó
                   </span>
-                  <span className="text-xs font-semibold tabular-nums text-slate-600">{numberOfQuestions} câu</span>
+                  <span className="text-xs font-semibold tabular-nums text-[#1E3A5F]">{numberOfQuestions} câu</span>
                 </div>
                 <div className="mt-2 grid w-full grid-cols-3 gap-x-3 sm:gap-x-8">
                   {[
@@ -1658,8 +1675,8 @@ export function CreatePracticeQuestionForm({
           </form>}
 
           {step === 2 && generation && (
-            <section className={cn('overflow-hidden rounded-2xl border border-[#82aedb]/55 bg-white', ds.panelShadow)}>
-              <div className="flex flex-col gap-3 border-b border-[#82aedb]/55 bg-[#F4FBFD]/80 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
+            <section className={cn('overflow-hidden rounded-2xl border border-[#9EB7D2] bg-white', ds.panelShadow)}>
+              <div className="flex flex-col gap-3 border-b border-[#9EB7D2] bg-[#F4FBFD] px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
                 <div>
                   <p className="text-xs font-bold tracking-[0.08em] text-[#1C4D8D] uppercase">
                     Xem trước bản nháp AI · {generation.courseCode}
@@ -1710,8 +1727,8 @@ export function CreatePracticeQuestionForm({
                       className={cn(
                         'relative rounded-2xl border p-4 transition',
                         selected
-                          ? 'border-[#82aedb]/55 bg-[#4988C4]/16 shadow-[0_8px_22px_rgba(36,94,234,0.08)]'
-                          : 'border-[#82aedb]/55 bg-white',
+                          ? 'border-[#9EB7D2] bg-[#4988C4]/16 shadow-[0_8px_22px_rgba(36,94,234,0.08)]'
+                          : 'border-[#9EB7D2] bg-white',
                         !valid && 'border-[#efc4c9] bg-[#fff7f7]',
                         alreadySaved && 'border-[#bce4d7] bg-[#f4fbf8]',
                       )}
@@ -1735,10 +1752,10 @@ export function CreatePracticeQuestionForm({
                               <span className="rounded-full bg-[#4988C4]/16 px-2 py-1 text-xs font-bold text-[#1C4D8D]">
                                 {findGeneratedClo(question)?.cloCode ?? 'Cần chọn CLO'}
                               </span>
-                              <span className="rounded-full bg-[#4988C4]/16 px-2 py-1 text-xs font-bold text-[#3d62ad]">
+                              <span className="rounded-full bg-[#4988C4]/16 px-2 py-1 text-xs font-bold text-[#1C4D8D]">
                                 {question.bloomLevel}
                               </span>
-                              <span className="rounded-full bg-white px-2 py-1 text-xs font-bold text-[#66788f] shadow-sm">
+                              <span className="rounded-full bg-white px-2 py-1 text-xs font-bold text-[#1E3A5F] shadow-sm">
                                 {getDifficultyLabel(question.difficulty)}
                               </span>
                               {alreadySaved && (
@@ -1747,7 +1764,7 @@ export function CreatePracticeQuestionForm({
                                 </span>
                               )}
                             </div>
-                            <h3 className="mt-2 line-clamp-2 text-sm leading-snug font-bold text-[#253850]">
+                            <h3 className="mt-2 line-clamp-2 text-sm leading-snug font-bold text-[#0F2854]">
                               {question.title}
                             </h3>
                           </div>
@@ -1766,25 +1783,25 @@ export function CreatePracticeQuestionForm({
 
                       <details className="mt-2">
                         <summary className="cursor-pointer text-xs font-semibold text-[#1C4D8D]">Xem đáp án và barem</summary>
-                        <div className="mt-2 divide-y divide-[#82aedb]/35 rounded-xl border border-[#82aedb]/45 bg-white">
+                        <div className="mt-2 divide-y divide-[#CBD8E6] rounded-xl border border-[#9EB7D2] bg-white">
                           <section className="p-3 sm:px-4">
-                            <h4 className="text-xs font-bold text-[#5b6b84] uppercase">Đề bài</h4>
-                            <p className="mt-1.5 text-sm leading-relaxed whitespace-pre-wrap wrap-anywhere text-[#24364f]">
+                            <h4 className="text-xs font-bold text-[#1E3A5F] uppercase">Đề bài</h4>
+                            <p className="mt-1.5 text-sm leading-relaxed whitespace-pre-wrap wrap-anywhere text-[#0F2854]">
                               {question.content}
                             </p>
                             <QuestionImage imageUrl={question.imageUrl} imageAlt={question.imageAlt} className="mt-3" />
                           </section>
                           <section className="p-3 sm:px-4">
-                            <h4 className="text-xs font-bold text-[#5b6b84] uppercase">Đáp án mẫu</h4>
-                            <p className="mt-1.5 text-sm leading-relaxed whitespace-pre-wrap wrap-anywhere text-[#24364f]">
+                            <h4 className="text-xs font-bold text-[#1E3A5F] uppercase">Đáp án mẫu</h4>
+                            <p className="mt-1.5 text-sm leading-relaxed whitespace-pre-wrap wrap-anywhere text-[#0F2854]">
                               {question.modelAnswer}
                             </p>
                           </section>
                           <section className="p-3 sm:px-4">
-                            <h4 className="text-xs font-bold text-[#5b6b84] uppercase">Barem chấm điểm</h4>
+                            <h4 className="text-xs font-bold text-[#1E3A5F] uppercase">Barem chấm điểm</h4>
                             <ul className="mt-2 space-y-1.5">
                               {question.rubric.criteria.map((criterion, index) => (
-                                <li key={index} className="flex items-start justify-between gap-3 rounded-lg bg-[#F4F8FC] px-3 py-2 text-sm text-[#24364f]">
+                                <li key={index} className="flex items-start justify-between gap-3 rounded-lg bg-[#F4F8FC] px-3 py-2 text-sm text-[#0F2854]">
                                   <span className="min-w-0 wrap-anywhere">{criterion.criterionName}</span>
                                   <span className="shrink-0 font-semibold whitespace-nowrap tabular-nums text-[#1C4D8D]">
                                     {criterion.maxScore} điểm
@@ -1794,16 +1811,16 @@ export function CreatePracticeQuestionForm({
                             </ul>
                           </section>
                         </div>
-                      <div className="mt-2 -mb-2 flex flex-wrap items-center justify-between gap-2 border-t border-[#82aedb]/55 pt-2 text-xs font-semibold text-[#7a899c]">
+                      <div className="mt-2 -mb-2 flex flex-wrap items-center justify-between gap-2 border-t border-[#9EB7D2] pt-2 text-xs font-semibold text-[#1E3A5F]">
                         <span>{question.rubric.criteria.length} tiêu chí rubric</span>
                         <div className="flex flex-wrap items-center justify-end gap-2">
                           <span
                             className={
-                              valid ? 'text-[#168367]' : 'flex items-center gap-1 text-[#b8404b]'
+                              valid ? 'text-[#0f765b]' : 'flex items-center gap-1 text-[#b8404b]'
                             }
                           >
                             {valid ? (
-                              'Đạt validation gate'
+                              'Đạt tiêu chuẩn lưu nháp'
                             ) : (
                               <>
                                 <AlertCircle className="size-3" />
@@ -1828,9 +1845,9 @@ export function CreatePracticeQuestionForm({
                 })}
               </div>
 
-              <div className="flex items-start gap-2 border-t border-[#82aedb]/55 bg-[#fafbfe] px-4 py-3 text-xs leading-relaxed text-[#5b6b84] sm:px-5">
+              <div className="flex items-start gap-2 border-t border-[#9EB7D2] bg-[#fafbfe] px-4 py-3 text-xs leading-relaxed text-[#1E3A5F] sm:px-5">
                 <Send className="mt-0.5 size-3.5 shrink-0 text-[#1C4D8D]" />
-                Lưu ở đây chỉ tạo DRAFT. Sau khi tự rà soát, giảng viên chọn các bản nháp trong Ngân
+                Lưu ở đây sẽ tạo bản nháp. Sau khi tự rà soát, giảng viên chọn các bản nháp trong Ngân
                 hàng đề để gửi Trưởng Bộ môn thẩm định.
                 {!isDialog && (
                   <Link

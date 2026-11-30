@@ -31,7 +31,7 @@ export function NumberStepper({
     <div
       className={cn(
         'inline-flex h-10 max-w-full shrink-0 items-center gap-1 rounded-xl border bg-white px-1 shadow-sm shadow-[#0F2854]/10',
-        invalid ? 'border-[#c2415b]' : 'border-[#82aedb]/70',
+        invalid ? 'border-[#c2415b]' : 'border-[#7290B0]',
       )}
     >
       <button
@@ -58,7 +58,7 @@ export function NumberStepper({
           aria-invalid={invalid || undefined}
           className="h-8 w-10 [appearance:textfield] appearance-none border-0 bg-transparent text-center text-sm font-bold text-[#0F2854] tabular-nums outline-none focus:ring-0 focus:outline-none [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
         />
-        <span className="text-xs font-semibold whitespace-nowrap text-[#5b6b84]">{unit}</span>
+        <span className="text-xs font-semibold whitespace-nowrap text-[#1E3A5F]">{unit}</span>
       </label>
       <button
         type="button"

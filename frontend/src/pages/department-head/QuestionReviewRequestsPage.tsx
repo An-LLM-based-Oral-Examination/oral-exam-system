@@ -80,9 +80,9 @@ function DecisionChip({ value }: { value: keyof typeof decisionLabels }) {
         value === 'APPROVED'
           ? 'bg-[#eaf9f4] text-[#17745b]'
           : value === 'REJECTED'
-            ? 'bg-[#fff0f1] text-[#c2415b]'
+            ? 'bg-[#fff0f1] text-[#b8344b]'
             : value === 'NEEDS_REVISION'
-              ? 'bg-[#fff4e8] text-[#c26a12]'
+              ? 'bg-[#fff4e8] text-[#9a530d]'
               : 'border-[#ead5a7] bg-[#fff8e9] text-[#8d6118]',
       )}
     >
@@ -254,17 +254,17 @@ export default function QuestionReviewRequestsPage() {
                   <span className="font-bold text-[#1C4D8D]">{summary.courseCode}</span> ·{' '}
                   {summary.courseName}
                 </p>
-                <p className="mt-1 text-xs wrap-anywhere text-[#5b6b84]">{summary.lecturerEmail}</p>
+                <p className="mt-1 text-xs wrap-anywhere text-[#1E3A5F]">{summary.lecturerEmail}</p>
               </div>
-              <div className="rounded-xl border border-[#82aedb]/55 bg-white px-3 py-2">
-                <p className="text-xs font-semibold text-[#5b6b84]">Thời gian gửi</p>
+              <div className="rounded-xl border border-[#9EB7D2] bg-white px-3 py-2">
+                <p className="text-xs font-semibold text-[#1E3A5F]">Thời gian gửi</p>
                 <p className="text-sm font-bold text-[#0F2854]">{dateLabel(summary.submittedAt)}</p>
               </div>
             </div>
             {summary.notes && (
-              <div className="rounded-xl border border-[#82aedb]/55 bg-white/80 px-3 py-2.5">
-                <h2 className="text-xs font-bold text-[#5b6b84]">Ghi chú của giảng viên</h2>
-                <p className="mt-1 text-sm leading-relaxed wrap-anywhere whitespace-pre-wrap text-[#24364f]">
+              <div className="rounded-xl border border-[#9EB7D2] bg-white px-3 py-2.5">
+                <h2 className="text-xs font-bold text-[#1E3A5F]">Ghi chú của giảng viên</h2>
+                <p className="mt-1 text-sm leading-relaxed wrap-anywhere whitespace-pre-wrap text-[#0F2854]">
                   {summary.notes}
                 </p>
               </div>
@@ -277,7 +277,7 @@ export default function QuestionReviewRequestsPage() {
                 className="mb-2"
               />
               <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-sm">
-                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#5b6b84]">
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#1E3A5F]">
                   <span
                     className={cn(
                       'size-1.5 rounded-full',
@@ -386,7 +386,7 @@ export default function QuestionReviewRequestsPage() {
                 title="Không tải được yêu cầu duyệt"
                 description={
                   endpointUnavailable
-                    ? 'Dịch vụ yêu cầu duyệt chưa sẵn sàng. Vui lòng cập nhật backend rồi tải lại.'
+                    ? 'Dịch vụ yêu cầu duyệt chưa sẵn sàng. Vui lòng thử tải lại trang sau ít phút.'
                     : error
                 }
                 action={
@@ -438,7 +438,7 @@ export default function QuestionReviewRequestsPage() {
                             className={cn(
                               ds.infoChip,
                               item.status === 'COMPLETED'
-                                ? 'border-[#b7e4cf] bg-[#e8f8f1] text-[#16836a]'
+                                ? 'border-[#b7e4cf] bg-[#e8f8f1] text-[#14765e]'
                                 : item.status === 'PENDING' &&
                                     'border-[#efdbaf] bg-[#fff8e8] text-[#925812]',
                             )}
@@ -450,7 +450,7 @@ export default function QuestionReviewRequestsPage() {
                           {item.lecturerName}
                         </h2>
                         <div className="mt-1.5 space-y-1 leading-snug">
-                          <p className="text-xs wrap-anywhere text-[#5b6b84]">
+                          <p className="text-xs wrap-anywhere text-[#1E3A5F]">
                             {item.lecturerEmail}
                           </p>
                           <p className="text-sm font-semibold wrap-anywhere text-[#1C4D8D]">
@@ -459,7 +459,7 @@ export default function QuestionReviewRequestsPage() {
                         </div>
                       </div>
                       <div className="min-w-0 sm:col-span-2 xl:col-span-1">
-                        <p className="text-xs text-[#5b6b84]">Ghi chú</p>
+                        <p className="text-xs text-[#1E3A5F]">Ghi chú</p>
                         <p
                           className="mt-1 line-clamp-2 text-sm wrap-anywhere text-[#0F2854]"
                           title={item.notes?.trim() || undefined}
@@ -468,7 +468,7 @@ export default function QuestionReviewRequestsPage() {
                         </p>
                       </div>
                       <div className="text-sm text-[#0F2854]">
-                        <p className="text-xs text-[#5b6b84]">Thời gian gửi</p>
+                        <p className="text-xs text-[#1E3A5F]">Thời gian gửi</p>
                         <p className="mt-1 font-semibold">{dateLabel(item.submittedAt)}</p>
                       </div>
                       <div className="min-w-0 space-y-1.5 text-sm">
@@ -484,7 +484,7 @@ export default function QuestionReviewRequestsPage() {
                           max={Math.max(1, item.total)}
                           className="max-w-56"
                         />
-                        <p className="text-xs text-[#5b6b84]">
+                        <p className="text-xs text-[#1E3A5F]">
                           {item.approved} đã duyệt · {item.needsRevision} cần sửa · {item.rejected}{' '}
                           từ chối
                         </p>
@@ -537,12 +537,12 @@ export default function QuestionReviewRequestsPage() {
                   />
                 </div>
                 {questionFilter === 'PENDING' && pending.length > 0 && (
-                  <div className="flex flex-wrap items-center gap-2 border-b border-[#82aedb]/55 bg-[#F4FBFD] px-4 py-3 sm:px-6">
+                  <div className="flex flex-wrap items-center gap-2 border-b border-[#9EB7D2] bg-[#F4FBFD] px-4 py-3 sm:px-6">
                     <button
                       type="button"
                       className={cn(
                         ds.outlineButton,
-                        'h-9 px-3 text-xs text-[#5b6b84] hover:bg-white',
+                        'h-9 px-3 text-xs text-[#1E3A5F] hover:bg-white',
                       )}
                       onClick={() => setSelected(allSelected ? [] : pending.map((item) => item.id))}
                     >
@@ -622,7 +622,7 @@ export default function QuestionReviewRequestsPage() {
                             {item.question?.title ?? 'Câu hỏi không còn dữ liệu'}
                           </p>
                           {item.question && (
-                            <p className="mt-1 text-xs text-[#8794a6]">
+                            <p className="mt-1 text-xs text-[#1E3A5F]">
                               {item.question.createdAt && (
                                 <>
                                   Tạo ngày{' '}
@@ -641,12 +641,12 @@ export default function QuestionReviewRequestsPage() {
                             </p>
                           )}
                           {item.reviewNotes && (
-                            <p className="mt-1 text-sm wrap-anywhere whitespace-pre-wrap text-[#5b6b84]">
+                            <p className="mt-1 text-sm wrap-anywhere whitespace-pre-wrap text-[#1E3A5F]">
                               {item.reviewNotes}
                             </p>
                           )}
                           {item.reviewedAt && (
-                            <p className="mt-1 text-xs text-[#8794a6]">
+                            <p className="mt-1 text-xs text-[#1E3A5F]">
                               {item.reviewerName} · {dateLabel(item.reviewedAt)}
                             </p>
                           )}
@@ -671,7 +671,7 @@ export default function QuestionReviewRequestsPage() {
                             'col-start-2 inline-flex min-h-9 items-center justify-center gap-1.5 justify-self-start rounded-xl border px-3 text-xs font-bold transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] disabled:opacity-45 lg:col-start-auto lg:justify-self-end',
                             viewing?.id === item.id
                               ? 'border-[#1C4D8D] bg-[#1C4D8D] text-white'
-                              : 'border-[#4988C4] bg-white text-[#49617f] hover:bg-[#4988C4]/18',
+                              : 'border-[#4988C4] bg-white text-[#1E3A5F] hover:bg-[#4988C4]/18',
                           )}
                           disabled={!item.question}
                           onClick={() => setViewing(item)}
@@ -700,7 +700,7 @@ export default function QuestionReviewRequestsPage() {
                 {summary?.courseCode}
               </span>
               <DecisionChip value={viewing.decision} />
-              <span className="text-[11px] font-semibold text-[#7a8aa0]">
+              <span className="text-[11px] font-semibold text-[#1E3A5F]">
                 {viewingIndex + 1}/{viewableItems.length}
               </span>
             </>
@@ -708,7 +708,11 @@ export default function QuestionReviewRequestsPage() {
           meta={[
             difficultyLabels[viewing.question.difficulty] ?? viewing.question.difficulty,
             viewing.question.bloomLevel,
-            viewing.question.source,
+            viewing.question.source
+              ? viewing.question.source === 'flm_api'
+                ? 'Nguồn AI'
+                : 'Soạn thủ công'
+              : null,
             viewing.question.cloCode,
             summary && dateLabel(summary.submittedAt),
             summary?.lecturerName,
@@ -730,7 +734,7 @@ export default function QuestionReviewRequestsPage() {
                   type="button"
                   className={cn(
                     ds.outlineButton,
-                    'border-[#eab7c2] bg-[#fff5f6] text-[#a83249] hover:border-[#c2415b] hover:bg-[#fdecec] focus-visible:outline-[#c2415b]',
+                    'border-rose-500 bg-[#fff5f6] text-[#a83249] hover:border-[#b8344b] hover:bg-[#fdecec] focus-visible:outline-[#b8344b]',
                   )}
                   onClick={() => beginDecision([viewing.id], 'REJECTED')}
                 >
@@ -823,14 +827,14 @@ export default function QuestionReviewRequestsPage() {
                 'rounded-xl border px-3.5 py-2.5 text-sm text-[#0F2854]',
                 action.decision === 'REJECTED'
                   ? 'border-[#eab7c2] bg-[#fff5f6]'
-                  : 'border-[#82aedb]/55 bg-[#F4FBFD]',
+                  : 'border-[#9EB7D2] bg-[#F4FBFD]',
               )}
             >
               <p className="font-semibold wrap-anywhere">
                 {viewing?.question?.title ?? `${action.ids.length} câu hỏi được chọn`}
               </p>
               {action.decision !== 'APPROVED' && (
-                <p className="mt-1 text-xs text-[#5b6b84]">
+                <p className="mt-1 text-xs text-[#1E3A5F]">
                   {action.decision === 'REJECTED'
                     ? 'Giảng viên sẽ thấy lý do từ chối.'
                     : 'Giảng viên sẽ thấy những điểm cần chỉnh sửa.'}

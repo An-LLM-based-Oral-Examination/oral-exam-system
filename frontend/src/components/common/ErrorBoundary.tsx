@@ -72,14 +72,14 @@ function ErrorFallback({ scope, portalLabel, error, onReload, onGoHome }: ErrorF
         aria-live="assertive"
         className="w-full max-w-lg rounded-2xl border border-[#f3c2c8] bg-white p-6 text-center shadow-[0_12px_32px_rgba(15,40,84,0.1)] sm:p-8"
       >
-        <span className="mx-auto flex size-14 items-center justify-center rounded-full bg-[#fdecec] text-[#c2415b]">
+        <span className="mx-auto flex size-14 items-center justify-center rounded-full bg-[#fdecec] text-[#b8344b]">
           <AlertTriangle className="size-7" aria-hidden="true" />
         </span>
         <p className="mt-4 text-xs font-bold tracking-[0.12em] text-[#1C4D8D] uppercase">
           {portalLabel}
         </p>
         <h2 className="mt-1 text-xl font-bold text-[#0F2854]">{title}</h2>
-        <p className="mt-2 text-sm leading-relaxed text-[#5b6b84]">{description}</p>
+        <p className="mt-2 text-sm leading-relaxed text-[#1E3A5F]">{description}</p>
         <div className="mt-6 flex flex-col justify-center gap-3 sm:flex-row">
           <button
             type="button"

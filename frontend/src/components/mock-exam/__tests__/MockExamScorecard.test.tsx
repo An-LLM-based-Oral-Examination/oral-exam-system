@@ -157,4 +157,75 @@ describe('MockExamScorecard deferred grading UI', () => {
     expect(result.isGradingPending).toBe(true)
     expect(result.classification).toBe('Đang chờ chấm điểm')
   })
+
+  it('M1-4: normalizes and renders cloCode, transcriptBufferSeconds, and maxFollowUps across scorecard and startSession', async () => {
+    vi.spyOn(apiClient, 'post').mockResolvedValueOnce({
+      data: {
+        sessionId: '11111111-1111-4111-8111-111111111111',
+        courseId: '22222222-2222-4222-8222-222222222222',
+        courseCode: 'PRN231',
+        courseName: 'Back-End .NET',
+        hasFollowUp: true,
+        durationMinutes: 20,
+        transcriptBufferSeconds: 90,
+        maxFollowUps: 3,
+        startedAt: '2026-11-18T08:00:00Z',
+        expiresAt: '2026-11-18T08:20:00Z',
+        usedQuota: 1,
+        remainingQuota: 2,
+        maxDailyQuota: 3,
+        questions: [
+          {
+            id: '33333333-3333-4333-8333-333333333333',
+            orderIndex: 1,
+            title: 'CQRS Pattern',
+            content: 'Giải thích CQRS.',
+            bloomLevel: 'Understand',
+            difficulty: 'medium',
+            cloCode: 'CLO2',
+            rubricCriteria: [{ name: 'Nội dung', maxScore: 10 }],
+          },
+        ],
+      },
+    } as never)
+
+    const started = await mockExamService.startSession(
+      '22222222-2222-4222-8222-222222222222',
+      true,
+    )
+    expect(started.transcriptBufferSeconds).toBe(90)
+    expect(started.maxFollowUps).toBe(3)
+    expect(started.questions[0].cloCode).toBe('CLO2')
+
+    const scorecardWithClo: MockExamScorecardData = {
+      ...basePendingScorecard,
+      cloCode: 'CLO-TONG',
+      totalScore: 8.0,
+      classification: 'Giỏi',
+      isGradingPending: false,
+      questions: [
+        {
+          ...basePendingScorecard.questions[0],
+          cloCode: 'CLO2',
+          score: 8.0,
+          criteriaScores: [
+            {
+              criterionId: '66666666-6666-4666-8666-666666666666',
+              criterionName: 'CQRS Separation',
+              bloomLevel: 'Understand',
+              cloCode: 'CLO2-CRIT',
+              maxScore: 10,
+              score: 8,
+              comment: 'Tốt',
+            },
+          ],
+        },
+      ],
+    }
+
+    render(<MockExamScorecard scorecard={scorecardWithClo} />)
+    expect(screen.getByText('CLO-TONG')).toBeInTheDocument()
+    expect(screen.getByText(/Câu 1 · CLO2 · Understand/i)).toBeInTheDocument()
+    expect(screen.getByText('CLO2-CRIT')).toBeInTheDocument()
+  })
 })

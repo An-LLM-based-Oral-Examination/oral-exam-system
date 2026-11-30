@@ -23,7 +23,7 @@ export const MICROPHONE_STATUS: Record<
   idle: {
     title: 'Chưa kiểm tra micro',
     helper: 'Nói thử một câu trước khi vào phòng.',
-    color: 'text-[#5d6d83]',
+    color: 'text-[#1E3A5F]',
     dot: 'bg-[#9aa9bc]',
   },
   checking: {
@@ -41,19 +41,19 @@ export const MICROPHONE_STATUS: Record<
   ready: {
     title: 'Micro đã sẵn sàng',
     helper: 'Đã thu được giọng nói.',
-    color: 'text-[#16836a]',
+    color: 'text-[#14765e]',
     dot: 'bg-[#33c391] shadow-[0_0_8px_rgba(51,195,145,0.65)]',
   },
   error: {
     title: 'Không thể truy cập micro',
     helper: 'Hãy cấp quyền micro rồi kiểm tra lại.',
-    color: 'text-[#cf4b61]',
+    color: 'text-[#b8344b]',
     dot: 'bg-[#ed6075]',
   },
   unsupported: {
     title: 'Trình duyệt chưa hỗ trợ kiểm tra',
     helper: 'Bạn có thể thử lại bằng Chrome hoặc Edge phiên bản mới.',
-    color: 'text-[#a26812]',
+    color: 'text-[#855209]',
     dot: 'bg-[#e1a13f]',
   },
 }

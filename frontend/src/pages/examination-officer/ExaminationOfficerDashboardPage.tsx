@@ -4,11 +4,12 @@ import {
   AlertTriangle,
   ArrowRight,
   CalendarDays,
+  CheckCircle2,
   ClipboardCheck,
   FileBarChart2,
   RefreshCw,
+  RotateCcw,
   ScanSearch,
-  ServerCog,
   TicketCheck,
   type LucideIcon,
 } from 'lucide-react'
@@ -25,6 +26,8 @@ import { cn } from '@/lib/utils'
 import { EmptyState } from '@/components/common/EmptyState'
 import { toast } from '@/components/common/toastStore'
 import {
+  formatDlqStatusLabel,
+  formatDlqTaskTypeLabel,
   formatEoTimeRange,
   getShiftStatusMeta,
 } from '@/components/examination-officer/eoFormatters'
@@ -49,13 +52,13 @@ function MetricCard({ label, value, helper, icon: Icon, tone }: MetricCardProps)
         <Icon className="size-5" aria-hidden="true" />
       </span>
       <div className="min-w-0">
-        <p className="truncate text-[11px] font-bold tracking-[0.06em] text-[#5b6b84] uppercase">
+        <p className="truncate text-[11px] font-bold tracking-[0.06em] text-[#1E3A5F] uppercase">
           {label}
         </p>
         <strong className="mt-0.5 block text-[1.65rem] leading-none font-black tracking-[-0.04em] text-[#0F2854]">
           {value}
         </strong>
-        <p className="mt-1 truncate text-xs font-semibold text-[#5b6b84]">{helper}</p>
+        <p className="mt-1 truncate text-xs font-semibold text-[#1E3A5F]">{helper}</p>
       </div>
     </article>
   )
@@ -144,7 +147,10 @@ export function ExaminationOfficerDashboardPage() {
     [appeals],
   )
   const pendingAssignments = useMemo(
-    () => pendingAppeals.filter((appeal) => !appeal.assignedTo),
+    () =>
+      pendingAppeals.filter(
+        (appeal) => appeal.status.toUpperCase() === 'SUBMITTED_TO_EXAM_OFFICE' || !appeal.assignedTo,
+      ),
     [pendingAppeals],
   )
 
@@ -152,22 +158,22 @@ export function ExaminationOfficerDashboardPage() {
     <div className={ds.page}>
       <PageBanner
         icon={TicketCheck}
-        eyebrow="CỔNG KHẢO THÍ · MF-04"
+        eyebrow="CỔNG KHẢO THÍ"
         title={
           <>
-            Điều hành kỳ thi thật,{' '}
+            Điều hành kỳ thi chính thức,{' '}
             <span className="text-[#BDE8F5]">{user?.fullName ?? 'Cán bộ Khảo thí'}</span>
           </>
         }
-        description="Quản lý đợt thi FE/RE, chia phòng thi, giám sát ca thi trực tiếp, công bố điểm và điều phối phúc khảo."
+        description="Quản lý đợt thi, chia phòng thi, giám sát ca thi trực tiếp, công bố điểm và điều phối phúc khảo."
         extras={
           <>
             <BannerFact icon={CalendarDays}>Điều phối ca thi</BannerFact>
             <BannerFact icon={ScanSearch} tone="green">
-              Giám sát MF-04
+              Giám sát phòng thi
             </BannerFact>
-            <BannerFact icon={ServerCog} tone="violet">
-              DLQ thi thật
+            <BannerFact icon={RotateCcw} tone="violet">
+              Bài chấm cần xử lý
             </BannerFact>
           </>
         }
@@ -189,7 +195,7 @@ export function ExaminationOfficerDashboardPage() {
         <MetricCard
           label="Đợt thi"
           value={sessions.length}
-          helper="Kỳ thi chính thức FE/RE"
+          helper="Kỳ thi chính thức"
           icon={CalendarDays}
           tone="border-[#88b2de]/55 bg-[linear-gradient(145deg,#e9f5fc_0%,#cae3f5_100%)]"
         />
@@ -208,9 +214,9 @@ export function ExaminationOfficerDashboardPage() {
           tone="border-[#c4afe8]/55 bg-[linear-gradient(145deg,#f2eafc_0%,#ddcef7_100%)]"
         />
         <MetricCard
-          label="Lỗi chấm AI (DLQ)"
+          label="Bài chấm cần xử lý"
           value={dlqTasks.length}
-          helper="Task MF-04 chờ xử lý"
+          helper="Bài thi chờ chấm lại"
           icon={AlertTriangle}
           tone="border-[#f3c2c8]/55 bg-[linear-gradient(145deg,#fff1f2_0%,#fde1e5_100%)]"
         />
@@ -221,13 +227,13 @@ export function ExaminationOfficerDashboardPage() {
           {
             to: '/examination-officer/exams',
             title: 'Kỳ thi & Mở ca',
-            desc: 'Tạo đợt thi, nhập DSSV, chia phòng',
+            desc: 'Tạo ca thi, nhập thí sinh, chia phòng',
             icon: CalendarDays,
           },
           {
             to: '/examination-officer/tickets/assign',
             title: 'Cấp vé thi',
-            desc: 'Cấp vé lẻ hoặc import danh sách ca',
+            desc: 'Cấp vé lẻ hoặc nhập danh sách ca',
             icon: TicketCheck,
           },
           {
@@ -239,14 +245,14 @@ export function ExaminationOfficerDashboardPage() {
           {
             to: '/examination-officer/grades',
             title: 'Công bố điểm',
-            desc: 'Khóa điểm 1 chiều & xuất Excel/PDF',
+            desc: 'Khóa điểm chính thức & xuất biên bản',
             icon: FileBarChart2,
           },
         ].map(({ to, title, desc, icon: Icon }) => (
           <Link
             key={to}
             to={to}
-            className="group flex items-center justify-between gap-3 rounded-2xl border border-[#d9e8f2] bg-white px-4 py-3.5 transition hover:border-[#4988C4] hover:bg-[#F8FBFD]"
+            className="group flex items-center justify-between gap-3 rounded-2xl border border-[#7290B0] bg-white px-4 py-3.5 transition hover:border-[#4988C4] hover:bg-[#F8FBFD]"
           >
             <div className="flex min-w-0 items-center gap-3">
               <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-[#E7F3FB] text-[#1C4D8D] transition group-hover:bg-[#1C4D8D] group-hover:text-white">
@@ -254,10 +260,10 @@ export function ExaminationOfficerDashboardPage() {
               </span>
               <div className="min-w-0">
                 <strong className="block truncate text-sm text-[#0F2854]">{title}</strong>
-                <span className="block truncate text-xs text-[#5b6b84]">{desc}</span>
+                <span className="block truncate text-xs font-medium text-[#1E3A5F]">{desc}</span>
               </div>
             </div>
-            <ArrowRight className="size-4 shrink-0 text-[#4988C4] transition group-hover:translate-x-0.5" />
+            <ArrowRight className="size-4 shrink-0 text-[#1C4D8D] transition group-hover:translate-x-0.5" />
           </Link>
         ))}
       </section>
@@ -294,7 +300,7 @@ export function ExaminationOfficerDashboardPage() {
         </div>
         <div className="overflow-x-auto">
           <table className="w-full min-w-[760px] text-left text-sm">
-            <thead className="bg-[#F4FBFD] text-xs font-bold tracking-[0.06em] text-[#5b6b84] uppercase">
+            <thead className="bg-[#F4FBFD] text-xs font-bold tracking-[0.06em] text-[#1E3A5F] uppercase">
               <tr>
                 <th className="px-5 py-3">Ca thi</th>
                 <th className="px-5 py-3">Phòng & Sĩ số</th>
@@ -303,7 +309,7 @@ export function ExaminationOfficerDashboardPage() {
                 <th className="px-5 py-3 text-right">Thao tác</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-[#d9e8f2]">
+            <tbody className="divide-y divide-[#CBD8E6]">
               {prioritizedShifts.map((shift) => {
                 const statusMeta = getShiftStatusMeta(shift.status)
                 const sessionTitle = sessionsById.get(shift.sessionId)?.title
@@ -314,18 +320,18 @@ export function ExaminationOfficerDashboardPage() {
                         {shift.shiftName || shift.id}
                       </strong>
                       {sessionTitle ? (
-                        <span className="text-xs text-[#5b6b84]">{sessionTitle}</span>
+                        <span className="text-xs font-medium text-[#1E3A5F]">{sessionTitle}</span>
                       ) : null}
                     </td>
-                    <td className="px-5 py-3 text-[#5b6b84]">
+                    <td className="px-5 py-3 text-[#1E3A5F]">
                       <span className="font-semibold text-[#0F2854]">
                         {shift.roomLab || 'Chưa cập nhật'}
                       </span>
-                      <span className="ml-2 text-xs">
+                      <span className="ml-2 text-xs font-medium">
                         ({shift.assignedTicketsCount ?? 0}/{shift.maxSeats ?? 24} SV)
                       </span>
                     </td>
-                    <td className="px-5 py-3 whitespace-nowrap text-[#5b6b84]">
+                    <td className="px-5 py-3 whitespace-nowrap font-medium text-[#1E3A5F]">
                       {formatEoTimeRange(shift.startTime, shift.endTime)}
                     </td>
                     <td className="px-5 py-3">
@@ -361,7 +367,7 @@ export function ExaminationOfficerDashboardPage() {
               compact
               icon={CalendarDays}
               title="Chưa có ca thi nào"
-              description="Vào mục Kỳ thi chính thức để khởi tạo đợt thi và mở phòng thi."
+              description="Vào mục Kỳ thi chính thức để tạo ca thi và mở phòng thi."
             />
           </div>
         ) : null}
@@ -383,15 +389,17 @@ export function ExaminationOfficerDashboardPage() {
               <Link
                 key={appeal.id}
                 to={`/examination-officer/appeals/${appeal.id}`}
-                className="flex items-center justify-between gap-3 rounded-xl border border-[#d9e8f2] bg-[#F8FBFD] px-3 py-3 transition hover:-translate-y-0.5 hover:border-[#4988C4]"
+                className="flex items-center justify-between gap-3 rounded-xl border border-[#7290B0] bg-[#F8FBFD] px-3 py-3 transition hover:-translate-y-0.5 hover:border-[#4988C4]"
               >
                 <span className="min-w-0">
                   <strong className="block truncate text-sm text-[#0F2854]">
                     {appeal.studentCode || appeal.studentName}
                   </strong>
-                  <span className="mt-1 block truncate text-xs text-[#5b6b84]">
+                  <span className="mt-1 block truncate text-xs font-medium text-[#1E3A5F]">
                     {appeal.reason || 'Đơn phúc khảo'} ·{' '}
-                    {appeal.assignedTo ? 'Đã phân công' : 'Chưa phân công'}
+                    {appeal.status.toUpperCase() === 'SUBMITTED_TO_EXAM_OFFICE' || !appeal.assignedTo
+                      ? 'Chưa phân công'
+                      : 'Đã phân công'}
                   </span>
                 </span>
                 <ArrowRight className="size-4 shrink-0 text-[#1C4D8D]" />
@@ -411,36 +419,38 @@ export function ExaminationOfficerDashboardPage() {
           <div className={ds.sectionHeader}>
             <div className={ds.sectionTitleRow}>
               <span className={ds.sectionIconWrap}>
-                <ServerCog className={ds.sectionIcon} aria-hidden="true" />
+                <AlertTriangle className={ds.sectionIcon} aria-hidden="true" />
               </span>
-              <h2 className={ds.sectionTitle}>Lỗi chấm AI (DLQ MF-04)</h2>
+              <h2 className={ds.sectionTitle}>Bài chấm cần xử lý</h2>
             </div>
-            <p className={ds.sectionHint}>Chỉ hiển thị task OFFICIAL_EXAM do Khảo thí quản lý.</p>
+            <p className={ds.sectionHint}>
+              Các bài thi chính thức gặp gián đoạn khi chấm tự động cần Khảo thí kiểm tra.
+            </p>
           </div>
           <div className="space-y-3 p-5">
             {dlqTasks.slice(0, 4).map((task) => (
               <Link
                 key={task.id}
                 to="/examination-officer/dlq"
-                className="flex items-center justify-between gap-3 rounded-xl border border-[#f3c2c8] bg-[#fff7f7] px-3 py-3 transition hover:-translate-y-0.5"
+                className="flex items-center justify-between gap-3 rounded-xl border border-rose-500 bg-[#fff7f7] px-3 py-3 transition hover:-translate-y-0.5"
               >
                 <span className="min-w-0">
                   <strong className="block truncate text-sm text-[#0F2854]">
-                    {task.taskType || 'Task chấm thi'}
+                    {formatDlqTaskTypeLabel(task.taskType)}
                   </strong>
-                  <span className="mt-1 block truncate text-xs text-[#a43d4b]">
-                    Retry {task.retryCount} · {task.status}
+                  <span className="mt-1 block truncate text-xs font-semibold text-[#a43d4b]">
+                    Đã thử {task.retryCount} lần · {formatDlqStatusLabel(task.status)}
                   </span>
                 </span>
-                <ArrowRight className="size-4 shrink-0 text-[#c2415b]" />
+                <ArrowRight className="size-4 shrink-0 text-[#b8344b]" />
               </Link>
             ))}
             {dlqTasks.length === 0 ? (
               <EmptyState
                 compact
-                icon={ServerCog}
-                title="DLQ đang trống"
-                description="Không có task thi thật đang chờ xử lý."
+                icon={CheckCircle2}
+                title="Không có bài chấm tồn đọng"
+                description="Tất cả bài thi chính thức đang được chấm ổn định."
               />
             ) : null}
           </div>

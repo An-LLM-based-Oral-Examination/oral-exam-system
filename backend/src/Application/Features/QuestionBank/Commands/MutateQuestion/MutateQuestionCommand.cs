@@ -276,14 +276,22 @@ public sealed class MutateQuestionCommandHandler : IRequestHandler<MutateQuestio
         if (draft.ImageDescription is not null && draft.ImageDescription.Trim().Length > 2000)
             return ("Mô tả hình ảnh câu hỏi không được vượt quá 2000 ký tự.", null);
 
-        if (isExamQuestion && draft.StructureId.HasValue && draft.StructureId.Value != Guid.Empty &&
+        if (draft.StructureId == Guid.Empty)
+        {
+            return ("StructureId không được là Guid.Empty.", null);
+        }
+
+        if (isExamQuestion && draft.StructureId.HasValue &&
             !await _context.ExamStructures.AsNoTracking().AnyAsync(
                 s => s.Id == draft.StructureId.Value && s.CourseId == courseId && s.IsActive, cancellationToken))
         {
             return ("Cấu trúc đề (ExamStructure) không tồn tại, không hoạt động hoặc không thuộc môn học của câu hỏi.", null);
         }
 
-        if (draft.CloId.HasValue && !await _context.CourseClos.AnyAsync(
+        if (!draft.CloId.HasValue || draft.CloId.Value == Guid.Empty)
+            return ("Câu hỏi bắt buộc phải gắn với một CLO đang hoạt động của môn học.", null);
+
+        if (!await _context.CourseClos.AnyAsync(
                 c => c.Id == draft.CloId.Value && c.CourseId == courseId && c.IsActive, cancellationToken))
             return ("CLO không hoạt động hoặc không thuộc môn học.", null);
 

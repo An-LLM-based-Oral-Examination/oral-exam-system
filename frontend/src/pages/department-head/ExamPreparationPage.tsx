@@ -125,12 +125,12 @@ export function ExamPreparationPage() {
       <div
         role="tablist"
         aria-label="Không gian quản lý đề thi Trưởng bộ môn"
-        className="grid grid-cols-3 gap-1 rounded-[18px] border border-[#82aedb]/55 bg-white/85 p-1 shadow-[0_6px_14px_rgba(15,40,84,0.08)] sm:inline-grid sm:w-auto"
+        className="grid grid-cols-3 gap-1 rounded-[18px] border border-[#9EB7D2] bg-white p-1 shadow-[0_6px_14px_rgba(15,40,84,0.08)] sm:inline-grid sm:w-auto"
       >
         {(
           [
             { id: 'preparations', label: 'Chuẩn bị đề thi', icon: FileCheck2 },
-            { id: 'structures', label: 'Cấu trúc đề & Follow-up', icon: ClipboardList },
+            { id: 'structures', label: 'Cấu trúc đề & Câu hỏi phụ', icon: ClipboardList },
             { id: 'curation', label: 'Lọc kho kỳ sau', icon: Database },
           ] as const
         ).map((tabItem) => (
@@ -146,7 +146,7 @@ export function ExamPreparationPage() {
               'flex min-h-10 min-w-0 items-center justify-center gap-1.5 rounded-[14px] px-2.5 py-2 text-xs font-bold transition sm:gap-2 sm:px-4 sm:text-sm',
               activeView === tabItem.id
                 ? 'bg-[#1C4D8D] text-white shadow-[0_8px_18px_rgba(28,77,141,0.24)]'
-                : 'text-[#5f7088] hover:bg-[#F4FBFD]',
+                : 'text-[#1E3A5F] hover:bg-[#F4FBFD] hover:text-[#0F2854]',
             )}
           >
             <tabItem.icon className="size-4 shrink-0" aria-hidden="true" />
@@ -161,7 +161,7 @@ export function ExamPreparationPage() {
           role="tabpanel"
           aria-labelledby="dh-exam-tab-structures"
         >
-          <Suspense fallback={<LoadingState label="Đang tải cấu trúc đề & cấu hình Follow-up…" />}>
+          <Suspense fallback={<LoadingState label="Đang tải cấu trúc đề & cấu hình câu hỏi phụ…" />}>
             <OfficialExamManagementPage embedded />
           </Suspense>
         </div>
@@ -274,29 +274,29 @@ export function ExamPreparationPage() {
                     <h3 className="mt-2 text-base font-bold wrap-anywhere text-[#0F2854]">
                       {item.title}
                     </h3>
-                    <p className="mt-1 text-sm wrap-anywhere text-[#5b6b84]">
+                    <p className="mt-1 text-sm wrap-anywhere text-[#1E3A5F]">
                       {data?.courses.find((c) => c.id === item.courseId)?.name ?? item.courseCode} ·{' '}
                       {item.semesterCode}
                     </p>
                   </div>
                   <div>
-                    <p className="text-xs text-[#78879a]">Cần chuẩn bị</p>
+                    <p className="text-xs text-[#1E3A5F]">Cần chuẩn bị</p>
                     <p className="mt-1 text-base font-bold text-[#0F2854]">
                       {item.requiredSetCount} bộ đề
                     </p>
                   </div>
                   <div>
-                    <p className="text-xs text-[#78879a]">Hạn bàn giao</p>
+                    <p className="text-xs text-[#1E3A5F]">Hạn bàn giao</p>
                     <p
                       className={cn(
                         'mt-1 text-sm font-semibold',
-                        late ? 'text-[#c2415b]' : 'text-[#0F2854]',
+                        late ? 'text-[#9f1239]' : 'text-[#0F2854]',
                       )}
                     >
                       <CalendarDays className="mr-1 inline size-3.5" />
                       {preparationDate(item.deadline)}
                     </p>
-                    {late && <p className="mt-1 text-xs font-bold text-[#c2415b]">Đã quá hạn</p>}
+                    {late && <p className="mt-1 text-xs font-bold text-[#9f1239]">Đã quá hạn</p>}
                   </div>
                   <div className="min-w-0">
                     <ProgressBar
@@ -304,7 +304,7 @@ export function ExamPreparationPage() {
                       max={Math.max(1, item.requiredSetCount)}
                       aria-label={`Tiến độ ${item.title}`}
                     />
-                    <p className="mt-2 text-xs font-semibold text-[#5b6b84]">
+                    <p className="mt-2 text-xs font-semibold text-[#1E3A5F]">
                       {approved}/{item.requiredSetCount} đề {finished ? 'đã bàn giao' : 'đã duyệt'}
                     </p>
                   </div>

@@ -130,6 +130,32 @@ public sealed class GetQuestionsQueryHandler
             practiceQuery = practiceQuery.Where(q => q.IsActive);
         }
 
+        if (request.ExcludeRealExamSets)
+        {
+            var realSetQuery = _context.ExamSetQuestions
+                .AsNoTracking()
+                .Where(esq =>
+                    !esq.ExamSet.IsSampleSet
+                    && esq.ExamSet.IsActive
+                    && esq.ExamSet.Status != ExamSetStatus.Rejected);
+            if (request.CourseId.HasValue)
+            {
+                realSetQuery = realSetQuery.Where(esq => esq.ExamSet.CourseId == request.CourseId.Value);
+            }
+
+            var realExamSetQuestionIds = await realSetQuery
+                .Select(esq => esq.SourceQuestionId ?? esq.ExamQuestion.OriginQuestionId ?? esq.ExamQuestionId)
+                .Distinct()
+                .ToListAsync(cancellationToken);
+
+            if (realExamSetQuestionIds.Count > 0)
+            {
+                examQuery = examQuery.Where(q =>
+                    !realExamSetQuestionIds.Contains(q.Id)
+                    && (!q.OriginQuestionId.HasValue || !realExamSetQuestionIds.Contains(q.OriginQuestionId.Value)));
+            }
+        }
+
         if (!string.IsNullOrWhiteSpace(request.ApprovalStatus))
         {
             examQuery = examQuery.Where(q => q.ApprovalStatus == request.ApprovalStatus);

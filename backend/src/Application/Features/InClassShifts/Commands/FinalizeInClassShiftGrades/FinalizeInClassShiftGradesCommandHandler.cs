@@ -57,6 +57,8 @@ public sealed class FinalizeInClassShiftGradesCommandHandler(
                     return Result<FinalizeInClassGradesResponse>.Failure(InClassShiftErrors.ShiftLocked);
                 }
 
+                InClassShiftLifecycle.TryCloseIfDue(shift, DateTime.UtcNow);
+
                 if (shift.Status != "CLOSED")
                 {
                     return Result<FinalizeInClassGradesResponse>.Failure(InClassShiftErrors.ShiftMustBeClosedBeforeFinalizing);

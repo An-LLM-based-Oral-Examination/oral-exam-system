@@ -84,17 +84,6 @@ public sealed class CreateAppealCommandHandler : IRequestHandler<CreateAppealCom
             return Result<AppealResponseDto>.Failure("CONFLICT: Đơn phúc khảo cho bài thi này đã tồn tại và đang chờ xử lý.");
         }
 
-        // Đơn phải được tiếp nhận bởi Cán bộ Khảo thí đang hoạt động (R2/R7); fallback về Trưởng bộ môn nếu dữ liệu test chỉ seed Trưởng BM.
-        var assignedUser = await _context.Users
-            .FirstOrDefaultAsync(u => u.Role == UserRole.ExaminationOfficer && u.IsActive, cancellationToken)
-            ?? await _context.Users
-                .FirstOrDefaultAsync(u => u.Role == UserRole.DepartmentHead && u.IsActive, cancellationToken);
-
-        if (assignedUser == null)
-        {
-            return Result<AppealResponseDto>.Failure("Không tìm thấy người phụ trách thẩm định đơn phúc khảo trong hệ thống.");
-        }
-
         // Xác định OriginalScore
         decimal? originalScore = null;
         if (request.SubmissionId.HasValue)
@@ -111,10 +100,7 @@ public sealed class CreateAppealCommandHandler : IRequestHandler<CreateAppealCom
         var sessionId = ticket.Shift?.SessionId ?? Guid.Empty;
         if (sessionId == Guid.Empty)
         {
-            var defaultSession = await _context.OfficialExamSessions
-                .Select(s => s.Id)
-                .FirstOrDefaultAsync(cancellationToken);
-            sessionId = defaultSession;
+            return Result<AppealResponseDto>.Failure("CONFLICT: Không xác định được kỳ thi chính thức của vé thi này.");
         }
 
         var appeal = new AppealRequest
@@ -126,7 +112,7 @@ public sealed class CreateAppealCommandHandler : IRequestHandler<CreateAppealCom
             SubmissionId = request.SubmissionId,
             Reason = request.Reason.Trim(),
             Status = AppealStatus.SubmittedToExamOffice,
-            AssignedTo = assignedUser.Id,
+            AssignedTo = null,
             OriginalScore = originalScore,
             CreatedAt = DateTime.UtcNow,
             UpdatedAt = DateTime.UtcNow
@@ -169,13 +155,16 @@ public sealed class CreateAppealCommandHandler : IRequestHandler<CreateAppealCom
 
         var deptHeadTargetId = (course != null
             ? OralExamination.Application.Common.Authorization.AcademicCourseOwnership.EffectiveDepartmentHead(course)
-            : null) ?? assignedUser.Id;
-        if (examOfficers.All(officer => officer.Id != deptHeadTargetId))
+            : null) ?? await _context.Users.AsNoTracking()
+                .Where(u => u.Role == UserRole.DepartmentHead && u.IsActive)
+                .Select(u => (Guid?)u.Id)
+                .FirstOrDefaultAsync(cancellationToken);
+        if (deptHeadTargetId.HasValue && examOfficers.All(officer => officer.Id != deptHeadTargetId.Value))
         {
             _context.Notifications.Add(new Notification
             {
                 Id = Guid.NewGuid(),
-                UserId = deptHeadTargetId,
+                UserId = deptHeadTargetId.Value,
                 Title = "Đơn phúc khảo mới",
                 Message = $"Sinh viên {studentName} ({studentCode}) đã nộp đơn phúc khảo cho môn \"{course?.Name ?? sessionTitle}\". Lý do: {appeal.Reason}",
                 Type = "APPEAL_SUBMITTED",
@@ -201,8 +190,8 @@ public sealed class CreateAppealCommandHandler : IRequestHandler<CreateAppealCom
             SubmissionId = appeal.SubmissionId,
             Reason = appeal.Reason,
             Status = appeal.Status,
-            AssignedTo = appeal.AssignedTo,
-            AssignedToName = assignedUser.FullName,
+            AssignedTo = null,
+            AssignedToName = null,
             OriginalScore = appeal.OriginalScore,
             CreatedAt = appeal.CreatedAt,
             UpdatedAt = appeal.UpdatedAt

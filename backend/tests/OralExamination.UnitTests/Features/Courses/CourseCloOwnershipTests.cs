@@ -232,7 +232,7 @@ public class CourseCloOwnershipTests
         await db.SaveChangesAsync();
         var picker = await new GetManagedCloCoursesQueryHandler(db).Handle(new(Head(owner)), default);
         picker.IsSuccess.Should().BeTrue();
-        picker.Value.Select(c => c.Id).Should().BeEquivalentTo([owned.Id]);
+        picker.Value.Select(c => c.Id).Should().BeEquivalentTo([owned.Id, legacy.Id]);
         var handler = new GetCourseClosQueryHandler(db);
         var allowed = await handler.Handle(new(owned.Id, false, Head(owner)), default);
         allowed.Value.Should().ContainSingle();
@@ -254,7 +254,7 @@ public class CourseCloOwnershipTests
         await db.SaveChangesAsync();
         var handler = new GetManagedCloCoursesQueryHandler(db);
         var result = await handler.Handle(new(Head(head)), default);
-        result.Value.Select(x => x.Id).Should().BeEquivalentTo([owned.Id]);
+        result.Value.Select(x => x.Id).Should().BeEquivalentTo([owned.Id, directOnly.Id, noProgramHead.Id]);
         var otherHead = await handler.Handle(new(Head(Guid.NewGuid())), default);
         otherHead.Value.Should().BeEmpty();
         var admin = await handler.Handle(new(UserRole.Admin), default);

@@ -25,18 +25,21 @@ public sealed class MutateQuestionCommandHandlerTests
             Email = $"head-{Guid.NewGuid():N}@fpt.edu.vn", FullName = "Head", IsActive = true };
         var course = new Course { Id = Guid.NewGuid(), Code = "CSD201", Name = "Data Structures",
             Credits = 3, DepartmentHeadUserId = head.Id, IsActive = true };
+        var clo = new CourseClo { Id = Guid.NewGuid(), CourseId = course.Id, CloCode = "CLO1",
+            Description = "Understand data structures", BloomLevel = BloomLevel.Apply, OrderIndex = 1, IsActive = true };
         var rubric = new Rubric { Id = Guid.NewGuid(), CourseId = course.Id,
             Name = "Original", TotalMaxScore = 10m, IsActive = true };
         rubric.Criteria.Add(new RubricCriterion { CriterionName = "A", MaxScore = 5m,
             Weight = 0.5m, BloomLevel = BloomLevel.Understand, OrderIndex = 1 });
         rubric.Criteria.Add(new RubricCriterion { CriterionName = "B", MaxScore = 5m,
             Weight = 0.5m, BloomLevel = BloomLevel.Apply, OrderIndex = 2 });
-        var question = new PracticeQuestion { Id = Guid.NewGuid(), CourseId = course.Id,
+        var question = new PracticeQuestion { Id = Guid.NewGuid(), CourseId = course.Id, CloId = clo.Id,
             Rubric = rubric, Title = "Original", Content = "Original content",
             SampleAnswer = new string('A', 60), SubmittedBy = lecturer.Id,
             ApprovalStatus = status, IsActive = status == ApprovalStatus.Approved };
         context.Users.AddRange(lecturer, head);
         context.Courses.Add(course);
+        context.CourseClos.Add(clo);
         context.CourseLecturers.Add(new CourseLecturer { CourseId = course.Id,
             LecturerUserId = lecturer.Id, AssignedByUserId = head.Id });
         context.PracticeQuestions.Add(question);
@@ -44,13 +47,13 @@ public sealed class MutateQuestionCommandHandlerTests
         return (lecturer, head, course, question);
     }
 
-    private static UpdateQuestionDraftDto Draft(decimal secondScore = 6m) => new(
+    private static UpdateQuestionDraftDto Draft(decimal secondScore = 6m, Guid? cloId = null) => new(
         "Updated title", "Updated content", new string('B', 60),
         ["Dependency Injection"], QuestionDifficulty.Medium, BloomLevel.Apply,
         new RubricDraftDto("Updated rubric", null, 10m,
         [new RubricCriterionDraftDto("Criterion 1", 10m - secondScore, 0.4m, BloomLevel.Understand, "A"),
          new RubricCriterionDraftDto("Criterion 2", secondScore, 0.6m, BloomLevel.Apply, "B")]),
-        null);
+        cloId);
 
     [Fact]
     public async Task LecturerUpdatesOwnDraft_WithNewTenPointRubric()
@@ -61,7 +64,7 @@ public sealed class MutateQuestionCommandHandlerTests
 
         var result = await new MutateQuestionCommandHandler(context).Handle(
             new MutateQuestionCommand(question.Id, lecturer.Id, lecturer.Role,
-                QuestionMutationKind.Update, Draft()), CancellationToken.None);
+                QuestionMutationKind.Update, Draft(cloId: question.CloId)), CancellationToken.None);
 
         result.IsSuccess.Should().BeTrue();
         question.Title.Should().Be("Updated title");
@@ -86,7 +89,7 @@ public sealed class MutateQuestionCommandHandlerTests
         {
             exam = new ExamQuestion
             {
-                Id = Guid.NewGuid(), CourseId = course.Id, Rubric = question.Rubric,
+                Id = Guid.NewGuid(), CourseId = course.Id, CloId = question.CloId, Rubric = question.Rubric,
                 Title = question.Title, Content = question.Content, SampleAnswer = question.SampleAnswer,
                 SubmittedBy = lecturer.Id, ApprovalStatus = ApprovalStatus.NeedsRevision,
                 ReviewNotes = reviewNotes, IsActive = false
@@ -98,7 +101,7 @@ public sealed class MutateQuestionCommandHandlerTests
 
         var result = await new MutateQuestionCommandHandler(context).Handle(
             new MutateQuestionCommand(questionId, lecturer.Id, lecturer.Role,
-                QuestionMutationKind.Update, Draft()), CancellationToken.None);
+                QuestionMutationKind.Update, Draft(cloId: question.CloId)), CancellationToken.None);
 
         result.IsSuccess.Should().BeTrue();
         (exam?.ApprovalStatus ?? question.ApprovalStatus).Should().Be(ApprovalStatus.Draft);

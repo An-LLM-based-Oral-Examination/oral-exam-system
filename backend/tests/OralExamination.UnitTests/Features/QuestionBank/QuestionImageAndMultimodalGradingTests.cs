@@ -285,6 +285,17 @@ public sealed class QuestionImageAndMultimodalGradingTests
             Role = "lecturer",
             IsActive = true
         });
+        var cloId = Guid.NewGuid();
+        context.CourseClos.Add(new CourseClo
+        {
+            Id = cloId,
+            CourseId = courseId,
+            CloCode = "CLO1",
+            Description = "Sequence Diagram CLO",
+            BloomLevel = BloomLevel.Analyze,
+            OrderIndex = 1,
+            IsActive = true
+        });
         context.CourseLecturers.Add(new CourseLecturer
         {
             CourseId = courseId, LecturerUserId = lecturerId, AssignedByUserId = lecturerId
@@ -321,7 +332,8 @@ public sealed class QuestionImageAndMultimodalGradingTests
              null,
             null,
             "/uploads/questions/202610/test.png",
-            "Mô tả ảnh"), CancellationToken.None);
+            "Mô tả ảnh",
+            CloId: cloId), CancellationToken.None);
 
         flmWithImageResult.IsSuccess.Should().BeFalse();
         flmWithImageResult.Error.Should().Contain("manual");
@@ -344,7 +356,8 @@ public sealed class QuestionImageAndMultimodalGradingTests
             null,
             null,
             "/uploads/questions/202610/oauth2-sequence.png",
-            "Sơ đồ tuần tự OAuth 2.0 Authorization Code Flow với PKCE"), CancellationToken.None);
+            "Sơ đồ tuần tự OAuth 2.0 Authorization Code Flow với PKCE",
+            CloId: cloId), CancellationToken.None);
 
         manualWithImageResult.IsSuccess.Should().BeTrue();
 

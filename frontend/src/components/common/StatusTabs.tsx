@@ -70,7 +70,7 @@ export function StatusTabs<T extends string>({
               'relative inline-flex items-center gap-1.5 border px-3.5 py-2.5 text-sm font-bold whitespace-nowrap transition sm:px-4',
               active
                 ? '-mb-0.5 rounded-t-xl border-[#1C4D8D] border-b-white bg-[linear-gradient(165deg,#BDE8F5_0%,#EAF6FB_42%,#ffffff_100%)] text-[#1C4D8D]'
-                : 'border-transparent text-[#6f7f93] hover:bg-[#F4FBFD] hover:text-[#1C4D8D]',
+                : 'border-transparent text-[#1E3A5F] hover:bg-[#F4FBFD] hover:text-[#1C4D8D]',
             )}
           >
             {option.dotClass && (

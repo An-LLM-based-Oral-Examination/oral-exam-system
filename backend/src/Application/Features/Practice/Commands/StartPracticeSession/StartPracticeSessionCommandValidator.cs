@@ -83,16 +83,15 @@ public sealed class StartPracticeSessionCommandValidator : AbstractValidator<Sta
                     .ToList();
 
                 var minVal = configs.FirstOrDefault(c => c.Key == "MinMixedPracticeQuestions")?.Value;
-                if (int.TryParse(minVal, out var parsedMin) && parsedMin > 0)
+                if (int.TryParse(minVal, out var parsedMin))
                 {
-                    minAllowed = parsedMin;
+                    minAllowed = Math.Clamp(parsedMin, 3, 50);
                 }
 
                 var maxVal = configs.FirstOrDefault(c => c.Key == "MaxMixedPracticeQuestions")?.Value;
-                if (int.TryParse(maxVal, out var parsedMax) && parsedMax >= minAllowed)
-                {
-                    maxAllowed = parsedMax;
-                }
+                maxAllowed = int.TryParse(maxVal, out var parsedMax)
+                    ? Math.Clamp(parsedMax, minAllowed, 50)
+                    : Math.Clamp(10, minAllowed, 50);
             }
             catch
             {

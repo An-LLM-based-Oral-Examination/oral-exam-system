@@ -151,7 +151,7 @@ test.describe('Area 2 — Academic Foundation, RBAC & Notifications (WAVE-01)', 
     }
 
     await page.goto('/admin/dashboard?tab=semesters', { waitUntil: 'domcontentloaded' })
-    await expect(page.getByText('CẤM XÓA (ON DELETE RESTRICT)')).toBeVisible()
+    await expect(page.getByText('Học kỳ không thể xóa sau khi tạo')).toBeVisible()
     await expect(page.getByRole('button', { name: /Xóa/ })).toHaveCount(0)
 
     await page.getByRole('button', { name: 'Thêm học kỳ mới' }).click()

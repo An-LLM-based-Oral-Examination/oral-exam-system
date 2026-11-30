@@ -406,4 +406,114 @@ describe('MF-05 RC-3 pool selection & service contract', () => {
     expect(nextFollowUp.hasMoreFollowUp).toBe(true)
     expect(nextFollowUp.followUpIndex).toBe(1)
   })
+
+  it('M5-2 & M5-6: groupStudents maps ABSENT accurately and requires every answer graded before GRADED', async () => {
+    vi.mocked(apiClient.get).mockImplementation(async (url: string) => {
+      if (url.endsWith('/submissions')) {
+        return {
+          data: [
+            {
+              id: 'sub-partial-1',
+              shiftId: 'shift-m5',
+              studentId: 'stu-partial',
+              studentCode: 'SE180001',
+              studentName: 'SV Đang Chấm',
+              questionId: 'q-1',
+              transcript: 'Trả lời câu 1',
+              aiScore: 8.0,
+              finalScore: 8.0,
+              status: 'AI_GRADED',
+              isFollowUp: false,
+              followUpIndex: 0,
+            },
+            {
+              id: 'sub-partial-2',
+              shiftId: 'shift-m5',
+              studentId: 'stu-partial',
+              studentCode: 'SE180001',
+              studentName: 'SV Đang Chấm',
+              questionId: 'q-2',
+              transcript: 'Trả lời câu 2',
+              aiScore: null,
+              finalScore: null,
+              status: 'SUBMITTED',
+              isFollowUp: false,
+              followUpIndex: 0,
+            },
+          ],
+        } as never
+      }
+      return {
+        data: {
+          id: 'shift-m5',
+          classId: 'cls-1',
+          className: 'SE1801',
+          shiftName: 'Ca kiểm tra',
+          status: 'CLOSED',
+          isLocked: false,
+          startTime: '2026-11-20T08:00:00Z',
+          endTime: '2026-11-20T09:00:00Z',
+          totalQuestionsPerStudent: 2,
+          participants: [
+            {
+              studentId: 'stu-partial',
+              studentCode: 'SE180001',
+              studentName: 'SV Đang Chấm',
+              status: 'SUBMITTED',
+              joinedAt: '2026-11-20T08:05:00Z',
+            },
+            {
+              studentId: 'stu-absent',
+              studentCode: 'SE180002',
+              studentName: 'SV Vắng Mặt',
+              status: 'ABSENT',
+              joinedAt: '2026-11-20T08:05:00Z',
+            },
+          ],
+        },
+      } as never
+    })
+
+    const submissions = await inClassShiftService.listSubmissions('shift-m5')
+    const partial = submissions.find((s) => s.studentId === 'stu-partial')
+    const absent = submissions.find((s) => s.studentId === 'stu-absent')
+    expect(partial?.status).toBe('GRADING')
+    expect(absent?.status).toBe('ABSENT')
+  })
+
+  it('M5-5 & M5-3: defaults gracePeriodSeconds to 45 and preserves nextFollowUpPrompt while keeping parent followUpPrompt null', async () => {
+    vi.mocked(apiClient.get)
+      .mockResolvedValueOnce({
+        data: {
+          shiftId: 'shift-1',
+          currentPassword: '123456',
+          remainingSeconds: 240,
+          validFrom: '2026-11-20T08:00:00Z',
+          validTo: '2026-11-20T08:05:00Z',
+        },
+      } as never)
+      .mockResolvedValueOnce({
+        data: [
+          {
+            id: 'sub-main-1',
+            questionId: 'q-1',
+            questionTitle: 'SOLID',
+            questionContent: 'Giải thích DIP?',
+            transcript: 'Module cấp cao phụ thuộc abstraction.',
+            status: 'SUBMITTED',
+            isFollowUp: false,
+            followUpIndex: 0,
+            followUpPrompt: 'Cho ví dụ thực tế với repository?',
+          },
+        ],
+      } as never)
+
+    const otp = await inClassShiftService.getActivePassword('shift-1')
+    expect(otp.gracePeriodSeconds).toBe(45)
+    expect(otp.remainingSeconds).toBe(240)
+
+    const results = await inClassShiftService.listStudentResults('shift-1')
+    expect(results[0].followUpPrompt).toBeNull()
+    expect(results[0].nextFollowUpPrompt).toBe('Cho ví dụ thực tế với repository?')
+  })
 })

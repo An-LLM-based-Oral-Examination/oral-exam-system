@@ -119,7 +119,7 @@ export function RequestExamPreparationDialog({
       size="md"
       variant="calm"
       icon={FileCheck2}
-      eyebrow="CHUẨN BỊ ĐỀ THI · MF-03 / MF-04"
+      eyebrow="CHUẨN BỊ ĐỀ THI"
       title="Gửi yêu cầu chuẩn bị đề thi"
       busy={busy}
       onClose={() => !busy && onClose()}
@@ -151,10 +151,10 @@ export function RequestExamPreparationDialog({
         onSubmit={(event) => void handleSubmit(event)}
         className="grid gap-3.5"
       >
-        <p className="rounded-xl border border-[#d9e8f2] bg-[#F8FBFD] px-3.5 py-2.5 text-xs text-[#52657d]">
-          Kỳ thi: <strong className="text-[#0F2854]">{sessionTitle}</strong>. Sau khi gửi, yêu cầu
+        <p className="rounded-xl border border-[#CBD8E6] bg-[#F8FBFD] px-3.5 py-2.5 text-xs font-medium text-[#1E3A5F]">
+          Đợt thi: <strong className="text-[#0F2854]">{sessionTitle}</strong>. Sau khi gửi, yêu cầu
           sẽ hiển thị trên cổng Trưởng Bộ môn để cấu hình cấu trúc đề, phân công giảng viên soạn và
-          bàn giao bộ đề <code>HANDED_OVER</code>.
+          bàn giao bộ đề hoàn chỉnh.
         </p>
 
         {apiError ? (

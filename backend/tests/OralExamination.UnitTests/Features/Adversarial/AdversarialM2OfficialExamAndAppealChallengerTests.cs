@@ -168,6 +168,21 @@ public class AdversarialM2OfficialExamAndAppealChallengerTests
         context.Users.AddRange(student, deptHead, officer, initialExaminer, independentLecturer);
         context.Semesters.Add(semester);
         context.Courses.Add(course);
+        context.CourseLecturers.AddRange(
+            new CourseLecturer
+            {
+                CourseId = course.Id,
+                LecturerUserId = initialExaminer.Id,
+                AssignedByUserId = deptHead.Id,
+                IsActive = true
+            },
+            new CourseLecturer
+            {
+                CourseId = course.Id,
+                LecturerUserId = independentLecturer.Id,
+                AssignedByUserId = deptHead.Id,
+                IsActive = true
+            });
         context.OfficialExamSessions.Add(session);
         context.RealExamSessionShifts.Add(shift);
         context.StudentExamTickets.Add(ticket);

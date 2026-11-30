@@ -186,7 +186,7 @@ export function FilterDropMenu({
         className={cn(
           'relative inline-flex h-10 w-full items-center rounded-full border bg-white py-0 pr-11 pl-4 text-left text-sm font-semibold shadow-[0_2px_8px_rgba(23,48,96,0.04)] transition motion-reduce:transition-none',
           invalid ? 'border-[#c2415b] bg-[#fff7f8]' : 'border-[#4988C4]',
-          unavailable ? 'cursor-default text-[#8aa0b8]' : 'text-[#0F2854]',
+          unavailable ? 'cursor-default text-[#1E3A5F]' : 'text-[#0F2854]',
           open && !invalid && 'ring-2 ring-[#1C4D8D]/15',
           open && invalid && 'ring-2 ring-[#c2415b]/20',
           buttonClassName,

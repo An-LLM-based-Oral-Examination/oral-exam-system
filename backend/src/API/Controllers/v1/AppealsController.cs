@@ -402,6 +402,17 @@ public class AppealsController : ControllerBase
             });
         }
 
+        if (error.StartsWith("UNPROCESSABLE:", StringComparison.OrdinalIgnoreCase))
+        {
+            return UnprocessableEntity(new ProblemDetails
+            {
+                Status = StatusCodes.Status422UnprocessableEntity,
+                Title = "Không thể xử lý yêu cầu.",
+                Detail = error,
+                Type = $"https://oralexam.fpt.edu.vn/errors/{operation}-422"
+            });
+        }
+
         if (error.StartsWith("CONFLICT:", StringComparison.OrdinalIgnoreCase))
         {
             return Conflict(new ProblemDetails
@@ -427,12 +438,13 @@ public class AppealsController : ControllerBase
             ? StatusCodes.Status403Forbidden
             : result.Error.StartsWith("NOT_FOUND:", StringComparison.OrdinalIgnoreCase)
             ? StatusCodes.Status404NotFound
+            : result.Error.StartsWith("UNPROCESSABLE:", StringComparison.OrdinalIgnoreCase)
+            ? StatusCodes.Status422UnprocessableEntity
             : result.Error.StartsWith("CONFLICT:", StringComparison.OrdinalIgnoreCase)
             ? StatusCodes.Status409Conflict
             : result.Error.Contains("không tồn tại", StringComparison.OrdinalIgnoreCase)
             ? StatusCodes.Status404NotFound
-            : result.Error.Contains("Chỉ ", StringComparison.OrdinalIgnoreCase)
-                || result.Error.Contains("không phải người được phân công", StringComparison.OrdinalIgnoreCase)
+            : result.Error.Contains("không phải người được phân công", StringComparison.OrdinalIgnoreCase)
                 ? StatusCodes.Status403Forbidden
                 : StatusCodes.Status409Conflict;
 
@@ -443,6 +455,7 @@ public class AppealsController : ControllerBase
             {
                 StatusCodes.Status404NotFound => "Không tìm thấy.",
                 StatusCodes.Status403Forbidden => "Không được phép.",
+                StatusCodes.Status422UnprocessableEntity => "Không thể xử lý yêu cầu.",
                 _ => "Xung đột trạng thái tài nguyên."
             },
             Detail = result.Error,

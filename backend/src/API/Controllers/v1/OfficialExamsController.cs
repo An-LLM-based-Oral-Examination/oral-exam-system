@@ -478,7 +478,7 @@ public class OfficialExamsController : ControllerBase
 
     /// <summary>
     /// Lấy danh sách nhân sự hợp lệ cho phân công ca thi chính thức (MF-04):
-    /// Proctors chỉ gồm tài khoản Giám thị (proctor) đang hoạt động; Examiners ưu tiên Giảng viên phụ trách đúng môn và Trưởng BM của môn đó.
+    /// Proctors chỉ gồm tài khoản Giám thị (proctor) đang hoạt động; Examiners chỉ gồm Giảng viên (lecturer) đang hoạt động (ưu tiên GV phụ trách môn/cùng ngành), tuyệt đối không bao gồm Trưởng BM.
     /// </summary>
     [HttpGet("shift-staff")]
     [Authorize(Roles = "examination_officer")]

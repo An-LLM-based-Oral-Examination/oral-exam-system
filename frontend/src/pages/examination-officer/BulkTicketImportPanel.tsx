@@ -27,6 +27,7 @@ import { cn } from '@/lib/utils'
 import { extractProblemErrorCode, userMessage } from '@/lib/userMessage'
 import { DEFAULT_SHIFT_CAPACITY } from '@/lib/shiftCapacity'
 import { toast } from '@/components/common/toastStore'
+import { getTicketStatusMeta } from '@/components/examination-officer/eoFormatters'
 
 const MAX_FILE_SIZE = 1_048_576
 const ACCEPTED_EXTENSIONS = ['.csv', '.xlsx']
@@ -62,13 +63,13 @@ function isConflict(error: unknown) {
 function conflictMessage(error: unknown) {
   const message = userMessage(
     error,
-    'Dữ liệu ca thi đã thay đổi. Hãy preview lại file trước khi xác nhận import.',
+    'Dữ liệu ca thi đã thay đổi. Hãy kiểm tra lại tệp trước khi xác nhận phát vé.',
   )
   const code = extractProblemErrorCode(error)
   if (code) {
-    return `${message} (Mã lỗi: ${code}) · Vui lòng preview lại tệp roster.`
+    return `${message} (${code}) · Vui lòng kiểm tra lại tệp danh sách.`
   }
-  return `${message} · Vui lòng preview lại tệp roster.`
+  return `${message} · Vui lòng kiểm tra lại tệp danh sách.`
 }
 
 function triggerDownload(blob: Blob, fileName: string) {
@@ -172,7 +173,7 @@ export function BulkTicketImportPanel({
     } catch (previewError) {
       if (previousShiftIdRef.current !== targetShiftId) return
       setPreview(null)
-      setError(userMessage(previewError, 'Không thể kiểm tra file roster.'))
+      setError(userMessage(previewError, 'Không thể kiểm tra tệp danh sách thí sinh.'))
     } finally {
       if (previousShiftIdRef.current === targetShiftId) {
         setIsPreviewing(false)
@@ -226,7 +227,7 @@ export function BulkTicketImportPanel({
         setError(conflictMessage(commitError))
         void Promise.resolve(onRefreshShift?.()).catch(() => {})
       } else {
-        setError(userMessage(commitError, 'Không thể xác nhận import roster.'))
+        setError(userMessage(commitError, 'Không thể xác nhận phát vé hàng loạt.'))
       }
     } finally {
       if (previousShiftIdRef.current === targetShiftId) {
@@ -243,7 +244,7 @@ export function BulkTicketImportPanel({
       const file = await officialExamService.downloadTicketRosterTemplate(format)
       triggerDownload(file.blob, file.fileName)
     } catch (downloadError) {
-      const message = userMessage(downloadError, 'Không tải được template roster.')
+      const message = userMessage(downloadError, 'Không tải được tệp mẫu danh sách.')
       setError(message)
       toast.error(message)
     } finally {
@@ -301,7 +302,7 @@ export function BulkTicketImportPanel({
       !isPreviewing &&
       !isCommitting,
   )
-  const sectionClassName = embedded ? 'rounded-2xl border border-[#d9e8f2] bg-white' : ds.section
+  const sectionClassName = embedded ? 'rounded-2xl border border-[#9EB7D2] bg-white' : ds.section
 
   return (
     <div className={embedded ? 'grid gap-4' : ds.page}>
@@ -317,7 +318,7 @@ export function BulkTicketImportPanel({
       {successMessage ? (
         <div
           role="status"
-          className="flex items-start gap-3 rounded-xl border border-[#b7e4cf] bg-[#e8f8f1] px-4 py-3 text-sm font-semibold text-[#16836a]"
+          className="flex items-start gap-3 rounded-xl border border-[#b7e4cf] bg-[#e8f8f1] px-4 py-3 text-sm font-semibold text-[#14765e]"
         >
           <CheckCircle2 className="mt-0.5 size-5 shrink-0" />
           <span>{successMessage}</span>
@@ -327,8 +328,8 @@ export function BulkTicketImportPanel({
       <section className={sectionClassName}>
         <SectionHeader
           icon={FileUp}
-          title="1. Chọn file roster"
-          hint="File chỉ được giữ trong phiên làm việc hiện tại, không lưu vào browser storage."
+          title="1. Chọn tệp danh sách thí sinh"
+          hint="Tệp chỉ được xử lý trực tiếp trong phiên làm việc hiện tại để bảo mật dữ liệu."
           action={
             <div className="flex flex-wrap gap-2">
               <button
@@ -342,7 +343,7 @@ export function BulkTicketImportPanel({
                 ) : (
                   <Download className="size-4" />
                 )}{' '}
-                Template CSV
+                Tải mẫu CSV
               </button>
               <button
                 type="button"
@@ -355,25 +356,25 @@ export function BulkTicketImportPanel({
                 ) : (
                   <FileSpreadsheet className="size-4" />
                 )}{' '}
-                Template XLSX
+                Tải mẫu Excel
               </button>
             </div>
           }
         />
         <div className="grid gap-4 p-5">
-          <div className="flex flex-wrap items-center gap-x-6 gap-y-2 rounded-xl border border-[#bcd6ef] bg-[#f5fbff] px-4 py-3 text-xs font-bold text-[#0f2854]">
+          <div className="flex flex-wrap items-center gap-x-6 gap-y-2 rounded-xl border border-[#bcd6ef] bg-[#f5fbff] px-4 py-3 text-xs font-bold text-[#0F2854]">
             <span>Sức chứa ca thi: {effectiveMaxSeats}</span>
             <span>Ghế hợp lệ: 1–{effectiveMaxSeats}</span>
-            <span className="font-semibold text-[#52657d]">
+            <span className="font-semibold text-[#1E3A5F]">
               Số vé đã phát: {effectiveExistingTickets}
             </span>
-            <span className="font-semibold text-[#52657d]">
+            <span className="font-semibold text-[#1E3A5F]">
               Số chỗ còn lại: {effectiveRemainingSeats}
             </span>
           </div>
           <div
             className={cn(
-              'rounded-xl border border-dashed border-[#82aedb] bg-[#f7fbff] p-6 text-center',
+              'rounded-xl border border-dashed border-[#4988C4] bg-[#f7fbff] p-6 text-center',
               (isPreviewing || isCommitting) && 'pointer-events-none opacity-60',
             )}
             onDragOver={(event) => event.preventDefault()}
@@ -382,7 +383,7 @@ export function BulkTicketImportPanel({
             <input
               ref={fileInputRef}
               id={embedded ? 'embedded-exam-roster-file' : 'exam-roster-file'}
-              aria-label="Chọn file roster"
+              aria-label="Chọn tệp danh sách thí sinh"
               type="file"
               accept=".csv,.xlsx"
               disabled={isPreviewing || isCommitting}
@@ -391,21 +392,21 @@ export function BulkTicketImportPanel({
             />
             <label
               htmlFor={embedded ? 'embedded-exam-roster-file' : 'exam-roster-file'}
-              className="mx-auto flex max-w-md cursor-pointer flex-col items-center gap-2 text-[#315b8f]"
+              className="mx-auto flex max-w-md cursor-pointer flex-col items-center gap-2 text-[#1C4D8D]"
             >
               <UploadCloud className="size-9" aria-hidden="true" />
-              <strong>Kéo thả hoặc chọn file roster</strong>
-              <span className="text-xs text-[#64758c]">
-                studentCode, seatNumber, ipAddress (tùy chọn — BYOD tự khóa thiết bị) · CSV/XLSX ·
-                tối đa 1 MB (không thêm họ tên hay CCCD)
+              <strong>Kéo thả hoặc chọn tệp danh sách thí sinh</strong>
+              <span className="text-xs font-medium text-[#1E3A5F]">
+                Các cột theo mẫu: MSSV, Số ghế, Địa chỉ mạng (không bắt buộc) · CSV hoặc Excel tối
+                đa 1 MB
               </span>
             </label>
           </div>
           {selectedFile ? (
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#d9e8f2] bg-[#f8fbfd] px-4 py-3">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#CBD8E6] bg-[#f8fbfd] px-4 py-3">
               <div>
-                <strong className="block text-sm text-[#0f2854]">{selectedFile.name}</strong>
-                <span className="text-xs text-[#64758c]">
+                <strong className="block text-sm text-[#0F2854]">{selectedFile.name}</strong>
+                <span className="text-xs font-medium text-[#1E3A5F]">
                   {Math.ceil(selectedFile.size / 1024)} KB
                 </span>
               </div>
@@ -416,7 +417,7 @@ export function BulkTicketImportPanel({
                 className={ds.primaryButton}
               >
                 <ClipboardCheck className="size-4" />{' '}
-                {isPreviewing ? 'Đang kiểm tra...' : 'Preview roster'}
+                {isPreviewing ? 'Đang kiểm tra…' : 'Kiểm tra danh sách'}
               </button>
             </div>
           ) : null}
@@ -427,9 +428,9 @@ export function BulkTicketImportPanel({
         <section className={sectionClassName}>
           <SectionHeader
             icon={ClipboardCheck}
-            title="2. Preview trước khi ghi"
+            title="2. Kiểm tra trước khi phát vé"
             badge={`${preview.validRowCount}/${preview.totalRowCount} hợp lệ`}
-            hint="Họ tên và bộ đề dự kiến được backend tra cứu, không lấy từ file import."
+            hint="Họ tên thí sinh và bộ đề dự kiến được hệ thống tự động đối chiếu."
           />
           <div className="grid gap-3 p-5 sm:grid-cols-2 lg:grid-cols-3">
             {[
@@ -441,18 +442,18 @@ export function BulkTicketImportPanel({
                 'Tổng số dòng/lỗi không hợp lệ',
                 preview.errorRowCount + preview.globalErrors.length,
               ],
-              ['Bộ đề HANDED_OVER khả dụng', effectiveAvailableSets],
+              ['Bộ đề đã bàn giao khả dụng', effectiveAvailableSets],
             ].map(([label, value]) => (
               <div
                 key={String(label)}
-                className="rounded-xl border border-[#d9e8f2] bg-[#f8fbfd] p-3"
+                className="rounded-xl border border-[#CBD8E6] bg-[#f8fbfd] p-3"
               >
-                <span className="block text-xs font-semibold text-[#64758c]">{label}</span>
-                <strong className="mt-1 block text-2xl text-[#0f2854]">{value}</strong>
+                <span className="block text-xs font-semibold text-[#1E3A5F]">{label}</span>
+                <strong className="mt-1 block text-2xl text-[#0F2854]">{value}</strong>
               </div>
             ))}
           </div>
-          <div className="mx-5 mb-4 rounded-xl border border-[#d9e8f2] bg-[#f8fbfd] px-4 py-3 text-xs font-semibold text-[#0f2854]">
+          <div className="mx-5 mb-4 rounded-xl border border-[#CBD8E6] bg-[#f8fbfd] px-4 py-3 text-xs font-semibold text-[#0F2854]">
             {`Danh sách mã bộ đề dự kiến được phân (${reservedSetCodes.length}): ${
               reservedSetCodes.length > 0 ? reservedSetCodes.join(', ') : 'Chưa có bộ đề dự kiến'
             }`}
@@ -467,12 +468,12 @@ export function BulkTicketImportPanel({
           <div className="overflow-x-auto px-5 pb-5">
             <table className="w-full min-w-[920px] border-collapse text-left text-sm">
               <thead>
-                <tr className="border-b border-[#cbddeb] text-xs tracking-wide text-[#64758c] uppercase">
+                <tr className="border-b border-[#cbddeb] text-xs tracking-wide text-[#1E3A5F] uppercase">
                   <th className="px-3 py-3">Dòng</th>
                   <th className="px-3 py-3">MSSV</th>
                   <th className="px-3 py-3">Họ tên</th>
                   <th className="px-3 py-3">Ghế</th>
-                  <th className="px-3 py-3">IP kiểm toán</th>
+                  <th className="px-3 py-3">Địa chỉ mạng</th>
                   <th className="px-3 py-3">Bộ đề dự kiến</th>
                   <th className="px-3 py-3">Trạng thái/lỗi</th>
                 </tr>
@@ -488,20 +489,26 @@ export function BulkTicketImportPanel({
                     <tr
                       key={row.sourceRow}
                       className={cn(
-                        'border-b border-[#edf3f7] align-top',
+                        'border-b border-[#CBD8E6] align-top',
                         isRowValid ? 'bg-white' : 'bg-[#fff5f6]',
                       )}
                     >
-                      <td className="px-3 py-3 font-semibold text-[#64758c]">{row.sourceRow}</td>
-                      <td className="px-3 py-3 font-semibold text-[#0f2854]">
+                      <td className="px-3 py-3 font-semibold text-[#1E3A5F]">{row.sourceRow}</td>
+                      <td className="px-3 py-3 font-semibold text-[#0F2854]">
                         {row.studentCode || '—'}
                       </td>
-                      <td className="px-3 py-3 text-[#315b8f]">
+                      <td className="px-3 py-3 font-medium text-[#1C4D8D]">
                         {row.fullName || 'Không tra cứu được'}
                       </td>
-                      <td className="px-3 py-3">{row.seatNumber ?? '—'}</td>
-                      <td className="px-3 py-3">{row.ipAddress || '—'}</td>
-                      <td className="px-3 py-3 font-semibold">{row.setCode || '—'}</td>
+                      <td className="px-3 py-3 font-medium text-[#0F2854]">
+                        {row.seatNumber ?? '—'}
+                      </td>
+                      <td className="px-3 py-3 font-medium text-[#1E3A5F]">
+                        {row.ipAddress || '—'}
+                      </td>
+                      <td className="px-3 py-3 font-semibold text-[#0F2854]">
+                        {row.setCode || '—'}
+                      </td>
                       <td className="px-3 py-3">
                         {isRowValid ? (
                           <span className={ds.successChip}>
@@ -532,7 +539,7 @@ export function BulkTicketImportPanel({
               className={ds.primaryButton}
             >
               <TicketCheck className="size-4" />{' '}
-              {isCommitting ? 'Đang phát vé...' : 'Xác nhận phát vé hàng loạt'}
+              {isCommitting ? 'Đang phát vé…' : 'Xác nhận phát vé hàng loạt'}
             </button>
           </div>
         </section>
@@ -543,7 +550,7 @@ export function BulkTicketImportPanel({
           open
           align="center"
           size="md"
-          eyebrow="XÁC NHẬN IMPORT ROSTER"
+          eyebrow="XÁC NHẬN PHÁT VÉ HÀNG LOẠT"
           title="3. Xác nhận phát vé"
           icon={TicketCheck}
           busy={isCommitting}
@@ -565,7 +572,7 @@ export function BulkTicketImportPanel({
                 className={ds.primaryButton}
               >
                 {isCommitting ? <LoaderCircle className="size-4 animate-spin" /> : null}
-                {isCommitting ? 'Đang xử lý...' : 'Xác nhận import'}
+                {isCommitting ? 'Đang xử lý…' : 'Xác nhận phát vé'}
               </button>
             </DialogFooter>
           }
@@ -581,7 +588,7 @@ export function BulkTicketImportPanel({
       ) : null}
 
       {isRefreshingRoster ? (
-        <div className="flex items-center gap-2 rounded-xl border border-[#d9e8f2] bg-white px-4 py-3 text-sm font-semibold text-[#5b6b84]">
+        <div className="flex items-center gap-2 rounded-xl border border-[#9EB7D2] bg-white px-4 py-3 text-sm font-semibold text-[#1E3A5F]">
           <LoaderCircle className="size-4 animate-spin" /> Đang làm mới danh sách vé và sức chứa ca
           thi…
         </div>
@@ -593,16 +600,16 @@ export function BulkTicketImportPanel({
             icon={TicketCheck}
             title="Danh sách vé vừa cập nhật"
             badge={`${attendance.assignedTicketsCount} vé`}
-            hint="Dữ liệu được tải lại từ API điểm danh sau khi import thành công."
+            hint="Danh sách vé mới nhất đã được đồng bộ sau khi phát vé thành công."
           />
           <div className="overflow-x-auto p-5">
             <table className="w-full min-w-[820px] border-collapse text-left text-sm">
               <thead>
-                <tr className="border-b border-[#cbddeb] text-xs tracking-wide text-[#64758c] uppercase">
+                <tr className="border-b border-[#cbddeb] text-xs tracking-wide text-[#1E3A5F] uppercase">
                   <th className="px-3 py-3">Ghế</th>
                   <th className="px-3 py-3">MSSV</th>
                   <th className="px-3 py-3">Họ tên</th>
-                  <th className="px-3 py-3">Thiết bị BYOD / IP kiểm toán</th>
+                  <th className="px-3 py-3">Thiết bị dự thi</th>
                   <th className="px-3 py-3">Bộ đề được phân</th>
                   <th className="px-3 py-3">Trạng thái</th>
                 </tr>
@@ -613,19 +620,28 @@ export function BulkTicketImportPanel({
                   .map((seat) => {
                     const committedTicket = committedTicketBySeat.get(seat.seatNumber)
                     const assignedSetCode = seat.setCode || committedTicket?.setCode || '—'
+                    const ticketStatusMeta = getTicketStatusMeta(seat.status)
                     return (
-                      <tr key={seat.seatNumber} className="border-b border-[#edf3f7]">
-                        <td className="px-3 py-3 font-semibold text-[#0f2854]">{seat.seatNumber}</td>
-                        <td className="px-3 py-3 font-semibold text-[#0f2854]">
+                      <tr key={seat.seatNumber} className="border-b border-[#CBD8E6]">
+                        <td className="px-3 py-3 font-semibold text-[#0F2854]">
+                          {seat.seatNumber}
+                        </td>
+                        <td className="px-3 py-3 font-semibold text-[#0F2854]">
                           {seat.studentCode || '—'}
                         </td>
-                        <td className="px-3 py-3 text-[#315b8f]">{seat.fullName || '—'}</td>
-                        <td className="px-3 py-3 text-[#52657d]">
-                          {seat.deviceId || seat.ipAddress || 'Chưa check-in BYOD'}
+                        <td className="px-3 py-3 font-medium text-[#1C4D8D]">
+                          {seat.fullName || '—'}
                         </td>
-                        <td className="px-3 py-3 font-semibold text-[#0f2854]">{assignedSetCode}</td>
+                        <td className="px-3 py-3 font-medium text-[#1E3A5F]">
+                          {seat.deviceId || seat.ipAddress || 'Chưa điểm danh thiết bị'}
+                        </td>
+                        <td className="px-3 py-3 font-semibold text-[#0F2854]">
+                          {assignedSetCode}
+                        </td>
                         <td className="px-3 py-3">
-                          <span className={ds.infoChip}>{seat.status || 'SCHEDULED'}</span>
+                          <span className={ticketStatusMeta.chipClass}>
+                            {ticketStatusMeta.label}
+                          </span>
                         </td>
                       </tr>
                     )

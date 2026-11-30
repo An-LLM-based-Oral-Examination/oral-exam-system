@@ -27,7 +27,7 @@ export function QuestionManagementTabs({ revision = 0 }: { revision?: number }) 
   return (
     <nav
       aria-label="Quản lý câu hỏi"
-      className="grid w-full grid-cols-2 gap-1 rounded-2xl border border-[#82aedb]/55 bg-white/80 p-1 shadow-[inset_0_1px_0_rgba(255,255,255,0.9)]"
+      className="grid w-full grid-cols-2 gap-1 rounded-2xl border border-[#9EB7D2] bg-white p-1 shadow-[inset_0_1px_0_rgba(255,255,255,0.9)]"
     >
       {[
         {
@@ -51,7 +51,7 @@ export function QuestionManagementTabs({ revision = 0 }: { revision?: number }) 
             'inline-flex h-10 items-center justify-center gap-2 rounded-[14px] px-3 py-2 text-[15px] font-bold transition duration-200',
             active
               ? 'bg-[#1C4D8D] text-white shadow-[0_8px_18px_rgba(28,77,141,0.28)]'
-              : 'text-[#5f7088] hover:bg-[#F4FBFD] hover:text-[#0F2854]',
+              : 'text-[#1E3A5F] hover:bg-[#F4FBFD] hover:text-[#0F2854]',
           )}
         >
           <Icon className="size-4 shrink-0" />

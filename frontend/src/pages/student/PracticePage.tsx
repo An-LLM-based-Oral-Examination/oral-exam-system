@@ -63,16 +63,30 @@ const PracticeHeroThreeScene = lazy(() =>
   })),
 )
 
-const FULL_SESSION_MIN_QUESTIONS = 3
-const FULL_SESSION_MAX_QUESTIONS = 10
+const DEFAULT_FULL_SESSION_MIN_QUESTIONS = 3
+const DEFAULT_FULL_SESSION_MAX_QUESTIONS = 10
+
+function clampMixedQuestionBounds(rawMin?: number | null, rawMax?: number | null) {
+  const minCandidate =
+    typeof rawMin === 'number' && Number.isFinite(rawMin)
+      ? Math.round(rawMin)
+      : DEFAULT_FULL_SESSION_MIN_QUESTIONS
+  const maxCandidate =
+    typeof rawMax === 'number' && Number.isFinite(rawMax)
+      ? Math.round(rawMax)
+      : DEFAULT_FULL_SESSION_MAX_QUESTIONS
+  const min = Math.min(50, Math.max(3, minCandidate))
+  const max = Math.min(50, Math.max(min, maxCandidate))
+  return { min, max }
+}
 
 const COURSE_CODE_TONES = [
-  'border border-[#4988C4]/35 bg-[#4988C4]/16 text-[#1C4D8D]',
-  'border border-[#16836a]/30 bg-[#e8f8f3] text-[#16836a]',
-  'border border-[#c26a12]/30 bg-[#fff4e8] text-[#c26a12]',
+  'border border-[#7CB0E0] bg-[#4988C4]/16 text-[#1C4D8D]',
+  'border border-[#14765e]/30 bg-[#e8f8f3] text-[#14765e]',
+  'border border-[#9a530d]/30 bg-[#fff4e8] text-[#9a530d]',
   'border border-[#1C4D8D]/30 bg-[#f3eefe] text-[#1C4D8D]',
   'border border-[#0e7490]/30 bg-[#e7f6fb] text-[#0e7490]',
-  'border border-[#c2415b]/30 bg-[#fdecef] text-[#c2415b]',
+  'border border-[#b8344b]/30 bg-[#fdecef] text-[#b8344b]',
   'border border-[#3d7a2a]/30 bg-[#eef8e8] text-[#3d7a2a]',
 ]
 
@@ -99,7 +113,7 @@ const DIFFICULTY_OPTIONS: Array<{
   {
     value: 'medium',
     selectedClassName: cn(coloredCardTones.amber, selectedCardBackgrounds.amber),
-    badgeClassName: 'bg-[#c26a12] text-white',
+    badgeClassName: 'bg-[#9a530d] text-white',
     label: 'Trung bình',
     helper: 'Vận dụng kiến thức',
   },
@@ -138,6 +152,8 @@ export function PracticePage() {
   const [selectedCourseId, setSelectedCourseId] = useState('')
   const [feedbackMode, setFeedbackMode] = useState<PracticeMode>('PER_QUESTION')
   const [selectedDifficulties, setSelectedDifficulties] = useState<PracticeDifficulty[]>(['medium'])
+  const [minMixedQuestions, setMinMixedQuestions] = useState(DEFAULT_FULL_SESSION_MIN_QUESTIONS)
+  const [maxMixedQuestions, setMaxMixedQuestions] = useState(DEFAULT_FULL_SESSION_MAX_QUESTIONS)
   const [questionCount, setQuestionCount] = useState(5)
   const microphoneCheck = useMicrophoneCheck()
   const { deviceState: microphoneState, deviceNames: microphoneName } = microphoneCheck
@@ -308,13 +324,44 @@ export function PracticePage() {
     })
   }
 
+  useEffect(() => {
+    if (!user) return
+    const loadConfigFn = practiceService.getRuntimeConfig
+    if (typeof loadConfigFn !== 'function') return
+
+    let cancelled = false
+    void loadConfigFn(selectedCourseId || undefined)
+      .then((runtimeConfig) => {
+        if (cancelled) return
+        const bounds = clampMixedQuestionBounds(
+          runtimeConfig.minMixedPracticeQuestions,
+          runtimeConfig.maxMixedPracticeQuestions,
+        )
+        setMinMixedQuestions(bounds.min)
+        setMaxMixedQuestions(bounds.max)
+        setQuestionCount((current) => Math.min(bounds.max, Math.max(bounds.min, current)))
+      })
+      .catch(() => {
+        if (cancelled) return
+        setMinMixedQuestions(DEFAULT_FULL_SESSION_MIN_QUESTIONS)
+        setMaxMixedQuestions(DEFAULT_FULL_SESSION_MAX_QUESTIONS)
+        setQuestionCount((current) =>
+          Math.min(
+            DEFAULT_FULL_SESSION_MAX_QUESTIONS,
+            Math.max(DEFAULT_FULL_SESSION_MIN_QUESTIONS, current),
+          ),
+        )
+      })
+
+    return () => {
+      cancelled = true
+    }
+  }, [user, selectedCourseId])
+
   const updateFullSessionQuestionCount = (nextValue: number) => {
     if (!Number.isFinite(nextValue)) return
     setQuestionCount(
-      Math.min(
-        FULL_SESSION_MAX_QUESTIONS,
-        Math.max(FULL_SESSION_MIN_QUESTIONS, Math.round(nextValue)),
-      ),
+      Math.min(maxMixedQuestions, Math.max(minMixedQuestions, Math.round(nextValue))),
     )
   }
 
@@ -322,7 +369,7 @@ export function PracticePage() {
     setFeedbackMode(mode)
     if (mode === 'FULL_SESSION') {
       setQuestionCount((current) =>
-        Math.min(FULL_SESSION_MAX_QUESTIONS, Math.max(FULL_SESSION_MIN_QUESTIONS, current)),
+        Math.min(maxMixedQuestions, Math.max(minMixedQuestions, current)),
       )
     }
   }
@@ -352,7 +399,7 @@ export function PracticePage() {
       })
 
       if (session.questions.length === 0) {
-        throw new Error('Backend không trả về câu hỏi nào cho phiên luyện tập.')
+        throw new Error('Hệ thống chưa tìm thấy câu hỏi phù hợp cho phiên luyện tập.')
       }
 
       savePracticeRuntime({
@@ -393,10 +440,10 @@ export function PracticePage() {
         icon={Mic2}
         eyebrow="Luyện tập tương tác theo học phần"
         title="Phòng Luyện tập Vấn đáp Chuyên ngành"
-        description="Luyện phản xạ trả lời bằng giọng nói hoặc văn bản, nhận chấm điểm Rubric và câu hỏi đào sâu ngay trong phiên."
+        description="Luyện phản xạ trả lời bằng giọng nói hoặc văn bản, nhận chấm điểm theo tiêu chí và câu hỏi phụ đào sâu ngay trong phiên."
         extras={
           <>
-            <BannerFact icon={ShieldCheck}>Chấm theo Rubric</BannerFact>
+            <BannerFact icon={ShieldCheck}>Chấm theo tiêu chí</BannerFact>
             <BannerFact icon={AudioLines} tone="green">
               Giọng nói hoặc văn bản
             </BannerFact>
@@ -466,7 +513,7 @@ export function PracticePage() {
                     className="min-w-48 flex-1"
                     wrapOptions
                   />
-                  <div className="flex min-w-0 max-w-full items-center gap-2 rounded-xl bg-[#E7F3FB] px-3 py-2.5 text-sm shadow-sm shadow-[#0F2854]/10 leading-relaxed text-[#3d5270]">
+                  <div className="flex min-w-0 max-w-full items-center gap-2 rounded-xl bg-[#E7F3FB] px-3 py-2.5 text-sm shadow-sm shadow-[#0F2854]/10 leading-relaxed text-[#1E3A5F]">
                     <Info className="mt-0.5 size-4 shrink-0 text-[#1C4D8D]" aria-hidden="true" />
                     <p className="truncate" title="Tham gia thêm lớp để luyện tập các môn khác.">
                       <Link to="/classes" className="font-bold text-[#1C4D8D] underline underline-offset-2 hover:text-[#0F2854]">Tham gia thêm lớp</Link>{' '}
@@ -488,7 +535,7 @@ export function PracticePage() {
                     'group relative cursor-pointer rounded-xl border p-3 transition has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-[#1C4D8D] motion-reduce:transition-none',
                     feedbackMode === 'PER_QUESTION'
                       ? cn(coloredCardTones.blue, selectedCardBackgrounds.blue)
-                      : 'border-[#82aedb]/55 bg-white',
+                      : 'border-[#7290B0] bg-white',
                   )}
                 >
                   <input
@@ -508,14 +555,14 @@ export function PracticePage() {
                         'flex size-5 items-center justify-center rounded-full border transition',
                         feedbackMode === 'PER_QUESTION'
                           ? 'border-[#1C4D8D] bg-[#1C4D8D] text-white'
-                          : 'border-[#82aedb]/55 bg-white text-transparent',
+                          : 'border-[#7290B0] bg-white text-transparent',
                       )}
                     >
                       <Check className="size-3" />
                     </span>
                   </div>
                   <h3 className="mt-2 text-sm font-bold text-[#0F2854]">Luyện từng câu</h3>
-                  <p className="mt-1 text-xs leading-relaxed text-[#5b6b84]">
+                  <p className="mt-1 text-xs leading-relaxed text-[#1E3A5F]">
                     Nhận điểm và nhận xét sau mỗi câu trả lời.
                   </p>
                   <span className={cn(ds.infoChip, 'mt-2')}>
@@ -529,7 +576,7 @@ export function PracticePage() {
                     'group relative cursor-pointer rounded-xl border p-3 transition has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-[#1C4D8D] motion-reduce:transition-none',
                     feedbackMode === 'FULL_SESSION'
                       ? cn(coloredCardTones.violet, selectedCardBackgrounds.violet)
-                      : 'border-[#82aedb]/55 bg-white',
+                      : 'border-[#7290B0] bg-white',
                   )}
                 >
                   <input
@@ -549,31 +596,31 @@ export function PracticePage() {
                         'flex size-5 items-center justify-center rounded-full border transition',
                         feedbackMode === 'FULL_SESSION'
                           ? 'border-[#6d4cc4] bg-[#6d4cc4] text-white'
-                          : 'border-[#82aedb]/55 bg-white text-transparent',
+                          : 'border-[#7290B0] bg-white text-transparent',
                       )}
                     >
                       <Check className="size-3" />
                     </span>
                   </div>
                   <h3 className="mt-2 text-sm font-bold text-[#0F2854]">Luyện trọn gói</h3>
-                  <p className="mt-1 text-xs leading-relaxed text-[#5b6b84]">
+                  <p className="mt-1 text-xs leading-relaxed text-[#1E3A5F]">
                     Nhận điểm và nhận xét khi hoàn thành cả phiên.
                   </p>
                   <span className={cn(ds.infoChip, 'mt-2 border-[#d4c4f5] bg-[#F7F3FD] text-[#6d4cc4]')}>
-                    <Clock3 className="size-3" /> 3–10 câu · Không có câu hỏi phụ
+                    <Clock3 className="size-3" /> {minMixedQuestions}–{maxMixedQuestions} câu · Không có câu hỏi phụ
                   </span>
                 </label>
               </div>
             </fieldset>
 
             {feedbackMode === 'PER_QUESTION' ? (
-              <section className={cn('flex flex-col justify-between gap-2.5 rounded-xl border border-[#82aedb]/55 bg-[#F4FBFD] p-3 sm:min-h-[132px]', ds.panelShadow)}>
+              <section className={cn('flex flex-col justify-between gap-2.5 rounded-xl border border-[#9EB7D2] bg-[#F4FBFD] p-3 sm:min-h-[132px]', ds.panelShadow)}>
                 <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
                   <div>
                     <h3 className={fieldLabelClass()}>
                       Chọn mức độ câu hỏi
                     </h3>
-                    <p className="mt-0.5 text-xs text-[#5b6b84]">
+                    <p className="mt-0.5 text-xs text-[#1E3A5F]">
                       Chọn ít nhất một mức; có thể kết hợp nhiều mức trong cùng phiên luyện tập.
                     </p>
                   </div>
@@ -598,7 +645,7 @@ export function PracticePage() {
                           'flex min-w-0 items-center gap-2 rounded-xl border px-3 py-2.5 text-left shadow-sm shadow-[#0F2854]/10 transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] motion-reduce:transition-none',
                           selected
                             ? option.selectedClassName
-                            : 'border-[#82aedb]/55 bg-white hover:border-[#82aedb]/55',
+                            : 'border-[#7290B0] bg-white hover:border-[#4988C4]',
                         )}
                         title={
                           isOnlySelection ? 'Phiên luyện tập cần ít nhất một mức độ.' : undefined
@@ -607,7 +654,7 @@ export function PracticePage() {
                         <span
                           className={cn(
                             'flex size-8 shrink-0 items-center justify-center rounded-lg text-xs font-black',
-                            selected ? option.badgeClassName : 'bg-[#E7F3FB] text-[#5b6b84]',
+                            selected ? option.badgeClassName : 'bg-[#E7F3FB] text-[#1E3A5F]',
                           )}
                         >
                           {option.label.charAt(0)}
@@ -616,7 +663,7 @@ export function PracticePage() {
                           <span className="block text-sm font-bold text-[#0F2854]">
                             {option.label}
                           </span>
-                          <span className="mt-0.5 block text-xs text-[#5b6b84]">
+                          <span className="mt-0.5 block text-xs text-[#1E3A5F]">
                             {option.helper}
                           </span>
                         </span>
@@ -625,7 +672,7 @@ export function PracticePage() {
                             'flex size-4 shrink-0 items-center justify-center rounded-full border',
                             selected
                               ? 'border-[#1C4D8D] bg-[#1C4D8D] text-white'
-                              : 'border-[#82aedb]/55 text-transparent',
+                              : 'border-[#9EB7D2] text-transparent',
                           )}
                         >
                           <Check className="size-2.5" />
@@ -636,7 +683,7 @@ export function PracticePage() {
                 </div>
               </section>
             ) : (
-              <section className={cn('flex flex-col justify-between gap-5 rounded-xl border border-[#82aedb]/55 bg-[#F4FBFD] px-3 py-5 sm:min-h-[132px]', ds.panelShadow)}>
+              <section className={cn('flex flex-col justify-between gap-5 rounded-xl border border-[#9EB7D2] bg-[#F4FBFD] px-3 py-5 sm:min-h-[132px]', ds.panelShadow)}>
                 <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
                   <div className="flex items-center gap-3">
                     <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-[#1C4D8D] text-white shadow-xs">
@@ -652,11 +699,11 @@ export function PracticePage() {
                     </div>
                   </div>
 
-                  <div className="inline-flex h-10 shrink-0 items-center gap-1 rounded-xl border border-[#82aedb]/70 bg-white px-1 shadow-sm shadow-[#0F2854]/10">
+                  <div className="inline-flex h-10 shrink-0 items-center gap-1 rounded-xl border border-[#7290B0] bg-white px-1 shadow-sm shadow-[#0F2854]/10">
                     <button
                       type="button"
                       onClick={() => updateFullSessionQuestionCount(questionCount - 1)}
-                      disabled={questionCount <= FULL_SESSION_MIN_QUESTIONS}
+                      disabled={questionCount <= minMixedQuestions}
                       className="flex size-8 items-center justify-center rounded-lg text-[#1C4D8D] transition hover:bg-[#E7F3FB] hover:text-[#1C4D8D] focus-visible:outline-2 focus-visible:outline-[#1C4D8D] disabled:cursor-not-allowed disabled:opacity-35"
                       aria-label="Giảm một câu"
                     >
@@ -666,20 +713,20 @@ export function PracticePage() {
                       <span className="sr-only">Số câu hỏi luyện trọn gói</span>
                       <input
                         type="number"
-                        min={FULL_SESSION_MIN_QUESTIONS}
-                        max={FULL_SESSION_MAX_QUESTIONS}
+                        min={minMixedQuestions}
+                        max={maxMixedQuestions}
                         value={questionCount}
                         onChange={(event) =>
                           updateFullSessionQuestionCount(Number(event.target.value))
                         }
                         className="h-8 w-10 appearance-none border-0 bg-transparent text-center text-sm font-bold text-[#0F2854] tabular-nums outline-none focus:outline-none focus:ring-0 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
                       />
-                      <span className="text-xs font-semibold text-[#5b6b84]">câu</span>
+                      <span className="text-xs font-semibold text-[#1E3A5F]">câu</span>
                     </label>
                     <button
                       type="button"
                       onClick={() => updateFullSessionQuestionCount(questionCount + 1)}
-                      disabled={questionCount >= FULL_SESSION_MAX_QUESTIONS}
+                      disabled={questionCount >= maxMixedQuestions}
                       className="flex size-8 items-center justify-center rounded-lg text-[#1C4D8D] transition hover:bg-[#E7F3FB] hover:text-[#1C4D8D] focus-visible:outline-2 focus-visible:outline-[#1C4D8D] disabled:cursor-not-allowed disabled:opacity-35"
                       aria-label="Tăng một câu"
                     >
@@ -691,16 +738,16 @@ export function PracticePage() {
                 <div className="space-y-2">
                   <input
                     type="range"
-                    min={FULL_SESSION_MIN_QUESTIONS}
-                    max={FULL_SESSION_MAX_QUESTIONS}
+                    min={minMixedQuestions}
+                    max={maxMixedQuestions}
                     value={questionCount}
                     onChange={(event) => updateFullSessionQuestionCount(Number(event.target.value))}
                     className="block h-1.5 w-full cursor-pointer accent-[#1C4D8D]"
-                    aria-label="Chọn số câu hỏi từ 3 đến 10"
+                    aria-label={`Chọn số câu hỏi từ ${minMixedQuestions} đến ${maxMixedQuestions}`}
                   />
                   <div className="flex justify-between font-mono text-xs font-semibold text-[#1C4D8D]">
-                    <span>{FULL_SESSION_MIN_QUESTIONS} câu</span>
-                    <span>{FULL_SESSION_MAX_QUESTIONS} câu</span>
+                    <span>{minMixedQuestions} câu</span>
+                    <span>{maxMixedQuestions} câu</span>
                   </div>
                 </div>
               </section>
@@ -741,18 +788,18 @@ export function PracticePage() {
             <dl className="grid grid-cols-3 gap-3 p-4 sm:p-5">
               <div className={cn('rounded-xl border px-2 py-3 text-center', coloredCardTones.blue)}>
                 <dd className="text-2xl font-bold text-[#1C4D8D] tabular-nums">{isLoadingData ? '—' : completedRecentSessions.length}</dd>
-                <dt className="mt-1 text-xs font-semibold text-[#5b6b84]">Phiên hoàn thành</dt>
+                <dt className="mt-1 text-xs font-semibold text-[#1E3A5F]">Phiên hoàn thành</dt>
               </div>
               <div className={cn('rounded-xl border px-2 py-3 text-center', coloredCardTones.green)}>
-                <dd className="text-2xl font-bold text-[#16836a] tabular-nums">{isLoadingData ? '—' : recentAnsweredQuestions}</dd>
-                <dt className="mt-1 text-xs font-semibold text-[#5b6b84]">Câu đã trả lời</dt>
+                <dd className="text-2xl font-bold text-[#0d684f] tabular-nums">{isLoadingData ? '—' : recentAnsweredQuestions}</dd>
+                <dt className="mt-1 text-xs font-semibold text-[#1E3A5F]">Câu đã trả lời</dt>
               </div>
               <div className={cn('rounded-xl border px-2 py-3 text-center', coloredCardTones.violet)}>
-                <dd className="text-2xl font-bold text-[#6d4cc4] tabular-nums">{recentAverageScore === null ? '—' : recentAverageScore.toFixed(1)}</dd>
-                <dt className="mt-1 text-xs font-semibold text-[#5b6b84]">Điểm TB / 10</dt>
+                <dd className="text-2xl font-bold text-[#5b3cb3] tabular-nums">{recentAverageScore === null ? '—' : recentAverageScore.toFixed(1)}</dd>
+                <dt className="mt-1 text-xs font-semibold text-[#1E3A5F]">Điểm TB / 10</dt>
               </div>
             </dl>
-            <p className="px-4 pb-4 text-xs text-[#5b6b84] sm:px-5">{recentPracticeHistory.length === 0 ? 'Hoàn thành phiên đầu tiên để xem thống kê tại đây.' : 'Điểm trung bình chỉ tính các phiên đã hoàn thành và có điểm.'}</p>
+            <p className="px-4 pb-4 text-xs text-[#1E3A5F] sm:px-5">{recentPracticeHistory.length === 0 ? 'Hoàn thành phiên đầu tiên để xem thống kê tại đây.' : 'Điểm trung bình chỉ tính các phiên đã hoàn thành và có điểm.'}</p>
           </section>
 
           <section className={cn(ds.section, 'flex min-h-0 min-w-0 flex-1 flex-col')}>
@@ -778,13 +825,13 @@ export function PracticePage() {
                       <span className="grid size-10 place-items-center rounded-lg bg-[#E7F3FB] text-[#1C4D8D]"><Mic2 className="size-5" aria-hidden="true" /></span>
                       <div className="min-w-0">
                         <h3 className="break-words text-sm leading-snug font-bold text-[#0F2854]">{item.courseName}</h3>
-                        <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#5b6b84]">
+                        <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#1E3A5F]">
                           <span className={cn('rounded-full border px-2 py-0.5 font-bold',
-                            item.averageScore !== null ? 'border-[#b7e4cf] bg-[#e8f8f1] text-[#16836a]'
-                              : item.status === 'abandoned' ? 'border-[#f3c2c8] bg-[#fdecec] text-[#c2415b]'
-                                : item.status === 'timed_out' ? 'border-[#f3ddb0] bg-[#fff8eb] text-[#9a6414]'
-                                  : item.status === 'in_progress' ? 'border-[#82aedb]/55 bg-[#F4FBFD] text-[#1C4D8D]'
-                                    : 'border-[#f3ddb0] bg-[#fff8eb] text-[#9a6414]')}>
+                            item.averageScore !== null ? 'border-[#b7e4cf] bg-[#e8f8f1] text-[#14765e]'
+                              : item.status === 'abandoned' ? 'border-[#f3c2c8] bg-[#fdecec] text-[#b8344b]'
+                                : item.status === 'timed_out' ? 'border-[#f3ddb0] bg-[#fff8eb] text-[#8a5511]'
+                                  : item.status === 'in_progress' ? 'border-[#9EB7D2] bg-[#F4FBFD] text-[#1C4D8D]'
+                                    : 'border-[#f3ddb0] bg-[#fff8eb] text-[#8a5511]')}>
                             {item.averageScore !== null ? `${item.averageScore.toFixed(2)}/10` : item.status === 'in_progress' ? 'Đang làm' : item.status === 'abandoned' ? 'Đã bỏ' : item.status === 'timed_out' ? 'Hết giờ' : 'Đang chấm'}
                           </span>
                           <time dateTime={item.startedAt}>{formatPracticeDate(item.startedAt)}</time>
@@ -850,7 +897,7 @@ export function PracticePage() {
             </DialogFooter>
           )}
         >
-          <div className="divide-y divide-[#82aedb]/55 px-3.5">
+          <div className="divide-y divide-[#CBD8E6] px-3.5">
             {practiceHistory.map((item) => (
               <article
                 key={item.sessionId}
@@ -869,12 +916,12 @@ export function PracticePage() {
                     <span className={ds.infoChip}>
                       {getPracticeModeLabel(item.practiceMode)}
                     </span>
-                    <span className="text-sm text-[#5b6b84]">
+                    <span className="text-sm text-[#1E3A5F]">
                       {formatPracticeDate(item.startedAt)}
                     </span>
                   </div>
                   <h3 className="mt-1.5 text-sm font-bold text-[#0F2854]">{item.courseName}</h3>
-                  <p className="mt-0.5 text-xs text-[#5b6b84]">
+                  <p className="mt-0.5 text-xs text-[#1E3A5F]">
                     Đã trả lời {item.answeredQuestions}/{item.totalQuestions} câu chính
                   </p>
                 </div>

@@ -274,7 +274,7 @@ export function PaperBankDialog({
           description="Thử điều chỉnh bộ lọc hoặc tạo câu hỏi mới."
         />
       ) : (
-        <div className="divide-y divide-[#82aedb]/45">
+        <div className="divide-y divide-[#CBD8E6]">
           {visible.map((q) => {
             const why = reason(q)
             const checked = selected.some((s) => s.id === q.id)
@@ -312,7 +312,7 @@ export function PaperBankDialog({
                     if (!usageRow) return null
                     return (
                       <div className="mt-1 flex flex-wrap items-center gap-2">
-                        <p className="text-xs text-[#6f8198]">
+                        <p className="text-xs text-[#1E3A5F]">
                           Đã dùng {usageRow.usedCount}/{usageRow.maxUses} đề trong kỳ thi
                         </p>
                         {usageRow.isYellowPendingByOtherLecturer && (
@@ -323,7 +323,7 @@ export function PaperBankDialog({
                       </div>
                     )
                   })()}
-                  {why && <p className="mt-1 text-xs text-[#5b6b84]">{why}</p>}
+                  {why && <p className="mt-1 text-xs text-[#1E3A5F]">{why}</p>}
                 </div>
               </label>
             )

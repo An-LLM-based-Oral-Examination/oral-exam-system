@@ -16,6 +16,7 @@ import {
   Plus,
   Trash2,
   Upload,
+  Wand2,
   X,
 } from 'lucide-react'
 import { type ShiftStaffCandidate } from '@/services/course.service'
@@ -36,13 +37,14 @@ import {
 } from '@/lib/shiftCapacity'
 import {
   buildShiftRoomRecommendation,
+  formatAttemptTypeLabel,
+  formatExamWaveBlockLabel,
   type ShiftPlanItem,
   type ShiftRoomRecommendation,
 } from './eoFormatters'
 import {
   createShiftGroupRow,
   createShiftRoomRow,
-  formatExamBlockLabel,
   formatShiftTimeSummaryVi,
   getDefaultShiftWindow,
   parseExamWaveKey,
@@ -55,6 +57,31 @@ import {
   type EditShiftFormState,
 } from './shiftStaffHelpers'
 import { ShiftTimeRangePicker } from './ShiftTimeRangePicker'
+
+const FALLBACK_EMPTY_ROOM: CreateShiftRoomRow = {
+  id: 'fallback-room',
+  roomLab: 'Phòng 101',
+  maxSeats: String(DEFAULT_SHIFT_CAPACITY),
+  proctorUserId: '',
+  examinerUserId: '',
+}
+
+const FALLBACK_EMPTY_SHIFT: CreateShiftGroupRow = {
+  id: 'fallback-shift',
+  shiftName: 'Ca 1',
+  startTime: '',
+  endTime: '',
+  rooms: [FALLBACK_EMPTY_ROOM],
+}
+
+function suggestRoomName(existingLabs: string[], startIndex: number): string {
+  const normalizedExisting = new Set(existingLabs.map((item) => item.trim().toLowerCase()))
+  let roomNumber = 101 + startIndex
+  while (normalizedExisting.has(`phòng ${roomNumber}`)) {
+    roomNumber += 1
+  }
+  return `Phòng ${roomNumber}`
+}
 
 interface CreateSingleShiftDialogProps {
   open: boolean
@@ -125,15 +152,23 @@ function CreateShiftWizardContent({
 }: CreateSingleShiftDialogProps) {
   const [step, setStep] = useState<1 | 2 | 3>(1)
   const [stepError, setStepError] = useState('')
+  const [autoFillNotice, setAutoFillNotice] = useState('')
   const [hasUserCustomizedShifts, setHasUserCustomizedShifts] = useState(false)
+  const candidateContextKey = `${shiftForm.semesterId}|${shiftForm.courseId}|${shiftForm.examAttemptType}|${candidateFile ? `${candidateFile.name}:${candidateFile.size}:${candidateFile.lastModified}` : ''}`
+  const [prevCandidateContextKey, setPrevCandidateContextKey] = useState(candidateContextKey)
+  if (prevCandidateContextKey !== candidateContextKey) {
+    setPrevCandidateContextKey(candidateContextKey)
+    setHasUserCustomizedShifts(false)
+    setAutoFillNotice('')
+  }
   const candidateFileInputRef = useRef<HTMLInputElement | null>(null)
-  const shifts = shiftForm.shifts.length > 0 ? shiftForm.shifts : [createShiftGroupRow()]
+  const shifts = shiftForm.shifts.length > 0 ? shiftForm.shifts : [FALLBACK_EMPTY_SHIFT]
   const activeShiftIndex = Math.max(
     0,
     shifts.findIndex((item) => item.id === shiftForm.activeShiftId),
   )
   const activeShift = shifts[activeShiftIndex] ?? shifts[0]
-  const rooms = activeShift.rooms.length > 0 ? activeShift.rooms : [createShiftRoomRow()]
+  const rooms = activeShift.rooms.length > 0 ? activeShift.rooms : [FALLBACK_EMPTY_ROOM]
   const roomCount = rooms.length
 
   const totalShiftsCount = shifts.length
@@ -150,7 +185,7 @@ function CreateShiftWizardContent({
     0,
   )
 
-  const analyzeShift = (shift: CreateShiftGroupRow) => {
+  const analyzeShift = (shift: CreateShiftGroupRow, shiftIndex: number) => {
     const roomValidations = shift.rooms.map((room) =>
       validateShiftCapacityInput(room.maxSeats, {
         defaultWhenEmpty: DEFAULT_SHIFT_CAPACITY,
@@ -164,24 +199,38 @@ function CreateShiftWizardContent({
     const seenExaminers = new Set<string>()
     const dupExaminers = new Set<string>()
     const crossRoleStaff = new Set<string>()
-    let hasMissingField = !shift.shiftName.trim() || !shift.startTime || !shift.endTime
+    const missingItems: string[] = []
+    const shiftPrefix = shifts.length > 1 ? `${shift.shiftName.trim() || `Ca ${shiftIndex + 1}`} · ` : ''
 
-    if (shift.startTime && shift.endTime) {
+    if (!shift.shiftName.trim()) {
+      missingItems.push(`${shiftPrefix}tên ca`)
+    }
+    if (!shift.startTime || !shift.endTime) {
+      missingItems.push(`${shiftPrefix}khung giờ`)
+    } else {
       const startMs = new Date(shift.startTime).getTime()
       const endMs = new Date(shift.endTime).getTime()
       if (Number.isNaN(startMs) || Number.isNaN(endMs) || endMs <= startMs) {
-        hasMissingField = true
+        missingItems.push(`${shiftPrefix}giờ kết thúc hợp lệ`)
       }
     }
 
+    if (shift.rooms.length === 0) {
+      missingItems.push(`${shiftPrefix}ít nhất 1 phòng thi`)
+    }
+
     shift.rooms.forEach((room, idx) => {
+      const roomTag = `${shiftPrefix}Phòng ${idx + 1}`
       const normalizedLab = room.roomLab.trim().toLowerCase()
-      if (!normalizedLab) hasMissingField = true
+      if (!normalizedLab) missingItems.push(`tên phòng ở ${roomTag}`)
       else if (seenLabs.has(normalizedLab)) dupLabs.add(normalizedLab)
       else seenLabs.add(normalizedLab)
 
-      if (!room.proctorUserId || !room.examinerUserId) hasMissingField = true
-      if (room.proctorUserId && room.proctorUserId === room.examinerUserId) hasMissingField = true
+      if (!room.proctorUserId) missingItems.push(`Giám thị ở ${roomTag}`)
+      if (!room.examinerUserId) missingItems.push(`Giám khảo ở ${roomTag}`)
+      if (room.proctorUserId && room.proctorUserId === room.examinerUserId) {
+        missingItems.push(`Giám thị và Giám khảo khác nhau ở ${roomTag}`)
+      }
       if (room.proctorUserId) {
         if (seenProcs.has(room.proctorUserId)) dupProcs.add(room.proctorUserId)
         else seenProcs.add(room.proctorUserId)
@@ -192,7 +241,7 @@ function CreateShiftWizardContent({
         else seenExaminers.add(room.examinerUserId)
         if (seenProcs.has(room.examinerUserId)) crossRoleStaff.add(room.examinerUserId)
       }
-      if (roomValidations[idx]?.error) hasMissingField = true
+      if (roomValidations[idx]?.error) missingItems.push(`sức chứa hợp lệ ở ${roomTag}`)
     })
 
     const hasConflict =
@@ -207,12 +256,13 @@ function CreateShiftWizardContent({
       duplicateProctors: dupProcs,
       duplicateExaminers: dupExaminers,
       crossRoleStaff,
+      missingItems,
       hasConflict,
-      isComplete: !hasMissingField && !hasConflict,
+      isComplete: missingItems.length === 0 && !hasConflict,
     }
   }
 
-  const shiftAnalyses = shifts.map(analyzeShift)
+  const shiftAnalyses = shifts.map((item, idx) => analyzeShift(item, idx))
   const activeAnalysis = shiftAnalyses[activeShiftIndex]
   const roomValidations = activeAnalysis.roomValidations
   const totalSeatsInShift = activeAnalysis.seatsTotal
@@ -221,6 +271,7 @@ function CreateShiftWizardContent({
   const duplicateExaminers = activeAnalysis.duplicateExaminers
   const crossRoleStaff = activeAnalysis.crossRoleStaff
   const anyShiftHasConflict = shiftAnalyses.some((item) => item.hasConflict)
+  const allMissingItems = shiftAnalyses.flatMap((item) => item.missingItems)
 
   const overlappingShiftLabels = shifts.reduce<string[]>((acc, other, idx) => {
     if (other.id === activeShift.id) return acc
@@ -250,6 +301,7 @@ function CreateShiftWizardContent({
   const updateShifts = (updater: (current: CreateShiftGroupRow[]) => CreateShiftGroupRow[]) => {
     setHasUserCustomizedShifts(true)
     setStepError('')
+    setAutoFillNotice('')
     onChangeField('shifts', updater(shifts))
   }
 
@@ -286,7 +338,6 @@ function CreateShiftWizardContent({
       const next = current.map((item) =>
         item.id === activeShift.id ? { ...item, [field]: value } : item,
       )
-      // Tự động nối giờ cho các ca kế tiếp nếu ca sau chưa nhập giờ
       if (field === 'startTime' || field === 'endTime') {
         for (let i = activeShiftIndex; i < next.length - 1; i += 1) {
           const prev = next[i]
@@ -328,10 +379,20 @@ function CreateShiftWizardContent({
 
   const addRoomRow = () => {
     const fallbackSeats = rooms[rooms.length - 1]?.maxSeats || String(DEFAULT_SHIFT_CAPACITY)
+    const suggestedName = suggestRoomName(
+      rooms.map((item) => item.roomLab),
+      rooms.length,
+    )
     updateShifts((current) =>
       current.map((item) =>
         item.id === activeShift.id
-          ? { ...item, rooms: [...item.rooms, createShiftRoomRow({ maxSeats: fallbackSeats })] }
+          ? {
+              ...item,
+              rooms: [
+                ...item.rooms,
+                createShiftRoomRow({ roomLab: suggestedName, maxSeats: fallbackSeats }),
+              ],
+            }
           : item,
       ),
     )
@@ -348,9 +409,84 @@ function CreateShiftWizardContent({
     )
   }
 
+  const autoFillActiveShiftStaff = () => {
+    const usedStaffIds = new Set<string>()
+    rooms.forEach((room) => {
+      if (room.proctorUserId) usedStaffIds.add(room.proctorUserId)
+      if (room.examinerUserId) usedStaffIds.add(room.examinerUserId)
+    })
+
+    const usedRoomLabs = rooms
+      .map((item) => item.roomLab.trim())
+      .filter((name) => name.length > 0)
+    let filledSlots = 0
+    let remainingEmptySlots = 0
+
+    const nextRooms = rooms.map((room, idx) => {
+      let nextLab = room.roomLab
+      if (!nextLab.trim()) {
+        nextLab = suggestRoomName(usedRoomLabs, idx)
+        usedRoomLabs.push(nextLab)
+      }
+
+      let nextProctor = room.proctorUserId
+      if (!nextProctor) {
+        const pickedProctor = proctorOptions.find(
+          (candidate) => !usedStaffIds.has(candidate.userId) && candidate.userId !== room.examinerUserId,
+        )
+        if (pickedProctor) {
+          nextProctor = pickedProctor.userId
+          usedStaffIds.add(pickedProctor.userId)
+          filledSlots += 1
+        } else {
+          remainingEmptySlots += 1
+        }
+      }
+
+      let nextExaminer = room.examinerUserId
+      if (!nextExaminer) {
+        const pickedExaminer = examinerOptions.find(
+          (candidate) => !usedStaffIds.has(candidate.userId) && candidate.userId !== nextProctor,
+        )
+        if (pickedExaminer) {
+          nextExaminer = pickedExaminer.userId
+          usedStaffIds.add(pickedExaminer.userId)
+          filledSlots += 1
+        } else {
+          remainingEmptySlots += 1
+        }
+      }
+
+      return {
+        ...room,
+        roomLab: nextLab,
+        proctorUserId: nextProctor,
+        examinerUserId: nextExaminer,
+      }
+    })
+
+    setHasUserCustomizedShifts(true)
+    setStepError('')
+    onChangeField(
+      'shifts',
+      shifts.map((item) => (item.id === activeShift.id ? { ...item, rooms: nextRooms } : item)),
+    )
+
+    if (remainingEmptySlots > 0) {
+      setAutoFillNotice(
+        `Đã tự điền ${filledSlots} vị trí. Còn ${remainingEmptySlots} vị trí chưa đủ nhân sự khả dụng không trùng nhau — bạn có thể chọn thủ công.`,
+      )
+    } else if (filledSlots > 0) {
+      setAutoFillNotice('Đã tự điền đầy đủ Giám thị và Giám khảo không trùng nhau cho ca hiện tại.')
+    } else {
+      setAutoFillNotice('Tất cả các phòng trong ca hiện tại đã có Giám thị và Giám khảo.')
+    }
+  }
+
   const addShiftTab = () => {
     setHasUserCustomizedShifts(true)
     setStepError('')
+    setAutoFillNotice('')
     const lastShift = shifts[shifts.length - 1]
     const suggestedTimes = lastShift
       ? suggestNextShiftTimes(lastShift.startTime, lastShift.endTime)
@@ -359,7 +495,7 @@ function CreateShiftWizardContent({
       shiftName: `Ca ${shifts.length + 1}`,
       startTime: suggestedTimes.startTime,
       endTime: suggestedTimes.endTime,
-      rooms: [createShiftRoomRow()],
+      rooms: [createShiftRoomRow({ roomLab: 'Phòng 101' })],
     })
     onChangeField('shifts', [...shifts, newShift])
     onChangeField('activeShiftId', newShift.id)
@@ -369,6 +505,7 @@ function CreateShiftWizardContent({
     if (shifts.length <= 1) return
     setHasUserCustomizedShifts(true)
     setStepError('')
+    setAutoFillNotice('')
     const nextShifts = shifts.filter((item) => item.id !== shiftId)
     onChangeField('shifts', nextShifts)
     if (activeShift.id === shiftId) {
@@ -397,38 +534,68 @@ function CreateShiftWizardContent({
     )
   }
 
-  const applyShiftPlan = (plan: ShiftPlanItem) => {
+  const isCandidateFileBlocking =
+    candidateImportBusy ||
+    (Boolean(candidateFile) && (!candidatePreview?.canCommit || candidatePreview.validCount <= 0))
+
+  const applyShiftPlan = (plan: ShiftPlanItem, options: { goToStep2?: boolean } = {}) => {
+    if (isCandidateFileBlocking) {
+      setStepError(
+        candidateImportBusy
+          ? 'Đang đọc tệp danh sách thí sinh, vui lòng đợi trong giây lát.'
+          : candidateImportError ||
+              'Tệp danh sách thí sinh có dòng lỗi hoặc chưa hợp lệ. Hãy kiểm tra lại hoặc gỡ tệp trước khi áp dụng.',
+      )
+      return
+    }
+    const usedNames: string[] = []
     const nextRooms = plan.roomCapacities.map((capacity, index) => {
       const existing = rooms[index]
+      const roomLab = existing?.roomLab.trim()
+        ? existing.roomLab
+        : suggestRoomName(usedNames, index)
+      usedNames.push(roomLab)
       return existing
-        ? { ...existing, maxSeats: String(capacity) }
-        : createShiftRoomRow({ maxSeats: String(capacity) })
+        ? { ...existing, roomLab, maxSeats: String(capacity) }
+        : createShiftRoomRow({ roomLab, maxSeats: String(capacity) })
     })
     const baseName = plan.label.replace(/\s*\([^)]*\)\s*/g, '').trim()
-    const suggestedShiftName = `[${shiftForm.examBlock}] ${baseName}`
     updateShifts((current) =>
       current.map((item) =>
         item.id === activeShift.id
           ? {
               ...item,
               shiftName:
-                !item.shiftName.trim() || /^(\[B(?:10|3)W\]\s*)?Ca \d+/i.test(item.shiftName.trim())
-                  ? suggestedShiftName
+                !item.shiftName.trim() || /^Ca \d+/i.test(item.shiftName.trim())
+                  ? baseName
                   : item.shiftName,
               rooms: nextRooms,
             }
           : item,
       ),
     )
+    if (options.goToStep2) {
+      setStep(2)
+    }
   }
 
   const applyAllRecommendedShifts = (
     rec: ShiftRoomRecommendation,
     options: { goToStep2?: boolean } = {},
   ) => {
+    if (isCandidateFileBlocking) {
+      setStepError(
+        candidateImportBusy
+          ? 'Đang đọc tệp danh sách thí sinh, vui lòng đợi trong giây lát.'
+          : candidateImportError ||
+              'Tệp danh sách thí sinh có dòng lỗi hoặc chưa hợp lệ. Hãy kiểm tra lại hoặc gỡ tệp trước khi áp dụng.',
+      )
+      return
+    }
     if (rec.shifts.length === 0) return
     setHasUserCustomizedShifts(true)
     setStepError('')
+    setAutoFillNotice('')
     const expandedCapacities: number[][] = []
     for (const item of rec.shifts) {
       for (let copy = 0; copy < item.shiftCount; copy += 1) {
@@ -456,15 +623,20 @@ function CreateShiftWizardContent({
       prevStart = startTime
       prevEnd = endTime
 
+      const usedNames: string[] = []
       return createShiftGroupRow({
-        shiftName: `[${shiftForm.examBlock}] Ca ${idx + 1}`,
+        shiftName: `Ca ${idx + 1}`,
         startTime,
         endTime,
         rooms: capacities.map((cap, roomIdx) => {
           const existingRoom = existingShift?.rooms[roomIdx]
+          const roomLab = existingRoom?.roomLab.trim()
+            ? existingRoom.roomLab
+            : suggestRoomName(usedNames, roomIdx)
+          usedNames.push(roomLab)
           return existingRoom
-            ? { ...existingRoom, maxSeats: String(cap) }
-            : createShiftRoomRow({ maxSeats: String(cap) })
+            ? { ...existingRoom, roomLab, maxSeats: String(cap) }
+            : createShiftRoomRow({ roomLab, maxSeats: String(cap) })
         }),
       })
     })
@@ -488,11 +660,11 @@ function CreateShiftWizardContent({
 
   const effectiveStudentSourceLabel = (() => {
     if (candidatePreview && candidatePreview.validCount > 0) {
-      return 'từ tệp Excel/CSV vừa tải lên'
+      return 'từ tệp vừa tải lên'
     }
     if (shiftForm.examAttemptType === 'RE') {
       return selectedEligibleCourse?.reSession?.candidateCount
-        ? 'từ danh sách RE đã import'
+        ? 'từ danh sách Thi lại đã nhập'
         : ''
     }
     return selectedEligibleCourse
@@ -507,7 +679,7 @@ function CreateShiftWizardContent({
         const parsed = validateShiftCapacityInput(room.maxSeats, {
           defaultWhenEmpty: DEFAULT_SHIFT_CAPACITY,
         })
-        return roomSum + Math.min(DEFAULT_SHIFT_CAPACITY, parsed.value ?? 0)
+        return roomSum + (parsed.value ?? 0)
       }, 0),
     0,
   )
@@ -517,8 +689,11 @@ function CreateShiftWizardContent({
   const resolveStaffName = (userId: string, pool: ShiftStaffCandidate[]) => {
     if (!userId) return 'Chưa chọn'
     const matched = pool.find((item) => item.userId === userId)
-    return matched ? matched.fullName : userId
+    return matched ? matched.fullName : 'Nhân sự đã chọn'
   }
+
+  const attemptLabel = formatAttemptTypeLabel(shiftForm.examAttemptType)
+  const waveBlockLabel = formatExamWaveBlockLabel(shiftForm.examBlock)
 
   const goFromStep1ToStep2 = () => {
     setStepError('')
@@ -576,6 +751,12 @@ function CreateShiftWizardContent({
         }
       }
 
+      if (group.rooms.length === 0) {
+        onChangeField('activeShiftId', group.id)
+        setStepError(`${prefix}Cần ít nhất 1 phòng thi trong ca.`)
+        return
+      }
+
       const seenLabs = new Set<string>()
       const seenProctors = new Set<string>()
       const seenExaminers = new Set<string>()
@@ -586,13 +767,13 @@ function CreateShiftWizardContent({
         const trimmedLab = room.roomLab.trim()
         if (!trimmedLab) {
           onChangeField('activeShiftId', group.id)
-          setStepError(`${roomLabel}: vui lòng nhập tên Phòng Lab.`)
+          setStepError(`${roomLabel}: vui lòng nhập tên phòng thi.`)
           return
         }
         const labKey = trimmedLab.toLowerCase()
         if (seenLabs.has(labKey)) {
           onChangeField('activeShiftId', group.id)
-          setStepError(`${prefix}Phòng Lab "${trimmedLab}" bị trùng trong cùng ca thi.`)
+          setStepError(`${prefix}Phòng "${trimmedLab}" bị trùng trong cùng ca thi.`)
           return
         }
         seenLabs.add(labKey)
@@ -654,7 +835,7 @@ function CreateShiftWizardContent({
       effectiveSeatsForAutoAllocate < candidatePreview.validCount
     ) {
       setStepError(
-        `Tổng sức chứa chuẩn (${effectiveSeatsForAutoAllocate} ghế, tối đa 24 ghế/phòng) chưa đủ cho ${candidatePreview.validCount} thí sinh trong tệp Excel. Hãy thêm phòng hoặc tăng sức chứa.`,
+        `Tổng sức chứa (${effectiveSeatsForAutoAllocate} ghế) chưa đủ cho ${candidatePreview.validCount} thí sinh trong tệp Excel. Hãy thêm phòng hoặc tăng sức chứa (tối đa 40 ghế/phòng).`,
       )
       return
     }
@@ -685,25 +866,83 @@ function CreateShiftWizardContent({
   const combinedError = stepError || error
 
   const wizardSteps: Array<{ id: 1 | 2 | 3; label: string }> = [
-    { id: 1, label: 'Chọn môn & DSSV' },
-    { id: 2, label: 'Chia ca & Phòng thi' },
-    { id: 3, label: 'Xem lại & Tạo' },
+    { id: 1, label: 'Chọn môn & Thí sinh' },
+    { id: 2, label: 'Lịch ca & Phòng thi' },
+    { id: 3, label: 'Xác nhận & Tạo' },
   ]
+
+  const step1Missing: string[] = []
+  if (!selectedSemester) step1Missing.push('Học kỳ')
+  if (!selectedCourse) step1Missing.push('Môn thi')
+  if (candidateFile && !candidateImportBusy && !candidatePreview?.canCommit) {
+    step1Missing.push('tệp danh sách thí sinh hợp lệ')
+  }
+
+  const seatShortfallForFile = Boolean(
+    candidateFile &&
+      candidatePreview?.canCommit &&
+      effectiveSeatsForAutoAllocate < candidatePreview.validCount,
+  )
+
+  const readinessBanner = (() => {
+    if (step === 1) {
+      if (step1Missing.length > 0) {
+        return {
+          tone: 'amber' as const,
+          text: `Bước 1/3 · Còn thiếu: ${step1Missing.join(', ')}.`,
+        }
+      }
+      return {
+        tone: 'green' as const,
+        text: `Bước 1/3 · Đã chọn ${selectedCourse?.courseCode} (${attemptLabel} · ${waveBlockLabel}) — sẵn sàng sang Bước 2.`,
+      }
+    }
+    if (step === 2) {
+      if (anyShiftHasConflict) {
+        return {
+          tone: 'amber' as const,
+          text: 'Bước 2/3 · Có phòng thi hoặc nhân sự bị trùng trong cùng ca — hãy điều chỉnh trước khi tiếp tục.',
+        }
+      }
+      if (seatShortfallForFile && candidatePreview) {
+        return {
+          tone: 'amber' as const,
+          text: `Bước 2/3 · Chưa đủ ghế: đang có ${totalSeatsAllShifts}/${candidatePreview.validCount} ghế cho danh sách thí sinh đã tải.`,
+        }
+      }
+      if (allMissingItems.length > 0) {
+        const previewMissing = allMissingItems.slice(0, 3).join(', ')
+        const extra = allMissingItems.length > 3 ? ` và ${allMissingItems.length - 3} mục khác` : ''
+        return {
+          tone: 'amber' as const,
+          text: `Bước 2/3 · Còn thiếu: ${previewMissing}${extra}.`,
+        }
+      }
+      return {
+        tone: 'green' as const,
+        text: `Bước 2/3 · Đủ thông tin cho ${totalShiftsCount} ca (${totalRoomsAllShifts} phòng · ${totalSeatsAllShifts} ghế) — sẵn sàng xem lại.`,
+      }
+    }
+    return {
+      tone: 'green' as const,
+      text: `Bước 3/3 · Tất cả thông tin đã đầy đủ (${totalShiftsCount} ca · ${totalRoomsAllShifts} phòng · ${totalSeatsAllShifts} ghế). Nhấn “Tạo ca thi” để hoàn tất.`,
+    }
+  })()
 
   return (
     <FormDialog
       open={open}
       align="center"
       size="xl"
-      maxHeight="max-h-[min(94dvh,900px)]"
-      eyebrow="MỞ CA THI MF-04"
+      maxHeight="max-h-[min(92dvh,860px)]"
+      eyebrow="TẠO CA THI CHÍNH THỨC"
       title="Tạo ca thi"
       icon={CalendarDays}
       busy={busy}
       onClose={onClose}
       footer={
         <DialogFooter className="flex-wrap items-center justify-between gap-3 bg-white">
-          <div className="text-xs font-semibold text-[#52657d]">
+          <div className="text-xs font-semibold text-[#1E3A5F]">
             {step > 1 || totalShiftsCount > 1 || totalRoomsAllShifts > 1 || candidatePreview ? (
               <span>
                 Tổng:{' '}
@@ -715,7 +954,7 @@ function CreateShiftWizardContent({
                     className={
                       candidateFile && effectiveSeatsForAutoAllocate < effectiveStudentCount
                         ? 'ml-1 font-bold text-[#a43d4b]'
-                        : 'ml-1 text-[#1C4D8D]'
+                        : 'ml-1 font-bold text-[#1C4D8D]'
                     }
                   >
                     / {effectiveStudentCount} SV
@@ -723,7 +962,7 @@ function CreateShiftWizardContent({
                 ) : null}
               </span>
             ) : (
-              <span>Bước 1 / 3 · Chọn kỳ thi, môn học và danh sách thí sinh</span>
+              <span>Bước 1 / 3 · Chọn học kỳ, đợt thi và môn thi</span>
             )}
           </div>
           <div className="flex items-center gap-2">
@@ -812,10 +1051,10 @@ function CreateShiftWizardContent({
         </DialogFooter>
       }
     >
-      <form id="create-official-shift-form" onSubmit={handleWizardSubmit} className="grid gap-5">
+      <form id="create-official-shift-form" onSubmit={handleWizardSubmit} className="grid gap-3.5">
         <nav
           aria-label="Các bước tạo ca thi"
-          className="grid grid-cols-3 gap-2 rounded-2xl border border-[#d9e8f2] bg-[#F4F9FD] p-2"
+          className="grid grid-cols-3 gap-2 rounded-2xl border border-[#9EB7D2] bg-[#F4F9FD] p-1.5"
         >
           {wizardSteps.map((item) => {
             const isCompleted = step > item.id
@@ -836,18 +1075,18 @@ function CreateShiftWizardContent({
                   isCurrent
                     ? 'flex items-center justify-center gap-2 rounded-xl border border-[#1C4D8D] bg-white px-3 py-2 text-xs font-bold text-[#0F2854] shadow-xs'
                     : isCompleted
-                      ? 'flex items-center justify-center gap-2 rounded-xl border border-[#b9e7d5] bg-[#effbf5] px-3 py-2 text-xs font-bold text-[#146c54] transition hover:bg-[#e1f6ec]'
-                      : 'flex items-center justify-center gap-2 rounded-xl border border-transparent px-3 py-2 text-xs font-semibold text-[#71829a]'
+                      ? 'flex items-center justify-center gap-2 rounded-xl border border-emerald-600 bg-[#effbf5] px-3 py-2 text-xs font-bold text-[#146c54] transition hover:bg-[#e1f6ec]'
+                      : 'flex items-center justify-center gap-2 rounded-xl border border-transparent px-3 py-2 text-xs font-semibold text-[#1E3A5F]'
                 }
               >
                 {isCompleted ? (
-                  <CheckCircle2 className="size-4 shrink-0 text-[#168b70]" aria-hidden="true" />
+                  <CheckCircle2 className="size-4 shrink-0 text-[#146c54]" aria-hidden="true" />
                 ) : (
                   <span
                     className={
                       isCurrent
                         ? 'grid size-5 shrink-0 place-items-center rounded-full bg-[#1C4D8D] text-[11px] font-black text-white'
-                        : 'grid size-5 shrink-0 place-items-center rounded-full bg-[#dbe7f2] text-[11px] font-bold text-[#52657d]'
+                        : 'grid size-5 shrink-0 place-items-center rounded-full bg-[#dbe7f2] text-[11px] font-bold text-[#0F2854]'
                     }
                   >
                     {item.id}
@@ -859,831 +1098,844 @@ function CreateShiftWizardContent({
           })}
         </nav>
 
+        <div
+          role="status"
+          aria-live="polite"
+          className={
+            readinessBanner.tone === 'green'
+              ? 'flex items-center gap-2 rounded-xl border border-[#b7e4cf] bg-[#effaf6] px-3.5 py-2 text-xs font-semibold text-[#146c54]'
+              : 'flex items-center gap-2 rounded-xl border border-[#f2d091] bg-[#fff9eb] px-3.5 py-2 text-xs font-semibold text-[#8c5a00]'
+          }
+        >
+          {readinessBanner.tone === 'green' ? (
+            <CheckCircle2 className="size-4 shrink-0" aria-hidden="true" />
+          ) : (
+            <AlertCircle className="size-4 shrink-0" aria-hidden="true" />
+          )}
+          <span>{readinessBanner.text}</span>
+        </div>
+
         {combinedError ? (
           <div
             role="alert"
-            className="rounded-xl border border-[#f3c2c8] bg-[#fdecec] px-4 py-3 text-sm font-semibold text-[#a43d4b]"
+            className="rounded-xl border border-[#f3c2c8] bg-[#fdecec] px-4 py-2.5 text-sm font-semibold text-[#a43d4b]"
           >
             {combinedError}
           </div>
         ) : null}
 
         {step === 1 ? (
-        <section className="rounded-2xl border border-[#d9e8f2] bg-[#F8FBFD] p-4 sm:p-5">
-          <div className="mb-3 flex items-start gap-3">
-            <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-[#dbeefa] text-[#245997]">
-              <GraduationCap className="size-5" aria-hidden="true" />
-            </span>
-            <div>
-              <h3 className="text-base font-black text-[#0F2854]">Học kỳ, đợt thi và môn thi</h3>
-              <p className="mt-1 text-xs text-[#71829a]">
-                Chọn học kỳ và đợt thi (FE / RE), hệ thống tự động tải danh sách môn thi trong học kỳ.
-              </p>
-            </div>
-          </div>
-          <div className="grid items-start gap-3 lg:grid-cols-3">
-            <label
-              className="flex min-w-0 flex-col gap-1.5 text-xs font-bold text-[#52657d]"
-              htmlFor="exam-semester"
-            >
-              Học kỳ *
-              <select
-                id="exam-semester"
-                required
-                className={ds.field}
-                value={shiftForm.semesterId}
-                disabled={isLoading}
-                onChange={(event) => onSemesterChange(event.target.value)}
-              >
-                <option value="">Chọn học kỳ đang học</option>
-                {semesters.map((semester) => (
-                  <option key={semester.id} value={semester.id}>
-                    {semester.name || semester.code} · {semester.code}
-                  </option>
-                ))}
-              </select>
-              {selectedSemester ? (
-                <span className="text-[11px] font-medium text-[#71829a]">
-                  {selectedSemester.startDate.slice(0, 10)} – {selectedSemester.endDate.slice(0, 10)}
-                </span>
-              ) : null}
-            </label>
-
-            <label
-              className="flex min-w-0 flex-col gap-1.5 text-xs font-bold text-[#52657d]"
-              htmlFor="exam-attempt-type"
-            >
-              Đợt thi *
-              <select
-                id="exam-attempt-type"
-                required
-                className={ds.field}
-                value={toExamWaveKey(shiftForm.examAttemptType, shiftForm.examBlock)}
-                disabled={isLoading}
-                onChange={(event) => {
-                  const parsed = parseExamWaveKey(event.target.value)
-                  onChangeField('examAttemptType', parsed.examAttemptType)
-                  onChangeField('examBlock', parsed.examBlock)
-                  updateShifts((current) =>
-                    current.map((item) =>
-                      /^\[B(?:10|3)W\]\s*/i.test(item.shiftName)
-                        ? {
-                            ...item,
-                            shiftName: item.shiftName.replace(
-                              /^\[B(?:10|3)W\]\s*/i,
-                              `[${parsed.examBlock}] `,
-                            ),
-                          }
-                        : item,
-                    ),
-                  )
-                }}
-              >
-                <optgroup label="Block 10 tuần (B10W)">
-                  <option value="FE_B10W">FE · Block 10 tuần (Thi lần 1)</option>
-                  <option value="RE_B10W">RE · Block 10 tuần (Thi lại)</option>
-                </optgroup>
-                <optgroup label="Block 3 tuần (B3W)">
-                  <option value="FE_B3W">FE · Block 3 tuần (Thi lần 1)</option>
-                  <option value="RE_B3W">RE · Block 3 tuần (Thi lại)</option>
-                </optgroup>
-              </select>
-            </label>
-
-            <label
-              className="flex min-w-0 flex-col gap-1.5 text-xs font-bold text-[#52657d]"
-              htmlFor="exam-course"
-            >
-              Môn thi trong học kỳ *
-              <select
-                id="exam-course"
-                required
-                className={ds.field}
-                value={shiftForm.courseId}
-                disabled={!shiftForm.semesterId || isLoadingOfferings}
-                onChange={(event) => onCourseChange(event.target.value)}
-              >
-                <option value="">
-                  {isLoadingOfferings
-                    ? 'Đang tải danh sách môn…'
-                    : 'Chọn môn đã được đưa vào học kỳ'}
-                </option>
-                {offerings.map((offering) => (
-                  <option key={offering.courseId} value={offering.courseId}>
-                    {offering.courseCode} — {offering.courseName}
-                  </option>
-                ))}
-              </select>
-              {offeringsError ? (
-                <span className="text-[11px] font-semibold text-[#a43d4b]">{offeringsError}</span>
-              ) : null}
-              {!offeringsError &&
-              shiftForm.semesterId &&
-              !isLoadingOfferings &&
-              offerings.length === 0 ? (
-                <span className="text-[11px] font-medium text-[#71829a]">
-                  Học kỳ này chưa có môn được Admin đưa vào.
-                </span>
-              ) : null}
-            </label>
-          </div>
-          {selectedCourse ? (
-            <div className="mt-3 space-y-3">
-              <div className="flex flex-wrap items-center gap-3 rounded-xl border border-[#bcd6ef] bg-white px-4 py-3 text-sm text-[#245997]">
-                <CheckCircle2 className="size-5 shrink-0 text-[#168b70]" />
-                <span>
-                  Đã chọn <strong>{selectedCourse.courseCode}</strong> · {selectedCourse.courseName}
-                </span>
-                <span className="rounded-full bg-[#f3f8fd] px-3 py-1 text-xs font-semibold text-[#667892]">
-                  {selectedCourseSessions.length} đợt kỹ thuật
-                </span>
-              </div>
-
-              {onSelectCandidateFile ? (
-                <div className="rounded-xl border border-[#cfe2f3] bg-white px-4 py-3.5 text-xs text-[#0F2854]">
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div className="flex items-start gap-2.5">
-                      <span className="mt-0.5 grid size-8 shrink-0 place-items-center rounded-lg bg-[#eef7fd] text-[#1C4D8D]">
-                        <FileSpreadsheet className="size-4" aria-hidden="true" />
-                      </span>
-                      <div>
-                        <p className="font-bold text-[#0F2854]">
-                          Danh sách thí sinh dự thi (Excel / CSV)
-                        </p>
-                        <p className="mt-0.5 text-[11px] text-[#5b6b84]">
-                          Tải lên tệp <code>.xlsx</code> hoặc <code>.csv</code> để tính đề xuất chia
-                          ca/phòng theo đúng danh sách thực tế và tự động chia ngẫu nhiên vào các
-                          phòng sau khi tạo ca.
-                        </p>
-                      </div>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <input
-                        ref={candidateFileInputRef}
-                        type="file"
-                        accept=".xlsx,.xls,.csv"
-                        className="sr-only"
-                        aria-label="Chọn tệp Excel danh sách thí sinh"
-                        onChange={(event) => {
-                          const picked = event.target.files?.[0] ?? null
-                          onSelectCandidateFile(picked)
-                          event.target.value = ''
-                        }}
-                      />
-                      <button
-                        type="button"
-                        disabled={busy || candidateImportBusy}
-                        onClick={() => candidateFileInputRef.current?.click()}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-[#4988C4] bg-[#eef7fd] px-3 py-1.5 text-[11px] font-bold text-[#1C4D8D] transition hover:bg-[#dfeffb] disabled:opacity-50"
-                      >
-                        {candidateImportBusy ? (
-                          <LoaderCircle className="size-3.5 animate-spin" />
-                        ) : (
-                          <Upload className="size-3.5" />
-                        )}
-                        {candidateFile ? 'Đổi tệp Excel / CSV' : 'Tải lên Excel / CSV'}
-                      </button>
-                      {candidateFile ? (
-                        <button
-                          type="button"
-                          disabled={busy || candidateImportBusy}
-                          onClick={() => onSelectCandidateFile(null)}
-                          className="rounded-lg border border-[#e3c2c7] bg-white px-2.5 py-1.5 text-[11px] font-bold text-[#a43d4b] transition hover:bg-[#fdecec] disabled:opacity-50"
-                        >
-                          Gỡ tệp
-                        </button>
-                      ) : null}
-                    </div>
-                  </div>
-
-                  {candidateFile ? (
-                    <div className="mt-2.5 flex flex-wrap items-center gap-2 text-[11px] text-[#52657d]">
-                      <span className="rounded-md bg-[#f3f8fd] px-2 py-0.5 font-semibold text-[#0F2854]">
-                        {candidateFile.name}
-                      </span>
-                      {candidateImportBusy ? (
-                        <span className="font-semibold text-[#1C4D8D]">
-                          Đang đọc và kiểm tra danh sách thí sinh…
-                        </span>
-                      ) : null}
-                    </div>
-                  ) : null}
-
-                  {candidateImportError ? (
-                    <div
-                      role="alert"
-                      className="mt-2.5 rounded-lg border border-[#f3c2c8] bg-[#fdecec] px-3 py-2 text-[11px] font-semibold text-[#a43d4b]"
-                    >
-                      {candidateImportError}
-                    </div>
-                  ) : null}
-
-                  {candidatePreview && !candidateImportBusy ? (
-                    <div
-                      className={
-                        candidatePreview.canCommit
-                          ? 'mt-2.5 rounded-lg border border-[#b9e7d5] bg-[#effbf5] px-3 py-2 text-[11px] text-[#146c54]'
-                          : 'mt-2.5 rounded-lg border border-[#f2d091] bg-[#fff9eb] px-3 py-2 text-[11px] text-[#8c5a00]'
-                      }
-                    >
-                      <p className="font-bold">
-                        {candidatePreview.canCommit
-                          ? `Hợp lệ: ${candidatePreview.validCount} thí sinh · 0 dòng lỗi (sẽ tự động chia ngẫu nhiên vào các phòng sau khi tạo ca).`
-                          : `Đọc được ${candidatePreview.totalRows} dòng: ${candidatePreview.validCount} hợp lệ · ${candidatePreview.invalidCount} dòng lỗi${candidatePreview.duplicateCount > 0 ? ` · ${candidatePreview.duplicateCount} trùng lặp` : ''}.`}
-                      </p>
-                      {candidatePreview.issues.length > 0 ? (
-                        <ul className="mt-1 list-disc space-y-0.5 pl-4">
-                          {candidatePreview.issues.slice(0, 4).map((issue, idx) => (
-                            <li key={`${issue.sourceRow ?? 'row'}-${idx}`}>
-                              {issue.sourceRow ? `Dòng ${issue.sourceRow}: ` : ''}
-                              {issue.message}
-                            </li>
-                          ))}
-                        </ul>
-                      ) : null}
-                    </div>
-                  ) : null}
-                </div>
-              ) : null}
-
-              {selectedEligibleCourse || (candidatePreview && candidatePreview.validCount > 0) ? (() => {
-                const rec = buildShiftRoomRecommendation(effectiveStudentCount)
-                return (
-                  <div
-                    role="status"
-                    className="rounded-xl border border-[#82aedb]/60 bg-[#eef7fd] px-4 py-3.5 text-xs text-[#0F2854]"
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <p className="font-bold text-[#1C4D8D]">
-                        Đề xuất chia ca &amp; phòng thi ({shiftForm.examAttemptType} ·{' '}
-                        {formatExamBlockLabel(shiftForm.examBlock)} · {selectedCourse.courseCode})
-                      </p>
-                      {rec.recommendedShifts > 0 ? (
-                        <button
-                          type="button"
-                          onClick={() => applyAllRecommendedShifts(rec, { goToStep2: true })}
-                          className="rounded-lg border border-[#1C4D8D] bg-[#1C4D8D] px-3 py-1.5 text-[11px] font-bold text-white transition hover:bg-[#163f75]"
-                        >
-                          Áp dụng toàn bộ {rec.recommendedShifts} ca ({rec.totalRooms} phòng)
-                        </button>
-                      ) : null}
-                    </div>
-
-                    {rec.totalStudents === 0 ? (
-                      <p className="mt-2 text-[#52657d]">
-                        {shiftForm.examAttemptType === 'RE'
-                          ? 'Chưa có danh sách thí sinh thi lại (RE). Hãy tải lên tệp Excel/CSV danh sách thí sinh RE ở trên để hệ thống tính đề xuất chia ca/phòng chính xác, hoặc thêm phòng thủ công bên dưới.'
-                          : `Hiện có 0 sinh viên tham gia môn này trong học kỳ ${selectedSemester?.code ?? ''}. Bạn có thể tải tệp Excel/CSV danh sách thí sinh ở trên hoặc mở phòng dự phòng (24 SV/phòng).`}
-                      </p>
-                    ) : (
-                      <div className="mt-2 space-y-2">
-                        <p className="leading-relaxed text-[#24436b]">
-                          Có{' '}
-                          <strong className="text-[#0F2854]">{rec.totalStudents} sinh viên</strong>{' '}
-                          {effectiveStudentSourceLabel ? `(${effectiveStudentSourceLabel})` : ''}.
-                          Khuyến nghị chia làm{' '}
-                          <strong className="text-[#0F2854]">{rec.recommendedShifts} ca thi</strong>,
-                          mỗi ca <strong className="text-[#0F2854]">{rec.roomsPerShiftText}</strong>{' '}
-                          (tổng <strong className="text-[#0F2854]">{rec.totalRooms} phòng</strong>):
-                        </p>
-
-                        <ul className="grid gap-1.5 sm:grid-cols-2">
-                          {rec.shifts.map((shift) => (
-                            <li
-                              key={shift.label}
-                              className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#cfe2f3] bg-white/90 px-3 py-2"
-                            >
-                              <div>
-                                <span className="font-bold text-[#0F2854]">
-                                  {shift.label}
-                                  <span className="ml-1.5 font-semibold text-[#52657d]">
-                                    ({shift.studentsPerShift} SV{shift.shiftCount > 1 ? '/ca' : ''})
-                                  </span>
-                                </span>
-                                <p className="mt-0.5 font-semibold text-[#1C4D8D]">
-                                  {shift.roomDistributionText}
-                                </p>
-                              </div>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  applyShiftPlan(shift)
-                                  setStep(2)
-                                }}
-                                className="rounded-md border border-[#bcd6ef] bg-[#f4f9fe] px-2 py-1 text-[11px] font-bold text-[#1C4D8D] transition hover:bg-[#e1effb]"
-                              >
-                                Áp dụng
-                              </button>
-                            </li>
-                          ))}
-                        </ul>
-
-                        <p className="text-[11px] text-[#5b6b84]">
-                          Trần chuẩn tối đa 24 SV/phòng (khớp thuật toán tự chia phòng ngẫu nhiên);
-                          số SV còn lại ở ca cuối được chia đều cho các phòng của ca cuối.
-                        </p>
-                      </div>
-                    )}
-                  </div>
-                )
-              })() : null}
-            </div>
-          ) : null}
-        </section>
-        ) : null}
-
-        {step === 2 ? (
-        <>
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#bcd6ef] bg-[#F8FBFD] px-4 py-2.5 text-xs text-[#24436b]">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="font-black text-[#0F2854]">{selectedSemester?.code}</span>
-            <span>·</span>
-            <span className="rounded-full bg-[#eef7fd] px-2 py-0.5 font-bold text-[#1C4D8D]">
-              {shiftForm.examAttemptType} · {formatExamBlockLabel(shiftForm.examBlock)}
-            </span>
-            <span>·</span>
-            <strong className="text-[#0F2854]">{selectedCourse?.courseCode}</strong>
-            {effectiveStudentCount > 0 ? (
-              <>
-                <span>·</span>
-                <span>
-                  <strong className="text-[#0F2854]">{effectiveStudentCount} SV</strong>
-                  {candidateFile ? ' (từ Excel)' : ''}
-                </span>
-              </>
-            ) : null}
-          </div>
-          {recommendation.recommendedShifts > 0 ? (
-            <button
-              type="button"
-              onClick={() => applyAllRecommendedShifts(recommendation)}
-              className="rounded-lg border border-[#bcd6ef] bg-white px-2.5 py-1 text-[11px] font-bold text-[#1C4D8D] transition hover:bg-[#eef7fd]"
-            >
-              Đặt lại theo đề xuất ({recommendation.recommendedShifts} ca ·{' '}
-              {recommendation.totalRooms} phòng)
-            </button>
-          ) : null}
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-[#d9e8f2] bg-[#F4F9FD] p-2">
-          {shifts.map((shift, idx) => {
-            const analysis = shiftAnalyses[idx]
-            const isActive = shift.id === activeShift.id
-            const tabTitle = shift.shiftName.trim() || `Ca ${idx + 1}`
-            return (
-              <div
-                key={shift.id}
-                className={
-                  isActive
-                    ? 'inline-flex items-center gap-1.5 rounded-xl border border-[#1C4D8D] bg-white px-3 py-1.5 text-xs font-bold text-[#0F2854] shadow-xs'
-                    : 'inline-flex items-center gap-1.5 rounded-xl border border-transparent bg-transparent px-3 py-1.5 text-xs font-semibold text-[#52657d] hover:bg-white/70'
-                }
-              >
-                <button
-                  type="button"
-                  onClick={() => onChangeField('activeShiftId', shift.id)}
-                  className="inline-flex items-center gap-1.5"
-                >
-                  {analysis.isComplete ? (
-                    <CheckCircle2 className="size-3.5 text-[#168b70]" aria-hidden="true" />
-                  ) : (
-                    <AlertCircle className="size-3.5 text-[#c78300]" aria-hidden="true" />
-                  )}
-                  <span>{tabTitle}</span>
-                  <span className="rounded-full bg-[#eef6fd] px-1.5 py-0.5 text-[10px] font-bold text-[#1C4D8D]">
-                    {shift.rooms.length} phòng · {analysis.seatsTotal} ghế
-                  </span>
-                </button>
-                {shifts.length > 1 ? (
-                  <button
-                    type="button"
-                    onClick={() => removeShiftTab(shift.id)}
-                    disabled={busy}
-                    aria-label={`Xóa ${tabTitle}`}
-                    className="ml-0.5 rounded-md p-0.5 text-[#71829a] transition hover:bg-[#fdecec] hover:text-[#a43d4b]"
-                  >
-                    <X className="size-3.5" />
-                  </button>
-                ) : null}
-              </div>
-            )
-          })}
-          <button
-            type="button"
-            onClick={addShiftTab}
-            disabled={busy}
-            className="inline-flex items-center gap-1 rounded-xl border border-dashed border-[#4988C4] bg-white/80 px-3 py-1.5 text-xs font-bold text-[#1C4D8D] transition hover:bg-[#e6f3fc] disabled:opacity-50"
-          >
-            <Plus className="size-3.5" /> Thêm ca
-          </button>
-        </div>
-
-        <section className="rounded-2xl border border-[#d9e8f2] bg-white p-4 sm:p-5">
-          <div className="mb-3 flex items-start gap-3">
-            <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-[#dbeefa] text-[#245997]">
-              <BookOpen className="size-5" aria-hidden="true" />
-            </span>
-            <div>
-              <h3 className="text-base font-black text-[#0F2854]">
-                Thông tin chung của {activeShift.shiftName.trim() || `Ca ${activeShiftIndex + 1}`}
-              </h3>
-              <p className="mt-1 text-xs text-[#71829a]">
-                {selectedCourse
-                  ? `Nhập tên ca và khung giờ dùng chung cho tất cả các phòng thuộc ca này (${selectedCourse.courseCode}).`
-                  : 'Chọn môn thi trước'}
-              </p>
-            </div>
-          </div>
-
-          {overlappingShiftLabels.length > 0 ? (
-            <div
-              role="alert"
-              className="mb-3 flex items-start gap-2 rounded-xl border border-[#f2d091] bg-[#fff9eb] px-3.5 py-2.5 text-xs font-semibold text-[#8c5a00]"
-            >
-              <AlertTriangle className="mt-0.5 size-4 shrink-0" />
-              <p>
-                Khung giờ của ca này đang chồng lấn với{' '}
-                <strong>{overlappingShiftLabels.join(', ')}</strong>. Hãy đảm bảo 2 ca chạy song
-                song không dùng trùng Phòng Lab hoặc Giám thị.
-              </p>
-            </div>
-          ) : null}
-
-          <div className="space-y-3">
-            <label className="grid gap-1.5 text-xs font-bold text-[#52657d]" htmlFor="shift-name">
-              Tên ca *
-              <input
-                id="shift-name"
-                required
-                placeholder={`Ví dụ: Ca ${activeShiftIndex + 1}`}
-                className={ds.field}
-                value={activeShift.shiftName}
-                onChange={(event) => updateActiveShiftField('shiftName', event.target.value)}
-              />
-            </label>
-            <ShiftTimeRangePicker
-              startId="shift-start"
-              endId="shift-end"
-              startLabel="Bắt đầu *"
-              endLabel="Kết thúc *"
-              startTime={activeShift.startTime}
-              endTime={activeShift.endTime}
-              mode="create"
-              semesterBounds={
-                selectedSemester
-                  ? {
-                      startDate: selectedSemester.startDate,
-                      endDate: selectedSemester.endDate,
-                      code: selectedSemester.code,
-                    }
-                  : undefined
-              }
-              disabled={busy}
-              onChange={updateActiveShiftTimes}
-            />
-          </div>
-        </section>
-
-        <section className="rounded-2xl border border-[#d9e8f2] bg-white p-4 sm:p-5">
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-start gap-3">
-              <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-[#dbeefa] text-[#245997]">
-                <DoorOpen className="size-5" aria-hidden="true" />
+          <section className="space-y-3 rounded-2xl border border-[#9EB7D2] bg-[#F8FBFD] p-4">
+            <div className="flex items-center gap-2.5">
+              <span className="grid size-8 shrink-0 place-items-center rounded-xl bg-[#dbeefa] text-[#1C4D8D]">
+                <GraduationCap className="size-4" aria-hidden="true" />
               </span>
               <div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <h3 className="text-base font-black text-[#0F2854]">
-                    Danh sách phòng thi trong {activeShift.shiftName.trim() || `Ca ${activeShiftIndex + 1}`}
-                  </h3>
-                  <span className="rounded-full bg-[#eef6fd] px-2.5 py-0.5 text-xs font-bold text-[#1C4D8D]">
-                    {roomCount} phòng · {totalSeatsInShift} ghế
-                  </span>
-                </div>
-                <p className="mt-1 text-xs text-[#71829a]">
-                  Phân công phòng Lab, sức chứa, Giám thị và Giám khảo cho từng phòng chạy song song
-                  trong cùng ca.
+                <h3 className="text-sm font-black text-[#0F2854]">Chọn môn thi &amp; Đợt thi</h3>
+                <p className="text-xs font-medium text-[#1E3A5F]">
+                  Chọn học kỳ, đợt thi và môn thi — hệ thống tự gợi ý số ca và phòng phù hợp.
                 </p>
               </div>
             </div>
-            <div className="flex flex-wrap items-center gap-2">
-              {activeShiftIndex > 0 ? (
-                <button
-                  type="button"
-                  onClick={copyFromFirstShift}
-                  disabled={busy}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-[#bcd6ef] bg-white px-3 py-2 text-xs font-bold text-[#1C4D8D] transition hover:bg-[#eef7fd] disabled:opacity-50"
-                >
-                  <Copy className="size-3.5" /> Dùng lại phòng &amp; nhân sự từ Ca 1
-                </button>
-              ) : null}
-              <button
-                type="button"
-                onClick={addRoomRow}
-                disabled={busy}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-[#4988C4] bg-[#eef7fd] px-3 py-2 text-xs font-bold text-[#1C4D8D] transition hover:bg-[#dfeffb] disabled:opacity-50"
+
+            <div className="grid items-start gap-3 lg:grid-cols-3">
+              <label
+                className="flex min-w-0 flex-col gap-1.5 text-xs font-bold text-[#1E3A5F]"
+                htmlFor="exam-semester"
               >
-                <Plus className="size-3.5" /> Thêm phòng
-              </button>
-            </div>
-          </div>
-
-          {duplicateRoomLabs.size > 0 ||
-          duplicateProctors.size > 0 ||
-          duplicateExaminers.size > 0 ||
-          crossRoleStaff.size > 0 ? (
-            <div
-              role="alert"
-              className="mb-3 flex items-start gap-2 rounded-xl border border-[#f2d091] bg-[#fff9eb] px-3.5 py-2.5 text-xs font-semibold text-[#8c5a00]"
-            >
-              <AlertTriangle className="mt-0.5 size-4 shrink-0" />
-              <div className="space-y-0.5">
-                {duplicateRoomLabs.size > 0 ? (
-                  <p>Có phòng Lab đang bị nhập trùng trong cùng ca thi. Hãy đặt tên phòng khác nhau.</p>
-                ) : null}
-                {duplicateProctors.size > 0 ? (
-                  <p>
-                    Một Giám thị không thể coi 2 phòng cùng khung giờ. Hãy chọn Giám thị khác cho
-                    từng phòng.
-                  </p>
-                ) : null}
-                {duplicateExaminers.size > 0 ? (
-                  <p>
-                    Một Giám khảo không thể chấm đồng thời 2 phòng trong cùng khung giờ. Hãy chọn
-                    Giám khảo khác cho từng phòng.
-                  </p>
-                ) : null}
-                {crossRoleStaff.size > 0 ? (
-                  <p>
-                    Một cán bộ không thể vừa làm Giám thị vừa làm Giám khảo ở hai phòng cùng ca.
-                  </p>
-                ) : null}
-              </div>
-            </div>
-          ) : null}
-
-          <div className="space-y-3">
-            {rooms.map((room, index) => {
-              const capacityCheck = roomValidations[index]
-              const isLabDuplicate =
-                room.roomLab.trim() !== '' &&
-                duplicateRoomLabs.has(room.roomLab.trim().toLowerCase())
-              const isProctorDuplicate =
-                room.proctorUserId !== '' &&
-                (duplicateProctors.has(room.proctorUserId) || crossRoleStaff.has(room.proctorUserId))
-              const isExaminerDuplicate =
-                room.examinerUserId !== '' &&
-                (duplicateExaminers.has(room.examinerUserId) ||
-                  crossRoleStaff.has(room.examinerUserId))
-              const labInputId = index === 0 ? 'shift-room' : `shift-room-${index}`
-              const seatsInputId = index === 0 ? 'shift-max-seats' : `shift-max-seats-${index}`
-              const proctorSelectId = index === 0 ? 'shift-proctor' : `shift-proctor-${index}`
-              const examinerSelectId = index === 0 ? 'shift-examiner' : `shift-examiner-${index}`
-
-              return (
-                <div
-                  key={room.id}
-                  className="rounded-xl border border-[#d9e8f2] bg-[#F8FBFD] p-3.5"
+                Học kỳ *
+                <select
+                  id="exam-semester"
+                  required
+                  className={ds.field}
+                  value={shiftForm.semesterId}
+                  disabled={isLoading}
+                  onChange={(event) => onSemesterChange(event.target.value)}
                 >
-                  <div className="mb-3 flex items-center justify-between gap-2">
-                    <span className="text-xs font-black tracking-[0.04em] text-[#1C4D8D] uppercase">
-                      Phòng {index + 1}
-                    </span>
-                    {roomCount > 1 ? (
+                  <option value="">Chọn học kỳ đang học</option>
+                  {semesters.map((semester) => (
+                    <option key={semester.id} value={semester.id}>
+                      {semester.name || semester.code} · {semester.code}
+                    </option>
+                  ))}
+                </select>
+                {selectedSemester ? (
+                  <span className="text-[11px] font-medium text-[#1E3A5F]">
+                    {selectedSemester.startDate.slice(0, 10)} – {selectedSemester.endDate.slice(0, 10)}
+                  </span>
+                ) : null}
+              </label>
+
+              <label
+                className="flex min-w-0 flex-col gap-1.5 text-xs font-bold text-[#1E3A5F]"
+                htmlFor="exam-attempt-type"
+              >
+                Đợt thi *
+                <select
+                  id="exam-attempt-type"
+                  required
+                  className={ds.field}
+                  value={toExamWaveKey(shiftForm.examAttemptType, shiftForm.examBlock)}
+                  disabled={isLoading}
+                  onChange={(event) => {
+                    const parsed = parseExamWaveKey(event.target.value)
+                    onChangeField('examAttemptType', parsed.examAttemptType)
+                    onChangeField('examBlock', parsed.examBlock)
+                  }}
+                >
+                  <optgroup label="Học kỳ chính (10 tuần)">
+                    <option value="FE_B10W">Thi lần 1 · Học kỳ chính</option>
+                    <option value="RE_B10W">Thi lại · Học kỳ chính</option>
+                  </optgroup>
+                  <optgroup label="Học kỳ rút gọn (3 tuần)">
+                    <option value="FE_B3W">Thi lần 1 · Học kỳ rút gọn</option>
+                    <option value="RE_B3W">Thi lại · Học kỳ rút gọn</option>
+                  </optgroup>
+                </select>
+              </label>
+
+              <label
+                className="flex min-w-0 flex-col gap-1.5 text-xs font-bold text-[#1E3A5F]"
+                htmlFor="exam-course"
+              >
+                Môn thi trong học kỳ *
+                <select
+                  id="exam-course"
+                  required
+                  className={ds.field}
+                  value={shiftForm.courseId}
+                  disabled={!shiftForm.semesterId || isLoadingOfferings}
+                  onChange={(event) => onCourseChange(event.target.value)}
+                >
+                  <option value="">
+                    {isLoadingOfferings
+                      ? 'Đang tải danh sách môn…'
+                      : 'Chọn môn đã được đưa vào học kỳ'}
+                  </option>
+                  {offerings.map((offering) => (
+                    <option key={offering.courseId} value={offering.courseId}>
+                      {offering.courseCode} — {offering.courseName}
+                    </option>
+                  ))}
+                </select>
+                {offeringsError ? (
+                  <span className="text-[11px] font-semibold text-[#a43d4b]">{offeringsError}</span>
+                ) : null}
+                {!offeringsError &&
+                shiftForm.semesterId &&
+                !isLoadingOfferings &&
+                offerings.length === 0 ? (
+                  <span className="text-[11px] font-medium text-[#1E3A5F]">
+                    Học kỳ này chưa có môn được mở.
+                  </span>
+                ) : null}
+              </label>
+            </div>
+
+            {selectedCourse ? (
+              <div className="space-y-3">
+                <div className="rounded-xl border border-[#bcd6ef] bg-white p-3.5 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <CheckCircle2 className="size-4 shrink-0 text-[#146c54]" aria-hidden="true" />
+                      <strong className="text-sm text-[#0F2854]">
+                        {selectedCourse.courseCode} · {selectedCourse.courseName}
+                      </strong>
+                      {selectedCourseSessions.length > 0 ? (
+                        <span className="rounded-full bg-[#eef7fd] px-2.5 py-0.5 text-[11px] font-bold text-[#1C4D8D]">
+                          {selectedCourseSessions.length} đợt thi đã mở
+                        </span>
+                      ) : null}
+                    </div>
+                    {recommendation.recommendedShifts > 0 ? (
                       <button
                         type="button"
-                        onClick={() => removeRoomRow(room.id)}
-                        disabled={busy}
-                        aria-label={`Xóa phòng ${index + 1}`}
-                        className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-bold text-[#a43d4b] transition hover:bg-[#fdecec] disabled:opacity-50"
+                        disabled={busy || isCandidateFileBlocking}
+                        onClick={() => applyAllRecommendedShifts(recommendation, { goToStep2: true })}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-[#1C4D8D] px-3 py-1.5 text-xs font-bold text-white transition hover:bg-[#163f75] disabled:cursor-not-allowed disabled:opacity-50"
                       >
-                        <Trash2 className="size-3.5" /> Xóa
+                        Áp dụng đề xuất &amp; sang Bước 2 <ArrowRight className="size-3.5" />
                       </button>
                     ) : null}
                   </div>
 
-                  <div className="grid items-start gap-3 md:grid-cols-[minmax(0,1fr)_minmax(0,0.7fr)_minmax(0,1.2fr)_minmax(0,1.2fr)]">
-                    <label
-                      className="flex min-w-0 flex-col gap-1.5 text-xs font-bold text-[#52657d]"
-                      htmlFor={labInputId}
-                    >
-                      <span className="whitespace-nowrap">Phòng Lab *</span>
-                      <input
-                        id={labInputId}
-                        required
-                        placeholder={`VD: AL-R20${index + 1}`}
-                        className={ds.field}
-                        value={room.roomLab}
-                        onChange={(event) => updateRoomField(room.id, 'roomLab', event.target.value)}
-                      />
-                      {isLabDuplicate ? (
-                        <span className="text-[11px] font-semibold text-[#a43d4b]">
-                          Trùng tên phòng trong ca
-                        </span>
-                      ) : null}
-                    </label>
-
-                    <label
-                      className="flex min-w-0 flex-col gap-1.5 text-xs font-bold text-[#52657d]"
-                      htmlFor={seatsInputId}
-                    >
-                      <span className="whitespace-nowrap">
-                        Sức chứa<span className="sr-only"> tối đa (maxSeats)</span> *
+                  <div className="mt-2.5 grid gap-2 sm:grid-cols-3">
+                    <div className="rounded-lg border border-[#dbe8f5] bg-[#F8FBFD] px-3 py-2">
+                      <span className="block text-[11px] font-bold text-[#1E3A5F]">
+                        Sinh viên dự kiến
                       </span>
-                      <input
-                        id={seatsInputId}
-                        type="number"
-                        min={MIN_SHIFT_CAPACITY}
-                        max={MAX_SHIFT_CAPACITY}
-                        step={1}
-                        className={ds.field}
-                        value={room.maxSeats}
-                        onChange={(event) =>
-                          updateRoomField(room.id, 'maxSeats', event.target.value)
-                        }
-                      />
-                      {room.maxSeats.trim() !== '' && capacityCheck.error ? (
-                        <span role="alert" className="text-[11px] font-semibold text-[#a43d4b]">
-                          {capacityCheck.error}
-                        </span>
-                      ) : null}
-                    </label>
+                      <strong className="mt-0.5 block text-sm font-black text-[#0F2854]">
+                        {effectiveStudentCount} SV
+                        {effectiveStudentSourceLabel ? (
+                          <span className="ml-1 text-[11px] font-semibold text-[#1E3A5F]">
+                            ({effectiveStudentSourceLabel})
+                          </span>
+                        ) : null}
+                      </strong>
+                    </div>
+                    <div className="rounded-lg border border-[#dbe8f5] bg-[#F8FBFD] px-3 py-2">
+                      <span className="block text-[11px] font-bold text-[#1E3A5F]">
+                        Bộ đề đã bàn giao
+                      </span>
+                      <strong className="mt-0.5 block text-sm font-black text-[#0F2854]">
+                        {selectedEligibleCourse
+                          ? `${selectedEligibleCourse.handedOverExamSetCount} bộ đề`
+                          : 'Theo kho đề của môn'}
+                      </strong>
+                    </div>
+                    <div className="rounded-lg border border-[#dbe8f5] bg-[#F8FBFD] px-3 py-2">
+                      <span className="block text-[11px] font-bold text-[#1E3A5F]">
+                        Đề xuất chia phòng
+                      </span>
+                      <strong className="mt-0.5 block text-sm font-black text-[#1C4D8D]">
+                        {recommendation.recommendedShifts > 0
+                          ? `${recommendation.recommendedShifts} ca · ${recommendation.totalRooms} phòng`
+                          : 'Mở phòng thủ công (24 SV/phòng)'}
+                      </strong>
+                    </div>
+                  </div>
 
-                    <label
-                      className="flex min-w-0 flex-col gap-1.5 text-xs font-bold text-[#52657d]"
-                      htmlFor={proctorSelectId}
-                    >
-                      <span className="whitespace-nowrap">Giám thị *</span>
-                      <select
-                        id={proctorSelectId}
-                        required
-                        className={ds.field}
-                        value={room.proctorUserId}
-                        onChange={(event) =>
-                          updateRoomField(room.id, 'proctorUserId', event.target.value)
-                        }
-                        disabled={!selectedCourse || isLoadingLecturers || proctorOptions.length === 0}
-                      >
-                        <option value="">
-                          {isLoadingLecturers
-                            ? 'Đang tải…'
-                            : selectedCourse
-                              ? 'Chọn giám thị'
-                              : 'Chọn môn thi trước'}
-                        </option>
-                        {proctorOptions.map((candidate) => {
-                          const assignedRoomIndex = rooms.findIndex(
-                            (other) =>
-                              other.id !== room.id &&
-                              (other.proctorUserId === candidate.userId ||
-                                other.examinerUserId === candidate.userId),
-                          )
-                          const isTakenInOtherRoom = assignedRoomIndex !== -1
-                          return (
-                            <option
-                              key={`proctor-${room.id}-${candidate.userId}`}
-                              value={candidate.userId}
-                              disabled={candidate.userId === room.examinerUserId || isTakenInOtherRoom}
-                            >
-                              {candidate.fullName}
-                              {candidate.detail ? ` · ${candidate.detail}` : ''}
-                              {isTakenInOtherRoom ? ` (Đã phân công Phòng ${assignedRoomIndex + 1})` : ''}
-                            </option>
-                          )
-                        })}
-                      </select>
-                      {isProctorDuplicate ? (
-                        <span className="text-[11px] font-semibold text-[#a43d4b]">
-                          Giám thị trùng phòng khác
+                  {recommendation.shifts.length > 0 ? (
+                    <div className="mt-2.5 flex flex-wrap gap-1.5">
+                      {recommendation.shifts.map((shiftPlan) => (
+                        <span
+                          key={shiftPlan.label}
+                          className="inline-flex items-center gap-2 rounded-lg border border-[#cfe2f3] bg-[#F4F9FD] px-2.5 py-1 text-[11px] font-semibold text-[#0F2854]"
+                        >
+                          <span>
+                            <strong>{shiftPlan.label}</strong>: {shiftPlan.roomDistributionText} (
+                            {shiftPlan.studentsPerShift} SV{shiftPlan.shiftCount > 1 ? '/ca' : ''})
+                          </span>
+                          <button
+                            type="button"
+                            disabled={busy || isCandidateFileBlocking}
+                            onClick={() => applyShiftPlan(shiftPlan, { goToStep2: true })}
+                            className="font-bold text-[#1C4D8D] hover:underline disabled:cursor-not-allowed disabled:opacity-50"
+                          >
+                            Áp dụng
+                          </button>
                         </span>
-                      ) : null}
-                    </label>
+                      ))}
+                    </div>
+                  ) : null}
+                </div>
 
-                    <label
-                      className="flex min-w-0 flex-col gap-1.5 text-xs font-bold text-[#52657d]"
-                      htmlFor={examinerSelectId}
-                    >
-                      <span className="whitespace-nowrap">Giám khảo *</span>
-                      <select
-                        id={examinerSelectId}
-                        required
-                        className={ds.field}
-                        value={room.examinerUserId}
-                        onChange={(event) =>
-                          updateRoomField(room.id, 'examinerUserId', event.target.value)
-                        }
-                        disabled={
-                          !selectedCourse || isLoadingLecturers || examinerOptions.length === 0
+                {onSelectCandidateFile ? (
+                  <div className="rounded-xl border border-[#cfe2f3] bg-white px-4 py-3 text-xs text-[#0F2854]">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex items-start gap-2.5">
+                        <span className="mt-0.5 grid size-8 shrink-0 place-items-center rounded-lg bg-[#eef7fd] text-[#1C4D8D]">
+                          <FileSpreadsheet className="size-4" aria-hidden="true" />
+                        </span>
+                        <div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <p className="font-bold text-[#0F2854]">Danh sách thí sinh dự thi</p>
+                            <span className="rounded-full bg-[#eef7fd] px-2 py-0.5 text-[10px] font-bold text-[#1C4D8D]">
+                              Tùy chọn
+                            </span>
+                          </div>
+                          <p className="mt-0.5 text-[11px] font-medium text-[#1E3A5F]">
+                            Tùy chọn — có thể bỏ qua để mở phòng trước và thêm thí sinh sau.
+                          </p>
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <input
+                          ref={candidateFileInputRef}
+                          type="file"
+                          accept=".xlsx,.xls,.csv"
+                          className="sr-only"
+                          aria-label="Chọn tệp Excel danh sách thí sinh"
+                          onChange={(event) => {
+                            const picked = event.target.files?.[0] ?? null
+                            onSelectCandidateFile(picked)
+                            event.target.value = ''
+                          }}
+                        />
+                        <button
+                          type="button"
+                          disabled={busy || candidateImportBusy}
+                          onClick={() => candidateFileInputRef.current?.click()}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-[#4988C4] bg-[#eef7fd] px-3 py-1.5 text-[11px] font-bold text-[#1C4D8D] transition hover:bg-[#dfeffb] disabled:opacity-50"
+                        >
+                          {candidateImportBusy ? (
+                            <LoaderCircle className="size-3.5 animate-spin" />
+                          ) : (
+                            <Upload className="size-3.5" />
+                          )}
+                          {candidateFile ? 'Đổi tệp Excel / CSV' : 'Tải lên Excel / CSV'}
+                        </button>
+                        {candidateFile ? (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => onSelectCandidateFile(null)}
+                            className="rounded-lg border border-rose-500 bg-white px-2.5 py-1.5 text-[11px] font-bold text-[#a43d4b] transition hover:bg-[#fdecec] disabled:opacity-50"
+                          >
+                            Gỡ tệp
+                          </button>
+                        ) : null}
+                      </div>
+                    </div>
+
+                    {candidateFile ? (
+                      <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px] font-medium text-[#1E3A5F]">
+                        <span className="rounded-md bg-[#f3f8fd] px-2 py-0.5 font-semibold text-[#0F2854]">
+                          {candidateFile.name}
+                        </span>
+                        {candidateImportBusy ? (
+                          <span className="font-semibold text-[#1C4D8D]">
+                            Đang đọc và kiểm tra danh sách thí sinh…
+                          </span>
+                        ) : null}
+                      </div>
+                    ) : null}
+
+                    {candidateImportError ? (
+                      <div
+                        role="alert"
+                        className="mt-2 rounded-lg border border-[#f3c2c8] bg-[#fdecec] px-3 py-2 text-[11px] font-semibold text-[#a43d4b]"
+                      >
+                        {candidateImportError}
+                      </div>
+                    ) : null}
+
+                    {candidatePreview && !candidateImportBusy ? (
+                      <div
+                        className={
+                          candidatePreview.canCommit
+                            ? 'mt-2 rounded-lg border border-[#b9e7d5] bg-[#effbf5] px-3 py-2 text-[11px] font-semibold text-[#146c54]'
+                            : 'mt-2 rounded-lg border border-[#f2d091] bg-[#fff9eb] px-3 py-2 text-[11px] font-semibold text-[#8c5a00]'
                         }
                       >
-                        <option value="">
-                          {isLoadingLecturers
-                            ? 'Đang tải…'
-                            : selectedCourse
-                              ? 'Chọn giám khảo'
-                              : 'Chọn môn thi trước'}
-                        </option>
-                        {examinerOptions.map((candidate) => {
-                          const assignedRoomIndex = rooms.findIndex(
-                            (other) =>
-                              other.id !== room.id &&
-                              (other.examinerUserId === candidate.userId ||
-                                other.proctorUserId === candidate.userId),
-                          )
-                          const isTakenInOtherRoom = assignedRoomIndex !== -1
-                          return (
-                            <option
-                              key={`examiner-${room.id}-${candidate.userId}`}
-                              value={candidate.userId}
-                              disabled={candidate.userId === room.proctorUserId || isTakenInOtherRoom}
-                            >
-                              {candidate.fullName}
-                              {candidate.detail ? ` · ${candidate.detail}` : ''}
-                              {isTakenInOtherRoom ? ` (Đã chấm Phòng ${assignedRoomIndex + 1})` : ''}
-                            </option>
-                          )
-                        })}
-                      </select>
-                      {isExaminerDuplicate ? (
-                        <span className="text-[11px] font-semibold text-[#a43d4b]">
-                          Giám khảo trùng phòng khác
-                        </span>
-                      ) : null}
-                    </label>
+                        <p className="font-bold">
+                          {candidatePreview.canCommit
+                            ? `Hợp lệ: ${candidatePreview.validCount} thí sinh · 0 dòng lỗi (sẽ tự động chia ngẫu nhiên vào các phòng sau khi tạo ca).`
+                            : `Đọc được ${candidatePreview.totalRows} dòng: ${candidatePreview.validCount} hợp lệ · ${candidatePreview.invalidCount} dòng lỗi${candidatePreview.duplicateCount > 0 ? ` · ${candidatePreview.duplicateCount} trùng lặp` : ''}.`}
+                        </p>
+                        {candidatePreview.issues.length > 0 ? (
+                          <ul className="mt-1 list-disc space-y-0.5 pl-4">
+                            {candidatePreview.issues.slice(0, 4).map((issue, idx) => (
+                              <li key={`${issue.sourceRow ?? 'row'}-${idx}`}>
+                                {issue.sourceRow ? `Dòng ${issue.sourceRow}: ` : ''}
+                                {issue.message}
+                              </li>
+                            ))}
+                          </ul>
+                        ) : null}
+                      </div>
+                    ) : null}
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+          </section>
+        ) : null}
+
+        {step === 2 ? (
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#bcd6ef] bg-[#F8FBFD] px-3.5 py-2 text-xs text-[#0F2854]">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-black text-[#0F2854]">{selectedSemester?.code}</span>
+                <span>·</span>
+                <span className="rounded-full bg-[#eef7fd] px-2 py-0.5 font-bold text-[#1C4D8D]">
+                  {attemptLabel} · {waveBlockLabel}
+                </span>
+                <span>·</span>
+                <strong className="text-[#0F2854]">{selectedCourse?.courseCode}</strong>
+                {effectiveStudentCount > 0 ? (
+                  <>
+                    <span>·</span>
+                    <span>
+                      <strong className="text-[#0F2854]">{effectiveStudentCount} SV</strong>
+                    </span>
+                  </>
+                ) : null}
+              </div>
+              {recommendation.recommendedShifts > 0 ? (
+                <button
+                  type="button"
+                  onClick={() => applyAllRecommendedShifts(recommendation)}
+                  className="rounded-lg border border-[#4988C4] bg-white px-2.5 py-1 text-[11px] font-bold text-[#1C4D8D] transition hover:bg-[#eef7fd]"
+                >
+                  Đặt lại theo đề xuất ({recommendation.recommendedShifts} ca ·{' '}
+                  {recommendation.totalRooms} phòng)
+                </button>
+              ) : null}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[#9EB7D2] bg-[#F4F9FD] p-1.5">
+              {shifts.map((shift, idx) => {
+                const analysis = shiftAnalyses[idx]
+                const isActive = shift.id === activeShift.id
+                const tabTitle = shift.shiftName.trim() || `Ca ${idx + 1}`
+                return (
+                  <div
+                    key={shift.id}
+                    className={
+                      isActive
+                        ? 'inline-flex items-center gap-1.5 rounded-lg border border-[#1C4D8D] bg-white px-2.5 py-1 text-xs font-bold text-[#0F2854] shadow-xs'
+                        : 'inline-flex items-center gap-1.5 rounded-lg border border-transparent bg-transparent px-2.5 py-1 text-xs font-semibold text-[#1E3A5F] hover:bg-white'
+                    }
+                  >
+                    <button
+                      type="button"
+                      onClick={() => onChangeField('activeShiftId', shift.id)}
+                      className="inline-flex items-center gap-1.5"
+                    >
+                      {analysis.isComplete ? (
+                        <CheckCircle2 className="size-3.5 text-[#146c54]" aria-hidden="true" />
+                      ) : (
+                        <AlertCircle className="size-3.5 text-[#855209]" aria-hidden="true" />
+                      )}
+                      <span>{tabTitle}</span>
+                      <span className="rounded-full bg-[#eef6fd] px-1.5 py-0.5 text-[10px] font-bold text-[#1C4D8D]">
+                        {shift.rooms.length} phòng · {analysis.seatsTotal} ghế
+                      </span>
+                    </button>
+                    {shifts.length > 1 ? (
+                      <button
+                        type="button"
+                        onClick={() => removeShiftTab(shift.id)}
+                        disabled={busy}
+                        aria-label={`Xóa ${tabTitle}`}
+                        className="ml-0.5 rounded-md p-0.5 text-[#1E3A5F] transition hover:bg-[#fdecec] hover:text-[#a43d4b]"
+                      >
+                        <X className="size-3.5" />
+                      </button>
+                    ) : null}
+                  </div>
+                )
+              })}
+              <button
+                type="button"
+                onClick={addShiftTab}
+                disabled={busy}
+                className="inline-flex items-center gap-1 rounded-lg border border-dashed border-[#4988C4] bg-white px-2.5 py-1 text-xs font-bold text-[#1C4D8D] transition hover:bg-[#e6f3fc] disabled:opacity-50"
+              >
+                <Plus className="size-3.5" /> Thêm ca
+              </button>
+            </div>
+
+            <section className="rounded-2xl border border-[#9EB7D2] bg-white p-3.5">
+              <div className="mb-2.5 flex items-center gap-2.5">
+                <span className="grid size-8 shrink-0 place-items-center rounded-xl bg-[#dbeefa] text-[#1C4D8D]">
+                  <BookOpen className="size-4" aria-hidden="true" />
+                </span>
+                <h3 className="text-sm font-black text-[#0F2854]">
+                  Lịch của {activeShift.shiftName.trim() || `Ca ${activeShiftIndex + 1}`}
+                </h3>
+              </div>
+
+              {overlappingShiftLabels.length > 0 ? (
+                <div
+                  role="alert"
+                  className="mb-2.5 flex items-start gap-2 rounded-xl border border-[#f2d091] bg-[#fff9eb] px-3 py-2 text-xs font-semibold text-[#8c5a00]"
+                >
+                  <AlertTriangle className="mt-0.5 size-4 shrink-0" />
+                  <p>
+                    Khung giờ của ca này đang chồng lấn với{' '}
+                    <strong>{overlappingShiftLabels.join(', ')}</strong>. Hãy đảm bảo hai ca chạy
+                    song song không dùng trùng phòng hoặc Giám thị.
+                  </p>
+                </div>
+              ) : null}
+
+              <div className="space-y-2.5">
+                <label className="grid gap-1 text-xs font-bold text-[#1E3A5F]" htmlFor="shift-name">
+                  Tên ca *
+                  <input
+                    id="shift-name"
+                    required
+                    placeholder={`Ví dụ: Ca ${activeShiftIndex + 1}`}
+                    className={ds.field}
+                    value={activeShift.shiftName}
+                    onChange={(event) => updateActiveShiftField('shiftName', event.target.value)}
+                  />
+                </label>
+                <ShiftTimeRangePicker
+                  startId="shift-start"
+                  endId="shift-end"
+                  startLabel="Bắt đầu *"
+                  endLabel="Kết thúc *"
+                  startTime={activeShift.startTime}
+                  endTime={activeShift.endTime}
+                  mode="create"
+                  semesterBounds={
+                    selectedSemester
+                      ? {
+                          startDate: selectedSemester.startDate,
+                          endDate: selectedSemester.endDate,
+                          code: selectedSemester.code,
+                        }
+                      : undefined
+                  }
+                  disabled={busy}
+                  onChange={updateActiveShiftTimes}
+                />
+              </div>
+            </section>
+
+            <section className="rounded-2xl border border-[#9EB7D2] bg-white p-3.5">
+              <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5">
+                  <span className="grid size-8 shrink-0 place-items-center rounded-xl bg-[#dbeefa] text-[#1C4D8D]">
+                    <DoorOpen className="size-4" aria-hidden="true" />
+                  </span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="text-sm font-black text-[#0F2854]">
+                      Phòng thi ({roomCount} phòng · {totalSeatsInShift} ghế)
+                    </h3>
                   </div>
                 </div>
-              )
-            })}
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={autoFillActiveShiftStaff}
+                    disabled={
+                      busy ||
+                      isLoadingLecturers ||
+                      (proctorOptions.length === 0 && examinerOptions.length === 0)
+                    }
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#14765e] bg-[#effbf5] px-2.5 py-1.5 text-xs font-bold text-[#146c54] transition hover:bg-[#dff6ec] disabled:opacity-50"
+                  >
+                    <Wand2 className="size-3.5" aria-hidden="true" /> Tự điền nhanh Giám thị &amp;
+                    Giám khảo
+                  </button>
+                  {activeShiftIndex > 0 ? (
+                    <button
+                      type="button"
+                      onClick={copyFromFirstShift}
+                      disabled={busy}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#4988C4] bg-white px-2.5 py-1.5 text-xs font-bold text-[#1C4D8D] transition hover:bg-[#eef7fd] disabled:opacity-50"
+                    >
+                      <Copy className="size-3.5" /> Dùng lại từ Ca 1
+                    </button>
+                  ) : null}
+                  <button
+                    type="button"
+                    onClick={addRoomRow}
+                    disabled={busy}
+                    className="inline-flex items-center gap-1 rounded-lg border border-[#4988C4] bg-[#eef7fd] px-2.5 py-1.5 text-xs font-bold text-[#1C4D8D] transition hover:bg-[#dfeffb] disabled:opacity-50"
+                  >
+                    <Plus className="size-3.5" /> Thêm phòng
+                  </button>
+                </div>
+              </div>
+
+              {autoFillNotice ? (
+                <p className="mb-2.5 rounded-lg border border-[#b7e4cf] bg-[#effaf6] px-3 py-1.5 text-xs font-semibold text-[#146c54]">
+                  {autoFillNotice}
+                </p>
+              ) : null}
+
+              {duplicateRoomLabs.size > 0 ||
+              duplicateProctors.size > 0 ||
+              duplicateExaminers.size > 0 ||
+              crossRoleStaff.size > 0 ? (
+                <div
+                  role="alert"
+                  className="mb-2.5 flex items-start gap-2 rounded-xl border border-[#f2d091] bg-[#fff9eb] px-3 py-2 text-xs font-semibold text-[#8c5a00]"
+                >
+                  <AlertTriangle className="mt-0.5 size-4 shrink-0" />
+                  <div className="space-y-0.5">
+                    {duplicateRoomLabs.size > 0 ? (
+                      <p>Có tên phòng bị nhập trùng trong cùng ca thi. Hãy đặt tên khác nhau.</p>
+                    ) : null}
+                    {duplicateProctors.size > 0 ? (
+                      <p>
+                        Một Giám thị không thể coi 2 phòng cùng khung giờ. Hãy chọn Giám thị khác cho
+                        từng phòng.
+                      </p>
+                    ) : null}
+                    {duplicateExaminers.size > 0 ? (
+                      <p>
+                        Một Giám khảo không thể chấm đồng thời 2 phòng trong cùng khung giờ. Hãy chọn
+                        Giám khảo khác cho từng phòng.
+                      </p>
+                    ) : null}
+                    {crossRoleStaff.size > 0 ? (
+                      <p>
+                        Một cán bộ không thể vừa làm Giám thị vừa làm Giám khảo ở hai phòng cùng ca.
+                      </p>
+                    ) : null}
+                  </div>
+                </div>
+              ) : null}
+
+              <div className="space-y-2">
+                {rooms.map((room, index) => {
+                  const capacityCheck = roomValidations[index]
+                  const isLabDuplicate =
+                    room.roomLab.trim() !== '' &&
+                    duplicateRoomLabs.has(room.roomLab.trim().toLowerCase())
+                  const isProctorDuplicate =
+                    room.proctorUserId !== '' &&
+                    (duplicateProctors.has(room.proctorUserId) ||
+                      crossRoleStaff.has(room.proctorUserId))
+                  const isExaminerDuplicate =
+                    room.examinerUserId !== '' &&
+                    (duplicateExaminers.has(room.examinerUserId) ||
+                      crossRoleStaff.has(room.examinerUserId))
+                  const labInputId = index === 0 ? 'shift-room' : `shift-room-${index}`
+                  const seatsInputId = index === 0 ? 'shift-max-seats' : `shift-max-seats-${index}`
+                  const proctorSelectId = index === 0 ? 'shift-proctor' : `shift-proctor-${index}`
+                  const examinerSelectId = index === 0 ? 'shift-examiner' : `shift-examiner-${index}`
+
+                  return (
+                    <div
+                      key={room.id}
+                      className="rounded-xl border border-[#CBD8E6] bg-[#F8FBFD] p-2.5"
+                    >
+                      <div className="mb-2 flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-black tracking-[0.04em] text-[#1C4D8D] uppercase">
+                          Phòng {index + 1}
+                        </span>
+                        {roomCount > 1 ? (
+                          <button
+                            type="button"
+                            onClick={() => removeRoomRow(room.id)}
+                            disabled={busy}
+                            aria-label={`Xóa phòng ${index + 1}`}
+                            className="inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-[11px] font-bold text-[#a43d4b] transition hover:bg-[#fdecec] disabled:opacity-50"
+                          >
+                            <Trash2 className="size-3.5" /> Xóa
+                          </button>
+                        ) : null}
+                      </div>
+
+                      <div className="grid items-start gap-2.5 md:grid-cols-[minmax(0,1fr)_minmax(0,0.65fr)_minmax(0,1.25fr)_minmax(0,1.25fr)]">
+                        <label
+                          className="flex min-w-0 flex-col gap-1 text-xs font-bold text-[#1E3A5F]"
+                          htmlFor={labInputId}
+                        >
+                          <span className="whitespace-nowrap">Tên phòng *</span>
+                          <input
+                            id={labInputId}
+                            required
+                            placeholder={`VD: Phòng ${101 + index}`}
+                            className={ds.field}
+                            value={room.roomLab}
+                            onChange={(event) =>
+                              updateRoomField(room.id, 'roomLab', event.target.value)
+                            }
+                          />
+                          {isLabDuplicate ? (
+                            <span className="text-[11px] font-semibold text-[#a43d4b]">
+                              Trùng tên phòng trong ca
+                            </span>
+                          ) : null}
+                        </label>
+
+                        <label
+                          className="flex min-w-0 flex-col gap-1 text-xs font-bold text-[#1E3A5F]"
+                          htmlFor={seatsInputId}
+                        >
+                          <span className="whitespace-nowrap">
+                            Sức chứa<span className="sr-only"> tối đa</span> *
+                          </span>
+                          <input
+                            id={seatsInputId}
+                            type="number"
+                            min={MIN_SHIFT_CAPACITY}
+                            max={MAX_SHIFT_CAPACITY}
+                            step={1}
+                            className={ds.field}
+                            value={room.maxSeats}
+                            onChange={(event) =>
+                              updateRoomField(room.id, 'maxSeats', event.target.value)
+                            }
+                          />
+                          {room.maxSeats.trim() !== '' && capacityCheck.error ? (
+                            <span role="alert" className="text-[11px] font-semibold text-[#a43d4b]">
+                              {capacityCheck.error}
+                            </span>
+                          ) : null}
+                        </label>
+
+                        <label
+                          className="flex min-w-0 flex-col gap-1 text-xs font-bold text-[#1E3A5F]"
+                          htmlFor={proctorSelectId}
+                        >
+                          <span className="whitespace-nowrap">Giám thị *</span>
+                          <select
+                            id={proctorSelectId}
+                            required
+                            className={ds.field}
+                            value={room.proctorUserId}
+                            onChange={(event) =>
+                              updateRoomField(room.id, 'proctorUserId', event.target.value)
+                            }
+                            disabled={
+                              !selectedCourse || isLoadingLecturers || proctorOptions.length === 0
+                            }
+                          >
+                            <option value="">
+                              {isLoadingLecturers
+                                ? 'Đang tải…'
+                                : selectedCourse
+                                  ? 'Chọn Giám thị'
+                                  : 'Chọn môn thi trước'}
+                            </option>
+                            {proctorOptions.map((candidate) => {
+                              const assignedRoomIndex = rooms.findIndex(
+                                (other) =>
+                                  other.id !== room.id &&
+                                  (other.proctorUserId === candidate.userId ||
+                                    other.examinerUserId === candidate.userId),
+                              )
+                              const isTakenInOtherRoom = assignedRoomIndex !== -1
+                              return (
+                                <option
+                                  key={`proctor-${room.id}-${candidate.userId}`}
+                                  value={candidate.userId}
+                                  disabled={
+                                    candidate.userId === room.examinerUserId || isTakenInOtherRoom
+                                  }
+                                >
+                                  {candidate.fullName}
+                                  {candidate.detail ? ` · ${candidate.detail}` : ''}
+                                  {isTakenInOtherRoom
+                                    ? ` (Đã coi Phòng ${assignedRoomIndex + 1})`
+                                    : ''}
+                                </option>
+                              )
+                            })}
+                          </select>
+                          {isProctorDuplicate ? (
+                            <span className="text-[11px] font-semibold text-[#a43d4b]">
+                              Giám thị trùng phòng khác
+                            </span>
+                          ) : null}
+                        </label>
+
+                        <label
+                          className="flex min-w-0 flex-col gap-1 text-xs font-bold text-[#1E3A5F]"
+                          htmlFor={examinerSelectId}
+                        >
+                          <span className="whitespace-nowrap">Giám khảo *</span>
+                          <select
+                            id={examinerSelectId}
+                            required
+                            className={ds.field}
+                            value={room.examinerUserId}
+                            onChange={(event) =>
+                              updateRoomField(room.id, 'examinerUserId', event.target.value)
+                            }
+                            disabled={
+                              !selectedCourse || isLoadingLecturers || examinerOptions.length === 0
+                            }
+                          >
+                            <option value="">
+                              {isLoadingLecturers
+                                ? 'Đang tải…'
+                                : selectedCourse
+                                  ? 'Chọn Giám khảo'
+                                  : 'Chọn môn thi trước'}
+                            </option>
+                            {examinerOptions.map((candidate) => {
+                              const assignedRoomIndex = rooms.findIndex(
+                                (other) =>
+                                  other.id !== room.id &&
+                                  (other.examinerUserId === candidate.userId ||
+                                    other.proctorUserId === candidate.userId),
+                              )
+                              const isTakenInOtherRoom = assignedRoomIndex !== -1
+                              return (
+                                <option
+                                  key={`examiner-${room.id}-${candidate.userId}`}
+                                  value={candidate.userId}
+                                  disabled={
+                                    candidate.userId === room.proctorUserId || isTakenInOtherRoom
+                                  }
+                                >
+                                  {candidate.fullName}
+                                  {candidate.detail ? ` · ${candidate.detail}` : ''}
+                                  {isTakenInOtherRoom
+                                    ? ` (Đã chấm Phòng ${assignedRoomIndex + 1})`
+                                    : ''}
+                                </option>
+                              )
+                            })}
+                          </select>
+                          {isExaminerDuplicate ? (
+                            <span className="text-[11px] font-semibold text-[#a43d4b]">
+                              Giám khảo trùng phòng khác
+                            </span>
+                          ) : null}
+                        </label>
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+
+              <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px] font-semibold text-[#1E3A5F]">
+                <span>
+                  Chuẩn {DEFAULT_SHIFT_CAPACITY} ghế/phòng (từ {MIN_SHIFT_CAPACITY} đến{' '}
+                  {MAX_SHIFT_CAPACITY} ghế).
+                </span>
+                {selectedCourse ? (
+                  <span role={lecturersError ? 'alert' : undefined}>
+                    {isLoadingLecturers
+                      ? 'Đang tải nhân sự…'
+                      : lecturersError ||
+                        `Khả dụng: ${proctorOptions.length} Giám thị · ${examinerOptions.length} Giám khảo`}
+                  </span>
+                ) : null}
+              </div>
+            </section>
           </div>
-
-          <p className="mt-3 text-[11px] font-medium text-[#71829a]">
-            Mặc định {DEFAULT_SHIFT_CAPACITY} ghế/phòng · Giá trị hợp lệ: số nguyên từ{' '}
-            {MIN_SHIFT_CAPACITY} đến {MAX_SHIFT_CAPACITY} (trần cứng {MAX_SHIFT_CAPACITY}).
-          </p>
-
-          {selectedCourse ? (
-            <p
-              className="mt-2 text-xs font-medium text-[#71829a]"
-              role={lecturersError ? 'alert' : undefined}
-            >
-              {isLoadingLecturers
-                ? 'Đang tải danh sách nhân sự coi thi và chấm thi cho môn đã chọn…'
-                : lecturersError ||
-                  `Sẵn sàng phân công: ${proctorOptions.length} giám thị · ${examinerOptions.length} giám khảo đủ điều kiện.`}
-            </p>
-          ) : null}
-        </section>
-        </>
         ) : null}
 
         {step === 3 ? (
           <div className="space-y-3">
-            <section className="rounded-2xl border border-[#d9e8f2] bg-[#F8FBFD] p-4 sm:p-5">
-              <div className="mb-3 flex items-start gap-3">
-                <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-[#dbeefa] text-[#245997]">
-                  <ClipboardCheck className="size-5" aria-hidden="true" />
+            <section className="rounded-2xl border border-[#9EB7D2] bg-[#F8FBFD] p-4">
+              <div className="mb-3 flex items-center gap-2.5">
+                <span className="grid size-8 shrink-0 place-items-center rounded-xl bg-[#dbeefa] text-[#1C4D8D]">
+                  <ClipboardCheck className="size-4" aria-hidden="true" />
                 </span>
                 <div>
-                  <h3 className="text-base font-black text-[#0F2854]">
+                  <h3 className="text-sm font-black text-[#0F2854]">
                     Xác nhận thông tin trước khi tạo
                   </h3>
-                  <p className="mt-0.5 text-xs text-[#71829a]">
-                    Kiểm tra lại toàn bộ ca thi, phòng Lab và nhân sự trước khi hệ thống lưu và chia
-                    phòng.
+                  <p className="text-xs font-medium text-[#1E3A5F]">
+                    Kiểm tra nhanh lịch ca, phòng thi và phân công nhân sự.
                   </p>
                 </div>
               </div>
 
-              <dl className="grid gap-3 rounded-xl border border-[#d9e8f2] bg-white p-4 text-xs sm:grid-cols-2 lg:grid-cols-4">
+              <dl className="grid gap-3 rounded-xl border border-[#CBD8E6] bg-white p-3.5 text-xs sm:grid-cols-2 lg:grid-cols-4">
                 <div>
-                  <dt className="font-bold text-[#71829a]">Học kỳ</dt>
-                  <dd className="mt-1 font-bold text-[#0F2854]">
+                  <dt className="font-bold text-[#1E3A5F]">Học kỳ</dt>
+                  <dd className="mt-0.5 font-bold text-[#0F2854]">
                     {selectedSemester?.name || selectedSemester?.code} ({selectedSemester?.code})
                   </dd>
                 </div>
                 <div>
-                  <dt className="font-bold text-[#71829a]">Đợt thi &amp; Block</dt>
-                  <dd className="mt-1 font-bold text-[#0F2854]">
-                    {shiftForm.examAttemptType} · {formatExamBlockLabel(shiftForm.examBlock)}
+                  <dt className="font-bold text-[#1E3A5F]">Đợt thi</dt>
+                  <dd className="mt-0.5 font-bold text-[#0F2854]">
+                    {attemptLabel} · {waveBlockLabel}
                   </dd>
                 </div>
                 <div>
-                  <dt className="font-bold text-[#71829a]">Môn thi</dt>
-                  <dd className="mt-1 font-bold text-[#0F2854]">
+                  <dt className="font-bold text-[#1E3A5F]">Môn thi</dt>
+                  <dd className="mt-0.5 font-bold text-[#0F2854]">
                     {selectedCourse?.courseCode} · {selectedCourse?.courseName}
                   </dd>
                 </div>
                 <div>
-                  <dt className="font-bold text-[#71829a]">Danh sách thí sinh</dt>
-                  <dd className="mt-1 font-bold text-[#146c54]">
+                  <dt className="font-bold text-[#1E3A5F]">Danh sách thí sinh</dt>
+                  <dd className="mt-0.5 font-bold text-[#146c54]">
                     {candidateFile && candidatePreview?.canCommit
-                      ? `${candidatePreview.validCount} SV (${candidateFile.name}) · Tự chia ngẫu nhiên${shiftForm.assignHandedOverExamSets ? ' & phát bộ đề HANDED_OVER' : ''}`
-                      : 'Không đính kèm Excel (mở phòng trống)'}
+                      ? `${candidatePreview.validCount} SV (${candidateFile.name}) · Tự chia phòng ngẫu nhiên${shiftForm.assignHandedOverExamSets ? ' & phát bộ đề đã bàn giao' : ''}`
+                      : 'Không đính kèm tệp (mở phòng trống)'}
                   </dd>
                 </div>
               </dl>
 
               {candidateFile && candidatePreview?.canCommit ? (
-                <label className="mt-3 flex cursor-pointer items-start gap-2.5 rounded-xl border border-[#bcd6ef] bg-white px-3.5 py-3 text-xs text-[#0F2854]">
+                <label className="mt-3 flex cursor-pointer items-start gap-2.5 rounded-xl border border-[#7290B0] bg-white px-3.5 py-2.5 text-xs text-[#0F2854]">
                   <input
                     type="checkbox"
                     checked={shiftForm.assignHandedOverExamSets}
@@ -1695,18 +1947,18 @@ function CreateShiftWizardContent({
                   />
                   <span>
                     <strong className="block text-[#0F2854]">
-                      Phát bộ đề HANDED_OVER không trùng ngay khi chia phòng
+                      Phát bộ đề đã bàn giao không trùng ngay khi chia phòng
                     </strong>
-                    <span className="mt-0.5 block text-[11px] text-[#5b6b84]">
+                    <span className="mt-0.5 block text-[11px] font-medium text-[#1E3A5F]">
                       Mặc định bật để cấp luôn mã bộ đề cho từng thí sinh. Bỏ chọn nếu muốn xếp ghế
-                      trước và phát bộ đề sau.
+                      trước và phát đề sau.
                     </span>
                   </span>
                 </label>
               ) : null}
             </section>
 
-            <section className="space-y-3 rounded-2xl border border-[#d9e8f2] bg-white p-4 sm:p-5">
+            <section className="space-y-2.5 rounded-2xl border border-[#9EB7D2] bg-white p-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="text-sm font-black text-[#0F2854]">
                   Danh sách ca &amp; phòng sẽ tạo ({totalShiftsCount} ca · {totalRoomsAllShifts}{' '}
@@ -1722,42 +1974,42 @@ function CreateShiftWizardContent({
                 </button>
               </div>
 
-              <div className="space-y-3">
+              <div className="space-y-2.5">
                 {shifts.map((shift, sIdx) => (
                   <div
                     key={shift.id}
-                    className="rounded-xl border border-[#d9e8f2] bg-[#F8FBFD] p-3.5 text-xs"
+                    className="rounded-xl border border-[#CBD8E6] bg-[#F8FBFD] p-3 text-xs"
                   >
-                    <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+                    <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
                       <span className="font-black text-[#0F2854]">
                         {shift.shiftName.trim() || `Ca ${sIdx + 1}`}
                       </span>
-                      <span className="font-semibold text-[#52657d]">
+                      <span className="font-semibold text-[#1E3A5F]">
                         {formatShiftTimeSummaryVi(shift.startTime, shift.endTime) ||
                           `${shift.startTime.replace('T', ' ')} → ${shift.endTime.replace('T', ' ')}`}
                       </span>
                     </div>
                     <div className="overflow-x-auto rounded-lg border border-[#e2edf5] bg-white">
                       <table className="w-full text-left text-xs">
-                        <thead className="bg-[#F4F9FD] text-[11px] font-bold text-[#5b6b84]">
+                        <thead className="bg-[#F4F9FD] text-[11px] font-bold text-[#1E3A5F]">
                           <tr>
-                            <th className="px-3 py-2">Phòng Lab</th>
+                            <th className="px-3 py-2">Tên phòng</th>
                             <th className="px-3 py-2">Sức chứa</th>
                             <th className="px-3 py-2">Giám thị</th>
                             <th className="px-3 py-2">Giám khảo</th>
                           </tr>
                         </thead>
-                        <tbody className="divide-y divide-[#eaf1f7]">
+                        <tbody className="divide-y divide-[#CBD8E6]">
                           {shift.rooms.map((room) => (
                             <tr key={room.id}>
                               <td className="px-3 py-2 font-bold text-[#0F2854]">{room.roomLab}</td>
                               <td className="px-3 py-2 font-semibold text-[#1C4D8D]">
                                 {room.maxSeats} ghế
                               </td>
-                              <td className="px-3 py-2 text-[#24436b]">
+                              <td className="px-3 py-2 font-medium text-[#1E3A5F]">
                                 {resolveStaffName(room.proctorUserId, proctorOptions)}
                               </td>
-                              <td className="px-3 py-2 text-[#24436b]">
+                              <td className="px-3 py-2 font-medium text-[#1E3A5F]">
                                 {resolveStaffName(room.examinerUserId, examinerOptions)}
                               </td>
                             </tr>
@@ -1789,7 +2041,7 @@ export function CreatedShiftSuccessDialog({ notice, onClose }: CreatedShiftSucce
       align="center"
       size="md"
       titleId="created-shift-success-title"
-      eyebrow="Cập nhật lịch thi"
+      eyebrow="CẬP NHẬT LỊCH THI"
       title="Tạo ca thi thành công"
       icon={CheckCircle2}
       onClose={onClose}
@@ -1802,13 +2054,13 @@ export function CreatedShiftSuccessDialog({ notice, onClose }: CreatedShiftSucce
       }
     >
       <div className="space-y-3">
-        <div className="rounded-xl border border-[#b9e7d5] bg-[#effbf5] px-4 py-3 text-sm font-semibold text-[#14795f]">
+        <div className="rounded-xl border border-[#b9e7d5] bg-[#effbf5] px-4 py-3 text-sm font-semibold text-[#146c54]">
           {notice.allocatedCount && notice.allocatedCount > 0
             ? `Đã tạo ca thi và chia ngẫu nhiên ${notice.allocatedCount} thí sinh vào các phòng.`
             : 'Ca thi đã được lưu và sẵn sàng để tiếp tục phân bổ vé thi.'}
         </div>
         {notice.allocatedRooms && notice.allocatedRooms.length > 0 ? (
-          <div className="rounded-xl border border-[#d9e8f2] bg-white p-3.5 text-xs">
+          <div className="rounded-xl border border-[#CBD8E6] bg-white p-3.5 text-xs">
             <p className="mb-2 font-bold text-[#1C4D8D]">Kết quả chia phòng ngẫu nhiên</p>
             <ul className="grid gap-1.5 sm:grid-cols-2">
               {notice.allocatedRooms.map((room, idx) => (
@@ -1816,8 +2068,8 @@ export function CreatedShiftSuccessDialog({ notice, onClose }: CreatedShiftSucce
                   key={`${room.roomLab}-${idx}`}
                   className="flex items-center justify-between rounded-lg border border-[#e3eef7] bg-[#F8FBFD] px-3 py-1.5"
                 >
-                  <span className="font-bold text-[#0F2854]">Phòng {room.roomLab}</span>
-                  <span className="font-semibold text-[#14795f]">
+                  <span className="font-bold text-[#0F2854]">{room.roomLab}</span>
+                  <span className="font-semibold text-[#146c54]">
                     {room.assignedNow}/{room.maxSeats} SV
                   </span>
                 </li>
@@ -1825,13 +2077,13 @@ export function CreatedShiftSuccessDialog({ notice, onClose }: CreatedShiftSucce
             </ul>
           </div>
         ) : null}
-        <dl className="grid gap-3 rounded-xl border border-[#d9e8f2] bg-[#F8FBFD] p-4 text-sm sm:grid-cols-2">
+        <dl className="grid gap-3 rounded-xl border border-[#CBD8E6] bg-[#F8FBFD] p-4 text-sm sm:grid-cols-2">
           <div>
-            <dt className="text-xs font-bold text-[#71829a]">Môn thi</dt>
+            <dt className="text-xs font-bold text-[#1E3A5F]">Môn thi</dt>
             <dd className="mt-1 font-bold text-[#0F2854]">{notice.courseCode}</dd>
           </div>
           <div>
-            <dt className="text-xs font-bold text-[#71829a]">
+            <dt className="text-xs font-bold text-[#1E3A5F]">
               {notice.shiftCount && notice.shiftCount > 1
                 ? `Các ca thi (${notice.shiftCount} ca)`
                 : 'Tên ca'}
@@ -1839,22 +2091,22 @@ export function CreatedShiftSuccessDialog({ notice, onClose }: CreatedShiftSucce
             <dd className="mt-1 font-bold text-[#0F2854]">{notice.shiftName}</dd>
           </div>
           <div>
-            <dt className="text-xs font-bold text-[#71829a]">
+            <dt className="text-xs font-bold text-[#1E3A5F]">
               {notice.roomCount && notice.roomCount > 1
-                ? `Phòng Lab (${notice.roomCount} phòng)`
-                : 'Phòng Lab'}
+                ? `Phòng thi (${notice.roomCount} phòng)`
+                : 'Tên phòng'}
             </dt>
             <dd className="mt-1 font-bold text-[#0F2854]">{notice.roomLab}</dd>
           </div>
           <div>
-            <dt className="text-xs font-bold text-[#71829a]">Thời gian</dt>
+            <dt className="text-xs font-bold text-[#1E3A5F]">Thời gian</dt>
             <dd className="mt-1 font-bold text-[#0F2854]">
               {formatShiftTimeSummaryVi(notice.startTime, notice.endTime) ||
                 `${notice.startTime} – ${notice.endTime}`}
             </dd>
           </div>
           <div>
-            <dt className="text-xs font-bold text-[#71829a]">
+            <dt className="text-xs font-bold text-[#1E3A5F]">
               {notice.roomCount && notice.roomCount > 1 ? 'Tổng sức chứa' : 'Sức chứa tối đa'}
             </dt>
             <dd className="mt-1 font-bold text-[#0F2854]">{notice.maxSeats} ghế</dd>
@@ -1901,7 +2153,7 @@ export function EditSingleShiftDialog({
       open
       align="center"
       size="lg"
-      eyebrow="CẤU HÌNH CA THI MF-04"
+      eyebrow="CẬP NHẬT CA THI"
       title="Cập nhật ca thi"
       icon={CalendarDays}
       busy={busy}
@@ -1934,7 +2186,7 @@ export function EditSingleShiftDialog({
         ) : null}
 
         <div className="grid gap-3 sm:grid-cols-2">
-          <label className="grid gap-1.5 text-xs font-bold text-[#52657d]" htmlFor="edit-shift-name">
+          <label className="grid gap-1.5 text-xs font-bold text-[#1E3A5F]" htmlFor="edit-shift-name">
             Tên ca *
             <input
               id="edit-shift-name"
@@ -1944,8 +2196,8 @@ export function EditSingleShiftDialog({
               onChange={(event) => onChangeField('shiftName', event.target.value)}
             />
           </label>
-          <label className="grid gap-1.5 text-xs font-bold text-[#52657d]" htmlFor="edit-shift-room">
-            Phòng Lab *
+          <label className="grid gap-1.5 text-xs font-bold text-[#1E3A5F]" htmlFor="edit-shift-room">
+            Tên phòng *
             <input
               id="edit-shift-room"
               required
@@ -1955,10 +2207,10 @@ export function EditSingleShiftDialog({
             />
           </label>
           <label
-            className="grid gap-1.5 text-xs font-bold text-[#52657d] sm:col-span-2"
+            className="grid gap-1.5 text-xs font-bold text-[#1E3A5F] sm:col-span-2"
             htmlFor="edit-shift-max-seats"
           >
-            Sức chứa tối đa (maxSeats) *
+            Sức chứa tối đa *
             <input
               id="edit-shift-max-seats"
               type="number"
@@ -1969,9 +2221,9 @@ export function EditSingleShiftDialog({
               value={form.maxSeats}
               onChange={(event) => onChangeField('maxSeats', event.target.value)}
             />
-            <span className="text-[11px] font-medium text-[#71829a]">
+            <span className="text-[11px] font-medium text-[#1E3A5F]">
               Sức chứa hiện tại: {shift.maxSeats ?? DEFAULT_SHIFT_CAPACITY} · Đã phát:{' '}
-              {shift.assignedTicketsCount ?? 0} vé · Trần hệ thống: {MAX_SHIFT_CAPACITY}
+              {shift.assignedTicketsCount ?? 0} vé · Tối đa: {MAX_SHIFT_CAPACITY} ghế
             </span>
             {form.maxSeats.trim() !== '' && editCapacityValidation.error ? (
               <span role="alert" className="text-[11px] font-semibold text-[#a43d4b]">
@@ -1996,7 +2248,7 @@ export function EditSingleShiftDialog({
             />
           </div>
           <label
-            className="grid gap-1.5 text-xs font-bold text-[#52657d]"
+            className="grid gap-1.5 text-xs font-bold text-[#1E3A5F]"
             htmlFor="edit-shift-proctor"
           >
             Giám thị *
@@ -2007,7 +2259,7 @@ export function EditSingleShiftDialog({
               value={form.proctorUserId}
               onChange={(event) => onChangeField('proctorUserId', event.target.value)}
             >
-              <option value="">Chọn giám thị</option>
+              <option value="">Chọn Giám thị</option>
               {shift.proctorUserId &&
               !proctorOptions.some((item) => item.userId === shift.proctorUserId) ? (
                 <option value={shift.proctorUserId}>
@@ -2027,7 +2279,7 @@ export function EditSingleShiftDialog({
             </select>
           </label>
           <label
-            className="grid gap-1.5 text-xs font-bold text-[#52657d]"
+            className="grid gap-1.5 text-xs font-bold text-[#1E3A5F]"
             htmlFor="edit-shift-examiner"
           >
             Giám khảo *
@@ -2038,7 +2290,7 @@ export function EditSingleShiftDialog({
               value={form.examinerUserId}
               onChange={(event) => onChangeField('examinerUserId', event.target.value)}
             >
-              <option value="">Chọn giám khảo</option>
+              <option value="">Chọn Giám khảo</option>
               {shift.examinerUserId &&
               !examinerOptions.some((item) => item.userId === shift.examinerUserId) ? (
                 <option value={shift.examinerUserId}>

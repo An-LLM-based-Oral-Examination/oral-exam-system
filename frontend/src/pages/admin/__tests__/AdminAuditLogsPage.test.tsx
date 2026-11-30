@@ -121,7 +121,7 @@ describe('AdminAuditLogsPage', () => {
       </MemoryRouter>,
     )
 
-    const diffButtons = await screen.findAllByRole('button', { name: /Xem diff USER_STATUS_CHANGED/i })
+    const diffButtons = await screen.findAllByRole('button', { name: /Xem chi tiết USER_STATUS_CHANGED/i })
     fireEvent.click(diffButtons[0])
 
     expect(screen.getByRole('dialog')).toBeInTheDocument()
@@ -137,7 +137,7 @@ describe('AdminAuditLogsPage', () => {
       expect(screen.queryByRole('dialog')).toBeNull()
     })
 
-    const jsonDiffButtons = screen.getAllByRole('button', { name: /Xem diff USER_ROLE_CHANGED/i })
+    const jsonDiffButtons = screen.getAllByRole('button', { name: /Xem chi tiết USER_ROLE_CHANGED/i })
     fireEvent.click(jsonDiffButtons[0])
     expect(screen.getByText('student')).toBeInTheDocument()
     expect(screen.getByText('lecturer')).toBeInTheDocument()
@@ -165,7 +165,7 @@ describe('AdminAuditLogsPage', () => {
       </MemoryRouter>,
     )
 
-    const diffButtons = await screen.findAllByRole('button', { name: /Xem diff USER_STATUS_CHANGED/i })
+    const diffButtons = await screen.findAllByRole('button', { name: /Xem chi tiết USER_STATUS_CHANGED/i })
     fireEvent.click(diffButtons[0])
     expect(screen.getByText('Ghi chú cũ')).toBeInTheDocument()
     expect(screen.getByText('Ghi chú mới')).toBeInTheDocument()
@@ -236,7 +236,7 @@ describe('AdminAuditLogsPage', () => {
     })
 
     // Verify all 6 R4 presets in action FilterDropMenu
-    fireEvent.click(screen.getByRole('button', { name: 'Hành động (action)' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Hành động' }))
     const expectedNewPresets = [
       'USERS_BULK_IMPORTED — Import tài khoản hàng loạt',
       'USER_UPDATED — Cập nhật hồ sơ tài khoản',
@@ -249,5 +249,29 @@ describe('AdminAuditLogsPage', () => {
     for (const label of expectedNewPresets) {
       expect(await screen.findByRole('option', { name: label })).toBeInTheDocument()
     }
+  })
+
+  it('M1: highlights sensitive actions distinctly and styles Before/After diff cells in rose and emerald', async () => {
+    render(
+      <MemoryRouter>
+        <AdminAuditLogsPage />
+      </MemoryRouter>,
+    )
+
+    const roleBadge = (await screen.findAllByText('USER_ROLE_CHANGED'))[0]
+    expect(roleBadge).toHaveClass('bg-purple-50', 'text-purple-800')
+    expect(roleBadge).not.toHaveClass('bg-[#edf5fd]')
+
+    const statusBadge = screen.getAllByText('USER_STATUS_CHANGED')[0]
+    expect(statusBadge).toHaveClass('bg-amber-50', 'text-amber-800')
+
+    const cfgBadge = screen.getAllByText('SYSTEM_CONFIG_UPDATED')[0]
+    expect(cfgBadge).toHaveClass('bg-amber-50', 'text-amber-800')
+
+    fireEvent.click(screen.getAllByRole('button', { name: /Xem chi tiết USER_ROLE_CHANGED/i })[0])
+    const beforeCell = screen.getByText('student').closest('td')!
+    const afterCell = screen.getByText('lecturer').closest('td')!
+    expect(beforeCell).toHaveClass('bg-rose-50', 'text-rose-800')
+    expect(afterCell).toHaveClass('bg-emerald-50', 'text-emerald-900')
   })
 })

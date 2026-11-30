@@ -75,7 +75,7 @@ export function UnlockDeviceDialog({
     } catch (submitError) {
       const message = userMessage(
         submitError,
-        'Không thể mở khóa thiết bị BYOD cho vé thi này.',
+        'Không thể mở khóa thiết bị dự thi cho vé thi này.',
       )
       setError(message)
       toast.error(message)
@@ -91,7 +91,7 @@ export function UnlockDeviceDialog({
       size="md"
       variant="calm"
       icon={KeyRound}
-      eyebrow="MỞ KHÓA THIẾT BỊ BYOD · KHẢO THÍ"
+      eyebrow="MỞ KHÓA THIẾT BỊ DỰ THI"
       title="Mở khóa đổi thiết bị cho thí sinh"
       busy={busy}
       onClose={handleClose}
@@ -118,7 +118,7 @@ export function UnlockDeviceDialog({
       }
     >
       <form id="eo-unlock-device-form" onSubmit={handleSubmit} className="space-y-3">
-        <div className="rounded-xl border border-[#d9e8f2] bg-[#F8FBFD] p-3.5 text-xs text-[#52657d]">
+        <div className="rounded-xl border border-[#CBD8E6] bg-[#F8FBFD] p-3.5 text-xs text-[#1E3A5F]">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <strong className="text-sm text-[#0F2854]">
               Ghế #{String(target.seatNumber).padStart(2, '0')} · {target.studentCode}
@@ -128,14 +128,14 @@ export function UnlockDeviceDialog({
               Đã mở khóa: {target.deviceUnlockCount ?? 0} lần
             </span>
           </div>
-          <p className="mt-2 flex items-center gap-1.5 font-mono text-[11px] text-[#245997]">
+          <p className="mt-2 flex items-center gap-1.5 font-mono text-[11px] text-[#1C4D8D]">
             <Laptop className="size-3.5 shrink-0" aria-hidden="true" />
             Thiết bị hiện tại: {target.deviceId || 'Chưa gắn thiết bị'}
           </p>
-          <p className="mt-2 flex items-start gap-1.5 text-[11px] text-[#687a91]">
+          <p className="mt-2 flex items-start gap-1.5 text-[11px] font-medium text-[#1E3A5F]">
             <ShieldAlert className="mt-0.5 size-3.5 shrink-0 text-[#1C4D8D]" aria-hidden="true" />
-            Thao tác chỉ áp dụng khi vé chưa nộp/chưa khóa điểm. Phiên cũ trên máy cũ sẽ bị thu hồi
-            tức thì và hệ thống ghi nhận AuditLog.
+            Thao tác chỉ áp dụng khi vé chưa nộp bài và chưa khóa điểm. Phiên trên máy cũ sẽ được
+            ngắt tức thì và lưu lại trong lịch sử thao tác.
           </p>
         </div>
 
@@ -148,13 +148,13 @@ export function UnlockDeviceDialog({
           </div>
         ) : null}
 
-        <label className="grid gap-1.5 text-xs font-bold text-[#52657d]" htmlFor="unlock-device-reason">
+        <label className="grid gap-1.5 text-xs font-bold text-[#1E3A5F]" htmlFor="unlock-device-reason">
           <span className="flex items-center justify-between gap-2">
-            <span>Lý do mở khóa thiết bị (bắt buộc 10–500 ký tự) *</span>
+            <span>Lý do mở khóa thiết bị *</span>
             <span
               className={cn(
                 'font-mono text-[11px]',
-                trimmedLength > 0 && isLengthInvalid ? 'text-[#a43d4b]' : 'text-[#687a91]',
+                trimmedLength > 0 && isLengthInvalid ? 'text-[#a43d4b]' : 'text-[#1E3A5F]',
               )}
             >
               {trimmedLength}/{MAX_UNLOCK_REASON_LENGTH}

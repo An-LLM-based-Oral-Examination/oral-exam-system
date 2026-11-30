@@ -415,7 +415,7 @@ describe('MF-05 End-to-End Frontend Hardening (Follow-up Ordering, Score Compens
 
     render(<RouterProvider router={router} />)
 
-    const textarea = await screen.findByLabelText(/Transcript để kiểm tra và chỉnh sửa/i)
+    const textarea = await screen.findByLabelText(/Nội dung trả lời để kiểm tra và chỉnh sửa/i)
     expect((textarea as HTMLTextAreaElement).value).toContain('PUT có tính idempotent')
 
     fireEvent.click(screen.getByRole('button', { name: /^Nộp bài$/i }))

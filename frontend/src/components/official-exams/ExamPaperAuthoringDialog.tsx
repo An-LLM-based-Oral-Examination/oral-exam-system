@@ -390,7 +390,7 @@ export function ExamPaperAuthoringDialog({
               <p className="text-sm font-bold text-[#1C4D8D]">
                 {completed}/{slots.length} câu hoàn chỉnh
               </p>
-              <p className="mt-1 text-xs text-[#5b6b84]">
+              <p className="mt-1 text-xs text-[#1E3A5F]">
                 {difficulties
                   .map(
                     (d) =>
@@ -414,7 +414,7 @@ export function ExamPaperAuthoringDialog({
           </DialogFooter>
         }
       >
-        <div className="min-w-0 border-b border-[#82aedb]/55 bg-[#F4FBFD] p-3.5">
+        <div className="min-w-0 border-b border-[#9EB7D2] bg-[#F4FBFD] p-3.5">
           <label htmlFor="exam-paper-code" className={fieldLabelClass(Boolean(codeError))}>
             Mã đề
           </label>
@@ -424,7 +424,7 @@ export function ExamPaperAuthoringDialog({
               className={cn(
                 ds.field,
                 'h-10 min-w-0',
-                draftId && 'bg-slate-50 text-[#5b6b84]',
+                draftId && 'bg-[#F4F8FC] text-[#1E3A5F]',
               )}
               value={code}
               readOnly={Boolean(draftId)}
@@ -438,23 +438,23 @@ export function ExamPaperAuthoringDialog({
               }}
             />
             <div
-              className="flex h-10 min-w-0 items-center justify-evenly gap-2 rounded-xl border border-[#82aedb]/75 bg-white px-3 text-xs"
+              className="flex h-10 min-w-0 items-center justify-evenly gap-2 rounded-xl border border-[#9EB7D2] bg-white px-3 text-xs"
               aria-label="Cấu trúc bộ đề"
             >
               <span className="font-bold whitespace-nowrap text-[#1C4D8D]">
                 {blueprint.totalQuestions} câu · {blueprint.durationMinutes} phút
               </span>
-              <span className="h-4 w-px bg-[#82aedb]/40" aria-hidden="true" />
-              <span className="rounded-full border border-[#a9dfc7] bg-[#eaf8f1] px-2 py-1 font-semibold whitespace-nowrap text-[#16836a]">
+              <span className="h-4 w-px bg-[#CBD8E6]" aria-hidden="true" />
+              <span className="rounded-full border border-[#a9dfc7] bg-[#eaf8f1] px-2 py-1 font-semibold whitespace-nowrap text-[#14765e]">
                 Dễ {blueprint.easyCount}
               </span>
-              <span className="rounded-full border border-[#eed39a] bg-[#fff4df] px-2 py-1 font-semibold whitespace-nowrap text-[#a5660e]">
+              <span className="rounded-full border border-[#eed39a] bg-[#fff4df] px-2 py-1 font-semibold whitespace-nowrap text-[#855209]">
                 TB {blueprint.mediumCount}
               </span>
-              <span className="rounded-full border border-[#efbdc6] bg-[#fdf0f2] px-2 py-1 font-semibold whitespace-nowrap text-[#c2415b]">
+              <span className="rounded-full border border-[#efbdc6] bg-[#fdf0f2] px-2 py-1 font-semibold whitespace-nowrap text-[#b8344b]">
                 Khó {blueprint.hardCount}
               </span>
-              <span className="font-semibold whitespace-nowrap text-[#5b6b84]">
+              <span className="font-semibold whitespace-nowrap text-[#1E3A5F]">
                 {blueprint.cloIds.length} CLO
               </span>
             </div>
@@ -520,8 +520,8 @@ export function ExamPaperAuthoringDialog({
                 <>
                   <strong>Vượt ngưỡng trùng chờ duyệt (&gt; 70%):</strong> Bộ đề đang chọn{' '}
                   {yellowOverlap.yellowCount}/{yellowOverlap.total} câu ({yellowOverlap.percent}%)
-                  đang được giảng viên khác chọn chờ duyệt. Khi gửi duyệt, hệ thống sẽ từ chối (HTTP
-                  422) — hãy thay thế bớt bằng câu khác hoặc soạn câu mới.
+                  đang được giảng viên khác chọn chờ duyệt. Khi gửi duyệt, hệ thống sẽ từ chối —
+                  hãy thay thế bớt bằng câu khác hoặc soạn câu mới.
                 </>
               ) : (
                 <>
@@ -536,7 +536,7 @@ export function ExamPaperAuthoringDialog({
         {paper?.reviewNotes && ['NEEDS_REVISION', 'REJECTED'].includes(paper.status) && (
           <section className="mx-4 mt-3 rounded-xl border border-[#f3d19a] bg-[#fff8eb] p-4">
             <h3 className="text-sm font-bold text-[#92600c]">Phản hồi trưởng bộ môn</h3>
-            <p className="mt-1 text-sm wrap-anywhere whitespace-pre-wrap text-[#5b6b84]">
+            <p className="mt-1 text-sm wrap-anywhere whitespace-pre-wrap text-[#1E3A5F]">
               {paper.reviewNotes}
             </p>
           </section>
@@ -546,7 +546,7 @@ export function ExamPaperAuthoringDialog({
             role="tablist"
             aria-label="Các câu đang soạn"
             aria-orientation="vertical"
-            className="grid min-w-0 grid-cols-2 content-start gap-2 border-b border-[#82aedb]/55 bg-[#F8FBFD] p-3 md:grid-cols-1 md:border-r md:border-b-0"
+            className="grid min-w-0 grid-cols-2 content-start gap-2 border-b border-[#9EB7D2] bg-[#F8FBFD] p-3 md:grid-cols-1 md:border-r md:border-b-0"
           >
             {slots.map((s, i) => {
               const filled = touched(s.question)
@@ -564,18 +564,18 @@ export function ExamPaperAuthoringDialog({
               const state = !filled
                 ? {
                     label: 'Chưa soạn',
-                    tone: 'border-slate-200 bg-slate-100 text-[#64748b]',
+                    tone: 'border-[#CBD8E6] bg-[#EEF3F8] text-[#1E3A5F]',
                     icon: Circle,
                   }
                 : complete
                   ? {
                       label: 'Hoàn chỉnh',
-                      tone: 'border-[#a9dfc7] bg-[#eaf8f1] text-[#16836a]',
+                      tone: 'border-[#a9dfc7] bg-[#eaf8f1] text-[#14765e]',
                       icon: CheckCircle2,
                     }
                   : {
                       label: missingContent ? 'Thiếu nội dung' : 'Thiếu barem',
-                      tone: 'border-[#eed39a] bg-[#fff4df] text-[#a5660e]',
+                      tone: 'border-[#eed39a] bg-[#fff4df] text-[#855209]',
                       icon: CircleAlert,
                     }
               return (
@@ -608,14 +608,14 @@ export function ExamPaperAuthoringDialog({
                   }}
                   className={cn(
                     'w-full max-w-full min-w-0 overflow-hidden rounded-xl border px-3 py-3 text-left focus-visible:outline-2 focus-visible:outline-[#1C4D8D]',
-                    index === i ? 'border-[#4988C4] bg-[#DCEEF9]' : 'border-[#82aedb]/40 bg-white',
+                    index === i ? 'border-[#4988C4] bg-[#DCEEF9]' : 'border-[#7290B0] bg-white',
                   )}
                 >
                   <span className="flex flex-wrap items-center gap-2">
                     <strong className="text-sm text-[#0F2854]">Câu {i + 1}</strong>
                     <QuestionDifficultyBadge difficulty={s.difficulty} />
                   </span>
-                  <span className="mt-1.5 block max-w-full truncate text-xs text-[#5b6b84]">
+                  <span className="mt-1.5 block max-w-full truncate text-xs text-[#1E3A5F]">
                     {s.question.title || 'Chưa có câu hỏi'}
                   </span>
                   <span
@@ -701,14 +701,14 @@ export function ExamPaperAuthoringDialog({
               </DialogFooter>
             }
           >
-            <p className="mb-2 text-sm text-[#5b6b84]">
+            <p className="mb-2 text-sm text-[#1E3A5F]">
               Chọn vị trí cho câu mới. Câu hiện tại chỉ được thay khi bạn xác nhận.
             </p>
             <div className="space-y-2">
               {replacement.map((p, i) => (
                 <div
                   key={i}
-                  className="min-w-0 rounded-2xl border border-[#82aedb]/55 bg-white p-4 shadow-sm"
+                  className="min-w-0 rounded-2xl border border-[#9EB7D2] bg-white p-4 shadow-sm"
                 >
                   <div className="mb-1 flex items-center justify-between gap-2">
                     <span className={fieldLabelClass()}>Câu hỏi mới</span>
@@ -787,11 +787,11 @@ export function ExamPaperAuthoringDialog({
               </DialogFooter>
             }
           >
-            <section className="mb-3 space-y-3 rounded-2xl border border-[#82aedb]/55 bg-white p-4">
+            <section className="mb-3 space-y-3 rounded-2xl border border-[#9EB7D2] bg-white p-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h3 className="text-sm font-bold text-[#0F2854]">Câu hỏi cần tạo</h3>
-                  <p className="mt-1 text-xs text-[#5b6b84]">
+                  <p className="mt-1 text-xs text-[#1E3A5F]">
                     Theo độ khó và phạm vi CLO được giao.
                   </p>
                 </div>
@@ -813,12 +813,12 @@ export function ExamPaperAuthoringDialog({
                     <QuestionDifficultyBadge difficulty={difficulty} />
                     <p className="mt-1 text-base font-bold text-[#0F2854] tabular-nums">
                       {remaining.filter((s) => s.difficulty === difficulty).length}{' '}
-                      <span className="text-xs font-medium text-[#5b6b84]">câu</span>
+                      <span className="text-xs font-medium text-[#1E3A5F]">câu</span>
                     </p>
                   </div>
                 ))}
               </div>
-              <p className="border-t border-[#82aedb]/35 pt-3 text-xs leading-relaxed text-[#5b6b84]">
+              <p className="border-t border-[#CBD8E6] pt-3 text-xs leading-relaxed text-[#1E3A5F]">
                 AI chỉ điền các câu còn trống. Câu đã soạn được giữ nguyên.
               </p>
             </section>
@@ -832,7 +832,7 @@ export function ExamPaperAuthoringDialog({
               rows={2}
               className="min-h-[calc(2lh+1.25rem+2px)]"
             />
-            <p className="mt-2 text-xs leading-relaxed text-[#5b6b84]">
+            <p className="mt-2 text-xs leading-relaxed text-[#1E3A5F]">
               Rà soát nội dung, đáp án mẫu và barem sau khi AI tạo xong.
             </p>
             {aiError && (
@@ -896,7 +896,7 @@ export function ExamPaperAuthoringDialog({
             </DialogFooter>
           }
         >
-          <p className="text-sm text-[#5b6b84]">
+          <p className="text-sm text-[#1E3A5F]">
             {confirmClose
               ? 'Nội dung vừa chỉnh sửa sẽ không được lưu.'
               : 'Vị trí câu hỏi sẽ trở về trống và giữ nguyên độ khó theo cấu trúc.'}

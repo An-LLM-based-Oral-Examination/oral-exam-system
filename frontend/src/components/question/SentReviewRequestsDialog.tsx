@@ -92,7 +92,7 @@ export function SentReviewRequestsDialog({
         ) : undefined
       }
       beforeBody={
-        <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-[#82aedb]/55 bg-white px-5 py-3">
+        <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-[#9EB7D2] bg-white px-5 py-3">
           <FilterDropMenu
             label="Lọc môn trong lịch sử"
             value={courseId}
@@ -163,7 +163,7 @@ export function SentReviewRequestsDialog({
           <>
             <DividedList
               as="div"
-              className="overflow-hidden rounded-2xl border border-[#82aedb]/55 bg-white"
+              className="overflow-hidden rounded-2xl border border-[#9EB7D2] bg-white"
             >
               {data.items.map((request) => (
                 <div key={request.id} className="min-w-0 space-y-3 px-4 py-4 sm:px-5">
@@ -175,21 +175,21 @@ export function SentReviewRequestsDialog({
                           className={cn(
                             ds.infoChip,
                             request.status === 'COMPLETED'
-                              ? 'border-[#b7e4cf] bg-[#e8f8f1] text-[#16836a]'
+                              ? 'border-[#b7e4cf] bg-[#e8f8f1] text-[#14765e]'
                               : request.status === 'PENDING'
                                 ? 'border-[#efdbaf] bg-[#fff8e8] text-[#925812]'
-                                : 'border-[#82aedb]/55 bg-[#E7F3FB] text-[#1C4D8D]',
+                                : 'border-[#9EB7D2] bg-[#E7F3FB] text-[#1C4D8D]',
                           )}
                         >
                           {statuses.find((item) => item.value === request.status)?.label ??
                             request.status}
                         </span>
-                        <span className="text-sm text-[#5b6b84]">{request.total} câu hỏi</span>
+                        <span className="text-sm text-[#1E3A5F]">{request.total} câu hỏi</span>
                       </div>
                       <p className="mt-2 text-base font-bold wrap-anywhere text-[#0F2854]">
                         {request.courseName}
                       </p>
-                      <p className="mt-1 text-sm text-[#7d8fa3]">
+                      <p className="mt-1 text-sm text-[#1E3A5F]">
                         Gửi{' '}
                         {request.submittedAt
                           ? new Date(request.submittedAt).toLocaleString('vi-VN')
@@ -206,11 +206,11 @@ export function SentReviewRequestsDialog({
                       </button>
                     )}
                   </div>
-                  <p className="text-sm wrap-anywhere whitespace-pre-wrap text-[#5b6b84]">
+                  <p className="text-sm wrap-anywhere whitespace-pre-wrap text-[#1E3A5F]">
                     {request.notes || 'Không có ghi chú.'}
                   </p>
                   <div className="space-y-1.5">
-                    <div className="flex items-center justify-between gap-3 text-xs text-[#5b6b84]">
+                    <div className="flex items-center justify-between gap-3 text-xs text-[#1E3A5F]">
                       <span>Tiến độ duyệt</span>
                       <span className="font-bold text-[#1C4D8D] tabular-nums">
                         {request.total - request.pending}/{request.total} câu đã xử lý
@@ -229,12 +229,12 @@ export function SentReviewRequestsDialog({
                       {request.pending} chờ duyệt
                     </span>
                     <span
-                      className={cn(ds.infoChip, 'border-[#b7e4cf] bg-[#e8f8f1] text-[#16836a]')}
+                      className={cn(ds.infoChip, 'border-[#b7e4cf] bg-[#e8f8f1] text-[#14765e]')}
                     >
                       {request.approved} đã duyệt
                     </span>
                     <span
-                      className={cn(ds.infoChip, 'border-[#82aedb]/55 bg-[#E7F3FB] text-[#1C4D8D]')}
+                      className={cn(ds.infoChip, 'border-[#9EB7D2] bg-[#E7F3FB] text-[#1C4D8D]')}
                     >
                       {request.needsRevision} cần chỉnh sửa
                     </span>

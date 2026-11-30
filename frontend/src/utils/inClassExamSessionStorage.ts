@@ -6,7 +6,52 @@ const ACTIVE_SHIFT_ID_KEY = 'inClassExam.activeShiftId.v1'
 const COMPLETED_KEY = 'inClassExam.completedShiftIds.v1'
 const DRAFT_KEY = 'inClassExam.drafts.v1'
 
+const LEGACY_DEV_USER_IDS: Record<string, string> = {
+  'usr-stu-01': '00000000-0000-0000-0000-000000000005',
+  '44444444-4444-4444-4444-444444444444': '00000000-0000-0000-0000-000000000005',
+  'usr-ins-01': '22222222-2222-2222-2222-222222222222',
+  'usr-adm-01': '11111111-1111-1111-1111-111111111111',
+}
+
+function resolveCurrentUserId(explicitUserId?: string | null): string | null {
+  if (typeof explicitUserId === 'string' && explicitUserId.trim()) {
+    return explicitUserId.trim()
+  }
+  try {
+    const raw = sessionStorage.getItem('user_profile')
+    if (!raw) return null
+    const parsed = safeJsonParse<{ id?: unknown } | null>(raw, null)
+    const id = typeof parsed?.id === 'string' ? parsed.id.trim() : ''
+    if (!id) return null
+    return import.meta.env.DEV ? (LEGACY_DEV_USER_IDS[id] ?? id) : id
+  } catch {
+    return null
+  }
+}
+
+function resolveStorageScope(userId?: string | null): string {
+  return resolveCurrentUserId(userId) ?? 'anonymous'
+}
+
+function getDraftStorageKey(userId?: string | null): string {
+  return `${DRAFT_KEY}:${resolveStorageScope(userId)}`
+}
+
+function getCompletedStorageKey(userId?: string | null): string {
+  return `${COMPLETED_KEY}:${resolveStorageScope(userId)}`
+}
+
+function purgeLegacyUnscopedKeys() {
+  try {
+    localStorage.removeItem(DRAFT_KEY)
+    localStorage.removeItem(COMPLETED_KEY)
+  } catch {
+    // Ignore storage access errors
+  }
+}
+
 export type InClassExamSessionPayload = {
+  userId?: string | null
   shift: InClassShift
   questions: StudentExamQuestion[]
   /** Epoch ms — nguồn dự phòng nếu thiếu examEndsAt. */
@@ -27,16 +72,23 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null
 }
 
-export function saveInClassExamSession(payload: InClassExamSessionPayload) {
-  sessionStorage.setItem(STORAGE_KEY, JSON.stringify(payload))
+export function saveInClassExamSession(payload: InClassExamSessionPayload, userId?: string | null) {
+  const scopedUserId = resolveCurrentUserId(payload.userId ?? userId)
+  sessionStorage.setItem(
+    STORAGE_KEY,
+    JSON.stringify({
+      ...payload,
+      ...(scopedUserId ? { userId: scopedUserId } : {}),
+    }),
+  )
   if (payload.shift?.id?.trim()) {
     sessionStorage.setItem(ACTIVE_SHIFT_ID_KEY, payload.shift.id.trim())
   }
 }
 
-export function loadActiveInClassShiftId(): string | null {
+export function loadActiveInClassShiftId(userId?: string | null): string | null {
   try {
-    const fromSession = loadInClassExamSession()?.shift?.id?.trim()
+    const fromSession = loadInClassExamSession(userId)?.shift?.id?.trim()
     if (fromSession) return fromSession
     const raw = sessionStorage.getItem(ACTIVE_SHIFT_ID_KEY)?.trim()
     return raw || null
@@ -45,18 +97,24 @@ export function loadActiveInClassShiftId(): string | null {
   }
 }
 
-export function loadInClassExamSession(): InClassExamSessionPayload | null {
+export function loadInClassExamSession(userId?: string | null): InClassExamSessionPayload | null {
   try {
     const raw = sessionStorage.getItem(STORAGE_KEY)
     if (!raw) return null
     const parsed = safeJsonParse<unknown>(raw, null)
     if (!isRecord(parsed) || !isRecord(parsed.shift) || !Array.isArray(parsed.questions)) return null
+    const currentUserId = resolveCurrentUserId(userId)
+    const payloadUserId = typeof parsed.userId === 'string' && parsed.userId.trim() ? parsed.userId.trim() : null
+    if (currentUserId && payloadUserId && payloadUserId !== currentUserId) {
+      return null
+    }
     const startedAt = typeof parsed.startedAt === 'number' ? parsed.startedAt : Date.now()
     const examEndsAt =
       typeof parsed.examEndsAt === 'number' && Number.isFinite(parsed.examEndsAt)
         ? parsed.examEndsAt
         : startedAt + 20 * 60 * 1000
     return {
+      userId: payloadUserId,
       shift: parsed.shift as unknown as InClassShift,
       questions: parsed.questions as unknown as StudentExamQuestion[],
       startedAt,
@@ -71,11 +129,13 @@ export function loadInClassExamSession(): InClassExamSessionPayload | null {
 export function clearInClassExamSession() {
   sessionStorage.removeItem(STORAGE_KEY)
   sessionStorage.removeItem(ACTIVE_SHIFT_ID_KEY)
+  purgeLegacyUnscopedKeys()
 }
 
-function readDraftMap(): Record<string, InClassExamDraftPayload> {
+function readDraftMap(userId?: string | null): Record<string, InClassExamDraftPayload> {
+  purgeLegacyUnscopedKeys()
   try {
-    const raw = localStorage.getItem(DRAFT_KEY)
+    const raw = localStorage.getItem(getDraftStorageKey(userId))
     if (!raw) return {}
     const parsed = safeJsonParse<unknown>(raw, null)
     if (!isRecord(parsed)) return {}
@@ -112,9 +172,10 @@ export function saveInClassExamDrafts(
     submittedKeys?: Record<string, boolean>
     questionIndex: number
   },
+  userId?: string | null,
 ) {
   if (!shiftId.trim()) return
-  const all = readDraftMap()
+  const all = readDraftMap(userId)
   const prevSubmitted = all[shiftId]?.submittedKeys ?? {}
   all[shiftId] = {
     drafts: payload.drafts,
@@ -124,25 +185,29 @@ export function saveInClassExamDrafts(
     questionIndex: payload.questionIndex,
     updatedAt: Date.now(),
   }
-  localStorage.setItem(DRAFT_KEY, JSON.stringify(all))
+  localStorage.setItem(getDraftStorageKey(userId), JSON.stringify(all))
 }
 
-export function loadInClassExamDrafts(shiftId: string): InClassExamDraftPayload | null {
+export function loadInClassExamDrafts(
+  shiftId: string,
+  userId?: string | null,
+): InClassExamDraftPayload | null {
   if (!shiftId.trim()) return null
-  return readDraftMap()[shiftId] ?? null
+  return readDraftMap(userId)[shiftId] ?? null
 }
 
-export function clearInClassExamDrafts(shiftId: string) {
+export function clearInClassExamDrafts(shiftId: string, userId?: string | null) {
   if (!shiftId.trim()) return
-  const all = readDraftMap()
+  const all = readDraftMap(userId)
   if (!(shiftId in all)) return
   delete all[shiftId]
-  localStorage.setItem(DRAFT_KEY, JSON.stringify(all))
+  localStorage.setItem(getDraftStorageKey(userId), JSON.stringify(all))
 }
 
-function readCompletedShiftIds(): Set<string> {
+function readCompletedShiftIds(userId?: string | null): Set<string> {
+  purgeLegacyUnscopedKeys()
   try {
-    const raw = localStorage.getItem(COMPLETED_KEY)
+    const raw = localStorage.getItem(getCompletedStorageKey(userId))
     if (!raw) return new Set()
     const parsed = safeJsonParse<unknown>(raw, null)
     if (!Array.isArray(parsed)) return new Set()
@@ -152,19 +217,19 @@ function readCompletedShiftIds(): Set<string> {
   }
 }
 
-export function markInClassShiftCompleted(shiftId: string) {
+export function markInClassShiftCompleted(shiftId: string, userId?: string | null) {
   if (!shiftId.trim()) return
-  const next = readCompletedShiftIds()
+  const next = readCompletedShiftIds(userId)
   next.add(shiftId)
-  localStorage.setItem(COMPLETED_KEY, JSON.stringify([...next]))
-  clearInClassExamDrafts(shiftId)
+  localStorage.setItem(getCompletedStorageKey(userId), JSON.stringify([...next]))
+  clearInClassExamDrafts(shiftId, userId)
 }
 
-export function clearCompletedInClassShift(shiftId: string) {
+export function clearCompletedInClassShift(shiftId: string, userId?: string | null) {
   if (!shiftId.trim()) return
-  const next = readCompletedShiftIds()
+  const next = readCompletedShiftIds(userId)
   if (!next.delete(shiftId)) return
-  localStorage.setItem(COMPLETED_KEY, JSON.stringify([...next]))
+  localStorage.setItem(getCompletedStorageKey(userId), JSON.stringify([...next]))
 }
 
 function isServerSubmitted(status?: string | null) {
@@ -181,8 +246,11 @@ function isServerSubmitted(status?: string | null) {
 }
 
 /** Chỉ hiện “đã nộp” local khi máy chủ cũng đã chốt, hoặc đang chờ đồng bộ sau lần nộp vừa xong. */
-export function applyCompletedInClassShifts(shifts: InClassShift[]): InClassShift[] {
-  const completed = readCompletedShiftIds()
+export function applyCompletedInClassShifts(
+  shifts: InClassShift[],
+  userId?: string | null,
+): InClassShift[] {
+  const completed = readCompletedShiftIds(userId)
   if (completed.size === 0) return shifts
   return shifts.map((shift) => {
     if (!completed.has(shift.id)) return shift
@@ -195,8 +263,9 @@ export function applyCompletedInClassShifts(shifts: InClassShift[]): InClassShif
 export async function reconcileCompletedInClassShifts(
   shifts: InClassShift[],
   finish: (shiftId: string) => Promise<void>,
+  userId?: string | null,
 ): Promise<void> {
-  const completed = readCompletedShiftIds()
+  const completed = readCompletedShiftIds(userId)
   if (completed.size === 0) return
 
   await Promise.all(
@@ -205,7 +274,7 @@ export async function reconcileCompletedInClassShifts(
       try {
         await finish(shift.id)
       } catch {
-        clearCompletedInClassShift(shift.id)
+        clearCompletedInClassShift(shift.id, userId)
       }
     }),
   )

@@ -44,6 +44,12 @@ function getActionBadgeClass(action: string): string {
   if (upper.includes('DELETED') || upper.includes('DELETE') || upper.includes('RESET')) {
     return adminUi.badgeDanger
   }
+  if (upper === 'USER_ROLE_CHANGED') {
+    return 'inline-flex items-center gap-1 rounded-full border border-purple-300 bg-purple-50 px-2.5 py-0.5 text-xs font-semibold text-purple-800'
+  }
+  if (upper === 'USER_STATUS_CHANGED' || upper === 'SYSTEM_CONFIG_UPDATED') {
+    return adminUi.badgeWarning
+  }
   return adminUi.badgeInfo
 }
 
@@ -248,7 +254,7 @@ export function AdminAuditLogsPage() {
           >
             <RefreshCw
               className={cn('size-4 motion-reduce:animate-none', loading && 'animate-spin')}
-              strokeWidth={1.75}
+              strokeWidth={1.9}
               aria-hidden="true"
             />
             Làm mới
@@ -264,10 +270,10 @@ export function AdminAuditLogsPage() {
 
       <section className={adminUi.card}>
         {/* Filter Bar */}
-        <div className="space-y-3 border-b border-slate-200 bg-[#f8fbfe] p-4 sm:p-5">
+        <div className="space-y-3 border-b border-[#CBD8E6] bg-[#f8fbfe] p-4 sm:p-5">
           <div className="grid gap-3 md:grid-cols-3">
             <FilterDropMenu
-              label="Thực thể (entity_name)"
+              label="Thực thể"
               value={entityFilter}
               options={entityMenuOptions}
               onChange={(nextEntity) => {
@@ -279,7 +285,7 @@ export function AdminAuditLogsPage() {
             />
 
             <FilterDropMenu
-              label="Hành động (action)"
+              label="Hành động"
               value={actionFilter}
               options={actionMenuOptions}
               onChange={(nextAction) => {
@@ -421,14 +427,14 @@ export function AdminAuditLogsPage() {
                 <tbody className={adminUi.tbody}>
                   {logs.map((log) => (
                     <tr key={log.id} className={adminUi.tr}>
-                      <td className="px-5 py-3.5 text-[13px] font-medium whitespace-nowrap text-slate-700 tabular-nums">
+                      <td className="px-5 py-3.5 text-[13px] font-medium whitespace-nowrap text-[#1E3A5F] tabular-nums">
                         {formatDateTime(log.createdAt)}
                       </td>
                       <td className="px-4 py-3.5">
                         <p className="text-sm font-semibold text-[#0F2854]">
                           {log.userFullName || 'Hệ thống'}
                         </p>
-                        <p className="mt-0.5 text-[13px] text-slate-600">
+                        <p className="mt-0.5 text-[13px] text-[#1E3A5F]">
                           {log.userEmail || log.ipAddress || '—'}
                         </p>
                       </td>
@@ -442,26 +448,26 @@ export function AdminAuditLogsPage() {
                           {log.entityName}
                         </p>
                         {log.entityId ? (
-                          <p className="mt-0.5 max-w-[140px] truncate font-mono text-xs text-slate-600">
+                          <p className="mt-0.5 max-w-[140px] truncate font-mono text-xs text-[#1E3A5F]">
                             {log.entityId}
                           </p>
                         ) : null}
                       </td>
-                      <td className="max-w-xs px-4 py-3.5 text-[13px] text-slate-700">
+                      <td className="max-w-xs px-4 py-3.5 text-[13px] text-[#1E3A5F]">
                         <p className="truncate">{summarizeAuditDiff(log.oldValues, log.newValues)}</p>
                       </td>
                       <td className="px-5 py-3.5 text-right">
                         <button
                           type="button"
-                          aria-label={`Xem diff ${log.action} ${log.entityName}`}
+                          aria-label={`Xem chi tiết ${log.action} ${log.entityName}`}
                           onClick={() => {
                             setSelectedLog(log)
                             setShowRawPayload(false)
                           }}
                           className={adminUi.btnRowPrimary}
                         >
-                          <Eye className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-                          Xem diff
+                          <Eye className="size-3.5" strokeWidth={1.9} aria-hidden="true" />
+                          Xem chi tiết
                         </button>
                       </td>
                     </tr>
@@ -478,7 +484,7 @@ export function AdminAuditLogsPage() {
                     <span className={cn(getActionBadgeClass(log.action), 'font-mono')}>
                       {log.action}
                     </span>
-                    <span className="text-xs font-medium text-slate-600 tabular-nums">
+                    <span className="text-xs font-medium text-[#1E3A5F] tabular-nums">
                       {formatDateTime(log.createdAt)}
                     </span>
                   </div>
@@ -486,26 +492,26 @@ export function AdminAuditLogsPage() {
                     {log.entityName}
                     {log.entityId ? ` · ${log.entityId}` : ''}
                   </p>
-                  <p className="mt-1 flex items-start gap-1.5 text-[13px] text-slate-600">
-                    <UserRound className="mt-0.5 size-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                  <p className="mt-1 flex items-start gap-1.5 text-[13px] text-[#1E3A5F]">
+                    <UserRound className="mt-0.5 size-4 shrink-0" strokeWidth={1.9} aria-hidden="true" />
                     <span className="min-w-0 break-all [overflow-wrap:anywhere]">
                       {log.userFullName || 'Hệ thống'} ({log.userEmail || '—'})
                     </span>
                   </p>
-                  <p className="mt-2 text-[13px] text-slate-700">
+                  <p className="mt-2 text-[13px] text-[#1E3A5F]">
                     {summarizeAuditDiff(log.oldValues, log.newValues)}
                   </p>
                   <button
                     type="button"
-                    aria-label={`Xem diff ${log.action} ${log.entityName}`}
+                    aria-label={`Xem chi tiết ${log.action} ${log.entityName}`}
                     onClick={() => {
                       setSelectedLog(log)
                       setShowRawPayload(false)
                     }}
                     className={cn(adminUi.btnMobilePrimary, 'mt-3 w-full')}
                   >
-                    <Eye className="size-4" strokeWidth={1.75} aria-hidden="true" />
-                    Xem diff
+                    <Eye className="size-4" strokeWidth={1.9} aria-hidden="true" />
+                    Xem chi tiết
                   </button>
                 </article>
               ))}
@@ -530,7 +536,7 @@ export function AdminAuditLogsPage() {
         variant="calm"
         icon={FileText}
         eyebrow="Chi tiết thay đổi"
-        title={selectedLog ? `${selectedLog.action} · ${selectedLog.entityName}` : 'Chi tiết diff'}
+        title={selectedLog ? `${selectedLog.action} · ${selectedLog.entityName}` : 'Chi tiết thay đổi'}
         size="lg"
         footer={
           <DialogFooter variant="calm">
@@ -546,29 +552,29 @@ export function AdminAuditLogsPage() {
       >
         {selectedLog && activeDiff ? (
           <div className="space-y-3">
-            <dl className="grid grid-cols-1 gap-3 rounded-xl border border-slate-300 bg-[#f7fafd] p-4 text-[13px] sm:grid-cols-2">
+            <dl className="grid grid-cols-1 gap-3 rounded-xl border border-[#94A3B8] bg-[#f7fafd] p-4 text-[13px] sm:grid-cols-2">
               <div>
-                <dt className="text-xs font-semibold text-slate-600">Thời điểm</dt>
+                <dt className="text-xs font-semibold text-[#1E3A5F]">Thời điểm</dt>
                 <dd className="mt-0.5 font-semibold text-[#0F2854] tabular-nums">
                   {formatDateTime(selectedLog.createdAt)}
                 </dd>
               </div>
               <div>
-                <dt className="text-xs font-semibold text-slate-600">Người thực hiện</dt>
+                <dt className="text-xs font-semibold text-[#1E3A5F]">Người thực hiện</dt>
                 <dd className="mt-0.5 break-all [overflow-wrap:anywhere] font-semibold text-[#0F2854]">
                   {selectedLog.userFullName || 'Hệ thống'}{' '}
                   {selectedLog.userEmail ? `(${selectedLog.userEmail})` : ''}
                 </dd>
               </div>
               <div>
-                <dt className="text-xs font-semibold text-slate-600">Thực thể / Entity ID</dt>
+                <dt className="text-xs font-semibold text-[#1E3A5F]">Đối tượng / Mã bản ghi</dt>
                 <dd className="mt-0.5 break-all [overflow-wrap:anywhere] font-mono text-[#0F2854]">
                   {selectedLog.entityName}
                   {selectedLog.entityId ? ` · ${selectedLog.entityId}` : ''}
                 </dd>
               </div>
               <div>
-                <dt className="text-xs font-semibold text-slate-600">Địa chỉ IP</dt>
+                <dt className="text-xs font-semibold text-[#1E3A5F]">Địa chỉ IP</dt>
                 <dd className="mt-0.5 font-mono font-medium text-[#0F2854] tabular-nums">
                   {selectedLog.ipAddress || '—'}
                 </dd>
@@ -600,7 +606,7 @@ export function AdminAuditLogsPage() {
             ) : null}
 
             {activeDiff.rows.length > 0 ? (
-              <div className="overflow-x-auto rounded-xl border border-slate-300 bg-white">
+              <div className="overflow-x-auto rounded-xl border border-[#9EB7D2] bg-white">
                 <table className="w-full text-left text-[13px]">
                   <thead className={adminUi.thead}>
                     <tr>
@@ -613,6 +619,14 @@ export function AdminAuditLogsPage() {
                   <tbody className={adminUi.tbody}>
                     {activeDiff.rows.map((row) => {
                       const meta = CHANGE_BADGE_META[row.change]
+                      const beforeCellClass =
+                        row.change === 'changed' || row.change === 'removed'
+                          ? 'bg-rose-50 text-rose-800'
+                          : 'text-[#1E3A5F]'
+                      const afterCellClass =
+                        row.change === 'changed' || row.change === 'added'
+                          ? 'bg-emerald-50 font-semibold text-emerald-900'
+                          : 'text-[#1E3A5F]'
                       return (
                         <tr key={row.field}>
                           <td className="px-3.5 py-2.5 font-mono font-semibold text-[#0F2854]">
@@ -621,10 +635,20 @@ export function AdminAuditLogsPage() {
                           <td className="px-3.5 py-2.5">
                             <span className={meta.className}>{meta.label}</span>
                           </td>
-                          <td className="max-w-[200px] px-3.5 py-2.5 font-mono text-slate-600 break-all">
+                          <td
+                            className={cn(
+                              'max-w-[200px] px-3.5 py-2.5 font-mono break-all',
+                              beforeCellClass,
+                            )}
+                          >
                             {row.before ?? '—'}
                           </td>
-                          <td className="max-w-[200px] px-3.5 py-2.5 font-mono font-semibold text-[#0F2854] break-all">
+                          <td
+                            className={cn(
+                              'max-w-[200px] px-3.5 py-2.5 font-mono break-all',
+                              afterCellClass,
+                            )}
+                          >
                             {row.after ?? '—'}
                           </td>
                         </tr>
@@ -646,18 +670,18 @@ export function AdminAuditLogsPage() {
                   onClick={() => setShowRawPayload((prev) => !prev)}
                   className={adminUi.btnSecondary}
                 >
-                  {showRawPayload ? 'Ẩn dữ liệu gốc' : 'Xem dữ liệu gốc (Raw)'}
+                  {showRawPayload ? 'Ẩn dữ liệu gốc' : 'Xem dữ liệu gốc'}
                 </button>
                 {showRawPayload ? (
                   <div className="mt-2 grid gap-3 sm:grid-cols-2">
-                    <div className="min-w-0 rounded-xl border border-slate-300 bg-[#f7fafd] p-3">
-                      <p className="text-xs font-semibold text-slate-600">oldValues</p>
+                    <div className="min-w-0 rounded-xl border border-[#94A3B8] bg-[#f7fafd] p-3">
+                      <p className="text-xs font-semibold text-[#1E3A5F]">Dữ liệu trước</p>
                       <pre className="mt-1.5 overflow-x-auto break-words [overflow-wrap:anywhere] font-mono text-xs whitespace-pre-wrap text-[#0F2854]">
                         {selectedLog.oldValues || 'null'}
                       </pre>
                     </div>
-                    <div className="min-w-0 rounded-xl border border-slate-300 bg-[#f7fafd] p-3">
-                      <p className="text-xs font-semibold text-slate-600">newValues</p>
+                    <div className="min-w-0 rounded-xl border border-[#94A3B8] bg-[#f7fafd] p-3">
+                      <p className="text-xs font-semibold text-[#1E3A5F]">Dữ liệu sau</p>
                       <pre className="mt-1.5 overflow-x-auto break-words [overflow-wrap:anywhere] font-mono text-xs whitespace-pre-wrap text-[#0F2854]">
                         {selectedLog.newValues || 'null'}
                       </pre>

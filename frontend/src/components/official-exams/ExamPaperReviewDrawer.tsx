@@ -202,8 +202,8 @@ export function ExamPaperReviewDrawer({
                 <h2 className="text-xl font-bold wrap-anywhere text-[#0F2854]">{paper.setCode}</h2>
                 <ExamStatusBadge status={approved ? 'OFFICIAL' : paper.status} />
               </div>
-              <p className="mt-2 text-sm font-semibold wrap-anywhere text-[#5b6b84]">{author}</p>
-              <p className="mt-1 text-xs text-[#6f8198]">
+              <p className="mt-2 text-sm font-semibold wrap-anywhere text-[#1E3A5F]">{author}</p>
+              <p className="mt-1 text-xs text-[#1E3A5F]">
                 {questions.length} câu · Đã xem {Math.min(seen.size, questions.length)}/
                 {questions.length} câu
               </p>
@@ -240,7 +240,7 @@ export function ExamPaperReviewDrawer({
           </div>
         }
         footer={
-          <div className="shrink-0 border-t border-[#82aedb]/55 bg-white px-5 py-3">
+          <div className="shrink-0 border-t border-[#9EB7D2] bg-white px-5 py-3">
             {decisionError && !action && (
               <div className="mb-3">
                 <ExamLoadError message={decisionError} />
@@ -248,7 +248,7 @@ export function ExamPaperReviewDrawer({
             )}
             {canReview ? (
               <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
-                <p className="min-w-0 text-xs text-[#5b6b84] sm:flex-1">
+                <p className="min-w-0 text-xs text-[#1E3A5F] sm:flex-1">
                   Quyết định áp dụng cho toàn bộ bộ đề.
                 </p>
                 <div className="grid w-full shrink-0 grid-cols-3 items-center gap-2 sm:flex sm:w-auto sm:justify-end [&>button]:min-w-0 [&>button]:px-1 [&>button]:text-xs sm:[&>button]:px-4 sm:[&>button]:text-sm">
@@ -256,7 +256,7 @@ export function ExamPaperReviewDrawer({
                     type="button"
                     className={cn(
                       ds.outlineButton,
-                      'border-[#c2415b] text-[#c2415b] hover:border-[#a83249] hover:bg-[#fff1f3]',
+                      'border-[#c2415b] text-[#9f1239] hover:border-[#9f1239] hover:bg-[#fff1f3]',
                     )}
                     disabled={busy}
                     onClick={() => {
@@ -300,7 +300,7 @@ export function ExamPaperReviewDrawer({
               </div>
             ) : (
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <p className="text-sm font-semibold text-[#5b6b84]">
+                <p className="text-sm font-semibold text-[#1E3A5F]">
                   {readOnly
                     ? 'Chế độ xem bộ đề.'
                     : approved
@@ -327,7 +327,7 @@ export function ExamPaperReviewDrawer({
           </div>
         }
       >
-        <div className="sticky top-0 z-10 border-b border-[#82aedb]/55 bg-white px-5 pt-3">
+        <div className="sticky top-0 z-10 border-b border-[#9EB7D2] bg-white px-5 pt-3">
           <StatusTabs
             label="Các câu trong bộ đề"
             className="flex-nowrap [&>button]:min-w-0 [&>button]:flex-1 [&>button]:justify-center [&>button]:gap-1 [&>button]:px-1 [&>button]:text-xs sm:[&>button]:px-2 sm:[&>button]:text-sm"
@@ -356,7 +356,7 @@ export function ExamPaperReviewDrawer({
               onRetry={() => setRetry((n) => n + 1)}
             />
           ) : reviewer && !similarity ? (
-            <p role="status" className="text-xs text-[#5b6b84]">
+            <p role="status" className="text-xs text-[#1E3A5F]">
               Đang đối chiếu bộ đề…
             </p>
           ) : null}
@@ -395,7 +395,7 @@ export function ExamPaperReviewDrawer({
             ['NEEDS_REVISION', 'REJECTED', 'OFFICIAL', 'HANDED_OVER'].includes(paper.status) && (
               <section className="rounded-xl border border-[#f3d19a] bg-[#fff8eb] p-3">
                 <h3 className="text-sm font-bold text-[#92600c]">Phản hồi trưởng bộ môn</h3>
-                <p className="mt-1 text-sm wrap-anywhere whitespace-pre-wrap text-[#5b6b84]">
+                <p className="mt-1 text-sm wrap-anywhere whitespace-pre-wrap text-[#1E3A5F]">
                   {paper.reviewNotes}
                 </p>
               </section>
@@ -411,12 +411,15 @@ export function ExamPaperReviewDrawer({
                   <span className="inline-flex shrink-0 items-center rounded-lg bg-[#DCEAF5] px-2 py-1 text-xs font-bold text-[#1C4D8D]">
                     {question.bloomLevel}
                   </span>
+                  {question.bankCurationStatus === 'PENDING_CURATION' && (
+                    <span className={ds.infoChip}>Câu tạo tay · Chờ lọc kho</span>
+                  )}
                 </div>
                 <h3 className="mt-3 text-base font-bold wrap-anywhere text-[#0F2854]">
                   {question.title}
                 </h3>
                 {clo && (
-                  <p className="mt-1 text-xs leading-relaxed wrap-anywhere text-[#5b6b84]">
+                  <p className="mt-1 text-xs leading-relaxed wrap-anywhere text-[#1E3A5F]">
                     {clo.description} · Bloom mục tiêu: {clo.bloomLevel}
                   </p>
                 )}
@@ -443,11 +446,11 @@ export function ExamPaperReviewDrawer({
               />
             </>
           ) : (
-            <p className="text-sm text-[#5b6b84]">Bộ đề chưa có câu hỏi.</p>
+            <p className="text-sm text-[#1E3A5F]">Bộ đề chưa có câu hỏi.</p>
           )}
           <details
             onToggle={(event) => setHistoryOpen(event.currentTarget.open)}
-            className="rounded-xl border border-[#82aedb]/55 p-3"
+            className="rounded-xl border border-[#9EB7D2] p-3"
           >
             <summary className="cursor-pointer text-sm font-bold text-[#1C4D8D]">
               <History className="mr-1 inline size-4" />
@@ -462,9 +465,9 @@ export function ExamPaperReviewDrawer({
               ) : !history ? (
                 <LoadingState />
               ) : history.length === 0 ? (
-                <p className="mt-2 text-sm text-[#5b6b84]">Chưa có lịch sử.</p>
+                <p className="mt-2 text-sm text-[#1E3A5F]">Chưa có lịch sử.</p>
               ) : (
-                <ol className="mt-3 divide-y divide-[#82aedb]/40">
+                <ol className="mt-3 divide-y divide-[#CBD8E6]">
                   {history.map((item) => (
                     <li key={item.id} className="py-2 text-sm">
                       <p className="font-bold text-[#0F2854]">
@@ -478,7 +481,7 @@ export function ExamPaperReviewDrawer({
                         · {preparationDate(item.createdAt)}
                       </p>
                       {item.notes && (
-                        <p className="mt-1 wrap-anywhere whitespace-pre-wrap text-[#5b6b84]">
+                        <p className="mt-1 wrap-anywhere whitespace-pre-wrap text-[#1E3A5F]">
                           {item.notes}
                         </p>
                       )}
@@ -530,7 +533,7 @@ export function ExamPaperReviewDrawer({
               void decide(action)
             }}
           >
-            <p className="text-sm text-[#5b6b84]">Phản hồi áp dụng cho cả bộ đề {paper.setCode}.</p>
+            <p className="text-sm text-[#1E3A5F]">Phản hồi áp dụng cho cả bộ đề {paper.setCode}.</p>
             <TextareaField
               label="Phản hồi cho giảng viên"
               placeholder="Nêu nội dung cần điều chỉnh hoặc lý do từ chối"

@@ -53,7 +53,7 @@ export function AdminStateBanner({
         )}
       >
         <div className="flex items-start gap-3">
-          <Icon className="mt-0.5 size-5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+          <Icon className="mt-0.5 size-5 shrink-0" strokeWidth={2} aria-hidden="true" />
           <div className="min-w-0 text-sm">
             <p className="font-semibold">
               {problem?.status ? (
@@ -72,7 +72,7 @@ export function AdminStateBanner({
             <Link
               to="/login"
               onClick={handleReLogin}
-              className="inline-flex min-h-11 items-center justify-center rounded-xl border border-rose-400 bg-white px-3.5 text-sm font-semibold text-rose-800 transition-colors duration-150 hover:bg-rose-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-600 motion-reduce:transition-none"
+              className="inline-flex min-h-11 items-center justify-center rounded-xl border border-rose-500 bg-white px-3.5 text-sm font-semibold text-rose-800 transition-colors duration-150 hover:bg-rose-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-600 motion-reduce:transition-none"
             >
               Đăng nhập lại
             </Link>
@@ -81,9 +81,9 @@ export function AdminStateBanner({
             <button
               type="button"
               onClick={onRetry}
-              className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 text-sm font-semibold text-[#0F2854] transition-colors duration-150 hover:border-[#1C4D8D] hover:bg-[#eef6fd] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] motion-reduce:transition-none"
+              className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl border border-[#7290B0] bg-white px-3.5 text-sm font-semibold text-[#0F2854] transition-colors duration-150 hover:border-[#1C4D8D] hover:bg-[#eef6fd] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] motion-reduce:transition-none"
             >
-              <RefreshCw className="size-4" strokeWidth={1.75} aria-hidden="true" />
+              <RefreshCw className="size-4" strokeWidth={1.85} aria-hidden="true" />
               Thử lại
             </button>
           ) : null}
@@ -110,7 +110,7 @@ export function AdminStateBanner({
       )}
     >
       <div className="flex items-start gap-3">
-        <CheckCircle2 className="mt-0.5 size-5 shrink-0 text-emerald-700" strokeWidth={1.75} aria-hidden="true" />
+        <CheckCircle2 className="mt-0.5 size-5 shrink-0 text-emerald-700" strokeWidth={1.9} aria-hidden="true" />
         <p className="font-semibold">{statusMessage}</p>
       </div>
       {onDismiss ? (
