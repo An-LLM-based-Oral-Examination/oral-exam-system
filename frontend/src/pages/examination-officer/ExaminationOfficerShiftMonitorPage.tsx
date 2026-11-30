@@ -38,7 +38,9 @@ import {
   type SuspendTicketTarget,
 } from '@/components/examination-officer/SuspendTicketDialog'
 import {
+  formatAntiCheatEventLabel,
   formatEoTimeRange,
+  formatSeverityLabel,
   getShiftStatusMeta,
   getTicketStatusMeta,
 } from '@/components/examination-officer/eoFormatters'
@@ -49,10 +51,9 @@ const NON_UNLOCKABLE_TICKET_STATUSES = new Set([
   'AI_GRADED',
   'AUDITED',
   'PUBLISHED',
-  'LOCKED',
 ])
 
-const NON_SUSPENDABLE_TICKET_STATUSES = new Set(['SUBMITTED', 'AI_GRADED', 'AUDITED', 'PUBLISHED', 'LOCKED'])
+const NON_SUSPENDABLE_TICKET_STATUSES = new Set(['SUBMITTED', 'AI_GRADED', 'AUDITED', 'PUBLISHED'])
 
 type SeatFilter = 'all' | 'in_progress' | 'flagged' | 'byod'
 
@@ -173,7 +174,7 @@ export function ExaminationOfficerShiftMonitorPage() {
       await officialExamService.updateShiftStatus(shiftId, confirmShiftAction)
       toast.success(
         confirmShiftAction === 'in_progress'
-          ? 'Đã bắt đầu ca thi phòng Lab.'
+          ? 'Đã bắt đầu ca thi.'
           : 'Đã kết thúc ca thi. Bạn có thể chuyển sang công bố điểm.',
       )
       setConfirmShiftAction(null)
@@ -191,12 +192,12 @@ export function ExaminationOfficerShiftMonitorPage() {
       <div className={ds.page}>
       <PageBanner
         icon={ScanSearch}
-        eyebrow="GIÁM SÁT CA THI"
-        title={attendance?.shiftName || 'Giám sát MF-04'}
+        eyebrow="GIÁM SÁT PHÒNG THI"
+        title={attendance?.shiftName || 'Giám sát phòng thi'}
         description={
           attendance
             ? `${attendance.roomLab} · ${formatEoTimeRange(attendance.startTime, attendance.endTime)} · ${shiftStatusMeta.label}`
-            : 'Điểm danh, trạng thái vé, thiết bị BYOD, đình chỉ vi phạm và cảnh báo Anti-Cheat thời gian thực.'
+            : 'Theo dõi điểm danh, trạng thái vé, thiết bị dự thi, đình chỉ vi phạm và cảnh báo quy chế trực tiếp.'
         }
       />
 
@@ -224,10 +225,10 @@ export function ExaminationOfficerShiftMonitorPage() {
           >
             <Radio className="mr-1 inline size-3" />
             {antiCheatHub.status === 'connected'
-              ? 'Kết nối SignalR trực tiếp'
+              ? 'Đang kết nối trực tiếp'
               : antiCheatHub.status === 'reconnecting'
-                ? 'Đang kết nối lại SignalR'
-                : 'Đồng bộ dự phòng'}
+                ? 'Đang kết nối lại…'
+                : 'Đang đồng bộ định kỳ'}
           </span>
         </div>
 
@@ -270,16 +271,16 @@ export function ExaminationOfficerShiftMonitorPage() {
       <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
         {[
           ['Tổng vé', attendance?.assignedTicketsCount ?? 0, 'text-[#0F2854]'],
-          ['Đã điểm danh', attendance?.checkedInCount ?? 0, 'text-[#16836a]'],
+          ['Đã điểm danh', attendance?.checkedInCount ?? 0, 'text-[#146c54]'],
           ['Đang thi', attendance?.inProgressCount ?? 0, 'text-[#1C4D8D]'],
           ['Đã nộp', attendance?.submittedCount ?? 0, 'text-[#0F2854]'],
-          ['Đình chỉ', attendance?.suspendedCount ?? 0, 'text-[#c2415b]'],
+          ['Đình chỉ', attendance?.suspendedCount ?? 0, 'text-[#9f1239]'],
         ].map(([label, value, colorClass]) => (
           <article
             key={String(label)}
-            className="rounded-2xl border border-[#82aedb]/55 bg-white px-4 py-4 shadow-[0_8px_18px_rgba(15,40,84,0.08)]"
+            className="rounded-2xl border border-[#9EB7D2] bg-white px-4 py-4 shadow-[0_6px_16px_rgba(15,40,84,0.06)]"
           >
-            <p className="text-[11px] font-bold tracking-[0.06em] text-[#5b6b84] uppercase">
+            <p className="text-[11px] font-bold tracking-[0.06em] text-[#1E3A5F] uppercase">
               {label}
             </p>
             <strong className={cn('mt-1 block text-2xl font-black', colorClass)}>{value}</strong>
@@ -292,7 +293,7 @@ export function ExaminationOfficerShiftMonitorPage() {
           icon={ShieldAlert}
           title={`Sơ đồ ghế (${attendance?.totalSeats ?? 24} chỗ)`}
           badge={filteredSeats.length}
-          hint="Theo dõi điểm danh, thiết bị BYOD, mở khóa máy khi sự cố hoặc đình chỉ thi khi vi phạm quy chế."
+          hint="Theo dõi điểm danh, thiết bị dự thi, mở khóa máy khi sự cố hoặc đình chỉ thi khi vi phạm quy chế."
           action={
             <div className="flex flex-wrap gap-1.5" role="group" aria-label="Lọc sơ đồ ghế">
               {(
@@ -311,7 +312,7 @@ export function ExaminationOfficerShiftMonitorPage() {
                     'rounded-lg px-2.5 py-1.5 text-xs font-bold transition',
                     seatFilter === key
                       ? 'bg-[#1C4D8D] text-white'
-                      : 'border border-[#d9e8f2] bg-white text-[#52657d] hover:bg-[#F4FBFD]',
+                      : 'border border-[#7290B0] bg-white text-[#1E3A5F] hover:bg-[#F4FBFD]',
                   )}
                 >
                   {label}
@@ -350,7 +351,7 @@ export function ExaminationOfficerShiftMonitorPage() {
                     ? 'border-[#f3c2c8] bg-[#fff4f5]'
                     : seat.isCheckedIn
                       ? 'border-[#b7e4cf] bg-[#effaf6]'
-                      : 'border-[#d9e8f2] bg-[#F8FBFD]',
+                      : 'border-[#CBD8E6] bg-[#F8FBFD]',
                 )}
               >
                 <div>
@@ -364,7 +365,7 @@ export function ExaminationOfficerShiftMonitorPage() {
                           VP: {liveViolations}
                         </span>
                       ) : null}
-                      <span className="text-[11px] font-bold text-[#5b6b84]">
+                      <span className="text-[11px] font-bold text-[#1E3A5F]">
                         {ticketStatusMeta.label}
                       </span>
                     </div>
@@ -372,12 +373,14 @@ export function ExaminationOfficerShiftMonitorPage() {
                   <p className="mt-2 truncate text-xs font-semibold text-[#0F2854]">
                     {seat.studentCode || seat.studentId || 'Chưa cấp vé'}
                   </p>
-                  <p className="mt-0.5 truncate text-xs text-[#5b6b84]">{seat.fullName || '—'}</p>
-                  <p className="mt-1 truncate text-[11px] font-semibold text-[#245997]">
+                  <p className="mt-0.5 truncate text-xs font-medium text-[#1E3A5F]">
+                    {seat.fullName || '—'}
+                  </p>
+                  <p className="mt-1 truncate text-[11px] font-semibold text-[#1C4D8D]">
                     Bộ đề: {seat.setCode || '—'}
                   </p>
                   <p
-                    className="mt-1 flex items-center gap-1 truncate font-mono text-[11px] text-[#5b6b84]"
+                    className="mt-1 flex items-center gap-1 truncate font-mono text-[11px] font-medium text-[#1E3A5F]"
                     title={seat.deviceId ?? undefined}
                   >
                     <Laptop className="size-3 shrink-0" />
@@ -408,7 +411,7 @@ export function ExaminationOfficerShiftMonitorPage() {
                             deviceUnlockCount: seat.deviceUnlockCount,
                           })
                         }
-                        className="inline-flex w-full items-center justify-center gap-1 rounded-lg border border-[#82aedb]/65 bg-white px-2 py-1 text-[11px] font-bold text-[#1C4D8D] transition hover:bg-[#e9f4fc]"
+                        className="inline-flex w-full items-center justify-center gap-1 rounded-lg border border-[#7290B0] bg-white px-2 py-1 text-[11px] font-bold text-[#1C4D8D] transition hover:border-[#1C4D8D] hover:bg-[#e9f4fc]"
                       >
                         <KeyRound className="size-3" /> Mở khóa máy
                       </button>
@@ -425,7 +428,7 @@ export function ExaminationOfficerShiftMonitorPage() {
                             violationCount: liveViolations,
                           })
                         }
-                        className="inline-flex w-full items-center justify-center gap-1 rounded-lg border border-[#f3c2c8] bg-white px-2 py-1 text-[11px] font-bold text-[#c2415b] transition hover:bg-[#fdecec]"
+                        className="inline-flex w-full items-center justify-center gap-1 rounded-lg border border-rose-600 bg-white px-2 py-1 text-[11px] font-bold text-[#9f1239] transition hover:border-rose-700 hover:bg-[#fdecec]"
                       >
                         <Ban className="size-3" /> Đình chỉ thi
                       </button>
@@ -455,13 +458,13 @@ export function ExaminationOfficerShiftMonitorPage() {
       <section className={ds.section}>
         <SectionHeader
           icon={ShieldAlert}
-          title="Nhật ký chống gian lận (Realtime + REST)"
+          title="Nhật ký cảnh báo quy chế"
           badge={mergedLogs.length}
-          hint="Tự động hợp nhất cảnh báo từ /hubs/anti-cheat và lịch sử exam_anti_cheat_logs."
+          hint="Tự động cập nhật trực tiếp mọi cảnh báo vi phạm phát sinh trong ca thi."
         />
         <div className="overflow-x-auto">
           <table className="w-full min-w-[760px] text-left text-sm">
-            <thead className="bg-[#F4FBFD] text-xs font-bold text-[#5b6b84] uppercase">
+            <thead className="bg-[#F4FBFD] text-xs font-bold text-[#1E3A5F] uppercase">
               <tr>
                 <th className="px-5 py-3">Sinh viên</th>
                 <th className="px-5 py-3">Sự kiện</th>
@@ -471,7 +474,7 @@ export function ExaminationOfficerShiftMonitorPage() {
                 <th className="px-5 py-3">Thời điểm</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-[#d9e8f2]">
+            <tbody className="divide-y divide-[#CBD8E6]">
               {mergedLogs.map((log) => {
                 const severityUpper = log.severity.toUpperCase()
                 const isSevere = severityUpper === 'HIGH' || severityUpper === 'CRITICAL'
@@ -483,20 +486,24 @@ export function ExaminationOfficerShiftMonitorPage() {
                     <td className="px-5 py-3 font-semibold text-[#0F2854]">
                       {log.studentCode} · {log.studentName}
                     </td>
-                    <td className="px-5 py-3 font-mono text-xs text-[#5b6b84]">{log.eventType}</td>
+                    <td className="px-5 py-3 text-xs font-semibold text-[#1E3A5F]">
+                      {formatAntiCheatEventLabel(log.eventType)}
+                    </td>
                     <td className="px-5 py-3">
-                      <span className={isSevere ? ds.dangerChip : ds.infoChip}>{log.severity}</span>
+                      <span className={isSevere ? ds.dangerChip : ds.infoChip}>
+                        {formatSeverityLabel(log.severity)}
+                      </span>
                     </td>
                     <td className="px-5 py-3 font-mono text-xs font-bold text-[#0F2854]">
                       {log.violationCount}
                     </td>
                     <td
-                      className="max-w-[320px] truncate px-5 py-3 text-[#5b6b84]"
+                      className="max-w-[320px] truncate px-5 py-3 font-medium text-[#1E3A5F]"
                       title={log.details ?? ''}
                     >
                       {log.details || '—'}
                     </td>
-                    <td className="px-5 py-3 whitespace-nowrap text-[#5b6b84]">
+                    <td className="px-5 py-3 whitespace-nowrap font-medium text-[#1E3A5F]">
                       {new Date(log.occurredAt).toLocaleString('vi-VN')}
                     </td>
                   </tr>
@@ -510,8 +517,8 @@ export function ExaminationOfficerShiftMonitorPage() {
             <EmptyState
               compact
               icon={ShieldAlert}
-              title="Chưa có log vi phạm"
-              description="Ca thi chưa có sự kiện chống gian lận được ghi nhận."
+              title="Chưa có cảnh báo vi phạm"
+              description="Ca thi chưa ghi nhận sự kiện vi phạm quy chế nào."
             />
           </div>
         ) : null}
@@ -519,14 +526,14 @@ export function ExaminationOfficerShiftMonitorPage() {
 
       <section className={ds.section}>
         <SectionHeader
-          icon={ShieldAlert}
-          title="Bằng chứng hậu kiểm"
+          icon={FileBarChart2}
+          title="Kết quả chấm & hậu kiểm"
           badge={evidence.length}
-          hint="Evidence Panel chỉ đọc cho Khảo thí."
+          hint="Chế độ chỉ đọc dành cho Cán bộ Khảo thí."
         />
         <div className="overflow-x-auto">
           <table className="w-full min-w-[760px] text-left text-sm">
-            <thead className="bg-[#F4FBFD] text-xs font-bold text-[#5b6b84] uppercase">
+            <thead className="bg-[#F4FBFD] text-xs font-bold text-[#1E3A5F] uppercase">
               <tr>
                 <th className="px-5 py-3">Sinh viên</th>
                 <th className="px-5 py-3">Ghế</th>
@@ -535,15 +542,17 @@ export function ExaminationOfficerShiftMonitorPage() {
                 <th className="px-5 py-3">Trạng thái</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-[#d9e8f2]">
+            <tbody className="divide-y divide-[#CBD8E6]">
               {evidence.map((item) => (
                 <tr key={`${item.ticketId}-${item.questionId ?? 'summary'}`}>
                   <td className="px-5 py-3 font-semibold text-[#0F2854]">
                     {item.studentCode} · {item.fullName}
                   </td>
-                  <td className="px-5 py-3 text-[#5b6b84]">#{item.seatNumber}</td>
-                  <td className="px-5 py-3 text-[#5b6b84]">{item.aiScore ?? '—'}</td>
-                  <td className="px-5 py-3 text-[#5b6b84]">{item.confidenceScore ?? '—'}</td>
+                  <td className="px-5 py-3 font-medium text-[#1E3A5F]">#{item.seatNumber}</td>
+                  <td className="px-5 py-3 font-medium text-[#1E3A5F]">{item.aiScore ?? '—'}</td>
+                  <td className="px-5 py-3 font-medium text-[#1E3A5F]">
+                    {item.confidenceScore ?? '—'}
+                  </td>
                   <td className="px-5 py-3">
                     {item.isSuspicious ? (
                       <span className={ds.dangerChip}>Nghi ngờ</span>
@@ -560,9 +569,9 @@ export function ExaminationOfficerShiftMonitorPage() {
           <div className="p-5">
             <EmptyState
               compact
-              icon={ShieldAlert}
-              title="Chưa có bằng chứng"
-              description="Chưa có dữ liệu hậu kiểm cho ca thi này."
+              icon={FileBarChart2}
+              title="Chưa có dữ liệu hậu kiểm"
+              description="Chưa có kết quả chấm bài cho ca thi này."
             />
           </div>
         ) : null}
@@ -589,7 +598,7 @@ export function ExaminationOfficerShiftMonitorPage() {
           eyebrow="ĐIỀU KHIỂN CA THI"
           title={
             confirmShiftAction === 'in_progress'
-              ? 'Bắt đầu ca thi phòng Lab?'
+              ? 'Bắt đầu ca thi phòng thi này?'
               : 'Kết thúc ca thi hiện tại?'
           }
           message={

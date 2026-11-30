@@ -108,6 +108,89 @@ export function getExamSetStatusLabel(status?: string | null): string {
   }
 }
 
+export function formatAttemptTypeLabel(attempt?: string | null): string {
+  return (attempt ?? '').trim().toUpperCase() === 'RE' ? 'Thi lại' : 'Thi lần 1'
+}
+
+export function formatExamWaveBlockLabel(block?: string | null): string {
+  return block === 'B3W' ? 'Học kỳ rút gọn (3 tuần)' : 'Học kỳ chính (10 tuần)'
+}
+
+export function formatPreparationStatusLabel(status?: string | null): string {
+  switch ((status ?? '').trim().toUpperCase()) {
+    case 'HANDED_OVER':
+      return 'Đã bàn giao đề'
+    case 'APPROVED':
+      return 'Đã duyệt đủ đề'
+    case 'IN_PROGRESS':
+      return 'Đang chuẩn bị đề'
+    case 'REQUESTED':
+    case 'PENDING':
+      return 'Đã gửi yêu cầu'
+    default:
+      return status || 'Đang xử lý'
+  }
+}
+
+export function formatDlqStatusLabel(status?: string | null): string {
+  switch ((status ?? '').trim().toLowerCase()) {
+    case 'resolved':
+      return 'Đã xử lý'
+    case 'abandoned':
+      return 'Đã đóng'
+    case 'pending':
+    default:
+      return 'Chờ xử lý'
+  }
+}
+
+export function formatDlqTaskTypeLabel(taskType?: string | null): string {
+  switch ((taskType ?? '').trim().toUpperCase()) {
+    case 'OFFICIAL_GRADING':
+    case 'OFFICIAL_EXAM_GRADING':
+      return 'Chấm bài thi chính thức'
+    case 'STT_TRANSCRIPTION':
+    case 'WHISPER_STT':
+      return 'Nhận diện giọng nói bài thi'
+    default:
+      return 'Bài chấm thi chính thức'
+  }
+}
+
+export function formatAntiCheatEventLabel(eventType?: string | null): string {
+  switch ((eventType ?? '').trim().toUpperCase()) {
+    case 'WINDOW_BLUR':
+      return 'Rời cửa sổ thi'
+    case 'TAB_SWITCH':
+      return 'Chuyển cửa sổ'
+    case 'MULTI_MONITOR':
+      return 'Phát hiện nhiều màn hình'
+    case 'VM_DETECTED':
+      return 'Phát hiện máy ảo'
+    case 'REMOTE_DESKTOP':
+      return 'Phát hiện điều khiển từ xa'
+    case 'PROCTOR_REPORT':
+      return 'Giám thị lập biên bản'
+    default:
+      return eventType || 'Cảnh báo quy chế'
+  }
+}
+
+export function formatSeverityLabel(severity?: string | null): string {
+  switch ((severity ?? '').trim().toUpperCase()) {
+    case 'CRITICAL':
+      return 'Nghiêm trọng'
+    case 'HIGH':
+      return 'Cao'
+    case 'MEDIUM':
+      return 'Trung bình'
+    case 'LOW':
+      return 'Thấp'
+    default:
+      return severity || 'Thông báo'
+  }
+}
+
 export interface ShiftPlanItem {
   label: string
   shiftCount: number

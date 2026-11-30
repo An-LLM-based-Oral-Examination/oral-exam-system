@@ -57,12 +57,12 @@ import type { PracticeHistoryItem, PracticeSessionDetail } from '@/types/practic
 type HistoryCategory = 'all' | 'practice' | 'mock' | 'in_class' | 'official'
 
 const COURSE_CODE_TONES = [
-  'border border-[#4988C4]/35 bg-[#4988C4]/16 text-[#1C4D8D]',
-  'border border-[#16836a]/30 bg-[#e8f8f3] text-[#16836a]',
-  'border border-[#c26a12]/30 bg-[#fff4e8] text-[#c26a12]',
+  'border border-[#7CB0E0] bg-[#4988C4]/16 text-[#1C4D8D]',
+  'border border-[#14765e]/30 bg-[#e8f8f3] text-[#14765e]',
+  'border border-[#9a530d]/30 bg-[#fff4e8] text-[#9a530d]',
   'border border-[#6d4cc4]/30 bg-[#f3eefe] text-[#6d4cc4]',
   'border border-[#0e7490]/30 bg-[#e7f6fb] text-[#0e7490]',
-  'border border-[#c2415b]/30 bg-[#fdecef] text-[#c2415b]',
+  'border border-[#b8344b]/30 bg-[#fdecef] text-[#b8344b]',
   'border border-[#3d7a2a]/30 bg-[#eef8e8] text-[#3d7a2a]',
 ]
 
@@ -87,6 +87,8 @@ interface LiveOfficialExamSummary {
   status: string
   finalScore: number | null
   isLocked: boolean
+  isGradesPublished?: boolean
+  gradesPublishedAt?: string | null
   studentAcknowledgementStatus: string
 }
 
@@ -150,6 +152,22 @@ function averageScore(values: number[]): number | null {
   return Math.round((sum / values.length) * 100) / 100
 }
 
+function formatAppealStatusLabel(status?: string | null) {
+  const normalized = (status ?? '').trim().toUpperCase()
+  if (normalized === 'SUBMITTED_TO_EXAM_OFFICE' || normalized === 'SUBMITTED' || normalized === 'PENDING') {
+    return 'Đã gửi Khảo thí'
+  }
+  if (normalized === 'ASSIGNED_TO_LECTURER' || normalized === 'ASSIGNED') {
+    return 'Đã phân công giảng viên chấm lại'
+  }
+  if (normalized === 'REGRADED_BY_LECTURER' || normalized === 'REGRADED') {
+    return 'Giảng viên đã chấm lại'
+  }
+  if (normalized === 'APPROVED') return 'Đã chấp thuận'
+  if (normalized === 'REJECTED') return 'Không chấp thuận'
+  return status || 'Đang xử lý'
+}
+
 export function OfficialExamScorecardView({
   ticket,
   grade,
@@ -187,8 +205,8 @@ export function OfficialExamScorecardView({
 
   return (
     <div className="space-y-3">
-      <section className="overflow-hidden rounded-2xl border border-[#82aedb]/55 bg-white shadow-[0_10px_28px_rgba(23,48,96,0.06)]">
-        <div className="bg-[linear-gradient(118deg,#0F2854_0%,#1C4D8D_58%,#4988C4_100%)] px-5 py-5 text-white">
+      <section className="overflow-hidden rounded-2xl border border-[#9EB7D2] bg-white shadow-[0_10px_28px_rgba(23,48,96,0.06)]">
+        <div className="bg-[linear-gradient(118deg,#0F2854_0%,#163E74_58%,#1C4D8D_100%)] px-5 py-5 text-white">
           <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
             <div className="min-w-0">
               <p className="flex items-center gap-1.5 text-xs font-bold tracking-[0.08em] text-[#BDE8F5] uppercase">
@@ -199,7 +217,7 @@ export function OfficialExamScorecardView({
                 <span className="inline-flex rounded-full bg-white/15 px-2.5 py-1 text-xs font-bold">
                   {grade.courseCode || ticket.courseCode}
                 </span>
-                <span className="inline-flex rounded-full bg-[#BDE8F5]/20 px-2.5 py-1 text-xs font-semibold text-[#BDE8F5]">
+                <span className="inline-flex rounded-full bg-[#BDE8F5]/20 px-2.5 py-1 text-xs font-semibold text-white">
                   {ticket.shiftName} · Phòng {ticket.roomLab} · Máy {ticket.seatNumber}
                 </span>
               </div>
@@ -224,8 +242,8 @@ export function OfficialExamScorecardView({
                   className={cn(
                     'rounded-full px-3 py-1 text-xs font-bold',
                     grade.studentAcknowledgementStatus === 'ACKNOWLEDGED'
-                      ? 'bg-[#edfbf6] text-[#0f8f6b]'
-                      : 'bg-[#fff8eb] text-[#9a6414]',
+                      ? 'bg-[#edfbf6] text-[#0f765b]'
+                      : 'bg-[#fff8eb] text-[#8a5511]',
                   )}
                 >
                   {grade.studentAcknowledgementStatus === 'ACKNOWLEDGED'
@@ -241,7 +259,7 @@ export function OfficialExamScorecardView({
                   onClick={onAcknowledge}
                   className="inline-flex min-h-9 items-center gap-1.5 rounded-xl bg-white px-3.5 py-2 text-xs font-bold text-[#0F2854] shadow-sm transition duration-200 hover:-translate-y-0.5 hover:border-[#1C4D8D] hover:bg-[#E7F3FB] hover:shadow-[0_8px_16px_rgba(15,40,84,0.14)] disabled:opacity-60 motion-reduce:transform-none"
                 >
-                  <CheckCircle2 className="size-3.5 text-[#15866a]" />
+                  <CheckCircle2 className="size-3.5 text-[#0f765b]" />
                   Xác nhận đồng ý điểm thi
                 </button>
               )}
@@ -259,7 +277,7 @@ export function OfficialExamScorecardView({
             return (
               <article
                 key={`${question.questionId}-${idx}`}
-                className="overflow-hidden rounded-2xl border border-[#82aedb]/55 bg-white"
+                className="overflow-hidden rounded-2xl border border-[#9EB7D2] bg-white"
               >
                 <button
                   type="button"
@@ -285,15 +303,15 @@ export function OfficialExamScorecardView({
                       {question.score.toFixed(1)}/10
                     </span>
                     <ChevronDown
-                      className={cn('size-4 text-[#74839a] transition', isOpen && 'rotate-180')}
+                      className={cn('size-4 text-[#1E3A5F] transition', isOpen && 'rotate-180')}
                     />
                   </span>
                 </button>
 
                 {isOpen && (
-                  <div className="space-y-3 border-t border-[#82aedb]/55 px-4 py-4">
+                  <div className="space-y-3 border-t border-[#9EB7D2] px-4 py-4">
                     {question.questionImageUrl?.trim() ? (
-                      <div className="overflow-hidden rounded-xl border border-[#82aedb]/55 bg-white p-3">
+                      <div className="overflow-hidden rounded-xl border border-[#9EB7D2] bg-white p-3">
                         <QuestionImage
                           imageUrl={question.questionImageUrl}
                           imageAlt={question.questionImageDescription}
@@ -306,7 +324,7 @@ export function OfficialExamScorecardView({
 
                     <div className="rounded-xl bg-[#4988C4]/16 p-3">
                       <p className="text-xs font-bold text-[#1C4D8D]">
-                        Bản bóc băng câu trả lời của bạn
+                        Câu trả lời của bạn
                       </p>
                       <p className="mt-1.5 text-sm leading-relaxed whitespace-pre-line text-[#0F2854]">
                         {question.studentTranscript?.trim() ||
@@ -315,15 +333,15 @@ export function OfficialExamScorecardView({
                     </div>
 
                     <div className="rounded-xl border border-[#d9f3ea] bg-[#f4fbf8] p-3">
-                      <p className="flex items-center gap-1.5 text-xs font-bold text-[#16886c]">
+                      <p className="flex items-center gap-1.5 text-xs font-bold text-[#14765e]">
                         <MessageSquareText className="size-3.5" />
                         Nhận xét đánh giá
                       </p>
-                      <p className="mt-1.5 text-sm leading-relaxed whitespace-pre-line text-[#3f5c52]">
-                        {question.strengths?.trim() || 'Đã chấm điểm theo tiêu chí Rubric.'}
+                      <p className="mt-1.5 text-sm leading-relaxed whitespace-pre-line text-[#1E3A5F]">
+                        {question.strengths?.trim() || 'Đã chấm điểm theo tiêu chí đánh giá.'}
                       </p>
                       {question.lecturerOverrideReason?.trim() && (
-                        <p className="mt-2 rounded-lg bg-white/80 px-2.5 py-1.5 text-xs font-semibold text-[#1C4D8D]">
+                        <p className="mt-2 rounded-lg bg-white px-2.5 py-1.5 text-xs font-semibold text-[#1C4D8D]">
                           Ghi chú hậu kiểm của Giảng viên: {question.lecturerOverrideReason}
                         </p>
                       )}
@@ -332,7 +350,7 @@ export function OfficialExamScorecardView({
                     {question.criteriaScores.length > 0 && (
                       <div className="space-y-2">
                         <p className="text-xs font-bold tracking-[0.04em] text-[#1C4D8D] uppercase">
-                          Chi tiết theo tiêu chí Rubric
+                          Chi tiết theo tiêu chí chấm
                         </p>
                         {question.criteriaScores.map((criterion, cIdx) => {
                           const ratio =
@@ -345,10 +363,10 @@ export function OfficialExamScorecardView({
                           return (
                             <div
                               key={`${criterion.criterionName}-${cIdx}`}
-                              className="rounded-xl border border-[#82aedb]/55 px-3 py-2.5"
+                              className="rounded-xl border border-[#9EB7D2] px-3 py-2.5"
                             >
                               <div className="flex items-start justify-between gap-3">
-                                <p className="text-sm font-bold text-[#25364e]">
+                                <p className="text-sm font-bold text-[#0F2854]">
                                   {criterion.criterionName}
                                 </p>
                                 <p className="shrink-0 text-sm font-bold text-[#1C4D8D]">
@@ -362,7 +380,7 @@ export function OfficialExamScorecardView({
                                 />
                               </div>
                               {criterion.comment && (
-                                <p className="mt-2 text-sm leading-relaxed text-[#5b6b84]">
+                                <p className="mt-2 text-sm leading-relaxed text-[#1E3A5F]">
                                   {criterion.comment}
                                 </p>
                               )}
@@ -380,19 +398,27 @@ export function OfficialExamScorecardView({
       </div>
 
       {(
-        <section className="rounded-2xl border border-[#82aedb]/55 bg-[#F4FBFD] p-4">
+        <section className="rounded-2xl border border-[#9EB7D2] bg-[#F4FBFD] p-4">
           <p className="text-sm font-bold text-[#0F2854]">
-            Phúc khảo nội bộ (Thời hạn {grade.internalAppeal.appealDeadlineDays} ngày)
+            Phúc khảo nội bộ · Thời hạn {grade.internalAppeal.appealDeadlineDays} ngày
           </p>
-          <p className="mt-1 text-xs text-[#5b6b84]">{grade.internalAppeal.instruction}</p>
-          <p className="mt-1 text-xs text-[#5b6b84]">
+          <p className="mt-1 text-xs text-[#1E3A5F]">{grade.internalAppeal.instruction}</p>
+          <p className="mt-1 text-xs text-[#1E3A5F]">
             Hạn gửi phúc khảo: {formatDateTime(grade.internalAppeal.appealDeadlineAtUtc)} (giờ Việt Nam)
           </p>
           {deadlineExpired && <p role="status" className="mt-2 text-sm">Đã hết hạn gửi phúc khảo.</p>}
           {appeal ? (
-            <div className="mt-3 rounded-xl border border-[#82aedb]/55 bg-white p-3 text-xs text-[#0F2854]">
-              Trạng thái đơn phúc khảo: <strong className="text-[#1C4D8D]">{appeal.status}</strong>{' '}
-              · Lý do: {appeal.reason}
+            <div className="mt-3 space-y-1 rounded-xl border border-[#9EB7D2] bg-white p-3 text-xs text-[#0F2854]">
+              <p>
+                Trạng thái đơn phúc khảo:{' '}
+                <strong className="text-[#1C4D8D]">{formatAppealStatusLabel(appeal.status)}</strong>{' '}
+                · Lý do: {appeal.reason}
+              </p>
+              {appeal.decisionNotes ? (
+                <p className="text-[#1E3A5F]">
+                  <strong>Quyết định của Khảo thí:</strong> {appeal.decisionNotes}
+                </p>
+              ) : null}
             </div>
           ) : (
             <div className="mt-3 space-y-2.5">
@@ -407,7 +433,7 @@ export function OfficialExamScorecardView({
                   aria-invalid={appealReasonError ? true : undefined}
                   placeholder="Nhập lý do đề nghị phúc khảo chi tiết (tối thiểu 10 ký tự)..."
                   className={cn(
-                    'min-h-20 w-full rounded-xl border border-[#4988C4] bg-white p-3 text-sm text-[#0F2854] outline-none focus:border-[#1C4D8D]',
+                    'min-h-20 w-full rounded-xl border border-[#4988C4] bg-white p-3 text-sm text-[#0F2854] placeholder:text-[#27476E] outline-none focus:border-[#1C4D8D]',
                     appealReasonError && fieldInvalidClass,
                   )}
                 />
@@ -500,8 +526,8 @@ export function InClassHistoryDetailView({
 
   return (
     <div className="space-y-3">
-      <section className="overflow-hidden rounded-2xl border border-[#82aedb]/55 bg-white shadow-[0_10px_28px_rgba(23,48,96,0.06)]">
-        <div className="bg-[linear-gradient(118deg,#0F2854_0%,#1C4D8D_58%,#4988C4_100%)] px-5 py-5 text-white">
+      <section className="overflow-hidden rounded-2xl border border-[#9EB7D2] bg-white shadow-[0_10px_28px_rgba(23,48,96,0.06)]">
+        <div className="bg-[linear-gradient(118deg,#0F2854_0%,#163E74_58%,#1C4D8D_100%)] px-5 py-5 text-white">
           <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
             <div className="min-w-0">
               <p className="flex items-center gap-1.5 text-xs font-bold tracking-[0.08em] text-[#BDE8F5] uppercase">
@@ -514,7 +540,7 @@ export function InClassHistoryDetailView({
                     {shift.courseCode}
                   </span>
                 )}
-                <span className="inline-flex rounded-full bg-[#BDE8F5]/20 px-2.5 py-1 text-xs font-semibold text-[#BDE8F5]">
+                <span className="inline-flex rounded-full bg-[#BDE8F5]/20 px-2.5 py-1 text-xs font-semibold text-white">
                   {shift.className}
                 </span>
               </div>
@@ -543,8 +569,8 @@ export function InClassHistoryDetailView({
                 className={cn(
                   'rounded-full px-3 py-1 text-xs font-bold',
                   isFinalized
-                    ? 'bg-[#edfbf6] text-[#0f8f6b]'
-                    : 'bg-[#fff8eb] text-[#9a6414]',
+                    ? 'bg-[#edfbf6] text-[#0f765b]'
+                    : 'bg-[#fff8eb] text-[#8a5511]',
                 )}
               >
                 {isFinalized ? 'Đã chốt điểm' : 'Chờ GV chốt điểm'}
@@ -553,7 +579,7 @@ export function InClassHistoryDetailView({
           </div>
         </div>
 
-        <div className="grid gap-1 px-5 py-3 text-sm text-[#5b6b84] sm:grid-cols-2">
+        <div className="grid gap-1 px-5 py-3 text-sm text-[#1E3A5F] sm:grid-cols-2">
           <p>Bắt đầu ca: {formatDateTime(shift.startTime)}</p>
           <p>
             {isFinalized
@@ -565,7 +591,7 @@ export function InClassHistoryDetailView({
         {!isFinalized && (
           <div
             role="status"
-            className="mx-5 mb-4 flex items-start gap-2.5 rounded-xl border border-[#f3ddb0] bg-[#fff8eb] p-3 text-sm leading-relaxed text-[#9a6414]"
+            className="mx-5 mb-4 flex items-start gap-2.5 rounded-xl border border-[#f3ddb0] bg-[#fff8eb] p-3 text-sm leading-relaxed text-[#8a5511]"
           >
             <Lock className="mt-0.5 size-4 shrink-0 text-[#b45309]" />
             <span>
@@ -593,7 +619,7 @@ export function InClassHistoryDetailView({
             return (
               <article
                 key={group.questionId}
-                className="overflow-hidden rounded-2xl border border-[#82aedb]/55 bg-white"
+                className="overflow-hidden rounded-2xl border border-[#9EB7D2] bg-white"
               >
                 <button
                   type="button"
@@ -623,23 +649,23 @@ export function InClassHistoryDetailView({
                           : '—'}
                       </span>
                     ) : (
-                      <span className="rounded-full border border-[#82aedb]/55 bg-[#F4FBFD] px-2.5 py-1 text-xs font-bold text-[#1C4D8D]">
+                      <span className="rounded-full border border-[#9EB7D2] bg-[#F4FBFD] px-2.5 py-1 text-xs font-bold text-[#1C4D8D]">
                         Đã lưu câu trả lời
                       </span>
                     )}
                     <ChevronDown
-                      className={cn('size-4 text-[#74839a] transition', isOpen && 'rotate-180')}
+                      className={cn('size-4 text-[#1E3A5F] transition', isOpen && 'rotate-180')}
                     />
                   </span>
                 </button>
 
                 {isOpen && (
-                  <div className="space-y-3 border-t border-[#82aedb]/55 px-4 py-4">
+                  <div className="space-y-3 border-t border-[#9EB7D2] px-4 py-4">
                     {group.main && (
                       <>
                         <div className="rounded-xl bg-[#4988C4]/16 p-3">
                           <p className="text-xs font-bold text-[#1C4D8D]">
-                            Bản bóc băng câu trả lời chính
+                            Câu trả lời chính của bạn
                           </p>
                           <p className="mt-1.5 text-sm leading-relaxed whitespace-pre-line text-[#0F2854]">
                             {group.main.transcript?.trim() || 'Không ghi nhận nội dung trả lời.'}
@@ -648,16 +674,16 @@ export function InClassHistoryDetailView({
 
                         {isFinalized && (
                           <div className="rounded-xl border border-[#d9f3ea] bg-[#f4fbf8] p-3">
-                            <p className="flex items-center gap-1.5 text-xs font-bold text-[#16886c]">
+                            <p className="flex items-center gap-1.5 text-xs font-bold text-[#14765e]">
                               <MessageSquareText className="size-3.5" />
                               Nhận xét đánh giá
                             </p>
-                            <p className="mt-1.5 text-sm leading-relaxed whitespace-pre-line text-[#3f5c52]">
+                            <p className="mt-1.5 text-sm leading-relaxed whitespace-pre-line text-[#1E3A5F]">
                               {group.main.aiFeedback?.trim() ||
                                 'Chưa có nhận xét AI chi tiết cho câu này.'}
                             </p>
                             {group.main.lecturerNotes?.trim() && (
-                              <p className="mt-2 rounded-lg bg-white/80 px-2.5 py-1.5 text-xs font-semibold text-[#1C4D8D]">
+                              <p className="mt-2 rounded-lg bg-white px-2.5 py-1.5 text-xs font-semibold text-[#1C4D8D]">
                                 Ghi chú hậu kiểm của Giảng viên: {group.main.lecturerNotes}
                               </p>
                             )}
@@ -673,7 +699,7 @@ export function InClassHistoryDetailView({
                       return (
                         <div
                           key={followUp.submissionId || `${group.questionId}-fu-${fuIdx}`}
-                          className="space-y-2.5 rounded-2xl border border-[#82aedb]/55 bg-[#F4FBFD] p-3.5"
+                          className="space-y-2.5 rounded-2xl border border-[#9EB7D2] bg-[#F4FBFD] p-3.5"
                         >
                           <div className="flex items-start justify-between gap-3">
                             <div className="min-w-0">
@@ -687,7 +713,7 @@ export function InClassHistoryDetailView({
                               </p>
                             </div>
                             {isFinalized && (
-                              <span className="shrink-0 rounded-full border border-[#82aedb]/55 bg-white px-2.5 py-1 text-sm font-bold text-[#1C4D8D]">
+                              <span className="shrink-0 rounded-full border border-[#9EB7D2] bg-white px-2.5 py-1 text-sm font-bold text-[#1C4D8D]">
                                 {followUpScore !== null && followUpScore !== undefined
                                   ? `${followUpScore.toFixed(1)}/10`
                                   : '—'}
@@ -697,7 +723,7 @@ export function InClassHistoryDetailView({
 
                           <div className="rounded-xl bg-[#4988C4]/16 p-3">
                             <p className="text-xs font-bold text-[#1C4D8D]">
-                              Bản bóc băng câu trả lời phụ
+                              Câu trả lời phụ của bạn
                             </p>
                             <p className="mt-1.5 text-sm leading-relaxed whitespace-pre-line text-[#0F2854]">
                               {followUp.transcript?.trim() || 'Không ghi nhận nội dung trả lời.'}
@@ -706,16 +732,16 @@ export function InClassHistoryDetailView({
 
                           {isFinalized && (
                             <div className="rounded-xl border border-[#d9f3ea] bg-[#f4fbf8] p-3">
-                              <p className="flex items-center gap-1.5 text-xs font-bold text-[#16886c]">
+                              <p className="flex items-center gap-1.5 text-xs font-bold text-[#14765e]">
                                 <MessageSquareText className="size-3.5" />
                                 Nhận xét câu hỏi phụ
                               </p>
-                              <p className="mt-1.5 text-sm leading-relaxed whitespace-pre-line text-[#3f5c52]">
+                              <p className="mt-1.5 text-sm leading-relaxed whitespace-pre-line text-[#1E3A5F]">
                                 {followUp.aiFeedback?.trim() ||
                                   'Chưa có nhận xét AI chi tiết cho câu hỏi phụ này.'}
                               </p>
                               {followUp.lecturerNotes?.trim() && (
-                                <p className="mt-2 rounded-lg bg-white/80 px-2.5 py-1.5 text-xs font-semibold text-[#1C4D8D]">
+                                <p className="mt-2 rounded-lg bg-white px-2.5 py-1.5 text-xs font-semibold text-[#1C4D8D]">
                                   Ghi chú hậu kiểm của Giảng viên: {followUp.lecturerNotes}
                                 </p>
                               )}
@@ -819,6 +845,8 @@ function LiveExamHistoryPage() {
             const record = value as Record<string, unknown>
             const read = (key: string) =>
               record[key] ?? record[key.charAt(0).toUpperCase() + key.slice(1)]
+            const rawIsGradesPublished = read('isGradesPublished')
+            const rawGradesPublishedAt = read('gradesPublishedAt')
             return {
               ticketId: String(read('ticketId') ?? ''),
               shiftId: String(read('shiftId') ?? ''),
@@ -835,6 +863,14 @@ function LiveExamHistoryPage() {
               finalScore:
                 typeof read('finalScore') === 'number' ? Number(read('finalScore')) : null,
               isLocked: Boolean(read('isLocked')),
+              isGradesPublished:
+                typeof rawIsGradesPublished === 'boolean' ? rawIsGradesPublished : undefined,
+              gradesPublishedAt:
+                typeof rawGradesPublishedAt === 'string'
+                  ? rawGradesPublishedAt
+                  : rawGradesPublishedAt === null
+                    ? null
+                    : undefined,
               studentAcknowledgementStatus: String(
                 read('studentAcknowledgementStatus') ?? 'PENDING',
               ),
@@ -1152,7 +1188,7 @@ function LiveExamHistoryPage() {
     })
 
     officialItems.forEach((item) => {
-      if (!isPublishedOfficialTicket(item.status)) return
+      if (!isPublishedOfficialTicket(item.status, item)) return
 
       const canViewGrade = true
       rows.push({
@@ -1211,11 +1247,16 @@ function LiveExamHistoryPage() {
     const mockScored = mockItems
       .map((i) => i.totalScore)
       .filter((s): s is number => s !== null && Number.isFinite(s))
-    const inClassScored = inClassShifts
-      .filter((shift) => shift.status === 'FINALIZED' || Boolean(shift.isLocked))
+    const finalizedInClassShifts = inClassShifts.filter(
+      (shift) => shift.status === 'FINALIZED' || Boolean(shift.isLocked),
+    )
+    const inClassScored = finalizedInClassShifts
       .map((shift) => shift.myFinalScore)
       .filter((s): s is number => typeof s === 'number' && Number.isFinite(s))
-    const officialScored = officialItems
+    const publishedOfficialItems = officialItems.filter((item) =>
+      isPublishedOfficialTicket(item.status, item),
+    )
+    const officialScored = publishedOfficialItems
       .map((i) => i.finalScore)
       .filter((s): s is number => s !== null && Number.isFinite(s))
 
@@ -1224,9 +1265,9 @@ function LiveExamHistoryPage() {
       practiceAvg: averageScore(practiceScored),
       mockCount: mockItems.length,
       mockAvg: averageScore(mockScored),
-      inClassCount: inClassShifts.length,
+      inClassCount: finalizedInClassShifts.length,
       inClassAvg: averageScore(inClassScored),
-      officialCount: officialItems.length,
+      officialCount: publishedOfficialItems.length,
       officialAvg: averageScore(officialScored),
     }
   }, [inClassShifts, mockItems, officialItems, practiceItems])
@@ -1237,7 +1278,7 @@ function LiveExamHistoryPage() {
         icon={BarChart3}
         eyebrow="Hồ sơ kết quả & bảng điểm"
         title="Lịch sử Luyện tập, Thi thử & Kết quả Kiểm tra / Thi chính thức"
-        description="Tra cứu phiên luyện tập, ca thi thử, bài kiểm tra trên lớp và kết quả thi chính thức kèm bảng điểm Rubric chi tiết."
+        description="Tra cứu phiên luyện tập, ca thi thử, bài kiểm tra trên lớp và kết quả thi chính thức kèm bảng điểm theo tiêu chí chi tiết."
         extras={
           <>
             <BannerFact icon={Mic2}>Luyện tập</BannerFact>
@@ -1267,18 +1308,18 @@ function LiveExamHistoryPage() {
         <article className="rounded-2xl border border-[#b7e4cf] bg-[#f3fbf7] p-4 shadow-[0_7px_24px_rgba(15,40,84,0.04)] sm:p-5">
           <div className="flex items-start justify-between gap-3">
             <div>
-              <span className="inline-flex rounded-full border border-[#b7e4cf] bg-white px-2.5 py-0.5 text-[11px] font-bold text-[#16836a] shadow-2xs">
+              <span className="inline-flex rounded-full border border-[#b7e4cf] bg-white px-2.5 py-0.5 text-[11px] font-bold text-[#0f765b] shadow-2xs">
                 Luyện tập tự do
               </span>
               <div className="mt-2.5 flex items-baseline gap-2">
                 <strong className="text-3xl font-black text-[#0F2854]">
                   {stats.practiceCount}
                 </strong>
-                <span className="text-xs font-bold text-[#16836a]">phiên luyện tập</span>
+                <span className="text-xs font-bold text-[#0f765b]">phiên luyện tập</span>
               </div>
-              <p className="mt-2 text-xs font-semibold text-[#0F2854]/80">
+              <p className="mt-2 text-xs font-semibold text-[#1E3A5F]">
                 Điểm trung bình:{' '}
-                <strong className="text-[#16836a]">
+                <strong className="text-[#0f765b]">
                   {stats.practiceAvg === null ? 'Chưa chấm' : `${stats.practiceAvg.toFixed(2)}/10`}
                 </strong>
               </p>
@@ -1289,17 +1330,17 @@ function LiveExamHistoryPage() {
           </div>
         </article>
 
-        <article className="rounded-2xl border border-[#82aedb]/55 bg-[#f3f9fd] p-4 shadow-[0_7px_24px_rgba(15,40,84,0.04)] sm:p-5">
+        <article className="rounded-2xl border border-[#9EB7D2] bg-[#f3f9fd] p-4 shadow-[0_7px_24px_rgba(15,40,84,0.04)] sm:p-5">
           <div className="flex items-start justify-between gap-3">
             <div>
-              <span className="inline-flex rounded-full border border-[#82aedb]/55 bg-white px-2.5 py-0.5 text-[11px] font-bold text-[#1C4D8D] shadow-2xs">
+              <span className="inline-flex rounded-full border border-[#9EB7D2] bg-white px-2.5 py-0.5 text-[11px] font-bold text-[#1C4D8D] shadow-2xs">
                 Thi thử tính giờ
               </span>
               <div className="mt-2.5 flex items-baseline gap-2">
                 <strong className="text-3xl font-black text-[#0F2854]">{stats.mockCount}</strong>
                 <span className="text-xs font-bold text-[#1C4D8D]">ca thi thử</span>
               </div>
-              <p className="mt-2 text-xs font-semibold text-[#0F2854]/80">
+              <p className="mt-2 text-xs font-semibold text-[#1E3A5F]">
                 Điểm trung bình:{' '}
                 <strong className="text-[#1C4D8D]">
                   {stats.mockAvg === null ? 'Chưa chấm' : `${stats.mockAvg.toFixed(2)}/10`}
@@ -1324,7 +1365,7 @@ function LiveExamHistoryPage() {
                 </strong>
                 <span className="text-xs font-bold text-[#0e7490]">ca kiểm tra</span>
               </div>
-              <p className="mt-2 text-xs font-semibold text-[#0F2854]/80">
+              <p className="mt-2 text-xs font-semibold text-[#1E3A5F]">
                 Điểm đã chốt TB:{' '}
                 <strong className="text-[#0e7490]">
                   {stats.inClassAvg === null ? 'Chờ chốt điểm' : `${stats.inClassAvg.toFixed(2)}/10`}
@@ -1349,7 +1390,7 @@ function LiveExamHistoryPage() {
                 </strong>
                 <span className="text-xs font-bold text-[#6d4cc4]">vé thi phòng Lab</span>
               </div>
-              <p className="mt-2 text-xs font-semibold text-[#0F2854]/80">
+              <p className="mt-2 text-xs font-semibold text-[#1E3A5F]">
                 Điểm công bố TB:{' '}
                 <strong className="text-[#6d4cc4]">
                   {stats.officialAvg === null ? 'Chưa công bố' : `${stats.officialAvg.toFixed(2)}/10`}
@@ -1422,7 +1463,7 @@ function LiveExamHistoryPage() {
           </div>
         </div>
 
-        <div className="border-b border-[#82aedb]/55 bg-[#F4FBFD] px-4 py-3 sm:px-6">
+        <div className="border-b border-[#9EB7D2] bg-[#F4FBFD] px-4 py-3 sm:px-6">
           <div className="flex flex-wrap items-center gap-1.5">
             {(
               [
@@ -1465,7 +1506,7 @@ function LiveExamHistoryPage() {
           </div>
         </div>
 
-        <div className="divide-y divide-[#4988C4]/30">
+        <div className="divide-y divide-[#CBD8E6]">
           {loading ? (
             <div className="flex items-center justify-center gap-2.5 py-16 text-sm font-semibold text-[#1C4D8D]">
               <LoaderCircle className="size-5 animate-spin" />
@@ -1512,7 +1553,7 @@ function LiveExamHistoryPage() {
                       <span
                         className={cn(
                           'inline-flex items-center gap-1 rounded-md border px-2.5 py-0.5 text-xs font-bold',
-                          row.category === 'practice' && 'border-[#b7e4cf] bg-[#e8f8f3] text-[#16836a]',
+                          row.category === 'practice' && 'border-[#b7e4cf] bg-[#e8f8f3] text-[#14765e]',
                           row.category === 'mock' && 'border-[#0F2854] bg-[#0F2854] text-[#BDE8F5]',
                           row.category === 'in_class' && 'border-[#9dd5e6] bg-[#e7f6fb] text-[#0e7490]',
                           row.category === 'official' && 'border-[#c4afe8] bg-[#f3eefe] text-[#6d4cc4]',
@@ -1523,15 +1564,15 @@ function LiveExamHistoryPage() {
                       <span
                         className={cn(
                           'inline-flex rounded-full border px-2.5 py-0.5 text-xs font-bold',
-                          row.statusTone === 'emerald' && 'border-[#b7e4cf] bg-[#edfbf6] text-[#0f8f6b]',
-                          row.statusTone === 'blue' && 'border-[#82aedb]/55 bg-[#4988C4]/16 text-[#1C4D8D]',
-                          row.statusTone === 'amber' && 'border-[#f3ddb0] bg-[#fff8eb] text-[#9a6414]',
-                          row.statusTone === 'slate' && 'border-[#d5dde8] bg-[#f1f5f9] text-[#64748b]',
+                          row.statusTone === 'emerald' && 'border-[#b7e4cf] bg-[#edfbf6] text-[#0f765b]',
+                          row.statusTone === 'blue' && 'border-[#9EB7D2] bg-[#4988C4]/16 text-[#1C4D8D]',
+                          row.statusTone === 'amber' && 'border-[#f3ddb0] bg-[#fff8eb] text-[#8a5511]',
+                          row.statusTone === 'slate' && 'border-[#d5dde8] bg-[#f1f5f9] text-[#1E3A5F]',
                         )}
                       >
                         {row.statusLabel}
                       </span>
-                      <span className="inline-flex items-center gap-1 text-xs font-medium text-[#5b6b84]">
+                      <span className="inline-flex items-center gap-1 text-xs font-medium text-[#1E3A5F]">
                         <CalendarDays className="size-3.5 text-[#4988C4]" />
                         {formatDateTime(row.timestamp)}
                       </span>
@@ -1540,7 +1581,7 @@ function LiveExamHistoryPage() {
                     <h3 className="mt-1.5 text-sm font-bold text-[#0F2854] sm:text-base">
                       {row.title}
                     </h3>
-                    <p className="mt-0.5 text-xs text-[#5b6b84]">{row.subtitle}</p>
+                    <p className="mt-0.5 text-xs text-[#1E3A5F]">{row.subtitle}</p>
                   </div>
                 </div>
 
@@ -1549,15 +1590,15 @@ function LiveExamHistoryPage() {
                     className={cn(
                       'rounded-xl px-3.5 py-2 text-right',
                       row.score === null
-                        ? 'bg-[#fff8eb] text-[#9a6414]'
+                        ? 'bg-[#fff8eb] text-[#8a5511]'
                         : row.score >= 8
-                          ? 'bg-[#e8f8f3] text-[#16836a]'
+                          ? 'bg-[#e8f8f3] text-[#14765e]'
                           : row.score >= 5
                             ? 'bg-[#4988C4]/14 text-[#0F2854]'
-                            : 'bg-[#fdecef] text-[#c2415b]',
+                            : 'bg-[#fdecef] text-[#b8344b]',
                     )}
                   >
-                    <p className="text-[11px] font-bold tracking-[0.04em] uppercase opacity-75">
+                    <p className="text-[11px] font-bold tracking-[0.04em] uppercase">
                       Điểm tổng kết
                     </p>
                     <p className="mt-0.5 text-base font-black">
@@ -1576,14 +1617,16 @@ function LiveExamHistoryPage() {
                       </Link>
                     )}
 
-                    <button
-                      type="button"
-                      onClick={() => void openDetailModal(row.category, row.rawId)}
-                      className="inline-flex min-h-9 items-center gap-1.5 rounded-xl bg-[#1C4D8D] px-3.5 py-2 text-xs font-bold text-white shadow-sm transition duration-200 hover:-translate-y-0.5 hover:bg-[#0F2854] hover:shadow-[0_12px_22px_rgba(15,40,84,0.28)] motion-reduce:transform-none"
-                    >
-                      <FileCheck2 className="size-3.5" />
-                      Xem câu hỏi & nhận xét
-                    </button>
+                    {!(row.category === 'mock' && row.statusRaw.toLowerCase() === 'in_progress') && (
+                      <button
+                        type="button"
+                        onClick={() => void openDetailModal(row.category, row.rawId)}
+                        className="inline-flex min-h-9 items-center gap-1.5 rounded-xl bg-[#1C4D8D] px-3.5 py-2 text-xs font-bold text-white shadow-sm transition duration-200 hover:-translate-y-0.5 hover:bg-[#0F2854] hover:shadow-[0_12px_22px_rgba(15,40,84,0.28)] motion-reduce:transform-none"
+                      >
+                        <FileCheck2 className="size-3.5" />
+                        Xem câu hỏi & nhận xét
+                      </button>
+                    )}
                   </div>
                 </div>
               </article>

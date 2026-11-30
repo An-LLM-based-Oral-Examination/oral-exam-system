@@ -123,10 +123,10 @@ export function SuspendTicketDialog({
             </strong>
             <span className={ds.dangerChip}>Vi phạm: {target.violationCount ?? 0}</span>
           </div>
-          <p className="mt-2 flex items-start gap-1.5 text-[11px]">
-            <ShieldAlert className="mt-0.5 size-3.5 shrink-0 text-[#c2415b]" aria-hidden="true" />
-            Vé thi sẽ chuyển sang trạng thái khóa đình chỉ (LOCKED), thí sinh không thể tiếp tục làm
-            bài và hệ thống sẽ ghi biên bản kiểm toán.
+          <p className="mt-2 flex items-start gap-1.5 text-[11px] font-medium text-[#7b2335]">
+            <ShieldAlert className="mt-0.5 size-3.5 shrink-0 text-[#9f1239]" aria-hidden="true" />
+            Vé thi sẽ chuyển sang trạng thái đình chỉ, thí sinh không thể tiếp tục làm bài và hệ
+            thống sẽ lưu biên bản sự việc.
           </p>
         </div>
 
@@ -139,13 +139,13 @@ export function SuspendTicketDialog({
           </div>
         ) : null}
 
-        <label className="grid gap-1.5 text-xs font-bold text-[#52657d]" htmlFor="suspend-ticket-reason">
+        <label className="grid gap-1.5 text-xs font-bold text-[#1E3A5F]" htmlFor="suspend-ticket-reason">
           <span className="flex items-center justify-between gap-2">
-            <span>Lý do đình chỉ thi (bắt buộc 10–500 ký tự) *</span>
+            <span>Lý do đình chỉ thi *</span>
             <span
               className={cn(
                 'font-mono text-[11px]',
-                trimmedLength > 0 && isLengthInvalid ? 'text-[#a43d4b]' : 'text-[#687a91]',
+                trimmedLength > 0 && isLengthInvalid ? 'text-[#a43d4b]' : 'text-[#1E3A5F]',
               )}
             >
               {trimmedLength}/{MAX_SUSPEND_REASON_LENGTH}

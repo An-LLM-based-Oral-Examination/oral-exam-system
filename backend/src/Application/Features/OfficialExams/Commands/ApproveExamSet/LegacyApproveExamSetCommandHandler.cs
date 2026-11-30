@@ -88,7 +88,9 @@ internal sealed class LegacyApproveExamSetCommandHandler(IApplicationDbContext c
             || esq.ExamQuestion.IsDeleted
             || esq.ExamQuestion.ApprovalStatus == ApprovalStatus.Rejected
             || esq.ExamQuestion.ApprovalStatus == ApprovalStatus.NeedsRevision
-            || (esq.ExamQuestion.ApprovalStatus == ApprovalStatus.Approved && !esq.ExamQuestion.IsActive)
+            || (esq.ExamQuestion.ApprovalStatus == ApprovalStatus.Approved
+                && !esq.ExamQuestion.IsActive
+                && esq.ExamQuestion.BankCurationStatus != BankCurationStatus.PendingCuration)
             || esq.ExamQuestion.BankCurationStatus == BankCurationStatus.ExcludedFromBank);
         if (hasInvalidQuestion)
         {
@@ -191,17 +193,19 @@ internal sealed class LegacyApproveExamSetCommandHandler(IApplicationDbContext c
         }
 
         // Check for duplicate questions in other active official / handed over sets of the same structure/cycle
+        var targetSessionId = examSet.SessionId;
         var duplicateUsages = await context.ExamSetQuestions
             .AsNoTracking()
-            .Where(esq => questionIds.Contains(esq.ExamQuestionId) &&
+            .Where(esq => sampleCheckIds.Contains(esq.SourceQuestionId ?? esq.ExamQuestion.OriginQuestionId ?? esq.ExamQuestionId) &&
                           esq.ExamSetId != examSet.Id &&
                           esq.ExamSet.StructureId == examSet.StructureId &&
+                          esq.ExamSet.SessionId == targetSessionId &&
                           esq.ExamSet.IsActive &&
                           !esq.ExamSet.IsSampleSet &&
                           (esq.ExamSet.Status == ExamSetStatus.Official || esq.ExamSet.Status == ExamSetStatus.HandedOver))
             .Select(esq => new
             {
-                esq.ExamQuestionId,
+                ExamQuestionId = esq.SourceQuestionId ?? esq.ExamQuestion.OriginQuestionId ?? esq.ExamQuestionId,
                 esq.ExamSet.SetCode,
                 esq.ExamQuestion.Title
             })
@@ -229,7 +233,7 @@ internal sealed class LegacyApproveExamSetCommandHandler(IApplicationDbContext c
             question.ApprovalStatus = ApprovalStatus.Approved;
             question.ApprovedBy = request.ActorUserId;
             question.ApprovedAt = approvedAt;
-            question.IsActive = true;
+            question.IsActive = question.BankCurationStatus is not (BankCurationStatus.PendingCuration or BankCurationStatus.ExcludedFromBank);
             cascadedQuestionIds.Add(question.Id);
             cascadedCount++;
         }

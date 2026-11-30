@@ -156,6 +156,13 @@ public sealed class Task09AppealAuthorizationTests
             AssignedTo = lecturer.Id, AssignedToUser = lecturer };
         db.Users.AddRange(actor, lecturer, student);
         db.Courses.Add(course);
+        db.CourseLecturers.Add(new CourseLecturer
+        {
+            CourseId = course.Id,
+            LecturerUserId = lecturer.Id,
+            AssignedByUserId = lecturer.Id,
+            IsActive = true
+        });
         db.AppealRequests.Add(appeal);
         await db.SaveChangesAsync();
         return (actor, lecturer, course, appeal);

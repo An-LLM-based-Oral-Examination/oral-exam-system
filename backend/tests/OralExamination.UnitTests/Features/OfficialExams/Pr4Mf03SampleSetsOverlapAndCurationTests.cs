@@ -877,10 +877,12 @@ public class Pr4Mf03SampleSetsOverlapAndCurationTests
         var head = new User { Id = Guid.NewGuid(), Email = "head-rt2@fpt.edu.vn", FullName = "Head RT2", Role = UserRole.DepartmentHead, IsActive = true };
         var lec = new User { Id = Guid.NewGuid(), Email = "lec-rt2@fpt.edu.vn", FullName = "GV RT2", Role = UserRole.Lecturer, IsActive = true };
         var course = new Course { Id = Guid.NewGuid(), Code = "PRN222", Name = "PRN222", DepartmentHeadUserId = head.Id, IsActive = true };
+        var clo = new CourseClo { Id = Guid.NewGuid(), CourseId = course.Id, CloCode = "CLO1", Description = "CLO 1", BloomLevel = BloomLevel.Analyze, OrderIndex = 1, IsActive = true };
         var structure = new ExamStructure { Id = Guid.NewGuid(), CourseId = course.Id, CreatedBy = head.Id, Name = "Struct RT2", TotalQuestions = 1, RequiredSetCount = 2, IsActive = true };
 
         db.Users.AddRange(head, lec);
         db.Courses.Add(course);
+        db.CourseClos.Add(clo);
         db.CourseLecturers.Add(new CourseLecturer { Id = Guid.NewGuid(), CourseId = course.Id, LecturerUserId = lec.Id, AssignedByUserId = head.Id, IsActive = true });
         db.ExamStructures.Add(structure);
         await db.SaveChangesAsync();
@@ -902,6 +904,7 @@ public class Pr4Mf03SampleSetsOverlapAndCurationTests
                     SampleAnswer = "CQRS tách luồng ghi dữ liệu và luồng đọc giúp tối ưu hóa AsNoTracking, bảo vệ tính toàn vẹn giao dịch và dễ kiểm thử độc lập.",
                     Difficulty = QuestionDifficulty.Medium,
                     BloomLevel = BloomLevel.Analyze,
+                    CloId = clo.Id,
                     Rubric = new RubricDraftDto("Rubric Inline RT2", null, 10.00m, ValidCriteria())
                 }
             ]), CancellationToken.None);

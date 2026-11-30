@@ -99,10 +99,12 @@ public sealed class SubmitExamSetForReviewCommandHandler(IApplicationDbContext c
         examSet.SubmittedAt = DateTime.UtcNow;
         examSet.ReviewNotes = null;
 
-        // Cascade any draft questions in this set to submitted_for_review
+        // Cascade any draft or needs-revision questions in this set to submitted_for_review
         foreach (var esq in examSet.ExamSetQuestions)
         {
-            if (esq.ExamQuestion != null && esq.ExamQuestion.ApprovalStatus == ApprovalStatus.Draft)
+            if (esq.ExamQuestion != null &&
+                (esq.ExamQuestion.ApprovalStatus == ApprovalStatus.Draft ||
+                 esq.ExamQuestion.ApprovalStatus == ApprovalStatus.NeedsRevision))
             {
                 esq.ExamQuestion.ApprovalStatus = ApprovalStatus.SubmittedForReview;
                 esq.ExamQuestion.SubmittedBy ??= request.ActorUserId;

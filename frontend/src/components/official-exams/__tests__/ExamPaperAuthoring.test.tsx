@@ -3,6 +3,9 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ExamPaperAuthoringDialog } from '../ExamPaperAuthoringDialog'
 import { PaperBankDialog } from '../PaperBankDialog'
+import { PaperBankPromotionDialog } from '../PaperBankPromotionDialog'
+import { PaperSimilarityPanel } from '../PaperSimilarityPanel'
+import { similarityTone } from '@/lib/examPreparation'
 import { ExamAuthoringDetailPage } from '@/pages/lecturer/ExamAuthoringDetailPage'
 import { initialSlots, paperReady, questionErrors } from '@/lib/examPaperAuthoring'
 import { questionService } from '@/services/question.service'
@@ -280,7 +283,7 @@ describe('Soạn bộ đề với các tab cố định', () => {
     fireEvent.change(screen.getByLabelText('Nội dung câu hỏi'), {
       target: { value: 'Giải thích kiến trúc phần mềm' },
     })
-    fireEvent.change(screen.getByLabelText('Model Answer'), { target: { value: answer } })
+    fireEvent.change(screen.getByLabelText('Đáp án mẫu'), { target: { value: answer } })
     fireEvent.click(screen.getByRole('button', { name: 'Barem' }))
     const rubric = screen.getByLabelText('Tên rubric')
     fireEvent.blur(rubric)
@@ -313,7 +316,7 @@ describe('Soạn bộ đề với các tab cố định', () => {
     fireEvent.change(screen.getByLabelText('Nội dung câu hỏi'), {
       target: { value: 'Giải thích kiến trúc phần mềm' },
     })
-    fireEvent.change(screen.getByLabelText('Model Answer'), { target: { value: answer } })
+    fireEvent.change(screen.getByLabelText('Đáp án mẫu'), { target: { value: answer } })
     fireEvent.click(screen.getByRole('button', { name: 'Barem' }))
     expect(screen.getByLabelText('Tên rubric')).toBeTruthy()
     fireEvent.click(screen.getAllByRole('button', { name: /^Nội dung$/ }).at(-1)!)
@@ -587,7 +590,7 @@ describe('Soạn bộ đề với các tab cố định', () => {
     fireEvent.change(screen.getByLabelText('Nội dung câu hỏi'), {
       target: { value: 'Trình bày cơ chế khóa lạc quan và kiểm soát đồng thời trong PostgreSQL.' },
     })
-    fireEvent.change(screen.getByLabelText('Model Answer'), { target: { value: answer } })
+    fireEvent.change(screen.getByLabelText('Đáp án mẫu'), { target: { value: answer } })
     fireEvent.click(screen.getByRole('button', { name: 'Barem' }))
     fireEvent.change(screen.getByLabelText('Tên rubric'), { target: { value: 'Rubric riêng' } })
     fireEvent.change(screen.getByLabelText('Tiêu chí 1'), { target: { value: 'Khái niệm' } })
@@ -985,7 +988,7 @@ describe('Soạn bộ đề với các tab cố định', () => {
     fireEvent.change(screen.getByLabelText('Nội dung câu hỏi'), {
       target: { value: 'Phân tích sơ đồ tuần tự hệ thống thi vấn đáp.' },
     })
-    fireEvent.change(screen.getByLabelText('Model Answer'), { target: { value: answer } })
+    fireEvent.change(screen.getByLabelText('Đáp án mẫu'), { target: { value: answer } })
 
     const fileInput = container.querySelector('input[type="file"]') as HTMLInputElement
     const file = new File(['img'], 'manual-slot.png', { type: 'image/png' })
@@ -1054,5 +1057,84 @@ describe('Soạn bộ đề với các tab cố định', () => {
 
     await waitFor(() => expect(screen.getByLabelText('Tiêu đề')).toHaveValue(''))
     expect(screen.queryByText('Nhập tiêu đề, tối đa 300 ký tự.')).toBeNull()
+  })
+
+  it('M3-5: uses 80% red threshold (70-79% yellow) across similarityTone, PaperSimilarityPanel, and PaperBankPromotionDialog', async () => {
+    expect(similarityTone(80)).toContain('text-[#b73550]')
+    expect(similarityTone(79)).toContain('text-[#94600e]')
+
+    const { rerender } = render(
+      <PaperSimilarityPanel
+        questionId="q1"
+        report={{
+          examSetId: 'set-1',
+          similarityPercent: 79,
+          comparedPaper: {
+            examSetId: 'old',
+            setCode: 'DE-79',
+            sessionId: 'old-s',
+            sessionTitle: 'Thi HK',
+            semesterCode: 'FA26',
+            questionCount: 3,
+          },
+          questions: [],
+        }}
+      />,
+    )
+    expect(screen.getByText('Tương đồng cao · DE-79')).toBeInTheDocument()
+
+    rerender(
+      <PaperSimilarityPanel
+        questionId="q1"
+        report={{
+          examSetId: 'set-1',
+          similarityPercent: 80,
+          comparedPaper: {
+            examSetId: 'old',
+            setCode: 'DE-80',
+            sessionId: 'old-s',
+            sessionTitle: 'Thi HK',
+            semesterCode: 'FA26',
+            questionCount: 3,
+          },
+          questions: [],
+        }}
+      />,
+    )
+    expect(screen.getByText('Tương đồng rất cao · DE-80')).toBeInTheDocument()
+
+    render(
+      <PaperBankPromotionDialog
+        paperId="p-promo"
+        setCode="DE-PROMO"
+        candidates={[
+          {
+            questionId: 'cand-80',
+            sourceQuestionId: 'src-80',
+            title: 'Câu trùng 80 phần trăm',
+            similarityPercent: 80,
+            band: 'HIGH',
+            recommendation: 'Đề xuất không thêm',
+            comparedQuestionId: 'orig-80',
+            comparedTitle: 'Câu gốc 80',
+            comparedContent: 'Nội dung gốc 80',
+          },
+          {
+            questionId: 'cand-75',
+            sourceQuestionId: 'src-75',
+            title: 'Câu trùng 75 phần trăm',
+            similarityPercent: 75,
+            band: 'MEDIUM',
+            recommendation: 'Cân nhắc dùng câu đã có',
+            comparedQuestionId: 'orig-75',
+            comparedTitle: 'Câu gốc 75',
+            comparedContent: 'Nội dung gốc 75',
+          },
+        ]}
+        onClose={vi.fn()}
+      />,
+    )
+    expect(screen.getByText('Đề xuất không thêm')).toBeInTheDocument()
+    expect(screen.getByText('Cân nhắc dùng câu đã có')).toBeInTheDocument()
   })
 })

@@ -197,6 +197,17 @@ public static class PracticeSessionTimeoutHelper
         return true;
     }
 
+    public static bool IsTimedOut(PracticeSession session, int timeoutMinutes, DateTime? utcNow = null)
+    {
+        if (!string.Equals(session.Status, "in_progress", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        var effectiveNow = utcNow ?? DateTime.UtcNow;
+        return effectiveNow - session.LastActivityAt > TimeSpan.FromMinutes(timeoutMinutes);
+    }
+
     public static async Task<bool> TryAutoCloseIfTimedOutAsync(
         IApplicationDbContext context,
         PracticeSession session,
@@ -211,7 +222,7 @@ public static class PracticeSessionTimeoutHelper
             return false;
         }
 
-        if (DateTime.UtcNow - session.LastActivityAt <= TimeSpan.FromMinutes(timeoutMinutes))
+        if (!IsTimedOut(session, timeoutMinutes))
         {
             return false;
         }

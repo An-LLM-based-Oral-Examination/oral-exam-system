@@ -325,11 +325,11 @@ describe('Admin Modular Portal Completion (Users, Offerings, CLOs 409, Notificat
     fireEvent.click(screen.getByRole('button', { name: 'Xác nhận xóa CLO' }))
 
     await waitFor(() => {
-      expect(screen.getByRole('alert')).toHaveTextContent(/is_active = false/i)
+      expect(screen.getByRole('alert')).toHaveTextContent(/Ngừng hoạt động/i)
     })
 
     const deactivateBtn = screen.getByRole('button', {
-      name: /Ngừng áp dụng CLO này \(is_active = false\)/i,
+      name: /Chuyển sang Ngừng hoạt động/i,
     })
     fireEvent.click(deactivateBtn)
 
@@ -341,7 +341,7 @@ describe('Admin Modular Portal Completion (Users, Offerings, CLOs 409, Notificat
         orderIndex: 1,
         isActive: false,
       })
-      expect(screen.getByRole('status')).toHaveTextContent(/is_active = false/i)
+      expect(screen.getByRole('status')).toHaveTextContent(/Ngừng hoạt động/i)
     })
   })
 
@@ -483,6 +483,9 @@ describe('Admin Modular Portal Completion (Users, Offerings, CLOs 409, Notificat
     )
 
     await waitFor(() => expect(screen.getByText('Gemini 503 timeout')).toBeInTheDocument())
+    expect(screen.getByRole('heading', { name: 'Bài chấm cần xử lý lại' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Chấm lại' })).toBeInTheDocument()
+    expect(screen.queryByText(/MF-01|MF-02|MF-05|Replay task/i)).toBeNull()
 
     fireEvent.click(screen.getByRole('button', { name: /Đánh dấu đã xử lý/i }))
     fireEvent.change(screen.getByLabelText(/Ghi chú xử lý sự cố/i), {
@@ -496,6 +499,70 @@ describe('Admin Modular Portal Completion (Users, Offerings, CLOs 409, Notificat
         'Đã kiểm tra bài luyện tập và đóng cảnh báo.',
       )
     })
+  })
+
+  it('5b. Translates InClassGrading & STT task types to Vietnamese and blocks OFFICIAL_GRADING / OFFICIAL_EXAM_GRADING for Admin', async () => {
+    vi.mocked(deadLetterQueueService.listForAdmin).mockResolvedValue([
+      {
+        id: 'dlq-inclass-1',
+        taskType: 'InClassGrading',
+        flowType: 'IN_CLASS_EXAM',
+        payloadJson: '{}',
+        status: 'pending',
+        retryCount: 1,
+        errorMessage: 'Lỗi chấm bài kiểm tra trên lớp',
+        createdAt: '2026-11-16T08:00:00Z',
+        resolvedAt: null,
+      },
+      {
+        id: 'dlq-stt-1',
+        taskType: 'WHISPER_STT',
+        flowType: 'PRACTICE',
+        payloadJson: '{}',
+        status: 'pending',
+        retryCount: 2,
+        errorMessage: 'Lỗi nhận dạng giọng nói luyện tập',
+        createdAt: '2026-11-16T08:01:00Z',
+        resolvedAt: null,
+      },
+      {
+        id: 'dlq-official-1',
+        taskType: 'OFFICIAL_GRADING',
+        flowType: null,
+        payloadJson: '{}',
+        status: 'pending',
+        retryCount: 1,
+        errorMessage: 'Bài thi chính thức OFFICIAL_GRADING phải bị ẩn',
+        createdAt: '2026-11-16T08:02:00Z',
+        resolvedAt: null,
+      },
+      {
+        id: 'dlq-official-2',
+        taskType: 'official_exam_grading',
+        flowType: null,
+        payloadJson: '{}',
+        status: 'pending',
+        retryCount: 1,
+        errorMessage: 'Bài thi chính thức OFFICIAL_EXAM_GRADING phải bị ẩn',
+        createdAt: '2026-11-16T08:03:00Z',
+        resolvedAt: null,
+      },
+    ])
+
+    render(
+      <MemoryRouter>
+        <DeadLetterQueuePage />
+      </MemoryRouter>,
+    )
+
+    await waitFor(() =>
+      expect(screen.getByText('Lỗi chấm bài kiểm tra trên lớp')).toBeInTheDocument(),
+    )
+    expect(screen.getByText('Chấm kiểm tra trên lớp')).toBeInTheDocument()
+    expect(screen.getByText('Chuyển giọng nói thành văn bản')).toBeInTheDocument()
+    expect(screen.queryByText(/InClassGrading|WHISPER_STT/i)).toBeNull()
+    expect(screen.queryByText(/Bài thi chính thức OFFICIAL_GRADING phải bị ẩn/)).toBeNull()
+    expect(screen.queryByText(/Bài thi chính thức OFFICIAL_EXAM_GRADING phải bị ẩn/)).toBeNull()
   })
 
   it('6. AdminSemesterOfferingsModal supports select-all active (keeping inactive disabled), clear-all, and error + Retry', async () => {
@@ -555,7 +622,7 @@ describe('Admin Modular Portal Completion (Users, Offerings, CLOs 409, Notificat
     expect(inactiveUnselectedBtn).toHaveAttribute('aria-pressed', 'false')
 
     // Select all active courses -> PRN231 selected, OLD101 stays disabled/unselected
-    fireEvent.click(screen.getByRole('button', { name: 'Chọn toàn bộ môn active' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Chọn toàn bộ môn đang mở' }))
     expect(screen.getByRole('button', { name: /PRN231/i })).toHaveAttribute('aria-pressed', 'true')
     expect(inactiveUnselectedBtn).toBeDisabled()
     expect(inactiveUnselectedBtn).toHaveAttribute('aria-pressed', 'false')
@@ -675,7 +742,7 @@ describe('Admin Modular Portal Completion (Users, Offerings, CLOs 409, Notificat
     fireEvent.change(screen.getByLabelText(/Mô tả chuẩn đầu ra/i), {
       target: { value: 'Áp dụng Clean Architecture (.NET 8)' },
     })
-    fireEvent.click(screen.getByLabelText(/Đang hoạt động \(is_active\)/i))
+    fireEvent.click(screen.getByLabelText(/^Đang hoạt động$/i))
     fireEvent.click(screen.getByRole('button', { name: 'Lưu CLO' }))
 
     await waitFor(() => {

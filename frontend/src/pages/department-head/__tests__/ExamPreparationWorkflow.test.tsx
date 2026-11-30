@@ -431,10 +431,28 @@ describe('Chuẩn bị đề thi trưởng bộ môn', () => {
     mount()
     fireEvent.click(await screen.findByRole('button', { name: 'Xem bộ đề DE-01' }))
     fireEvent.click(await screen.findByRole('tab', { name: /^Câu 2/ }))
-    expect(await screen.findByText('Tương đồng cao · DE-CU')).toBeTruthy()
+    expect(await screen.findByText('Tương đồng rất cao · DE-CU')).toBeTruthy()
     fireEvent.click(screen.getByText('Xem câu đối chiếu'))
     expect(screen.getByText('Nội dung đối chiếu')).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Duyệt bộ đề' })).not.toBeDisabled()
+  })
+  it('M3-5: renders "Tương đồng cao" in yellow band (70-79%) at 75%', async () => {
+    vi.mocked(service.similarity).mockResolvedValue({
+      examSetId: '01',
+      similarityPercent: 75,
+      comparedPaper: {
+        examSetId: 'old',
+        setCode: 'DE-CU',
+        sessionId: 'old-session',
+        sessionTitle: 'Thi lại kỳ trước',
+        semesterCode: 'SU26',
+        questionCount: 3,
+      },
+      questions: [],
+    })
+    mount()
+    fireEvent.click(await screen.findByRole('button', { name: 'Xem bộ đề DE-01' }))
+    expect(await screen.findByText('Tương đồng cao · DE-CU')).toBeTruthy()
   })
   it('shows only the overall percentage below 70 and hides comparison details', async () => {
     vi.mocked(service.similarity).mockResolvedValue({
@@ -762,7 +780,7 @@ describe('Chuẩn bị đề thi trưởng bộ môn', () => {
     const { courseService } = await import('@/services/course.service')
     vi.mocked(courseService.getLecturerCourses).mockResolvedValue([])
     mount(base)
-    const structuresTab = await screen.findByRole('tab', { name: 'Cấu trúc đề & Follow-up' })
+    const structuresTab = await screen.findByRole('tab', { name: 'Cấu trúc đề & Câu hỏi phụ' })
     fireEvent.click(structuresTab)
     expect(await screen.findByRole('heading', { name: 'Cấu trúc đề thi' })).toBeTruthy()
   })
@@ -1007,8 +1025,25 @@ describe('Chuẩn bị đề thi trưởng bộ môn', () => {
           isActive: false,
           bankCurationStatus: 'EXCLUDED_FROM_BANK',
         },
+        {
+          id: 'source-1',
+          courseId: 'course',
+          courseCode: 'PRN231',
+          title: 'Câu đã chọn ở đề thi thật',
+          difficulty: 'medium',
+          bloomLevel: 'Apply',
+          source: 'manual',
+          approvalStatus: 'APPROVED',
+          submittedBy: 'lecturer',
+          approvedBy: 'head',
+          cloId: 'clo',
+          createdAt: '2026-11-20T00:00:00Z',
+          totalRubricScore: 10,
+          isActive: true,
+          bankCurationStatus: 'BANK_READY',
+        },
       ],
-      totalCount: 5,
+      totalCount: 6,
       pageNumber: 1,
       pageSize: 100,
       totalPages: 1,
@@ -1023,13 +1058,22 @@ describe('Chuẩn bị đề thi trưởng bộ môn', () => {
     expect(within(createDialog).queryByText('Câu đã tạm ẩn')).toBeNull()
     expect(within(createDialog).queryByText('Câu tạo tay chờ lọc')).toBeNull()
     expect(within(createDialog).queryByText('Câu đã loại khỏi kho')).toBeNull()
+    expect(within(createDialog).queryByText('Câu đã chọn ở đề thi thật')).toBeNull()
     expect(questionService.getQuestions).toHaveBeenCalledWith(
       expect.objectContaining({
         courseId: 'course',
         usageScope: 'exam',
         approvalStatus: 'APPROVED',
         bankReadyOnly: true,
+        excludeRealExamSets: true,
       }),
     )
+  })
+
+  it('M3-5: renders PENDING_CURATION indicator chip on manual question inside ExamPaperReviewDrawer', async () => {
+    stored[0].questions[0].bankCurationStatus = 'PENDING_CURATION'
+    mount()
+    fireEvent.click(await screen.findByRole('button', { name: 'Xem bộ đề DE-01' }))
+    expect(await screen.findByText('Câu tạo tay · Chờ lọc kho')).toBeTruthy()
   })
 })

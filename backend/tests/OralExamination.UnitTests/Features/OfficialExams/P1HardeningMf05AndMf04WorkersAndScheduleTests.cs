@@ -1042,14 +1042,24 @@ public sealed class P1HardeningMf05AndMf04WorkersAndScheduleTests
         };
         db.Users.Add(officer);
         db.RealExamSessionShifts.AddRange(shift, lockedShift);
-        db.StudentExamTickets.Add(new StudentExamTicket
-        {
-            Id = Guid.NewGuid(),
-            ShiftId = lockedShift.Id,
-            StudentId = Guid.NewGuid(),
-            SeatNumber = 1,
-            Status = ExamTicketStatus.InProgress
-        });
+        db.StudentExamTickets.AddRange(
+            new StudentExamTicket
+            {
+                Id = Guid.NewGuid(),
+                ShiftId = shift.Id,
+                StudentId = Guid.NewGuid(),
+                SeatNumber = 1,
+                ExamSetId = Guid.NewGuid(),
+                Status = ExamTicketStatus.Scheduled
+            },
+            new StudentExamTicket
+            {
+                Id = Guid.NewGuid(),
+                ShiftId = lockedShift.Id,
+                StudentId = Guid.NewGuid(),
+                SeatNumber = 1,
+                Status = ExamTicketStatus.InProgress
+            });
         await db.SaveChangesAsync();
 
         var handler = new UpdateExamShiftStatusCommandHandler(db);

@@ -34,7 +34,9 @@ public sealed class GetCourseOfferingLecturersQueryHandler(IApplicationDbContext
 
         var query = context.CourseLecturers
             .AsNoTracking()
-            .Where(a => a.CourseOfferingId == request.CourseOfferingId);
+            .Where(a => a.CourseOfferingId == request.CourseOfferingId
+                && a.LecturerUser.IsActive
+                && a.LecturerUser.Role == UserRole.Lecturer);
         if (!request.IncludeInactive)
         {
             query = query.Where(a => a.IsActive);

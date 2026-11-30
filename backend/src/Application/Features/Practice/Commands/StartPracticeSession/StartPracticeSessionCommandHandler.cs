@@ -200,8 +200,10 @@ public sealed class StartPracticeSessionCommandHandler : IRequestHandler<StartPr
         CancellationToken cancellationToken)
     {
         // Đọc cấu hình MinMixedPracticeQuestions và MaxMixedPracticeQuestions đã lấy gộp từ SystemConfigs (fallback 3 và 10)
-        int minAllowed = (systemConfigs.TryGetValue("MinMixedPracticeQuestions", out var minVal) && int.TryParse(minVal, out var parsedMin)) ? parsedMin : 3;
-        int maxAllowed = (systemConfigs.TryGetValue("MaxMixedPracticeQuestions", out var maxVal) && int.TryParse(maxVal, out var parsedMaxMixed)) ? parsedMaxMixed : 10;
+        int parsedMin = (systemConfigs.TryGetValue("MinMixedPracticeQuestions", out var minVal) && int.TryParse(minVal, out var tmpMin)) ? tmpMin : 3;
+        int parsedMaxMixed = (systemConfigs.TryGetValue("MaxMixedPracticeQuestions", out var maxVal) && int.TryParse(maxVal, out var tmpMaxMixed)) ? tmpMaxMixed : 10;
+        int minAllowed = Math.Clamp(parsedMin, 3, 50);
+        int maxAllowed = Math.Clamp(parsedMaxMixed, minAllowed, 50);
 
         int questionCount = request.QuestionCount ?? minAllowed;
         if (questionCount < minAllowed || questionCount > maxAllowed)
@@ -308,7 +310,8 @@ public sealed class StartPracticeSessionCommandHandler : IRequestHandler<StartPr
         CancellationToken cancellationToken)
     {
         // Đọc cấu hình MaxPracticeQuestionsPerSession đã lấy gộp từ SystemConfigs (fallback 10)
-        int maxAllowed = (systemConfigs.TryGetValue("MaxPracticeQuestionsPerSession", out var maxVal) && int.TryParse(maxVal, out var parsedMax)) ? parsedMax : 10;
+        int parsedMax = (systemConfigs.TryGetValue("MaxPracticeQuestionsPerSession", out var maxVal) && int.TryParse(maxVal, out var tmpSingleMax)) ? tmpSingleMax : 10;
+        int maxAllowed = Math.Clamp(parsedMax, 1, 50);
 
         int count = (request.QuestionCount.HasValue && request.QuestionCount.Value > 0)
             ? request.QuestionCount.Value

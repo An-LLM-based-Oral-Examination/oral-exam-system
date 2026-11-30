@@ -495,20 +495,24 @@ export const PracticeSessionPage: React.FC = () => {
       fullSessionScorecardTimerRef.current = null
     }
   }, [])
-  const handleRecorderSegment = useCallback((segmentBlob: Blob) => {
-    const segmentPromise: Promise<SttSegmentOutcome> = storageService
-      .uploadPracticeAudio(segmentBlob, {
-        clientTranscript: undefined,
-        vocabularyHint: vocabularyHintRef.current,
-      })
-      .then((res) => ({
-        transcript: res.transcript.trim(),
-        isSilence: false,
-        failed: false,
-      }))
-      .catch(classifySegmentError)
-    segmentPromisesRef.current.push(segmentPromise)
-  }, [])
+  const handleRecorderSegment = useCallback(
+    (segmentBlob: Blob) => {
+      const segmentPromise: Promise<SttSegmentOutcome> = storageService
+        .uploadPracticeAudio(segmentBlob, {
+          clientTranscript: undefined,
+          vocabularyHint: vocabularyHintRef.current,
+          ...(sessionId ? { sessionId } : {}),
+        })
+        .then((res) => ({
+          transcript: res.transcript.trim(),
+          isSilence: false,
+          failed: false,
+        }))
+        .catch(classifySegmentError)
+      segmentPromisesRef.current.push(segmentPromise)
+    },
+    [sessionId],
+  )
   const {
     isRecording,
     error: recorderError,
@@ -1449,6 +1453,7 @@ export const PracticeSessionPage: React.FC = () => {
                 .uploadPracticeAudio(audio, {
                   clientTranscript: undefined,
                   vocabularyHint: practiceVocabularyHint,
+                  sessionId: runtime.sessionId,
                 })
                 .then((res): SttSegmentOutcome => ({
                   transcript: res.transcript.trim(),
@@ -1477,6 +1482,7 @@ export const PracticeSessionPage: React.FC = () => {
           const response = await storageService.uploadPracticeAudio(audio, {
             clientTranscript: undefined,
             vocabularyHint: practiceVocabularyHint,
+            sessionId: runtime.sessionId,
           })
           finalTranscript = response.transcript.trim()
           failedChunkCount = preFailedCount
@@ -1902,19 +1908,7 @@ export const PracticeSessionPage: React.FC = () => {
       isFollowUp: false,
       parentAnswerId: null,
     }))
-    const batchRuntime: StoredPracticeRuntime = {
-      ...runtime,
-      drafts,
-      mainQuestionsCompleted: runtime.questions.length,
-      pendingSubmission: null,
-      submittedAnswerIdsByQuestion: {},
-      draftAnswerText: '',
-      showBuffer: false,
-      bufferDeadlineTimestamp: null,
-    }
 
-    savePracticeRuntime(batchRuntime)
-    setRuntime(batchRuntime)
     try {
       await practiceService.submitBatchAnswers(runtime.sessionId, {
         studentId: user.id,
@@ -1925,6 +1919,7 @@ export const PracticeSessionPage: React.FC = () => {
         drafts,
         mainQuestionsCompleted: current.questions.length,
         pendingSubmission: null,
+        submittedAnswerIdsByQuestion: {},
         draftAnswerText: '',
         showBuffer: false,
         bufferDeadlineTimestamp: null,
@@ -1939,6 +1934,34 @@ export const PracticeSessionPage: React.FC = () => {
       setSessionNotice('')
     } catch (batchError) {
       const problem = getErrorInfo(batchError)
+      if (problem.status === 410 || problem.status === 404) {
+        clearScorecardRevealTimer()
+        clearFullSessionScorecardTimer()
+        setFullSessionSubmitConfirmation(null)
+        isSessionExpiredRef.current = true
+        setIsSessionExpired(true)
+        setShowBuffer(false)
+        setBufferDeadlineTimestamp(null)
+        setBufferWarning('')
+        setBufferError('')
+        updateRuntime((current) => ({
+          ...current,
+          pendingAnswerId: null,
+          pendingSubmission: null,
+          resolvedAnswer: null,
+          showBuffer: false,
+          bufferDeadlineTimestamp: null,
+          fullSessionSubmitted: false,
+        }))
+        setPageError(problem.message)
+        setSessionNotice(
+          problem.status === 404
+            ? 'Phiên luyện tập này không còn tồn tại trên máy chủ. Bạn có thể bấm Kết thúc phiên (X) hoặc Thoát phiên để tạo phiên mới.'
+            : 'Phiên luyện tập đã hết hạn không tương tác. Bạn có thể bấm Kết thúc phiên (X) hoặc Thoát phiên để tạo phiên mới.',
+        )
+        setIsSubmitting(false)
+        return
+      }
       setBufferError(problem.message)
       setPageError(problem.message)
       setSessionNotice('Chưa nộp được bài. Nội dung vẫn được giữ để bạn thử lại.')
@@ -2418,14 +2441,14 @@ export const PracticeSessionPage: React.FC = () => {
 
   if (isHydratingRuntime && sessionId && user) {
     return (
-      <section className="mx-auto mt-12 max-w-xl overflow-hidden rounded-[22px] border border-[#82aedb]/55 bg-white text-center shadow-[0_18px_48px_rgba(31,61,105,0.09)]">
+      <section className="mx-auto mt-12 max-w-xl overflow-hidden rounded-[22px] border border-[#9EB7D2] bg-white text-center shadow-[0_18px_48px_rgba(31,61,105,0.09)]">
         <div className="bg-[linear-gradient(135deg,#f4fbfd,#BDE8F5)] px-6 py-8">
           <span className="mx-auto flex size-14 items-center justify-center rounded-2xl bg-white text-[#1C4D8D] shadow-[0_10px_28px_rgba(28,77,141,0.12)]">
             <LoaderCircle className="size-7 animate-spin motion-reduce:animate-none" />
           </span>
           <div className="mt-4">
             <h1 className="text-xl font-bold text-[#0F2854]">Đang khôi phục phiên luyện tập…</h1>
-            <p className="mx-auto mt-2 max-w-md text-sm leading-relaxed text-[#5b6b84]">
+            <p className="mx-auto mt-2 max-w-md text-sm leading-relaxed text-[#1E3A5F]">
               Hệ thống đang đồng bộ danh sách câu hỏi và tiến độ làm bài từ máy chủ.
             </p>
           </div>
@@ -2438,17 +2461,17 @@ export const PracticeSessionPage: React.FC = () => {
     return (
       <section className="mx-auto mt-12 max-w-xl overflow-hidden rounded-[22px] border border-[#efcbd1] bg-white text-center shadow-[0_18px_48px_rgba(31,61,105,0.09)]">
         <div className="bg-[linear-gradient(135deg,#fff8f9,#BDE8F5)] px-6 py-8">
-          <span className="mx-auto flex size-14 items-center justify-center rounded-2xl bg-white text-[#d3485f] shadow-[0_10px_28px_rgba(211,72,95,0.12)]">
+          <span className="mx-auto flex size-14 items-center justify-center rounded-2xl bg-white text-[#b8344b] shadow-[0_10px_28px_rgba(211,72,95,0.12)]">
             <AlertCircle className="size-7" />
           </span>
           <div className="mt-4">
             <h1 className="text-xl font-bold text-[#0F2854]">Không thể mở phiên luyện tập</h1>
-            <p className="mx-auto mt-2 max-w-md text-sm leading-relaxed text-[#68778b]">
+            <p className="mx-auto mt-2 max-w-md text-sm leading-relaxed text-[#1E3A5F]">
               {pageError || runtimeIssue || 'Dữ liệu phiên luyện tập không đầy đủ hoặc đã bị xóa.'}
             </p>
           </div>
         </div>
-        <div className="border-t border-[#82aedb]/55 bg-white p-4">
+        <div className="border-t border-[#9EB7D2] bg-white p-4">
           <button
             type="button"
             onClick={() => navigate('/practice')}
@@ -2515,7 +2538,7 @@ export const PracticeSessionPage: React.FC = () => {
         role="dialog"
         aria-modal="true"
         aria-labelledby="practice-session-title"
-        className="flex h-[min(695px,calc(100dvh-3rem))] max-h-[calc(100dvh-3rem)] w-full max-w-7xl flex-col overflow-hidden rounded-[28px] border border-[#82aedb]/55 bg-white shadow-[0_24px_60px_rgba(16,32,61,0.22)]"
+        className="flex h-[min(695px,calc(100dvh-3rem))] max-h-[calc(100dvh-3rem)] w-full max-w-7xl flex-col overflow-hidden rounded-[28px] border border-[#9EB7D2] bg-white shadow-[0_24px_60px_rgba(16,32,61,0.22)]"
       >
       <section
         className={cn(
@@ -2531,7 +2554,6 @@ export const PracticeSessionPage: React.FC = () => {
             backgroundSize: '28px 28px',
           }}
         />
-        <div className="pointer-events-none absolute -top-24 right-[-8%] size-72 rounded-full bg-[#57dcff]/12 blur-3xl" />
         <div className="pointer-events-none absolute -bottom-32 left-[38%] size-72 rounded-full bg-[#7357ff]/9 blur-3xl" />
 
         <div className="relative z-10">
@@ -2551,7 +2573,7 @@ export const PracticeSessionPage: React.FC = () => {
               <span
                 role="status"
                 aria-live="polite"
-                  className="hidden items-center gap-1.5 text-xs font-semibold text-white/80"
+                  className="hidden items-center gap-1.5 text-xs font-semibold text-[#E2F1FA]"
               >
                 {hubStatus === 'connected' ? (
                   <Wifi className="size-3.5 text-[#BDE8F5]" />
@@ -2565,7 +2587,7 @@ export const PracticeSessionPage: React.FC = () => {
                 aria-label="Cài đặt phiên luyện tập"
                 aria-expanded={showSettings}
                 onClick={() => setShowSettings((current) => !current)}
-                className="flex size-9 items-center justify-center rounded-full border border-white/30 bg-white/10 text-white transition hover:bg-white/20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+                className="flex size-9 items-center justify-center rounded-full border border-white/60 bg-white/10 text-white transition hover:bg-white/20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
               >
                 <Settings className="size-4" />
               </button>
@@ -2574,7 +2596,7 @@ export const PracticeSessionPage: React.FC = () => {
                 aria-label="Kết thúc phiên luyện tập"
                 onClick={openStopConfirmation}
                 disabled={isCompleting}
-                className="flex size-9 items-center justify-center rounded-full border border-white/30 bg-white/10 text-white transition hover:bg-white/20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white disabled:cursor-not-allowed disabled:opacity-50"
+                className="flex size-9 items-center justify-center rounded-full border border-white/60 bg-white/10 text-white transition hover:bg-white/20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <X className="size-4" />
               </button>
@@ -2582,13 +2604,13 @@ export const PracticeSessionPage: React.FC = () => {
           </div>
 
           {showSettings && (
-            <div className="mt-3 rounded-2xl border border-white/25 bg-white/12 p-3 backdrop-blur-sm">
-              <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-white/85">
+            <div className="mt-3 rounded-2xl border border-white/60 bg-white/12 p-3">
+              <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-white">
                 <span className="inline-flex items-center gap-1.5">
                   <LockKeyhole className="size-3.5 text-[#BDE8F5]" /> {modeLabel}
                 </span>
                 <span className="inline-flex items-center gap-1.5">
-                  <Sparkles className="size-3.5 text-[#BDE8F5]" /> Buffer hiệu đính{' '}
+                  <Sparkles className="size-3.5 text-[#BDE8F5]" /> Thời gian hiệu đính{' '}
                   {runtime.transcriptBufferSeconds} giây
                 </span>
               </div>
@@ -2596,7 +2618,7 @@ export const PracticeSessionPage: React.FC = () => {
           )}
 
           <div className="mt-2 flex items-center gap-2 border-t border-white/15 pt-2">
-            <span className="shrink-0 text-xs font-bold text-white/90">
+            <span className="shrink-0 text-xs font-bold text-white">
               {mode === 'FULL_SESSION'
                 ? `Câu ${currentQuestionNumber}/${totalMainQuestions}`
                 : `Câu ${currentQuestionNumber}`}
@@ -2629,7 +2651,7 @@ export const PracticeSessionPage: React.FC = () => {
               ))}
             </div>
             {mode === 'FULL_SESSION' && (
-              <span className="hidden shrink-0 text-xs font-bold text-white/80 sm:inline">
+              <span className="hidden shrink-0 text-xs font-bold text-[#E2F1FA] sm:inline">
                 {progressPercentage}%
               </span>
             )}
@@ -2649,7 +2671,7 @@ export const PracticeSessionPage: React.FC = () => {
           role="status"
           aria-live="polite"
         >
-          <span className="flex size-6 shrink-0 items-center justify-center rounded-lg bg-white text-amber-600 shadow-sm">
+          <span className="flex size-6 shrink-0 items-center justify-center rounded-lg bg-white text-amber-700 shadow-sm">
             <WifiOff className="size-3.5" aria-hidden="true" />
           </span>
           <span className="pt-0.5 leading-relaxed">
@@ -2665,7 +2687,7 @@ export const PracticeSessionPage: React.FC = () => {
           className="flex items-start gap-2.5 rounded-2xl border border-[#efcbd1] bg-[#fff5f6] px-3.5 py-2.5 text-xs font-semibold text-[#b4233c] shadow-[0_6px_18px_rgba(180,35,60,0.06)]"
           role="alert"
         >
-          <span className="flex size-6 shrink-0 items-center justify-center rounded-lg bg-white text-[#d3485f] shadow-sm">
+          <span className="flex size-6 shrink-0 items-center justify-center rounded-lg bg-white text-[#b8344b] shadow-sm">
             <AlertCircle className="size-3.5" aria-hidden="true" />
           </span>
           <span className="pt-0.5 leading-relaxed">{pageError}</span>
@@ -2674,7 +2696,7 @@ export const PracticeSessionPage: React.FC = () => {
 
       {sessionNotice && !showGradingCard && !runtime.activeFollowUp && (
         <div
-          className="flex items-start gap-2.5 rounded-2xl border border-[#82aedb]/55 bg-[#f4f9ff] px-3.5 py-2.5 text-xs font-semibold text-[#1C4D8D] shadow-[0_6px_18px_rgba(28,77,141,0.06)]"
+          className="flex items-start gap-2.5 rounded-2xl border border-[#9EB7D2] bg-[#f4f9ff] px-3.5 py-2.5 text-xs font-semibold text-[#1C4D8D] shadow-[0_6px_18px_rgba(28,77,141,0.06)]"
           role="status"
           aria-live="polite"
         >
@@ -2694,7 +2716,7 @@ export const PracticeSessionPage: React.FC = () => {
           type="button"
           onClick={() => void reconcilePendingSubmission(runtime)}
           disabled={isSubmitting}
-          className="mx-auto flex h-10 items-center gap-2 rounded-xl border border-amber-200 bg-white px-4 text-sm font-bold text-amber-700 shadow-sm transition duration-200 hover:-translate-y-0.5 hover:bg-amber-50 focus-visible:outline-2 focus-visible:outline-amber-500 disabled:cursor-wait disabled:opacity-60 motion-reduce:transform-none"
+          className="mx-auto flex h-10 items-center gap-2 rounded-xl border border-amber-600 bg-white px-4 text-sm font-bold text-amber-700 shadow-sm transition duration-200 hover:-translate-y-0.5 hover:bg-amber-50 focus-visible:outline-2 focus-visible:outline-amber-500 disabled:cursor-wait disabled:opacity-60 motion-reduce:transform-none"
         >
           <RefreshCw
             className={`size-4 ${isSubmitting ? 'animate-spin motion-reduce:animate-none' : ''}`}
@@ -2723,7 +2745,7 @@ export const PracticeSessionPage: React.FC = () => {
         !isSessionExpired &&
         !showGradingCard && (
           <div
-            className="flex flex-col gap-2.5 rounded-2xl border border-[#82aedb]/55 bg-[#f4f9ff] px-4 py-3 text-xs text-[#0F2854] shadow-[0_6px_18px_rgba(28,77,141,0.06)] sm:flex-row sm:items-center sm:justify-between"
+            className="flex flex-col gap-2.5 rounded-2xl border border-[#9EB7D2] bg-[#f4f9ff] px-4 py-3 text-xs text-[#0F2854] shadow-[0_6px_18px_rgba(28,77,141,0.06)] sm:flex-row sm:items-center sm:justify-between"
             role="region"
             aria-label="Khôi phục chuyển câu sau khi chấm điểm"
           >
@@ -2732,7 +2754,7 @@ export const PracticeSessionPage: React.FC = () => {
                 Câu hỏi này đã được chấm điểm (
                 {runtime.resolvedAnswer!.totalScore?.toFixed(1) ?? '0.0'}/10).
               </p>
-              <p className="mt-0.5 text-[#52647d]">
+              <p className="mt-0.5 text-[#1E3A5F]">
                 Bạn có thể xem lại bảng điểm hoặc thử chuyển sang câu tiếp theo.
               </p>
             </div>
@@ -2776,7 +2798,7 @@ export const PracticeSessionPage: React.FC = () => {
           <article className="shrink-0 overflow-hidden rounded-[22px] border-0 bg-white shadow-none">
             <div
               className={cn(
-                'border-b border-[#82aedb]/55 px-4 py-3 sm:px-5 sm:py-4',
+                'border-b border-[#9EB7D2] px-4 py-3 sm:px-5 sm:py-4',
                 hasQuestionImage &&
                   (isImageTextLayout
                     ? 'grid items-stretch gap-3 sm:gap-4 md:grid-cols-[minmax(13rem,34%)_minmax(0,1fr)]'
@@ -2804,8 +2826,8 @@ export const PracticeSessionPage: React.FC = () => {
                   )}
                 >
                   <div className="flex min-w-0 flex-wrap items-center gap-2">
-                    <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-[#5b6b84]">
-                      <BookOpenText className="size-4 text-[#5276bc]" />
+                    <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-[#1E3A5F]">
+                      <BookOpenText className="size-4 text-[#1C4D8D]" />
                       {runtime.activeFollowUp
                         ? `Câu hỏi đào sâu của câu ${currentQuestionNumber}`
                         : currentDifficulty
@@ -2834,8 +2856,8 @@ export const PracticeSessionPage: React.FC = () => {
                     className={cn(
                       'inline-flex min-h-9 shrink-0 items-center justify-center gap-2 rounded-xl border px-3 text-sm font-bold transition focus-visible:outline-2 focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-50',
                       isReadingQuestion
-                        ? 'border-[#ff8fa0] bg-[#fff1f3] text-[#c43b52] hover:bg-[#ffe4e9] focus-visible:outline-[#c43b52]'
-                        : 'border-[#4988C4] bg-white text-[#1C4D8D] hover:bg-[#F4FBFD] focus-visible:outline-[#1C4D8D]',
+                        ? 'border-rose-600 bg-[#fff1f3] text-[#9f1239] hover:border-rose-700 hover:bg-[#ffe4e9] focus-visible:outline-[#9f1239]'
+                        : 'border-[#4988C4] bg-white text-[#1C4D8D] hover:border-[#1C4D8D] hover:bg-[#F4FBFD] focus-visible:outline-[#1C4D8D]',
                     )}
                   >
                     {isReadingQuestion ? <VolumeX className="size-4" /> : <Volume2 className="size-4" />}
@@ -2882,14 +2904,14 @@ export const PracticeSessionPage: React.FC = () => {
                     'w-full max-w-2xl rounded-3xl border px-5 py-6 shadow-[0_16px_36px_rgba(31,61,105,0.1)] transition-colors sm:px-7',
                     showGradingComplete
                       ? 'border-[#b9eadc] bg-[linear-gradient(135deg,#f5fffb_0%,#e9faf5_100%)]'
-                      : 'border-[#82aedb]/55 bg-[linear-gradient(135deg,#f7fbff_0%,#edf5ff_100%)]',
+                      : 'border-[#9EB7D2] bg-[linear-gradient(135deg,#f7fbff_0%,#edf5ff_100%)]',
                   )}
                 >
                   <div className="flex items-start gap-4">
                     <span
                       className={cn(
                         'relative flex size-12 shrink-0 items-center justify-center rounded-2xl text-white shadow-[0_10px_24px_rgba(28,77,141,0.2)]',
-                        showGradingComplete ? 'bg-[#159a78]' : 'bg-[#1C4D8D]',
+                        showGradingComplete ? 'bg-[#14765e]' : 'bg-[#1C4D8D]',
                       )}
                     >
                       {!showGradingComplete && (
@@ -2914,15 +2936,15 @@ export const PracticeSessionPage: React.FC = () => {
                       <p
                         className={cn(
                           'text-xs font-black tracking-[0.12em] uppercase',
-                          showGradingComplete ? 'text-[#159a78]' : 'text-[#52709c]',
+                          showGradingComplete ? 'text-[#14765e]' : 'text-[#1C4D8D]',
                         )}
                       >
                         Phản hồi AI
                       </p>
-                      <h2 className="mt-1 text-xl font-bold text-[#12213b] sm:text-2xl">
+                      <h2 className="mt-1 text-xl font-bold text-[#0F2854] sm:text-2xl">
                         {showGradingComplete ? 'Đã chấm xong' : 'AI đang chấm điểm'}
                       </h2>
-                      <p className="mt-1 text-sm leading-relaxed text-[#62738c]">
+                      <p className="mt-1 text-sm leading-relaxed text-[#1E3A5F]">
                         {showGradingComplete
                           ? 'Kết quả đã sẵn sàng. Bảng điểm sẽ được mở ngay sau đây.'
                           : isLongGrading
@@ -2941,8 +2963,8 @@ export const PracticeSessionPage: React.FC = () => {
                         )}
                       </p>
                       {mode === 'PER_QUESTION' && !isHubConnected && !showGradingComplete && (
-                        <p className="mt-2 text-xs font-medium text-[#52709c]">
-                          Đang đồng bộ kết quả chấm định kỳ mỗi 3 giây (chế độ dự phòng HTTP).
+                        <p className="mt-2 text-xs font-medium text-[#1E3A5F]">
+                          Đang đồng bộ kết quả chấm định kỳ mỗi 3 giây (chế độ dự phòng).
                         </p>
                       )}
                     </div>
@@ -2952,7 +2974,7 @@ export const PracticeSessionPage: React.FC = () => {
               </div>
             )}
 
-            <div className="hidden flex-col gap-3 border-b border-[#82aedb]/55 px-5 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
+            <div className="hidden flex-col gap-3 border-b border-[#9EB7D2] px-5 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
               <div className="flex items-center gap-3">
                 <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-[#4988C4]/16 text-[#1C4D8D]">
                   {answerInputMode === 'voice' ? (
@@ -2963,7 +2985,7 @@ export const PracticeSessionPage: React.FC = () => {
                 </span>
                 <div>
                   <h2 className="text-sm font-semibold text-[#0F2854]">Khu vực trả lời</h2>
-                  <p className="mt-0.5 text-xs leading-relaxed text-[#7a899c]">
+                  <p className="mt-0.5 text-xs leading-relaxed text-[#1E3A5F]">
                     {answerInputMode === 'voice'
                       ? 'Nói tự nhiên; bạn sẽ được hiệu đính bản nhận diện trước khi nộp.'
                       : 'Nhập câu trả lời trực tiếp và kiểm tra nội dung trước khi gửi.'}
@@ -3008,8 +3030,8 @@ export const PracticeSessionPage: React.FC = () => {
                     className={cn(
                       'mx-auto flex size-[7.5rem] flex-col items-center justify-center gap-1 rounded-full border text-sm font-bold shadow-[0_12px_28px_rgba(28,77,141,0.16)] transition select-none disabled:cursor-not-allowed disabled:opacity-60',
                       isRecording
-                        ? 'border-[#ff8fa0] bg-[#ff5d73] text-white shadow-[0_12px_28px_rgba(255,93,115,0.28)]'
-                        : 'border-[#82aedb]/55 bg-[#F4FBFD] text-[#0F2854] hover:bg-[#BDE8F5]',
+                        ? 'border-[#881337] bg-[#b4233c] text-white shadow-[0_12px_28px_rgba(180,35,60,0.24)]'
+                        : 'border-[#7290B0] bg-[#F4FBFD] text-[#0F2854] hover:border-[#1C4D8D] hover:bg-[#BDE8F5]',
                     )}
                   >
                     {isTranscribing ? (
@@ -3028,12 +3050,12 @@ export const PracticeSessionPage: React.FC = () => {
                         ? 'Đang nhận diện nội dung…'
                         : 'Nhấn để bắt đầu ghi âm'}
                   </p>
-                  <p className="text-center text-xs leading-relaxed text-[#5b6b84]">
+                  <p className="text-center text-xs leading-relaxed text-[#1E3A5F]">
                     Nhấn nút hoặc phím{' '}
                     <kbd className="rounded bg-[#F4FBFD] px-1.5 py-0.5 font-bold text-[#0F2854]">
                       Space
                     </kbd>{' '}
-                    để bật/tắt. Dừng để xem transcript.
+                    để bật/tắt. Dừng để xem nội dung đã ghi.
                   </p>
                 </div>
               )}
@@ -3042,8 +3064,8 @@ export const PracticeSessionPage: React.FC = () => {
                 className={cn(
                   'rounded-2xl border p-3 sm:p-4',
                   answerInputMode === 'text'
-                    ? 'border-[#82aedb]/55 bg-[#f8fbff] shadow-[0_8px_22px_rgba(31,61,105,0.06)]'
-                    : 'border-[#82aedb]/55 bg-white',
+                    ? 'border-[#9EB7D2] bg-[#f8fbff] shadow-[0_8px_22px_rgba(31,61,105,0.06)]'
+                    : 'border-[#9EB7D2] bg-white',
                   answerInputMode === 'voice' && !currentAnswerDraft.trim() && 'hidden',
                   answerInputMode === 'voice' && hideRecognizedAnswerHeader && 'hidden',
                   isTextLayout && 'flex min-h-0 flex-1 flex-col overflow-hidden p-2.5 sm:p-3',
@@ -3065,12 +3087,12 @@ export const PracticeSessionPage: React.FC = () => {
                       )}
                     </span>
                     <div className="min-w-0">
-                      <p className="text-sm font-semibold text-[#33445b]">
+                      <p className="text-sm font-semibold text-[#0F2854]">
                         {answerInputMode === 'voice'
                           ? 'Bản trả lời nhận diện từ giọng nói'
                           : 'Nhập câu trả lời bằng text'}
                       </p>
-                    <p className="mt-0.5 text-xs text-[#8390a2]">
+                    <p className="mt-0.5 text-xs text-[#1E3A5F]">
                       {answerInputMode === 'voice'
                         ? 'Bạn có thể hiệu đính thuật ngữ kỹ thuật ở bước tiếp theo.'
                         : 'Trình bày đầy đủ ý chính bằng bàn phím; nội dung sẽ được gửi để AI chấm.'}
@@ -3078,7 +3100,7 @@ export const PracticeSessionPage: React.FC = () => {
                     </div>
                   </div>
                   {currentAnswerDraft.trim() && (
-                    <span className="inline-flex items-center gap-1.5 self-start rounded-full bg-[#eaf8f4] px-2.5 py-1 text-xs font-bold text-[#188267] sm:self-auto">
+                    <span className="inline-flex items-center gap-1.5 self-start rounded-full bg-[#eaf8f4] px-2.5 py-1 text-xs font-bold text-[#14765e] sm:self-auto">
                       <CheckCircle2 className="size-3" />
                       {answerInputMode === 'voice'
                         ? 'Đã nhận diện'
@@ -3094,12 +3116,12 @@ export const PracticeSessionPage: React.FC = () => {
                       : 'Nhập câu trả lời bằng văn bản'
                   }
                   className={cn(
-                    'w-full rounded-xl border border-[#4988C4] bg-white text-sm leading-relaxed text-[#33445b] outline-none placeholder:text-[#9aa7b8] disabled:cursor-not-allowed disabled:bg-[#f3f6fa]',
+                    'w-full rounded-xl border border-[#4988C4] bg-white text-sm leading-relaxed text-[#0F2854] outline-none placeholder:text-[#27476E] disabled:cursor-not-allowed disabled:bg-[#f3f6fa]',
                     isTextLayout
-                      ? 'mt-2 h-[clamp(18rem,38vh,30rem)] min-h-[18rem] flex-none resize-none overflow-y-auto p-4 focus:border-[#7fa4ff] focus:ring-3 focus:ring-[#1C4D8D]/10'
+                      ? 'mt-2 h-[clamp(18rem,38vh,30rem)] min-h-[18rem] flex-none resize-none overflow-y-auto p-4 focus:border-[#1C4D8D] focus:ring-3 focus:ring-[#1C4D8D]/10'
                       : 'mt-3 min-h-28 max-h-32 p-3.5',
                     answerInputMode === 'text'
-                      ? 'resize-none overflow-y-auto focus:border-[#7fa4ff] focus:ring-3 focus:ring-[#1C4D8D]/10'
+                      ? 'resize-none overflow-y-auto focus:border-[#1C4D8D] focus:ring-3 focus:ring-[#1C4D8D]/10'
                       : 'resize-none',
                   )}
                   value={currentAnswerDraft}
@@ -3137,12 +3159,12 @@ export const PracticeSessionPage: React.FC = () => {
                       isTextLayout && 'mt-1 shrink-0',
                     )}
                   >
-                    <span className="text-[#5b6b84]">Tối thiểu 10 ký tự để gửi câu trả lời.</span>
+                    <span className="text-[#1E3A5F]">Tối thiểu 10 ký tự để gửi câu trả lời.</span>
                     <span
                       className={
                         textAnswer.trim().length >= 10
-                          ? 'font-bold text-[#188267]'
-                          : 'font-semibold text-[#9b7b32]'
+                          ? 'font-bold text-[#14765e]'
+                          : 'font-semibold text-[#855209]'
                       }
                     >
                       {textAnswer.trim().length}/10 ký tự tối thiểu
@@ -3154,12 +3176,12 @@ export const PracticeSessionPage: React.FC = () => {
 
             <div
               className={cn(
-                'flex flex-col gap-2 border-t border-[#82aedb]/55 bg-white px-2 py-1.5 sm:flex-row sm:items-center sm:justify-between sm:px-3',
+                'flex flex-col gap-2 border-t border-[#9EB7D2] bg-white px-2 py-1.5 sm:flex-row sm:items-center sm:justify-between sm:px-3',
                 !currentAnswerDraft.trim() && 'hidden',
                 'shrink-0',
               )}
             >
-              <div className="flex min-w-0 items-start gap-2 text-xs leading-relaxed text-[#6d7d92]">
+              <div className="flex min-w-0 items-start gap-2 text-xs leading-relaxed text-[#1E3A5F]">
                 <Sparkles className="mt-0.5 size-3.5 shrink-0 text-[#1C4D8D]" />
                 <span>{reviewHint}</span>
               </div>
@@ -3203,7 +3225,7 @@ export const PracticeSessionPage: React.FC = () => {
             !showGradingCard &&
             (isSubmitting || isWaitingForGrade) && (
               <div
-                className="flex shrink-0 items-center justify-center gap-2 rounded-xl border border-[#82aedb]/55 bg-[#f2f7ff] px-3 py-2 text-xs font-semibold text-[#1C4D8D]"
+                className="flex shrink-0 items-center justify-center gap-2 rounded-xl border border-[#9EB7D2] bg-[#f2f7ff] px-3 py-2 text-xs font-semibold text-[#1C4D8D]"
                 role="status"
                 aria-live="polite"
               >
@@ -3312,8 +3334,8 @@ export const PracticeSessionPage: React.FC = () => {
         </div>
 
         <aside className="hidden">
-          <section className="overflow-hidden rounded-2xl border border-[#82aedb]/55 bg-white shadow-[0_10px_30px_rgba(31,61,105,0.055)]">
-            <div className="border-b border-[#82aedb]/55 px-4 py-3.5">
+          <section className="overflow-hidden rounded-2xl border border-[#9EB7D2] bg-white shadow-[0_10px_30px_rgba(31,61,105,0.055)]">
+            <div className="border-b border-[#9EB7D2] px-4 py-3.5">
               <div className="flex items-center gap-2">
                 <Layers className="size-4 text-[#1C4D8D]" />
                 <h2 className="text-base font-bold text-[#0F2854] sm:text-lg">Tóm tắt phiên luyện tập</h2>
@@ -3321,17 +3343,17 @@ export const PracticeSessionPage: React.FC = () => {
             </div>
             <div className="space-y-4 p-4">
               <div className="grid grid-cols-2 gap-2">
-                <div className="rounded-xl border border-[#82aedb]/55 bg-[#4988C4]/16 p-3">
-                  <p className="text-xs font-semibold text-[#8190a3]">Câu hiện tại</p>
+                <div className="rounded-xl border border-[#9EB7D2] bg-[#4988C4]/16 p-3">
+                  <p className="text-xs font-semibold text-[#1E3A5F]">Câu hiện tại</p>
                   <p className="mt-1 text-sm font-black text-[#1C4D8D]">
                     {mode === 'PER_QUESTION'
                       ? currentQuestionNumber
                       : `${currentQuestionNumber}/${totalMainQuestions}`}
                   </p>
                 </div>
-                <div className="rounded-xl border border-[#82aedb]/55 bg-[#4988C4]/16 p-3">
-                  <p className="text-xs font-semibold text-[#8190a3]">Đã hoàn thành</p>
-                  <p className="mt-1 text-sm font-black text-[#168367]">
+                <div className="rounded-xl border border-[#9EB7D2] bg-[#4988C4]/16 p-3">
+                  <p className="text-xs font-semibold text-[#1E3A5F]">Đã hoàn thành</p>
+                  <p className="mt-1 text-sm font-black text-[#0f765b]">
                     {mode === 'PER_QUESTION'
                       ? completedMainQuestions
                       : `${completedMainQuestions}/${totalMainQuestions}`}
@@ -3340,11 +3362,11 @@ export const PracticeSessionPage: React.FC = () => {
               </div>
 
               <div>
-                <p className="text-xs font-bold tracking-[0.06em] text-[#7a889b] uppercase">
+                <p className="text-xs font-bold tracking-[0.06em] text-[#1E3A5F] uppercase">
                   Chế độ
                 </p>
-                <p className="mt-1.5 text-sm font-bold text-[#304159]">{modeLabel}</p>
-                <p className="mt-1 text-xs leading-relaxed text-[#7b899c]">
+                <p className="mt-1.5 text-sm font-bold text-[#0F2854]">{modeLabel}</p>
+                <p className="mt-1 text-xs leading-relaxed text-[#1E3A5F]">
                   {mode === 'PER_QUESTION'
                     ? 'Nhận phản hồi sau từng câu không giới hạn; phiên dừng khi hết câu phù hợp hoặc bạn kết thúc.'
                     : 'Hoàn thành toàn bộ câu hỏi trước khi nhận bảng điểm tổng kết.'}
@@ -3352,7 +3374,7 @@ export const PracticeSessionPage: React.FC = () => {
               </div>
 
               <div>
-                <p className="text-xs font-bold tracking-[0.06em] text-[#7a889b] uppercase">
+                <p className="text-xs font-bold tracking-[0.06em] text-[#1E3A5F] uppercase">
                   Mức độ trong phiên
                 </p>
                 <div className="mt-2 flex flex-wrap gap-1.5">
@@ -3369,7 +3391,7 @@ export const PracticeSessionPage: React.FC = () => {
             </div>
           </section>
 
-          <section className="rounded-2xl border border-[#82aedb]/55 bg-white p-4 shadow-[0_10px_30px_rgba(31,61,105,0.05)]">
+          <section className="rounded-2xl border border-[#9EB7D2] bg-white p-4 shadow-[0_10px_30px_rgba(31,61,105,0.05)]">
             <div className="flex items-center gap-2">
               <AudioLines className="size-4 text-[#1C4D8D]" />
               <h2 className="text-base font-bold text-[#0F2854] sm:text-lg">Ba bước trả lời</h2>
@@ -3392,12 +3414,12 @@ export const PracticeSessionPage: React.FC = () => {
                   ]
               ).map(([step, title, description]) => (
                 <li key={step} className="flex gap-3">
-                  <span className="flex size-6 shrink-0 items-center justify-center rounded-full border border-[#82aedb]/55 bg-[#4988C4]/16 text-xs font-black text-[#1C4D8D]">
+                  <span className="flex size-6 shrink-0 items-center justify-center rounded-full border border-[#9EB7D2] bg-[#4988C4]/16 text-xs font-black text-[#1C4D8D]">
                     {step}
                   </span>
                   <div>
-                    <p className="text-xs font-bold text-[#33445b]">{title}</p>
-                    <p className="mt-0.5 text-xs leading-relaxed text-[#7e8c9e]">
+                    <p className="text-xs font-bold text-[#0F2854]">{title}</p>
+                    <p className="mt-0.5 text-xs leading-relaxed text-[#1E3A5F]">
                       {description}
                     </p>
                   </div>
@@ -3408,7 +3430,7 @@ export const PracticeSessionPage: React.FC = () => {
 
           <section className="rounded-2xl border border-[#cfe7e5] bg-[linear-gradient(145deg,#f6fcfc,#eff9f8)] p-4">
             <div className="flex gap-3">
-              <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-white text-[#168c91] shadow-sm">
+              <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-white text-[#127176] shadow-sm">
                 {answerInputMode === 'voice' ? (
                   <Headphones className="size-4" />
                 ) : (
@@ -3417,7 +3439,7 @@ export const PracticeSessionPage: React.FC = () => {
               </span>
               <div>
                 <p className="text-xs font-bold text-[#266368]">Quyền riêng tư được bảo vệ</p>
-                <p className="mt-1 text-xs leading-relaxed text-[#627d82]">
+                <p className="mt-1 text-xs leading-relaxed text-[#1E3A5F]">
                   {answerInputMode === 'voice'
                     ? 'Bản ghi chỉ dùng để nhận diện giọng nói và được xóa sau khi tạo văn bản.'
                     : 'Hệ thống chỉ lưu nội dung văn bản cuối cùng mà bạn gửi.'}

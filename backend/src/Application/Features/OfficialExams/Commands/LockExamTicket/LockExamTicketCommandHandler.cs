@@ -97,13 +97,16 @@ public sealed class LockExamTicketCommandHandler
                             "Điểm bài thi đã được khóa một chiều trước đó."));
                 }
 
-                var hasValidScore = ticket.LecturerAudit != null ||
-                                    ticket.Submissions.Any(s => s.FinalScore.HasValue || s.AiScore.HasValue);
+                var hasValidScore = ticket.LecturerAudit != null
+                    ? (ticket.LecturerAudit.AuditedScore is >= 0m and <= 10m
+                        && !string.IsNullOrWhiteSpace(ticket.LecturerAudit.OverrideReason))
+                    : (ticket.Submissions.Count > 0
+                        && ticket.Submissions.All(s => (s.FinalScore ?? s.AiScore) is >= 0m and <= 10m));
 
                 if (!hasValidScore)
                 {
                     return Result<LockExamTicketResponseDto>.Failure(
-                        "UNPROCESSABLE: Không thể khóa điểm khi bài thi chưa có điểm chấm.");
+                        "UNPROCESSABLE: Không thể khóa điểm khi bài thi chưa có điểm chấm đầy đủ.");
                 }
 
                 foreach (var submission in ticket.Submissions)

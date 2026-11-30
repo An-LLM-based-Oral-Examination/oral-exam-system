@@ -115,8 +115,8 @@ export function AutoAllocateWizardDialog({
         size="xl"
         variant="calm"
         icon={Shuffle}
-        eyebrow="BƯỚC 5 · CHIA PHÒNG NGẪU NHIÊN (CSPRNG)"
-        title="Phân bổ ngẫu nhiên DSSV & Cân bằng ca cuối"
+        eyebrow="CHIA PHÒNG NGẪU NHIÊN"
+        title="Chia phòng ngẫu nhiên & Cân bằng ca cuối"
         busy={runningDryRun || committing}
         onClose={() => !(runningDryRun || committing) && onClose()}
         footer={
@@ -145,7 +145,7 @@ export function AutoAllocateWizardDialog({
               ) : (
                 <Shuffle className="size-4" />
               )}
-              Chạy thử (Dry-Run)
+              Xem trước phân bổ
             </button>
             <button
               type="button"
@@ -180,20 +180,21 @@ export function AutoAllocateWizardDialog({
             >
               <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
               <span>
-                Số bộ đề HANDED_OVER ({estimate?.handedOverExamSetCount}) nhỏ hơn sĩ số phòng cần
-                phát đề không trùng. Tắt tùy chọn phát đề đồng thời hoặc bổ sung bộ đề HANDED_OVER.
+                Số bộ đề đã bàn giao ({estimate?.handedOverExamSetCount}) nhỏ hơn sĩ số phòng cần
+                phát đề không trùng. Tắt tùy chọn phát đề đồng thời hoặc bổ sung thêm bộ đề đã bàn
+                giao.
               </span>
             </div>
           ) : null}
 
-          <div className="space-y-2 rounded-xl border border-[#d9e8f2] bg-[#F8FBFD] p-4">
+          <div className="space-y-2 rounded-xl border border-[#CBD8E6] bg-[#F8FBFD] p-4">
             <p className="text-xs font-bold text-[#0F2854] uppercase">
               Phòng đích tham gia phân bổ ({effectiveShiftIds.length}/{scheduledShifts.length})
             </p>
             {scheduledShifts.length === 0 ? (
-              <p className="text-xs text-[#687a91]">
-                Chưa có phòng thi nào ở trạng thái scheduled chưa xuất bản đề. Hãy mở thêm phòng ở
-                Bước 4.
+              <p className="text-xs font-medium text-[#1E3A5F]">
+                Chưa có phòng thi nào ở trạng thái đã lên lịch và chưa mở đề. Hãy tạo thêm phòng
+                trước khi chia phòng.
               </p>
             ) : (
               <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
@@ -202,7 +203,7 @@ export function AutoAllocateWizardDialog({
                   return (
                     <label
                       key={shift.id}
-                      className="flex cursor-pointer items-center gap-2 rounded-lg border border-[#d9e8f2] bg-white px-3 py-2 text-xs font-semibold text-[#0F2854]"
+                      className="flex cursor-pointer items-center gap-2 rounded-lg border border-[#7290B0] bg-white px-3 py-2 text-xs font-semibold text-[#0F2854]"
                     >
                       <input
                         type="checkbox"
@@ -219,8 +220,8 @@ export function AutoAllocateWizardDialog({
               </div>
             )}
             {scheduledShifts.length > 0 && effectiveShiftIds.length === 0 ? (
-              <p className="text-xs font-medium text-[#8a5511]">
-                Vui lòng chọn ít nhất một phòng thi để chạy thử phân bổ.
+              <p className="text-xs font-semibold text-[#8a5511]">
+                Vui lòng chọn ít nhất một phòng thi để xem trước phân bổ.
               </p>
             ) : null}
 
@@ -233,26 +234,27 @@ export function AutoAllocateWizardDialog({
                   setDryRunResult(null)
                 }}
               />
-              Đồng thời phát bộ đề HANDED_OVER không trùng trong từng phòng
+              Đồng thời phát bộ đề đã bàn giao không trùng trong từng phòng
             </label>
           </div>
 
           {dryRunResult ? (
-            <div className="space-y-3 rounded-2xl border border-[#82aedb]/55 bg-white p-4">
+            <div className="space-y-3 rounded-2xl border border-[#9EB7D2] bg-white p-4">
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-semibold text-[#0F2854]">
                 <span>
                   Tổng thí sinh hợp lệ: <strong>{dryRunResult.totalEligibleStudents}</strong> · Đã
                   xếp trước đó: <strong>{dryRunResult.previouslyAllocatedCount}</strong> · Dự kiến
-                  xếp mới: <strong className="text-[#1C4D8D]">{dryRunResult.newlyAllocatedCount}</strong>
+                  xếp mới:{' '}
+                  <strong className="text-[#1C4D8D]">{dryRunResult.newlyAllocatedCount}</strong>
                 </span>
-                <span className={ds.infoChip}>Bản xem trước Dry-Run</span>
+                <span className={ds.infoChip}>Bản xem trước</span>
               </div>
 
               <div className="space-y-3">
                 {dryRunResult.shiftGroups.map((group, idx) => (
                   <div
                     key={`${group.startTime}-${idx}`}
-                    className="rounded-xl border border-[#d9e8f2] bg-[#F8FBFD] p-3"
+                    className="rounded-xl border border-[#CBD8E6] bg-[#F8FBFD] p-3"
                   >
                     <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
                       <span className="text-xs font-bold text-[#0F2854]">
@@ -276,7 +278,7 @@ export function AutoAllocateWizardDialog({
                               {room.totalAfter}/{room.maxSeats}
                             </span>
                           </div>
-                          <p className="mt-1 text-[11px] text-[#5b6b84]">
+                          <p className="mt-1 text-[11px] font-medium text-[#1E3A5F]">
                             Trước: {room.assignedBefore} · Xếp mới: +{room.assignedNow}
                           </p>
                         </div>
@@ -296,7 +298,7 @@ export function AutoAllocateWizardDialog({
           tone="warning"
           eyebrow="XÁC NHẬN CHIA PHÒNG NGẪU NHIÊN"
           title={`Phân bổ ${dryRunResult.newlyAllocatedCount} thí sinh vào phòng thi?`}
-          message="Hệ thống sẽ cấp vé SCHEDULED ngẫu nhiên bằng CSPRNG, tự đánh số ghế 1..24 và bảo toàn toàn bộ vé đã phân bổ trước đó."
+          message="Hệ thống sẽ xếp thí sinh ngẫu nhiên vào các phòng, tự đánh số ghế từ 1 đến 24 và giữ nguyên toàn bộ vé đã xếp trước đó."
           confirmLabel="Xác nhận chia phòng"
           cancelLabel="Quay lại"
           pending={committing}

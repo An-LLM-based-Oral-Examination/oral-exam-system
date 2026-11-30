@@ -155,7 +155,7 @@ describe('OfficialExamPage — FE-3 & FE-4 Kiosk BYOD, VoiceOnly/35% & Per-Turn 
       studentName: 'Sinh viên A',
       eventType: 'WINDOW_BLUR',
       severity: 'high',
-      details: 'Cửa sổ thi mất tiêu điểm (window blur).',
+      details: 'Cửa sổ làm bài mất tiêu điểm.',
       violationCount: 4,
       occurredAt: '2026-11-20T08:10:00.000Z',
       isLocked: true,
@@ -184,7 +184,9 @@ describe('OfficialExamPage — FE-3 & FE-4 Kiosk BYOD, VoiceOnly/35% & Per-Turn 
       ),
     )
     expect(cancelRecording).toHaveBeenCalled()
-    expect(await screen.findByText(/Vé thi đã bị khóa do vi phạm quy chế Kiosk/)).toBeInTheDocument()
+    expect(
+      await screen.findByText(/Vé thi đã bị khóa do vi phạm quy chế phòng thi/),
+    ).toBeInTheDocument()
   })
 
   it('maps blocked Kiosk shortcuts to BE-valid DISALLOWED_PROCESS with lowercase medium severity', async () => {
@@ -205,7 +207,7 @@ describe('OfficialExamPage — FE-3 & FE-4 Kiosk BYOD, VoiceOnly/35% & Per-Turn 
       studentName: 'Sinh viên A',
       eventType: 'DISALLOWED_PROCESS',
       severity: 'medium',
-      details: 'Tổ hợp phím bị chặn trong chế độ Kiosk (F12).',
+      details: 'Tổ hợp phím bị chặn trong phòng thi (F12).',
       violationCount: 1,
       occurredAt: '2026-11-20T08:08:00.000Z',
       isLocked: false,
@@ -254,7 +256,7 @@ describe('OfficialExamPage — FE-3 & FE-4 Kiosk BYOD, VoiceOnly/35% & Per-Turn 
     })
 
     render(<OfficialExamPage />)
-    expect(await screen.findByText(/Vi phạm Kiosk: 2\/3 \(khóa ở lần 4\)/)).toBeInTheDocument()
+    expect(await screen.findByText(/Vi phạm quy chế: 2\/3 \(khóa ở lần 4\)/)).toBeInTheDocument()
     expect(kioskExamService.getTicketState).toHaveBeenCalledWith(
       'ticket-1',
       expect.objectContaining({ deviceId: expect.stringMatching(/^WEB-KIOSK-/) }),
@@ -274,7 +276,9 @@ describe('OfficialExamPage — FE-3 & FE-4 Kiosk BYOD, VoiceOnly/35% & Per-Turn 
     await screen.findByText('PRN231 Final Oral Exam')
 
     fireEvent.click(screen.getByRole('button', { name: /Kiểm tra Microphone/ }))
-    expect(await screen.findByText(/AudioContext không khả dụng/)).toBeInTheDocument()
+    expect(
+      await screen.findByText(/Trình duyệt chưa hỗ trợ hoặc chưa cấp quyền truy cập micro/),
+    ).toBeInTheDocument()
     expect(screen.queryByText(/65dB/)).not.toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: /Bắt đầu ghi âm/ }))
@@ -326,7 +330,7 @@ describe('OfficialExamPage — FE-3 & FE-4 Kiosk BYOD, VoiceOnly/35% & Per-Turn 
     render(<OfficialExamPage />)
     fireEvent.click(await screen.findByRole('button', { name: /Xác nhận nhận máy/ }))
     expect(
-      await screen.findByText(/Thiết bị BYOD này đang được gắn với một vé thi khác/),
+      await screen.findByText(/Máy tính dự thi này đang được gắn với một vé thi khác/),
     ).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: /Xác nhận nhận máy/ }))
@@ -399,9 +403,9 @@ describe('OfficialExamPage — FE-3 & FE-4 Kiosk BYOD, VoiceOnly/35% & Per-Turn 
 
     render(<OfficialExamPage />)
     expect(
-      await screen.findByText(/Chế độ VoiceOnly: khóa hoàn toàn chỉnh sửa transcript thủ công/),
+      await screen.findByText(/Chế độ chỉ thu âm giọng nói: khóa hoàn toàn chỉnh sửa thủ công/),
     ).toBeInTheDocument()
-    const textarea = screen.getByLabelText('Transcript câu 1')
+    const textarea = screen.getByLabelText('Nội dung trả lời câu 1')
     expect(textarea).toHaveAttribute('readonly')
     expect(textarea).toBeDisabled()
 
@@ -508,8 +512,8 @@ describe('OfficialExamPage — FE-3 & FE-4 Kiosk BYOD, VoiceOnly/35% & Per-Turn 
 
     expect(await screen.findByText('Câu phụ 2 đào sâu thực tế')).toBeInTheDocument()
     expect(screen.queryByText(/Câu hỏi phụ #0/)).not.toBeInTheDocument()
-    expect(screen.getByText(/Clean Architecture · medium · Đã lưu R2/)).toBeInTheDocument()
-    expect(screen.getByText(/Câu hỏi phụ #1 · Đã lưu R2/)).toBeInTheDocument()
+    expect(screen.getByText(/Clean Architecture · Trung bình · Đã lưu bản ghi âm/)).toBeInTheDocument()
+    expect(screen.getByText(/Câu hỏi phụ #1 · Đã lưu bản ghi âm/)).toBeInTheDocument()
     expect(screen.getByText('Câu phụ 1 cần giải thích thêm')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /Thu âm câu phụ #2/ })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Thu âm câu phụ #1/ })).not.toBeInTheDocument()
@@ -582,7 +586,7 @@ describe('OfficialExamPage — FE-3 & FE-4 Kiosk BYOD, VoiceOnly/35% & Per-Turn 
     render(<OfficialExamPage />)
 
     const rebindButton = await screen.findByRole('button', {
-      name: /Khôi phục phiên \/ Gắn lại thiết bị BYOD/,
+      name: /Khôi phục phiên \/ Gắn lại máy tính dự thi/,
     })
     fireEvent.click(rebindButton)
 
@@ -656,7 +660,7 @@ describe('OfficialExamPage — FE-3 & FE-4 Kiosk BYOD, VoiceOnly/35% & Per-Turn 
       })
 
     const { unmount } = render(<OfficialExamPage />)
-    await screen.findByText(/Clean Architecture · medium · Đã lưu R2/)
+    await screen.findByText(/Clean Architecture · Trung bình · Đã lưu bản ghi âm/)
 
     fireEvent.click(screen.getByRole('button', { name: /Nộp bài và niêm phong/ }))
     await waitFor(() =>
@@ -668,12 +672,14 @@ describe('OfficialExamPage — FE-3 & FE-4 Kiosk BYOD, VoiceOnly/35% & Per-Turn 
       ),
     )
     expect(cancelRecording).toHaveBeenCalled()
-    expect(await screen.findByText(/Vé thi đã bị khóa \(LOCKED\)/)).toBeInTheDocument()
+    expect(
+      await screen.findByText(/Vé thi đã bị khóa\. Bạn không thể tiếp tục ghi âm hoặc nộp bài/),
+    ).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Nộp bài và niêm phong/ })).not.toBeInTheDocument()
     unmount()
 
     render(<OfficialExamPage />)
-    await screen.findByText(/Clean Architecture · medium · Đã lưu R2/)
+    await screen.findByText(/Clean Architecture · Trung bình · Đã lưu bản ghi âm/)
     fireEvent.click(screen.getByRole('button', { name: /Nộp bài và niêm phong/ }))
     await waitFor(() =>
       expect(kioskExamService.submitExam).toHaveBeenLastCalledWith(
@@ -741,13 +747,15 @@ describe('OfficialExamPage — FE-3 & FE-4 Kiosk BYOD, VoiceOnly/35% & Per-Turn 
     })
 
     render(<OfficialExamPage />)
-    await screen.findByText(/Clean Architecture · medium · Đã lưu R2/)
+    await screen.findByText(/Clean Architecture · Trung bình · Đã lưu bản ghi âm/)
 
     fireEvent.click(screen.getByRole('button', { name: /Nộp bài và niêm phong/ }))
 
-    expect(await screen.findByText(/Vé thi đã bị khóa \(LOCKED\)/)).toBeInTheDocument()
+    expect(
+      await screen.findByText(/Vé thi đã bị khóa\. Bạn không thể tiếp tục ghi âm hoặc nộp bài/),
+    ).toBeInTheDocument()
     expect(screen.queryByText(/Bài thi đã được tiếp nhận và niêm phong an toàn/)).not.toBeInTheDocument()
-    expect(screen.queryByText(/Bản ghi âm đã được tải lên và niêm phong mã băm SHA-256/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Bản ghi âm đã được tải lên và niêm phong an toàn/)).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Nộp bài và niêm phong/ })).not.toBeInTheDocument()
   })
 })

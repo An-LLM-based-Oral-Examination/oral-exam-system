@@ -65,6 +65,12 @@ public sealed class DistributeShiftTicketsCommandHandler(
                 .OrderBy(t => t.SeatNumber)
                 .ToListAsync(ct);
 
+            if (tickets.Count == 0)
+            {
+                return Result<DistributeShiftTicketsResponse>.Failure(
+                    "CONFLICT: Ca thi chưa có thí sinh nào được phân bổ vé để phát đề.");
+            }
+
             var unsetTickets = tickets.Where(t => !t.ExamSetId.HasValue).ToList();
             if (unsetTickets.Count == 0)
             {

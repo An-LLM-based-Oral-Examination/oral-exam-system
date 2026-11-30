@@ -10,13 +10,13 @@ import type {
 } from '@/types/practice.types'
 
 const CLASSIFICATION_STYLES: Record<string, string> = {
-  'Xuất sắc': 'bg-[#edfbf6] text-[#0f8f6b]',
-  Giỏi: 'bg-[#eefbf4] text-[#16886c]',
+  'Xuất sắc': 'bg-[#edfbf6] text-[#0f765b]',
+  Giỏi: 'bg-[#eefbf4] text-[#14765e]',
   Khá: 'bg-[#4988C4]/16 text-[#1C4D8D]',
-  'Trung bình': 'bg-[#fff8eb] text-[#9a6414]',
-  Yếu: 'bg-[#fff1f3] text-[#c4475c]',
-  'Đang chấm': 'bg-[#fff8eb] text-[#9a6414]',
-  'Chưa có điểm': 'bg-white/20 text-white',
+  'Trung bình': 'bg-[#fff8eb] text-[#8a5511]',
+  Yếu: 'bg-[#fff1f3] text-[#b8344b]',
+  'Đang chấm': 'bg-[#fff8eb] text-[#8a5511]',
+  'Chưa có điểm': 'bg-[#eef5fd] text-[#0F2854]',
 }
 
 function classifyScore(score: number | null): string {
@@ -79,18 +79,18 @@ function FeedbackBlock({
 }) {
   return (
     <div className="rounded-xl border border-[#d9f3ea] bg-[#f4fbf8] p-3">
-      <p className="flex items-center gap-1.5 text-xs font-bold text-[#16886c]">
+      <p className="flex items-center gap-1.5 text-xs font-bold text-[#14765e]">
         <MessageSquareText className="size-3.5" />
         Nhận xét đánh giá chi tiết
       </p>
-      <p className="mt-1.5 text-sm leading-relaxed whitespace-pre-line text-[#3f5c52]">
+      <p className="mt-1.5 text-sm leading-relaxed whitespace-pre-line text-[#1E3A5F]">
         {feedback?.trim() ||
           (status === 'pending' || status === 'grading'
             ? 'Đang chấm điểm câu trả lời này...'
             : 'Chưa có nhận xét cho câu hỏi này.')}
       </p>
       {confidenceScore !== null && confidenceScore !== undefined && (
-        <p className="mt-2 text-xs text-[#5f8f80]">
+        <p className="mt-2 text-xs text-[#1E3A5F]">
           Độ khớp tiêu chí: {Math.round(confidenceScore * 100)}%
         </p>
       )}
@@ -103,7 +103,7 @@ function CriteriaBlock({ criteriaScores }: { criteriaScores: PracticeEvaluationD
   return (
     <div className="space-y-2">
       <p className="text-xs font-bold tracking-[0.04em] text-[#1C4D8D] uppercase">
-        Chi tiết theo tiêu chí Rubric
+        Chi tiết theo tiêu chí chấm
       </p>
       {criteriaScores.map((criterion, idx) => {
         const maxScore = criterion.maxScore && criterion.maxScore > 0 ? criterion.maxScore : 10
@@ -111,10 +111,10 @@ function CriteriaBlock({ criteriaScores }: { criteriaScores: PracticeEvaluationD
         return (
           <div
             key={`${criterion.criterionId}-${idx}`}
-            className="rounded-xl border border-[#82aedb]/55 bg-white px-3 py-2.5"
+            className="rounded-xl border border-[#CBD8E6] bg-white px-3 py-2.5"
           >
             <div className="flex items-start justify-between gap-3">
-              <p className="text-sm font-bold text-[#25364e]">{criterion.criterionName}</p>
+              <p className="text-sm font-bold text-[#0F2854]">{criterion.criterionName}</p>
               <p className="shrink-0 text-sm font-bold text-[#1C4D8D]">
                 {formatScore(criterion.score, 1)}/{formatScore(maxScore, 1)} điểm
               </p>
@@ -123,7 +123,7 @@ function CriteriaBlock({ criteriaScores }: { criteriaScores: PracticeEvaluationD
               <div className="h-full rounded-full bg-[#4f7df0]" style={{ width: `${ratio}%` }} />
             </div>
             {criterion.comment && (
-              <p className="mt-2 text-sm leading-relaxed text-[#5b6b84]">{criterion.comment}</p>
+              <p className="mt-2 text-sm leading-relaxed text-[#1E3A5F]">{criterion.comment}</p>
             )}
           </div>
         )
@@ -318,12 +318,12 @@ export function PracticeSessionScorecard({ session }: { session: PracticeSession
   }, [combinedQuestions, session.answers, session.practiceMode, session.status])
 
   const classificationClassName =
-    CLASSIFICATION_STYLES[summary.classification] ?? 'bg-white/20 text-white'
+    CLASSIFICATION_STYLES[summary.classification] ?? 'bg-[#eef5fd] text-[#0F2854]'
 
   return (
     <div className="space-y-3">
-      <section className="overflow-hidden rounded-2xl border border-[#82aedb]/55 bg-white shadow-[0_10px_28px_rgba(23,48,96,0.06)]">
-        <div className="bg-[linear-gradient(118deg,#0F2854_0%,#1C4D8D_58%,#4988C4_100%)] px-5 py-5 text-white">
+      <section className="overflow-hidden rounded-2xl border border-[#9EB7D2] bg-white shadow-[0_10px_28px_rgba(23,48,96,0.06)]">
+        <div className="bg-[linear-gradient(118deg,#0F2854_0%,#163E74_58%,#1C4D8D_100%)] px-5 py-5 text-white">
           <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
             <div className="min-w-0">
               <p className="flex items-center gap-1.5 text-xs font-bold tracking-[0.08em] text-[#BDE8F5] uppercase">
@@ -334,7 +334,7 @@ export function PracticeSessionScorecard({ session }: { session: PracticeSession
                 <span className="inline-flex rounded-full bg-white/15 px-2.5 py-1 text-xs font-bold">
                   {session.courseCode}
                 </span>
-                <span className="inline-flex items-center gap-1 rounded-full bg-[#BDE8F5]/20 px-2.5 py-1 text-xs font-semibold text-[#BDE8F5]">
+                <span className="inline-flex items-center gap-1 rounded-full bg-[#BDE8F5]/20 px-2.5 py-1 text-xs font-semibold text-white">
                   <Sparkles className="size-3" />
                   {session.practiceMode === 'full_session'
                     ? 'Luyện trọn gói'
@@ -368,7 +368,7 @@ export function PracticeSessionScorecard({ session }: { session: PracticeSession
           </div>
         </div>
 
-        <div className="grid gap-1 px-5 py-3 text-sm text-[#5b6b84] sm:grid-cols-2">
+        <div className="grid gap-1 px-5 py-3 text-sm text-[#1E3A5F] sm:grid-cols-2">
           <p>Bắt đầu: {formatDateTime(session.startedAt)}</p>
           <p>Kết thúc: {formatDateTime(session.endedAt)}</p>
         </div>
@@ -385,7 +385,7 @@ export function PracticeSessionScorecard({ session }: { session: PracticeSession
           return (
             <article
               key={item.key}
-              className="overflow-hidden rounded-2xl border border-[#82aedb]/55 bg-white"
+              className="overflow-hidden rounded-2xl border border-[#9EB7D2] bg-white"
             >
               <button
                 type="button"
@@ -416,21 +416,21 @@ export function PracticeSessionScorecard({ session }: { session: PracticeSession
                       'rounded-full px-2.5 py-1 text-sm font-bold',
                       questionScore !== null
                         ? 'bg-[#4988C4]/16 text-[#1C4D8D]'
-                        : 'bg-[#fff8eb] text-[#9a6414]',
+                        : 'bg-[#fff8eb] text-[#8a5511]',
                     )}
                   >
                     {questionScore !== null ? `${formatScore(questionScore, 1)}/10` : 'Chưa chấm'}
                   </span>
                   <ChevronDown
-                    className={cn('size-4 text-[#74839a] transition', isOpen && 'rotate-180')}
+                    className={cn('size-4 text-[#1E3A5F] transition', isOpen && 'rotate-180')}
                   />
                 </span>
               </button>
 
               {isOpen && (
-                <div className="space-y-3 border-t border-[#82aedb]/55 px-4 py-4">
+                <div className="space-y-3 border-t border-[#CBD8E6] px-4 py-4">
                   {item.imageUrl?.trim() ? (
-                    <div className="overflow-hidden rounded-xl border border-[#82aedb]/55 bg-white p-3">
+                    <div className="overflow-hidden rounded-xl border border-[#9EB7D2] bg-white p-3">
                       <QuestionImage
                         imageUrl={item.imageUrl}
                         imageAlt={item.imageAlt}
@@ -477,7 +477,7 @@ export function PracticeSessionScorecard({ session }: { session: PracticeSession
                     return (
                       <div
                         key={fuItem.answer.answerId}
-                        className="space-y-3 rounded-2xl border border-[#82aedb]/55 bg-[#F4FBFD] p-3.5"
+                        className="space-y-3 rounded-2xl border border-[#9EB7D2] bg-[#F4FBFD] p-3.5"
                       >
                         <div className="flex items-start justify-between gap-3">
                           <div className="min-w-0">
@@ -488,7 +488,7 @@ export function PracticeSessionScorecard({ session }: { session: PracticeSession
                               {fuItem.promptText}
                             </p>
                           </div>
-                          <span className="shrink-0 rounded-full border border-[#82aedb]/55 bg-white px-2.5 py-1 text-sm font-bold text-[#1C4D8D]">
+                          <span className="shrink-0 rounded-full border border-[#9EB7D2] bg-white px-2.5 py-1 text-sm font-bold text-[#1C4D8D]">
                             {fuItem.answer.totalScore !== null
                               ? showSingleCriterionScale
                                 ? `${formatScore(singleFuCriterion.score, 1)}/${formatScore(singleFuCriterion.maxScore!, 1)}đ (${formatScore(fuItem.answer.totalScore, 1)}/10)`

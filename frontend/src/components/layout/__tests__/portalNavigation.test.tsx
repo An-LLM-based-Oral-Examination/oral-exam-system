@@ -130,9 +130,42 @@ describe('portal navigation boundaries', () => {
     expect(closeButton).toHaveClass('shrink-0', 'size-11')
 
     const navLinks = screen.getAllByRole('link')
-    expect(navLinks.length).toBeGreaterThan(0)
+    expect(navLinks.length).toBe(8)
     for (const link of navLinks) {
       expect(link).toHaveClass('min-h-11')
     }
+  })
+
+  it('groups Admin sidebar items into 3 visual sections without adding or removing links', () => {
+    renderWithAuth(
+      'Admin',
+      <Sidebar collapsed={false} mobileOpen={false} onCollapse={() => undefined} onMobileClose={() => undefined} />,
+    )
+
+    expect(screen.getByText('Giám sát & Tài khoản')).toBeInTheDocument()
+    expect(screen.getByText('Học thuật')).toBeInTheDocument()
+    expect(screen.getByText('Hệ thống & Sự cố')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Cấu hình luyện tập' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Thông báo hệ thống' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Bài chấm cần xử lý' })).toBeInTheDocument()
+    expect(screen.queryByText(/MF-01|3NF/)).not.toBeInTheDocument()
+    expect(screen.getAllByRole('link')).toHaveLength(8)
+  })
+
+  it('uses end-user Vietnamese labels and fallback identity in ExaminationOfficerLayout', () => {
+    const auth = createAuthValue('ExaminationOfficer')
+    auth.user = { ...auth.user!, email: '' }
+    render(
+      <AuthContext.Provider value={auth}>
+        <MemoryRouter initialEntries={['/examination-officer/dlq']}>
+          <ExaminationOfficerLayout />
+        </MemoryRouter>
+      </AuthContext.Provider>,
+    )
+
+    expect(screen.getByRole('link', { name: 'Bài chấm cần xử lý' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Bài chấm cần xử lý' })).toBeInTheDocument()
+    expect(screen.queryByText('Lỗi chấm AI')).not.toBeInTheDocument()
+    expect(screen.queryByText('examination_officer')).not.toBeInTheDocument()
   })
 })

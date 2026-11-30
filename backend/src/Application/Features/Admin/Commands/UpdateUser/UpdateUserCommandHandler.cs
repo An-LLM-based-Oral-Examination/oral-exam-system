@@ -11,6 +11,7 @@ using OralExamination.Application.Common.Models;
 using OralExamination.Application.Features.Admin.DTOs;
 using OralExamination.Domain.Entities;
 using OralExamination.Domain.Enums;
+using OralExamination.Domain.Identity;
 
 namespace OralExamination.Application.Features.Admin.Commands.UpdateUser;
 
@@ -19,6 +20,9 @@ public sealed partial class UpdateUserCommandHandler(IApplicationDbContext conte
 {
     [GeneratedRegex("^[a-z0-9._-]+$")]
     private static partial Regex LowerUsernameRegex();
+
+    [GeneratedRegex("^[A-Za-z]{2}[0-9]{6}$")]
+    private static partial Regex StudentCodeRegex();
 
     public async Task<Result<AdminUserItemDto>> Handle(
         UpdateUserCommand request,
@@ -80,18 +84,38 @@ public sealed partial class UpdateUserCommandHandler(IApplicationDbContext conte
                 return Result<AdminUserItemDto>.Failure("VALIDATION: Mã sinh viên không được vượt quá 20 ký tự.");
             }
 
-            if (string.IsNullOrWhiteSpace(request.Username))
-            {
-                nextUsername = user.Username;
-            }
-            else if (!string.Equals(request.Username.Trim(), user.Username, StringComparison.OrdinalIgnoreCase))
+            if (!StudentCodeRegex().IsMatch(nextStudentCode))
             {
                 return Result<AdminUserItemDto>.Failure(
-                    "VALIDATION: Không thể chỉnh sửa thủ công tên đăng nhập của sinh viên.");
+                    "VALIDATION: Mã sinh viên phải đúng định dạng 2 chữ cái + 6 chữ số (VD: SE184236).");
+            }
+
+            var nameOrCodeChanged =
+                !string.Equals(trimmedFullName, user.FullName, StringComparison.Ordinal) ||
+                !string.Equals(nextStudentCode, user.StudentCode, StringComparison.OrdinalIgnoreCase) ||
+                string.IsNullOrWhiteSpace(user.Username);
+
+            if (nameOrCodeChanged)
+            {
+                if (!StudentUsername.TryCreate(trimmedFullName, nextStudentCode, out var generatedUsername))
+                {
+                    return Result<AdminUserItemDto>.Failure(
+                        "VALIDATION: Không thể tự động sinh tên đăng nhập cho sinh viên. Họ và tên phải có ít nhất 2 từ chữ cái và Mã sinh viên phải đúng định dạng 2 chữ cái + 6 chữ số (VD: SE184236).");
+                }
+
+                nextUsername = generatedUsername;
             }
             else
             {
                 nextUsername = user.Username;
+            }
+
+            if (!string.IsNullOrWhiteSpace(request.Username) &&
+                !string.Equals(request.Username.Trim(), user.Username, StringComparison.OrdinalIgnoreCase) &&
+                !string.Equals(request.Username.Trim(), nextUsername, StringComparison.OrdinalIgnoreCase))
+            {
+                return Result<AdminUserItemDto>.Failure(
+                    "VALIDATION: Không thể chỉnh sửa thủ công tên đăng nhập của sinh viên.");
             }
         }
         else

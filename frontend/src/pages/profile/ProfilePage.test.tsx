@@ -41,4 +41,28 @@ describe('ProfilePage layout & identity rendering (A1-T1-07)', () => {
     expect(metadataGrid).not.toBeNull()
     expect(metadataGrid?.contains(heading)).toBe(false)
   })
+
+  it('keeps Google-login password card crisp without wrapping disabled button in opacity-65', () => {
+    mockUseAuth.mockReturnValue({
+      user: {
+        id: 'student-2',
+        fullName: 'Tran Thi B',
+        email: 'btt@fpt.edu.vn',
+        studentCode: 'SE170002',
+        role: 'Student',
+        loginMethod: 'google',
+        createdAt: '2026-10-15T00:00:00Z',
+      },
+    })
+
+    render(<ProfilePage />)
+
+    const changePasswordButton = screen.getByRole('button', { name: 'Đổi mật khẩu' })
+    expect(changePasswordButton).toBeDisabled()
+    expect(changePasswordButton.className).toContain('disabled:border-[#7290B0]')
+    expect(changePasswordButton.className).toContain('disabled:text-[#1E3A5F]')
+    const card = changePasswordButton.closest('[aria-disabled="true"]')
+    expect(card).not.toBeNull()
+    expect(card?.className).not.toContain('opacity-65')
+  })
 })

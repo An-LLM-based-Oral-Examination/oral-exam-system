@@ -6,5 +6,5 @@ export function DividedList({
   className,
   ...props
 }: HTMLAttributes<HTMLElement> & { as?: 'ul' | 'div' }) {
-  return <Element {...props} className={cn('divide-y divide-[#4988C4]/30', className)} />
+  return <Element {...props} className={cn('divide-y divide-[#CBD8E6]', className)} />
 }

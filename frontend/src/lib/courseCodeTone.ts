@@ -1,10 +1,10 @@
 const COURSE_CODE_TONES = [
   'border border-[#4988C4]/35 bg-[#4988C4]/16 text-[#1C4D8D]',
-  'border border-[#16836a]/30 bg-[#e8f8f3] text-[#16836a]',
-  'border border-[#c26a12]/30 bg-[#fff4e8] text-[#c26a12]',
+  'border border-[#14765e]/30 bg-[#e8f8f3] text-[#14765e]',
+  'border border-[#9a530d]/30 bg-[#fff4e8] text-[#9a530d]',
   'border border-[#6d4cc4]/30 bg-[#f3eefe] text-[#6d4cc4]',
   'border border-[#0e7490]/30 bg-[#e7f6fb] text-[#0e7490]',
-  'border border-[#c2415b]/30 bg-[#fdecef] text-[#c2415b]',
+  'border border-[#b8344b]/30 bg-[#fdecef] text-[#b8344b]',
   'border border-[#3d7a2a]/30 bg-[#eef8e8] text-[#3d7a2a]',
   'border border-[#be185d]/30 bg-[#fff0f6] text-[#be185d]',
 ]

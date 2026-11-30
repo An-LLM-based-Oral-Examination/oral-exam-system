@@ -24,12 +24,12 @@ function getErrorMessage(error: unknown) {
 }
 
 const COURSE_CODE_TONES = [
-  'border border-[#4988C4]/35 bg-[#4988C4]/16 text-[#1C4D8D]',
-  'border border-[#16836a]/30 bg-[#e8f8f3] text-[#16836a]',
-  'border border-[#c26a12]/30 bg-[#fff4e8] text-[#c26a12]',
+  'border border-[#7CB0E0] bg-[#4988C4]/16 text-[#1C4D8D]',
+  'border border-[#14765e]/30 bg-[#e8f8f3] text-[#14765e]',
+  'border border-[#9a530d]/30 bg-[#fff4e8] text-[#9a530d]',
   'border border-[#6d4cc4]/30 bg-[#f3eefe] text-[#6d4cc4]',
   'border border-[#0e7490]/30 bg-[#e7f6fb] text-[#0e7490]',
-  'border border-[#c2415b]/30 bg-[#fdecef] text-[#c2415b]',
+  'border border-[#b8344b]/30 bg-[#fdecef] text-[#b8344b]',
   'border border-[#3d7a2a]/30 bg-[#eef8e8] text-[#3d7a2a]',
   'border border-[#be185d]/30 bg-[#fff0f6] text-[#be185d]',
 ]
@@ -74,7 +74,7 @@ function StudentClassCard({ item, onJoin, shifts }: {
 
   return (
     <li className={cn(
-      'relative flex h-full w-full flex-col overflow-hidden rounded-[22px] border border-[#82aedb]/55 transition duration-200',
+      'relative flex h-full w-full flex-col overflow-hidden rounded-[22px] border border-[#9EB7D2] transition duration-200',
       'bg-[linear-gradient(180deg,#EAF5FB_0%,#F8FBFD_22%,#FFFFFF_48%,#FFFFFF_100%)]',
       'hover:-translate-y-0.5 hover:border-[#4988C4] hover:bg-[linear-gradient(180deg,#DCEFFA_0%,#F4FBFD_24%,#F8FBFD_52%,#F8FBFD_100%)] hover:shadow-[0_14px_28px_rgba(15,40,84,0.16)]',
       ds.panelShadow,
@@ -89,34 +89,34 @@ function StudentClassCard({ item, onJoin, shifts }: {
             <span className={cn('inline-flex h-6 items-center rounded-md px-2 text-xs font-bold tracking-[0.04em]', courseCodeTone(item.courseCode))}>
               {item.courseCode}
             </span>
-            <span className="inline-flex h-6 items-center gap-1 rounded-full border border-[#4988C4]/55 bg-white/85 px-2 text-xs font-semibold text-[#5b6b84] backdrop-blur-[2px]">
+            <span className="inline-flex h-6 items-center gap-1 rounded-full border border-[#7290B0] bg-white px-2 text-xs font-semibold text-[#1E3A5F]">
               <GraduationCap className="size-3 shrink-0 text-[#1C4D8D]" />
               {item.semesterCode}
             </span>
           </div>
-          <span className="inline-flex h-6 max-w-[42%] shrink-0 items-center gap-1 rounded-full border border-[#b7e4cf] bg-white/85 px-2 text-xs font-semibold text-[#16836a] backdrop-blur-[2px]">
+          <span className="inline-flex h-6 max-w-[42%] shrink-0 items-center gap-1 rounded-full border border-[#b7e4cf] bg-white px-2 text-xs font-semibold text-[#14765e]">
             <UserRound className="size-3 shrink-0" />
             <span className="truncate">{item.lecturerName || (enrolled ? 'Giảng viên' : 'Chưa phân công')}</span>
           </span>
         </div>
         <h3 className="mt-3 truncate text-xl leading-snug font-bold text-[#0F2854]">{item.className}</h3>
-        <p className="mt-1 truncate text-sm font-semibold text-[#3d5270]">{item.courseName}</p>
+        <p className="mt-1 truncate text-sm font-semibold text-[#1E3A5F]">{item.courseName}</p>
         {item.enrolledCount != null && (
           <ClassCapacity enrolledCount={item.enrolledCount} maxStudents={item.maxStudents} />
         )}
         {joinable?.isAlreadyEnrolled ? (
           <div className="mt-auto pt-3">
-            <span className="flex min-h-10 items-center justify-center rounded-xl border border-[#b7e4cf] bg-[#e8f8f1] px-3 text-sm font-semibold text-[#16836a]">
+            <span className="flex min-h-10 items-center justify-center rounded-xl border border-[#b7e4cf] bg-[#e8f8f1] px-3 text-sm font-semibold text-[#14765e]">
               Đã tham gia
             </span>
           </div>
         ) : enrolled ? (
           <div className="mt-auto space-y-0.5 pt-3">
-            <p className={cn('text-sm font-semibold', activeShiftCount > 0 ? 'font-bold text-[#16836a]' : 'text-[#5b6b84]')}>{activeShiftCount > 0 ? `${activeShiftCount} ca đang diễn ra`
+            <p className={cn('text-sm font-semibold', activeShiftCount > 0 ? 'font-bold text-[#14765e]' : 'text-[#1E3A5F]')}>{activeShiftCount > 0 ? `${activeShiftCount} ca đang diễn ra`
                 : shifts ? 'Chưa có ca đang diễn ra' : 'Chưa tải được lịch ca'}
             </p>
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-[#5b6b84]">Mở lớp</span>
+              <span className="text-xs font-semibold text-[#1E3A5F]">Mở lớp</span>
               <Link
                 to={`/classes/${encodeURIComponent(item.classId)}`}
                 className="inline-flex h-9 items-center gap-1 rounded-xl border border-[#4988C4] bg-white px-3 text-xs font-bold text-[#1C4D8D] transition hover:border-[#1C4D8D] hover:bg-[#E7F3FB] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D]"
@@ -360,7 +360,7 @@ export function StudentClassPanel({ onClassCount, renderBanner }: { onClassCount
                   type="button"
                   aria-label="Xóa tìm kiếm"
                   onClick={clearSearch}
-                  className="absolute top-1/2 right-2 flex size-7 -translate-y-1/2 items-center justify-center rounded-lg text-[#5b6b84] hover:bg-[#F4FBFD]"
+                  className="absolute top-1/2 right-2 flex size-7 -translate-y-1/2 items-center justify-center rounded-lg text-[#1E3A5F] hover:bg-[#F4FBFD]"
                 >
                   <X className="size-3.5" />
                 </button>
@@ -372,17 +372,17 @@ export function StudentClassPanel({ onClassCount, renderBanner }: { onClassCount
                 className="absolute top-[calc(100%+8px)] left-0 z-40 max-h-80 w-full overflow-y-auto rounded-2xl border border-[#4988C4] bg-white p-2 shadow-[0_16px_36px_rgba(15,40,84,0.18)]"
               >
                 <div className="flex items-center justify-between gap-2 px-2 py-1.5">
-                  <p className="text-xs font-bold text-[#5b6b84]">
+                  <p className="text-xs font-bold text-[#1E3A5F]">
                     {searching ? 'Đang tìm...' : `${openClasses.length} lớp cho “${appliedKeyword}”`}
                   </p>
-                  <button type="button" aria-label="Đóng kết quả" onClick={() => setSearched(false)} className="flex size-7 items-center justify-center rounded-lg text-[#5b6b84] hover:bg-[#F4FBFD]">
+                  <button type="button" aria-label="Đóng kết quả" onClick={() => setSearched(false)} className="flex size-7 items-center justify-center rounded-lg text-[#1E3A5F] hover:bg-[#F4FBFD]">
                     <X className="size-3.5" />
                   </button>
                 </div>
                 {searching ? (
-                  <p className="flex items-center gap-2 px-2 py-3 text-sm text-[#5b6b84]"><LoaderCircle className="size-4 animate-spin text-[#1C4D8D]" /> Đang tìm lớp...</p>
+                  <p className="flex items-center gap-2 px-2 py-3 text-sm text-[#1E3A5F]"><LoaderCircle className="size-4 animate-spin text-[#1C4D8D]" /> Đang tìm lớp...</p>
                 ) : searchFailed ? (
-                  <p className="px-2 py-3 text-sm text-[#5b6b84]">Không thể tải kết quả tìm kiếm. Vui lòng thử lại.</p>
+                  <p className="px-2 py-3 text-sm text-[#1E3A5F]">Không thể tải kết quả tìm kiếm. Vui lòng thử lại.</p>
                 ) : openClasses.length === 0 ? (
                   <EmptyState compact icon={Search} title="Không tìm thấy lớp phù hợp" description="Thử tên lớp hoặc mã môn khác." />
                 ) : (
@@ -393,10 +393,10 @@ export function StudentClassPanel({ onClassCount, renderBanner }: { onClassCount
                             <span className={cn('mt-0.5 inline-flex h-6 shrink-0 items-center rounded-md px-2 text-[11px] font-bold', courseCodeTone(item.courseCode))}>{item.courseCode}</span>
                             <div className="min-w-0 flex-1">
                               <p className="truncate text-sm font-bold text-[#0F2854]">{item.className}</p>
-                              <p className="truncate text-xs text-[#5b6b84]">{item.courseName} · {item.semesterCode} · {item.enrolledCount}/{item.maxStudents} SV</p>
+                              <p className="truncate text-xs text-[#1E3A5F]">{item.courseName} · {item.semesterCode} · {item.enrolledCount}/{item.maxStudents} SV</p>
                             </div>
                             {item.isAlreadyEnrolled ? (
-                              <span className="shrink-0 rounded-full border border-[#b7e4cf] bg-[#e8f8f3] px-2 py-0.5 text-[11px] font-bold text-[#16836a]">Đã tham gia</span>
+                              <span className="shrink-0 rounded-full border border-[#b7e4cf] bg-[#e8f8f3] px-2 py-0.5 text-[11px] font-bold text-[#14765e]">Đã tham gia</span>
                             ) : (
                               <button type="button" disabled={!item.canJoin} onClick={() => openJoin(item)} className={cn(ds.primaryButton, 'h-8 min-h-8 shrink-0 gap-1 px-2 text-xs')}>
                                 <KeyRound className="size-3.5" />
@@ -469,7 +469,7 @@ export function StudentClassPanel({ onClassCount, renderBanner }: { onClassCount
             {submittedKeyword ? (
               <div id="class-search-results" className="space-y-2">
                 {searching || !searched || appliedKeyword !== submittedKeyword ? (
-                  <div className="flex min-h-28 items-center justify-center gap-2 text-sm text-[#5b6b84]">
+                  <div className="flex min-h-28 items-center justify-center gap-2 text-sm text-[#1E3A5F]">
                     <LoaderCircle className="size-5 animate-spin text-[#1C4D8D]" /> Đang tìm lớp...
                   </div>
                 ) : searchFailed ? (
@@ -491,7 +491,7 @@ export function StudentClassPanel({ onClassCount, renderBanner }: { onClassCount
                 )}
               </div>
             ) : loading ? (
-              <div className="flex min-h-28 items-center justify-center gap-2 text-sm text-[#5b6b84]">
+              <div className="flex min-h-28 items-center justify-center gap-2 text-sm text-[#1E3A5F]">
                 <LoaderCircle className="size-5 animate-spin text-[#1C4D8D]" /> Đang tải lớp...
               </div>
             ) : (
@@ -537,7 +537,7 @@ export function StudentClassPanel({ onClassCount, renderBanner }: { onClassCount
               )}
             >
               <div className="mb-3 min-w-0">
-                <p className="text-[11px] font-bold tracking-[0.04em] text-[#5b6b84] uppercase">Lớp học</p>
+                <p className="text-[11px] font-bold tracking-[0.04em] text-[#1E3A5F] uppercase">Lớp học</p>
                 <h3 className="mt-1 text-lg leading-snug font-bold wrap-anywhere text-[#0F2854]">{joinTarget.className}</h3>
                 <div className="mt-2 flex flex-wrap items-center gap-2">
                   <span className={ds.infoChip}>{joinTarget.classCode}</span>
@@ -547,17 +547,17 @@ export function StudentClassPanel({ onClassCount, renderBanner }: { onClassCount
                 </div>
               </div>
               <dl className="space-y-2.5">
-                <div className="flex items-center gap-3 rounded-xl border border-[#82aedb]/55 bg-white px-3 py-2.5">
-                  <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-[#e7f8f2] text-[#16836a]"><UserRound className="size-4" /></span>
+                <div className="flex items-center gap-3 rounded-xl border border-[#9EB7D2] bg-white px-3 py-2.5">
+                  <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-[#e7f8f2] text-[#14765e]"><UserRound className="size-4" /></span>
                   <div className="min-w-0">
-                    <dt className="text-[11px] font-bold tracking-[0.04em] text-[#5b6b84] uppercase">Giảng viên</dt>
+                    <dt className="text-[11px] font-bold tracking-[0.04em] text-[#1E3A5F] uppercase">Giảng viên</dt>
                     <dd className="truncate text-sm font-bold text-[#0F2854]">{joinTarget.lecturerName || 'Chưa phân công'}</dd>
                   </div>
                 </div>
-                <div className="flex items-center gap-3 rounded-xl border border-[#82aedb]/55 bg-white px-3 py-2.5">
-                  <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-[#fff3e6] text-[#c26a12]"><UsersRound className="size-4" /></span>
+                <div className="flex items-center gap-3 rounded-xl border border-[#9EB7D2] bg-white px-3 py-2.5">
+                  <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-[#fff3e6] text-[#9a530d]"><UsersRound className="size-4" /></span>
                   <div className="min-w-0 flex-1">
-                    <dt className="text-[11px] font-bold tracking-[0.04em] text-[#5b6b84] uppercase">Sĩ số</dt>
+                    <dt className="text-[11px] font-bold tracking-[0.04em] text-[#1E3A5F] uppercase">Sĩ số</dt>
                     <dd className="text-sm font-bold text-[#0F2854]">{joinTarget.enrolledCount}/{joinTarget.maxStudents} sinh viên</dd>
                     <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-[#e7eef6]">
                       <span
@@ -580,12 +580,12 @@ export function StudentClassPanel({ onClassCount, renderBanner }: { onClassCount
                   <div className="block">
                     <label
                       htmlFor="student-join-class-password"
-                      className={cn('text-sm font-bold', passwordError ? 'text-[#c2415b]' : 'text-[#0F2854]')}
+                      className={cn('text-sm font-bold', passwordError ? 'text-[#9f1239]' : 'text-[#0F2854]')}
                     >
                       Mật khẩu lớp
                     </label>
                     <div className="relative mt-1.5">
-                      <KeyRound className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-[#5b6b84]" />
+                      <KeyRound className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-[#1E3A5F]" />
                       <input
                         id="student-join-class-password"
                         ref={passwordRef}
@@ -604,7 +604,7 @@ export function StudentClassPanel({ onClassCount, renderBanner }: { onClassCount
                         aria-label={showPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
                         aria-pressed={showPassword}
                         onClick={() => setShowPassword((visible) => !visible)}
-                        className="absolute top-1/2 right-2 flex size-8 -translate-y-1/2 items-center justify-center rounded-lg text-[#5b6b84] transition hover:bg-[#E7F3FB] hover:text-[#1C4D8D] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#1C4D8D]"
+                        className="absolute top-1/2 right-2 flex size-8 -translate-y-1/2 items-center justify-center rounded-lg text-[#1E3A5F] transition hover:bg-[#E7F3FB] hover:text-[#1C4D8D] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#1C4D8D]"
                       >
                         {showPassword ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
                       </button>

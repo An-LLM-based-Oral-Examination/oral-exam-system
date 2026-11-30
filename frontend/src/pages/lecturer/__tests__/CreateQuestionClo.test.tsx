@@ -298,4 +298,75 @@ describe('CreatePracticeQuestionForm CLO binding', () => {
     ).toBeInTheDocument()
     expect(questionService.createPracticeQuestion).not.toHaveBeenCalled()
   })
+
+  it('M3-3: handles null cloCode in editGeneratedDraft without throwing .trim() error and matches by cloId', async () => {
+    window.scrollTo = vi.fn()
+    vi.mocked(questionService.generateFromClo).mockResolvedValueOnce({
+      courseId,
+      courseCode: 'PRF192',
+      generatedCount: 1,
+      source: 'flm_api',
+      questions: [
+        {
+          tempId: 'ai-null-clo',
+          cloId,
+          cloCode: null,
+          title: 'Câu AI thiếu cloCode',
+          content: 'Phân tích đệ quy đuôi và độ phức tạp không gian.',
+          difficulty: 'medium',
+          bloomLevel: 'Understand',
+          source: 'flm_api',
+          usageScope: 'practice',
+          modelAnswer:
+            'Đệ quy đuôi cho phép trình biên dịch tối ưu khung ngăn xếp xuống O(1) không gian phụ.',
+          keyPoints: ['Tail recursion'],
+          hasFollowUp: false,
+          followUpPrompt: null,
+          rubric: {
+            name: 'Rubric AI',
+            totalMaxScore: 10,
+            criteria: [
+              {
+                criterionName: 'Nguyên lý',
+                maxScore: 5,
+                weight: 0.5,
+                bloomLevel: 'Understand',
+                description: '',
+              },
+              {
+                criterionName: 'Độ phức tạp',
+                maxScore: 5,
+                weight: 0.5,
+                bloomLevel: 'Understand',
+                description: '',
+              },
+            ],
+          },
+        },
+      ],
+    })
+
+    render(
+      <MemoryRouter>
+        <CreatePracticeQuestionForm />
+      </MemoryRouter>,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: /Tạo bộ câu hỏi bằng AI/i }))
+    await waitFor(() => expect(screen.getByRole('option', { name: /PRF192/i })).toBeInTheDocument())
+    fireEvent.change(screen.getByLabelText('Chọn môn học'), { target: { value: courseId } })
+    await waitFor(() => expect(courseCloService.list).toHaveBeenCalledWith(courseId))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Tạo bộ câu hỏi bằng AI' })).toBeEnabled())
+    fireEvent.click(screen.getByRole('button', { name: 'Tạo bộ câu hỏi bằng AI' }))
+
+    expect(await screen.findByText('Câu AI thiếu cloCode')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Chỉnh sửa trước khi lưu' }))
+
+    await waitFor(() => {
+      expect(screen.getByRole('combobox', { name: 'Chọn CLO cho câu hỏi' })).toHaveValue(cloId)
+    })
+    expect(screen.getByPlaceholderText('Tên ngắn gọn giúp nhận diện câu hỏi')).toHaveValue(
+      'Câu AI thiếu cloCode',
+    )
+  })
 })

@@ -108,6 +108,10 @@ internal static class BulkExamRosterImport
         if (shift?.Session is null)
             return Result<ValidationState>.Failure(OfficialExamErrors.ShiftNotFound);
 
+        if (string.Equals(shift.Status, ExamShiftWindow.Completed, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(shift.Status, ExamShiftWindow.Cancelled, StringComparison.OrdinalIgnoreCase))
+            return Result<ValidationState>.Failure("CONFLICT: Không thể import danh sách vào ca thi đã kết thúc hoặc bị hủy.");
+
         var issues = new List<BulkExamTicketImportIssue>();
         if (inputRows.Count is 0 or > MaxRows)
             issues.Add(new(null, $"Tệp phải chứa từ 1 đến {MaxRows} dòng dữ liệu."));
@@ -140,18 +144,34 @@ internal static class BulkExamRosterImport
         AddDuplicates(normalized, item => item.SeatNumber.ToString(), "Số ghế bị lặp trong tệp.", issues);
         // BYOD/Wi-Fi/NAT: không chặn trùng IpAddress (chỉ lưu kiểm toán).
 
-        var studentCodes = normalized.Where(item => item.StudentCode.Length > 0)
-            .Select(item => item.StudentCode).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-        var students = await context.Users.AsNoTracking()
-            .Where(user => user.StudentCode != null && studentCodes.Contains(user.StudentCode))
-            .Select(user => new { user.Id, user.StudentCode, user.FullName, user.Role, user.IsActive })
-            .ToListAsync(cancellationToken);
-        var studentsByCode = students.ToDictionary(user => user.StudentCode!, StringComparer.OrdinalIgnoreCase);
+        var upperCodes = normalized.Where(item => item.StudentCode.Length > 0)
+            .Select(item => item.StudentCode.ToUpperInvariant()).Distinct(StringComparer.Ordinal).ToList();
+        var students = upperCodes.Count == 0
+            ? []
+            : await context.Users.AsNoTracking()
+                .Where(user => user.StudentCode != null && upperCodes.Contains(user.StudentCode.ToUpper()))
+                .Select(user => new { user.Id, user.StudentCode, user.FullName, user.Role, user.IsActive })
+                .ToListAsync(cancellationToken);
+        var studentsByCode = students
+            .Where(user => !string.IsNullOrWhiteSpace(user.StudentCode))
+            .GroupBy(user => user.StudentCode!.Trim(), StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(group => group.Key, group => group.First(), StringComparer.OrdinalIgnoreCase);
 
         var existingTickets = await context.StudentExamTickets.AsNoTracking()
             .Where(ticket => ticket.ShiftId == shiftId)
             .Select(ticket => new { ticket.StudentId, ticket.SeatNumber, ticket.IpAddress, ticket.ExamSetId })
             .ToListAsync(cancellationToken);
+        var otherActiveShiftIds = await context.RealExamSessionShifts.AsNoTracking()
+            .Where(s => s.SessionId == shift.SessionId && s.Id != shiftId && s.Status.ToLower() != ExamShiftWindow.Cancelled)
+            .Select(s => s.Id)
+            .ToListAsync(cancellationToken);
+        var otherSessionStudentIds = otherActiveShiftIds.Count == 0
+            ? new HashSet<Guid>()
+            : (await context.StudentExamTickets.AsNoTracking()
+                .Where(ticket => otherActiveShiftIds.Contains(ticket.ShiftId))
+                .Select(ticket => ticket.StudentId)
+                .ToListAsync(cancellationToken)).ToHashSet();
+
         if (existingTickets.Count + normalized.Count > shift.MaxSeats)
             issues.Add(new(null,
                 $"Import vượt sức chứa ca thi: đã có {existingTickets.Count} vé, tệp có {normalized.Count} dòng, tối đa {shift.MaxSeats}."));
@@ -165,6 +185,8 @@ internal static class BulkExamRosterImport
             }
             if (existingTickets.Any(ticket => ticket.StudentId == student.Id))
                 issues.Add(new(row.SourceRow, "Sinh viên đã có vé trong ca thi này."));
+            if (otherSessionStudentIds.Contains(student.Id))
+                issues.Add(new(row.SourceRow, "Sinh viên đã được gán vé ở một ca thi khác trong cùng kỳ thi."));
             if (existingTickets.Any(ticket => ticket.SeatNumber == row.SeatNumber))
                 issues.Add(new(row.SourceRow, OfficialExamErrors.SeatTaken));
             validRows.Add(new(row.StudentCode, student.Id, row.SeatNumber, row.IpAddress));

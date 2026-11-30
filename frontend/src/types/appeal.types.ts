@@ -18,7 +18,7 @@ export interface Appeal {
   submissionId: string | null
   reason: string
   status: AppealStatus
-  assignedTo?: string
+  assignedTo?: string | null
   assignedToName: string
   reviewedBy: string | null
   reviewedByName: string | null
@@ -26,6 +26,7 @@ export interface Appeal {
   originalScore: number | null
   proposedScore: number | null
   reviewNotes: string | null
+  decisionNotes?: string | null
   createdAt: string
   updatedAt: string
   resolvedAt: string | null
@@ -66,6 +67,8 @@ export interface LecturerAllocationSummary {
   lecturerName: string
   email: string
   assignedCount: number
+  existingActiveCount?: number
+  remainingQuota?: number
 }
 
 export interface AppealAssignmentProposalItem {
@@ -81,6 +84,7 @@ export interface AppealAssignmentProposalItem {
   proposedLecturerName: string | null
   originalScore: number | null
   reason: string
+  eligibleLecturerIds?: string[]
 }
 
 export interface AppealAllocationProposal {

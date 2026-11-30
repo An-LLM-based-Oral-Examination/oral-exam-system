@@ -224,7 +224,7 @@ export function AdminCourseClosModal({ course, onClose }: AdminCourseClosModalPr
       setConfirmDelete(null)
       if (parsed.isConflict || parsed.status === 409) {
         setConflictedClo(target)
-        const conflictDetail = `${parsed.detail} (CLO [${target.cloCode}] đang được câu hỏi hoặc cấu trúc đề tham chiếu — chỉ được chuyển sang Ngừng áp dụng is_active = false.)`
+        const conflictDetail = `${parsed.detail} (Chuẩn đầu ra [${target.cloCode}] đang được câu hỏi hoặc cấu trúc đề tham chiếu — chỉ có thể chuyển sang trạng thái Ngừng hoạt động để giữ nguyên lịch sử bài thi.)`
         setProblem({
           ...parsed,
           status: 409,
@@ -259,13 +259,13 @@ export function AdminCourseClosModal({ course, onClose }: AdminCourseClosModalPr
         prev.map((item) => (item.id === updated.id ? updated : item)),
       )
       setConflictedClo(null)
-      const msg = `Đã chuyển chuẩn đầu ra [${updated.cloCode}] sang ngừng áp dụng (is_active = false).`
+      const msg = `Đã chuyển chuẩn đầu ra [${updated.cloCode}] sang trạng thái Ngừng hoạt động.`
       setStatusMessage(msg)
       toast.success(msg)
     } catch (err: unknown) {
       const parsed = extractProblemDetails(
         err,
-        `Không thể chuyển [${target.cloCode}] sang ngừng áp dụng.`,
+        `Không thể chuyển [${target.cloCode}] sang trạng thái Ngừng hoạt động.`,
       )
       setProblem(parsed)
       toast.error(parsed.detail)
@@ -295,16 +295,16 @@ export function AdminCourseClosModal({ course, onClose }: AdminCourseClosModalPr
             onClick={() => openEditor()}
             className={adminUi.btnPrimary}
           >
-            <Plus className="size-4" strokeWidth={1.75} aria-hidden="true" />
+            <Plus className="size-4" strokeWidth={1.9} aria-hidden="true" />
             Thêm CLO
           </button>
         }
       >
         <div className="space-y-3">
           <div className={adminUi.infoBox}>
-            CLO đã được câu hỏi hoặc cấu trúc đề tham chiếu sẽ không thể xóa vật lý (HTTP 409); hãy
-            chuyển sang <code className="font-mono font-semibold text-[#0F2854]">is_active = false</code>{' '}
-            để ngừng áp dụng.
+            Chuẩn đầu ra đã được câu hỏi hoặc cấu trúc đề tham chiếu sẽ không thể xóa trực tiếp để
+            giữ nguyên lịch sử bài thi; hãy chuyển sang trạng thái{' '}
+            <strong className="font-semibold text-[#0F2854]">Ngừng hoạt động</strong>.
           </div>
 
           <AdminStateBanner
@@ -321,13 +321,13 @@ export function AdminCourseClosModal({ course, onClose }: AdminCourseClosModalPr
           {conflictedClo && conflictedClo.isActive ? (
             <div className="flex flex-col gap-3 rounded-xl border border-amber-400 bg-amber-50 p-3.5 text-sm text-amber-900 sm:flex-row sm:items-center sm:justify-between">
               <div className="flex items-start gap-2.5">
-                <ShieldAlert className="mt-0.5 size-4 shrink-0 text-amber-700" strokeWidth={1.75} aria-hidden="true" />
+                <ShieldAlert className="mt-0.5 size-4 shrink-0 text-amber-700" strokeWidth={1.9} aria-hidden="true" />
                 <div>
                   <p className="font-semibold text-[#0F2854]">
-                    Không thể xóa vật lý [{conflictedClo.cloCode}] vì đang có dữ liệu tham chiếu.
+                    Không thể xóa [{conflictedClo.cloCode}] vì đang được sử dụng trong câu hỏi hoặc đề thi.
                   </p>
-                  <p className="mt-0.5 text-xs text-slate-700">
-                    Ngừng áp dụng chuẩn đầu ra này để ẩn khỏi các luồng tạo câu hỏi mới.
+                  <p className="mt-0.5 text-xs text-[#1E3A5F]">
+                    Chuyển chuẩn đầu ra này sang Ngừng hoạt động để ẩn khỏi các câu hỏi mới mà vẫn giữ nguyên lịch sử bài thi.
                   </p>
                 </div>
               </div>
@@ -343,7 +343,7 @@ export function AdminCourseClosModal({ course, onClose }: AdminCourseClosModalPr
                     aria-hidden="true"
                   />
                 )}
-                Ngừng áp dụng CLO này (is_active = false)
+                Chuyển sang Ngừng hoạt động
               </button>
             </div>
           ) : null}
@@ -352,7 +352,7 @@ export function AdminCourseClosModal({ course, onClose }: AdminCourseClosModalPr
             <form
               onSubmit={handleSave}
               noValidate
-              className="space-y-3 rounded-xl border border-slate-300 bg-[#f7fafd] p-4"
+              className="space-y-3 rounded-xl border border-[#94A3B8] bg-[#f7fafd] p-4"
             >
               <h3 className="text-base font-bold text-[#0F2854]">
                 {editing === 'new' ? 'Thêm chuẩn đầu ra mới' : `Chỉnh sửa ${editing.cloCode}`}
@@ -454,9 +454,9 @@ export function AdminCourseClosModal({ course, onClose }: AdminCourseClosModalPr
                     type="checkbox"
                     checked={form.isActive}
                     onChange={(e) => setForm({ ...form, isActive: e.target.checked })}
-                    className="size-4 rounded border-slate-400 text-[#1C4D8D] focus:ring-[#4988C4]"
+                    className="size-4 rounded border-[#7290B0] text-[#1C4D8D] focus:ring-[#4988C4]"
                   />
-                  Đang hoạt động (is_active)
+                  Đang hoạt động
                 </label>
               ) : null}
 
@@ -485,7 +485,7 @@ export function AdminCourseClosModal({ course, onClose }: AdminCourseClosModalPr
             </form>
           ) : null}
 
-          <div className="overflow-hidden rounded-xl border border-slate-300 bg-white">
+          <div className="overflow-hidden rounded-xl border border-[#9EB7D2] bg-white">
             {loading ? (
               <LoadingState label="Đang tải danh sách CLO…" className="min-h-48" />
             ) : problem && clos.length === 0 ? null : clos.length === 0 ? (
@@ -523,12 +523,12 @@ export function AdminCourseClosModal({ course, onClose }: AdminCourseClosModalPr
                           <td className="max-w-sm whitespace-pre-wrap px-4 py-3.5 text-sm leading-relaxed text-[#0F2854]">
                             {clo.description}
                           </td>
-                          <td className="px-4 py-3.5 text-[13px] font-semibold text-slate-700">
+                          <td className="px-4 py-3.5 text-[13px] font-semibold text-[#1E3A5F]">
                             {clo.bloomLevel}
                           </td>
                           <td className="px-4 py-3.5">
                             <span className={clo.isActive ? adminUi.badgeSuccess : adminUi.badgeNeutral}>
-                              {clo.isActive ? 'Hoạt động' : 'Ngừng dùng'}
+                              {clo.isActive ? 'Đang hoạt động' : 'Ngừng hoạt động'}
                             </span>
                           </td>
                           <td className="px-4 py-3.5 text-right">
@@ -540,7 +540,7 @@ export function AdminCourseClosModal({ course, onClose }: AdminCourseClosModalPr
                                 onClick={() => openEditor(clo)}
                                 className={adminUi.btnRowPrimary}
                               >
-                                <Pencil className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                                <Pencil className="size-3.5" strokeWidth={1.9} aria-hidden="true" />
                                 Sửa
                               </button>
                               <button
@@ -550,7 +550,7 @@ export function AdminCourseClosModal({ course, onClose }: AdminCourseClosModalPr
                                 onClick={() => setConfirmDelete(clo)}
                                 className={adminUi.btnRowDanger}
                               >
-                                <Trash2 className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                                <Trash2 className="size-3.5" strokeWidth={1.9} aria-hidden="true" />
                                 Xóa
                               </button>
                             </div>
@@ -584,7 +584,7 @@ export function AdminCourseClosModal({ course, onClose }: AdminCourseClosModalPr
                             clo.isActive ? adminUi.badgeSuccess : adminUi.badgeNeutral,
                           )}
                         >
-                          {clo.isActive ? 'Hoạt động' : 'Ngừng dùng'}
+                          {clo.isActive ? 'Đang hoạt động' : 'Ngừng hoạt động'}
                         </span>
                       </div>
 
@@ -596,7 +596,7 @@ export function AdminCourseClosModal({ course, onClose }: AdminCourseClosModalPr
                           onClick={() => openEditor(clo)}
                           className={adminUi.btnMobilePrimary}
                         >
-                          <Pencil className="size-4" strokeWidth={1.75} aria-hidden="true" />
+                          <Pencil className="size-4" strokeWidth={1.9} aria-hidden="true" />
                           Sửa
                         </button>
                         <button
@@ -606,7 +606,7 @@ export function AdminCourseClosModal({ course, onClose }: AdminCourseClosModalPr
                           onClick={() => setConfirmDelete(clo)}
                           className={adminUi.btnMobileDanger}
                         >
-                          <Trash2 className="size-4" strokeWidth={1.75} aria-hidden="true" />
+                          <Trash2 className="size-4" strokeWidth={1.9} aria-hidden="true" />
                           Xóa
                         </button>
                       </div>
@@ -625,7 +625,7 @@ export function AdminCourseClosModal({ course, onClose }: AdminCourseClosModalPr
           tone="danger"
           eyebrow="Xác nhận xóa chuẩn đầu ra"
           title={`Xóa chuẩn đầu ra [${confirmDelete.cloCode}]?`}
-          message="Nếu CLO đã được câu hỏi hoặc cấu trúc đề tham chiếu, hệ thống sẽ từ chối xóa (HTTP 409 Conflict) để bảo vệ toàn vẹn 3NF và gợi ý chuyển sang is_active = false."
+          message="Nếu chuẩn đầu ra đã được câu hỏi hoặc cấu trúc đề tham chiếu, hệ thống sẽ không cho phép xóa để giữ nguyên lịch sử bài thi và gợi ý chuyển sang trạng thái Ngừng hoạt động."
           confirmLabel="Xác nhận xóa CLO"
           cancelLabel="Hủy"
           pending={busy}

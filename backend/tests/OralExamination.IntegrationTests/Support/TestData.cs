@@ -22,7 +22,8 @@ internal static class TestData
         var course = new Course { Code = "IT" + suffix, Name = "Integration Course", Semester = semester };
         var rubric = new Rubric { Course = course, Name = "Integration Rubric" };
         var clo = new CourseClo { Course = course, CloCode = "CLO1", Description = "Integration outcome" };
-        context.AddRange(student, lecturer, rubric, clo);
+        var assignment = new CourseLecturer { Course = course, LecturerUser = lecturer, AssignedByUser = lecturer, IsActive = true };
+        context.AddRange(student, lecturer, rubric, clo, assignment);
         await context.SaveChangesAsync();
         return new(course, rubric, clo, student, lecturer);
     }

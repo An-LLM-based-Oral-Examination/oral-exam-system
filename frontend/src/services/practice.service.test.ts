@@ -206,4 +206,46 @@ describe('practiceService MF-01 contract', () => {
     expect(history).toHaveLength(1)
     expect(history[0].status).toBe('timed_out')
   })
+
+  it('M1-3: fetches and clamps practice runtime config via GET /practice/config', async () => {
+    const getSpy = vi.spyOn(apiClient, 'get').mockResolvedValueOnce({
+      data: {
+        minMixedPracticeQuestions: 0,
+        maxMixedPracticeQuestions: 99,
+        maxPracticeQuestionsPerSession: 25,
+        maxPracticeFollowUpQuestions: 3,
+        sessionInactivityTimeoutMinutes: 5,
+        transcriptBufferSeconds: 60,
+        courseId,
+      },
+    } as never)
+
+    const config = await practiceService.getRuntimeConfig(courseId)
+
+    expect(getSpy).toHaveBeenCalledWith('/practice/config', { params: { courseId } })
+    expect(config.minMixedPracticeQuestions).toBe(3)
+    expect(config.maxMixedPracticeQuestions).toBe(50)
+    expect(config.maxPracticeQuestionsPerSession).toBe(25)
+    expect(config.courseId).toBe(courseId)
+  })
+
+  it('M1-3: clamps MinMixed/MaxMixed to [3, 50] and maxPracticeQuestionsPerSession to [1, 50]', async () => {
+    vi.spyOn(apiClient, 'get').mockResolvedValueOnce({
+      data: {
+        minMixedPracticeQuestions: 2,
+        maxMixedPracticeQuestions: 2,
+        maxPracticeQuestionsPerSession: 99,
+        maxPracticeFollowUpQuestions: 2,
+        sessionInactivityTimeoutMinutes: 5,
+        transcriptBufferSeconds: 60,
+        courseId: null,
+      },
+    } as never)
+
+    const config = await practiceService.getRuntimeConfig()
+
+    expect(config.minMixedPracticeQuestions).toBe(3)
+    expect(config.maxMixedPracticeQuestions).toBe(3)
+    expect(config.maxPracticeQuestionsPerSession).toBe(50)
+  })
 })

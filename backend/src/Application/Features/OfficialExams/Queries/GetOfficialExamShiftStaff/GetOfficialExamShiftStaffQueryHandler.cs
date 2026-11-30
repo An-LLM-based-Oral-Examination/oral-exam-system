@@ -90,9 +90,7 @@ public sealed class GetOfficialExamShiftStaffQueryHandler(IApplicationDbContext 
                 item.Id,
                 item.Code,
                 item.AcademicProgramId,
-                item.DepartmentHeadUserId,
-                ProgramCode = item.AcademicProgram != null ? item.AcademicProgram.Code : null,
-                ProgramHeadUserId = item.AcademicProgram != null ? item.AcademicProgram.DepartmentHeadUserId : null
+                ProgramCode = item.AcademicProgram != null ? item.AcademicProgram.Code : null
             })
             .FirstOrDefaultAsync(cancellationToken);
 
@@ -128,16 +126,6 @@ public sealed class GetOfficialExamShiftStaffQueryHandler(IApplicationDbContext 
             .Where(id => id != Guid.Empty)
             .ToHashSet();
 
-        var courseHeadIds = new HashSet<Guid>();
-        if (course.DepartmentHeadUserId.HasValue && course.DepartmentHeadUserId.Value != Guid.Empty)
-        {
-            courseHeadIds.Add(course.DepartmentHeadUserId.Value);
-        }
-        if (course.ProgramHeadUserId.HasValue && course.ProgramHeadUserId.Value != Guid.Empty)
-        {
-            courseHeadIds.Add(course.ProgramHeadUserId.Value);
-        }
-
         var sameProgramLecturerIds = new HashSet<Guid>();
         if (course.AcademicProgramId.HasValue)
         {
@@ -172,7 +160,7 @@ public sealed class GetOfficialExamShiftStaffQueryHandler(IApplicationDbContext 
 
                 foreach (var id in fromAssignments.Concat(fromClasses))
                 {
-                    if (id != Guid.Empty && !courseAssignedIds.Contains(id) && !courseHeadIds.Contains(id))
+                    if (id != Guid.Empty && !courseAssignedIds.Contains(id))
                     {
                         sameProgramLecturerIds.Add(id);
                     }
@@ -181,11 +169,12 @@ public sealed class GetOfficialExamShiftStaffQueryHandler(IApplicationDbContext 
         }
 
         var scopedIds = courseAssignedIds
-            .Concat(courseHeadIds)
             .Concat(sameProgramLecturerIds)
             .Distinct()
             .ToList();
 
+        // Giám khảo chấm thi CHỈ chấp nhận tài khoản Giảng viên (lecturer) đang hoạt động;
+        // tuyệt đối không đưa Trưởng bộ môn (department_head) hay Giám thị (proctor) vào danh sách.
         var scopedUsers = scopedIds.Count == 0
             ? []
             : await context.Users
@@ -193,7 +182,7 @@ public sealed class GetOfficialExamShiftStaffQueryHandler(IApplicationDbContext 
                 .Where(user =>
                     scopedIds.Contains(user.Id)
                     && user.IsActive
-                    && (user.Role == UserRole.Lecturer || user.Role == UserRole.DepartmentHead))
+                    && user.Role == UserRole.Lecturer)
                 .Select(user => new { user.Id, user.FullName, user.Email, user.Username, user.Role })
                 .ToListAsync(cancellationToken);
 
@@ -202,7 +191,6 @@ public sealed class GetOfficialExamShiftStaffQueryHandler(IApplicationDbContext 
 
         void AddGroup(
             IEnumerable<Guid> ids,
-            bool requireLecturerRole,
             bool isCourseAssigned,
             string fallbackLabel)
         {
@@ -210,7 +198,7 @@ public sealed class GetOfficialExamShiftStaffQueryHandler(IApplicationDbContext 
                 .Where(u =>
                     ids.Contains(u.Id)
                     && !addedIds.Contains(u.Id)
-                    && (!requireLecturerRole || u.Role == UserRole.Lecturer))
+                    && u.Role == UserRole.Lecturer)
                 .OrderBy(u => u.FullName, StringComparer.OrdinalIgnoreCase)
                 .ThenBy(u => u.Email, StringComparer.OrdinalIgnoreCase);
 
@@ -232,30 +220,29 @@ public sealed class GetOfficialExamShiftStaffQueryHandler(IApplicationDbContext 
         }
 
         // Nhóm 1: Giảng viên được phân công hoặc đang đứng lớp đúng môn học.
-        AddGroup(courseAssignedIds, requireLecturerRole: true, isCourseAssigned: true, $"GV môn {course.Code}");
+        AddGroup(courseAssignedIds, isCourseAssigned: true, $"GV môn {course.Code}");
 
-        // Nhóm 2: Trưởng bộ môn của đúng môn học / chương trình đào tạo đó (tuyệt đối không trộn TBM ngành khác).
-        var headLabel = !string.IsNullOrWhiteSpace(course.ProgramCode)
-            ? $"Trưởng BM {course.ProgramCode}"
-            : $"Trưởng BM {course.Code}";
-        AddGroup(courseHeadIds, requireLecturerRole: false, isCourseAssigned: true, headLabel);
-
-        // Nhóm 3: Giảng viên cùng chương trình đào tạo (dự phòng khi cần chấm song song nhiều phòng).
+        // Nhóm 2: Giảng viên cùng chương trình đào tạo (dự phòng khi cần chấm song song nhiều phòng).
         var programLabel = !string.IsNullOrWhiteSpace(course.ProgramCode)
             ? $"GV ngành {course.ProgramCode}"
             : "GV cùng ngành";
-        AddGroup(sameProgramLecturerIds, requireLecturerRole: true, isCourseAssigned: false, programLabel);
+        AddGroup(sameProgramLecturerIds, isCourseAssigned: false, programLabel);
 
-        // Nhóm 4 (Fallback cuối): Chỉ bổ sung giảng viên đang hoạt động khác nếu môn hiện chưa có >= 2 giám khảo,
-        // giúp Khảo thí vẫn phân công được khi môn mới tạo chưa gán đủ giảng viên; KHÔNG kéo Trưởng BM ngành khác.
+        // Nhóm 3 (Fallback cuối): Chỉ bổ sung Giảng viên (lecturer) đang hoạt động khác nếu môn hiện chưa có >= 2 giám khảo,
+        // giúp Khảo thí vẫn phân công được khi môn mới tạo chưa gán đủ giảng viên; tuyệt đối không kéo Trưởng BM.
         if (result.Count < 2)
         {
-            var fallbackLecturers = await context.Users
+            var excludedIds = addedIds.ToList();
+            var fallbackQuery = context.Users
                 .AsNoTracking()
-                .Where(user =>
-                    user.IsActive
-                    && user.Role == UserRole.Lecturer
-                    && !addedIds.Contains(user.Id))
+                .Where(user => user.IsActive && user.Role == UserRole.Lecturer);
+
+            if (excludedIds.Count > 0)
+            {
+                fallbackQuery = fallbackQuery.Where(user => !excludedIds.Contains(user.Id));
+            }
+
+            var fallbackLecturers = await fallbackQuery
                 .OrderBy(user => user.FullName)
                 .ThenBy(user => user.Email)
                 .Select(user => new { user.Id, user.FullName, user.Email, user.Username, user.Role })

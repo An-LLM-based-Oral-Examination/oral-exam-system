@@ -37,7 +37,10 @@ public class GetCourseLecturersQueryHandler(IApplicationDbContext context)
 
         var lecturers = await context.CourseLecturers
             .AsNoTracking()
-            .Where(cl => cl.CourseId == request.CourseId && cl.IsActive)
+            .Where(cl => cl.CourseId == request.CourseId
+                && cl.IsActive
+                && cl.LecturerUser.IsActive
+                && cl.LecturerUser.Role == UserRole.Lecturer)
             .Where(cl => !request.SemesterId.HasValue || cl.SemesterId == request.SemesterId.Value)
             .Include(cl => cl.LecturerUser)
             .Include(cl => cl.Semester)

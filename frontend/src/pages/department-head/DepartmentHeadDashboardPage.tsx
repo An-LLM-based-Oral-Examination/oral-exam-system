@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom'
-import { Bell, BookOpen, FileCheck2, SlidersHorizontal } from 'lucide-react'
+import { Bell, BookOpen, BookOpenCheck, ClipboardList, Compass } from 'lucide-react'
 import { PageBanner, SectionHeader } from '@/design/ui'
 import { ds } from '@/design/system'
 import { ROUTE_PATHS } from '@/routes/routePaths'
@@ -8,31 +8,31 @@ export function DepartmentHeadDashboardPage() {
   return (
     <div className={ds.page}>
       <PageBanner
-        eyebrow="CỔNG TRƯỞNG BM"
+        eyebrow="TRƯỞNG BỘ MÔN"
         title="Điều hành học thuật"
         description="Quản lý môn học, duyệt câu hỏi và chuẩn bị đề thi cho các môn phụ trách."
       />
       <section className={ds.section} aria-labelledby="department-head-workspace-title">
         <SectionHeader
-          icon={FileCheck2}
+          icon={Compass}
           title="Không gian nghiệp vụ"
-          hint="Mỗi thao tác được giới hạn theo vai trò Trưởng Bộ môn"
+          hint="Mỗi thao tác được giới hạn theo vai trò Trưởng bộ môn"
         />
         <div className="grid gap-3 p-5 sm:grid-cols-3">
           <Link to={ROUTE_PATHS.departmentHead.questionReview} className={ds.outlineButton}>
-            <FileCheck2 className="size-4" aria-hidden="true" />
+            <BookOpenCheck className="size-4" aria-hidden="true" />
             Duyệt câu hỏi và đề
           </Link>
           <Link to="/department-head/exam-structures" className={ds.outlineButton}>
-            <SlidersHorizontal className="size-4" aria-hidden="true" />
+            <ClipboardList className="size-4" aria-hidden="true" />
             Chuẩn bị đề thi
           </Link>
           <Link to={ROUTE_PATHS.departmentHead.courses} className={ds.outlineButton}>
             <BookOpen className="size-4" aria-hidden="true" />
-            Quản lý môn học &amp; Phân công GV
+            Quản lý môn học &amp; Phân công giảng viên
           </Link>
         </div>
-        <div className="mx-5 mb-5 flex items-start gap-2.5 rounded-xl border border-[#d9e8f2] bg-[#F8FBFD] px-4 py-3 text-xs font-medium text-[#52657d]">
+        <div className="mx-5 mb-5 flex items-start gap-2.5 rounded-xl border border-[#CBD8E6] bg-[#F8FBFD] px-4 py-3 text-xs font-medium text-[#1E3A5F]">
           <Bell className="mt-0.5 size-4 shrink-0 text-[#1C4D8D]" aria-hidden="true" />
           <p>
             Thông báo phát sinh đơn phúc khảo trong môn phụ trách được gửi tự động về hộp thư Thông

@@ -204,7 +204,14 @@ export function generatedQuestion(
     imageUrl: '',
     imageDescription: '',
     keyPoints: q.keyPoints,
-    cloId: clos.find((c) => c.cloCode.toLowerCase() === q.cloCode?.toLowerCase())?.id ?? '',
+    cloId:
+      (q.cloId ? clos.find((c) => c.id === q.cloId)?.id : undefined) ??
+      (q.cloCode?.trim()
+        ? clos.find(
+            (c) => (c.cloCode ?? '').trim().toLowerCase() === q.cloCode!.trim().toLowerCase(),
+          )?.id
+        : undefined) ??
+      '',
     bloomLevel: q.bloomLevel,
     rubric: structuredClone(q.rubric),
   }

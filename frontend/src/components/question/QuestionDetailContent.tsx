@@ -26,9 +26,9 @@ export function QuestionDetailContent({ question }: QuestionDetailContentProps) 
   return (
     <>
       <section
-        className={cn('rounded-2xl border border-[#82aedb]/55 bg-white p-4', ds.panelShadow)}
+        className={cn('rounded-2xl border border-[#9EB7D2] bg-white p-4', ds.panelShadow)}
       >
-        <p className="text-xs font-bold tracking-[0.07em] text-[#5b6b84] uppercase">
+        <p className="text-xs font-bold tracking-[0.07em] text-[#1E3A5F] uppercase">
           Nội dung câu hỏi
         </p>
         <QuestionImage
@@ -47,11 +47,11 @@ export function QuestionDetailContent({ question }: QuestionDetailContentProps) 
       </section>
 
       <section
-        className={cn('rounded-2xl border border-[#82aedb]/55 bg-white p-4', ds.panelShadow)}
+        className={cn('rounded-2xl border border-[#9EB7D2] bg-white p-4', ds.panelShadow)}
       >
         <div className="flex items-center justify-between gap-3">
           <div>
-            <p className="text-xs font-bold tracking-[0.07em] text-[#5b6b84] uppercase">
+            <p className="text-xs font-bold tracking-[0.07em] text-[#1E3A5F] uppercase">
               Barem Rubric
             </p>
             <h3 className="mt-1 text-sm font-bold wrap-anywhere text-[#0F2854]">{question.rubric.name}</h3>
@@ -73,10 +73,10 @@ export function QuestionDetailContent({ question }: QuestionDetailContentProps) 
             return (
               <div
                 key={criterion.id}
-                className="rounded-xl border border-[#82aedb]/55 bg-[#F4FBFD]/40 p-3"
+                className="rounded-xl border border-[#9EB7D2] bg-[#F4FBFD]/40 p-3"
               >
                 <div className="flex items-start justify-between gap-3">
-                  <p className="min-w-0 text-sm font-bold wrap-anywhere text-[#30445f]">
+                  <p className="min-w-0 text-sm font-bold wrap-anywhere text-[#0F2854]">
                     {index + 1}. {criterion.criterionName}
                   </p>
                   <span className="shrink-0 font-mono text-xs font-black text-[#1C4D8D]">
@@ -90,7 +90,7 @@ export function QuestionDetailContent({ question }: QuestionDetailContentProps) 
                   />
                 </div>
                 {criterion.description && (
-                  <p className="mt-2 text-xs leading-relaxed whitespace-pre-wrap wrap-anywhere text-[#78879a]">
+                  <p className="mt-2 text-xs leading-relaxed whitespace-pre-wrap wrap-anywhere text-[#1E3A5F]">
                     {criterion.description}
                   </p>
                 )}
@@ -101,12 +101,12 @@ export function QuestionDetailContent({ question }: QuestionDetailContentProps) 
       </section>
 
       <section
-        className={cn('rounded-2xl border border-[#82aedb]/55 bg-white p-4', ds.panelShadow)}
+        className={cn('rounded-2xl border border-[#9EB7D2] bg-white p-4', ds.panelShadow)}
       >
-        <p className="text-xs font-bold tracking-[0.07em] text-[#5b6b84] uppercase">
+        <p className="text-xs font-bold tracking-[0.07em] text-[#1E3A5F] uppercase">
           Câu trả lời mẫu
         </p>
-        <p className="mt-2 text-sm leading-relaxed whitespace-pre-wrap wrap-anywhere text-[#586a82]">
+        <p className="mt-2 text-sm leading-relaxed whitespace-pre-wrap wrap-anywhere text-[#1E3A5F]">
           {question.sampleAnswer || 'Chưa có câu trả lời mẫu.'}
         </p>
       </section>

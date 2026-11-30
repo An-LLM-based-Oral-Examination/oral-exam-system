@@ -167,4 +167,72 @@ describe('appealsService MF-04 workflow contract', () => {
     })
     expect(get).toHaveBeenCalledWith(`/appeals/${appealId}/evidence`)
   })
+
+  it('M4-1 & M4-2/M4-8: preserves existingActiveCount, remainingQuota, eligibleLecturerIds, nullable assignedTo, and decisionNotes', async () => {
+    const get = vi
+      .spyOn(apiClient, 'get')
+      .mockResolvedValueOnce({
+        data: [
+          appealPayload({
+            status: 'APPROVED',
+            assignedTo: null,
+            assignedToName: '',
+            reviewNotes: 'Biên bản chấm lại của GV độc lập.',
+            decisionNotes: 'Khảo thí chấp thuận cập nhật điểm.',
+          }),
+        ],
+      } as never)
+      .mockResolvedValueOnce({
+        data: {
+          totalAppeals: 1,
+          totalLecturers: 1,
+          exceedsStandardQuota: false,
+          lecturerSummaries: [
+            {
+              lecturerId,
+              lecturerName: 'Qualified Lecturer',
+              email: 'lecturer@test',
+              assignedCount: 1,
+              existingActiveCount: 20,
+              remainingQuota: 4,
+            },
+          ],
+          items: [
+            {
+              appealId,
+              ticketId,
+              studentCode: 'SE170001',
+              studentName: 'Le Vu Hoang',
+              sessionId: 'session-1',
+              sessionTitle: 'PRN231 Oral Examination',
+              initialExaminerUserId: null,
+              initialExaminerName: null,
+              proposedLecturerId: lecturerId,
+              proposedLecturerName: 'Qualified Lecturer',
+              originalScore: 7.5,
+              reason: 'Please review the answer.',
+              eligibleLecturerIds: [lecturerId],
+            },
+          ],
+        },
+      } as never)
+
+    const appeals = await appealsService.list()
+    expect(appeals[0]).toMatchObject({
+      assignedTo: null,
+      reviewNotes: 'Biên bản chấm lại của GV độc lập.',
+      decisionNotes: 'Khảo thí chấp thuận cập nhật điểm.',
+    })
+
+    const proposal = await appealsService.getAllocationProposal('session-1')
+    expect(proposal.lecturerSummaries[0]).toMatchObject({
+      assignedCount: 1,
+      existingActiveCount: 20,
+      remainingQuota: 4,
+    })
+    expect(proposal.items[0]).toMatchObject({
+      eligibleLecturerIds: [lecturerId],
+    })
+    expect(get).toHaveBeenCalledTimes(2)
+  })
 })

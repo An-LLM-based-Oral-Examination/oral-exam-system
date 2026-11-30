@@ -3,7 +3,6 @@ import {
   ArrowRight,
   CalendarClock,
   CalendarDays,
-  CalendarPlus,
   CheckCircle2,
   ClipboardList,
   Plus,
@@ -30,14 +29,18 @@ import { toast } from '@/components/common/toastStore'
 import { userMessage } from '@/lib/userMessage'
 import {
   DEFAULT_SHIFT_CAPACITY,
+  MAX_SHIFT_CAPACITY,
   validateShiftCapacityInput,
 } from '@/lib/shiftCapacity'
 import {
   CreateSingleShiftDialog,
   CreatedShiftSuccessDialog,
 } from '@/components/examination-officer/SingleShiftDialog'
-import { ExamCampaignSetupStep } from '@/components/examination-officer/ExamCampaignSetupStep'
-import { getShiftStatusMeta } from '@/components/examination-officer/eoFormatters'
+import {
+  formatAttemptTypeLabel,
+  formatEoDate,
+  getShiftStatusMeta,
+} from '@/components/examination-officer/eoFormatters'
 import {
   createInitialShiftForm,
   getDefaultShiftWindow,
@@ -48,6 +51,19 @@ import {
   type CreateShiftFormState,
   type CreatedShiftNotice,
 } from '@/components/examination-officer/shiftStaffHelpers'
+
+function withDefaultRoomNames(form: CreateShiftFormState): CreateShiftFormState {
+  return {
+    ...form,
+    shifts: form.shifts.map((shift) => ({
+      ...shift,
+      rooms: shift.rooms.map((room, idx) => ({
+        ...room,
+        roomLab: room.roomLab.trim() ? room.roomLab : `Phòng ${101 + idx}`,
+      })),
+    })),
+  }
+}
 
 function isDateInsideSemester(date: string, semester: SemesterOption | undefined) {
   if (!semester || !date || !semester.startDate || !semester.endDate) return true
@@ -70,13 +86,14 @@ export function ExaminationOfficerExamManagementPage() {
   const [shifts, setShifts] = useState<ExamShift[]>([])
   const [proctorOptions, setProctorOptions] = useState<ShiftStaffCandidate[]>([])
   const [examinerOptions, setExaminerOptions] = useState<ShiftStaffCandidate[]>([])
-  const [shiftForm, setShiftForm] = useState<CreateShiftFormState>(INITIAL_CREATE_SHIFT_FORM)
+  const [shiftForm, setShiftForm] = useState<CreateShiftFormState>(() =>
+    withDefaultRoomNames(INITIAL_CREATE_SHIFT_FORM),
+  )
   const [isLoading, setIsLoading] = useState(true)
   const [isLoadingOfferings, setIsLoadingOfferings] = useState(false)
   const [isLoadingLecturers, setIsLoadingLecturers] = useState(false)
   const [busy, setBusy] = useState(false)
   const [isCreateShiftOpen, setIsCreateShiftOpen] = useState(false)
-  const [showCampaignSetup, setShowCampaignSetup] = useState(false)
   const [sessionSearch, setSessionSearch] = useState('')
   const [attemptFilter, setAttemptFilter] = useState<'ALL' | 'FE' | 'RE'>('ALL')
   const [referenceTimestamp, setReferenceTimestamp] = useState(() => Date.now())
@@ -94,6 +111,7 @@ export function ExaminationOfficerExamManagementPage() {
   const lecturerRequestVersion = useRef(0)
   const offeringsEpochRef = useRef(0)
   const pageEpochRef = useRef(0)
+  const candidatePreviewEpochRef = useRef(0)
   const createShiftButtonRef = useRef<HTMLButtonElement>(null)
   const createdShiftIdByRoomIdRef = useRef<Map<string, string>>(new Map())
   const committedCandidateKeyRef = useRef<string | null>(null)
@@ -142,6 +160,7 @@ export function ExaminationOfficerExamManagementPage() {
         session.examDate,
         session.status,
         attemptType,
+        formatAttemptTypeLabel(attemptType),
         ...sessionShifts.flatMap((s) => [s.shiftName, s.roomLab]),
       ]
         .filter(Boolean)
@@ -241,7 +260,7 @@ export function ExaminationOfficerExamManagementPage() {
         setExaminerOptions(pools.examiners)
         if (pools.proctors.length === 0) {
           setLecturersError(
-            'Chưa có tài khoản Giám thị (proctor) đang hoạt động. Vui lòng liên hệ Quản trị viên để kích hoạt tài khoản Giám thị.',
+            'Chưa có tài khoản Giám thị đang hoạt động. Vui lòng liên hệ Quản trị viên để kích hoạt tài khoản Giám thị.',
           )
         } else if (pools.examiners.length === 0) {
           setLecturersError('Chưa có Giảng viên chấm thi khả dụng cho môn học này.')
@@ -337,10 +356,13 @@ export function ExaminationOfficerExamManagementPage() {
       window.clearTimeout(timer)
       pageEpochRef.current += 1
       offeringsEpochRef.current += 1
+      candidatePreviewEpochRef.current += 1
     }
   }, [loadPage])
 
   const resetCandidateImport = useCallback(() => {
+    candidatePreviewEpochRef.current += 1
+    setCandidateImportBusy(false)
     setCandidateFile(null)
     setCandidatePreview(null)
     setCandidateImportError('')
@@ -355,7 +377,7 @@ export function ExaminationOfficerExamManagementPage() {
 
   const handleSemesterChange = async (semesterId: string) => {
     const nextSemester = semesters.find((item) => item.id === semesterId)
-    setShiftForm({ ...createInitialShiftForm(nextSemester), semesterId })
+    setShiftForm({ ...withDefaultRoomNames(createInitialShiftForm(nextSemester)), semesterId })
     setOfferings([])
     setOfferingsError('')
     setError('')
@@ -442,13 +464,18 @@ export function ExaminationOfficerExamManagementPage() {
   }
 
   const handleSelectCandidateFile = async (file: File | null) => {
+    const epoch = ++candidatePreviewEpochRef.current
     setCandidateImportError('')
     setCandidatePreview(null)
     setCandidateFile(file)
     setCandidateSessionId(null)
 
-    if (!file) return
+    if (!file) {
+      setCandidateImportBusy(false)
+      return
+    }
     if (!selectedSemester || !selectedCourse) {
+      setCandidateImportBusy(false)
       setCandidateImportError('Vui lòng chọn học kỳ và môn thi trước khi tải danh sách thí sinh.')
       return
     }
@@ -460,10 +487,13 @@ export function ExaminationOfficerExamManagementPage() {
         selectedSemester.startDate.slice(0, 10) ||
         getLocalTodayDate()
       const session = await resolveSession(refStart)
+      if (epoch !== candidatePreviewEpochRef.current) return
       setCandidateSessionId(session.id)
       const preview = await officialExamService.previewCandidateImport(session.id, file, 'REPLACE')
+      if (epoch !== candidatePreviewEpochRef.current) return
       setCandidatePreview(preview)
     } catch (previewError) {
+      if (epoch !== candidatePreviewEpochRef.current) return
       const message = userMessage(
         previewError,
         'Không đọc được tệp danh sách thí sinh. Vui lòng kiểm tra định dạng .xlsx / .csv.',
@@ -471,7 +501,9 @@ export function ExaminationOfficerExamManagementPage() {
       setCandidateImportError(message)
       toast.error(message)
     } finally {
-      setCandidateImportBusy(false)
+      if (epoch === candidatePreviewEpochRef.current) {
+        setCandidateImportBusy(false)
+      }
     }
   }
 
@@ -558,12 +590,12 @@ export function ExaminationOfficerExamManagementPage() {
         const roomLabel = `${prefix}Phòng ${rIdx + 1}`
         const trimmedLab = room.roomLab.trim()
         if (!trimmedLab) {
-          failAtShift(group.id, `${roomLabel}: vui lòng nhập tên Phòng Lab.`)
+          failAtShift(group.id, `${roomLabel}: vui lòng nhập tên phòng thi.`)
           return
         }
         const labKey = trimmedLab.toLowerCase()
         if (seenLabs.has(labKey)) {
-          failAtShift(group.id, `${prefix}Phòng Lab "${trimmedLab}" bị trùng trong cùng ca thi.`)
+          failAtShift(group.id, `${prefix}Phòng "${trimmedLab}" bị trùng trong cùng ca thi.`)
           return
         }
         seenLabs.add(labKey)
@@ -660,13 +692,13 @@ export function ExaminationOfficerExamManagementPage() {
         (sum, item) =>
           sum +
           item.rooms.reduce(
-            (rSum, r) => rSum + Math.min(DEFAULT_SHIFT_CAPACITY, r.maxSeats),
+            (rSum, r) => rSum + r.maxSeats,
             0,
           ),
         0,
       )
       if (totalEffectiveSeats < candidatePreview.validCount) {
-        const seatError = `Tổng sức chứa chuẩn (${totalEffectiveSeats} ghế, tối đa 24 ghế/phòng) chưa đủ để chia ngẫu nhiên ${candidatePreview.validCount} thí sinh trong tệp Excel. Hãy bấm "Áp dụng toàn bộ" hoặc thêm phòng.`
+        const seatError = `Tổng sức chứa (${totalEffectiveSeats} ghế) chưa đủ để chia ngẫu nhiên ${candidatePreview.validCount} thí sinh trong tệp Excel. Hãy bấm "Áp dụng đề xuất" hoặc thêm phòng (tối đa 40 ghế/phòng).`
         setError(seatError)
         toast.error(seatError)
         return
@@ -723,7 +755,7 @@ export function ExaminationOfficerExamManagementPage() {
         const canUseBatchOpen =
           pendingRooms.length > 1 &&
           allBatchStaffUnique &&
-          pendingRooms.every((room) => room.maxSeats <= DEFAULT_SHIFT_CAPACITY) &&
+          pendingRooms.every((room) => room.maxSeats <= MAX_SHIFT_CAPACITY) &&
           typeof officialExamService.batchOpenShifts === 'function'
 
         if (shiftItem.rooms.length === 1 && pendingRooms.length === 1) {
@@ -833,7 +865,7 @@ export function ExaminationOfficerExamManagementPage() {
       })
       resetCandidateImport()
       resetCreationProgress()
-      const freshForm = createInitialShiftForm(selectedSemester)
+      const freshForm = withDefaultRoomNames(createInitialShiftForm(selectedSemester))
       setShiftForm({
         ...freshForm,
         semesterId: shiftForm.semesterId,
@@ -884,9 +916,9 @@ export function ExaminationOfficerExamManagementPage() {
     <div className={ds.page}>
       <PageBanner
         icon={CalendarDays}
-        eyebrow="CỔNG KHẢO THÍ · MF-04"
+        eyebrow="CỔNG KHẢO THÍ"
         title="Kỳ thi chính thức"
-        description="Quản lý các đợt tổ chức kỳ thi (FE / RE) theo môn học, tạo nhiều ca thi & phòng Lab kèm chia phòng ngẫu nhiên cho thí sinh."
+        description="Quản lý các đợt tổ chức kỳ thi theo môn học, tạo ca thi, sắp xếp phòng thi và chia phòng ngẫu nhiên cho thí sinh."
       />
 
       {error && !isCreateShiftOpen ? (
@@ -901,44 +933,25 @@ export function ExaminationOfficerExamManagementPage() {
         </div>
       ) : null}
 
-      {showCampaignSetup ? (
-        <ExamCampaignSetupStep
-          semesters={semesters}
-          selectedSemesterId={shiftForm.semesterId}
-          onSemesterChange={(semesterId) => void handleSemesterChange(semesterId)}
-          onSessionsCreated={loadPage}
-        />
-      ) : null}
-
       <section className={ds.section}>
         <SectionHeader
           icon={ClipboardList}
-          title="Đợt tổ chức kỳ thi (FE / RE)"
+          title="Đợt tổ chức kỳ thi"
           badge={isLoading ? '…' : `${visibleSessions.length}/${sessions.length}`}
-          hint="Chọn một đợt thi để xem chi tiết từng phòng Lab, cập nhật ca, phát bộ đề, giám sát và công bố điểm."
+          hint="Chọn một đợt thi để chuẩn bị đề, thêm danh sách thí sinh, chia phòng, giám sát và công bố điểm."
           action={
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setShowCampaignSetup((current) => !current)}
-                className={ds.outlineButton}
-              >
-                <CalendarPlus className="size-4" />{' '}
-                {showCampaignSetup ? 'Ẩn khởi tạo đợt thi' : 'Khởi tạo đợt thi (Bước 1)'}
-              </button>
-              <button
-                ref={createShiftButtonRef}
-                type="button"
-                onClick={openCreateShift}
-                className={ds.primaryButton}
-              >
-                <Plus className="size-4" /> Tạo ca thi
-              </button>
-            </div>
+            <button
+              ref={createShiftButtonRef}
+              type="button"
+              onClick={openCreateShift}
+              className={ds.primaryButton}
+            >
+              <Plus className="size-4" /> Tạo ca thi
+            </button>
           }
         />
 
-        <div className="grid gap-3 border-b border-[#d9e8f2] p-5 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid gap-3 border-b border-[#CBD8E6] p-5 sm:grid-cols-2 lg:grid-cols-4">
           {[
             {
               label: 'Tổng đợt thi',
@@ -959,7 +972,7 @@ export function ExaminationOfficerExamManagementPage() {
               tone: 'green',
             },
             {
-              label: 'Đã xuất bản',
+              label: 'Đã mở đề',
               value: examSummary.published,
               icon: CheckCircle2,
               tone: 'violet',
@@ -976,11 +989,11 @@ export function ExaminationOfficerExamManagementPage() {
               )}
             >
               <div className="flex items-center gap-3">
-                <span className="grid size-9 place-items-center rounded-xl bg-white/70 text-[#245997]">
+                <span className="grid size-9 place-items-center rounded-xl bg-white text-[#1C4D8D]">
                   <Icon className="size-5" aria-hidden="true" />
                 </span>
                 <div>
-                  <p className="text-[11px] font-bold tracking-[0.08em] text-[#5b6b84] uppercase">
+                  <p className="text-[11px] font-bold tracking-[0.08em] text-[#1E3A5F] uppercase">
                     {label}
                   </p>
                   <p className="mt-0.5 text-2xl font-black text-[#0F2854]">{value}</p>
@@ -990,19 +1003,19 @@ export function ExaminationOfficerExamManagementPage() {
           ))}
         </div>
 
-        <div className="flex flex-col gap-3 border-b border-[#d9e8f2] p-5 sm:flex-row">
-          <label className={cn('relative', ds.searchControl)} htmlFor="session-search">
+        <div className="flex flex-col gap-3 border-b border-[#CBD8E6] p-5 sm:flex-row sm:items-center">
+          <label className="relative flex-1 sm:min-w-[320px] sm:max-w-md" htmlFor="session-search">
             <span className="sr-only">Tìm đợt thi</span>
             <SearchField
               id="session-search"
               className={cn(ds.field, 'pl-10')}
               value={sessionSearch}
-              placeholder="Tìm theo tên môn, đợt thi (FE / RE) hoặc phòng Lab"
+              placeholder="Tìm theo tên môn, mã môn hoặc phòng thi"
               onChange={(event) => setSessionSearch(event.target.value)}
             />
           </label>
-          <label className={ds.filterStatus} htmlFor="session-attempt-filter">
-            <span className="sr-only">Lọc đợt thi FE / RE</span>
+          <label className={cn(ds.filterStatus, 'sm:min-w-[160px]')} htmlFor="session-attempt-filter">
+            <span className="sr-only">Lọc theo đợt thi</span>
             <select
               id="session-attempt-filter"
               className={ds.field}
@@ -1016,8 +1029,8 @@ export function ExaminationOfficerExamManagementPage() {
               }
             >
               <option value="ALL">Tất cả đợt thi</option>
-              <option value="FE">FE · Thi lần 1</option>
-              <option value="RE">RE · Thi lại</option>
+              <option value="FE">Thi lần 1</option>
+              <option value="RE">Thi lại</option>
             </select>
           </label>
           <button
@@ -1038,14 +1051,15 @@ export function ExaminationOfficerExamManagementPage() {
               title={sessions.length === 0 ? 'Chưa có đợt tổ chức' : 'Không tìm thấy đợt thi phù hợp'}
               description={
                 sessions.length === 0
-                  ? 'Nhấn “Tạo ca thi” để chọn học kỳ, đợt thi (FE / RE), tải danh sách thí sinh và mở ca thi đầu tiên.'
-                  : 'Thử thay đổi từ khóa hoặc bộ lọc FE / RE.'
+                  ? 'Nhấn “Tạo ca thi” để chọn học kỳ, đợt thi, tải danh sách thí sinh và mở ca thi đầu tiên.'
+                  : 'Thử thay đổi từ khóa hoặc bộ lọc đợt thi.'
               }
             />
           ) : (
             <div className="grid gap-3 md:grid-cols-2">
               {visibleSessions.map((session) => {
                 const attemptType = session.examAttemptType === 'RE' ? 'RE' : 'FE'
+                const attemptLabel = formatAttemptTypeLabel(attemptType)
                 const sessionShifts = shiftsBySessionId.get(session.id) ?? []
                 const statusMeta = getShiftStatusMeta(session.status)
                 const labList = Array.from(
@@ -1054,7 +1068,7 @@ export function ExaminationOfficerExamManagementPage() {
                 return (
                   <article
                     key={session.id}
-                    className="rounded-xl border border-[#d9e8f2] bg-[#F8FBFD] px-4 py-3.5 transition hover:border-[#82aedb]"
+                    className="rounded-xl border border-[#9EB7D2] bg-[#F8FBFD] px-4 py-3.5 transition hover:border-[#4988C4]"
                   >
                     <div className="flex items-start justify-between gap-3">
                       <div className="min-w-0 space-y-1.5">
@@ -1062,18 +1076,18 @@ export function ExaminationOfficerExamManagementPage() {
                           <span
                             className={
                               attemptType === 'RE'
-                                ? 'rounded-full border border-[#d9c8f2] bg-[#f4effc] px-2 py-0.5 text-[11px] font-bold text-[#5a3b8c]'
-                                : 'rounded-full border border-[#b7e4cf] bg-[#effaf6] px-2 py-0.5 text-[11px] font-bold text-[#176f58]'
+                                ? 'rounded-full border border-[#d9c8f2] bg-[#f4effc] px-2.5 py-0.5 text-[11px] font-bold text-[#5a3b8c]'
+                                : 'rounded-full border border-[#b7e4cf] bg-[#effaf6] px-2.5 py-0.5 text-[11px] font-bold text-[#146c54]'
                             }
                           >
-                            {attemptType}
+                            {attemptLabel}
                           </span>
                           <strong className="truncate text-sm text-[#0F2854]">
                             {session.title || session.id}
                           </strong>
                         </div>
-                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#5b6b84]">
-                          <span>{session.examDate}</span>
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs font-medium text-[#1E3A5F]">
+                          <span>{formatEoDate(session.examDate)}</span>
                           <span>·</span>
                           <span className="font-semibold text-[#1C4D8D]">
                             {sessionShifts.length} phòng
@@ -1090,8 +1104,8 @@ export function ExaminationOfficerExamManagementPage() {
                           <span className={statusMeta.chipClass}>{statusMeta.label}</span>
                         </div>
                         {labList.length > 0 ? (
-                          <p className="truncate text-[11px] text-[#71829a]">
-                            Phòng Lab: {labList.slice(0, 6).join(', ')}
+                          <p className="truncate text-[11px] font-medium text-[#1E3A5F]">
+                            Phòng thi: {labList.slice(0, 6).join(', ')}
                             {labList.length > 6 ? ` (+${labList.length - 6})` : ''}
                           </p>
                         ) : null}

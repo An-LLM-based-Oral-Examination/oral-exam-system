@@ -19,7 +19,7 @@ function getErrorMessage(error: unknown) {
 export const storageService = {
   async uploadPracticeAudio(
     audio: Blob,
-    options: { clientTranscript?: string; vocabularyHint?: string } = {},
+    options: { clientTranscript?: string; vocabularyHint?: string; sessionId?: string } = {},
   ): Promise<UploadAudioResponse> {
     if (audio.size === 0) {
       throw { status: 400, title: 'Bản ghi âm không hợp lệ', detail: 'Bản ghi âm đang trống.' }
@@ -37,8 +37,10 @@ export const storageService = {
     formData.append('file', audio, `practice-answer-${Date.now()}.${extension}`)
     const clientTranscript = options.clientTranscript?.trim()
     const vocabularyHint = options.vocabularyHint?.trim()
+    const sessionId = options.sessionId?.trim()
     if (clientTranscript) formData.append('clientTranscript', clientTranscript)
     if (vocabularyHint) formData.append('vocabularyHint', vocabularyHint)
+    if (sessionId) formData.append('sessionId', sessionId)
 
     try {
       const response = await apiClient.post<unknown>('/storage/upload-audio', formData, {

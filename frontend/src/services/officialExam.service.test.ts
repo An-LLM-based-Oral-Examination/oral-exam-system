@@ -614,4 +614,44 @@ describe('officialExamService MF-04 contract', () => {
       reason: 'Laptop cá nhân bị hỏng nguồn giữa giờ.',
     })
   })
+
+  it('M4-6: does not fabricate feSession from existingSessionId when only reSession exists', async () => {
+    vi.spyOn(apiClient, 'get').mockResolvedValueOnce({
+      data: [
+        {
+          courseId: 'course-re-only',
+          courseCode: 'PRN231',
+          courseName: 'Backend',
+          semesterId: 'sem-1',
+          semesterCode: 'FA26',
+          activeClassCount: 2,
+          eligibleStudentCount: 40,
+          maxStudentsPerRoom: 24,
+          recommendedRoomCount: 2,
+          handedOverExamSetCount: 4,
+          hasFollowUp: false,
+          maxFollowUpQuestions: 2,
+          existingSessionId: 're-session-99',
+          existingSessionTitle: 'PRN231 (RE)',
+          existingSessionStatus: 'scheduled',
+          feSession: null,
+          reSession: {
+            sessionId: 're-session-99',
+            title: 'PRN231 (RE)',
+            status: 'scheduled',
+            candidateCount: 12,
+            allocatedCount: 0,
+          },
+        },
+      ],
+    } as never)
+
+    const eligible = await officialExamService.getEligibleCourses('sem-1')
+    expect(eligible).toHaveLength(1)
+    expect(eligible[0].feSession).toBeNull()
+    expect(eligible[0].reSession).toMatchObject({
+      sessionId: 're-session-99',
+      candidateCount: 12,
+    })
+  })
 })

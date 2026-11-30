@@ -12,18 +12,18 @@ export function ClassCapacity({ enrolledCount, maxStudents }: {
   return (
     <div className="mt-4 space-y-1.5">
       <div className="flex items-center justify-between gap-2 text-xs font-bold">
-        <span className="inline-flex items-center gap-1 text-[#5b6b84]">
+        <span className="inline-flex items-center gap-1 text-[#1E3A5F]">
           <Users className="size-3.5 text-[#1C4D8D]" aria-hidden="true" />
           Sĩ số
         </span>
-        <span className={cn(nearlyFull ? 'text-[#c26a12]' : 'text-[#0F2854]')}>
+        <span className={cn(nearlyFull ? 'text-[#9a530d]' : 'text-[#0F2854]')}>
           {enrolledCount}
-          {maxStudents != null && <span className="font-semibold text-[#5b6b84]">/{maxStudents}</span>}
-          {maxStudents != null && <span className="ml-1.5 font-semibold text-[#5b6b84]">· còn {seatsLeft}</span>}
+          {maxStudents != null && <span className="font-semibold text-[#1E3A5F]">/{maxStudents}</span>}
+          {maxStudents != null && <span className="ml-1.5 font-semibold text-[#1E3A5F]">· còn {seatsLeft}</span>}
         </span>
       </div>
       {maxStudents != null && maxStudents > 0 && (
-        <div className="h-2 overflow-hidden rounded-full bg-[#E7F3FB] ring-1 ring-[#82aedb]/30">
+        <div className="h-2 overflow-hidden rounded-full bg-[#E7F3FB] ring-1 ring-[#9EB7D2]">
           <div
             className={cn(
               'h-full rounded-full transition-[width] duration-300',

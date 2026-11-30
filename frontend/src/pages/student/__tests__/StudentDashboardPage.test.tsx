@@ -259,7 +259,7 @@ describe('StudentDashboardPage (Shared Portal UI)', () => {
     expect(screen.getByText('Ca 1 · Thi cuối kỳ FE')).toBeInTheDocument()
     expect(screen.getByText(/Phòng AL-R301 · Ghế #07/)).toBeInTheDocument()
     expect(screen.queryByText('Ca cũ đã công bố')).not.toBeInTheDocument()
-    expect(screen.getByRole('link', { name: /Vào phòng thi \(Web dự phòng\)/ })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: /Vào phòng thi \(dự phòng\)/ })).toHaveAttribute(
       'href',
       '/exam',
     )

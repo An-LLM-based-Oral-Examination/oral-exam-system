@@ -156,7 +156,9 @@ public sealed class GetPracticeSessionQueryHandler(
                 var evaluation = (a.AiEvaluations ?? Enumerable.Empty<Domain.Entities.AiEvaluation>())
                     .OrderByDescending(e => e.EvaluatedAt)
                     .FirstOrDefault();
-                bool isBorderline = !isFullSession &&
+                var isInProgress = string.Equals(session.Status, "in_progress", StringComparison.OrdinalIgnoreCase);
+                bool isBorderline = isInProgress &&
+                                    !isFullSession &&
                                     evaluation != null &&
                                     evaluation.TotalScore >= 4.0m &&
                                     evaluation.TotalScore <= 8.0m;

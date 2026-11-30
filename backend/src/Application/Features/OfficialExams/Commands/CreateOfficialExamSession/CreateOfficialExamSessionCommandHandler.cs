@@ -45,7 +45,7 @@ public sealed class CreateOfficialExamSessionCommandHandler : IRequestHandler<Cr
 
         var course = await _context.Courses.AsNoTracking()
             .Where(item => item.Id == request.CourseId && item.IsActive)
-            .Select(item => new { item.Id, item.Code, item.Name, item.SemesterId })
+            .Select(item => new { item.Id, item.Code, item.Name, item.SemesterId, item.HasFollowUp, item.MaxFollowUpQuestions })
             .FirstOrDefaultAsync(cancellationToken);
         if (course is null)
         {
@@ -143,8 +143,11 @@ public sealed class CreateOfficialExamSessionCommandHandler : IRequestHandler<Cr
             ExamStructureId = request.ExamStructureId,
             Title = request.Title!.Trim(),
             ExamDate = request.ExamDate,
-            HasFollowUp = false,
-            MaxFollowUpQuestions = OfficialExamRules.DefaultFollowUpQuestions,
+            HasFollowUp = course.HasFollowUp,
+            MaxFollowUpQuestions = Math.Clamp(
+                course.MaxFollowUpQuestions,
+                OfficialExamRules.MinFollowUpQuestions,
+                OfficialExamRules.MaxFollowUpQuestions),
             ExamInputMode = request.ExamInputMode!,
             TranscriptBufferSeconds = request.TranscriptBufferSeconds,
             Status = "scheduled",

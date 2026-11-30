@@ -54,6 +54,7 @@ export function SamplePaperCreateDialog({
   structureId,
   sessionId,
   clos,
+  excludedQuestionIds = [],
   onClose,
   onSaved,
 }: {
@@ -62,9 +63,11 @@ export function SamplePaperCreateDialog({
   structureId: string
   sessionId: string
   clos: CourseClo[]
+  excludedQuestionIds?: readonly string[]
   onClose: () => void
   onSaved: () => void
 }) {
+  const excludedSet = useMemo(() => new Set(excludedQuestionIds), [excludedQuestionIds])
   const [setCode, setSetCode] = useState(`MAU-${courseCode}`)
   const [difficulty, setDifficulty] = useState('')
   const [cloId, setCloId] = useState('')
@@ -91,6 +94,7 @@ export function SamplePaperCreateDialog({
         usageScope: 'exam',
         approvalStatus: 'APPROVED',
         bankReadyOnly: true,
+        excludeRealExamSets: true,
         pageNumber: 1,
         pageSize: 100,
       })
@@ -104,6 +108,7 @@ export function SamplePaperCreateDialog({
               usageScope: 'exam',
               approvalStatus: 'APPROVED',
               bankReadyOnly: true,
+              excludeRealExamSets: true,
               pageNumber: next + offset,
               pageSize: 100,
             }),
@@ -130,6 +135,7 @@ export function SamplePaperCreateDialog({
     const query = searchText.trim().toLocaleLowerCase('vi-VN')
     return questions.filter((q) => {
       if (q.isActive === false) return false
+      if (excludedSet.has(q.id)) return false
       if (
         q.bankCurationStatus &&
         q.bankCurationStatus !== 'BANK_READY' &&
@@ -145,7 +151,7 @@ export function SamplePaperCreateDialog({
         .toLocaleLowerCase('vi-VN')
         .includes(query)
     })
-  }, [questionsState?.items, difficulty, cloId, searchText, clos])
+  }, [questionsState?.items, excludedSet, difficulty, cloId, searchText, clos])
 
   function toggleQuestion(id: string) {
     setSelectedIds((current) =>
@@ -222,7 +228,7 @@ export function SamplePaperCreateDialog({
       }
     >
       <div className="space-y-4">
-        <p className="rounded-xl border border-[#82aedb]/55 bg-[#F4FBFD] px-3.5 py-2.5 text-sm text-[#4a5d75]">
+        <p className="rounded-xl border border-[#9EB7D2] bg-[#F4FBFD] px-3.5 py-2.5 text-sm text-[#1E3A5F]">
           Đề mẫu giúp giảng viên tham khảo chuẩn ra đề. Các câu thuộc đề mẫu sẽ tự động ẩn khỏi danh
           sách chọn đề thi thật và không tính vào số lượng bộ đề cần bàn giao.
         </p>
@@ -231,7 +237,7 @@ export function SamplePaperCreateDialog({
           <div>
             <label
               htmlFor="sample-set-code"
-              className="block text-xs font-bold tracking-[0.06em] text-[#5b6b84] uppercase"
+              className="block text-xs font-bold tracking-[0.06em] text-[#1E3A5F] uppercase"
             >
               Mã đề mẫu
             </label>
@@ -247,7 +253,7 @@ export function SamplePaperCreateDialog({
             />
           </div>
           <div>
-            <span className="block text-xs font-bold tracking-[0.06em] text-[#5b6b84] uppercase">
+            <span className="block text-xs font-bold tracking-[0.06em] text-[#1E3A5F] uppercase">
               Tìm câu hỏi trong ngân hàng
             </span>
             <div className="mt-1.5">
@@ -295,7 +301,7 @@ export function SamplePaperCreateDialog({
             description="Chưa tìm thấy câu hỏi thi thật đã duyệt trong ngân hàng theo bộ lọc hiện tại."
           />
         ) : (
-          <div className="max-h-80 divide-y divide-[#82aedb]/45 overflow-y-auto rounded-2xl border border-[#82aedb]/55 bg-white">
+          <div className="max-h-80 divide-y divide-[#CBD8E6] overflow-y-auto rounded-2xl border border-[#9EB7D2] bg-white">
             {filteredQuestions.map((q) => {
               const checked = selectedIds.includes(q.id)
               const questionClo = clos.find((item) => item.id === q.cloId)
@@ -394,7 +400,7 @@ export function SamplePaperViewerDialog({
               type="button"
               className={cn(
                 ds.outlineButton,
-                'mr-auto border-[#c2415b] text-[#c2415b] hover:border-[#a83249] hover:bg-[#fff1f3]',
+                'mr-auto border-[#c2415b] text-[#9f1239] hover:border-[#9f1239] hover:bg-[#fff1f3]',
               )}
               disabled={busy}
               onClick={() => {
@@ -408,7 +414,7 @@ export function SamplePaperViewerDialog({
           )}
           {canDelete && confirmingDelete && (
             <div className="mr-auto flex flex-wrap items-center gap-2">
-              <span className="text-sm font-semibold text-[#c2415b]">
+              <span className="text-sm font-semibold text-[#9f1239]">
                 Xác nhận xóa đề mẫu này?
               </span>
               <button
@@ -440,7 +446,7 @@ export function SamplePaperViewerDialog({
       }
     >
       <div className="space-y-4">
-        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[#82aedb]/55 bg-[#F4FBFD] px-3.5 py-2.5 text-sm text-[#4a5d75]">
+        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[#9EB7D2] bg-[#F4FBFD] px-3.5 py-2.5 text-sm text-[#1E3A5F]">
           <span className={ds.infoChip}>Đề mẫu tham khảo</span>
           <span className={ds.infoChip}>{PAPER_LABELS[paper.status] ?? paper.status}</span>
           <span>Tạo lúc {preparationDate(paper.generatedAt)}</span>
@@ -461,7 +467,7 @@ export function SamplePaperViewerDialog({
               return (
                 <article
                   key={question.questionId}
-                  className="space-y-3 rounded-2xl border border-[#82aedb]/55 bg-[#F9FCFF] p-4"
+                  className="space-y-3 rounded-2xl border border-[#9EB7D2] bg-[#F9FCFF] p-4"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-2">

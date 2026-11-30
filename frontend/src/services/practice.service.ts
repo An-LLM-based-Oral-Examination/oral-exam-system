@@ -10,6 +10,7 @@ import type {
   PracticeEvaluationDetail,
   PracticeHistoryItem,
   PracticeQuestion,
+  PracticeRuntimeConfigDto,
   PracticeSessionDetail,
   PracticeSessionStatus,
   StartPracticeSessionRequest,
@@ -618,6 +619,55 @@ async function completeSession(
   }
 }
 
+function normalizeRuntimeConfig(value: unknown): PracticeRuntimeConfigDto {
+  const record = requireRecord(value, 'Cấu hình luyện tập không hợp lệ.')
+  const rawMin = requireInteger(record, 'minMixedPracticeQuestions', 'Thiếu minMixedPracticeQuestions.')
+  const rawMax = requireInteger(record, 'maxMixedPracticeQuestions', 'Thiếu maxMixedPracticeQuestions.')
+  const clampedMin = Math.min(50, Math.max(3, rawMin))
+  const clampedMax = Math.min(50, Math.max(clampedMin, rawMax))
+  const rawMaxPerSession = requireInteger(
+    record,
+    'maxPracticeQuestionsPerSession',
+    'Thiếu maxPracticeQuestionsPerSession.',
+  )
+  const clampedMaxPerSession = Math.min(50, Math.max(1, rawMaxPerSession))
+  const rawCourseId = field(record, 'courseId')
+
+  return {
+    minMixedPracticeQuestions: clampedMin,
+    maxMixedPracticeQuestions: clampedMax,
+    maxPracticeQuestionsPerSession: clampedMaxPerSession,
+    maxPracticeFollowUpQuestions: requireInteger(
+      record,
+      'maxPracticeFollowUpQuestions',
+      'Thiếu maxPracticeFollowUpQuestions.',
+    ),
+    sessionInactivityTimeoutMinutes: requireInteger(
+      record,
+      'sessionInactivityTimeoutMinutes',
+      'Thiếu sessionInactivityTimeoutMinutes.',
+    ),
+    transcriptBufferSeconds: requireInteger(
+      record,
+      'transcriptBufferSeconds',
+      'Thiếu transcriptBufferSeconds.',
+    ),
+    courseId: typeof rawCourseId === 'string' && rawCourseId.trim() ? rawCourseId : null,
+  }
+}
+
+async function getRuntimeConfig(courseId?: string): Promise<PracticeRuntimeConfigDto> {
+  if (courseId) assertGuid(courseId, 'courseId')
+  try {
+    const response = await apiClient.get<unknown>('/practice/config', {
+      params: courseId ? { courseId } : undefined,
+    })
+    return normalizeRuntimeConfig(unwrapPayload(response.data))
+  } catch (error) {
+    return rethrowApiError(error, 'Không thể tải cấu hình luyện tập.')
+  }
+}
+
 async function getStudentHistory(studentId?: string): Promise<PracticeHistoryItem[]> {
   if (studentId) assertGuid(studentId, 'studentId')
   try {
@@ -631,6 +681,7 @@ async function getStudentHistory(studentId?: string): Promise<PracticeHistoryIte
 }
 
 export const practiceService = {
+  getRuntimeConfig,
   startSession,
   getSession,
   getNextQuestion,

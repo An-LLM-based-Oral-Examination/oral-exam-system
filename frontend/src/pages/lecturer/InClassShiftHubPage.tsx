@@ -88,7 +88,7 @@ const STATUS_FILTERS: Array<{
   {
     value: 'FINALIZED',
     label: 'Đã chốt',
-    countIdleClass: 'bg-[#eef1f5] text-[#52647d]',
+    countIdleClass: 'bg-[#eef1f5] text-[#1E3A5F]',
     dotClass: 'bg-[#7a8aa0]',
   },
 ]
@@ -116,7 +116,7 @@ function statusChip(status: InClassShiftStatus) {
   }
   if (status === 'FINALIZED') {
     return (
-      <span className={cn(ds.infoChip, 'border-[#82aedb]/55 bg-[#f3f6fa] text-[#5b6b84]')}>
+      <span className={cn(ds.infoChip, 'border-[#9EB7D2] bg-[#f3f6fa] text-[#1E3A5F]')}>
         <Lock className="size-3" />
         Đã chốt
       </span>
@@ -643,7 +643,7 @@ function CreateInClassShiftDialog({
               'relative flex cursor-pointer items-start gap-2.5 overflow-hidden rounded-xl border px-3.5 py-3 transition motion-reduce:transition-none',
               checked
                 ? 'border-[#4988C4] bg-[#EDF7FC]'
-                : 'border-[#82aedb]/45 bg-white hover:border-[#4988C4] hover:bg-[#F8FBFD]',
+                : 'border-[#7290B0] bg-white hover:border-[#4988C4] hover:bg-[#F8FBFD]',
             )}>
               <input
                 type="checkbox"
@@ -653,12 +653,12 @@ function CreateInClassShiftDialog({
               />
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="inline-flex rounded-lg border border-[#82aedb]/60 bg-white px-2 py-0.5 font-mono text-xs font-bold text-[#1C4D8D]">
+                  <span className="inline-flex rounded-lg border border-[#9EB7D2] bg-white px-2 py-0.5 font-mono text-xs font-bold text-[#1C4D8D]">
                     {clo.cloCode}
                   </span>
                   <span className={cn(
                     'inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-semibold tabular-nums',
-                    availableQuestions > 0 ? 'bg-[#E8F8F3] text-[#16836a]' : 'bg-[#FFF1F2] text-[#b23c50]',
+                    availableQuestions > 0 ? 'bg-[#E8F8F3] text-[#14765e]' : 'bg-[#FFF1F2] text-[#b23c50]',
                   )}>
                     <span aria-hidden="true" className="size-1.5 rounded-full bg-current" />
                     {availableQuestions} câu
@@ -749,7 +749,7 @@ function CreateInClassShiftDialog({
         <FormDialog titleId="expanded-clo-title" title="Chọn CLO" eyebrow={selectedClass?.courseCode || 'Cấu hình đề'} icon={Layers}
           size="lg" nested maxHeight="max-h-[min(90dvh,760px)]" bodyClassName="bg-[#F8FBFD] p-0" onClose={() => setCloExpanded(false)}
           headerExtra={<span className={cn(ds.sectionBadge, 'shrink-0 whitespace-nowrap', draftCloIds.length === 0 && 'border-[#efc8cc] bg-[#fff2f3] text-[#a93d48]')}>{draftCloIds.length}/{poolStats?.clos.length ?? 0} CLO</span>}
-          beforeBody={<div className="shrink-0 space-y-1 border-b border-[#82aedb]/55 bg-[#F4FBFD] p-3.5">
+          beforeBody={<div className="shrink-0 space-y-1 border-b border-[#9EB7D2] bg-[#F4FBFD] p-3.5">
             <p className="text-sm font-semibold text-[#0F2854]">Chọn CLO để giới hạn phạm vi câu hỏi của đề.</p>
             {cloSelectionWarning && <div role="alert"><FieldError message={cloSelectionWarning} /></div>}
           </div>}
@@ -798,7 +798,7 @@ function CreateInClassShiftDialog({
               <FieldError message={fieldErrors.title} />
             </label>
             <label className="block">
-              <span className="text-xs font-bold tracking-[0.04em] text-[#5b6b84] uppercase">
+              <span className="text-xs font-bold tracking-[0.04em] text-[#1E3A5F] uppercase">
                 Mô tả ca (tùy chọn)
               </span>
               <textarea
@@ -806,7 +806,7 @@ function CreateInClassShiftDialog({
                 onChange={(event) => setDescription(event.target.value)}
                 rows={2}
                 placeholder="Ví dụ: Đánh giá chuẩn đầu ra giai đoạn giữa kỳ"
-                className="mt-1.5 min-h-16 w-full resize-y rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm font-medium text-[#0F2854] outline-none placeholder:text-slate-400 focus:border-[#1C4D8D] focus:ring-2 focus:ring-[#1C4D8D]/20"
+                className="mt-1.5 min-h-16 w-full resize-y rounded-xl border border-[#4988C4] bg-white px-3 py-2.5 text-sm font-medium text-[#0F2854] outline-none placeholder:text-[#27476E] focus:border-[#1C4D8D] focus:ring-2 focus:ring-[#1C4D8D]/20"
               />
             </label>
             <div className="space-y-3">
@@ -861,7 +861,7 @@ function CreateInClassShiftDialog({
           </section>
         ) : (
           <div className="space-y-3">
-            <div className="flex items-center gap-3 rounded-2xl border border-[#82aedb]/55 bg-[#F4FBFD] px-3.5 py-2.5">
+            <div className="flex items-center gap-3 rounded-2xl border border-[#9EB7D2] bg-[#F4FBFD] px-3.5 py-2.5">
               <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-[#1C4D8D]/10 text-[#1C4D8D]">
                 <UsersRound className="size-4" aria-hidden="true" />
               </span>
@@ -869,7 +869,7 @@ function CreateInClassShiftDialog({
                 <p className="truncate text-sm font-bold text-[#0F2854]">
                   {title.trim() || 'Chưa đặt tên'}
                 </p>
-                <p className="truncate text-xs font-medium text-slate-600">
+                <p className="truncate text-xs font-medium text-[#1E3A5F]">
                   {selectedClass?.name || 'Chưa chọn lớp'}
                   {selectedClass?.courseCode ? ` · ${selectedClass.courseCode}` : ''}
                   {timeValid
@@ -899,7 +899,7 @@ function CreateInClassShiftDialog({
               </div>
             )}
 
-            <section className="space-y-3 rounded-2xl border border-[#82aedb]/55 bg-white p-4">
+            <section className="space-y-3 rounded-2xl border border-[#9EB7D2] bg-white p-4">
               <div className="grid gap-3 sm:grid-cols-2">
                 <div>
                   <div className="flex items-center justify-between gap-3">
@@ -907,7 +907,7 @@ function CreateInClassShiftDialog({
                     htmlFor="shift-exam-minutes"
                     className={fieldLabelClass(Boolean(fieldErrors.examMinutes))}
                   >
-                    Thời gian (phút) <span className="text-rose-600">*</span>
+                    Thời gian (phút) <span className="text-[#9f1239]">*</span>
                   </label>
                   <input
                     id="shift-exam-minutes"
@@ -938,7 +938,7 @@ function CreateInClassShiftDialog({
                     htmlFor="total-questions-per-student"
                     className={fieldLabelClass(questionCountInvalid)}
                   >
-                    Số câu mỗi đề <span className="text-rose-600">*</span>
+                    Số câu mỗi đề <span className="text-[#9f1239]">*</span>
                   </label>
                   <input
                     id="total-questions-per-student"
@@ -972,7 +972,7 @@ function CreateInClassShiftDialog({
                   />
                 </div>
               </div>
-              <div className="grid items-center gap-3 border-t border-[#82aedb]/35 pt-4 sm:grid-cols-2">
+              <div className="grid items-center gap-3 border-t border-[#CBD8E6] pt-4 sm:grid-cols-2">
                 <button
                   type="button"
                   role="switch"
@@ -991,7 +991,7 @@ function CreateInClassShiftDialog({
                     aria-hidden="true"
                     className={cn(
                       'relative h-6 w-11 shrink-0 rounded-full transition-colors',
-                      hasFollowUp ? 'bg-[#16836a]' : 'bg-[#cbd5e1]',
+                      hasFollowUp ? 'bg-[#16836a]' : 'bg-[#64748b]',
                     )}
                   >
                     <span
@@ -1020,7 +1020,7 @@ function CreateInClassShiftDialog({
                     }
                     className={cn(
                       ds.field,
-                      'h-10 w-16 shrink-0 px-2 text-center tabular-nums disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-400',
+                      'h-10 w-16 shrink-0 px-2 text-center tabular-nums disabled:cursor-not-allowed disabled:bg-[#F4FBFD] disabled:text-[#1E3A5F]',
                     )}
                   />
                   </div>
@@ -1033,13 +1033,13 @@ function CreateInClassShiftDialog({
               </div>
             </section>
 
-            <section className="space-y-3 rounded-2xl border border-[#82aedb]/55 bg-white p-4">
+            <section className="space-y-3 rounded-2xl border border-[#9EB7D2] bg-white p-4">
               <div>
                 <div className="flex items-center justify-between gap-2">
                   <span className={fieldLabelClass(Boolean(fieldErrors.difficulties))}>
-                    Độ khó được sử dụng <span className="text-rose-600">*</span>
+                    Độ khó được sử dụng <span className="text-[#9f1239]">*</span>
                   </span>
-                  <span className="text-xs font-medium text-slate-500">Chọn ít nhất một mức</span>
+                  <span className="text-xs font-medium text-[#1E3A5F]">Chọn ít nhất một mức</span>
                 </div>
                 <div
                   role="group"
@@ -1056,7 +1056,7 @@ function CreateInClassShiftDialog({
                           'flex cursor-pointer items-center justify-between gap-2 rounded-xl border px-3 py-2.5 text-sm transition motion-reduce:transition-none',
                           checked
                             ? 'border-[#1C4D8D] bg-[#1C4D8D]/5 text-[#0F2854]'
-                            : 'border-[#82aedb]/55 bg-white text-[#5b6b84] hover:border-[#4988C4]',
+                            : 'border-[#7290B0] bg-white text-[#1E3A5F] hover:border-[#4988C4]',
                         )}
                       >
                         <span className="flex items-center gap-2 font-semibold">
@@ -1085,9 +1085,9 @@ function CreateInClassShiftDialog({
                 />
               </div>
 
-              <div className="border-t border-[#82aedb]/35 pt-3.5">
+              <div className="border-t border-[#CBD8E6] pt-3.5">
                 <span className={fieldLabelClass(false)}>
-                  Nguồn câu hỏi <span className="text-rose-600">*</span>
+                  Nguồn câu hỏi <span className="text-[#9f1239]">*</span>
                 </span>
                 <div
                   role="radiogroup"
@@ -1099,7 +1099,7 @@ function CreateInClassShiftDialog({
                       'flex cursor-pointer items-start gap-2.5 rounded-xl border p-3 transition motion-reduce:transition-none',
                       poolMode === 'ALL_COURSE_BANK'
                         ? 'border-[#1C4D8D] bg-[#1C4D8D]/5'
-                        : 'border-[#82aedb]/55 bg-white hover:border-[#4988C4]',
+                        : 'border-[#7290B0] bg-white hover:border-[#4988C4]',
                     )}
                   >
                     <input
@@ -1117,7 +1117,7 @@ function CreateInClassShiftDialog({
                       <span className="block text-sm font-bold text-[#0F2854]">
                         Toàn bộ ngân hàng môn
                       </span>
-                      <span className="mt-0.5 block text-xs leading-relaxed text-slate-600">
+                      <span className="mt-0.5 block text-xs leading-relaxed text-[#1E3A5F]">
                         Câu luyện tập đã duyệt, đang hoạt động của môn.
                       </span>
                     </span>
@@ -1128,7 +1128,7 @@ function CreateInClassShiftDialog({
                       'flex cursor-pointer items-start gap-2.5 rounded-xl border p-3 transition motion-reduce:transition-none',
                       poolMode === 'SELECTED_CLOS'
                         ? 'border-[#1C4D8D] bg-[#1C4D8D]/5'
-                        : 'border-[#82aedb]/55 bg-white hover:border-[#4988C4]',
+                        : 'border-[#7290B0] bg-white hover:border-[#4988C4]',
                     )}
                   >
                     <input
@@ -1146,7 +1146,7 @@ function CreateInClassShiftDialog({
                       <span className="block text-sm font-bold text-[#0F2854]">
                         Theo chuẩn đầu ra (CLO)
                       </span>
-                      <span className="mt-0.5 block text-xs leading-relaxed text-slate-600">
+                      <span className="mt-0.5 block text-xs leading-relaxed text-[#1E3A5F]">
                         Lấy câu hỏi trong phạm vi các CLO bạn chọn.
                       </span>
                     </span>
@@ -1157,7 +1157,7 @@ function CreateInClassShiftDialog({
               {poolLoading ? (
                 <div
                   role="status"
-                  className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-3 text-xs font-semibold text-slate-600"
+                  className="flex items-center gap-2 rounded-xl border border-[#CBD8E6] bg-[#F8FBFD] px-3.5 py-3 text-xs font-semibold text-[#1E3A5F]"
                 >
                   <LoaderCircle className="size-4 animate-spin text-[#1C4D8D] motion-reduce:animate-none" />
                   Đang tải ngân hàng câu hỏi...
@@ -1172,7 +1172,7 @@ function CreateInClassShiftDialog({
                     <button
                       type="button"
                       onClick={() => setPoolReloadTick((tick) => tick + 1)}
-                      className="inline-flex items-center gap-1 rounded-lg border border-rose-300 bg-white px-2.5 py-1 text-xs font-bold text-rose-800 hover:bg-rose-100"
+                      className="inline-flex items-center gap-1 rounded-lg border border-rose-500 bg-white px-2.5 py-1 text-xs font-bold text-rose-800 hover:bg-rose-100"
                     >
                       <RefreshCw className="size-3" />
                       Thử lại
@@ -1185,11 +1185,11 @@ function CreateInClassShiftDialog({
                   {poolMode === 'SELECTED_CLOS' && (
                     <section aria-labelledby="shift-clo-heading" aria-describedby={selectedCloIds.length === 0 ? 'shift-pool-errors' : undefined}
                       aria-invalid={selectedCloIds.length === 0 || undefined}
-                      className={cn('rounded-xl border bg-[#F4FBFD] p-4', selectedCloIds.length === 0 ? 'border-[#c2415b]' : 'border-[#82aedb]/55')}>
+                      className={cn('rounded-xl border bg-[#F4FBFD] p-4', selectedCloIds.length === 0 ? 'border-[#c2415b]' : 'border-[#9EB7D2]')}>
                       <div className="flex flex-wrap items-center justify-between gap-3">
                         <div>
                           <h3 id="shift-clo-heading" className="text-sm font-bold text-[#0F2854]">Đã chọn {selectedCloIds.length} CLO</h3>
-                          <p className="mt-1 text-xs text-[#5b6b84]">Giới hạn phạm vi câu hỏi của đề.</p>
+                          <p className="mt-1 text-xs text-[#1E3A5F]">Giới hạn phạm vi câu hỏi của đề.</p>
                         </div>
                         <button type="button" className={ds.outlineButton} disabled={busy || poolStats.clos.length === 0} aria-expanded={cloExpanded} onClick={openCloPicker}>
                           <Layers className="size-4" aria-hidden="true" /> Chọn CLO
@@ -1202,7 +1202,7 @@ function CreateInClassShiftDialog({
                             {poolStats.clos.find((clo) => clo.cloId === id)?.cloCode ?? 'CLO'}
                             <button type="button" aria-label={`Bỏ ${poolStats.clos.find((clo) => clo.cloId === id)?.cloCode ?? 'CLO'}`} disabled={busy}
                               onClick={() => { setSelectedCloIds((current) => current.filter((cloId) => cloId !== id)); clearFieldError('pool') }}
-                              className="flex size-6 items-center justify-center rounded-full text-[#5b6b84] hover:bg-[#E7F3FB] hover:text-[#1C4D8D]">
+                              className="flex size-6 items-center justify-center rounded-full text-[#1E3A5F] hover:bg-[#E7F3FB] hover:text-[#1C4D8D]">
                               <X className="size-3.5" aria-hidden="true" />
                             </button>
                           </span>)}
@@ -1329,7 +1329,7 @@ export function InClassShiftHubPage({
       setShifts((current) =>
         current.map((item) => (item.id === shift.id ? { ...item, status: 'ACTIVE' } : item)),
       )
-      toast.success(`Đã kích hoạt “${shift.title}”. Có thể chiếu mã OTP cho sinh viên.`)
+      toast.success(`Đã kích hoạt “${shift.title}”. Có thể chiếu mã vào phòng cho sinh viên.`)
     } catch (activateError) {
       toast.error(userMessage(activateError, 'Không kích hoạt được ca thi. Vui lòng thử lại.'))
     } finally {
@@ -1391,7 +1391,7 @@ export function InClassShiftHubPage({
                   onChange={(event) => searchInput.change(event.target.value)}
                   onKeyDown={searchInput.onKeyDown}
                   placeholder="Tìm theo tên ca..."
-                  className={cn(ds.searchControl, 'h-10 rounded-full border border-[#4988C4] bg-white py-0 pr-4 pl-9 text-sm font-semibold text-[#0F2854] shadow-[0_2px_8px_rgba(23,48,96,0.04)] outline-none placeholder:font-medium placeholder:text-[#8aa0b8] focus:border-[#4988C4] focus:ring-2 focus:ring-[#1C4D8D]/15')}
+                  className={cn(ds.searchControl, 'h-10 rounded-full border border-[#4988C4] bg-white py-0 pr-4 pl-9 text-sm font-semibold text-[#0F2854] shadow-[0_2px_8px_rgba(23,48,96,0.04)] outline-none placeholder:font-medium placeholder:text-[#27476E] focus:border-[#4988C4] focus:ring-2 focus:ring-[#1C4D8D]/15')}
                 />
               </div>
               <button
@@ -1422,7 +1422,7 @@ export function InClassShiftHubPage({
 
         <div className={cn(ds.sectionBody, 'border-t-0 pt-4')}>
           {loading ? (
-            <div className="flex min-h-40 flex-col items-center justify-center gap-3 text-sm text-[#5b6b84]">
+            <div className="flex min-h-40 flex-col items-center justify-center gap-3 text-sm text-[#1E3A5F]">
               <LoaderCircle className="size-7 animate-spin text-[#1C4D8D] motion-reduce:animate-none" />
               Đang tải danh sách ca...
             </div>
@@ -1430,7 +1430,7 @@ export function InClassShiftHubPage({
             <EmptyState
               icon={UsersRound}
               title="Chưa có ca phù hợp"
-              description="Tạo Progress Test / Quiz cho lớp đang dạy để sinh viên vào bằng mã OTP chiếu trên lớp."
+              description="Tạo ca kiểm tra vấn đáp cho lớp đang dạy để sinh viên vào bằng mã vào phòng chiếu trên lớp."
               action={
                 <button type="button" onClick={() => setCreateOpen(true)} className={ds.primaryButton}>
                   <Plus className="size-4" />
@@ -1439,7 +1439,7 @@ export function InClassShiftHubPage({
               }
             />
           ) : (
-            <ul className="divide-y divide-[#4988C4]/25 overflow-hidden rounded-2xl border border-[#82aedb]/55">
+            <ul className="divide-y divide-[#CBD8E6] overflow-hidden rounded-2xl border border-[#9EB7D2]">
               {filtered.map((shift) => {
                 const start = formatShiftPoint(shift.startTime)
                 const end = formatShiftPoint(shift.endTime)
@@ -1463,7 +1463,7 @@ export function InClassShiftHubPage({
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
                       {statusChip(shift.status)}
-                      <span className="rounded-full border border-[#82aedb]/55 bg-[#F4FBFD] px-2.5 py-0.5 text-[11px] font-bold text-[#1C4D8D]">
+                      <span className="rounded-full border border-[#9EB7D2] bg-[#F4FBFD] px-2.5 py-0.5 text-[11px] font-bold text-[#1C4D8D]">
                         {shift.className}
                       </span>
                     </div>
@@ -1589,7 +1589,7 @@ export function InClassShiftHubPage({
         onClose={() => setCreateOpen(false)}
         onCreated={(shift) => {
           setCreateOpen(false)
-          toast.success(`Đã tạo ca “${shift.title}”. Bấm Kích hoạt khi bắt đầu giờ thi, rồi chiếu mã OTP.`)
+          toast.success(`Đã tạo ca “${shift.title}”. Bấm Kích hoạt khi bắt đầu giờ thi, rồi chiếu mã vào phòng.`)
           setShifts((current) => [shift, ...current.filter((item) => item.id !== shift.id)])
         }}
       />

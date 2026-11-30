@@ -57,5 +57,7 @@ public record MockExamScorecardDto(
     DateTime SubmittedAt,
     List<MockExamQuestionScoreDto> Questions,
     string? CloCode = null,
-    bool IsGradingPending = false
+    bool IsGradingPending = false,
+    int TranscriptBufferSeconds = 60,
+    int MaxFollowUps = 0
 );

@@ -11,7 +11,8 @@ public sealed record UploadAudioPracticeCommand(
     string ContentType,
     string? ClientTranscript = null,
     string? VocabularyHint = null,
-    Guid? ActorUserId = null
+    Guid? ActorUserId = null,
+    Guid? SessionId = null
 ) : IRequest<Result<UploadAudioPracticeResponse>>;
 
 public sealed record UploadAudioPracticeResponse(

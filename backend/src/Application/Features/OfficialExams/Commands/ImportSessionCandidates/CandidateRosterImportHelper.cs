@@ -113,7 +113,7 @@ internal static class CandidateRosterImportEvaluator
 
         var sessionShiftIds = await context.RealExamSessionShifts
             .AsNoTracking()
-            .Where(sh => sh.SessionId == session.Id)
+            .Where(sh => sh.SessionId == session.Id && sh.Status.ToLower() != ExamShiftWindow.Cancelled)
             .Select(sh => sh.Id)
             .ToListAsync(cancellationToken);
 

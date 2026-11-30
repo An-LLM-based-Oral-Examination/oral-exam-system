@@ -51,7 +51,8 @@ public class CreateDraftQuestionCommandValidatorTests
             UsageScope: "official_exam",
             HasFollowUp: true,
             FollowUpPrompt: "Tại sao Domain không được phụ thuộc trực tiếp vào EF Core?",
-            Rubric: rubric
+            Rubric: rubric,
+            CloId: Guid.NewGuid()
         );
     }
 

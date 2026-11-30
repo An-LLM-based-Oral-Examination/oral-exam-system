@@ -50,6 +50,13 @@ public sealed class AssignExamTicketCommandHandler : IRequestHandler<AssignExamT
             return Result<ExamTicketResponse>.Failure(OfficialExamErrors.ShiftNotFound);
         }
 
+        if (string.Equals(shift.Status, ExamShiftWindow.Completed, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(shift.Status, ExamShiftWindow.Cancelled, StringComparison.OrdinalIgnoreCase))
+        {
+            return Result<ExamTicketResponse>.Failure(
+                "CONFLICT: Không thể gán vé cho ca thi đã kết thúc hoặc bị hủy.");
+        }
+
         if (request.SeatNumber > shift.MaxSeats)
         {
             return Result<ExamTicketResponse>.Failure(
@@ -95,6 +102,19 @@ public sealed class AssignExamTicketCommandHandler : IRequestHandler<AssignExamT
         if (studentAssigned)
         {
             return Result<ExamTicketResponse>.Failure(OfficialExamErrors.StudentAlreadyAssigned);
+        }
+
+        var otherActiveShiftIds = await _context.RealExamSessionShifts
+            .AsNoTracking()
+            .Where(s => s.SessionId == shift.SessionId && s.Id != shift.Id && s.Status.ToLower() != ExamShiftWindow.Cancelled)
+            .Select(s => s.Id)
+            .ToListAsync(cancellationToken);
+        if (otherActiveShiftIds.Count > 0 && await _context.StudentExamTickets.AsNoTracking().AnyAsync(
+            ticket => otherActiveShiftIds.Contains(ticket.ShiftId) && ticket.StudentId == student.Id,
+            cancellationToken))
+        {
+            return Result<ExamTicketResponse>.Failure(
+                "CONFLICT: Sinh viên đã được gán vé ở một ca thi khác trong cùng kỳ thi.");
         }
 
         var resolvedExamSetId = await TryResolveHandedOverExamSetIdAsync(_context, shift, cancellationToken);

@@ -64,6 +64,7 @@ public sealed class UpdateCourseCommandHandler : IRequestHandler<UpdateCourseCom
         var oldSummary =
             $"code={course.Code};name={course.Name};credits={course.Credits};academicProgramId={course.AcademicProgramId?.ToString() ?? "null"};semesterId={course.SemesterId};departmentHeadUserId={course.DepartmentHeadUserId?.ToString() ?? "null"};maxMockExamsPerDay={course.MaxMockExamsPerDay};isActive={course.IsActive}";
 
+        Guid? targetProgramHeadId = null;
         if (request.AcademicProgramId.HasValue)
         {
             if (request.AcademicProgramId.Value == Guid.Empty)
@@ -75,7 +76,7 @@ public sealed class UpdateCourseCommandHandler : IRequestHandler<UpdateCourseCom
                 var targetProgram = await _context.AcademicPrograms
                     .AsNoTracking()
                     .Where(p => p.Id == request.AcademicProgramId.Value)
-                    .Select(p => new { p.Id, p.IsActive })
+                    .Select(p => new { p.Id, p.IsActive, p.DepartmentHeadUserId })
                     .FirstOrDefaultAsync(cancellationToken);
 
                 if (targetProgram is null)
@@ -90,7 +91,24 @@ public sealed class UpdateCourseCommandHandler : IRequestHandler<UpdateCourseCom
                 }
 
                 course.AcademicProgramId = targetProgram.Id;
+                targetProgramHeadId = targetProgram.DepartmentHeadUserId;
             }
+            else if (course.AcademicProgramId.HasValue)
+            {
+                targetProgramHeadId = await _context.AcademicPrograms
+                    .AsNoTracking()
+                    .Where(p => p.Id == course.AcademicProgramId.Value)
+                    .Select(p => p.DepartmentHeadUserId)
+                    .FirstOrDefaultAsync(cancellationToken);
+            }
+        }
+        else if (course.AcademicProgramId.HasValue)
+        {
+            targetProgramHeadId = await _context.AcademicPrograms
+                .AsNoTracking()
+                .Where(p => p.Id == course.AcademicProgramId.Value)
+                .Select(p => p.DepartmentHeadUserId)
+                .FirstOrDefaultAsync(cancellationToken);
         }
 
         string? deptHeadName = null;
@@ -102,6 +120,14 @@ public sealed class UpdateCourseCommandHandler : IRequestHandler<UpdateCourseCom
             }
             else
             {
+                if (targetProgramHeadId is Guid programHeadId &&
+                    programHeadId != Guid.Empty &&
+                    request.DepartmentHeadUserId.Value != programHeadId)
+                {
+                    return Result<CourseDto>.Failure(
+                        "CONFLICT: Môn học thuộc ngành đào tạo đã có Trưởng bộ môn ở cấp ngành. Vui lòng chọn đúng Trưởng bộ môn của ngành hoặc cập nhật ở ngành đào tạo.");
+                }
+
                 var deptHead = await _context.Users
                     .AsNoTracking()
                     .FirstOrDefaultAsync(u => u.Id == request.DepartmentHeadUserId.Value, cancellationToken);
@@ -124,6 +150,28 @@ public sealed class UpdateCourseCommandHandler : IRequestHandler<UpdateCourseCom
 
                 course.DepartmentHeadUserId = deptHead.Id;
                 deptHeadName = deptHead.FullName;
+            }
+        }
+        else if (targetProgramHeadId is Guid syncedProgramHeadId && syncedProgramHeadId != Guid.Empty)
+        {
+            var programHead = await _context.Users
+                .AsNoTracking()
+                .FirstOrDefaultAsync(u => u.Id == syncedProgramHeadId, cancellationToken);
+
+            if (programHead is not null &&
+                programHead.IsActive &&
+                string.Equals(programHead.Role, UserRole.DepartmentHead, StringComparison.OrdinalIgnoreCase))
+            {
+                course.DepartmentHeadUserId = programHead.Id;
+                deptHeadName = programHead.FullName;
+            }
+            else if (course.DepartmentHeadUserId.HasValue)
+            {
+                deptHeadName = await _context.Users
+                    .AsNoTracking()
+                    .Where(u => u.Id == course.DepartmentHeadUserId.Value)
+                    .Select(u => u.FullName)
+                    .FirstOrDefaultAsync(cancellationToken);
             }
         }
         else if (course.DepartmentHeadUserId.HasValue)
@@ -273,6 +321,23 @@ public sealed class UpdateCourseCommandHandler : IRequestHandler<UpdateCourseCom
                 .FirstOrDefaultAsync(cancellationToken);
         }
 
+        Guid? effectiveDeptHeadId = targetProgramHeadId is Guid effectiveProgHeadId && effectiveProgHeadId != Guid.Empty
+            ? effectiveProgHeadId
+            : course.DepartmentHeadUserId is { } legacyHeadId && legacyHeadId != Guid.Empty
+                ? legacyHeadId
+                : null;
+        string? effectiveDeptHeadName = effectiveDeptHeadId == course.DepartmentHeadUserId
+            ? deptHeadName
+            : null;
+        if (effectiveDeptHeadId.HasValue && effectiveDeptHeadName is null)
+        {
+            effectiveDeptHeadName = await _context.Users
+                .AsNoTracking()
+                .Where(u => u.Id == effectiveDeptHeadId.Value)
+                .Select(u => u.FullName)
+                .FirstOrDefaultAsync(cancellationToken);
+        }
+
         var dto = new CourseDto
         {
             Id = course.Id,
@@ -283,8 +348,8 @@ public sealed class UpdateCourseCommandHandler : IRequestHandler<UpdateCourseCom
             AcademicProgramId = course.AcademicProgramId,
             SemesterId = course.SemesterId,
             SemesterCode = semesterCode,
-            DepartmentHeadUserId = course.DepartmentHeadUserId,
-            DepartmentHeadName = deptHeadName,
+            DepartmentHeadUserId = effectiveDeptHeadId,
+            DepartmentHeadName = effectiveDeptHeadName,
             TranscriptBufferSeconds = course.TranscriptBufferSeconds,
             MaxFollowUpQuestions = course.MaxFollowUpQuestions,
             MaxMockExamsPerDay = course.MaxMockExamsPerDay,

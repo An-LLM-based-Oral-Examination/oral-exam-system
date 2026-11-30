@@ -10,6 +10,7 @@ export type InClassSubmissionStatus =
   | 'GRADED'
   | 'AUDITED'
   | 'FINALIZED'
+  | 'ABSENT'
 
 export type InClassDifficulty = 'easy' | 'medium' | 'hard'
 
@@ -78,7 +79,7 @@ export interface InClassShift {
   createdAt: string
   finalizedAt?: string | null
   endTime?: string | null
-  /** Trạng thái tham gia của SV hiện tại: JOINED | IN_PROGRESS | SUBMITTED | GRADED | AUDITED | FINALIZED */
+  /** Trạng thái tham gia của SV hiện tại: JOINED | IN_PROGRESS | SUBMITTED | GRADED | AUDITED | FINALIZED | ABSENT */
   myParticipationStatus?: string | null
   /** Thời điểm SV vào phòng (ISO UTC). */
   myJoinedAt?: string | null
@@ -205,6 +206,7 @@ export interface StudentExamResult {
   followUpIndex?: number
   parentSubmissionId?: string | null
   followUpPrompt?: string | null
+  nextFollowUpPrompt?: string | null
 }
 
 export interface InClassNextFollowUp {

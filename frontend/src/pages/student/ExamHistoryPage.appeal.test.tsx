@@ -23,6 +23,25 @@ describe('official result appeal controls', () => {
   it('keeps unpublished official tickets out of the results view', () => {
     expect(isPublishedOfficialTicket('PUBLISHED')).toBe(true)
     expect(isPublishedOfficialTicket('locked')).toBe(true)
+    expect(
+      isPublishedOfficialTicket('LOCKED', {
+        finalScore: null,
+        isLocked: false,
+        isGradesPublished: false,
+      }),
+    ).toBe(false)
+    expect(
+      isPublishedOfficialTicket('LOCKED', {
+        finalScore: null,
+        isLocked: false,
+      }),
+    ).toBe(false)
+    expect(
+      isPublishedOfficialTicket('LOCKED', {
+        finalScore: 8,
+        isLocked: false,
+      }),
+    ).toBe(true)
     expect(isPublishedOfficialTicket('AI_GRADED')).toBe(false)
     expect(isPublishedOfficialTicket('SCHEDULED')).toBe(false)
   })
@@ -58,5 +77,41 @@ describe('official result appeal controls', () => {
     render(<OfficialExamScorecardView {...initial} grade={{ ...initial.grade, studentAcknowledgementStatus: 'ACKNOWLEDGED' }} />)
     expect(screen.queryByRole('button', { name: 'Xác nhận đồng ý điểm thi' })).toBeNull()
     expect((screen.getByRole('button', { name: 'Gửi đơn phúc khảo' }) as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('M4-8: displays decisionNotes from Examination Officer on student appeal card', () => {
+    render(
+      <OfficialExamScorecardView
+        {...initial}
+        appeal={{
+          id: 'appeal-1',
+          ticketId: 'ticket',
+          studentId: 'stu-1',
+          studentCode: 'SE123456',
+          studentName: 'QA',
+          sessionId: 'session-1',
+          sessionTitle: 'QA',
+          submissionId: null,
+          reason: 'Xin xem xét lại câu 2',
+          status: 'APPROVED',
+          assignedTo: 'lec-2',
+          assignedToName: 'GV Độc Lập',
+          reviewedBy: 'eo-1',
+          reviewedByName: 'Khảo thí',
+          decision: 'APPROVED',
+          originalScore: 7,
+          proposedScore: 8.5,
+          reviewNotes: 'Biên bản GV',
+          decisionNotes: 'Chấp thuận nâng điểm sau khi kiểm tra lại bản ghi.',
+          createdAt: '2026-11-15T00:00:00Z',
+          updatedAt: '2026-11-16T00:00:00Z',
+          resolvedAt: '2026-11-16T00:00:00Z',
+        }}
+      />,
+    )
+
+    expect(
+      screen.getByText(/Chấp thuận nâng điểm sau khi kiểm tra lại bản ghi\./),
+    ).toBeInTheDocument()
   })
 })

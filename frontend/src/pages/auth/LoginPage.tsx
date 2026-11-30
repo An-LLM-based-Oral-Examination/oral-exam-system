@@ -304,7 +304,7 @@ export function LoginPage() {
                 <div
                   className={`flex size-7 shrink-0 items-center justify-center rounded-md bg-white/5 ${accent}`}
                 >
-                  <Icon className="size-3.5" strokeWidth={1.8} />
+                  <Icon className="size-3.5" strokeWidth={1.9} />
                 </div>
                 <div className="min-w-0">
                   <p className={`text-xs font-bold tracking-[0.12em] uppercase ${accent}`}>
@@ -344,7 +344,7 @@ export function LoginPage() {
               <p className="text-[11px] font-bold tracking-[0.12em] text-[#1C4D8D] uppercase">
                 Cổng đăng nhập
               </p>
-              <p className="mt-0.5 text-xs font-semibold text-[#5b6b84]">Oral Exam System</p>
+              <p className="mt-0.5 text-xs font-semibold text-[#1E3A5F]">Oral Exam System</p>
             </div>
           </header>
 
@@ -362,7 +362,7 @@ export function LoginPage() {
                 <h2 className="text-[1.45rem] font-bold tracking-[-0.03em] text-[#0F2854]">
                   Chào mừng trở lại
                 </h2>
-                <p className="login-subtitle mx-auto mt-1.5 max-w-[34ch] text-sm leading-relaxed text-[#6d7f97]">
+                <p className="login-subtitle mx-auto mt-1.5 max-w-[34ch] text-sm leading-relaxed text-[#1E3A5F]">
                   Đăng nhập để luyện tập và thi vấn đáp với phản hồi AI theo rubric.
                 </p>
               </div>
@@ -371,7 +371,7 @@ export function LoginPage() {
                 <div>
                   <label
                     htmlFor="login-username"
-                    className="mb-1.5 block text-[11px] font-bold tracking-[0.08em] text-[#6d7f97] uppercase"
+                    className="mb-1.5 block text-[11px] font-bold tracking-[0.08em] text-[#1E3A5F] uppercase"
                   >
                     Username
                   </label>
@@ -390,7 +390,7 @@ export function LoginPage() {
                       placeholder="Nhập username của bạn"
                       aria-invalid={Boolean(usernameError)}
                       className={cn(
-                        'login-input min-h-11 w-full rounded-xl border border-[#B7D4EB] bg-white/85 px-3.5 py-2 pl-10 text-sm font-semibold text-[#0F2854] outline-none transition placeholder:font-medium placeholder:text-[#9aadc2] focus:border-[#4988C4] focus:bg-white focus:ring-4 focus:ring-[#4988C4]/12',
+                        'login-input min-h-11 w-full rounded-xl border border-[#7290B0] bg-white px-3.5 py-2 pl-10 text-sm font-semibold text-[#0F2854] outline-none transition placeholder:font-medium placeholder:text-[#27476E] focus:border-[#4988C4] focus:bg-white focus:ring-4 focus:ring-[#4988C4]/12',
                         usernameError && fieldInvalidClass,
                       )}
                       disabled={isLoading}
@@ -403,7 +403,7 @@ export function LoginPage() {
                 <div>
                   <label
                     htmlFor="login-password"
-                    className="mb-1.5 block text-[11px] font-bold tracking-[0.08em] text-[#6d7f97] uppercase"
+                    className="mb-1.5 block text-[11px] font-bold tracking-[0.08em] text-[#1E3A5F] uppercase"
                   >
                     Mật khẩu
                   </label>
@@ -422,7 +422,7 @@ export function LoginPage() {
                       placeholder="Nhập mật khẩu"
                       aria-invalid={Boolean(passwordError)}
                       className={cn(
-                        'login-password-input min-h-11 w-full rounded-xl border border-[#B7D4EB] bg-white/85 px-11 py-2 text-sm font-semibold text-[#0F2854] outline-none transition placeholder:font-medium placeholder:text-[#9aadc2] focus:border-[#4988C4] focus:bg-white focus:ring-4 focus:ring-[#4988C4]/12',
+                        'login-password-input min-h-11 w-full rounded-xl border border-[#7290B0] bg-white px-11 py-2 text-sm font-semibold text-[#0F2854] outline-none transition placeholder:font-medium placeholder:text-[#27476E] focus:border-[#4988C4] focus:bg-white focus:ring-4 focus:ring-[#4988C4]/12',
                         passwordError && fieldInvalidClass,
                       )}
                       disabled={isLoading}
@@ -432,7 +432,7 @@ export function LoginPage() {
                       type="button"
                       aria-label={showPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
                       onClick={() => setShowPassword((visible) => !visible)}
-                      className="absolute top-1/2 right-2.5 flex size-8 -translate-y-1/2 items-center justify-center rounded-lg text-[#6d7f97] transition hover:bg-[#E7F3FB] hover:text-[#1C4D8D] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#1C4D8D]"
+                      className="absolute top-1/2 right-2.5 flex size-8 -translate-y-1/2 items-center justify-center rounded-lg text-[#1E3A5F] transition hover:bg-[#E7F3FB] hover:text-[#1C4D8D] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#1C4D8D]"
                     >
                       {showPassword ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
                     </button>
@@ -456,21 +456,21 @@ export function LoginPage() {
 
               <div className="login-divider my-5 flex items-center gap-3" aria-hidden="true">
                 <span className="h-px flex-1 bg-[#cfe0ef]" />
-                <span className="text-[11px] font-semibold tracking-[0.1em] text-[#8aa0b8] uppercase">
+                <span className="text-[11px] font-semibold tracking-[0.1em] text-[#1E3A5F] uppercase">
                   Hoặc
                 </span>
                 <span className="h-px flex-1 bg-[#cfe0ef]" />
               </div>
 
-              <div className="login-google rounded-2xl border border-[#82aedb]/45 bg-white/70 p-3.5">
+              <div className="login-google rounded-2xl border border-[#9EB7D2] bg-white p-3.5">
                 <div className="mb-2.5 flex items-center justify-between gap-3">
                   <div className="min-w-0">
                     <p className="text-sm font-bold text-[#0F2854]">Đăng nhập bằng Google</p>
-                    <p className="mt-0.5 text-xs leading-relaxed text-[#6d7f97]">
+                    <p className="mt-0.5 text-xs leading-relaxed text-[#1E3A5F]">
                       Sinh viên có thể đăng nhập Google để bắt đầu.
                     </p>
                   </div>
-                  <span className="flex size-8 shrink-0 items-center justify-center rounded-xl border border-[#82aedb]/40 bg-white text-[#1C4D8D]">
+                  <span className="flex size-8 shrink-0 items-center justify-center rounded-xl border border-[#CBD8E6] bg-white text-[#1C4D8D]">
                     <ShieldCheck className="size-3.5" />
                   </span>
                 </div>
@@ -514,25 +514,25 @@ export function LoginPage() {
                   </p>
                 )}
                 {!googleConfigured && !googleOriginError && (
-                  <p className="mt-2 rounded-xl border border-[#f3ddb0] bg-[#fff8eb] px-2.5 py-1.5 text-center text-xs font-semibold text-[#9a6414]">
+                  <p className="mt-2 rounded-xl border border-[#f3ddb0] bg-[#fff8eb] px-2.5 py-1.5 text-center text-xs font-semibold text-[#8a5511]">
                     Chưa cấu hình VITE_GOOGLE_CLIENT_ID cho môi trường này.
                   </p>
                 )}
               </div>
 
               <div className="login-security mt-5 text-center">
-                <p className="flex items-center justify-center gap-1.5 text-xs text-[#6d7f97]">
+                <p className="flex items-center justify-center gap-1.5 text-xs text-[#1E3A5F]">
                   <ShieldCheck className="size-3.5 text-[#4988C4]" />
                   Phiên đăng nhập được bảo vệ an toàn.
                 </p>
-                <p id="login-support" className="login-support mt-1.5 text-xs text-[#8aa0b8]">
+                <p id="login-support" className="login-support mt-1.5 text-xs text-[#1E3A5F]">
                   Cần hỗ trợ? Liên hệ trợ giảng hoặc quản trị viên hệ thống.
                 </p>
               </div>
             </div>
           </div>
 
-          <footer className="login-footer relative z-10 shrink-0 px-6 pb-4 text-center text-[11px] text-[#8aa0b8] sm:px-8">
+          <footer className="login-footer relative z-10 shrink-0 px-6 pb-4 text-center text-[11px] text-[#1E3A5F] sm:px-8">
             © 2026 Faculty of Computer Science & Engineering. All rights reserved.
           </footer>
         </section>

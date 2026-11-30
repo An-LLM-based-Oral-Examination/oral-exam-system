@@ -134,6 +134,13 @@ public class ReviewAppealDecisionCommandHandlerTests
         context.Users.AddRange(student, deptHead, lecturer);
         context.Semesters.Add(semester);
         context.Courses.Add(course);
+        context.CourseLecturers.Add(new CourseLecturer
+        {
+            CourseId = course.Id,
+            LecturerUserId = lecturer.Id,
+            AssignedByUserId = lecturer.Id,
+            IsActive = true
+        });
         context.OfficialExamSessions.Add(session);
         context.RealExamSessionShifts.Add(shift);
         context.StudentExamTickets.Add(ticket);

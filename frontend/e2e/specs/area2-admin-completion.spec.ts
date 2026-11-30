@@ -116,19 +116,19 @@ test.describe('Area 2 — Admin Portal Completion (R1–R5 & Academic Programs)'
       })
     }
 
-    // 1. Overview KPI + Runtime Diagnostics + Sidebar consistency for MF-01/02/05
+    // 1. Overview KPI + Academic status + Sidebar consistency for Practice/Mock/InClass grading queue
     await page.goto('/admin/dashboard', { waitUntil: 'domcontentloaded' })
-    await expect(page.getByText('DLQ chờ xử lý (MF-01/02/05)')).toBeVisible()
-    await expect(page.getByRole('link', { name: 'Lỗi chấm MF-01/02/05' })).toBeVisible()
-    await expect(page.getByRole('link', { name: 'Mở hàng đợi lỗi MF-01/02/05' })).toBeVisible()
+    await expect(page.getByText('Bài chấm cần xử lý lại').first()).toBeVisible()
+    await expect(page.getByRole('link', { name: 'Bài chấm cần xử lý' })).toBeVisible()
+    await expect(page.getByRole('link', { name: 'Xem bài chấm lỗi' }).first()).toBeVisible()
     if (!isLiveApiMode()) {
-      await expect(page.getByText('MF-01: 1 · MF-02: 1 · MF-05: 2')).toBeVisible()
+      await expect(page.getByText('Luyện tập: 1 · Thi thử: 1 · Kiểm tra lớp: 2')).toBeVisible()
     }
 
     // 2. DLQ page shows PRACTICE + IN_CLASS_EXAM and filters out OFFICIAL_EXAM
     await page.goto('/admin/dlq', { waitUntil: 'domcontentloaded' })
     await expect(
-      page.getByText('Chỉ hiển thị các luồng MF-01 (PRACTICE), MF-02 (MOCK_EXAM) và MF-05 (IN_CLASS_EXAM)'),
+      page.getByText('Phạm vi quản lý: Luyện tập, Thi thử và Kiểm tra trên lớp'),
     ).toBeVisible()
 
     if (!isLiveApiMode()) {
@@ -142,7 +142,7 @@ test.describe('Area 2 — Admin Portal Completion (R1–R5 & Academic Programs)'
 
       // 3. Filter explicitly to IN_CLASS_EXAM (MF-05) and replay
       await page.getByRole('button', { name: /Luồng nghiệp vụ/i }).click()
-      await page.getByRole('option', { name: 'Ca thi trong lớp (MF-05)' }).click()
+      await page.getByRole('option', { name: 'Kiểm tra trên lớp' }).click()
       await expect(page).toHaveURL(/flow=IN_CLASS_EXAM/)
       await expect(page.getByText('Gemini timeout on MF-01 practice answer')).toHaveCount(0)
 
@@ -150,7 +150,7 @@ test.describe('Area 2 — Admin Portal Completion (R1–R5 & Academic Programs)'
         .locator('article')
         .filter({ hasText: 'Whisper STT transient failure on MF-05 in-class submission' })
       await expect(inClassCard).toBeVisible()
-      await inClassCard.getByRole('button', { name: /Chạy lại|Replay/i }).click()
+      await inClassCard.getByRole('button', { name: /Chấm lại|Chạy lại|Replay/i }).click()
 
       await expect(
         page.getByText('Whisper STT transient failure on MF-05 in-class submission'),
@@ -381,7 +381,7 @@ test.describe('Area 2 — Admin Portal Completion (R1–R5 & Academic Programs)'
     }
 
     await page.goto('/admin/audit-logs', { waitUntil: 'domcontentloaded' })
-    await page.getByRole('button', { name: /Hành động \(action\)/i }).click()
+    await page.getByRole('button', { name: 'Hành động', exact: true }).click()
 
     for (const expectedAction of [
       'USER_UPDATED',

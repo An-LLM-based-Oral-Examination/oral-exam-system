@@ -65,7 +65,10 @@ public sealed class GetOfficialExamAudioPlaybackUrlQueryHandler(
                 .AnyAsync(
                     a => a.TicketId == ticket.Id
                         && a.AssignedTo == actor.Id
-                        && (a.Status == AppealStatus.AssignedToLecturer || a.Status == AppealStatus.RegradedByLecturer),
+                        && (a.Status == AppealStatus.AssignedToLecturer
+                            || a.Status == AppealStatus.RegradedByLecturer
+                            || a.Status == AppealStatus.Approved
+                            || a.Status == AppealStatus.Rejected),
                     cancellationToken);
         }
 

@@ -228,6 +228,11 @@ public sealed class UpdateExamSetCommandHandler(IApplicationDbContext context)
                     "UNPROCESSABLE: Không thể đưa câu hỏi đã bị loại khỏi ngân hàng đề (EXCLUDED_FROM_BANK) vào bộ đề.");
             }
 
+            var canonicalIds = existingQuestions
+                .SelectMany(q => q.OriginQuestionId.HasValue ? new[] { q.Id, q.OriginQuestionId.Value } : new[] { q.Id })
+                .Distinct()
+                .ToList();
+
             if (!examSet.IsSampleSet)
             {
                 if (existingQuestions.Any(q =>
@@ -249,15 +254,10 @@ public sealed class UpdateExamSetCommandHandler(IApplicationDbContext context)
                         "FORBIDDEN: Giảng viên không thể đưa câu hỏi nháp hoặc đang chờ duyệt của giảng viên khác vào bộ đề.");
                 }
 
-                var sampleCheckIds = existingQuestions
-                    .SelectMany(q => q.OriginQuestionId.HasValue ? new[] { q.Id, q.OriginQuestionId.Value } : new[] { q.Id })
-                    .Distinct()
-                    .ToList();
-
                 var usedInSampleSet = await context.ExamSetQuestions
                     .AsNoTracking()
                     .AnyAsync(esq =>
-                        sampleCheckIds.Contains(esq.SourceQuestionId ?? esq.ExamQuestion.OriginQuestionId ?? esq.ExamQuestionId)
+                        canonicalIds.Contains(esq.SourceQuestionId ?? esq.ExamQuestion.OriginQuestionId ?? esq.ExamQuestionId)
                         && esq.ExamSetId != examSet.Id
                         && esq.ExamSet.CourseId == examSet.CourseId
                         && esq.ExamSet.IsSampleSet
@@ -270,16 +270,17 @@ public sealed class UpdateExamSetCommandHandler(IApplicationDbContext context)
                         "UNPROCESSABLE: Không thể đưa câu hỏi thuộc Đề mẫu vào bộ đề thi thật.");
                 }
 
+                var targetSessionId = examSet.SessionId;
                 var usedInApprovedSet = await context.ExamSetQuestions
                     .AsNoTracking()
                     .AnyAsync(esq =>
-                        existingQuestionIds.Contains(esq.ExamQuestionId)
+                        canonicalIds.Contains(esq.SourceQuestionId ?? esq.ExamQuestion.OriginQuestionId ?? esq.ExamQuestionId)
                         && esq.ExamSetId != examSet.Id
                         && esq.ExamSet.IsActive
                         && !esq.ExamSet.IsSampleSet
                         && (esq.ExamSet.Status == ExamSetStatus.Official || esq.ExamSet.Status == ExamSetStatus.HandedOver)
-                        && (esq.ExamSet.StructureId == examSet.StructureId
-                            || (examSet.SessionId.HasValue && esq.ExamSet.SessionId == examSet.SessionId.Value)),
+                        && esq.ExamSet.StructureId == examSet.StructureId
+                        && esq.ExamSet.SessionId == targetSessionId,
                         cancellationToken);
                 if (usedInApprovedSet)
                 {
@@ -292,9 +293,10 @@ public sealed class UpdateExamSetCommandHandler(IApplicationDbContext context)
                     var reusedBySameLecturer = await context.ExamSetQuestions
                         .AsNoTracking()
                         .AnyAsync(esq =>
-                            existingQuestionIds.Contains(esq.ExamQuestionId)
+                            canonicalIds.Contains(esq.SourceQuestionId ?? esq.ExamQuestion.OriginQuestionId ?? esq.ExamQuestionId)
                             && esq.ExamSetId != examSet.Id
                             && esq.ExamSet.StructureId == examSet.StructureId
+                            && esq.ExamSet.SessionId == targetSessionId
                             && esq.ExamSet.IsActive
                             && !esq.ExamSet.IsSampleSet
                             && esq.ExamSet.CreatedBy == actor.Id
@@ -305,6 +307,24 @@ public sealed class UpdateExamSetCommandHandler(IApplicationDbContext context)
                         return Result<ExamSetDto>.Failure(
                             "UNPROCESSABLE: Câu hỏi đã được bạn chọn ở bộ đề khác trong cùng cấu trúc đề này.");
                     }
+                }
+            }
+            else
+            {
+                var usedInRealSet = await context.ExamSetQuestions
+                    .AsNoTracking()
+                    .AnyAsync(esq =>
+                        canonicalIds.Contains(esq.SourceQuestionId ?? esq.ExamQuestion.OriginQuestionId ?? esq.ExamQuestionId)
+                        && esq.ExamSetId != examSet.Id
+                        && esq.ExamSet.CourseId == examSet.CourseId
+                        && !esq.ExamSet.IsSampleSet
+                        && esq.ExamSet.IsActive
+                        && esq.ExamSet.Status != ExamSetStatus.Rejected,
+                        cancellationToken);
+                if (usedInRealSet)
+                {
+                    return Result<ExamSetDto>.Failure(
+                        "UNPROCESSABLE: Không thể đưa câu hỏi đã nằm trong bộ đề thi thật vào Đề mẫu.");
                 }
             }
         }
@@ -384,6 +404,7 @@ public sealed class UpdateExamSetCommandHandler(IApplicationDbContext context)
             if (existingLinksByQuestionId.TryGetValue(question.Id, out var keptLink))
             {
                 keptLink.OrderIndex = order++;
+                keptLink.SourceQuestionId ??= question.OriginQuestionId ?? question.Id;
             }
             else
             {
@@ -392,6 +413,7 @@ public sealed class UpdateExamSetCommandHandler(IApplicationDbContext context)
                     Id = Guid.NewGuid(),
                     ExamSetId = examSet.Id,
                     ExamQuestionId = question.Id,
+                    SourceQuestionId = question.OriginQuestionId ?? question.Id,
                     OrderIndex = order++
                 };
                 examSet.ExamSetQuestions.Add(link);
@@ -400,12 +422,16 @@ public sealed class UpdateExamSetCommandHandler(IApplicationDbContext context)
         }
 
         examSet.SetCode = targetSetCode;
+        var shouldResetRetainedInlineNeedsRevision = examSet.Status is ExamSetStatus.Rejected or ExamSetStatus.Draft;
         if (examSet.Status == ExamSetStatus.Rejected)
         {
             examSet.Status = ExamSetStatus.Draft;
             examSet.SubmittedAt = null;
+        }
 
-            // Khi GV sửa bộ đề REJECTED (ví dụ thay câu kho trùng nhưng giữ lại câu tạo tay inline),
+        if (shouldResetRetainedInlineNeedsRevision)
+        {
+            // Khi GV sửa bộ đề DRAFT hoặc REJECTED (ví dụ thay câu kho trùng nhưng giữ lại câu tạo tay inline),
             // tự động đưa các câu inline NEEDS_REVISION được giữ lại về DRAFT để SubmitExamSetForReview không bị kẹt 409.
             var retainedInlineNeedsRevisionIds = existingQuestions
                 .Where(q =>

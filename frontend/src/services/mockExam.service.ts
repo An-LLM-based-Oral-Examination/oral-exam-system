@@ -158,6 +158,7 @@ function normalizeQuestion(value: unknown): MockExamQuestion {
     imageAlt: readOptionalStringFromKeys(record, ['imageAlt', 'imageDescription']),
     bloomLevel: requireString(record, 'bloomLevel', 'Câu hỏi thi thử thiếu mức Bloom.'),
     difficulty: requireString(record, 'difficulty', 'Câu hỏi thi thử thiếu độ khó.'),
+    cloCode: readOptionalString(record, 'cloCode'),
     rubricCriteria: readArray(
       record,
       'rubricCriteria',
@@ -184,6 +185,8 @@ function normalizeStart(value: unknown): StartMockExamResponse {
   const questions = readArray(record, 'questions', 'Đề thi thử không có danh sách câu hỏi.')
     .map(normalizeQuestion)
     .sort((left, right) => left.orderIndex - right.orderIndex)
+  const rawBuffer = readOptionalInteger(record, 'transcriptBufferSeconds')
+  const rawMaxFollowUps = readOptionalInteger(record, 'maxFollowUps')
 
   return {
     sessionId: requireGuid(record, 'sessionId', 'Ca thi thử thiếu mã phiên.'),
@@ -192,6 +195,8 @@ function normalizeStart(value: unknown): StartMockExamResponse {
     courseName: requireString(record, 'courseName', 'Ca thi thử thiếu tên môn.'),
     hasFollowUp: requireBoolean(record, 'hasFollowUp', 'Ca thi thử thiếu tùy chọn câu hỏi phụ.'),
     durationMinutes: requireInteger(record, 'durationMinutes', 'Ca thi thử thiếu thời lượng.'),
+    transcriptBufferSeconds: rawBuffer !== null && rawBuffer > 0 ? rawBuffer : 60,
+    maxFollowUps: rawMaxFollowUps !== null && rawMaxFollowUps >= 0 ? rawMaxFollowUps : 0,
     startedAt: requireDateString(record, 'startedAt', 'Ca thi thử thiếu thời điểm bắt đầu.'),
     expiresAt: requireDateString(record, 'expiresAt', 'Ca thi thử thiếu thời điểm hết giờ.'),
     usedQuota: requireInteger(record, 'usedQuota', 'Ca thi thử thiếu số lượt đã dùng.'),
@@ -277,6 +282,7 @@ function normalizeCriterionScore(value: unknown): MockExamCriterionScore {
     criterionId: requireGuid(record, 'criterionId', 'Tiêu chí thiếu mã định danh.'),
     criterionName: requireString(record, 'criterionName', 'Tiêu chí thiếu tên.'),
     bloomLevel: readOptionalString(record, 'bloomLevel'),
+    cloCode: readOptionalString(record, 'cloCode'),
     maxScore: requireDecimal(record, 'maxScore', 'Tiêu chí thiếu điểm tối đa.'),
     score: requireDecimal(record, 'score', 'Tiêu chí thiếu điểm đạt được.'),
     comment: readOptionalString(record, 'comment'),
@@ -294,6 +300,7 @@ function normalizeQuestionScore(value: unknown): MockExamQuestionScore {
     imageAlt: readOptionalStringFromKeys(record, ['imageAlt', 'imageDescription']),
     bloomLevel: requireString(record, 'bloomLevel', 'Điểm câu hỏi thiếu mức Bloom.'),
     difficulty: requireString(record, 'difficulty', 'Điểm câu hỏi thiếu độ khó.'),
+    cloCode: readOptionalString(record, 'cloCode'),
     transcript: readOptionalString(record, 'transcript'),
     score: requireDecimal(record, 'score', 'Điểm câu hỏi thiếu điểm.'),
     feedback: readOptionalString(record, 'feedback'),
@@ -324,6 +331,9 @@ function normalizeScorecard(value: unknown): MockExamScorecard {
     courseId: requireGuid(record, 'courseId', 'Bảng điểm thiếu mã môn học.'),
     courseCode: requireString(record, 'courseCode', 'Bảng điểm thiếu mã môn.'),
     courseName: requireString(record, 'courseName', 'Bảng điểm thiếu tên môn.'),
+    cloCode: readOptionalString(record, 'cloCode'),
+    transcriptBufferSeconds: readOptionalInteger(record, 'transcriptBufferSeconds') ?? undefined,
+    maxFollowUps: readOptionalInteger(record, 'maxFollowUps') ?? undefined,
     totalScore: requireDecimal(record, 'totalScore', 'Bảng điểm thiếu điểm tổng.'),
     classification,
     isGradingPending,

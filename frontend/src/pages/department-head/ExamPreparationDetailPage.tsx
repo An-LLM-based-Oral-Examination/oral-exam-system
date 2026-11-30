@@ -94,6 +94,11 @@ export function ExamPreparationDetailPage() {
       p.isActive &&
       p.status !== 'REJECTED',
   )
+  const excludedSampleQuestionIds = allPapers
+    .filter((p) => !p.isSampleSet && p.status !== 'REJECTED')
+    .flatMap((p) =>
+      p.questions.flatMap((q) => [q.questionId, q.sourceQuestionId].filter((id): id is string => Boolean(id))),
+    )
   const papers = allPapers.filter((p) => !p.isSampleSet && p.status !== 'DRAFT')
   const locked = preparation?.status === 'HANDED_OVER' || data?.session?.status !== 'scheduled'
   const hasBlueprint = Boolean(
@@ -189,7 +194,7 @@ export function ExamPreparationDetailPage() {
                 <h1 className={cn(ds.sectionTitle, 'wrap-anywhere')}>{preparation.title}</h1>
                 <ExamStatusBadge preparation status={preparation.status} />
               </div>
-              <p className="mt-2 text-sm leading-relaxed wrap-anywhere text-[#5b6b84]">
+              <p className="mt-2 text-sm leading-relaxed wrap-anywhere text-[#1E3A5F]">
                 {data.course?.name ?? preparation.courseCode} ·{' '}
                 <strong>{preparation.courseCode}</strong> · {preparation.semesterCode} ·{' '}
                 {data.session?.examAttemptType === 'RE' ? 'Thi lại' : 'Thi cuối kỳ'}
@@ -201,7 +206,7 @@ export function ExamPreparationDetailPage() {
                   {blueprint.cloIds.length} CLO
                 </p>
               ) : (
-                <p className="mt-2 text-sm text-[#5b6b84]">
+                <p className="mt-2 text-sm text-[#1E3A5F]">
                   Cấu hình đề thi trước khi phân công giảng viên.
                 </p>
               )}
@@ -277,19 +282,19 @@ export function ExamPreparationDetailPage() {
             </div>
           </div>
           {preparation.notes && (
-            <p className="mt-3 text-sm leading-relaxed wrap-anywhere whitespace-pre-wrap text-[#5b6b84]">
+            <p className="mt-3 text-sm leading-relaxed wrap-anywhere whitespace-pre-wrap text-[#1E3A5F]">
               <strong>Ghi chú Khảo thí:</strong> {preparation.notes}
             </p>
           )}
           {preparation.handedOverAt && (
-            <p className="mt-2 text-sm font-semibold text-[#16836a]">
+            <p className="mt-2 text-sm font-semibold text-[#0f765b]">
               Đã bàn giao {preparationDate(preparation.handedOverAt)}
             </p>
           )}
           <div
             role="tablist"
             aria-label="Nội dung yêu cầu chuẩn bị đề"
-            className="mt-4 grid grid-cols-2 gap-1 rounded-[18px] border border-[#82aedb]/55 bg-white/80 p-1 shadow-[0_6px_14px_rgba(15,40,84,0.12)]"
+            className="mt-4 grid grid-cols-2 gap-1 rounded-[18px] border border-[#9EB7D2] bg-white p-1 shadow-[0_6px_14px_rgba(15,40,84,0.12)]"
           >
             {(
               [
@@ -318,7 +323,7 @@ export function ExamPreparationDetailPage() {
                   'flex min-h-10 items-center justify-center gap-2 rounded-[14px] px-3 py-2 text-sm font-bold transition',
                   tab === t.id
                     ? 'bg-[#1C4D8D] text-white shadow-[0_8px_18px_rgba(28,77,141,0.28)]'
-                    : 'text-[#5f7088] hover:bg-[#F4FBFD]',
+                    : 'text-[#1E3A5F] hover:bg-[#F4FBFD] hover:text-[#0F2854]',
                 )}
               >
                 <t.icon className="size-4" />
@@ -557,6 +562,7 @@ export function ExamPreparationDetailPage() {
           structureId={preparation.examStructureId}
           sessionId={preparation.sessionId}
           clos={data.clos}
+          excludedQuestionIds={excludedSampleQuestionIds}
           onClose={() => setDialog(undefined)}
           onSaved={refresh}
         />

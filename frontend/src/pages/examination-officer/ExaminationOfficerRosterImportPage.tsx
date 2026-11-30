@@ -102,8 +102,8 @@ export function ExaminationOfficerRosterImportPage() {
     <div className={ds.page}>
       <PageBanner
         icon={UploadCloud}
-        eyebrow="MF-04 · IMPORT DSSV"
-        title="Import danh sách và phát vé hàng loạt"
+        eyebrow="PHÁT VÉ HÀNG LOẠT"
+        title="Nhập danh sách và phát vé hàng loạt"
         description={shiftDescription}
       />
 
@@ -139,13 +139,13 @@ export function ExaminationOfficerRosterImportPage() {
                 ['Sức chứa tối đa', capacity.maxSeats ?? '—'],
                 ['Số vé đã phát', capacity.assignedTicketsCount],
                 ['Số chỗ còn lại', capacity.remainingSeats ?? '—'],
-                ['Bộ đề HANDED_OVER', handedOverSets.length],
+                ['Bộ đề đã bàn giao', handedOverSets.length],
               ].map(([label, value]) => (
                 <div
                   key={String(label)}
-                  className="rounded-2xl border border-[#d9e8f2] bg-white px-4 py-3"
+                  className="rounded-2xl border border-[#9EB7D2] bg-white px-4 py-3"
                 >
-                  <span className="block text-xs font-bold tracking-[0.06em] text-[#5b6b84] uppercase">
+                  <span className="block text-xs font-bold tracking-[0.06em] text-[#1E3A5F] uppercase">
                     {label}
                   </span>
                   <strong className="mt-1 block text-2xl font-black text-[#0F2854]">{value}</strong>

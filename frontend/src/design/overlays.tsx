@@ -118,8 +118,8 @@ export function DialogFooter({
     <div
       className={cn(
         variant === 'calm'
-          ? 'flex shrink-0 flex-col-reverse gap-2 border-t border-[#0F2854]/10 bg-white p-3.5 sm:flex-row sm:justify-end'
-          : 'flex shrink-0 flex-col-reverse gap-2 border-t border-[#82aedb]/55 bg-[#F4FBFD] p-3.5 sm:flex-row sm:justify-end',
+          ? 'flex shrink-0 flex-col-reverse gap-2 border-t border-[#CBD8E6] bg-white p-3.5 sm:flex-row sm:justify-end'
+          : 'flex shrink-0 flex-col-reverse gap-2 border-t border-[#9EB7D2] bg-[#F4FBFD] p-3.5 sm:flex-row sm:justify-end',
         className,
       )}
     >
@@ -222,7 +222,7 @@ function FormDialogContent({
         aria-label={!hasChrome ? label : undefined}
         className={cn(
           isCalm
-            ? 'flex w-full flex-col overflow-hidden rounded-t-2xl border border-[#0F2854]/12 bg-white shadow-[0_20px_50px_rgba(15,40,84,0.16)] sm:rounded-2xl'
+            ? 'flex w-full flex-col overflow-hidden rounded-t-2xl border border-[#94A3B8] bg-white shadow-[0_16px_40px_rgba(15,40,84,0.16)] sm:rounded-2xl'
             : overlay.panel,
           'focus:outline-none',
           overlaySize[size],
@@ -233,8 +233,8 @@ function FormDialogContent({
           <header
             className={cn(
               isCalm
-                ? 'shrink-0 border-b border-[#0F2854]/10 bg-white p-3.5'
-                : 'shrink-0 border-b border-[#82aedb]/55 bg-[linear-gradient(180deg,#D7F1F8_0%,#F4FBFD_100%)] p-3.5',
+                ? 'shrink-0 border-b border-[#CBD8E6] bg-white p-3.5'
+                : 'shrink-0 border-b border-[#9EB7D2] bg-[linear-gradient(180deg,#D7F1F8_0%,#F4FBFD_100%)] p-3.5',
               headerClassName,
             )}
           >
@@ -244,12 +244,12 @@ function FormDialogContent({
                   <span
                     className={
                       isCalm
-                        ? 'flex size-10 shrink-0 items-center justify-center rounded-xl border border-[#0F2854]/10 bg-[#F4FBFD] text-[#1C4D8D]'
+                        ? 'flex size-10 shrink-0 items-center justify-center rounded-xl border border-[#CBD8E6] bg-[#F4FBFD] text-[#1C4D8D]'
                         : overlay.iconWrap
                     }
                   >
                     {Icon ? (
-                      <Icon className="size-5" strokeWidth={isCalm ? 1.5 : 2} aria-hidden="true" />
+                      <Icon className="size-5" strokeWidth={isCalm ? 1.9 : 2} aria-hidden="true" />
                     ) : (
                       iconNode
                     )}
@@ -259,7 +259,7 @@ function FormDialogContent({
                   {eyebrow != null ? (
                     <p
                       className={cn(
-                        isCalm ? 'text-xs font-medium text-[#5b6b84]' : overlay.eyebrow,
+                        isCalm ? 'text-xs font-medium text-[#1E3A5F]' : overlay.eyebrow,
                         '[overflow-wrap:anywhere] break-words',
                       )}
                     >
@@ -287,7 +287,7 @@ function FormDialogContent({
                 <OverlayCloseButton
                   onClose={onClose}
                   busy={busy}
-                  className={isCalm ? 'border-[#0F2854]/15 hover:bg-[#F4FBFD]' : undefined}
+                  className={isCalm ? 'border-[#7290B0] hover:bg-[#F4FBFD]' : undefined}
                 />
               </div>
             </div>

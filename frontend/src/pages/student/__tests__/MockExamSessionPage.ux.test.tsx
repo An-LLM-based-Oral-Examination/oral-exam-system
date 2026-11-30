@@ -313,4 +313,66 @@ describe('MockExamSessionPage UX hardening (M3)', () => {
     )
     expect(warnSpy).toHaveBeenCalledTimes(1)
   })
+
+  it('M1-4: displays cloCode, uses session.maxFollowUps fallback, and shows transcriptBufferSeconds countdown', async () => {
+    const base = buildSession()
+    const sessionWithCloAndBuffer: StoredMockExamSession = {
+      ...base,
+      hasFollowUp: true,
+      transcriptBufferSeconds: 90,
+      maxFollowUps: 3,
+      questions: [
+        {
+          ...base.questions[0],
+          cloCode: 'CLO2',
+        },
+        base.questions[1],
+      ],
+    }
+    saveMockExamSession(sessionWithCloAndBuffer)
+    vi.mocked(mockExamService.resumeSession).mockResolvedValue({
+      ...sessionWithCloAndBuffer,
+      answers: [],
+      activeFollowUp: null,
+    })
+    vi.mocked(mockExamService.submitAnswer).mockResolvedValue({
+      answerId: 'ans-main-1',
+      questionId: 'mq-1',
+      transcript: 'Boundary value testing tests edges of input equivalence classes.',
+      status: 'SUBMITTED',
+      answeredAt: new Date().toISOString(),
+      isFollowUp: false,
+      parentAnswerId: null,
+      needsFollowUp: true,
+      followUpPrompt: 'Nêu thêm ví dụ cụ thể?',
+      followUpAnswerId: 'ans-fu-1',
+      followUpIndex: 1,
+      maxFollowUps: 0,
+    })
+    vi.mocked(transcribeSpeech).mockResolvedValueOnce({
+      transcript: 'Boundary value testing tests edges of input equivalence classes.',
+    })
+
+    const router = createMemoryRouter(
+      [
+        { path: '/mock-exam/session', element: <MockExamSessionPage /> },
+        { path: '/mock-exam', element: <div>Phòng chờ thi thử</div> },
+      ],
+      { initialEntries: ['/mock-exam/session?session=mock-sess-1'] },
+    )
+    render(<RouterProvider router={router} />)
+
+    expect(await screen.findByText(/CLO2 · Understand · Trung bình/i)).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: /Bắt đầu ghi âm/i }))
+    await waitFor(() => expect(mockRecorderState.startRecording).toHaveBeenCalledTimes(1))
+    fireEvent.click(screen.getByRole('button', { name: /Dừng ghi âm/i }))
+
+    expect(
+      await screen.findByText(/Thời gian hiệu đính: còn \d+s \(tối đa 90s\)/i),
+    ).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: /^Câu hỏi phụ$/i }))
+    expect(await screen.findByText('Câu hỏi phụ 1/3')).toBeInTheDocument()
+  })
 })

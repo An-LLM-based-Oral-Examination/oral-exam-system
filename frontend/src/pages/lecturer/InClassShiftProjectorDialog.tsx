@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   AlertCircle,
   Clock3,
@@ -19,11 +19,25 @@ import { inClassShiftService } from '@/services/inClassShift.service'
 import type { ActiveTotpPassword, InClassShift } from '@/types/inClassShift.types'
 import { formatDifficultyListLabel, formatPoolModeLabel } from '@/utils/inClassShiftPool'
 
-function getErrorMessage(error: unknown) {
-  return userMessage(error, 'Không tải được mã OTP. Vui lòng thử lại.')
+type OtpDisplayState = ActiveTotpPassword & { fetchedAtMs: number }
+
+function toOtpDisplayState(password: ActiveTotpPassword, fetchedAtMs = Date.now()): OtpDisplayState {
+  const initialRemaining =
+    Number.isFinite(password.remainingSeconds) && password.remainingSeconds >= 0
+      ? password.remainingSeconds
+      : Math.max(0, Math.ceil((new Date(password.expiresAt).getTime() - fetchedAtMs) / 1000))
+  return {
+    ...password,
+    remainingSeconds: initialRemaining,
+    fetchedAtMs,
+  }
 }
 
-/** Popup chiếu mã OTP cho sinh viên vào ca. */
+function getErrorMessage(error: unknown) {
+  return userMessage(error, 'Không tải được mã vào phòng. Vui lòng thử lại.')
+}
+
+/** Popup chiếu mã vào phòng cho sinh viên vào ca. */
 export function InClassShiftProjectorDialog({
   open,
   shiftId,
@@ -34,22 +48,34 @@ export function InClassShiftProjectorDialog({
   onClose: () => void
 }) {
   const [shift, setShift] = useState<InClassShift | null>(null)
-  const [otp, setOtp] = useState<ActiveTotpPassword | null>(null)
+  const [otp, setOtp] = useState<OtpDisplayState | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [nowMs, setNowMs] = useState(0)
+  const isRefreshingRef = useRef(false)
+  const lastRefreshedFetchedAtRef = useRef(0)
+  const lastRefreshAttemptAtRef = useRef(0)
 
-  const refreshPassword = useCallback(async () => {
-    if (!shiftId) return
-    try {
-      const password = await inClassShiftService.getActivePassword(shiftId)
-      setOtp(password)
-      setError('')
-    } catch (loadError) {
-      setOtp(null)
-      setError(getErrorMessage(loadError))
-    }
-  }, [shiftId])
+  const refreshPassword = useCallback(
+    async (manual = false) => {
+      if (!shiftId || isRefreshingRef.current) return
+      isRefreshingRef.current = true
+      if (manual) {
+        lastRefreshedFetchedAtRef.current = 0
+      }
+      try {
+        const password = await inClassShiftService.getActivePassword(shiftId)
+        setOtp(toOtpDisplayState(password))
+        setError('')
+      } catch (loadError) {
+        setOtp(null)
+        setError(getErrorMessage(loadError))
+      } finally {
+        isRefreshingRef.current = false
+      }
+    },
+    [shiftId],
+  )
 
   useEffect(() => {
     if (!open || !shiftId) return
@@ -59,6 +85,8 @@ export function InClassShiftProjectorDialog({
       setError('')
       setOtp(null)
       setShift(null)
+      lastRefreshedFetchedAtRef.current = 0
+      lastRefreshAttemptAtRef.current = 0
       void (async () => {
         try {
           const [shiftResult, password] = await Promise.all([
@@ -67,7 +95,7 @@ export function InClassShiftProjectorDialog({
           ])
           if (cancelled) return
           setShift(shiftResult)
-          setOtp(password)
+          setOtp(toOtpDisplayState(password))
         } catch (bootError) {
           if (!cancelled) setError(getErrorMessage(bootError))
         } finally {
@@ -94,19 +122,29 @@ export function InClassShiftProjectorDialog({
     }
   }, [open, onClose])
 
+  const otpFetchedAtMs = otp?.fetchedAtMs ?? 0
   useEffect(() => {
     if (!open) return
     const syncNow = () => setNowMs(Date.now())
-    syncNow()
+    const initTimer = window.setTimeout(syncNow, 0)
     const timer = window.setInterval(syncNow, 1000)
-    return () => window.clearInterval(timer)
-  }, [open])
+    return () => {
+      window.clearTimeout(initTimer)
+      window.clearInterval(timer)
+    }
+  }, [open, otpFetchedAtMs])
 
   useEffect(() => {
     if (!open || !otp || nowMs <= 0) return
-    const expiresAt = new Date(otp.expiresAt).getTime()
-    const remaining = Math.max(0, Math.ceil((expiresAt - nowMs) / 1000))
-    if (remaining > 1) return
+    const elapsed = Math.max(0, Math.floor((nowMs - otp.fetchedAtMs) / 1000))
+    const remaining = Math.max(0, otp.remainingSeconds - elapsed)
+    if (remaining > 0) return
+    if (isRefreshingRef.current) return
+    if (lastRefreshedFetchedAtRef.current === otp.fetchedAtMs) return
+    if (nowMs - lastRefreshAttemptAtRef.current < 3000) return
+
+    lastRefreshedFetchedAtRef.current = otp.fetchedAtMs
+    lastRefreshAttemptAtRef.current = nowMs
     return scheduleUi(() => {
       void refreshPassword()
     })
@@ -114,9 +152,9 @@ export function InClassShiftProjectorDialog({
 
   if (!open) return null
 
-  const remainingSeconds = otp && nowMs > 0
-    ? Math.max(0, Math.ceil((new Date(otp.expiresAt).getTime() - nowMs) / 1000))
-    : 0
+  const elapsedSeconds =
+    otp && nowMs > 0 ? Math.max(0, Math.floor((nowMs - otp.fetchedAtMs) / 1000)) : 0
+  const remainingSeconds = otp ? Math.max(0, otp.remainingSeconds - elapsedSeconds) : 0
   const rotationTotal = shift?.passwordRotationSeconds || 300
   const progress = Math.min(100, Math.max(0, (remainingSeconds / rotationTotal) * 100))
 
@@ -131,8 +169,8 @@ export function InClassShiftProjectorDialog({
       <div
         role="dialog"
         aria-modal="true"
-        aria-label="Chiếu mã OTP ca thi"
-        className="flex max-h-[min(92dvh,720px)] w-full max-w-2xl flex-col overflow-hidden rounded-t-3xl border border-[#82aedb]/55 bg-[linear-gradient(160deg,#0F2854_0%,#1C4D8D_58%,#4988C4_100%)] text-white shadow-[0_28px_80px_rgba(15,40,84,0.35)] sm:rounded-3xl"
+        aria-label="Chiếu mã vào phòng ca thi"
+        className="flex max-h-[min(92dvh,720px)] w-full max-w-2xl flex-col overflow-hidden rounded-t-3xl border border-[#7290B0] bg-[linear-gradient(160deg,#0F2854_0%,#163E74_58%,#1C4D8D_100%)] text-white shadow-[0_28px_80px_rgba(15,40,84,0.35)] sm:rounded-3xl"
       >
         <header className="shrink-0 border-b border-white/15 px-5 py-4 sm:px-6">
           <div className="flex items-start justify-between gap-3">
@@ -153,28 +191,28 @@ export function InClassShiftProjectorDialog({
               type="button"
               aria-label="Đóng"
               onClick={onClose}
-              className="flex size-9 shrink-0 items-center justify-center rounded-xl border border-white/25 bg-white/10 text-white transition hover:bg-white/20"
+              className="flex size-9 shrink-0 items-center justify-center rounded-xl border border-white/60 bg-white/10 text-white transition hover:bg-white/20"
             >
               <X className="size-4" />
             </button>
           </div>
           <div className="mt-3 flex flex-wrap items-center gap-2">
-            <span className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-white/25 bg-white/10 px-2.5 py-1 text-xs font-semibold text-white/90">
+            <span className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-white/60 bg-white/10 px-2.5 py-1 text-xs font-semibold text-white">
               <UsersRound className="size-3.5 shrink-0 text-[#BDE8F5]" aria-hidden="true" />
               <span className="truncate">
                 {shift ? `${shift.className}${shift.courseCode ? ` · ${shift.courseCode}` : ''}` : 'Đang tải lớp...'}
               </span>
             </span>
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-white/25 bg-white/10 px-2.5 py-1 text-xs font-semibold text-white/90">
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-white/60 bg-white/10 px-2.5 py-1 text-xs font-semibold text-white">
               <Clock3 className="size-3.5 shrink-0 text-[#BDE8F5]" aria-hidden="true" />
               Xoay mỗi {Math.round(rotationTotal / 60)} phút
             </span>
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-white/25 bg-white/10 px-2.5 py-1 text-xs font-semibold text-white/90">
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-white/60 bg-white/10 px-2.5 py-1 text-xs font-semibold text-white">
               <KeyRound className="size-3.5 shrink-0 text-[#BDE8F5]" aria-hidden="true" />
               6 ký tự
             </span>
             {shift && (
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-white/25 bg-white/10 px-2.5 py-1 text-xs font-semibold text-white/90 tabular-nums">
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-white/60 bg-white/10 px-2.5 py-1 text-xs font-semibold text-white tabular-nums">
                 {shift.questionCount} câu/SV ·{' '}
                 {formatPoolModeLabel(
                   shift.questionPoolMode,
@@ -193,15 +231,15 @@ export function InClassShiftProjectorDialog({
           {loading ? (
             <div className="relative z-10 flex flex-col items-center gap-3">
               <LoaderCircle className="size-8 animate-spin motion-reduce:animate-none" />
-              <p className="text-sm font-semibold text-white/80">Đang lấy mã OTP...</p>
+              <p className="text-sm font-semibold text-[#E2F1FA]">Đang lấy mã vào phòng...</p>
             </div>
           ) : error && !otp ? (
             <div className="relative z-10 max-w-sm text-center">
               <AlertCircle className="mx-auto size-8 text-[#BDE8F5]" />
-              <p className="mt-3 text-sm font-semibold text-white/85">{error}</p>
+              <p className="mt-3 text-sm font-semibold text-[#E2F1FA]">{error}</p>
               <button
                 type="button"
-                onClick={() => void refreshPassword()}
+                onClick={() => void refreshPassword(true)}
                 className="mt-4 inline-flex min-h-10 items-center gap-2 rounded-xl bg-white px-4 text-sm font-bold text-[#0F2854]"
               >
                 <RefreshCw className="size-3.5" />
@@ -211,7 +249,7 @@ export function InClassShiftProjectorDialog({
           ) : (
             <div className="relative z-10 flex w-full flex-col items-center">
               <p className="text-xs font-bold tracking-[0.18em] text-[#BDE8F5] uppercase">
-                Mã vào ca · 6 ký tự
+                Mã vào phòng · 6 ký tự
               </p>
               <p
                 className="mt-5 font-mono text-[clamp(2.75rem,10vw,4.75rem)] leading-none font-black tracking-[0.22em] text-white drop-shadow-[0_10px_28px_rgba(0,0,0,0.28)]"
@@ -221,7 +259,7 @@ export function InClassShiftProjectorDialog({
               </p>
 
               <div className="mt-8 w-full max-w-sm">
-                <div className="mb-2 flex items-center justify-between text-sm font-semibold text-white/80">
+                <div className="mb-2 flex items-center justify-between text-sm font-semibold text-[#E2F1FA]">
                   <span>Còn hiệu lực</span>
                   <span className="font-mono text-base text-white tabular-nums">
                     {String(Math.floor(remainingSeconds / 60)).padStart(2, '0')}:
@@ -239,13 +277,13 @@ export function InClassShiftProjectorDialog({
                 </div>
               </div>
 
-              <div className="mt-5 flex flex-wrap items-center justify-center gap-2 text-[11px] font-semibold text-white/75">
-                <span className="inline-flex items-center gap-1.5 rounded-full border border-white/25 bg-white/10 px-2.5 py-1">
+              <div className="mt-5 flex flex-wrap items-center justify-center gap-2 text-[11px] font-semibold text-[#E2F1FA]">
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-white/60 bg-white/10 px-2.5 py-1">
                   <Shield className="size-3" />
-                  Grace {otp?.gracePeriodSeconds ?? 60}s
+                  Gia hạn {otp?.gracePeriodSeconds || 45}s
                 </span>
                 {otp?.expiresAt && (
-                  <span className="rounded-full border border-white/25 bg-white/10 px-2.5 py-1">
+                  <span className="rounded-full border border-white/60 bg-white/10 px-2.5 py-1">
                     Hết hạn{' '}
                     {new Date(otp.expiresAt).toLocaleTimeString('vi-VN', {
                       hour: '2-digit',

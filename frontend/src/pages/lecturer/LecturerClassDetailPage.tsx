@@ -172,14 +172,14 @@ export function LecturerClassDetailPage() {
       {loadError ? (
         <div
           role="alert"
-          className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#f3c2c8] bg-[#fdecec] px-4 py-3 text-sm font-semibold text-[#c2415b]"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-rose-500 bg-[#fdecec] px-4 py-3 text-sm font-semibold text-[#b8344b]"
         >
           <span>{loadError}</span>
           <button
             type="button"
             onClick={() => void load(classId)}
             disabled={loading}
-            className="inline-flex min-h-8 items-center rounded-lg border border-[#f3c2c8] bg-white px-3 text-xs font-bold text-[#c2415b] transition hover:bg-[#fff7f8] disabled:opacity-60"
+            className="inline-flex min-h-8 items-center rounded-lg border border-rose-500 bg-white px-3 text-xs font-bold text-[#b8344b] transition hover:bg-[#fff7f8] disabled:opacity-60"
           >
             Thử lại
           </button>
@@ -220,9 +220,9 @@ export function LecturerClassDetailPage() {
 
               <div className="flex flex-wrap items-center gap-2">
                 <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
-                  <div className="inline-flex h-10 min-w-0 max-w-full items-center gap-2 rounded-xl border border-[#82aedb]/55 bg-white py-1.5 pr-1.5 pl-2.5">
+                  <div className="inline-flex h-10 min-w-0 max-w-full items-center gap-2 rounded-xl border border-[#9EB7D2] bg-white py-1.5 pr-1.5 pl-2.5">
                     <KeyRound className="size-3.5 shrink-0 text-[#1C4D8D]" aria-hidden="true" />
-                    <span className="text-[11px] font-bold tracking-[0.04em] text-[#5b6b84] uppercase">
+                    <span className="text-[11px] font-bold tracking-[0.04em] text-[#1E3A5F] uppercase">
                       Mật khẩu
                     </span>
                     <JoinPasswordReveal
@@ -259,7 +259,7 @@ export function LecturerClassDetailPage() {
               </div>
 
               <div
-                className="grid w-full grid-cols-2 gap-1 rounded-2xl border border-[#82aedb]/55 bg-white/80 p-1 shadow-[inset_0_1px_0_rgba(255,255,255,0.9)]"
+                className="grid w-full grid-cols-2 gap-1 rounded-2xl border border-[#9EB7D2] bg-white p-1 shadow-[inset_0_1px_0_rgba(255,255,255,0.9)]"
                 role="tablist"
                 aria-label="Nội dung lớp"
               >
@@ -272,13 +272,13 @@ export function LecturerClassDetailPage() {
                     'group inline-flex h-10 items-center justify-center gap-2 rounded-[14px] px-3 py-2 text-[15px] font-bold transition duration-200',
                     tab === 'shifts'
                       ? 'bg-[#1C4D8D] text-white shadow-[0_8px_18px_rgba(28,77,141,0.28)]'
-                      : 'text-[#5f7088] hover:bg-[#F4FBFD] hover:text-[#0F2854]',
+                      : 'text-[#1E3A5F] hover:bg-[#F4FBFD] hover:text-[#0F2854]',
                   )}
                 >
                   <ClipboardList
                     className={cn(
                       'size-4 shrink-0 transition',
-                      tab === 'shifts' ? 'text-[#BDE8F5]' : 'text-[#7d8fa3] group-hover:text-[#1C4D8D]',
+                      tab === 'shifts' ? 'text-[#BDE8F5]' : 'text-[#1E3A5F] group-hover:text-[#1C4D8D]',
                     )}
                     aria-hidden="true"
                   />
@@ -293,13 +293,13 @@ export function LecturerClassDetailPage() {
                     'group inline-flex h-10 items-center justify-center gap-2 rounded-[14px] px-3 py-2 text-[15px] font-bold transition duration-200',
                     tab === 'students'
                       ? 'bg-[#1C4D8D] text-white shadow-[0_8px_18px_rgba(28,77,141,0.28)]'
-                      : 'text-[#5f7088] hover:bg-[#F4FBFD] hover:text-[#0F2854]',
+                      : 'text-[#1E3A5F] hover:bg-[#F4FBFD] hover:text-[#0F2854]',
                   )}
                 >
                   <Users
                     className={cn(
                       'size-4 shrink-0 transition',
-                      tab === 'students' ? 'text-[#BDE8F5]' : 'text-[#7d8fa3] group-hover:text-[#1C4D8D]',
+                      tab === 'students' ? 'text-[#BDE8F5]' : 'text-[#1E3A5F] group-hover:text-[#1C4D8D]',
                     )}
                     aria-hidden="true"
                   />
@@ -410,7 +410,7 @@ function StudentRoster({
               onChange={(event) => keywordInput.change(event.target.value)}
               onKeyDown={keywordInput.onKeyDown}
               placeholder="Tên, mã hoặc email"
-              className="h-10 w-full rounded-full border border-[#4988C4] bg-white py-0 pr-4 pl-9 text-sm font-semibold text-[#0F2854] shadow-[0_2px_8px_rgba(23,48,96,0.04)] outline-none placeholder:font-medium placeholder:text-[#8aa0b8] focus:ring-2 focus:ring-[#1C4D8D]/15"
+              className="h-10 w-full rounded-full border border-[#4988C4] bg-white py-0 pr-4 pl-9 text-sm font-semibold text-[#0F2854] shadow-[0_2px_8px_rgba(23,48,96,0.04)] outline-none placeholder:font-medium placeholder:text-[#27476E] focus:ring-2 focus:ring-[#1C4D8D]/15"
             />
           </label>
           <button type="button" className={cn(ds.primaryButton, 'min-h-10')} onClick={onAdd}>
@@ -436,7 +436,7 @@ function StudentRoster({
         ) : students.length === 0 ? (
           <EmptyState icon={Search} title="Không có sinh viên khớp từ khóa" />
         ) : (
-          <ul aria-label="Danh sách sinh viên trong lớp" className="divide-y divide-[#82aedb]/55">
+          <ul aria-label="Danh sách sinh viên trong lớp" className="divide-y divide-[#CBD8E6]">
             {students.map((student) => (
               <li key={student.studentId} className="flex flex-wrap items-center gap-x-4 gap-y-2 py-3 transition-colors hover:bg-[#F4FBFD] lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)_15rem_auto_auto]">
                 <div className="flex min-w-0 basis-full items-center gap-3">
@@ -448,12 +448,12 @@ function StudentRoster({
                     <p className="font-mono text-sm font-bold text-[#1C4D8D]">{student.studentCode || 'Chưa có mã'}</p>
                   </div>
                 </div>
-                <p className="min-w-0 text-sm [overflow-wrap:anywhere] text-[#5b6b84]">{student.email}</p>
+                <p className="min-w-0 text-sm [overflow-wrap:anywhere] text-[#1E3A5F]">{student.email}</p>
                 <RosterDate label="Ngày tham gia" value={student.enrolledAt} />
                 <span className={cn(ds.infoChip, 'ml-auto text-sm whitespace-nowrap')}>{joinMethodLabel(student.joinMethod)}</span>
                 <button
                   type="button"
-                  className={cn(ds.outlineButton, 'h-9 shrink-0 border-[#e8a8b5] bg-[#fff7f8] px-3 text-xs text-[#c2415b] hover:border-[#c2415b] hover:bg-[#ffe9ed] focus-visible:outline-[#c2415b]')}
+                  className={cn(ds.outlineButton, 'h-9 shrink-0 border-rose-500 bg-[#fff7f8] px-3 text-xs text-[#b8344b] hover:border-[#b8344b] hover:bg-[#ffe9ed] focus-visible:outline-[#b8344b]')}
                   aria-label={`Xóa ${student.fullName}`}
                   onClick={() => onRemove(student)}
                 >
@@ -595,7 +595,7 @@ function AddStudentDialog({
         {match ? (
           <div className="rounded-xl bg-[#F8FBFD] px-3 py-2.5">
             <p className="text-sm font-bold text-[#0F2854]">{match.fullName}</p>
-            <p className="text-xs text-[#5b6b84]">{match.studentCode || 'Chưa có mã'} · {match.email}</p>
+            <p className="text-xs text-[#1E3A5F]">{match.studentCode || 'Chưa có mã'} · {match.email}</p>
           </div>
         ) : null}
       </form>
@@ -673,7 +673,7 @@ function JoinPasswordReveal({
           onClick={(event) => void handleCopy(event)}
           className="flex size-7 shrink-0 items-center justify-center rounded-lg text-[#1C4D8D] transition hover:bg-[#E7F3FB]"
         >
-          {copied ? <Check className="size-3.5 text-[#16836a]" /> : <Copy className="size-3.5" />}
+          {copied ? <Check className="size-3.5 text-[#0f765b]" /> : <Copy className="size-3.5" />}
         </button>
       ) : null}
     </div>
@@ -756,7 +756,7 @@ function ResetClassPasswordDialog({
         {submitError ? (
           <div
             role="alert"
-            className="rounded-xl border border-[#f3c2c8] bg-[#fdecec] px-3 py-2.5 text-xs font-semibold text-[#c2415b]"
+            className="rounded-xl border border-[#f3c2c8] bg-[#fdecec] px-3 py-2.5 text-xs font-semibold text-[#b8344b]"
           >
             {submitError}
           </div>
@@ -788,7 +788,7 @@ function ResetClassPasswordDialog({
               aria-label={showNewPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
               aria-pressed={showNewPassword}
               onClick={() => setShowNewPassword((visible) => !visible)}
-              className="absolute top-1/2 right-2 flex size-8 -translate-y-1/2 items-center justify-center rounded-lg text-[#5b6b84] transition hover:bg-[#E7F3FB] hover:text-[#1C4D8D] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#1C4D8D]"
+              className="absolute top-1/2 right-2 flex size-8 -translate-y-1/2 items-center justify-center rounded-lg text-[#1E3A5F] transition hover:bg-[#E7F3FB] hover:text-[#1C4D8D] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#1C4D8D]"
             >
               {showNewPassword ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
             </button>

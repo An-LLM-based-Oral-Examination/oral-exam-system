@@ -157,7 +157,8 @@ public sealed class GetMockExamSessionDetailQueryHandler
                         BloomLevel: c.BloomLevel,
                         MaxScore: c.MaxScore,
                         Score: score,
-                        Comment: comment
+                        Comment: comment,
+                        CloCode: q.Clo?.CloCode
                     ));
                 }
             }
@@ -224,7 +225,8 @@ public sealed class GetMockExamSessionDetailQueryHandler
                         BloomLevel: c.BloomLevel,
                         MaxScore: c.MaxScore,
                         Score: 0.0m,
-                        Comment: unansweredReason
+                        Comment: unansweredReason,
+                        CloCode: missingQ.Clo?.CloCode
                     ))
                     .ToList();
 
@@ -278,6 +280,22 @@ public sealed class GetMockExamSessionDetailQueryHandler
             session,
             cancellationToken);
 
+        var sysBufferStr = await _context.SystemConfigs
+            .AsNoTracking()
+            .Where(c => c.Key == "TranscriptBufferSeconds")
+            .Select(c => c.Value)
+            .FirstOrDefaultAsync(cancellationToken);
+
+        var transcriptBufferSeconds = int.TryParse(sysBufferStr, out var parsedBuffer)
+            ? Math.Clamp(parsedBuffer, 10, 300)
+            : (session.Course is { TranscriptBufferSeconds: > 0 }
+                ? Math.Clamp(session.Course.TranscriptBufferSeconds, 10, 300)
+                : 60);
+
+        var maxFollowUps = session.HasFollowUp
+            ? Math.Clamp(session.Course is { MaxFollowUpQuestions: > 0 } ? session.Course.MaxFollowUpQuestions : 2, 1, 5)
+            : 0;
+
         var scorecard = new MockExamScorecardDto(
             SessionId: session.Id,
             CourseId: session.CourseId,
@@ -292,7 +310,9 @@ public sealed class GetMockExamSessionDetailQueryHandler
             StartedAt: session.StartedAt,
             SubmittedAt: session.SubmittedAt ?? session.StartedAt,
             Questions: questionScores,
-            IsGradingPending: isGradingPending
+            IsGradingPending: isGradingPending,
+            TranscriptBufferSeconds: transcriptBufferSeconds,
+            MaxFollowUps: maxFollowUps
         );
 
         return Result<MockExamScorecardDto>.Success(scorecard);

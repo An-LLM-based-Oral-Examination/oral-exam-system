@@ -44,11 +44,19 @@ public sealed class PublishExamShiftCommandHandler(IApplicationDbContext context
             return Result.Failure(OfficialExamErrors.ShiftNotScheduledForPublish);
         }
 
-        var hasUnassignedTicket = await context.StudentExamTickets
+        var ticketStats = await context.StudentExamTickets
             .AsNoTracking()
-            .AnyAsync(t => t.ShiftId == shift.Id && t.ExamSetId == null, cancellationToken);
+            .Where(t => t.ShiftId == shift.Id)
+            .GroupBy(_ => 1)
+            .Select(g => new { Total = g.Count(), Unassigned = g.Count(t => t.ExamSetId == null) })
+            .FirstOrDefaultAsync(cancellationToken);
 
-        if (hasUnassignedTicket)
+        if (ticketStats is null || ticketStats.Total == 0)
+        {
+            return Result.Failure("CONFLICT: Không thể công bố đề thi khi ca thi chưa có thí sinh nào được phân bổ vé.");
+        }
+
+        if (ticketStats.Unassigned > 0)
         {
             return Result.Failure("CONFLICT: Không thể công bố đề thi khi vẫn còn vé thi trong ca chưa được gán bộ đề.");
         }

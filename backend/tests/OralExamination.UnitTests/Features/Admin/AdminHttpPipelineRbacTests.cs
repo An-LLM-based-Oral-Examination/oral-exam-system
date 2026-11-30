@@ -792,7 +792,7 @@ public sealed class AdminHttpPipelineRbacTests : IDisposable
         createdCourseJson.GetProperty("departmentHeadUserId").GetGuid().Should().Be(_otherHead.Id);
         createdCourseJson.GetProperty("semesterCode").GetString().Should().Be(_semester.Code);
 
-        using var updateCourse = await SendAsync("PUT", $"/api/v1/admin/courses/{createdCourseId}", admin, JsonSerializer.Serialize(new
+        using var conflictUpdateCourse = await SendAsync("PUT", $"/api/v1/admin/courses/{createdCourseId}", admin, JsonSerializer.Serialize(new
         {
             code = "ENT601",
             name = "Advanced Academic English II",
@@ -800,6 +800,19 @@ public sealed class AdminHttpPipelineRbacTests : IDisposable
             academicProgramId = _program.Id,
             semesterId = _semester.Id,
             departmentHeadUserId = _users[UserRole.DepartmentHead].Id,
+            maxMockExamsPerDay = 6,
+            isActive = true
+        }));
+        conflictUpdateCourse.StatusCode.Should().Be(HttpStatusCode.Conflict);
+
+        using var updateCourse = await SendAsync("PUT", $"/api/v1/admin/courses/{createdCourseId}", admin, JsonSerializer.Serialize(new
+        {
+            code = "ENT601",
+            name = "Advanced Academic English II",
+            credits = 3,
+            academicProgramId = _program.Id,
+            semesterId = _semester.Id,
+            departmentHeadUserId = _otherHead.Id,
             maxMockExamsPerDay = 6,
             isActive = true
         }));

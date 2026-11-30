@@ -27,6 +27,23 @@ const LOCKED_FOLLOW_UP_SESSION_STATUSES = new Set([
   'concluded',
 ])
 
+const SESSION_STATUS_LABELS: Record<string, string> = {
+  draft: 'Bản nháp',
+  scheduled: 'Đã lên lịch',
+  open: 'Đang mở',
+  in_progress: 'Đang diễn ra',
+  grading: 'Đang chấm điểm',
+  auditing: 'Đang hậu kiểm',
+  published: 'Đã công bố điểm',
+  concluded: 'Đã kết thúc',
+  completed: 'Đã hoàn thành',
+  cancelled: 'Đã hủy',
+}
+
+function formatSessionStatus(status: string): string {
+  return SESSION_STATUS_LABELS[status.trim().toLowerCase()] ?? status
+}
+
 const emptyStructure = {
   courseId: '',
   name: '',
@@ -297,11 +314,11 @@ export function OfficialExamManagementPage({ embedded = false }: { embedded?: bo
       setSessions((current) =>
         current.map((item) => (item.id === updated.id ? { ...item, ...updated } : item)),
       )
-      toast.success(`Đã lưu cấu hình Follow-up cho "${session.title}".`)
+      toast.success(`Đã lưu cấu hình câu hỏi phụ cho "${session.title}".`)
     } catch (saveError) {
       const message = formatOfficialExamError(
         saveError,
-        'Không lưu được cấu hình Follow-up cho kỳ thi.',
+        'Không lưu được cấu hình câu hỏi phụ cho kỳ thi.',
       )
       setFollowUpError(message)
       toast.error(message)
@@ -313,7 +330,7 @@ export function OfficialExamManagementPage({ embedded = false }: { embedded?: bo
   if (!canManageAcademic) {
     return (
       <div role="alert" className="rounded-xl border border-[#f3c2c8] bg-[#fdecec] px-4 py-3 text-sm font-semibold text-[#a43d4b]">
-        Chỉ Trưởng bộ môn được truy cập cấu trúc đề thi và cấu hình Follow-up học thuật MF-04.
+        Chỉ Trưởng bộ môn được truy cập cấu trúc đề thi và cấu hình câu hỏi phụ kỳ thi chính thức.
       </div>
     )
   }
@@ -323,14 +340,14 @@ export function OfficialExamManagementPage({ embedded = false }: { embedded?: bo
       {!embedded && (
         <LecturerPageBanner
           icon={ClipboardList}
-          eyebrow="Trưởng bộ môn · MF-03 / MF-04"
-          title="Cấu trúc đề thi & Follow-up kỳ thi chính thức"
-          description="Quản lý cấu trúc đề theo bậc Bloom cho các môn phụ trách và cấu hình độc quyền câu hỏi phụ (Follow-up 1–5 câu) cho kỳ thi chính thức."
+          eyebrow="Trưởng bộ môn"
+          title="Cấu trúc đề thi & Câu hỏi phụ kỳ thi chính thức"
+          description="Quản lý cấu trúc đề theo bậc Bloom cho các môn phụ trách và cấu hình câu hỏi phụ (1–5 câu) cho kỳ thi chính thức."
           extras={
             <>
-              <BannerFact icon={ClipboardList}>Ma trận Bloom 3NF</BannerFact>
+              <BannerFact icon={ClipboardList}>Ma trận mức độ Bloom</BannerFact>
               <BannerFact icon={MessageSquareMore} tone="green">
-                Độc quyền Follow-up MF-04
+                Cấu hình câu hỏi phụ
               </BannerFact>
               <BannerFact icon={CalendarPlus} tone="violet">
                 Tách biệt Khảo thí
@@ -351,7 +368,7 @@ export function OfficialExamManagementPage({ embedded = false }: { embedded?: bo
             {structureError ? (
               <div
                 role="alert"
-                className="rounded-xl border border-[#f3c2c8] bg-[#fdecec] px-3 py-2.5 text-xs font-semibold text-[#c2415b]"
+                className="rounded-xl border border-[#f3c2c8] bg-[#fdecec] px-3 py-2.5 text-xs font-semibold text-[#b8344b]"
               >
                 {structureError}
               </div>
@@ -429,13 +446,13 @@ export function OfficialExamManagementPage({ embedded = false }: { embedded?: bo
                 />
               </label>
             </div>
-            <div className="space-y-2 rounded-xl border border-[#82aedb]/45 bg-[#F8FBFD] p-3">
+            <div className="space-y-2 rounded-xl border border-[#9EB7D2] bg-[#F8FBFD] p-3">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-bold text-[#0F2854]">Phân bổ theo bậc Bloom</span>
                 <span
                   className={cn(
                     'text-xs font-bold tabular-nums',
-                    bloomSum > structureForm.totalQuestions ? 'text-[#c2415b]' : 'text-[#1C4D8D]',
+                    bloomSum > structureForm.totalQuestions ? 'text-[#9f1239]' : 'text-[#1C4D8D]',
                   )}
                 >
                   Phân bổ Bloom: {bloomSum} / {structureForm.totalQuestions} câu
@@ -444,7 +461,7 @@ export function OfficialExamManagementPage({ embedded = false }: { embedded?: bo
               <div className="grid grid-cols-2 gap-2">
                 {CLO_BLOOM_LEVELS.map((level) => (
                   <label key={level} className="block">
-                    <span className="mb-1 block text-[11px] font-semibold text-[#5b6b84]">
+                    <span className="mb-1 block text-[11px] font-semibold text-[#1E3A5F]">
                       {BLOOM_LABELS[level]}
                     </span>
                     <input
@@ -492,37 +509,39 @@ export function OfficialExamManagementPage({ embedded = false }: { embedded?: bo
               return (
                 <article
                   key={structure.id}
-                  className="rounded-xl border border-[#82aedb]/55 p-4"
+                  className="rounded-xl border border-[#9EB7D2] p-4"
                 >
                   <div className="flex items-start justify-between gap-3">
                     <div>
                       <h3 className="font-bold text-[#0F2854]">{structure.name}</h3>
-                      <p className="mt-1 text-xs text-[#687a91]">
+                      <p className="mt-1 text-xs text-[#1E3A5F]">
                         {structure.courseCode} · {structure.totalQuestions} câu ·{' '}
                         {structure.durationMinutes} phút
                       </p>
                     </div>
-                    <span className={ds.infoChip}>{structure.isActive ? 'ACTIVE' : 'INACTIVE'}</span>
+                    <span className={structure.isActive ? ds.successChip : ds.infoChip}>
+                      {structure.isActive ? 'Đang hoạt động' : 'Ngừng hoạt động'}
+                    </span>
                   </div>
                   <div className="mt-2.5 flex flex-wrap gap-1.5">
                     {bloomEntries.length > 0 ? (
                       bloomEntries.map(([level, count]) => (
                         <span
                           key={level}
-                          className="rounded-full border border-[#82aedb]/45 bg-[#F4FBFD] px-2 py-0.5 text-[11px] font-semibold text-[#1C4D8D]"
+                          className="rounded-full border border-[#9EB7D2] bg-[#F4FBFD] px-2 py-0.5 text-[11px] font-semibold text-[#1C4D8D]"
                         >
                           {level}: {count}
                         </span>
                       ))
                     ) : (
-                      <span className="text-xs text-[#687a91]">Phân bổ linh hoạt</span>
+                      <span className="text-xs text-[#1E3A5F]">Phân bổ linh hoạt</span>
                     )}
                   </div>
                   <button
                     type="button"
                     disabled={busy}
                     onClick={() => void toggleStructure(structure)}
-                    className="mt-3 rounded-lg border border-[#82aedb]/55 px-3 py-2 text-xs font-bold text-[#1C4D8D]"
+                    className="mt-3 rounded-lg border border-[#7290B0] px-3 py-2 text-xs font-bold text-[#1C4D8D]"
                   >
                     {structure.isActive ? 'Tắt cấu trúc' : 'Bật cấu trúc'}
                   </button>
@@ -544,7 +563,7 @@ export function OfficialExamManagementPage({ embedded = false }: { embedded?: bo
       <section className={ds.section}>
         <SectionHeader
           icon={MessageSquareMore}
-          title="Cấu hình Follow-up Kỳ thi chính thức (MF-04)"
+          title="Cấu hình câu hỏi phụ kỳ thi chính thức"
           badge={sessions.length}
           hint="Chỉ Trưởng bộ môn được bật/tắt câu hỏi phụ (1–5 câu, mặc định 2) trước khi kỳ thi bắt đầu."
           action={
@@ -562,7 +581,7 @@ export function OfficialExamManagementPage({ embedded = false }: { embedded?: bo
           {followUpError ? (
             <div
               role="alert"
-              className="rounded-xl border border-[#f3c2c8] bg-[#fdecec] px-3 py-2.5 text-xs font-semibold text-[#c2415b]"
+              className="rounded-xl border border-[#f3c2c8] bg-[#fdecec] px-3 py-2.5 text-xs font-semibold text-[#b8344b]"
             >
               {followUpError}
             </div>
@@ -577,7 +596,7 @@ export function OfficialExamManagementPage({ embedded = false }: { embedded?: bo
               compact
               icon={MessageSquareMore}
               title="Chưa có kỳ thi chính thức thuộc môn phụ trách"
-              description="Khi Khảo thí khởi tạo kỳ thi FE/RE cho các môn bạn phụ trách, cấu hình Follow-up sẽ hiển thị tại đây."
+              description="Khi Khảo thí khởi tạo kỳ thi chính thức / thi lại cho các môn bạn phụ trách, cấu hình câu hỏi phụ sẽ hiển thị tại đây."
             />
           ) : (
             <div className="grid gap-3 md:grid-cols-2">
@@ -590,37 +609,38 @@ export function OfficialExamManagementPage({ embedded = false }: { embedded?: bo
                   session.status.toLowerCase(),
                 )
                 const isSaving = savingSessionId === session.id
-                const attemptType = session.examAttemptType === 'RE' ? 'RE' : 'FE'
+                const attemptLabel = session.examAttemptType === 'RE' ? 'Thi lại' : 'Thi chính thức'
+                const statusLabel = formatSessionStatus(session.status)
 
                 return (
                   <article
                     key={session.id}
-                    className="rounded-xl border border-[#82aedb]/55 bg-[#F8FBFD] p-4"
+                    className="rounded-xl border border-[#9EB7D2] bg-[#F8FBFD] p-4"
                   >
                     <div className="flex items-start justify-between gap-3">
                       <div>
                         <div className="flex items-center gap-2">
-                          <span className={ds.infoChip}>{attemptType}</span>
+                          <span className={ds.infoChip}>{attemptLabel}</span>
                           <h3 className="font-bold text-[#0F2854]">
                             {session.title || 'Kỳ thi chính thức'}
                           </h3>
                         </div>
-                        <p className="mt-1 text-xs text-[#687a91]">
-                          Ngày thi: {session.examDate} · Trạng thái: {session.status}
+                        <p className="mt-1 text-xs text-[#1E3A5F]">
+                          Ngày thi: {session.examDate} · Trạng thái: {statusLabel}
                         </p>
                       </div>
                       <span className={draft.hasFollowUp ? ds.successChip : ds.infoChip}>
                         {draft.hasFollowUp
-                          ? `Follow-up: ${draft.maxFollowUpQuestions} câu`
-                          : 'Tắt Follow-up'}
+                          ? `Câu hỏi phụ: ${draft.maxFollowUpQuestions} câu`
+                          : 'Tắt câu hỏi phụ'}
                       </span>
                     </div>
 
-                    <div className="mt-3 flex flex-wrap items-end gap-3 border-t border-[#d9e8f2] pt-3">
+                    <div className="mt-3 flex flex-wrap items-end gap-3 border-t border-[#CBD8E6] pt-3">
                       <label className="inline-flex min-h-10 items-center gap-2 text-xs font-bold text-[#0F2854]">
                         <input
                           type="checkbox"
-                          aria-label={`Bật Follow-up cho ${session.title}`}
+                          aria-label={`Bật câu hỏi phụ cho ${session.title}`}
                           checked={draft.hasFollowUp}
                           disabled={isLockedStatus || isSaving}
                           onChange={(event) => {
@@ -635,17 +655,17 @@ export function OfficialExamManagementPage({ embedded = false }: { embedded?: bo
                             }))
                           }}
                         />
-                        Bật câu hỏi phụ (Follow-up)
+                        Bật câu hỏi phụ
                       </label>
 
-                      <label className="grid gap-1 text-xs font-bold text-[#52657d]">
+                      <label className="grid gap-1 text-xs font-bold text-[#1E3A5F]">
                         Số câu phụ (1–5)
                         <input
                           type="number"
                           min={1}
                           max={5}
                           step={1}
-                          aria-label={`Số câu Follow-up cho ${session.title}`}
+                          aria-label={`Số câu hỏi phụ cho ${session.title}`}
                           className={cn(ds.field, 'min-h-9 w-28 py-1.5 text-xs')}
                           value={draft.maxFollowUpQuestions}
                           disabled={!draft.hasFollowUp || isLockedStatus || isSaving}
@@ -674,13 +694,13 @@ export function OfficialExamManagementPage({ embedded = false }: { embedded?: bo
                         ) : (
                           <Save className="size-4" />
                         )}
-                        Lưu Follow-up
+                        Lưu cấu hình câu hỏi phụ
                       </button>
                     </div>
 
                     {isLockedStatus ? (
-                      <p className="mt-2 text-[11px] font-medium text-[#7c8ca1]">
-                        Kỳ thi đã chuyển sang trạng thái {session.status} — khóa thay đổi Follow-up.
+                      <p className="mt-2 text-[11px] font-medium text-[#1E3A5F]">
+                        Kỳ thi đã chuyển sang trạng thái {statusLabel} — khóa thay đổi câu hỏi phụ.
                       </p>
                     ) : null}
                   </article>

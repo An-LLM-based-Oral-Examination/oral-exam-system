@@ -21,8 +21,8 @@ const EXAM_INPUT_MODES: Array<{
   value: UpdateCourseConfigurationRequest['examInputMode']
   label: string
 }> = [
-  { value: 'VoiceWithTranscriptEdit', label: 'Giọng nói + cho phép sửa transcript' },
-  { value: 'VoiceOnly', label: 'Chỉ giọng nói (Voice-Only)' },
+  { value: 'VoiceWithTranscriptEdit', label: 'Giọng nói kèm chỉnh sửa nội dung nhận diện' },
+  { value: 'VoiceOnly', label: 'Chỉ giọng nói' },
 ]
 
 export function CourseConfigurationDialog({
@@ -103,7 +103,7 @@ export function CourseConfigurationDialog({
       form.transcriptBufferSeconds < 10 ||
       form.transcriptBufferSeconds > 300
     ) {
-      setError('Thời gian kiểm tra transcript phải là số nguyên từ 10 đến 300 giây.')
+      setError('Thời gian kiểm tra nội dung nhận diện phải là số nguyên từ 10 đến 300 giây.')
       return
     }
     if (
@@ -166,12 +166,12 @@ export function CourseConfigurationDialog({
     >
       <form id="course-configuration" noValidate onSubmit={save} className="space-y-3.5">
         {error && (
-          <p role="alert" className="rounded-xl bg-[#fff0f1] p-3 text-sm text-[#c2415b]">
+          <p role="alert" className="rounded-xl bg-[#fff0f1] p-3 text-sm text-[#9f1239]">
             {error}
           </p>
         )}
         {!form && !error && (
-          <p role="status" className="text-sm text-[#5b6b84]">
+          <p role="status" className="text-sm text-[#1E3A5F]">
             Đang tải cấu hình…
           </p>
         )}
@@ -196,7 +196,7 @@ export function CourseConfigurationDialog({
               </label>
 
               <label className="block" htmlFor="course-transcript-buffer">
-                <span className={fieldLabelClass(false)}>Thời gian sửa transcript (giây)</span>
+                <span className={fieldLabelClass(false)}>Thời gian kiểm tra nội dung nhận diện (giây)</span>
                 <input
                   id="course-transcript-buffer"
                   type="number"
@@ -211,7 +211,7 @@ export function CourseConfigurationDialog({
                     setForm({ ...form, transcriptBufferSeconds: Number(event.target.value) })
                   }
                 />
-                <span className="mt-1 block text-[11px] text-[#5b6b84]">
+                <span className="mt-1 block text-[11px] text-[#1E3A5F]">
                   Hợp lệ từ 10 đến 300 giây (mặc định 60 giây).
                 </span>
               </label>
@@ -273,7 +273,7 @@ export function CourseConfigurationDialog({
                   aria-hidden="true"
                   className={cn(
                     'relative h-6 w-11 shrink-0 rounded-full transition-colors',
-                    form.hasFollowUp ? 'bg-[#16836a]' : 'bg-[#cbd5e1]',
+                    form.hasFollowUp ? 'bg-[#16836a]' : 'bg-[#64748b]',
                   )}
                 >
                   <span
@@ -286,11 +286,11 @@ export function CourseConfigurationDialog({
               </button>
             </div>
 
-            <fieldset className="border-t border-[#82aedb]/35 pt-3">
+            <fieldset className="border-t border-[#CBD8E6] pt-3">
               <legend className="sr-only">Phân bổ độ khó</legend>
               <div className="flex items-center justify-between gap-2">
                 <span className={fieldLabelClass(false)}>Phân bổ độ khó</span>
-                <span className="text-xs font-semibold text-slate-600 tabular-nums">
+                <span className="text-xs font-semibold text-[#1E3A5F] tabular-nums">
                   {Object.values(difficulty).reduce((sum, count) => sum + count, 0)} câu
                 </span>
               </div>

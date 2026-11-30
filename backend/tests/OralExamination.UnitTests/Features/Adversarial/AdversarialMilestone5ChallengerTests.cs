@@ -408,7 +408,7 @@ public class AdversarialMilestone5ChallengerTests
         result.Value.Should().NotBeNull();
         result.Value.Status.Should().Be(AppealStatus.Pending);
         result.Value.TicketId.Should().Be(ticket.Id);
-        result.Value.AssignedTo.Should().Be(deptHead.Id);
+        result.Value.AssignedTo.Should().BeNull();
 
         var createdAppeal = await context.AppealRequests.FirstOrDefaultAsync(a => a.TicketId == ticket.Id);
         createdAppeal.Should().NotBeNull();
@@ -570,7 +570,7 @@ public class AdversarialMilestone5ChallengerTests
         result.Error.Should().Contain("đang chờ xử lý");
     }
 
-    [Fact(DisplayName = "ADV-M5-17: Handler tự động gán Trưởng Bộ Môn (DepartmentHead) khi tạo đơn phúc khảo thành công")]
+    [Fact(DisplayName = "ADV-M5-17: Handler giữ AssignedTo = null ở bước 1 và gửi thông báo tới Trưởng Bộ Môn (DepartmentHead)")]
     public async Task Handler_Must_Auto_Assign_DepartmentHead_When_Creating_Appeal()
     {
         using var context = CreateDbContext();
@@ -587,12 +587,13 @@ public class AdversarialMilestone5ChallengerTests
         var result = await handler.Handle(command, CancellationToken.None);
 
         result.IsSuccess.Should().BeTrue();
-        result.Value.AssignedTo.Should().Be(deptHead.Id);
-        result.Value.AssignedToName.Should().Be(deptHead.FullName);
+        result.Value.AssignedTo.Should().BeNull();
+        result.Value.AssignedToName.Should().BeNull();
 
         var savedAppeal = await context.AppealRequests.FirstOrDefaultAsync(a => a.Id == result.Value.Id);
         savedAppeal.Should().NotBeNull();
-        savedAppeal!.AssignedTo.Should().Be(deptHead.Id);
+        savedAppeal!.AssignedTo.Should().BeNull();
+        (await context.Notifications.AnyAsync(n => n.UserId == deptHead.Id && n.RelatedEntityId == savedAppeal.Id)).Should().BeTrue();
     }
 
     [Fact(DisplayName = "ADV-M5-18: AppealsController trả về 422 UnprocessableEntity khi nộp phúc khảo bị guard clause chặn")]

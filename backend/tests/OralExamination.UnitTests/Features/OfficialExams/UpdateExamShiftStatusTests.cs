@@ -104,6 +104,36 @@ public class UpdateExamShiftStatusTests
     {
         await using var context = CreateDbContext();
         var (officer, shift) = await SeedOfficerAndShift(context);
+        var student = new User
+        {
+            Id = Guid.NewGuid(),
+            Email = "student.inprogress@fpt.edu.vn",
+            FullName = "Sinh viên Ca Thi",
+            Role = UserRole.Student,
+            IsActive = true
+        };
+        var examSet = new ExamSet
+        {
+            Id = Guid.NewGuid(),
+            CourseId = shift.Session.CourseId,
+            StructureId = shift.Session.ExamStructureId!.Value,
+            SessionId = shift.SessionId,
+            SetCode = "SET-STATUS-01",
+            Status = ExamSetStatus.HandedOver,
+            IsActive = true
+        };
+        context.Users.Add(student);
+        context.ExamSets.Add(examSet);
+        context.StudentExamTickets.Add(new StudentExamTicket
+        {
+            Id = Guid.NewGuid(),
+            ShiftId = shift.Id,
+            StudentId = student.Id,
+            ExamSetId = examSet.Id,
+            SeatNumber = 1,
+            Status = ExamTicketStatus.Scheduled
+        });
+        await context.SaveChangesAsync();
 
         var handler = new UpdateExamShiftStatusCommandHandler(context);
         var result = await handler.Handle(

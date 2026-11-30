@@ -142,7 +142,7 @@ export function MicrophoneRecoveryBanner({
         )}
       >
         <span className="flex items-center gap-2">
-          <CheckCircle2 className="size-4 shrink-0 text-[#16836a]" />
+          <CheckCircle2 className="size-4 shrink-0 text-[#0f765b]" />
           <span>
             Đã tự động kết nối lại tai nghe / Microphone
             {deviceLabel ? ` (${deviceLabel})` : ''}. Bài đang làm vẫn được giữ nguyên — bạn có thể
@@ -174,7 +174,7 @@ export function MicrophoneRecoveryBanner({
       >
         <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div className="flex items-start gap-3">
-            <span className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-xl bg-[#f59e0b]/15 text-[#b45309]">
+            <span className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-xl bg-[#f59e0b]/15 text-[#855209]">
               {reconnecting ? (
                 <LoaderCircle className="size-5 animate-spin" />
               ) : (
@@ -205,7 +205,7 @@ export function MicrophoneRecoveryBanner({
               data-space-ignore="true"
               onClick={() => void onRetry()}
               disabled={reconnecting}
-              className="inline-flex min-h-9 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-[#d97706]/45 bg-white px-3.5 text-xs font-bold text-[#92400e] transition hover:bg-[#fef3c7] disabled:cursor-wait disabled:opacity-60"
+              className="inline-flex min-h-9 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-amber-700 bg-white px-3.5 text-xs font-bold text-[#92400e] transition hover:border-amber-800 hover:bg-[#fef3c7] disabled:cursor-wait disabled:opacity-60"
             >
               {reconnecting ? (
                 <LoaderCircle className="size-3.5 animate-spin" />
@@ -294,7 +294,7 @@ export function MicrophoneRecoveryBanner({
       </div>
 
       {activeIssue === 'permission_denied' && (
-        <div className="mt-3.5 rounded-xl border border-[#82aedb]/45 bg-white p-3 text-[#0F2854]">
+        <div className="mt-3.5 rounded-xl border border-[#9EB7D2] bg-white p-3 text-[#0F2854]">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#e6eef7] pb-2">
             <span className="text-xs font-bold text-[#0F2854]">
               Cách cấp lại quyền trên {guide.browserLabel}:
@@ -319,7 +319,7 @@ export function MicrophoneRecoveryBanner({
                       'rounded-lg px-2 py-1 text-[11px] font-bold transition',
                       active
                         ? 'bg-[#1C4D8D] text-white'
-                        : 'bg-[#F4FBFD] text-[#4c6280] hover:bg-[#e3effa]',
+                        : 'bg-[#F4FBFD] text-[#1E3A5F] hover:bg-[#e3effa]',
                     )}
                   >
                     {tabGuide.badgeLabel}
@@ -329,7 +329,7 @@ export function MicrophoneRecoveryBanner({
             </div>
           </div>
 
-          <ol className="mt-2.5 space-y-1.5 text-xs leading-relaxed text-[#2c3f59]">
+          <ol className="mt-2.5 space-y-1.5 text-xs leading-relaxed text-[#0F2854]">
             {guide.steps.map((step, index) => (
               <li key={step} className="flex items-start gap-2">
                 <span className="mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full bg-[#1C4D8D]/12 text-[10px] font-extrabold text-[#1C4D8D]">
@@ -340,14 +340,14 @@ export function MicrophoneRecoveryBanner({
             ))}
           </ol>
 
-          <p className="mt-2.5 rounded-lg bg-[#F4FBFD] px-2.5 py-1.5 text-[11px] leading-relaxed text-[#526580]">
+          <p className="mt-2.5 rounded-lg bg-[#F4FBFD] px-2.5 py-1.5 text-[11px] leading-relaxed text-[#1E3A5F]">
             {guide.osHint}
           </p>
         </div>
       )}
 
       {activeIssue === 'device_busy' && (
-        <ul className="mt-3 space-y-1 rounded-xl border border-[#82aedb]/45 bg-white p-3 text-xs leading-relaxed text-[#2c3f59]">
+        <ul className="mt-3 space-y-1 rounded-xl border border-[#9EB7D2] bg-white p-3 text-xs leading-relaxed text-[#0F2854]">
           <li>
             1. Tắt tính năng thu âm của các ứng dụng đang chạy ngầm (Zoom, Teams, Discord, OBS).
           </li>

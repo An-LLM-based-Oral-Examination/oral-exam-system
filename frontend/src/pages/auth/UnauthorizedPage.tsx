@@ -6,16 +6,16 @@ import { ShieldX, ArrowLeft } from 'lucide-react'
 
 export const UnauthorizedPage: React.FC = () => {
   return (
-    <div className="flex min-h-screen items-center justify-center bg-slate-100 p-4 dark:bg-slate-950">
+    <div className="flex min-h-screen items-center justify-center bg-[#EFF4F9] p-4">
       <Card className="w-full max-w-md p-6 text-center shadow-xl">
         <CardHeader className="items-center border-none pb-2">
-          <div className="mb-2 flex h-14 w-14 items-center justify-center rounded-full bg-red-100 text-red-600 dark:bg-red-950/50">
+          <div className="mb-2 flex h-14 w-14 items-center justify-center rounded-full bg-red-100 text-red-700">
             <ShieldX className="h-8 w-8" />
           </div>
-          <CardTitle className="text-xl text-red-600">403 — Không Có Quyền Truy Cập</CardTitle>
+          <CardTitle className="text-xl text-red-700">403 — Không Có Quyền Truy Cập</CardTitle>
         </CardHeader>
         <CardContent className="space-y-4">
-          <p className="text-sm text-slate-600 dark:text-slate-400">
+          <p className="text-sm text-[#1E3A5F]">
             Bạn không có quyền hạn cần thiết để truy cập phân hệ này.
           </p>
           <Link to="/">

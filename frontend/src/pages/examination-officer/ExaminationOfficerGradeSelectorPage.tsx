@@ -81,9 +81,9 @@ export function ExaminationOfficerGradeSelectorPage() {
     <div className={ds.page}>
       <PageBanner
         icon={FileBarChart2}
-        eyebrow="CÔNG BỐ ĐIỂM MF-04"
+        eyebrow="CÔNG BỐ ĐIỂM"
         title="Chọn ca thi để công bố điểm"
-        description="Kiểm tra kết quả hậu kiểm, kích hoạt khóa điểm một chiều (One-Way Lock) và tải biên bản Excel/PDF."
+        description="Kiểm tra kết quả hậu kiểm, khóa điểm chính thức và tải biên bản Excel hoặc PDF."
       />
       <section className={ds.section}>
         <SectionHeader
@@ -103,12 +103,12 @@ export function ExaminationOfficerGradeSelectorPage() {
           }
         />
 
-        <div className="flex flex-wrap items-center gap-2.5 border-b border-[#d9e8f2] px-5 py-3">
+        <div className="flex flex-wrap items-center gap-2.5 border-b border-[#CBD8E6] px-5 py-3">
           <div className="min-w-[220px] flex-1">
             <SearchField
               value={search}
               onChange={(event) => setSearch(event.target.value)}
-              placeholder="Tìm theo tên ca, phòng Lab, kỳ thi…"
+              placeholder="Tìm theo tên ca, phòng thi hoặc kỳ thi…"
             />
           </div>
           <select
@@ -132,7 +132,7 @@ export function ExaminationOfficerGradeSelectorPage() {
             return (
               <article
                 key={shift.id}
-                className="flex flex-col justify-between rounded-xl border border-[#d9e8f2] bg-[#F8FBFD] p-4"
+                className="flex flex-col justify-between rounded-xl border border-[#9EB7D2] bg-[#F8FBFD] p-4"
               >
                 <div>
                   <div className="flex items-start justify-between gap-2">
@@ -141,7 +141,7 @@ export function ExaminationOfficerGradeSelectorPage() {
                         {shift.shiftName || shift.id}
                       </h3>
                       {sessionTitle ? (
-                        <p className="mt-0.5 truncate text-xs font-medium text-[#245997]">
+                        <p className="mt-0.5 truncate text-xs font-semibold text-[#1C4D8D]">
                           {sessionTitle}
                         </p>
                       ) : null}
@@ -150,11 +150,11 @@ export function ExaminationOfficerGradeSelectorPage() {
                       {shift.isGradesPublished ? 'Đã công bố' : statusMeta.label}
                     </span>
                   </div>
-                  <p className="mt-2 text-xs text-[#5b6b84]">
+                  <p className="mt-2 text-xs font-medium text-[#1E3A5F]">
                     Phòng <strong className="text-[#0F2854]">{shift.roomLab}</strong> ·{' '}
                     {formatEoTimeRange(shift.startTime, shift.endTime)}
                   </p>
-                  <p className="mt-1 flex items-center gap-1.5 text-xs text-[#5b6b84]">
+                  <p className="mt-1 flex items-center gap-1.5 text-xs font-medium text-[#1E3A5F]">
                     <Users className="size-3.5 text-[#1C4D8D]" aria-hidden="true" />
                     <span>
                       {shift.assignedTicketsCount ?? 0}/{shift.maxSeats ?? 24} sinh viên

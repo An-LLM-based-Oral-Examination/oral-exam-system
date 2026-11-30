@@ -310,7 +310,7 @@ export async function resolveShiftStaffPools(
 ): Promise<{ proctors: ShiftStaffCandidate[]; examiners: ShiftStaffCandidate[] }> {
   // Nguồn sự thật duy nhất từ Backend: GET /api/v1/official-exams/shift-staff
   // - Proctors: chỉ tài khoản đang hoạt động có vai trò Giám thị (proctor)
-  // - Examiners: ưu tiên Giảng viên phụ trách đúng môn & Trưởng BM của môn đó
+  // - Examiners: chỉ tài khoản đang hoạt động có vai trò Giảng viên (lecturer), tuyệt đối không gồm Trưởng BM
   if (typeof officialExamService.getShiftStaff === 'function') {
     const staffResponse = await officialExamService.getShiftStaff({
       courseId: courseId || undefined,
@@ -318,16 +318,20 @@ export async function resolveShiftStaffPools(
     })
 
     return {
-      proctors: staffResponse.proctors.map((member) => ({
-        userId: member.userId,
-        fullName: member.fullName,
-        detail: member.detail || member.email || undefined,
-      })),
-      examiners: staffResponse.examiners.map((member) => ({
-        userId: member.userId,
-        fullName: member.fullName,
-        detail: member.detail || member.email || undefined,
-      })),
+      proctors: staffResponse.proctors
+        .filter((member) => (member.role ?? '').trim().toLowerCase() === 'proctor')
+        .map((member) => ({
+          userId: member.userId,
+          fullName: member.fullName,
+          detail: member.detail || member.email || undefined,
+        })),
+      examiners: staffResponse.examiners
+        .filter((member) => (member.role ?? '').trim().toLowerCase() === 'lecturer')
+        .map((member) => ({
+          userId: member.userId,
+          fullName: member.fullName,
+          detail: member.detail || member.email || undefined,
+        })),
     }
   }
 
@@ -400,7 +404,12 @@ export async function resolveShiftStaffPools(
         detail: 'Giám thị ca thi',
       })
     }
-    if (shift.examinerUserId && shift.examinerName && !examinerMap.has(shift.examinerUserId)) {
+    if (
+      shift.examinerUserId &&
+      shift.examinerName &&
+      !departmentHeadIds.has(shift.examinerUserId) &&
+      !examinerMap.has(shift.examinerUserId)
+    ) {
       examinerMap.set(shift.examinerUserId, {
         userId: shift.examinerUserId,
         fullName: shift.examinerName,
@@ -411,6 +420,7 @@ export async function resolveShiftStaffPools(
 
   for (const headId of departmentHeadIds) {
     proctorMap.delete(headId)
+    examinerMap.delete(headId)
   }
 
   return {

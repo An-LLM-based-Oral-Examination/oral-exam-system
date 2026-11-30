@@ -26,8 +26,8 @@ const names: Record<string, string> = {
   '/admin/configs': 'Cấu hình',
   '/admin/notifications': 'Thông báo',
   '/admin/audit-logs': 'Nhật ký kiểm toán',
-  '/admin/dlq': 'Lỗi chấm AI',
-  '/dlq': 'Lỗi chấm AI',
+  '/admin/dlq': 'Bài chấm cần xử lý',
+  '/dlq': 'Bài chấm cần xử lý',
   '/appeals': 'Phúc khảo',
   '/official-exams/manage': 'Kỳ thi chính thức',
 }

@@ -292,32 +292,16 @@ export const courseService = {
 
     if (programsRes.status === 'fulfilled') {
       const programItems = unwrapArrayPayload(programsRes.value.data).filter(isRecord)
-      const sortedPrograms = [...programItems].sort((left, right) => {
-        const leftMatch =
-          params.academicProgramId && readString(left, 'id') === params.academicProgramId ? 0 : 1
-        const rightMatch =
-          params.academicProgramId && readString(right, 'id') === params.academicProgramId ? 0 : 1
-        return leftMatch - rightMatch
-      })
-
-      for (const program of sortedPrograms) {
+      for (const program of programItems) {
         const headId = readString(program, 'departmentHeadUserId')
-        const headName = readString(program, 'departmentHeadName')
-        const programCode = readString(program, 'code')
         if (!headId) continue
         departmentHeadIds.add(headId)
-        if (headName && !examinerMap.has(headId)) {
-          examinerMap.set(headId, {
-            userId: headId,
-            fullName: headName,
-            detail: programCode ? `Trưởng bộ môn ${programCode}` : 'Trưởng bộ môn',
-          })
-        }
       }
     }
 
     for (const headId of departmentHeadIds) {
       proctorMap.delete(headId)
+      examinerMap.delete(headId)
     }
 
     return {

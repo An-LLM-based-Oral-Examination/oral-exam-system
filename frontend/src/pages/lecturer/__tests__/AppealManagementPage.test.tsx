@@ -381,8 +381,215 @@ describe('AppealManagementPage (Unified 5-step MF-04 Appeals)', () => {
     expect(scoreInput).toBeDisabled()
     expect(scoreInput.value).toBe('8.5')
 
+    const notesInput = screen.getByLabelText('Ghi chú xử lý') as HTMLTextAreaElement
+    expect(notesInput.value).toBe('')
+    fireEvent.change(notesInput, {
+      target: { value: 'Khảo thí chấp thuận kết quả chấm lại của giảng viên.' },
+    })
+
     fireEvent.click(screen.getByRole('button', { name: 'Phê duyệt quyết định cuối' }))
     const dialog = await screen.findByRole('alertdialog')
     expect(dialog).toHaveTextContent(/Điểm đề xuất: 8\.5/)
+  })
+
+  it('M4-1: calls getAllocationProposal(sessionId) for single assignment, filters by eligibleLecturerIds, and enforces remainingQuota against 24 cap', async () => {
+    const appealCourseA: Appeal = {
+      ...submittedAppeal,
+      id: 'appeal-course-a',
+      sessionId: 'session-course-a',
+      sessionTitle: 'PRN231 · FE',
+      studentCode: 'SE170101',
+      studentName: 'Nguyen Course A',
+    }
+    const appealCourseB: Appeal = {
+      ...submittedAppeal,
+      id: 'appeal-course-b',
+      sessionId: 'session-course-b',
+      sessionTitle: 'SWD392 · FE',
+      studentCode: 'SE170202',
+      studentName: 'Tran Course B',
+    }
+    mocks.list.mockResolvedValue([appealCourseA, appealCourseB])
+    mocks.getAllocationProposal.mockImplementation(async (sessionId?: string) => {
+      if (sessionId === 'session-course-a') {
+        return {
+          totalAppeals: 1,
+          totalLecturers: 2,
+          exceedsStandardQuota: false,
+          lecturerSummaries: [
+            {
+              lecturerId: 'lec-a-ok',
+              lecturerName: 'GV Môn A Còn Hạn Mức',
+              email: 'a1@fpt.edu.vn',
+              assignedCount: 1,
+              existingActiveCount: 20,
+              remainingQuota: 4,
+            },
+            {
+              lecturerId: 'lec-a-full',
+              lecturerName: 'GV Môn A Đủ 24',
+              email: 'a2@fpt.edu.vn',
+              assignedCount: 0,
+              existingActiveCount: 24,
+              remainingQuota: 0,
+            },
+          ],
+          items: [
+            {
+              appealId: appealCourseA.id,
+              ticketId: appealCourseA.ticketId,
+              studentCode: appealCourseA.studentCode,
+              studentName: appealCourseA.studentName,
+              sessionId: 'session-course-a',
+              sessionTitle: appealCourseA.sessionTitle,
+              initialExaminerUserId: null,
+              initialExaminerName: null,
+              proposedLecturerId: 'lec-a-ok',
+              proposedLecturerName: 'GV Môn A Còn Hạn Mức',
+              originalScore: 6.5,
+              reason: appealCourseA.reason,
+              eligibleLecturerIds: ['lec-a-ok', 'lec-a-full'],
+            },
+          ],
+        }
+      }
+      return {
+        totalAppeals: 2,
+        totalLecturers: 3,
+        exceedsStandardQuota: false,
+        lecturerSummaries: [
+          {
+            lecturerId: 'lec-a-ok',
+            lecturerName: 'GV Môn A Còn Hạn Mức',
+            email: 'a1@fpt.edu.vn',
+            assignedCount: 1,
+            existingActiveCount: 20,
+            remainingQuota: 4,
+          },
+          {
+            lecturerId: 'lec-a-full',
+            lecturerName: 'GV Môn A Đủ 24',
+            email: 'a2@fpt.edu.vn',
+            assignedCount: 0,
+            existingActiveCount: 24,
+            remainingQuota: 0,
+          },
+          {
+            lecturerId: 'lec-b-only',
+            lecturerName: 'GV Môn B',
+            email: 'b1@fpt.edu.vn',
+            assignedCount: 1,
+            existingActiveCount: 2,
+            remainingQuota: 22,
+          },
+        ],
+        items: [
+          {
+            appealId: appealCourseA.id,
+            ticketId: appealCourseA.ticketId,
+            studentCode: appealCourseA.studentCode,
+            studentName: appealCourseA.studentName,
+            sessionId: 'session-course-a',
+            sessionTitle: appealCourseA.sessionTitle,
+            initialExaminerUserId: null,
+            initialExaminerName: null,
+            proposedLecturerId: 'lec-a-ok',
+            proposedLecturerName: 'GV Môn A Còn Hạn Mức',
+            originalScore: 6.5,
+            reason: appealCourseA.reason,
+            eligibleLecturerIds: ['lec-a-ok', 'lec-a-full'],
+          },
+          {
+            appealId: appealCourseB.id,
+            ticketId: 'ticket-2',
+            studentCode: appealCourseB.studentCode,
+            studentName: appealCourseB.studentName,
+            sessionId: 'session-course-b',
+            sessionTitle: appealCourseB.sessionTitle,
+            initialExaminerUserId: null,
+            initialExaminerName: null,
+            proposedLecturerId: 'lec-b-only',
+            proposedLecturerName: 'GV Môn B',
+            originalScore: 6.0,
+            reason: appealCourseB.reason,
+            eligibleLecturerIds: ['lec-b-only'],
+          },
+        ],
+      }
+    })
+
+    render(
+      <MemoryRouter initialEntries={['/examination-officer/appeals']}>
+        <Routes>
+          <Route path="/examination-officer/appeals" element={<AppealManagementPage />} />
+          <Route path="/examination-officer/appeals/:appealId" element={<AppealManagementPage />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    await waitFor(() =>
+      expect(mocks.getAllocationProposal).toHaveBeenCalledWith('session-course-a'),
+    )
+    const singleSelect = await screen.findByLabelText('Chọn giảng viên chấm lại độc lập')
+    await waitFor(() =>
+      expect(
+        Array.from(singleSelect.querySelectorAll('option')).some((o) => o.value === 'lec-a-ok'),
+      ).toBe(true),
+    )
+
+    const optionValues = Array.from(singleSelect.querySelectorAll('option')).map((o) => o.value)
+    expect(optionValues).not.toContain('lec-b-only')
+    const fullOption = Array.from(singleSelect.querySelectorAll('option')).find(
+      (o) => o.value === 'lec-a-full',
+    )
+    expect(fullOption).toBeDisabled()
+    expect(fullOption?.textContent).toContain('Đang giữ 24/24 (còn 0)')
+    const okOption = Array.from(singleSelect.querySelectorAll('option')).find(
+      (o) => o.value === 'lec-a-ok',
+    )
+    expect(okOption?.textContent).toContain('Đang giữ 20/24 (còn 4)')
+
+    // Batch proposal panel separates eligible lecturers per appeal row and shows existingActiveCount + assignedCount
+    fireEvent.click(screen.getByRole('button', { name: /Đề xuất phân bổ tự động/ }))
+    expect(await screen.findByText('21/24')).toBeInTheDocument()
+    expect(screen.getAllByText(/Đang giữ 20\/24 \(còn 4\)/).length).toBeGreaterThanOrEqual(1)
+
+    const batchSelectB = screen.getByLabelText(
+      `Chọn giảng viên chấm lại cho ${appealCourseB.studentCode}`,
+    )
+    const batchBValues = Array.from(batchSelectB.querySelectorAll('option')).map((o) => o.value)
+    expect(batchBValues).toEqual(['', 'lec-b-only'])
+  })
+
+  it('M4-2 & M4-8: separates reviewNotes vs decisionNotes, hides assignedToName when assignedTo is null, and keeps evidence read-only after APPROVED', async () => {
+    const resolvedAppeal: Appeal = {
+      ...regradedAppeal,
+      id: 'appeal-approved-1',
+      status: 'APPROVED',
+      decision: 'APPROVED',
+      assignedTo: null,
+      assignedToName: 'Tên giám khảo cũ không được hiển thị',
+      reviewNotes: 'Biên bản chuyên môn của Giảng viên chấm lại.',
+      decisionNotes: 'Quyết định cuối của Cán bộ Khảo thí.',
+      resolvedAt: '2026-11-16T10:00:00.000Z',
+    }
+    mocks.role = 'Instructor'
+    mocks.userId = 'lecturer-2'
+    mocks.list.mockResolvedValue([resolvedAppeal])
+
+    render(
+      <MemoryRouter initialEntries={['/lecturer/appeals']}>
+        <Routes>
+          <Route path="/lecturer/appeals" element={<AppealManagementPage />} />
+          <Route path="/lecturer/appeals/:appealId" element={<AppealManagementPage />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    expect(await screen.findByText(/Biên bản chuyên môn của Giảng viên chấm lại\./)).toBeInTheDocument()
+    expect(screen.getByText(/Quyết định cuối của Cán bộ Khảo thí\./)).toBeInTheDocument()
+    expect(screen.queryByText(/Tên giám khảo cũ không được hiển thị/)).not.toBeInTheDocument()
+    expect(await screen.findByText(/Thí sinh giải thích rõ ràng/)).toBeInTheDocument()
+    expect(screen.getByText(/chế độ chỉ đọc/i)).toBeInTheDocument()
   })
 })

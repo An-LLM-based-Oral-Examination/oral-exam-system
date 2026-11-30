@@ -24,7 +24,7 @@ import {
   type AdminUserImportCommitResponse,
   type AdminUserImportPreviewResponse,
 } from '@/services/admin.service'
-import { getAdminRoleShortLabel } from '@/pages/admin/adminConstants'
+import { getAdminRoleBadgeClass, getAdminRoleShortLabel } from '@/pages/admin/adminConstants'
 import { AdminStateBanner } from '@/pages/admin/components/AdminStateBanner'
 import { adminUi } from '@/pages/admin/components/adminUi'
 
@@ -299,7 +299,7 @@ export function AdminImportUsersDialog({
             onClick={resetAllState}
             className={adminUi.btnSecondary}
           >
-            <RotateCcw className="size-4" strokeWidth={1.75} aria-hidden="true" />
+            <RotateCcw className="size-4" strokeWidth={1.9} aria-hidden="true" />
             Import file khác
           </button>
           <div className="flex flex-col-reverse gap-2 sm:flex-row">
@@ -308,7 +308,7 @@ export function AdminImportUsersDialog({
               onClick={handleDownloadResultWorkbook}
               className={adminUi.btnPrimary}
             >
-              <Download className="size-4" strokeWidth={1.75} aria-hidden="true" />
+              <Download className="size-4" strokeWidth={1.9} aria-hidden="true" />
               {hasDownloadedResult ? 'Tải lại file kết quả (.xlsx)' : 'Tải file kết quả (.xlsx)'}
             </button>
             <button type="button" onClick={handleClose} className={adminUi.btnSecondary}>
@@ -331,7 +331,7 @@ export function AdminImportUsersDialog({
             }}
             className={adminUi.btnSecondary}
           >
-            <RotateCcw className="size-4" strokeWidth={1.75} aria-hidden="true" />
+            <RotateCcw className="size-4" strokeWidth={1.9} aria-hidden="true" />
             Chọn lại file
           </button>
           <div className="flex flex-col-reverse gap-2 sm:flex-row">
@@ -356,7 +356,7 @@ export function AdminImportUsersDialog({
                 </>
               ) : (
                 <>
-                  <Upload className="size-4" strokeWidth={1.75} aria-hidden="true" />
+                  <Upload className="size-4" strokeWidth={1.9} aria-hidden="true" />
                   Xác nhận import {preview.validCount} tài khoản hợp lệ
                 </>
               )}
@@ -384,7 +384,7 @@ export function AdminImportUsersDialog({
             </>
           ) : (
             <>
-              <FileSpreadsheet className="size-4" strokeWidth={1.75} aria-hidden="true" />
+              <FileSpreadsheet className="size-4" strokeWidth={1.9} aria-hidden="true" />
               Kiểm tra dữ liệu
             </>
           )}
@@ -429,8 +429,8 @@ export function AdminImportUsersDialog({
                       tài khoản
                     </p>
                     <p className="mt-0.5 text-xs text-emerald-900">
-                      Mọi tài khoản mới đều đặt <strong>mustChangePassword = true</strong>. File kết
-                      quả gồm 2 sheet: <code>TaiKhoanDaTao</code> và <code>DongBoQua</code>.
+                      Mọi tài khoản mới đều yêu cầu <strong>đổi mật khẩu ngay lần đăng nhập đầu tiên</strong>. Tệp kết
+                      quả gồm 2 trang tính: <code>TaiKhoanDaTao</code> và <code>DongBoQua</code>.
                     </p>
                   </div>
                 </div>
@@ -439,7 +439,7 @@ export function AdminImportUsersDialog({
                   onClick={handleDownloadResultWorkbook}
                   className={cn(adminUi.btnPrimary, 'shrink-0')}
                 >
-                  <Download className="size-4" strokeWidth={1.75} aria-hidden="true" />
+                  <Download className="size-4" strokeWidth={1.9} aria-hidden="true" />
                   {hasDownloadedResult ? 'Đã tải — Tải lại (.xlsx)' : 'Tải file kết quả (.xlsx)'}
                 </button>
               </div>
@@ -459,7 +459,7 @@ export function AdminImportUsersDialog({
                   Tải file kết quả ngay bây giờ — mật khẩu tạm không lưu lại trên máy chủ
                 </p>
                 <p className="mt-0.5 text-amber-900">
-                  Hệ thống chỉ lưu mật khẩu đã băm (PBKDF2-SHA256) và không thể xuất lại danh sách
+                  Hệ thống chỉ lưu mật khẩu đã mã hóa an toàn và không thể xuất lại danh sách
                   mật khẩu tạm sau khi bạn đóng hộp thoại này.
                 </p>
               </div>
@@ -509,7 +509,7 @@ export function AdminImportUsersDialog({
             </div>
 
             {resultTab === 'created' ? (
-              <div className="max-h-72 overflow-auto rounded-xl border border-slate-300 bg-white">
+              <div className="max-h-72 overflow-auto rounded-xl border border-[#9EB7D2] bg-white">
                 <table className={cn(adminUi.table, 'min-w-[680px]')}>
                   <thead className={adminUi.thead}>
                     <tr>
@@ -523,15 +523,15 @@ export function AdminImportUsersDialog({
                   <tbody className={adminUi.tbody}>
                     {commitResult.createdRows.map((row) => (
                       <tr key={`${row.rowNumber}-${row.userId}`} className={adminUi.tr}>
-                        <td className="px-3 py-2.5 font-mono text-xs text-slate-600">
+                        <td className="px-3 py-2.5 font-mono text-xs text-[#1E3A5F]">
                           {row.rowNumber}
                         </td>
                         <td className="px-3 py-2.5">
                           <p className="text-xs font-semibold text-[#0F2854]">{row.fullName}</p>
-                          <p className="text-xs text-slate-600">{row.email}</p>
+                          <p className="text-xs text-[#1E3A5F]">{row.email}</p>
                         </td>
                         <td className="px-3 py-2.5">
-                          <span className={adminUi.badgeInfo}>
+                          <span className={getAdminRoleBadgeClass(row.role)}>
                             {getAdminRoleShortLabel(row.role)}
                           </span>
                         </td>
@@ -540,7 +540,7 @@ export function AdminImportUsersDialog({
                             <div>
                               <span className="font-semibold">{row.studentCode}</span>
                               {row.username ? (
-                                <p className="text-slate-600">@{row.username}</p>
+                                <p className="text-[#1E3A5F]">@{row.username}</p>
                               ) : null}
                             </div>
                           ) : row.username ? (
@@ -551,7 +551,7 @@ export function AdminImportUsersDialog({
                         </td>
                         <td className="px-3 py-2.5 font-mono text-xs font-semibold text-[#0F2854]">
                           {showCreatedPasswords ? row.temporaryPassword : '••••••••••••'}
-                          <p className="font-sans text-[11px] font-normal text-slate-500">
+                          <p className="font-sans text-[11px] font-normal text-[#1E3A5F]">
                             {formatPasswordSource(row.passwordSource)}
                           </p>
                         </td>
@@ -563,7 +563,7 @@ export function AdminImportUsersDialog({
             ) : commitResult.skippedRows.length === 0 ? (
               <div className={adminUi.infoBox}>Không có dòng nào bị bỏ qua.</div>
             ) : (
-              <div className="max-h-72 overflow-auto rounded-xl border border-slate-300 bg-white">
+              <div className="max-h-72 overflow-auto rounded-xl border border-[#9EB7D2] bg-white">
                 <table className={cn(adminUi.table, 'min-w-[600px]')}>
                   <thead className={adminUi.thead}>
                     <tr>
@@ -576,16 +576,16 @@ export function AdminImportUsersDialog({
                   <tbody className={adminUi.tbody}>
                     {commitResult.skippedRows.map((row) => (
                       <tr key={`${row.rowNumber}-${row.email}`} className={adminUi.tr}>
-                        <td className="px-3 py-2.5 font-mono text-xs text-slate-600">
+                        <td className="px-3 py-2.5 font-mono text-xs text-[#1E3A5F]">
                           {row.rowNumber}
                         </td>
                         <td className="px-3 py-2.5">
                           <p className="text-xs font-semibold text-[#0F2854]">
                             {row.fullName || '—'}
                           </p>
-                          <p className="text-xs text-slate-600">{row.email || '—'}</p>
+                          <p className="text-xs text-[#1E3A5F]">{row.email || '—'}</p>
                         </td>
-                        <td className="px-3 py-2.5 font-mono text-xs text-slate-700">
+                        <td className="px-3 py-2.5 font-mono text-xs text-[#1E3A5F]">
                           {row.studentCode || '—'}
                         </td>
                         <td className="px-3 py-2.5 text-xs font-medium text-rose-700">
@@ -603,11 +603,11 @@ export function AdminImportUsersDialog({
           <div className="space-y-4">
             <div className="grid gap-3 sm:grid-cols-3">
               <div className={adminUi.subCard}>
-                <p className="text-xs font-medium text-slate-600">Tổng số dòng đọc được</p>
+                <p className="text-xs font-medium text-[#1E3A5F]">Tổng số dòng đọc được</p>
                 <p className="mt-1 text-2xl font-bold text-[#0F2854] tabular-nums">
                   {preview.totalRows}
                 </p>
-                <p className="mt-0.5 truncate text-xs text-slate-500">{preview.fileName}</p>
+                <p className="mt-0.5 truncate text-xs text-[#1E3A5F]">{preview.fileName}</p>
               </div>
               <div className="rounded-xl border border-emerald-300 bg-emerald-50 p-4">
                 <p className="text-xs font-medium text-emerald-800">Hợp lệ (sẽ tạo mới)</p>
@@ -664,7 +664,7 @@ export function AdminImportUsersDialog({
               </button>
             </div>
 
-            <div className="max-h-72 overflow-auto rounded-xl border border-slate-300 bg-white">
+            <div className="max-h-72 overflow-auto rounded-xl border border-[#9EB7D2] bg-white">
               <table className={cn(adminUi.table, 'min-w-[700px]')}>
                 <thead className={adminUi.thead}>
                   <tr>
@@ -679,25 +679,25 @@ export function AdminImportUsersDialog({
                 <tbody className={adminUi.tbody}>
                   {filteredPreviewRows.length === 0 ? (
                     <tr>
-                      <td colSpan={6} className="px-4 py-6 text-center text-xs text-slate-600">
+                      <td colSpan={6} className="px-4 py-6 text-center text-xs text-[#1E3A5F]">
                         Không có dòng dữ liệu nào phù hợp với bộ lọc đang chọn.
                       </td>
                     </tr>
                   ) : (
                     filteredPreviewRows.map((row) => (
                     <tr key={`${row.rowNumber}-${row.email}`} className={adminUi.tr}>
-                      <td className="px-3 py-2.5 font-mono text-xs text-slate-600">
+                      <td className="px-3 py-2.5 font-mono text-xs text-[#1E3A5F]">
                         {row.rowNumber}
                       </td>
                       <td className="px-3 py-2.5">
                         <p className="text-xs font-semibold text-[#0F2854]">
                           {row.fullName || '—'}
                         </p>
-                        <p className="text-xs text-slate-600">{row.email || '—'}</p>
+                        <p className="text-xs text-[#1E3A5F]">{row.email || '—'}</p>
                       </td>
                       <td className="px-3 py-2.5">
                         {row.role ? (
-                          <span className={adminUi.badgeInfo}>
+                          <span className={getAdminRoleBadgeClass(row.role)}>
                             {getAdminRoleShortLabel(row.role)}
                           </span>
                         ) : (
@@ -709,7 +709,7 @@ export function AdminImportUsersDialog({
                           <div>
                             <span className="font-semibold">{row.studentCode}</span>
                             {row.username ? (
-                              <p className="text-slate-600">@{row.username}</p>
+                              <p className="text-[#1E3A5F]">@{row.username}</p>
                             ) : null}
                           </div>
                         ) : row.username ? (
@@ -718,7 +718,7 @@ export function AdminImportUsersDialog({
                           '—'
                         )}
                       </td>
-                      <td className="px-3 py-2.5 text-xs text-slate-700">
+                      <td className="px-3 py-2.5 text-xs text-[#1E3A5F]">
                         {formatPasswordSource(row.passwordSource)}
                       </td>
                       <td className="px-3 py-2.5">
@@ -791,7 +791,7 @@ export function AdminImportUsersDialog({
                 {downloadingFormat === 'xlsx' ? (
                   <Loader2 className="size-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />
                 ) : (
-                  <Download className="size-4" strokeWidth={1.75} aria-hidden="true" />
+                  <Download className="size-4" strokeWidth={1.9} aria-hidden="true" />
                 )}
                 Tải file mẫu (.xlsx)
               </button>
@@ -804,7 +804,7 @@ export function AdminImportUsersDialog({
                 {downloadingFormat === 'csv' ? (
                   <Loader2 className="size-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />
                 ) : (
-                  <Download className="size-4" strokeWidth={1.75} aria-hidden="true" />
+                  <Download className="size-4" strokeWidth={1.9} aria-hidden="true" />
                 )}
                 Tải file mẫu (.csv)
               </button>
@@ -816,8 +816,8 @@ export function AdminImportUsersDialog({
               </label>
               <div
                 className={cn(
-                  'mt-1.5 rounded-xl border border-dashed border-slate-400 bg-[#f8fbfe] p-4 transition-colors',
-                  fileError && 'border-rose-400 bg-rose-50/40',
+                  'mt-1.5 rounded-xl border border-dashed border-[#7290B0] bg-[#f8fbfe] p-4 transition-colors',
+                  fileError && 'border-rose-500 bg-rose-50',
                 )}
               >
                 <input
@@ -827,7 +827,7 @@ export function AdminImportUsersDialog({
                   accept=".xlsx,.csv"
                   onChange={handleFileChange}
                   aria-invalid={Boolean(fileError)}
-                  className="block w-full text-sm text-[#0F2854] file:mr-3 file:min-h-10 file:cursor-pointer file:rounded-lg file:border file:border-[#94b8da] file:bg-white file:px-3.5 file:py-1.5 file:text-xs file:font-semibold file:text-[#1C4D8D] hover:file:bg-[#edf5fd]"
+                  className="block w-full text-sm text-[#0F2854] file:mr-3 file:min-h-10 file:cursor-pointer file:rounded-lg file:border file:border-[#7290B0] file:bg-white file:px-3.5 file:py-1.5 file:text-xs file:font-semibold file:text-[#1C4D8D] hover:file:border-[#1C4D8D] hover:file:bg-[#edf5fd]"
                 />
                 {selectedFile ? (
                   <p className="mt-2 text-xs font-medium text-emerald-800">
@@ -835,7 +835,7 @@ export function AdminImportUsersDialog({
                     {formatFileSize(selectedFile.size)})
                   </p>
                 ) : (
-                  <p className="mt-2 text-xs text-slate-600">
+                  <p className="mt-2 text-xs text-[#1E3A5F]">
                     Hỗ trợ Excel <code>.xlsx</code> hoặc <code>.csv</code> UTF-8. Dòng đầu tiên là
                     tiêu đề cột.
                   </p>
@@ -871,7 +871,7 @@ export function AdminImportUsersDialog({
                   aria-label={showDefaultPassword ? 'Ẩn mật khẩu mặc định' : 'Hiện mật khẩu mặc định'}
                   aria-pressed={showDefaultPassword}
                   onClick={() => setShowDefaultPassword((visible) => !visible)}
-                  className="absolute top-1/2 right-1.5 flex size-9 -translate-y-1/2 items-center justify-center rounded-lg text-slate-600 transition-colors hover:bg-[#E7F3FB] hover:text-[#1C4D8D] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#1C4D8D] motion-reduce:transition-none"
+                  className="absolute top-1/2 right-1.5 flex size-9 -translate-y-1/2 items-center justify-center rounded-lg text-[#1E3A5F] transition-colors hover:bg-[#E7F3FB] hover:text-[#1C4D8D] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#1C4D8D] motion-reduce:transition-none"
                 >
                   {showDefaultPassword ? (
                     <EyeOff className="size-4" aria-hidden="true" />

@@ -33,8 +33,8 @@ public sealed class QuestionBankDualTrackTests
     public async Task Create_NeverAutoApprovesDraft_AndLeavesApprovalTimeNull_AcrossRoles(string scope, string role)
     {
         using var context = CreateDbContext();
-        var (actor, course, _, _) = await SeedEntitiesAsync(context, role);
-        var command = CreateCommand(course.Id, actor.Id, usageScope: scope) with { ApprovedBy = actor.Id };
+        var (actor, course, clo, _) = await SeedEntitiesAsync(context, role);
+        var command = CreateCommand(course.Id, actor.Id, usageScope: scope, cloId: clo.Id) with { ApprovedBy = actor.Id };
         var created = await new CreateDraftQuestionCommandHandler(context).Handle(command, default);
         created.IsSuccess.Should().BeTrue(created.Error);
         context.ChangeTracker.Clear();
@@ -200,10 +200,10 @@ public sealed class QuestionBankDualTrackTests
     public async Task Handle_ScopePractice_ShouldOnlyCreatePracticeQuestion_AndNeverExamQuestion()
     {
         using var context = CreateDbContext();
-        var (lecturer, course, _, _) = await SeedEntitiesAsync(context);
+        var (lecturer, course, clo, _) = await SeedEntitiesAsync(context);
         var handler = new CreateDraftQuestionCommandHandler(context);
 
-        var command = CreateCommand(course.Id, lecturer.Id, usageScope: "practice");
+        var command = CreateCommand(course.Id, lecturer.Id, usageScope: "practice", cloId: clo.Id);
 
         var result = await handler.Handle(command, CancellationToken.None);
 
@@ -228,10 +228,10 @@ public sealed class QuestionBankDualTrackTests
     public async Task Handle_ScopeExam_ShouldOnlyCreateExamQuestion_AndNeverPracticeQuestion(string scope)
     {
         using var context = CreateDbContext();
-        var (lecturer, course, _, _) = await SeedEntitiesAsync(context);
+        var (lecturer, course, clo, _) = await SeedEntitiesAsync(context);
         var handler = new CreateDraftQuestionCommandHandler(context);
 
-        var command = CreateCommand(course.Id, lecturer.Id, usageScope: scope);
+        var command = CreateCommand(course.Id, lecturer.Id, usageScope: scope, cloId: clo.Id);
 
         var result = await handler.Handle(command, CancellationToken.None);
 
@@ -257,10 +257,10 @@ public sealed class QuestionBankDualTrackTests
     public async Task Handle_ScopeBoth_ShouldRejectAndNotCreateAnyQuestion(string scope)
     {
         using var context = CreateDbContext();
-        var (lecturer, course, _, _) = await SeedEntitiesAsync(context);
+        var (lecturer, course, clo, _) = await SeedEntitiesAsync(context);
         var handler = new CreateDraftQuestionCommandHandler(context);
 
-        var command = CreateCommand(course.Id, lecturer.Id, usageScope: scope);
+        var command = CreateCommand(course.Id, lecturer.Id, usageScope: scope, cloId: clo.Id);
 
         var result = await handler.Handle(command, CancellationToken.None);
 
@@ -514,10 +514,10 @@ public sealed class QuestionBankDualTrackTests
     public async Task Handle_Should_Reject_When_Rubric_Total_Not_10_00()
     {
         using var context = CreateDbContext();
-        var (lecturer, course, _, _) = await SeedEntitiesAsync(context);
+        var (lecturer, course, clo, _) = await SeedEntitiesAsync(context);
         var handler = new CreateDraftQuestionCommandHandler(context);
 
-        var command = CreateCommand(course.Id, lecturer.Id, totalRubricScore: 9.50m);
+        var command = CreateCommand(course.Id, lecturer.Id, totalRubricScore: 9.50m, cloId: clo.Id);
 
         var result = await handler.Handle(command, CancellationToken.None);
 
@@ -529,10 +529,10 @@ public sealed class QuestionBankDualTrackTests
     public async Task Handle_Should_Reject_When_ModelAnswer_Is_Under_50_Characters()
     {
         using var context = CreateDbContext();
-        var (lecturer, course, _, _) = await SeedEntitiesAsync(context);
+        var (lecturer, course, clo, _) = await SeedEntitiesAsync(context);
         var handler = new CreateDraftQuestionCommandHandler(context);
 
-        var command = CreateCommand(course.Id, lecturer.Id, sampleAnswer: "Dưới 50 ký tự.");
+        var command = CreateCommand(course.Id, lecturer.Id, sampleAnswer: "Dưới 50 ký tự.", cloId: clo.Id);
 
         var result = await handler.Handle(command, CancellationToken.None);
 

@@ -304,24 +304,28 @@ public sealed class AdminNotificationsAndPasswordResetTests
         });
         await db.SaveChangesAsync();
 
-        // Explicitly pass Guid.Empty on create -> must keep DepartmentHeadUserId == null despite SE AcademicProgram fallback
+        // Explicitly pass Guid.Empty on create -> DB keeps course.DepartmentHeadUserId == null while DTO reflects EffectiveDepartmentHead from SE program
         var created = await new CreateCourseCommandHandler(db).Handle(
             new CreateCourseCommand("PRN231", "Cross Platform .NET", 3, "Desc", Guid.Empty, 4, 30, 5, true, semesterId, adminId),
             CancellationToken.None);
         created.IsSuccess.Should().BeTrue();
-        created.Value!.DepartmentHeadUserId.Should().BeNull();
+        (await db.Courses.AsNoTracking().SingleAsync(c => c.Id == created.Value!.Id)).DepartmentHeadUserId.Should().BeNull();
+        created.Value!.DepartmentHeadUserId.Should().Be(deptHeadId);
+        created.Value.DepartmentHeadName.Should().Be("Truong Bo Mon");
 
         var assigned = await new AssignDepartmentHeadCommandHandler(db, new AssignDepartmentHeadCommandValidator()).Handle(
             new AssignDepartmentHeadCommand(created.Value.Id, deptHeadId, "admin", adminId),
             CancellationToken.None);
         assigned.IsSuccess.Should().BeTrue();
 
-        // Update: unassign DepartmentHead via Guid.Empty AND toggle IsActive = false -> syncs CourseOffering.IsEnabled = false & logs pre-mutation OldValues
+        // Update: unassign course.DepartmentHeadUserId via Guid.Empty AND toggle IsActive = false -> DB column cleared while DTO still reflects EffectiveDepartmentHead from SE program
         var updated = await new UpdateCourseCommandHandler(db).Handle(
             new UpdateCourseCommand(created.Value.Id, "PRN231", "Cross Platform .NET 8", 3, "Updated", Guid.Empty, 5, 30, 5, false, semesterId, adminId),
             CancellationToken.None);
         updated.IsSuccess.Should().BeTrue();
-        updated.Value!.DepartmentHeadUserId.Should().BeNull();
+        (await db.Courses.AsNoTracking().SingleAsync(c => c.Id == created.Value.Id)).DepartmentHeadUserId.Should().BeNull();
+        updated.Value!.DepartmentHeadUserId.Should().Be(deptHeadId);
+        updated.Value.DepartmentHeadName.Should().Be("Truong Bo Mon");
         updated.Value.IsActive.Should().BeFalse();
 
         var offering = await db.CourseOfferings.SingleAsync(co => co.CourseId == created.Value.Id && co.SemesterId == semesterId);

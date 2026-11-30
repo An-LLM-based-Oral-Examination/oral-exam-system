@@ -15,19 +15,19 @@ const TONE_STYLE: Record<
 > = {
   info: {
     eyebrow: 'Thông báo',
-    iconWrap: 'border border-[#82aedb]/55 bg-[#F4FBFD] text-[#1C4D8D]',
+    iconWrap: 'border border-[#9EB7D2] bg-[#F4FBFD] text-[#1C4D8D]',
     confirm: ds.primaryButton,
     icon: Info,
   },
   warning: {
     eyebrow: 'Cảnh báo',
-    iconWrap: 'border border-[#f3ddb0] bg-[#fff8eb] text-[#9a6b12]',
+    iconWrap: 'border border-[#f3ddb0] bg-[#fff8eb] text-[#855209]',
     confirm: ds.primaryButton,
     icon: AlertTriangle,
   },
   danger: {
     eyebrow: 'Cần xác nhận',
-    iconWrap: 'border border-[#f3c2c8] bg-[#fdecec] text-[#c2415b]',
+    iconWrap: 'border border-[#f3c2c8] bg-[#fdecec] text-[#b8344b]',
     confirm:
       'inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-[#c2415b] px-4 text-sm font-bold text-white shadow-[0_8px_16px_rgba(194,65,91,0.22)] transition duration-200 hover:-translate-y-0.5 hover:bg-[#a4334b] hover:shadow-[0_12px_22px_rgba(164,51,75,0.28)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#c2415b] disabled:pointer-events-none disabled:opacity-45 motion-reduce:transform-none',
     icon: AlertTriangle,
@@ -76,18 +76,18 @@ export function ConfirmDialog({
 
   const calmIconWrap =
     tone === 'danger'
-      ? 'border border-[#f3c2c8] bg-[#fdecec] text-[#c2415b]'
+      ? 'border border-[#f3c2c8] bg-[#fdecec] text-[#b8344b]'
       : tone === 'warning'
-        ? 'border border-[#f3ddb0] bg-[#fff8eb] text-[#9a6b12]'
-        : 'border border-[#0F2854]/10 bg-[#F4FBFD] text-[#1C4D8D]'
+        ? 'border border-[#f3ddb0] bg-[#fff8eb] text-[#855209]'
+        : 'border border-[#CBD8E6] bg-[#F4FBFD] text-[#1C4D8D]'
 
   const calmCancelClass =
-    'inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl border border-[#0F2854]/15 bg-white px-4 text-xs font-medium text-[#5b6b84] transition-colors duration-150 hover:bg-[#F4FBFD] hover:text-[#0F2854] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] disabled:pointer-events-none disabled:opacity-45 motion-reduce:transition-none'
+    'inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl border border-[#7290B0] bg-white px-4 text-sm font-semibold text-[#1E3A5F] transition-colors duration-150 hover:bg-[#F4FBFD] hover:text-[#0F2854] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] disabled:pointer-events-none disabled:opacity-45 motion-reduce:transition-none'
 
   const calmConfirmClass =
     tone === 'danger'
-      ? 'inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-[#c2415b] px-4 text-xs font-medium text-white transition-colors duration-150 hover:bg-[#a4334b] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#c2415b] disabled:pointer-events-none disabled:opacity-45 motion-reduce:transition-none'
-      : 'inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-[#1C4D8D] px-4 text-xs font-medium text-white transition-colors duration-150 hover:bg-[#0F2854] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] disabled:pointer-events-none disabled:opacity-45 motion-reduce:transition-none'
+      ? 'inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-[#c2415b] px-4 text-sm font-semibold text-white transition-colors duration-150 hover:bg-[#a4334b] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#c2415b] disabled:pointer-events-none disabled:opacity-45 motion-reduce:transition-none'
+      : 'inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-[#1C4D8D] px-4 text-sm font-semibold text-white transition-colors duration-150 hover:bg-[#0F2854] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] disabled:pointer-events-none disabled:opacity-45 motion-reduce:transition-none'
 
   const pendingRef = useRef(pending)
 
@@ -150,7 +150,7 @@ export function ConfirmDialog({
         aria-labelledby="confirm-dialog-title"
         className={cn(
           isCalm
-            ? 'flex w-full max-w-md flex-col overflow-hidden rounded-2xl border border-[#0F2854]/12 bg-white shadow-[0_20px_50px_rgba(15,40,84,0.16)]'
+            ? 'flex w-full max-w-md flex-col overflow-hidden rounded-2xl border border-[#94A3B8] bg-white shadow-[0_16px_40px_rgba(15,40,84,0.16)]'
             : cn(overlay.panelCompact, 'max-w-md'),
           'focus:outline-none',
         )}
@@ -163,14 +163,14 @@ export function ConfirmDialog({
                 isCalm ? cn('rounded-xl', calmIconWrap) : cn('rounded-2xl', style.iconWrap),
               )}
             >
-              <Glyph className="size-5" strokeWidth={1.5} aria-hidden="true" />
+              <Glyph className="size-5" strokeWidth={1.9} aria-hidden="true" />
             </span>
             <div className="min-w-0 flex-1 pt-0.5">
               <p
                 className={cn(
                   isCalm
-                    ? 'text-xs font-medium text-[#5b6b84]'
-                    : 'text-xs font-bold tracking-[0.08em] text-[#5b6b84] uppercase',
+                    ? 'text-xs font-medium text-[#1E3A5F]'
+                    : 'text-xs font-bold tracking-[0.08em] text-[#1E3A5F] uppercase',
                   'wrap-anywhere',
                 )}
               >
@@ -191,7 +191,7 @@ export function ConfirmDialog({
               onClose={() => dismissRef.current()}
               busy={pending}
               className={
-                isCalm ? 'rounded-xl border-[#0F2854]/15 hover:bg-[#F4FBFD]' : 'rounded-full'
+                isCalm ? 'rounded-xl border-[#7290B0] hover:bg-[#F4FBFD]' : 'rounded-full'
               }
             />
           </div>
@@ -199,7 +199,7 @@ export function ConfirmDialog({
         {(message || children) && (
           <div className="dialog-fields space-y-2.5 p-3.5">
             {message && (
-              <p className="text-sm leading-relaxed [overflow-wrap:anywhere] break-words text-[#5b6b84]">
+              <p className="text-sm leading-relaxed [overflow-wrap:anywhere] break-words text-[#1E3A5F]">
                 {message}
               </p>
             )}
