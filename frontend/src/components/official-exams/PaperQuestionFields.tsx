@@ -1,5 +1,5 @@
 import { QuestionDifficultyBadge } from './QuestionDifficultyBadge'
-import { useRef, useState } from 'react'
+import { useRef, useState, type ClipboardEvent } from 'react'
 import {
   ArrowLeft,
   ArrowRight,
@@ -18,6 +18,8 @@ import { fieldInvalidClass, fieldLabelClass } from '@/components/common/formFiel
 import { TextareaField } from '@/components/common/TextareaField'
 import { FilterDropMenu } from '@/components/common/FilterDropMenu'
 import { QuestionImage } from '@/components/question/QuestionImage'
+import { roundWeight } from '@/lib/questionValidation'
+import { extractClipboardImageFile, useDocumentImagePaste } from '@/lib/questionImageClipboard'
 import { questionService } from '@/services/question.service'
 import { preparationError } from '@/lib/examPreparation'
 import {
@@ -52,6 +54,7 @@ export function PaperQuestionFields({
 }) {
   const q = slot.question
   const readOnly = q.origin === 'bank'
+  const canEditImage = q.origin === 'manual'
   const [touchedFields, setTouchedFields] = useState<Record<string, boolean>>({})
   const validation = questionErrors(q, clos)
   const errors = {
@@ -61,19 +64,24 @@ export function PaperQuestionFields({
   const touch = (key: string) => setTouchedFields((old) => ({ ...old, [key]: true }))
 
   const fileRef = useRef<HTMLInputElement>(null)
+  const pasteScopeRef = useRef<HTMLElement>(null)
+  const isUploadingRef = useRef(false)
   const [imageError, setImageError] = useState('')
   const update = (patch: Partial<PaperQuestionDraft>) =>
     onChange({ ...q, ...patch, persisted: false })
   const clo = clos.find((c) => c.id === q.cloId)
   async function upload(file?: File) {
-    if (!file) return
+    if (!file || !canEditImage || busy || isUploadingRef.current) return
+    const normalizedType = file.type.toLowerCase()
     if (
-      !['image/jpeg', 'image/png', 'image/webp'].includes(file.type) ||
+      !['image/jpeg', 'image/jpg', 'image/png', 'image/webp'].includes(normalizedType) ||
       file.size > 5 * 1024 * 1024
     ) {
       setImageError('Chọn ảnh PNG, JPG hoặc WebP, tối đa 5 MB.')
+      if (fileRef.current) fileRef.current.value = ''
       return
     }
+    isUploadingRef.current = true
     onUploading(true)
     setImageError('')
     try {
@@ -82,10 +90,21 @@ export function PaperQuestionFields({
     } catch (failure) {
       setImageError(preparationError(failure))
     } finally {
+      isUploadingRef.current = false
       onUploading(false)
       if (fileRef.current) fileRef.current.value = ''
     }
   }
+  function handleImagePaste(event: ClipboardEvent<HTMLElement>) {
+    if (!canEditImage || busy || isUploadingRef.current) return
+    const file = extractClipboardImageFile(event)
+    if (!file) return
+    event.preventDefault()
+    void upload(file)
+  }
+  useDocumentImagePaste(canEditImage && slot.step === 1 && !busy, pasteScopeRef, (file) => {
+    void upload(file)
+  })
   const total = q.rubric.criteria.reduce((sum, c) => sum + c.maxScore, 0)
   return (
     <div className="min-w-0 space-y-3">
@@ -104,7 +123,7 @@ export function PaperQuestionFields({
             type="button"
             onClick={onClear}
             disabled={busy}
-            className="ml-auto inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-xl border border-[#efbdc6] bg-[#fff1f2] px-3 text-xs font-bold text-[#c2415b] transition-colors hover:border-[#c2415b] hover:bg-[#ffe4e8] focus-visible:outline-2 focus-visible:outline-[#c2415b] disabled:opacity-45"
+            className="ml-auto inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-xl border border-rose-500 bg-[#fff1f2] px-3 text-xs font-bold text-[#b8344b] transition-colors hover:border-[#b8344b] hover:bg-[#ffe4e8] focus-visible:outline-2 focus-visible:outline-[#b8344b] disabled:opacity-45"
           >
             <Trash2 className="size-3.5" aria-hidden="true" /> Xóa
           </button>
@@ -126,7 +145,7 @@ export function PaperQuestionFields({
           <>
             <div
               className={cn(
-                'grid min-w-0 gap-3 rounded-2xl border border-[#82aedb]/55 bg-white p-3 sm:grid-cols-[minmax(0,7fr)_minmax(0,3fr)] sm:p-4',
+                'grid min-w-0 gap-3 rounded-2xl border border-[#9EB7D2] bg-white p-3 sm:grid-cols-[minmax(0,7fr)_minmax(0,3fr)] sm:p-4',
                 ds.panelShadow,
               )}
             >
@@ -148,7 +167,7 @@ export function PaperQuestionFields({
                 />
                 <FieldError message={errors.cloId} />
                 {clo && (
-                  <p className="mt-1.5 text-xs text-[#5b6b84]">
+                  <p className="mt-1.5 text-xs text-[#1E3A5F]">
                     Bloom mục tiêu của CLO:{' '}
                     <span className="font-semibold text-[#1C4D8D]">{clo.bloomLevel}</span> · Thông
                     tin tham khảo
@@ -171,8 +190,10 @@ export function PaperQuestionFields({
               </div>
             </div>
             <section
+              ref={pasteScopeRef}
+              onPaste={handleImagePaste}
               className={cn(
-                'mb-2! min-w-0 space-y-3 rounded-2xl border border-[#82aedb]/55 bg-white p-3 sm:p-4',
+                'mb-2! min-w-0 space-y-3 rounded-2xl border border-[#9EB7D2] bg-white p-3 sm:p-4',
                 ds.panelShadow,
               )}
             >
@@ -210,7 +231,7 @@ export function PaperQuestionFields({
                   imageAlt={q.imageDescription || 'Ảnh câu hỏi'}
                 />
               )}
-              {!readOnly && (
+              {canEditImage ? (
                 <div>
                   <input
                     ref={fileRef}
@@ -229,7 +250,9 @@ export function PaperQuestionFields({
                       {q.imageUrl ? 'Đổi ảnh' : 'Thêm ảnh'}
                     </button>
                     {!q.imageUrl && (
-                      <span className="text-xs text-slate-600">PNG, JPG, WebP · tối đa 5 MB</span>
+                      <span className="text-xs text-[#1E3A5F]">
+                        PNG, JPG, WebP · tối đa 5 MB · Dán ảnh bằng Ctrl+V
+                      </span>
                     )}
                     {q.imageUrl && (
                       <button
@@ -241,17 +264,38 @@ export function PaperQuestionFields({
                       </button>
                     )}
                   </div>
-                  <FieldError message={imageError} />
+                  <FieldError message={imageError || errors.imageUrl} />
                 </div>
+              ) : (
+                !readOnly && (
+                  <div className="space-y-2">
+                    <p className="text-xs text-[#1E3A5F]">
+                      Câu hỏi nguồn AI không hỗ trợ đính kèm hình ảnh.
+                    </p>
+                    {(q.imageUrl || q.imageDescription) && (
+                      <button
+                        type="button"
+                        className={ds.outlineButton}
+                        onClick={() => update({ imageUrl: '', imageDescription: '' })}
+                      >
+                        Bỏ ảnh
+                      </button>
+                    )}
+                    <FieldError message={errors.imageUrl} />
+                  </div>
+                )
               )}
-              {q.imageUrl && (
+              {q.imageUrl && (canEditImage || readOnly) && (
                 <TextareaField
                   label="Mô tả ảnh"
                   value={q.imageDescription}
                   readOnly={readOnly}
+                  maxLength={2000}
                   rows={2}
                   placeholder="Mô tả nội dung trong ảnh"
+                  onBlur={() => touch('imageDescription')}
                   onChange={(e) => update({ imageDescription: e.target.value })}
+                  error={errors.imageDescription}
                 />
               )}
               <label className="block min-w-0">
@@ -261,11 +305,11 @@ export function PaperQuestionFields({
                     fieldLabelClass(Boolean(errors.sampleAnswer)),
                   )}
                 >
-                  Model Answer
+                  Đáp án mẫu
                   <span
                     className={cn(
                       'normal-case',
-                      q.sampleAnswer.trim().length >= 50 ? 'text-[#168367]' : 'text-[#b03a46]',
+                      q.sampleAnswer.trim().length >= 50 ? 'text-[#0f765b]' : 'text-[#b03a46]',
                     )}
                   >
                     {q.sampleAnswer.trim().length}/50 ký tự tối thiểu
@@ -278,10 +322,10 @@ export function PaperQuestionFields({
                   onChange={(e) => update({ sampleAnswer: e.target.value })}
                   placeholder="Câu trả lời chuẩn mực dùng làm mốc chấm..."
                   onBlur={() => touch('sampleAnswer')}
-                  aria-label="Model Answer"
+                  aria-label="Đáp án mẫu"
                   aria-invalid={Boolean(errors.sampleAnswer)}
                   className={cn(
-                    'mt-1.5 [field-sizing:content] min-h-[calc(2lh+1.25rem+2px)] w-full max-w-full min-w-0 resize-y rounded-xl border border-[#4988C4] bg-white px-3 py-2.5 text-sm leading-relaxed text-[#0F2854] transition outline-none focus:border-[#4988C4] focus:ring-2 focus:ring-[#4988C4]/30',
+                    'mt-1.5 [field-sizing:content] min-h-[calc(2lh+1.25rem+2px)] w-full max-w-full min-w-0 resize-y rounded-xl border border-[#4988C4] bg-white px-3 py-2.5 text-sm leading-relaxed text-[#0F2854] placeholder:text-[#27476E] transition outline-none focus:border-[#4988C4] focus:ring-2 focus:ring-[#4988C4]/30',
                     errors.sampleAnswer && fieldInvalidClass,
                   )}
                 />
@@ -321,14 +365,14 @@ export function PaperQuestionFields({
               </summary>
               <div className="space-y-1 border-t border-[#c4d8ec] p-3 [overflow-wrap:anywhere]">
                 <h3 className="text-sm font-bold text-[#0F2854]">{q.title}</h3>
-                <p className="text-sm whitespace-pre-wrap text-slate-700">{q.content}</p>
+                <p className="text-sm whitespace-pre-wrap text-[#0F2854]">{q.content}</p>
                 <QuestionImage
                   imageUrl={q.imageUrl}
                   imageAlt={q.imageDescription || 'Ảnh câu hỏi'}
                 />
                 <div className="space-y-1 rounded-lg bg-[#E7F3FB] p-2.5">
                   <h4 className="text-xs font-bold text-[#0F2854]">Đáp án mẫu</h4>
-                  <p className="text-sm whitespace-pre-wrap text-slate-700">{q.sampleAnswer}</p>
+                  <p className="text-sm whitespace-pre-wrap text-[#0F2854]">{q.sampleAnswer}</p>
                 </div>
               </div>
             </details>
@@ -344,7 +388,7 @@ export function PaperQuestionFields({
                   <h4 className="text-sm font-bold text-[#0F2854] sm:text-base">
                     Tiêu chí chấm điểm
                   </h4>
-                  <p className="mt-0.5 text-xs text-[#5b6b84]">
+                  <p className="mt-0.5 text-xs text-[#1E3A5F]">
                     Tối thiểu hai tiêu chí, tổng điểm bằng chính xác 10.0.
                   </p>
                 </div>
@@ -365,7 +409,7 @@ export function PaperQuestionFields({
                   {!readOnly && (
                     <button
                       type="button"
-                      className="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-xl border border-[#82aedb]/55 bg-[#4988C4]/16 px-3 text-xs font-bold text-[#5b6b84] transition duration-200 hover:-translate-y-0.5 hover:bg-[#f0f4fb] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] enabled:hover:border-[#1C4D8D] motion-reduce:transform-none"
+                      className="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-xl border border-[#4988C4] bg-[#4988C4]/16 px-3 text-xs font-bold text-[#1E3A5F] transition duration-200 hover:-translate-y-0.5 hover:bg-[#f0f4fb] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] enabled:hover:border-[#1C4D8D] motion-reduce:transform-none"
                       onClick={() =>
                         update({
                           rubric: {
@@ -400,6 +444,7 @@ export function PaperQuestionFields({
                     onBlur={() => touch('rubricName')}
                     aria-invalid={Boolean(errors.rubricName)}
                     readOnly={readOnly}
+                    maxLength={200}
                     placeholder="Ví dụ: Rubric đánh giá kiến trúc"
                     onChange={(e) => update({ rubric: { ...q.rubric, name: e.target.value } })}
                   />
@@ -426,7 +471,7 @@ export function PaperQuestionFields({
                         ? true
                         : undefined
                     }
-                    className="min-w-0 rounded-2xl border border-[#82aedb]/55 bg-white p-3.5"
+                    className="min-w-0 rounded-2xl border border-[#9EB7D2] bg-white p-3.5"
                   >
                     <summary className="cursor-pointer rounded-lg py-1 pr-10 text-sm font-semibold wrap-anywhere text-[#0F2854]">
                       {c.criterionName || `Tiêu chí ${i + 1}`} · {c.maxScore} điểm
@@ -445,6 +490,7 @@ export function PaperQuestionFields({
                           aria-invalid={Boolean(errors[`criterion-${i}-name`])}
                           value={c.criterionName}
                           readOnly={readOnly}
+                          maxLength={200}
                           placeholder="Tên tiêu chí đánh giá"
                           onChange={(e) =>
                             update({
@@ -467,7 +513,7 @@ export function PaperQuestionFields({
                           type="number"
                           min={0.1}
                           max={10}
-                          step={0.1}
+                          step={0.01}
                           className={cn(
                             'mt-1 min-h-10 w-full max-w-full min-w-0 rounded-xl border border-[#4988C4] bg-white px-2 text-center font-mono text-sm font-black outline-none focus:border-[#4988C4] focus:ring-2 focus:ring-[#4988C4]/30',
                             errors[`criterion-${i}-score`] && fieldInvalidClass,
@@ -479,7 +525,8 @@ export function PaperQuestionFields({
                           }}
                           value={c.maxScore}
                           readOnly={readOnly}
-                          onChange={(e) =>
+                          onChange={(e) => {
+                            const nextScore = Number(e.target.value)
                             update({
                               rubric: {
                                 ...q.rubric,
@@ -487,14 +534,14 @@ export function PaperQuestionFields({
                                   n === i
                                     ? {
                                         ...x,
-                                        maxScore: Number(e.target.value),
-                                        weight: Number(e.target.value) / 10,
+                                        maxScore: nextScore,
+                                        weight: roundWeight(nextScore),
                                       }
                                     : x,
                                 ),
                               },
                             })
-                          }
+                          }}
                         />
                         <FieldError message={errors[`criterion-${i}-score`]} />
                       </label>
@@ -524,7 +571,7 @@ export function PaperQuestionFields({
                     {!readOnly && (
                       <button
                         type="button"
-                        className="flex size-8 items-center justify-center rounded-lg border border-red-200 bg-red-50 text-red-700 transition-colors focus-visible:outline-2 focus-visible:outline-[#b43d49] enabled:hover:border-red-500 enabled:hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-35"
+                        className="flex size-8 items-center justify-center rounded-lg border border-rose-500 bg-red-50 text-red-700 transition-colors focus-visible:outline-2 focus-visible:outline-[#b43d49] enabled:hover:border-red-500 enabled:hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-35"
                         disabled={busy || q.rubric.criteria.length <= 2}
                         aria-label={`Xóa tiêu chí ${i + 1}`}
                         onClick={() =>

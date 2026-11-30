@@ -196,6 +196,7 @@ function FormDialogContent({
   const autoId = useId()
   const titleId = titleIdProp ?? labelledBy ?? autoId
   const dialogRef = useRef<HTMLDivElement>(null)
+  const pointerDownStartedInsideRef = useRef(false)
   useOverlayChrome({ onClose, containerRef: dialogRef, busy, lockScroll })
 
   const hasChrome = title != null || eyebrow != null || Icon != null || iconNode != null
@@ -209,7 +210,16 @@ function FormDialogContent({
       )}
       role="presentation"
       data-space-ignore="true"
+      onMouseDown={(event) => {
+        pointerDownStartedInsideRef.current = event.target !== event.currentTarget
+      }}
+      onPointerDown={(event) => {
+        pointerDownStartedInsideRef.current = event.target !== event.currentTarget
+      }}
       onClick={(event) => {
+        const startedInside = pointerDownStartedInsideRef.current
+        pointerDownStartedInsideRef.current = false
+        if (startedInside) return
         if (event.target === event.currentTarget && !busy) onClose()
       }}
     >
@@ -340,6 +350,7 @@ function BareDialogContent({
   label,
 }: Omit<BareDialogProps, 'open'>) {
   const dialogRef = useRef<HTMLDivElement>(null)
+  const pointerDownStartedInsideRef = useRef(false)
   useOverlayChrome({ onClose, containerRef: dialogRef, busy, lockScroll })
 
   return (
@@ -347,7 +358,16 @@ function BareDialogContent({
       className={cn(overlay.scrim, overlay.z.modal)}
       role="presentation"
       data-space-ignore="true"
+      onMouseDown={(event) => {
+        pointerDownStartedInsideRef.current = event.target !== event.currentTarget
+      }}
+      onPointerDown={(event) => {
+        pointerDownStartedInsideRef.current = event.target !== event.currentTarget
+      }}
       onClick={(event) => {
+        const startedInside = pointerDownStartedInsideRef.current
+        pointerDownStartedInsideRef.current = false
+        if (startedInside) return
         if (event.target === event.currentTarget && !busy) onClose()
       }}
     >
@@ -368,6 +388,7 @@ function BareDialogContent({
 interface SideDrawerProps {
   open?: boolean
   onClose: () => void
+  busy?: boolean
   titleId?: string
   eyebrow?: ReactNode
   title?: ReactNode
@@ -391,6 +412,7 @@ export function SideDrawer({ open = true, ...props }: SideDrawerProps) {
 
 function SideDrawerContent({
   onClose,
+  busy = false,
   titleId: titleIdProp,
   eyebrow,
   title,
@@ -408,7 +430,7 @@ function SideDrawerContent({
   const autoId = useId()
   const titleId = titleIdProp ?? autoId
   const drawerRef = useRef<HTMLElement>(null)
-  useOverlayChrome({ onClose, containerRef: drawerRef, lockScroll })
+  useOverlayChrome({ onClose, containerRef: drawerRef, busy, lockScroll })
 
   const width = size === '2xl' ? 'max-w-2xl' : size === 'lg' ? 'max-w-lg' : 'max-w-xl'
 
@@ -416,8 +438,11 @@ function SideDrawerContent({
     <>
       <button
         type="button"
-        className={cn(overlay.scrimDrawer, overlay.z.drawer)}
-        onClick={onClose}
+        disabled={busy}
+        className={cn(overlay.scrimDrawer, overlay.z.drawer, busy && 'cursor-wait')}
+        onClick={() => {
+          if (!busy) onClose()
+        }}
         aria-label="Đóng bảng chi tiết"
       />
       <aside
@@ -454,7 +479,7 @@ function SideDrawerContent({
               </div>
               <div className="flex shrink-0 items-center gap-1.5">
                 {actions}
-                <OverlayCloseButton onClose={onClose} />
+                <OverlayCloseButton onClose={onClose} busy={busy} />
               </div>
             </div>
           )}

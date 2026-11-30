@@ -1,7 +1,7 @@
 import { SearchField } from '@/components/common/SearchField'
 import { useSearchInput } from '@/hooks/useSearchInput'
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Link, useSearchParams } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import {
   AlertCircle,
   ArrowRight,
@@ -30,6 +30,7 @@ import { fieldInvalidClass, fieldLabelClass } from '@/components/common/formFiel
 import { StatusToast } from '@/components/common/toast'
 import { toast } from '@/components/common/toastStore'
 import { useAuth } from '@/hooks/useAuth'
+import { shouldIgnoreRowClick } from '@/lib/interactiveRow'
 import { cn } from '@/lib/utils'
 import { isPublishedOfficialTicket } from '@/lib/officialExamStatus'
 import { DialogFooter, FormDialog } from '@/design/overlays'
@@ -762,6 +763,7 @@ export function InClassHistoryDetailView({
 }
 
 function LiveExamHistoryPage() {
+  const navigate = useNavigate()
   const { user } = useAuth()
   const userId = user?.id
   const [searchParams, setSearchParams] = useSearchParams()
@@ -1533,10 +1535,25 @@ function LiveExamHistoryPage() {
               />
             </div>
           ) : (
-            filteredRows.map((row) => (
+            filteredRows.map((row) => {
+              const isInProgressMock =
+                row.category === 'mock' && row.statusRaw.toLowerCase() === 'in_progress'
+              const canActivateRow = isInProgressMock ? Boolean(row.continueUrl) : true
+              return (
               <article
                 key={row.uid}
-                className="flex flex-col justify-between gap-4 p-4 transition hover:bg-[#F4FBFD] sm:flex-row sm:items-center sm:px-6"
+                onClick={(event) => {
+                  if (!canActivateRow || shouldIgnoreRowClick(event)) return
+                  if (isInProgressMock && row.continueUrl) {
+                    navigate(row.continueUrl)
+                    return
+                  }
+                  void openDetailModal(row.category, row.rawId)
+                }}
+                className={cn(
+                  'flex flex-col justify-between gap-4 p-4 transition sm:flex-row sm:items-center sm:px-6',
+                  canActivateRow && 'cursor-pointer hover:bg-[#EBF5FC]',
+                )}
               >
                 <div className="flex min-w-0 flex-1 items-start gap-3.5">
                   <span
@@ -1606,7 +1623,7 @@ function LiveExamHistoryPage() {
                     </p>
                   </div>
 
-                  <div className="flex items-center gap-2">
+                  <div data-row-click-ignore="true" className="flex items-center gap-2">
                     {row.canContinue && row.continueUrl && (
                       <Link
                         to={row.continueUrl}
@@ -1630,7 +1647,8 @@ function LiveExamHistoryPage() {
                   </div>
                 </div>
               </article>
-            ))
+              )
+            })
           )}
         </div>
       </section>

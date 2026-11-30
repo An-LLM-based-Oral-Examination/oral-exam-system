@@ -477,6 +477,7 @@ export const PracticeSessionPage: React.FC = () => {
   const hasOpenFullSessionScorecardRef = useRef(false)
   const pendingSkipFollowUpRef = useRef(false)
   const runtimeRef = useRef<StoredPracticeRuntime | null>(runtime)
+  const backdropPointerDownInsideRef = useRef(false)
   const activeResolvedAnswerIdRef = useRef<string | null>(
     runtime?.resolvedAnswer?.answerId ?? null,
   )
@@ -2533,7 +2534,29 @@ export const PracticeSessionPage: React.FC = () => {
           : 'Nội dung sẽ được gửi trực tiếp để AI chấm sau khi bạn xác nhận.'
 
   return (
-    <div className="fixed inset-0 z-[70] flex items-center justify-center overflow-hidden bg-[#6f8099]/70 p-3 font-sans text-[#0F2854] sm:p-4">
+    <div
+      onMouseDown={(event) => {
+        backdropPointerDownInsideRef.current = event.target !== event.currentTarget
+      }}
+      onPointerDown={(event) => {
+        backdropPointerDownInsideRef.current = event.target !== event.currentTarget
+      }}
+      onClick={(event) => {
+        const startedInside = backdropPointerDownInsideRef.current
+        backdropPointerDownInsideRef.current = false
+        if (startedInside) return
+        if (
+          event.target === event.currentTarget &&
+          !isCompleting &&
+          !isRecording &&
+          !isSubmitting &&
+          !isTranscribing
+        ) {
+          openStopConfirmation()
+        }
+      }}
+      className="fixed inset-0 z-[70] flex items-center justify-center overflow-hidden bg-[#6f8099]/70 p-3 font-sans text-[#0F2854] sm:p-4"
+    >
       <div
         role="dialog"
         aria-modal="true"

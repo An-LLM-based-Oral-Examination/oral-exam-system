@@ -3,6 +3,7 @@ import { notificationService } from '@/services/notification.service'
 import type { StudentNotification } from '@/types/notification.types'
 
 const PAGE_SIZE = 20
+const POLL_INTERVAL_MS = 20_000
 
 export function useStudentNotifications(isOpen: boolean, enabled = true) {
   const [items, setItems] = useState<StudentNotification[]>([])
@@ -13,12 +14,17 @@ export function useStudentNotifications(isOpen: boolean, enabled = true) {
   const [isLoadingMore, setIsLoadingMore] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const requestId = useRef(0)
+  const pageRef = useRef(0)
+  const inFlightRef = useRef(false)
 
-  const loadPage = useCallback(async (targetPage: number, append: boolean) => {
+  const loadPage = useCallback(async (targetPage: number, append: boolean, silent = false) => {
     const currentRequest = ++requestId.current
-    if (append) setIsLoadingMore(true)
-    else setIsLoading(true)
-    setError(null)
+    inFlightRef.current = true
+    if (!silent) {
+      if (append) setIsLoadingMore(true)
+      else setIsLoading(true)
+      setError(null)
+    }
 
     try {
       const result = await notificationService.list(targetPage, PAGE_SIZE)
@@ -32,32 +38,47 @@ export function useStudentNotifications(isOpen: boolean, enabled = true) {
       setUnreadCount(result.unreadCount)
       setTotalCount(result.totalCount)
       setPage(result.page)
+      pageRef.current = result.page
     } catch (cause) {
-      if (currentRequest === requestId.current) {
+      if (!silent && currentRequest === requestId.current) {
         const message = cause instanceof Error ? cause.message : 'Không thể tải thông báo.'
         setError(message)
       }
     } finally {
       if (currentRequest === requestId.current) {
+        inFlightRef.current = false
         setIsLoading(false)
         setIsLoadingMore(false)
       }
     }
   }, [])
 
-  const refresh = useCallback(() => loadPage(1, false), [loadPage])
+  const refresh = useCallback(() => loadPage(1, false, false), [loadPage])
+
+  const pollQuietly = useCallback(() => {
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+    if (inFlightRef.current || pageRef.current > 1) return
+    void loadPage(1, false, true)
+  }, [loadPage])
 
   useEffect(() => {
     if (!enabled) return
     const initialLoad = window.setTimeout(() => void refresh(), 0)
-    const handleFocus = () => void refresh()
+    const handleFocus = () => void pollQuietly()
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') void pollQuietly()
+    }
+    const intervalId = window.setInterval(pollQuietly, POLL_INTERVAL_MS)
     window.addEventListener('focus', handleFocus)
+    document.addEventListener('visibilitychange', handleVisibility)
     return () => {
       window.clearTimeout(initialLoad)
+      window.clearInterval(intervalId)
       window.removeEventListener('focus', handleFocus)
+      document.removeEventListener('visibilitychange', handleVisibility)
       requestId.current += 1
     }
-  }, [enabled, refresh])
+  }, [enabled, pollQuietly, refresh])
 
   useEffect(() => {
     if (!isOpen) return

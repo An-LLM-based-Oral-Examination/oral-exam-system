@@ -23,7 +23,7 @@ import {
   Send,
   X,
 } from 'lucide-react'
-import { Link, useParams, useSearchParams } from 'react-router-dom'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { EmptyState } from '@/components/common/EmptyState'
 import { FilterDropMenu } from '@/components/common/FilterDropMenu'
 import { ListPagination } from '@/components/common/ListPagination'
@@ -31,6 +31,7 @@ import { toast } from '@/components/common/toastStore'
 import { QuestionDetailContent } from '@/components/question/QuestionDetailContent'
 import { FormDialog } from '@/design/overlays'
 import { ds } from '@/design/system'
+import { shouldIgnoreRowClick } from '@/lib/interactiveRow'
 import { cn } from '@/lib/utils'
 import { userMessage } from '@/lib/userMessage'
 import { scheduleUi } from '@/lib/scheduleUi'
@@ -92,6 +93,7 @@ function DecisionChip({ value }: { value: keyof typeof decisionLabels }) {
 }
 
 export default function QuestionReviewRequestsPage() {
+  const navigate = useNavigate()
   const { requestId } = useParams()
   const [params, setParams] = useSearchParams()
   const status = params.get('status') ?? 'PENDING'
@@ -427,7 +429,11 @@ export default function QuestionReviewRequestsPage() {
                   {data.items.map((item) => (
                     <li
                       key={item.id}
-                      className="grid items-center gap-3 px-4 py-4 transition hover:bg-[#F4FBFD] sm:grid-cols-2 sm:gap-x-6 sm:px-5 xl:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_minmax(7rem,0.55fr)_minmax(10rem,0.85fr)_max-content]"
+                      onClick={(event) => {
+                        if (shouldIgnoreRowClick(event)) return
+                        navigate(`${ROUTE_PATHS.departmentHead.questionReview}/${item.id}${filterQuery}`)
+                      }}
+                      className="grid cursor-pointer items-center gap-3 px-4 py-4 transition hover:bg-[#EBF5FC] sm:grid-cols-2 sm:gap-x-6 sm:px-5 xl:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_minmax(7rem,0.55fr)_minmax(10rem,0.85fr)_max-content]"
                     >
                       <div className="min-w-0 sm:col-span-2 xl:col-span-1">
                         <div className="flex flex-wrap items-center gap-2">
@@ -576,11 +582,7 @@ export default function QuestionReviewRequestsPage() {
                       <li
                         key={item.id}
                         onClick={(event) => {
-                          if (
-                            item.question &&
-                            event.target instanceof Element &&
-                            !event.target.closest('button, input, label')
-                          ) {
+                          if (item.question && !shouldIgnoreRowClick(event)) {
                             setViewing(item)
                           }
                         }}

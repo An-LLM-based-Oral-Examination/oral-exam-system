@@ -36,6 +36,13 @@ vi.mock('@/services/officialExam.service', () => ({
   },
 }))
 
+vi.mock('@/services/examPreparation.service', () => ({
+  examPreparationService: {
+    list: vi.fn().mockResolvedValue([]),
+    request: vi.fn().mockResolvedValue({}),
+  },
+}))
+
 describe('ExaminationOfficerExamManagementPage M4-8 >24 seats (up to 40)', () => {
   beforeEach(() => {
     vi.clearAllMocks()

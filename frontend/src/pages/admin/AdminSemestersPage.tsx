@@ -17,6 +17,7 @@ import {
   mapProblemFieldErrors,
   type NormalizedProblem,
 } from '@/lib/problemDetails'
+import { shouldIgnoreRowClick } from '@/lib/interactiveRow'
 import { cn } from '@/lib/utils'
 import { AdminSemesterOfferingsModal } from '@/pages/admin/AdminSemesterOfferingsModal'
 import { AdminPageHeader } from '@/pages/admin/components/AdminPageHeader'
@@ -368,7 +369,14 @@ export function AdminSemestersPage() {
                 </thead>
                 <tbody className={adminUi.tbody}>
                   {filteredSemesters.map((s) => (
-                    <tr key={s.id} className={adminUi.tr}>
+                    <tr
+                      key={s.id}
+                      onClick={(event) => {
+                        if (shouldIgnoreRowClick(event)) return
+                        setOfferingsSemester(s)
+                      }}
+                      className={cn(adminUi.tr, 'cursor-pointer')}
+                    >
                       <td className="px-5 py-3.5 font-mono text-sm font-bold text-[#0F2854]">
                         {s.code}
                       </td>
@@ -385,7 +393,10 @@ export function AdminSemestersPage() {
                         </span>
                       </td>
                       <td className="px-5 py-3.5">
-                        <div className="flex items-center justify-end gap-2">
+                        <div
+                          data-row-click-ignore="true"
+                          className="flex items-center justify-end gap-2"
+                        >
                           <button
                             type="button"
                             onClick={() => setOfferingsSemester(s)}
@@ -414,7 +425,17 @@ export function AdminSemestersPage() {
             {/* Mobile Card List */}
             <div className="space-y-3 p-4 md:hidden">
               {filteredSemesters.map((s) => (
-                <article key={s.id} className={adminUi.mobileCard}>
+                <article
+                  key={s.id}
+                  onClick={(event) => {
+                    if (shouldIgnoreRowClick(event)) return
+                    setOfferingsSemester(s)
+                  }}
+                  className={cn(
+                    adminUi.mobileCard,
+                    'cursor-pointer transition-colors duration-150 hover:border-[#4988C4] hover:bg-[#f2f8fe]',
+                  )}
+                >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
                       <p className="font-mono text-sm font-bold text-[#0F2854]">{s.code}</p>
@@ -439,7 +460,10 @@ export function AdminSemestersPage() {
                     </span>
                   </div>
 
-                  <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <div
+                    data-row-click-ignore="true"
+                    className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2"
+                  >
                     <button
                       type="button"
                       onClick={() => setOfferingsSemester(s)}

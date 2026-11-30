@@ -21,6 +21,24 @@ import { userMessage } from '@/lib/userMessage'
 
 type PendingChange = { kind: 'add' | 'remove'; lecturer: LecturerDirectoryItem }
 
+function normalizeSearchText(value: string) {
+  return value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'D')
+    .toLocaleLowerCase('vi-VN')
+}
+
+function matchesLecturerQuery(row: LecturerDirectoryItem, rawQuery: string) {
+  const trimmed = rawQuery.trim()
+  if (!trimmed) return true
+  const lower = trimmed.toLocaleLowerCase('vi-VN')
+  const haystack = `${row.fullName} ${row.email}`.toLocaleLowerCase('vi-VN')
+  if (haystack.includes(lower)) return true
+  return normalizeSearchText(haystack).includes(normalizeSearchText(trimmed))
+}
+
 export function DepartmentLecturerAssignmentPage({
   courseId,
   initialSemesterId = '',
@@ -40,16 +58,25 @@ export function DepartmentLecturerAssignmentPage({
   const [assigned, setAssigned] = useState<AssignedLecturer[]>([])
   const [lookup, setLookup] = useState({ search: '', delay: SEARCH_DELAY_MS })
   const { search, delay } = lookup
-  const [candidates, setCandidates] = useState<LecturerDirectoryItem[]>([])
+  const [directoryState, setDirectoryState] = useState<{
+    key: string
+    items: LecturerDirectoryItem[]
+    error: string
+  } | null>(null)
+  const [directoryRetry, setDirectoryRetry] = useState(0)
+  const [remoteSearchState, setRemoteSearchState] = useState<{
+    offeringId: string
+    query: string
+    items: LecturerDirectoryItem[]
+    error: string
+  } | null>(null)
   const [selectedLecturerId, setSelectedLecturerId] = useState('')
   const [pending, setPending] = useState<PendingChange | null>(null)
   const [addOpen, setAddOpen] = useState(false)
   const [loading, setLoading] = useState(true)
   const [loadingAssignments, setLoadingAssignments] = useState(true)
-  const [searching, setSearching] = useState(false)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
-  const [searchError, setSearchError] = useState('')
   const [notice, setNotice] = useState('')
   const [reload, setReload] = useState(0)
 
@@ -90,6 +117,8 @@ export function DepartmentLecturerAssignmentPage({
     ? offeringId
     : (visibleOfferings[0]?.courseOfferingId ?? '')
   const offering = visibleOfferings.find((row) => row.courseOfferingId === effectiveOfferingId)
+  const directoryKey = `${effectiveOfferingId}:${directoryRetry}`
+  const trimmedSearch = search.trim()
 
   useEffect(() => {
     if (!allowed || !effectiveOfferingId) return
@@ -110,53 +139,104 @@ export function DepartmentLecturerAssignmentPage({
   }, [allowed, effectiveOfferingId, reload])
 
   useEffect(() => {
-    if (!allowed || !effectiveOfferingId || search.trim().length < 2) return
+    if (!allowed || !addOpen || !effectiveOfferingId) return
+    const controller = new AbortController()
+    void service
+      .search(effectiveOfferingId, '', controller.signal)
+      .then((rows) => {
+        if (!controller.signal.aborted) {
+          setDirectoryState({ key: directoryKey, items: rows, error: '' })
+        }
+      })
+      .catch((failure) => {
+        if (!controller.signal.aborted) {
+          setDirectoryState({
+            key: directoryKey,
+            items: [],
+            error: userMessage(failure, 'Không tải được danh sách giảng viên khả dụng.'),
+          })
+        }
+      })
+    return () => controller.abort()
+  }, [allowed, addOpen, directoryKey, effectiveOfferingId])
+
+  useEffect(() => {
+    if (!allowed || !addOpen || !effectiveOfferingId || trimmedSearch.length < 2) return
     const controller = new AbortController()
     const timer = window.setTimeout(() => {
       void service
-        .search(effectiveOfferingId, search.trim(), controller.signal)
+        .search(effectiveOfferingId, trimmedSearch, controller.signal)
         .then((rows) => {
-          if (!controller.signal.aborted) setCandidates(rows)
+          if (!controller.signal.aborted) {
+            setRemoteSearchState({
+              offeringId: effectiveOfferingId,
+              query: trimmedSearch,
+              items: rows,
+              error: '',
+            })
+          }
         })
         .catch((failure) => {
-          if (!controller.signal.aborted)
-            setSearchError(userMessage(failure, 'Không tìm được giảng viên.'))
-        })
-        .finally(() => {
-          if (!controller.signal.aborted) setSearching(false)
+          if (!controller.signal.aborted) {
+            setRemoteSearchState({
+              offeringId: effectiveOfferingId,
+              query: trimmedSearch,
+              items: [],
+              error: userMessage(failure, 'Không tìm được giảng viên.'),
+            })
+          }
         })
     }, delay)
     return () => {
       window.clearTimeout(timer)
       controller.abort()
     }
-  }, [allowed, delay, effectiveOfferingId, search])
+  }, [allowed, addOpen, delay, effectiveOfferingId, trimmedSearch])
 
+  const loadingDirectory =
+    addOpen && Boolean(effectiveOfferingId) && directoryState?.key !== directoryKey
+  const directoryItems = directoryState?.key === directoryKey ? directoryState.items : []
+  const directoryError = directoryState?.key === directoryKey ? directoryState.error : ''
+  const matchedRemote =
+    trimmedSearch.length >= 2 &&
+    remoteSearchState?.offeringId === effectiveOfferingId &&
+    remoteSearchState.query === trimmedSearch
+      ? remoteSearchState
+      : null
+  const searching =
+    allowed &&
+    addOpen &&
+    Boolean(effectiveOfferingId) &&
+    trimmedSearch.length >= 2 &&
+    matchedRemote === null
+  const searchError = matchedRemote ? matchedRemote.error : directoryError
   const activeIds = new Set(assigned.map((row) => row.lecturerId))
-  const available = candidates.filter((candidate) => !activeIds.has(candidate.id))
+  const sourceCandidates =
+    matchedRemote && !matchedRemote.error
+      ? matchedRemote.items
+      : directoryItems.filter((candidate) => matchesLecturerQuery(candidate, trimmedSearch))
+  const available = sourceCandidates.filter((candidate) => !activeIds.has(candidate.id))
   const selected = available.find((row) => row.id === selectedLecturerId)
   const disabled = saving || loadingAssignments || !!error
 
   function closeAddDialog() {
     setAddOpen(false)
     setLookup({ search: '', delay: SEARCH_DELAY_MS })
-    setCandidates([])
+    setDirectoryState(null)
+    setRemoteSearchState(null)
     setSelectedLecturerId('')
-    setSearchError('')
-    setSearching(false)
   }
 
   function resetSelection() {
     setAssigned([])
     setLoadingAssignments(true)
-    setCandidates([])
+    setDirectoryState(null)
+    setRemoteSearchState(null)
     setLookup({ search: '', delay: SEARCH_DELAY_MS })
     setSelectedLecturerId('')
     setPending(null)
     setNotice('')
     setError('')
-    setSearchError('')
-    setSearching(false)
   }
 
   function refresh() {
@@ -274,20 +354,22 @@ export function DepartmentLecturerAssignmentPage({
                 value={search}
                 disabled={saving || loadingAssignments}
                 onChange={(event) => {
-                  setLookup({ search: event.target.value, delay: SEARCH_DELAY_MS })
-                  setCandidates([])
-                  setSelectedLecturerId('')
-                  setSearchError('')
-                  setSearching(event.target.value.trim().length >= 2)
+                  const nextValue = event.target.value
+                  const nextTrimmed = nextValue.trim()
+                  setLookup({ search: nextValue, delay: SEARCH_DELAY_MS })
+                  if (nextTrimmed !== trimmedSearch) {
+                    setRemoteSearchState(null)
+                    setSelectedLecturerId('')
+                  }
                 }}
                 onKeyDown={(event) => {
                   if (event.key !== 'Enter' || event.nativeEvent.isComposing) return
                   event.preventDefault()
-                  if (search.trim().length >= 2 && delay !== 0 && searching) {
+                  if (trimmedSearch.length >= 2 && delay !== 0 && searching) {
                     setLookup({ search, delay: 0 })
                   }
                 }}
-                placeholder="Nhập tên hoặc email giảng viên"
+                placeholder="Lọc nhanh theo tên hoặc email giảng viên"
               />
               {searching && (
                 <span role="status" className="absolute top-1/2 right-3 -translate-y-1/2">
@@ -303,10 +385,8 @@ export function DepartmentLecturerAssignmentPage({
                   className="absolute top-1/2 right-2 grid size-7 -translate-y-1/2 place-items-center rounded-md text-[#1E3A5F] hover:bg-[#E7F3FB] hover:text-[#1C4D8D]"
                   onClick={() => {
                     setLookup({ search: '', delay: SEARCH_DELAY_MS })
-                    setCandidates([])
+                    setRemoteSearchState(null)
                     setSelectedLecturerId('')
-                    setSearchError('')
-                    setSearching(false)
                   }}
                 >
                   <X className="size-4" aria-hidden="true" />
@@ -314,39 +394,69 @@ export function DepartmentLecturerAssignmentPage({
               )}
               </span>
             </label>
-            {searchError && <div role="alert"><FieldError message={searchError} /></div>}
-            {!searching && available.length > 0 && (
-              <div role="listbox" aria-label="Giảng viên phù hợp" className="max-h-56 space-y-1.5 overflow-y-auto">
-                {available.map((row) => (
+            {searchError && (
+              <div role="alert" className="space-y-2">
+                <FieldError message={searchError} />
+                {!matchedRemote && directoryError && (
                   <button
-                    key={row.id}
                     type="button"
-                    role="option"
-                    aria-label={`${row.fullName} — ${row.email}`}
-                    aria-selected={selectedLecturerId === row.id}
-                    disabled={saving || loadingAssignments}
-                    onClick={() => setSelectedLecturerId(row.id)}
-                    className={cn(
-                      'w-full rounded-xl border px-3 py-2.5 text-left transition',
-                      selectedLecturerId === row.id
-                        ? 'border-[#4988C4] bg-[#E7F3FB]'
-                        : 'border-[#7290B0] bg-[#F8FBFD] hover:border-[#4988C4]',
-                    )}
+                    className={ds.outlineButton}
+                    onClick={() => setDirectoryRetry((n) => n + 1)}
                   >
-                    <span className="block text-sm font-bold text-[#0F2854]">{row.fullName}</span>
-                    <span className="block text-xs [overflow-wrap:anywhere] text-[#1E3A5F]">{row.email}</span>
+                    Thử lại
                   </button>
-                ))}
+                )}
               </div>
             )}
-            {search.trim().length >= 2 && !searching && !searchError && available.length === 0 && (
+            {loadingDirectory ? (
+              <p role="status" className="flex items-center justify-center gap-2 py-4 text-sm text-[#1E3A5F]">
+                <LoaderCircle className="size-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />
+                Đang tải danh sách giảng viên khả dụng…
+              </p>
+            ) : available.length > 0 ? (
+              <div className="space-y-2">
+                <p className="text-xs font-semibold text-[#1E3A5F]">
+                  Chọn từ danh sách bên dưới ({available.length} giảng viên chưa phân công)
+                </p>
+                <div role="listbox" aria-label="Giảng viên phù hợp" className="max-h-56 space-y-1.5 overflow-y-auto">
+                  {available.map((row) => (
+                    <button
+                      key={row.id}
+                      type="button"
+                      role="option"
+                      aria-label={`${row.fullName} — ${row.email}`}
+                      aria-selected={selectedLecturerId === row.id}
+                      disabled={saving || loadingAssignments}
+                      onClick={() => setSelectedLecturerId(row.id)}
+                      className={cn(
+                        'w-full rounded-xl border px-3 py-2.5 text-left transition',
+                        selectedLecturerId === row.id
+                          ? 'border-[#4988C4] bg-[#E7F3FB]'
+                          : 'border-[#7290B0] bg-[#F8FBFD] hover:border-[#4988C4]',
+                      )}
+                    >
+                      <span className="block text-sm font-bold text-[#0F2854]">{row.fullName}</span>
+                      <span className="block text-xs [overflow-wrap:anywhere] text-[#1E3A5F]">{row.email}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ) : !searching && !searchError ? (
               <EmptyState
                 compact
                 icon={Search}
-                title="Không có giảng viên phù hợp chưa được phân công."
-                description="Thử tên hoặc email khác."
+                title={
+                  trimmedSearch
+                    ? 'Không có giảng viên phù hợp chưa được phân công.'
+                    : 'Không còn giảng viên khả dụng chưa được phân công.'
+                }
+                description={
+                  trimmedSearch
+                    ? 'Thử tên hoặc email khác hoặc xóa từ khóa để xem toàn bộ danh sách.'
+                    : 'Tất cả giảng viên đang hoạt động trong danh sách đã được phân công môn học này.'
+                }
               />
-            )}
+            ) : null}
             </div>
           </FormDialog>
           )}

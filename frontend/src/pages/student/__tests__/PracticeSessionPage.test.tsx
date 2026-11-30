@@ -1266,4 +1266,55 @@ describe('PracticeSessionPage M3 fixes', () => {
     expect(saved?.fullSessionSubmitted).toBe(false)
     expect(saved?.mainQuestionsCompleted).toBe(1)
   })
+
+  it('guards PracticeSessionPage backdrop against drag-select, transcribing/submitting states, and allows direct idle backdrop click', async () => {
+    setupRuntime()
+    let resolveUpload!: (value: { transcript: string }) => void
+    vi.mocked(storageService.uploadPracticeAudio).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveUpload = resolve
+        }),
+    )
+
+    renderPracticeSession()
+    const sessionDialog = await screen.findByRole('dialog', { name: 'Software Testing' })
+    const outerBackdrop = sessionDialog.parentElement!
+
+    // Drag from inside dialog out onto backdrop must NOT open stop confirmation
+    fireEvent.mouseDown(screen.getByText(/Phân biệt Black-box testing và White-box testing/i))
+    fireEvent.click(outerBackdrop)
+    expect(screen.queryByRole('alertdialog', { name: 'Kết thúc phiên luyện tập?' })).toBeNull()
+
+    // Direct click on outer backdrop while idle opens stop confirmation
+    fireEvent.mouseDown(outerBackdrop)
+    fireEvent.click(outerBackdrop)
+    expect(
+      await screen.findByRole('alertdialog', { name: 'Kết thúc phiên luyện tập?' }),
+    ).toBeInTheDocument()
+
+    // Dismiss stop confirmation
+    fireEvent.click(screen.getByRole('button', { name: 'Tiếp tục luyện' }))
+    expect(screen.queryByRole('alertdialog', { name: 'Kết thúc phiên luyện tập?' })).toBeNull()
+
+    // While transcribing, clicking outer backdrop must NOT open stop confirmation
+    fireEvent.click(screen.getByRole('button', { name: /Bắt đầu ghi âm/i }))
+    await waitFor(() => expect(mockRecorderState.startRecording).toHaveBeenCalledTimes(1))
+    fireEvent.click(screen.getByRole('button', { name: /Dừng ghi âm/i }))
+    await waitFor(() => expect(storageService.uploadPracticeAudio).toHaveBeenCalledTimes(1))
+
+    fireEvent.mouseDown(outerBackdrop)
+    fireEvent.click(outerBackdrop)
+    expect(screen.queryByRole('alertdialog', { name: 'Kết thúc phiên luyện tập?' })).toBeNull()
+
+    await act(async () => {
+      resolveUpload({ transcript: 'Black-box kiểm thử theo đặc tả yêu cầu phần mềm.' })
+    })
+    const bufferDialog = await screen.findByRole('dialog', { name: 'Hiệu đính bản trả lời' })
+    expect(bufferDialog).toBeInTheDocument()
+
+    // Clicking BufferScreen backdrop must NOT cancel or wipe transcript
+    fireEvent.click(bufferDialog.parentElement!)
+    expect(screen.getByRole('dialog', { name: 'Hiệu đính bản trả lời' })).toBeInTheDocument()
+  })
 })

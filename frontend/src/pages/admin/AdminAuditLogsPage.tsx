@@ -9,6 +9,7 @@ import { ds } from '@/design/system'
 import { useUrlQueryState } from '@/hooks/useUrlQueryState'
 import { extractProblemDetails, type NormalizedProblem } from '@/lib/problemDetails'
 import { scheduleUi } from '@/lib/scheduleUi'
+import { shouldIgnoreRowClick } from '@/lib/interactiveRow'
 import { cn } from '@/lib/utils'
 import {
   adminService,
@@ -426,7 +427,15 @@ export function AdminAuditLogsPage() {
                 </thead>
                 <tbody className={adminUi.tbody}>
                   {logs.map((log) => (
-                    <tr key={log.id} className={adminUi.tr}>
+                    <tr
+                      key={log.id}
+                      onClick={(event) => {
+                        if (shouldIgnoreRowClick(event)) return
+                        setSelectedLog(log)
+                        setShowRawPayload(false)
+                      }}
+                      className={cn(adminUi.tr, 'cursor-pointer')}
+                    >
                       <td className="px-5 py-3.5 text-[13px] font-medium whitespace-nowrap text-[#1E3A5F] tabular-nums">
                         {formatDateTime(log.createdAt)}
                       </td>
@@ -479,7 +488,18 @@ export function AdminAuditLogsPage() {
             {/* Mobile Card List */}
             <div className="space-y-3 p-4 md:hidden">
               {logs.map((log) => (
-                <article key={log.id} className={adminUi.mobileCard}>
+                <article
+                  key={log.id}
+                  onClick={(event) => {
+                    if (shouldIgnoreRowClick(event)) return
+                    setSelectedLog(log)
+                    setShowRawPayload(false)
+                  }}
+                  className={cn(
+                    adminUi.mobileCard,
+                    'cursor-pointer transition-colors duration-150 hover:border-[#4988C4] hover:bg-[#f2f8fe]',
+                  )}
+                >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className={cn(getActionBadgeClass(log.action), 'font-mono')}>
                       {log.action}

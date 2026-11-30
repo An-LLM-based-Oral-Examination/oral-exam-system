@@ -24,6 +24,7 @@ import {
   mapProblemFieldErrors,
   type NormalizedProblem,
 } from '@/lib/problemDetails'
+import { shouldIgnoreRowClick } from '@/lib/interactiveRow'
 import { cn } from '@/lib/utils'
 import { AdminCourseClosModal } from '@/pages/admin/AdminCourseClosModal'
 import { AdminPageHeader } from '@/pages/admin/components/AdminPageHeader'
@@ -667,7 +668,11 @@ export function AdminCoursesPage() {
               {programs.map((program) => (
                 <article
                   key={program.id}
-                  className="flex flex-col justify-between gap-3 rounded-xl border border-[#94A3B8] bg-[#f7fafd] p-4 sm:flex-row sm:items-center"
+                  onClick={(event) => {
+                    if (shouldIgnoreRowClick(event)) return
+                    handleOpenEditProgram(program)
+                  }}
+                  className="flex cursor-pointer flex-col justify-between gap-3 rounded-xl border border-[#94A3B8] bg-[#f7fafd] p-4 transition-colors duration-150 hover:border-[#4988C4] hover:bg-[#eef6fd] sm:flex-row sm:items-center"
                 >
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
@@ -696,7 +701,10 @@ export function AdminCoursesPage() {
                     </p>
                   </div>
 
-                  <div className="flex shrink-0 flex-wrap items-center gap-2">
+                  <div
+                    data-row-click-ignore="true"
+                    className="flex shrink-0 flex-wrap items-center gap-2"
+                  >
                     <button
                       type="button"
                       aria-label={`Sửa chương trình ĐT ${program.code}`}
@@ -858,7 +866,14 @@ export function AdminCoursesPage() {
                       (c.semesterId ? semesterMap.get(c.semesterId)?.code : undefined)
 
                     return (
-                      <tr key={c.id} className={adminUi.tr}>
+                      <tr
+                        key={c.id}
+                        onClick={(event) => {
+                          if (shouldIgnoreRowClick(event)) return
+                          setClosCourse(c)
+                        }}
+                        className={cn(adminUi.tr, 'cursor-pointer')}
+                      >
                         <td className="px-5 py-3.5">
                           <span className="font-mono text-sm font-bold text-[#0F2854]">
                             {c.code}
@@ -903,7 +918,10 @@ export function AdminCoursesPage() {
                           </span>
                         </td>
                         <td className="px-5 py-3.5">
-                          <div className="flex flex-wrap items-center justify-end gap-1.5">
+                          <div
+                            data-row-click-ignore="true"
+                            className="flex flex-wrap items-center justify-end gap-1.5"
+                          >
                             <button
                               type="button"
                               aria-label={`Quản lý CLO ${c.code}`}
@@ -954,7 +972,17 @@ export function AdminCoursesPage() {
                   (c.semesterId ? semesterMap.get(c.semesterId)?.code : undefined)
 
                 return (
-                  <article key={c.id} className={adminUi.mobileCard}>
+                  <article
+                    key={c.id}
+                    onClick={(event) => {
+                      if (shouldIgnoreRowClick(event)) return
+                      setClosCourse(c)
+                    }}
+                    className={cn(
+                      adminUi.mobileCard,
+                      'cursor-pointer transition-colors duration-150 hover:border-[#4988C4] hover:bg-[#f2f8fe]',
+                    )}
+                  >
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-2">
@@ -1001,7 +1029,10 @@ export function AdminCoursesPage() {
                       </p>
                     </div>
 
-                    <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-3">
+                    <div
+                      data-row-click-ignore="true"
+                      className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-3"
+                    >
                       <button
                         type="button"
                         aria-label={`Quản lý CLO ${c.code}`}

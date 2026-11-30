@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import * as bodyScrollLockModule from '../bodyScrollLock'
 import { ConfirmDialog } from '../ConfirmDialog'
 import { DialogFooter, FormDialog } from '../overlays'
-import { palette } from '../system'
+import { ds, palette } from '../system'
 import { SectionHeader } from '../ui'
 import { SubmitDialogFooter } from '@/components/common/SubmitDialogFooter'
 
@@ -17,6 +17,15 @@ describe('DesignContrastAndCalmModal regression checks', () => {
   it('uses #EFF4F9 canvas and high-contrast ink muted token #1E3A5F in design system palette', () => {
     expect(palette.canvas).toBe('#EFF4F9')
     expect(palette.muted).toBe('#1E3A5F')
+  })
+
+  it('uses disabled:cursor-not-allowed and enabled:hover on ds buttons without disabled:pointer-events-none', () => {
+    for (const token of [ds.primaryButton, ds.outlineButton]) {
+      expect(token).not.toContain('disabled:pointer-events-none')
+      expect(token).toContain('disabled:cursor-not-allowed')
+      expect(token).toContain('disabled:opacity-45')
+      expect(token).toContain('enabled:hover:')
+    }
   })
 
   it('renders FormDialog variant="calm" with solid borders, preserved spacing selectors, and 1.9 stroke icons', () => {

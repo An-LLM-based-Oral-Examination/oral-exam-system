@@ -14,6 +14,7 @@ import {
   mapProblemFieldErrors,
   type NormalizedProblem,
 } from '@/lib/problemDetails'
+import { shouldIgnoreRowClick } from '@/lib/interactiveRow'
 import { cn } from '@/lib/utils'
 import { AdminStateBanner } from '@/pages/admin/components/AdminStateBanner'
 import { adminUi } from '@/pages/admin/components/adminUi'
@@ -513,7 +514,14 @@ export function AdminCourseClosModal({ course, onClose }: AdminCourseClosModalPr
                     </thead>
                     <tbody className={adminUi.tbody}>
                       {clos.map((clo) => (
-                        <tr key={clo.id} className={adminUi.tr}>
+                        <tr
+                          key={clo.id}
+                          onClick={(event) => {
+                            if (busy || shouldIgnoreRowClick(event)) return
+                            openEditor(clo)
+                          }}
+                          className={cn(adminUi.tr, !busy && 'cursor-pointer')}
+                        >
                           <td className="px-4 py-3.5 font-mono text-sm font-semibold text-[#0F2854] tabular-nums">
                             {clo.orderIndex}
                           </td>
@@ -532,7 +540,10 @@ export function AdminCourseClosModal({ course, onClose }: AdminCourseClosModalPr
                             </span>
                           </td>
                           <td className="px-4 py-3.5 text-right">
-                            <div className="flex items-center justify-end gap-1.5">
+                            <div
+                              data-row-click-ignore="true"
+                              className="flex items-center justify-end gap-1.5"
+                            >
                               <button
                                 type="button"
                                 disabled={busy}
@@ -563,7 +574,17 @@ export function AdminCourseClosModal({ course, onClose }: AdminCourseClosModalPr
 
                 <div className="space-y-3 p-3.5 md:hidden">
                   {clos.map((clo) => (
-                    <article key={clo.id} className={adminUi.mobileCard}>
+                    <article
+                      key={clo.id}
+                      onClick={(event) => {
+                        if (busy || shouldIgnoreRowClick(event)) return
+                        openEditor(clo)
+                      }}
+                      className={cn(
+                        adminUi.mobileCard,
+                        !busy && 'cursor-pointer transition-colors duration-150 hover:border-[#4988C4] hover:bg-[#f2f8fe]',
+                      )}
+                    >
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0">
                           <div className="flex flex-wrap items-center gap-2">
@@ -588,7 +609,10 @@ export function AdminCourseClosModal({ course, onClose }: AdminCourseClosModalPr
                         </span>
                       </div>
 
-                      <div className="mt-3 grid grid-cols-2 gap-2">
+                      <div
+                        data-row-click-ignore="true"
+                        className="mt-3 grid grid-cols-2 gap-2"
+                      >
                         <button
                           type="button"
                           disabled={busy}

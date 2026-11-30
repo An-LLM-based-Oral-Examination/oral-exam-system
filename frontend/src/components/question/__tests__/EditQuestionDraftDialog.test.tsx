@@ -527,4 +527,125 @@ describe('EditQuestionDraftDialog — MF-05 SELECTED_CLOS CLO guard', () => {
     ).toBeInTheDocument()
     expect(questionService.updateDraft).not.toHaveBeenCalled()
   })
+
+  it('uploads image pasted via Ctrl+V for manual drafts and ignores paste for AI drafts', async () => {
+    vi.mocked(courseCloService.list).mockResolvedValue(activeClos)
+    const pastedFile = new File(['png-bytes'], 'clipboard.png', { type: 'image/png' })
+    vi.mocked(questionService.uploadQuestionImage).mockResolvedValue({
+      imageUrl: '/uploads/questions/202611/clipboard.png',
+      objectKey: 'questions/202611/clipboard.png',
+      fileName: 'clipboard.png',
+      contentType: 'image/png',
+      sizeBytes: 1024,
+    })
+
+    const { rerender } = render(
+      <EditQuestionDraftDialog
+        open
+        question={makeQuestion({ source: 'flm_api', imageUrl: null, imageDescription: null })}
+        onClose={vi.fn()}
+        onSaved={vi.fn()}
+      />,
+    )
+
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Lưu bản nháp' })).toBeEnabled(),
+    )
+
+    fireEvent.paste(screen.getByLabelText('Nội dung câu hỏi'), {
+      clipboardData: {
+        getData: () => '',
+        items: [{ kind: 'file', type: 'image/png', getAsFile: () => pastedFile }],
+        files: [pastedFile],
+      },
+    })
+    expect(questionService.uploadQuestionImage).not.toHaveBeenCalled()
+
+    rerender(
+      <EditQuestionDraftDialog
+        open
+        question={makeQuestion({ source: 'manual', imageUrl: null, imageDescription: null })}
+        onClose={vi.fn()}
+        onSaved={vi.fn()}
+      />,
+    )
+
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Lưu bản nháp' })).toBeEnabled(),
+    )
+
+    fireEvent.paste(screen.getByLabelText('Nội dung câu hỏi'), {
+      clipboardData: {
+        getData: () => '',
+        items: [{ kind: 'file', type: 'image/png', getAsFile: () => pastedFile }],
+        files: [pastedFile],
+      },
+    })
+
+    await waitFor(() =>
+      expect(questionService.uploadQuestionImage).toHaveBeenCalledWith(pastedFile, ''),
+    )
+    expect(await screen.findByLabelText('Mô tả ảnh')).toBeInTheDocument()
+  })
+
+  it('rejects unsupported pasted MIME and recovers upload lock after failure in EditQuestionDraftDialog', async () => {
+    vi.mocked(courseCloService.list).mockResolvedValue(activeClos)
+    const gifFile = new File(['gif'], 'bad.gif', { type: 'image/gif' })
+    const pngFile = new File(['png'], 'good.png', { type: 'image/png' })
+
+    render(
+      <EditQuestionDraftDialog
+        open
+        question={makeQuestion({ source: 'manual', imageUrl: null, imageDescription: null })}
+        onClose={vi.fn()}
+        onSaved={vi.fn()}
+      />,
+    )
+
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Lưu bản nháp' })).toBeEnabled(),
+    )
+
+    fireEvent.paste(screen.getByLabelText('Nội dung câu hỏi'), {
+      clipboardData: {
+        getData: () => '',
+        items: [{ kind: 'file', type: 'image/gif', getAsFile: () => gifFile }],
+        files: [gifFile],
+      },
+    })
+    expect(
+      await screen.findByText('Định dạng tệp không được hỗ trợ. Chỉ chấp nhận PNG, JPG hoặc WebP.'),
+    ).toBeInTheDocument()
+    expect(questionService.uploadQuestionImage).not.toHaveBeenCalled()
+
+    vi.mocked(questionService.uploadQuestionImage)
+      .mockRejectedValueOnce(new Error('Network failed'))
+      .mockResolvedValueOnce({
+        imageUrl: '/uploads/questions/202611/good.png',
+        objectKey: 'questions/202611/good.png',
+        fileName: 'good.png',
+        contentType: 'image/png',
+        sizeBytes: 512,
+      })
+
+    fireEvent.paste(screen.getByLabelText('Nội dung câu hỏi'), {
+      clipboardData: {
+        getData: () => '',
+        items: [{ kind: 'file', type: 'image/png', getAsFile: () => pngFile }],
+        files: [pngFile],
+      },
+    })
+    await waitFor(() => expect(questionService.uploadQuestionImage).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Thêm ảnh' })).toBeEnabled())
+
+    fireEvent.paste(screen.getByLabelText('Nội dung câu hỏi'), {
+      clipboardData: {
+        getData: () => '',
+        items: [{ kind: 'file', type: 'image/png', getAsFile: () => pngFile }],
+        files: [pngFile],
+      },
+    })
+    await waitFor(() => expect(questionService.uploadQuestionImage).toHaveBeenCalledTimes(2))
+    expect(await screen.findByLabelText('Mô tả ảnh')).toBeInTheDocument()
+  })
 })

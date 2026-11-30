@@ -3,7 +3,6 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } fro
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import {
   ArrowLeft,
-  ArrowRight,
   Building2,
   CalendarDays,
   CheckCircle2,
@@ -19,6 +18,8 @@ import {
   Shuffle,
   TicketCheck,
   Trash2,
+  UserPlus,
+  UsersRound,
 } from 'lucide-react'
 import { officialExamService } from '@/services/officialExam.service'
 import { examPreparationService } from '@/services/examPreparation.service'
@@ -34,10 +35,11 @@ import type {
   OfficialExamSession,
   OfficialShiftStatusValue,
 } from '@/types/officialExam.types'
-import { PageBanner, SectionHeader } from '@/design/ui'
+import { SectionHeader } from '@/design/ui'
 import { ConfirmDialog } from '@/design/ConfirmDialog'
 import { DialogFooter, FormDialog } from '@/design/overlays'
 import { ds } from '@/design/system'
+import { shouldIgnoreRowClick } from '@/lib/interactiveRow'
 import { cn } from '@/lib/utils'
 import { EmptyState } from '@/components/common/EmptyState'
 import { userMessage } from '@/lib/userMessage'
@@ -49,12 +51,11 @@ import {
   getShiftCapacityMetrics,
   validateShiftCapacityInput,
 } from '@/lib/shiftCapacity'
-import { CourseAttemptTabs } from '@/components/examination-officer/CourseAttemptTabs'
 import { CandidateRosterImportPanel } from '@/components/examination-officer/CandidateRosterImportPanel'
 import { RequestExamPreparationDialog } from '@/components/examination-officer/RequestExamPreparationDialog'
-import { RoomEstimateBanner } from '@/components/examination-officer/RoomEstimateBanner'
 import { BatchShiftCreatorModal } from '@/components/examination-officer/BatchShiftCreatorModal'
 import { AutoAllocateWizardDialog } from '@/components/examination-officer/AutoAllocateWizardDialog'
+import { RoomStudentsModal } from '@/components/examination-officer/RoomStudentsModal'
 import {
   UnlockDeviceDialog,
   type UnlockDeviceTarget,
@@ -89,12 +90,13 @@ const SHIFT_STATUS_OPTIONS: Array<{ value: OfficialShiftStatusValue; label: stri
   { value: 'cancelled', label: 'Đã hủy' },
 ]
 
-type DetailStepId = 1 | 2 | 3 | 4
+type DetailStepId = 1 | 2 | 3 | 4 | 5
 
 function parseDetailStepParam(raw: string | null): DetailStepId {
   if (raw === '2') return 2
   if (raw === '3') return 3
   if (raw === '4') return 4
+  if (raw === '5') return 5
   return 1
 }
 
@@ -141,6 +143,7 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
 
   const [showBatchShiftModal, setShowBatchShiftModal] = useState(false)
   const [showAutoAllocateModal, setShowAutoAllocateModal] = useState(false)
+  const [roomStudentsShiftId, setRoomStudentsShiftId] = useState<string | null>(null)
 
   const [editingShift, setEditingShift] = useState<ExamShift | null>(null)
   const [editMaxSeats, setEditMaxSeats] = useState(String(DEFAULT_SHIFT_CAPACITY))
@@ -566,39 +569,46 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
     const allocatedCount =
       estimate?.allocatedStudentCount ??
       shifts.reduce((sum, item) => sum + (item.assignedTicketsCount ?? 0), 0)
+    const totalCapacity = shifts.reduce((sum, item) => sum + (item.maxSeats ?? DEFAULT_SHIFT_CAPACITY), 0)
     const publishedCount = shifts.filter((item) => Boolean(item.isExamPublished)).length
     const gradesPublishedCount = shifts.filter((item) => Boolean(item.isGradesPublished)).length
-    return { candidateCount, allocatedCount, publishedCount, gradesPublishedCount }
+    return { candidateCount, allocatedCount, totalCapacity, publishedCount, gradesPublishedCount }
   }, [estimate, session?.candidateCount, shifts])
 
   const detailSteps: Array<{
     id: DetailStepId
     title: string
-    summary: string
+    badge: string
     done: boolean
   }> = [
     {
       id: 1,
-      title: 'Chuẩn bị đề & Thí sinh',
-      summary: `${examSets.length} đề · ${stepStats.candidateCount} SV`,
-      done: examSets.length > 0 && stepStats.candidateCount > 0,
+      title: 'Đề thi',
+      badge: `${examSets.length} đề`,
+      done: examSets.length > 0,
     },
     {
       id: 2,
-      title: 'Ca thi & Chia phòng',
-      summary: `${shifts.length} phòng · ${stepStats.allocatedCount} đã xếp`,
-      done: shifts.length > 0 && stepStats.allocatedCount > 0,
+      title: 'Thí sinh',
+      badge: `${stepStats.candidateCount} SV`,
+      done: stepStats.candidateCount > 0,
     },
     {
       id: 3,
-      title: 'Mở ca & Giám sát',
-      summary: `${stepStats.publishedCount}/${shifts.length} đã mở đề`,
-      done: shifts.length > 0 && stepStats.publishedCount === shifts.length,
+      title: 'Phòng & Xếp thí sinh',
+      badge: `${shifts.length} phòng · ${stepStats.allocatedCount} SV`,
+      done: shifts.length > 0 && stepStats.allocatedCount > 0,
     },
     {
       id: 4,
-      title: 'Điểm & Công bố',
-      summary: `${stepStats.gradesPublishedCount}/${shifts.length} đã công bố`,
+      title: 'Mở ca & Giám sát',
+      badge: `${stepStats.publishedCount}/${shifts.length}`,
+      done: shifts.length > 0 && stepStats.publishedCount === shifts.length,
+    },
+    {
+      id: 5,
+      title: 'Công bố điểm',
+      badge: `${stepStats.gradesPublishedCount}/${shifts.length}`,
       done: shifts.length > 0 && stepStats.gradesPublishedCount === shifts.length,
     },
   ]
@@ -609,41 +619,154 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
 
   return (
     <DialogScope name={sessionTitle}>
-      <div className={ds.page}>
-        <PageBanner
-          icon={CalendarDays}
-          eyebrow={`CHI TIẾT ĐỢT THI · ${activeAttemptLabel.toUpperCase()}`}
-          title={sessionTitle}
-          description="Thực hiện lần lượt 4 bước để chuẩn bị đề, sắp phòng thi, giám sát phòng thi và công bố điểm."
-          extras={
-            <div className="flex flex-wrap gap-2">
+      <div className="space-y-3">
+        <header className="rounded-2xl border border-[#9EB7D2] bg-white px-4 py-3 shadow-[0_4px_14px_rgba(15,40,84,0.06)]">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex min-w-0 items-center gap-3">
               <Link
                 to="/examination-officer/exams"
-                className="inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-white/30 bg-white/10 px-3 text-xs font-bold text-white transition hover:bg-white/20"
+                className="inline-flex size-9 shrink-0 items-center justify-center rounded-xl border border-[#9EB7D2] bg-[#F4FBFD] text-[#0F2854] transition hover:border-[#1C4D8D] hover:bg-[#E7F3FB]"
+                aria-label="Quay lại danh sách kỳ thi"
               >
-                <ArrowLeft className="size-3.5" /> Danh sách kỳ thi
+                <ArrowLeft className="size-4" />
               </Link>
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span
+                    className={
+                      activeAttemptType === 'RE'
+                        ? 'rounded-full border border-[#d9c8f2] bg-[#f4effc] px-2.5 py-0.5 text-[11px] font-bold text-[#5a3b8c]'
+                        : 'rounded-full border border-[#b7e4cf] bg-[#effaf6] px-2.5 py-0.5 text-[11px] font-bold text-[#146c54]'
+                    }
+                  >
+                    {activeAttemptLabel}
+                  </span>
+                  <h1 className="truncate text-base font-extrabold text-[#0F2854] sm:text-lg">
+                    {sessionTitle}
+                  </h1>
+                </div>
+                <p className="mt-0.5 truncate text-xs font-medium text-[#1E3A5F]">
+                  {sessionStatusHint}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {session ? (
+                <div
+                  className="inline-flex items-center rounded-xl border border-[#CBD8E6] bg-[#F4FBFD] p-0.5 text-xs font-bold"
+                  aria-label="Chuyển đợt thi"
+                >
+                  {siblingAttempts.fe ? (
+                    <Link
+                      to={`/examination-officer/exams/${siblingAttempts.fe.id}`}
+                      className={cn(
+                        'rounded-lg px-2.5 py-1.5 transition',
+                        activeAttemptType === 'FE'
+                          ? 'bg-[#1C4D8D] text-white'
+                          : 'text-[#1E3A5F] hover:bg-white',
+                      )}
+                    >
+                      Thi lần 1
+                    </Link>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={creatingAttempt}
+                      onClick={() => void handleCreateSiblingAttempt('FE')}
+                      className="rounded-lg px-2.5 py-1.5 text-[#1C4D8D] hover:bg-white disabled:opacity-50"
+                    >
+                      + Mở Thi lần 1
+                    </button>
+                  )}
+                  {siblingAttempts.re ? (
+                    <Link
+                      to={`/examination-officer/exams/${siblingAttempts.re.id}`}
+                      className={cn(
+                        'rounded-lg px-2.5 py-1.5 transition',
+                        activeAttemptType === 'RE'
+                          ? 'bg-[#1C4D8D] text-white'
+                          : 'text-[#1E3A5F] hover:bg-white',
+                      )}
+                    >
+                      Thi lại
+                    </Link>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={creatingAttempt}
+                      onClick={() => void handleCreateSiblingAttempt('RE')}
+                      className="rounded-lg px-2.5 py-1.5 text-[#1C4D8D] hover:bg-white disabled:opacity-50"
+                    >
+                      + Mở Thi lại
+                    </button>
+                  )}
+                </div>
+              ) : null}
+
               <button
                 type="button"
                 onClick={() => void load()}
                 disabled={loading}
-                className="inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-white/30 bg-white/10 px-3 text-xs font-bold text-white transition hover:bg-white/20 disabled:opacity-60"
+                className={ds.outlineButton}
               >
-                <RefreshCw className={loading ? 'size-3.5 animate-spin' : 'size-3.5'} /> Làm mới
+                <RefreshCw className={loading ? 'size-4 animate-spin' : 'size-4'} /> Làm mới
               </button>
             </div>
-          }
-        />
+          </div>
 
-        {session ? (
-          <CourseAttemptTabs
-            activeSession={session}
-            feSession={siblingAttempts.fe}
-            reSession={siblingAttempts.re}
-            creatingAttempt={creatingAttempt}
-            onCreateAttempt={(attempt) => void handleCreateSiblingAttempt(attempt)}
-          />
-        ) : null}
+          <nav
+            role="tablist"
+            aria-label="Thanh tác vụ đợt thi"
+            className="mt-3 flex gap-1.5 overflow-x-auto border-t border-[#E2ECF5] pt-3"
+          >
+            {detailSteps.map((stepItem) => {
+              const isSelected = activeStep === stepItem.id
+              return (
+                <button
+                  key={stepItem.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={isSelected}
+                  onClick={() => setActiveStep(stepItem.id)}
+                  className={cn(
+                    'flex shrink-0 items-center gap-2 rounded-xl border px-3 py-2 text-left text-xs font-bold transition',
+                    isSelected
+                      ? 'border-[#1C4D8D] bg-[#1C4D8D] text-white shadow-[0_6px_14px_rgba(28,77,141,0.22)]'
+                      : stepItem.done
+                        ? 'border-[#b7e4cf] bg-[#effaf6] text-[#0F2854] hover:bg-[#e1f5ec]'
+                        : 'border-[#CBD8E6] bg-[#F8FBFD] text-[#0F2854] hover:border-[#4988C4] hover:bg-white',
+                  )}
+                >
+                  {stepItem.done ? (
+                    <CheckCircle2
+                      className={cn('size-3.5 shrink-0', isSelected ? 'text-white' : 'text-[#146c54]')}
+                      aria-hidden="true"
+                    />
+                  ) : (
+                    <span
+                      className={cn(
+                        'grid size-5 shrink-0 place-items-center rounded-full text-[11px] font-black',
+                        isSelected ? 'bg-white/20 text-white' : 'bg-[#dbe7f2] text-[#0F2854]',
+                      )}
+                    >
+                      {stepItem.id}
+                    </span>
+                  )}
+                  <span>{stepItem.title}</span>
+                  <span
+                    className={cn(
+                      'rounded-full px-2 py-0.5 text-[11px] font-bold',
+                      isSelected ? 'bg-white/20 text-white' : 'bg-white text-[#1C4D8D]',
+                    )}
+                  >
+                    {stepItem.badge}
+                  </span>
+                </button>
+              )
+            })}
+          </nav>
+        </header>
 
         {error ? (
           <div
@@ -654,155 +777,105 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
           </div>
         ) : null}
 
-        <nav
-          role="tablist"
-          aria-label="Các bước vận hành đợt thi"
-          className="grid gap-2 rounded-2xl border border-[#9EB7D2] bg-[#F4F9FD] p-2 sm:grid-cols-2 xl:grid-cols-4"
-        >
-          {detailSteps.map((stepItem) => {
-            const isSelected = activeStep === stepItem.id
-            return (
-              <button
-                key={stepItem.id}
-                type="button"
-                role="tab"
-                aria-selected={isSelected}
-                onClick={() => setActiveStep(stepItem.id)}
-                className={cn(
-                  'flex items-center gap-3 rounded-xl border px-3.5 py-2.5 text-left transition',
-                  isSelected
-                    ? 'border-[#1C4D8D] bg-white shadow-xs'
-                    : stepItem.done
-                      ? 'border-[#b7e4cf] bg-[#effaf6]/80 hover:bg-[#effaf6]'
-                      : 'border-transparent bg-white/55 hover:border-[#9EB7D2] hover:bg-white',
-                )}
-              >
-                {stepItem.done ? (
-                  <span className="grid size-7 shrink-0 place-items-center rounded-full bg-[#146c54] text-white">
-                    <CheckCircle2 className="size-4" aria-hidden="true" />
-                  </span>
-                ) : (
-                  <span
-                    className={cn(
-                      'grid size-7 shrink-0 place-items-center rounded-full text-xs font-black',
-                      isSelected
-                        ? 'bg-[#1C4D8D] text-white'
-                        : 'bg-[#dbe7f2] text-[#0F2854]',
-                    )}
+        {activeStep === 1 ? (
+          <section className={ds.section}>
+            <SectionHeader
+              icon={TicketCheck}
+              title="Đề thi & Yêu cầu Trưởng Bộ môn"
+              badge={`${examSets.length} bộ đề bàn giao`}
+              hint="Gửi yêu cầu chuẩn bị đề đến Trưởng Bộ môn và theo dõi bộ đề sẵn sàng dùng cho các phòng thi."
+              action={
+                session && session.status.toLowerCase() === 'scheduled' && !preparation ? (
+                  <button
+                    type="button"
+                    onClick={() => setShowRequestPrepModal(true)}
+                    className={ds.primaryButton}
                   >
-                    {stepItem.id}
-                  </span>
-                )}
-                <div className="min-w-0">
-                  <span className="block truncate text-xs font-black text-[#0F2854]">
-                    Bước {stepItem.id} · {stepItem.title}
-                  </span>
-                  <span className="mt-0.5 block truncate text-[11px] font-semibold text-[#1E3A5F]">
-                    {stepItem.summary}
+                    <Send className="size-4" /> Yêu cầu chuẩn bị đề
+                  </button>
+                ) : null
+              }
+            />
+            {preparation ? (
+              <div className="mx-5 mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#bcd6ef] bg-[#F4FBFD] px-4 py-3 text-xs text-[#0F2854]">
+                <div className="flex flex-wrap items-center gap-2">
+                  <FileCheck2 className="size-4 shrink-0 text-[#1C4D8D]" aria-hidden="true" />
+                  <strong className="text-[#0F2854]">Đã gửi yêu cầu chuẩn bị đề cho Trưởng BM</strong>
+                  <span className={ds.infoChip}>
+                    {formatPreparationStatusLabel(preparation.status)}
                   </span>
                 </div>
-              </button>
-            )
-          })}
-        </nav>
-
-        {activeStep === 1 ? (
-          <div className="space-y-4">
-            <RoomEstimateBanner estimate={estimate} loading={loading} />
-
-            <section className={ds.section}>
-              <SectionHeader
-                icon={TicketCheck}
-                title="Bộ đề đã bàn giao"
-                badge={examSets.length}
-                hint="Gửi yêu cầu chuẩn bị đề tới Trưởng Bộ môn và theo dõi các bộ đề đã bàn giao sẵn sàng sử dụng."
-                action={
-                  session && session.status.toLowerCase() === 'scheduled' && !preparation ? (
-                    <button
-                      type="button"
-                      onClick={() => setShowRequestPrepModal(true)}
-                      className={ds.primaryButton}
-                    >
-                      <Send className="size-4" /> Yêu cầu chuẩn bị đề
-                    </button>
-                  ) : null
-                }
-              />
-              {preparation ? (
-                <div className="mx-5 mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#bcd6ef] bg-[#F4FBFD] px-4 py-3 text-xs text-[#0F2854]">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <FileCheck2 className="size-4 shrink-0 text-[#1C4D8D]" aria-hidden="true" />
-                    <strong className="text-[#0F2854]">Đã gửi yêu cầu chuẩn bị đề cho Trưởng BM</strong>
-                    <span className={ds.infoChip}>
-                      {formatPreparationStatusLabel(preparation.status)}
-                    </span>
+                <div className="flex flex-wrap items-center gap-3 font-semibold text-[#1E3A5F]">
+                  <span>
+                    Yêu cầu:{' '}
+                    <strong className="text-[#0F2854]">{preparation.requiredSetCount} bộ đề</strong>
+                  </span>
+                  <span>
+                    Đã duyệt / bàn giao:{' '}
+                    <strong className="text-[#146c54]">
+                      {preparation.status === 'HANDED_OVER'
+                        ? preparation.handedOverSetCount
+                        : preparation.approvedSetCount}
+                      /{preparation.requiredSetCount}
+                    </strong>
+                  </span>
+                  <span>Hạn: {formatEoDateTime(preparation.deadline)}</span>
+                </div>
+              </div>
+            ) : null}
+            <div className="grid gap-3 p-5 md:grid-cols-2 xl:grid-cols-3">
+              {examSets.map((examSet) => (
+                <article
+                  key={examSet.id}
+                  className="rounded-xl border border-[#CBD8E6] bg-[#F8FBFD] p-3.5"
+                >
+                  <div className="flex items-center justify-between gap-3">
+                    <strong className="text-[#0F2854]">{examSet.setCode}</strong>
+                    <span className={ds.successChip}>{getExamSetStatusLabel(examSet.status)}</span>
                   </div>
-                  <div className="flex flex-wrap items-center gap-3 font-semibold text-[#1E3A5F]">
-                    <span>
-                      Yêu cầu:{' '}
-                      <strong className="text-[#0F2854]">{preparation.requiredSetCount} bộ đề</strong>
-                    </span>
-                    <span>
-                      Đã duyệt / bàn giao:{' '}
-                      <strong className="text-[#146c54]">
-                        {preparation.status === 'HANDED_OVER'
-                          ? preparation.handedOverSetCount
-                          : preparation.approvedSetCount}
-                        /{preparation.requiredSetCount}
-                      </strong>
-                    </span>
-                    <span>Hạn: {formatEoDateTime(preparation.deadline)}</span>
-                  </div>
+                  <p className="mt-1.5 text-xs font-medium text-[#1E3A5F]">
+                    {examSet.questions.length} câu ·{' '}
+                    {examSet.handedOverAt
+                      ? `Bàn giao ${formatEoDateTime(examSet.handedOverAt)}`
+                      : 'Đã bàn giao'}
+                  </p>
+                </article>
+              ))}
+              {!loading && examSets.length === 0 ? (
+                <div className="col-span-full">
+                  <EmptyState
+                    compact
+                    icon={TicketCheck}
+                    title="Chưa có bộ đề bàn giao"
+                    description={
+                      preparation
+                        ? 'Yêu cầu đã được gửi và thông báo cho Trưởng Bộ môn. Bộ đề sẽ xuất hiện ngay sau khi Trưởng Bộ môn bàn giao.'
+                        : 'Nhấn “Yêu cầu chuẩn bị đề” ở góc trên để gửi thông báo yêu cầu Trưởng Bộ môn chuẩn bị đề cho đợt thi này.'
+                    }
+                  />
                 </div>
               ) : null}
-              <div className="grid gap-3 p-5 md:grid-cols-2 xl:grid-cols-3">
-                {examSets.map((examSet) => (
-                  <article
-                    key={examSet.id}
-                    className="rounded-xl border border-[#CBD8E6] bg-[#F8FBFD] p-3.5"
-                  >
-                    <div className="flex items-center justify-between gap-3">
-                      <strong className="text-[#0F2854]">{examSet.setCode}</strong>
-                      <span className={ds.successChip}>{getExamSetStatusLabel(examSet.status)}</span>
-                    </div>
-                    <p className="mt-1.5 text-xs font-medium text-[#1E3A5F]">
-                      {examSet.questions.length} câu ·{' '}
-                      {examSet.handedOverAt
-                        ? `Bàn giao ${formatEoDateTime(examSet.handedOverAt)}`
-                        : 'Đã bàn giao'}
-                    </p>
-                  </article>
-                ))}
-                {!loading && examSets.length === 0 ? (
-                  <div className="col-span-full">
-                    <EmptyState
-                      compact
-                      icon={TicketCheck}
-                      title="Chưa có bộ đề bàn giao"
-                      description="Hiện chưa có bộ đề nào được Trưởng Bộ môn bàn giao cho đợt thi này."
-                    />
-                  </div>
-                ) : null}
-              </div>
-            </section>
-
-            <CandidateRosterImportPanel
-              key={sessionId}
-              sessionId={sessionId}
-              examAttemptType={activeAttemptType}
-              onRosterChanged={load}
-              refreshTrigger={rosterRefreshKey}
-            />
-          </div>
+            </div>
+          </section>
         ) : null}
 
         {activeStep === 2 ? (
+          <CandidateRosterImportPanel
+            key={sessionId}
+            sessionId={sessionId}
+            examAttemptType={activeAttemptType}
+            onRosterChanged={load}
+            refreshTrigger={rosterRefreshKey}
+          />
+        ) : null}
+
+        {activeStep === 3 ? (
           <section className={ds.section}>
             <SectionHeader
               icon={CalendarDays}
-              title="Ca thi & Chia phòng"
-              badge={`${shifts.length} phòng`}
-              hint={sessionStatusHint}
+              title="Phòng thi & Xếp thí sinh"
+              badge={`${shifts.length} phòng · ${stepStats.allocatedCount}/${Math.max(stepStats.candidateCount, stepStats.allocatedCount)} SV`}
+              hint="Tạo phòng thi, chia phòng ngẫu nhiên hoặc nhấn “+ Thêm SV” để xếp tay trực tiếp từng thí sinh vào phòng."
               action={
                 <div className="flex flex-wrap gap-2">
                   {typeof officialExamService.batchOpenShifts === 'function' ? (
@@ -811,7 +884,7 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
                       onClick={() => setShowBatchShiftModal(true)}
                       className={ds.outlineButton}
                     >
-                      <Building2 className="size-4" /> + Tạo thêm phòng
+                      <Building2 className="size-4" /> + Tạo phòng
                     </button>
                   ) : null}
                   {typeof officialExamService.autoAllocateStudents === 'function' ? (
@@ -827,11 +900,44 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
                 </div>
               }
             />
+
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-2 border-b border-[#CBD8E6] bg-[#F4FBFD] px-5 py-2.5 text-xs font-semibold text-[#1E3A5F]">
+              <span>
+                Đã xếp:{' '}
+                <strong className="text-[#0F2854]">
+                  {stepStats.allocatedCount}/{Math.max(stepStats.candidateCount, stepStats.allocatedCount)} SV
+                </strong>
+              </span>
+              <span>
+                Tổng sức chứa:{' '}
+                <strong className="text-[#0F2854]">{stepStats.totalCapacity} ghế</strong>
+              </span>
+              {estimate?.recommendedTotalRooms ? (
+                <span>
+                  Đề xuất:{' '}
+                  <strong className="text-[#1C4D8D]">
+                    {estimate.recommendedTotalRooms} phòng (24 SV/phòng)
+                  </strong>
+                </span>
+              ) : null}
+              <span>
+                Bộ đề bàn giao:{' '}
+                <strong className={examSets.length > 0 ? 'text-[#146c54]' : 'text-[#9f1239]'}>
+                  {examSets.length} bộ đề
+                </strong>
+              </span>
+            </div>
+
             <div className="grid gap-3 p-5 md:grid-cols-2">
               {shifts.map((shift) => {
                 const capacity = getShiftCapacityMetrics(shift)
                 const isPublished = Boolean(shift.isExamPublished)
                 const statusMeta = getShiftStatusMeta(shift.status)
+                const maxSeats = capacity.maxSeats ?? DEFAULT_SHIFT_CAPACITY
+                const fillRatio = Math.min(100, Math.round((capacity.assignedTicketsCount / Math.max(1, maxSeats)) * 100))
+                const isRoomAssignable =
+                  shift.status.trim().toLowerCase() !== 'cancelled' &&
+                  shift.status.trim().toLowerCase() !== 'completed'
                 const canDeleteShift =
                   typeof officialExamService.deleteShift === 'function' &&
                   capacity.assignedTicketsCount === 0 &&
@@ -839,38 +945,74 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
                 return (
                   <article
                     key={shift.id}
-                    className="flex flex-col justify-between rounded-xl border border-[#CBD8E6] bg-[#F8FBFD] p-4"
+                    onClick={(event) => {
+                      if (shouldIgnoreRowClick(event)) return
+                      setRoomStudentsShiftId(shift.id)
+                    }}
+                    className="flex cursor-pointer flex-col justify-between rounded-xl border border-[#CBD8E6] bg-[#F8FBFD] p-4 transition hover:border-[#4988C4] hover:bg-[#EDF6FD]"
                   >
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="min-w-0">
-                        <h3 className="truncate font-bold text-[#0F2854]">
-                          {shift.shiftName || shift.id}
-                        </h3>
-                        <p className="mt-1 text-xs font-medium text-[#1E3A5F]">
-                          Phòng <strong className="text-[#0F2854]">{shift.roomLab}</strong> ·{' '}
-                          {formatEoTimeRange(shift.startTime, shift.endTime)}
-                        </p>
-                        <p className="mt-1 text-xs font-medium text-[#1E3A5F]">
-                          Giám thị:{' '}
-                          {shift.proctorName ||
-                            (shift.proctorUserId ? 'Nhân sự chưa cập nhật tên' : 'Chưa phân công')}{' '}
-                          · Giám khảo:{' '}
-                          {shift.examinerName ||
-                            (shift.examinerUserId ? 'Nhân sự chưa cập nhật tên' : 'Chưa phân công')}
-                        </p>
-                        <p className="mt-1.5 text-xs font-semibold text-[#1C4D8D]">
-                          Sức chứa: {capacity.maxSeats ?? '—'} · Đã xếp:{' '}
-                          {capacity.assignedTicketsCount} · Còn trống:{' '}
-                          {capacity.remainingSeats ?? '—'}
-                        </p>
+                    <div>
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0">
+                          <h3 className="truncate font-bold text-[#0F2854]">
+                            Phòng {shift.roomLab} · {shift.shiftName || shift.id}
+                          </h3>
+                          <p className="mt-1 text-xs font-medium text-[#1E3A5F]">
+                            {formatEoTimeRange(shift.startTime, shift.endTime)}
+                          </p>
+                          <p className="mt-1 text-xs font-medium text-[#1E3A5F]">
+                            Giám thị:{' '}
+                            <strong className="text-[#0F2854]">
+                              {shift.proctorName ||
+                                (shift.proctorUserId ? 'Chưa cập nhật' : 'Chưa gán')}
+                            </strong>{' '}
+                            · Giám khảo:{' '}
+                            <strong className="text-[#0F2854]">
+                              {shift.examinerName ||
+                                (shift.examinerUserId ? 'Chưa cập nhật' : 'Chưa gán')}
+                            </strong>
+                          </p>
+                        </div>
+                        <div className="flex shrink-0 flex-col items-end gap-1">
+                          <span className={statusMeta.chipClass}>{statusMeta.label}</span>
+                          {isPublished ? <span className={ds.successChip}>Đề đã mở</span> : null}
+                        </div>
                       </div>
-                      <div className="flex shrink-0 flex-col items-end gap-1">
-                        <span className={statusMeta.chipClass}>{statusMeta.label}</span>
-                        {isPublished ? <span className={ds.successChip}>Đề đã mở</span> : null}
+
+                      <div className="mt-3">
+                        <div className="flex items-center justify-between text-xs font-semibold text-[#1C4D8D]">
+                          <span>
+                            Sĩ số: {capacity.assignedTicketsCount}/{maxSeats} ghế
+                          </span>
+                          <span>Còn trống {capacity.remainingSeats ?? 0}</span>
+                        </div>
+                        <div className="mt-1.5 h-2 overflow-hidden rounded-full bg-[#DCE9F5]">
+                          <div
+                            className="h-full rounded-full bg-[#1C4D8D] transition-all"
+                            style={{ width: `${fillRatio}%` }}
+                          />
+                        </div>
                       </div>
                     </div>
 
-                    <div className="mt-4 flex flex-wrap gap-2 border-t border-[#e2edf5] pt-3">
+                    <div
+                      data-row-click-ignore="true"
+                      className="mt-4 flex flex-wrap gap-2 border-t border-[#e2edf5] pt-3"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setRoomStudentsShiftId(shift.id)}
+                        className={ds.primaryButton}
+                      >
+                        {isRoomAssignable ? (
+                          <UserPlus className="size-4" />
+                        ) : (
+                          <UsersRound className="size-4" />
+                        )}
+                        {isRoomAssignable
+                          ? `+ Thêm SV (${capacity.assignedTicketsCount})`
+                          : `Danh sách (${capacity.assignedTicketsCount})`}
+                      </button>
                       {typeof officialExamService.distributeShiftTickets === 'function' ? (
                         <button
                           type="button"
@@ -878,7 +1020,7 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
                             distributingShiftId === shift.id || capacity.assignedTicketsCount === 0
                           }
                           onClick={() => void executeDistributeTickets(shift)}
-                          className={ds.primaryButton}
+                          className={ds.outlineButton}
                         >
                           {distributingShiftId === shift.id ? (
                             <LoaderCircle className="size-4 animate-spin" />
@@ -913,8 +1055,8 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
                   <EmptyState
                     compact
                     icon={CalendarDays}
-                    title="Chưa có ca thi"
-                    description="Nhấn “+ Tạo thêm phòng” ở góc trên để mở phòng thi cho đợt này."
+                    title="Chưa có phòng thi"
+                    description="Nhấn “+ Tạo phòng” ở góc trên để mở phòng thi, sau đó chia ngẫu nhiên hoặc thêm tay từng sinh viên vào phòng."
                   />
                 </div>
               ) : null}
@@ -922,7 +1064,7 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
           </section>
         ) : null}
 
-        {activeStep === 3 ? (
+        {activeStep === 4 ? (
           <section className={ds.section}>
             <SectionHeader
               icon={Radio}
@@ -938,7 +1080,11 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
                 return (
                   <article
                     key={shift.id}
-                    className="flex flex-col justify-between rounded-xl border border-[#CBD8E6] bg-[#F8FBFD] p-4"
+                    onClick={(event) => {
+                      if (shouldIgnoreRowClick(event)) return
+                      navigate(`/examination-officer/monitor/${shift.id}`)
+                    }}
+                    className="flex cursor-pointer flex-col justify-between rounded-xl border border-[#CBD8E6] bg-[#F8FBFD] p-4 transition hover:border-[#4988C4] hover:bg-[#EDF6FD]"
                   >
                     <div className="flex items-start justify-between gap-3">
                       <div className="min-w-0">
@@ -959,7 +1105,10 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
                       </div>
                     </div>
 
-                    <div className="mt-4 flex flex-wrap gap-2 border-t border-[#e2edf5] pt-3">
+                    <div
+                      data-row-click-ignore="true"
+                      className="mt-4 flex flex-wrap gap-2 border-t border-[#e2edf5] pt-3"
+                    >
                       <button
                         type="button"
                         onClick={() => setConfirmPublishShift(shift)}
@@ -1006,7 +1155,7 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
                     compact
                     icon={ScanSearch}
                     title="Chưa có phòng thi để mở ca"
-                    description="Hãy tạo ca thi và chia phòng ở Bước 2 trước khi mở đề và giám sát."
+                    description="Hãy mở phòng và xếp thí sinh ở mục Phòng & Xếp thí sinh trước khi mở đề."
                   />
                 </div>
               ) : null}
@@ -1014,7 +1163,7 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
           </section>
         ) : null}
 
-        {activeStep === 4 ? (
+        {activeStep === 5 ? (
           <section className={ds.section}>
             <SectionHeader
               icon={FileBarChart2}
@@ -1028,7 +1177,7 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
                   compact
                   icon={FileBarChart2}
                   title="Chưa có ca thi nào"
-                  description="Tạo ca thi ở Bước 2 và hoàn thành ca thi trước khi công bố điểm."
+                  description="Tạo phòng thi và hoàn thành ca thi trước khi công bố điểm."
                 />
               </div>
             ) : (
@@ -1049,7 +1198,14 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
                       const statusMeta = getShiftStatusMeta(shift.status)
                       const isGradesPublished = Boolean(shift.isGradesPublished)
                       return (
-                        <tr key={shift.id} className="hover:bg-[#F8FBFD]">
+                        <tr
+                          key={shift.id}
+                          onClick={(event) => {
+                            if (shouldIgnoreRowClick(event)) return
+                            navigate(`/examination-officer/grades/${shift.id}`)
+                          }}
+                          className="cursor-pointer transition-colors hover:bg-[#EDF6FD]"
+                        >
                           <td className="px-5 py-3">
                             <strong className="block text-[#0F2854]">
                               {shift.shiftName || shift.id}
@@ -1081,7 +1237,7 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
                               <span className={ds.infoChip}>Chưa công bố</span>
                             )}
                           </td>
-                          <td className="px-5 py-3 text-right">
+                          <td data-row-click-ignore="true" className="px-5 py-3 text-right">
                             <Link
                               to={`/examination-officer/grades/${shift.id}`}
                               className={isGradesPublished ? ds.outlineButton : ds.primaryButton}
@@ -1100,27 +1256,17 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
           </section>
         ) : null}
 
-        <div className="flex items-center justify-between gap-3 rounded-2xl border border-[#CBD8E6] bg-white px-4 py-3">
-          <button
-            type="button"
-            disabled={activeStep === 1}
-            onClick={() => setActiveStep((prev) => Math.max(1, prev - 1) as DetailStepId)}
-            className={ds.outlineButton}
-          >
-            <ArrowLeft className="size-4" /> Bước trước
-          </button>
-          <span className="text-xs font-bold text-[#1E3A5F]">
-            Đang ở Bước {activeStep} / 4 · {detailSteps[activeStep - 1].title}
-          </span>
-          <button
-            type="button"
-            disabled={activeStep === 4}
-            onClick={() => setActiveStep((prev) => Math.min(4, prev + 1) as DetailStepId)}
-            className={ds.primaryButton}
-          >
-            Bước tiếp theo <ArrowRight className="size-4" />
-          </button>
-        </div>
+        <RoomStudentsModal
+          open={Boolean(roomStudentsShiftId && shifts.some((s) => s.id === roomStudentsShiftId))}
+          sessionId={sessionId}
+          shift={shifts.find((s) => s.id === roomStudentsShiftId) ?? null}
+          shifts={shifts}
+          onClose={() => setRoomStudentsShiftId(null)}
+          onChanged={async () => {
+            setRosterRefreshKey((current) => current + 1)
+            await load()
+          }}
+        />
 
         {showBatchShiftModal ? (
           <BatchShiftCreatorModal

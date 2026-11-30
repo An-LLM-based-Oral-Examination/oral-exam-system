@@ -36,6 +36,13 @@ vi.mock('@/services/officialExam.service', () => ({
   },
 }))
 
+vi.mock('@/services/examPreparation.service', () => ({
+  examPreparationService: {
+    list: vi.fn().mockResolvedValue([]),
+    request: vi.fn().mockResolvedValue({}),
+  },
+}))
+
 const listSemesters = vi.mocked(classService.listSemesters)
 const listSemesterCourseOfferings = vi.mocked(classService.listSemesterCourseOfferings)
 const getConfiguration = vi.mocked(courseService.getConfiguration)
@@ -428,6 +435,13 @@ describe('ExaminationOfficerExamManagementPage', () => {
     fireEvent.change(screen.getByLabelText(/Giám khảo/), { target: { value: 'examiner-1' } })
     goToStep3AndSubmit()
 
+    await waitFor(() =>
+      expect(getExamStructures).toHaveBeenCalledWith({
+        courseId: 'course-1',
+        isActive: true,
+        mockOnly: false,
+      }),
+    )
     await waitFor(() =>
       expect(createSession).toHaveBeenCalledWith(
         expect.objectContaining({

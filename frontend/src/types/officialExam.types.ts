@@ -150,6 +150,7 @@ export interface ExamStructure {
 export interface GetExamStructuresParams {
   courseId?: string
   isActive?: boolean
+  mockOnly?: boolean
 }
 
 export interface GetExamSetsParams {
@@ -246,6 +247,12 @@ export interface AssignExamTicketRequest {
   studentId?: string
   seatNumber: number
   ipAddress?: string | null
+  allowWithoutExamSet?: boolean
+}
+
+export interface UpdateExamTicketRequest {
+  targetShiftId?: string | null
+  seatNumber?: number | null
 }
 
 export interface ExamTicket {

@@ -34,6 +34,7 @@ import {
   mapProblemFieldErrors,
   type NormalizedProblem,
 } from '@/lib/problemDetails'
+import { shouldIgnoreRowClick } from '@/lib/interactiveRow'
 import { cn } from '@/lib/utils'
 import {
   adminService,
@@ -716,10 +717,14 @@ export function AdminUsersPage() {
                     return (
                       <tr
                         key={item.id}
+                        onClick={(event) => {
+                          if (shouldIgnoreRowClick(event)) return
+                          handleOpenEditProfile(item)
+                        }}
                         className={cn(
                           adminUi.tr,
-                          !item.isActive &&
-                            'bg-rose-50 hover:bg-rose-100 [box-shadow:inset_4px_0_0_#e11d48]',
+                          'cursor-pointer',
+                          !item.isActive && 'bg-rose-50 hover:bg-rose-100',
                         )}
                       >
                         <td className="px-5 py-3.5">
@@ -775,7 +780,10 @@ export function AdminUsersPage() {
                           {formatDate(item.createdAt)}
                         </td>
                         <td className="px-5 py-3.5">
-                          <div className="flex flex-wrap justify-end gap-1.5">
+                          <div
+                            data-row-click-ignore="true"
+                            className="flex flex-wrap justify-end gap-1.5"
+                          >
                             <button
                               type="button"
                               onClick={() => handleOpenEditProfile(item)}
@@ -845,9 +853,14 @@ export function AdminUsersPage() {
                 return (
                   <article
                     key={item.id}
+                    onClick={(event) => {
+                      if (shouldIgnoreRowClick(event)) return
+                      handleOpenEditProfile(item)
+                    }}
                     className={cn(
                       adminUi.mobileCard,
-                      !item.isActive && 'border-rose-400 border-l-4 border-l-rose-600 bg-rose-50',
+                      'cursor-pointer transition-colors duration-150 hover:border-[#4988C4] hover:bg-[#f2f8fe]',
+                      !item.isActive && 'border-rose-400 bg-rose-50 hover:border-rose-500 hover:bg-rose-100',
                     )}
                   >
                     <div className="flex items-start justify-between gap-2">
@@ -887,7 +900,10 @@ export function AdminUsersPage() {
                       ) : null}
                     </div>
 
-                    <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+                    <div
+                      data-row-click-ignore="true"
+                      className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4"
+                    >
                       <button
                         type="button"
                         onClick={() => handleOpenEditProfile(item)}

@@ -369,4 +369,113 @@ describe('CreatePracticeQuestionForm CLO binding', () => {
       'Câu AI thiếu cloCode',
     )
   })
+
+  it('uploads image when pasting from clipboard in manual question creation mode', async () => {
+    const pastedFile = new File(['png-bytes'], 'snip-chart.png', { type: 'image/png' })
+    vi.mocked(questionService.uploadQuestionImage).mockResolvedValue({
+      imageUrl: '/uploads/questions/202611/snip-chart.png',
+      objectKey: 'questions/202611/snip-chart.png',
+      fileName: 'snip-chart.png',
+      contentType: 'image/png',
+      sizeBytes: 512,
+    })
+
+    render(
+      <MemoryRouter>
+        <CreatePracticeQuestionForm />
+      </MemoryRouter>,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: /Soạn câu hỏi thủ công/i }))
+    await waitFor(() => expect(screen.getByRole('option', { name: /CLO1/i })).toBeInTheDocument())
+
+    const contentField = screen.getByPlaceholderText(
+      'Viết đầy đủ yêu cầu mà sinh viên cần trình bày...',
+    )
+    fireEvent.paste(contentField, {
+      clipboardData: {
+        getData: () => '',
+        items: [{ kind: 'file', type: 'image/png', getAsFile: () => pastedFile }],
+        files: [pastedFile],
+      },
+    })
+
+    await waitFor(() =>
+      expect(questionService.uploadQuestionImage).toHaveBeenCalledWith(pastedFile, ''),
+    )
+    expect(await screen.findByLabelText('Mô tả ảnh')).toBeInTheDocument()
+  })
+
+  it('ignores clipboard image paste when editing an AI-generated draft in CreatePracticeQuestionForm', async () => {
+    const pastedFile = new File(['png-bytes'], 'ai-blocked.png', { type: 'image/png' })
+    vi.mocked(questionService.generateFromClo).mockResolvedValue({
+      courseId,
+      courseCode: 'PRF192',
+      generatedCount: 1,
+      source: 'flm_api',
+      questions: [
+        {
+          tempId: 'ai-paste-1',
+          cloCode: 'CLO1',
+          title: 'Câu AI chặn dán ảnh',
+          content: 'Trình bày nguyên lý ngăn xếp.',
+          difficulty: 'easy',
+          bloomLevel: 'Understand',
+          source: 'flm_api',
+          usageScope: 'practice',
+          modelAnswer:
+            'Ngăn xếp hoạt động theo nguyên lý LIFO, phần tử đưa vào sau cùng sẽ được lấy ra trước tiên trong thời gian O(1).',
+          keyPoints: ['LIFO'],
+          hasFollowUp: false,
+          followUpPrompt: null,
+          rubric: {
+            name: 'Rubric AI',
+            totalMaxScore: 10,
+            criteria: [
+              {
+                criterionName: 'Nguyên lý',
+                maxScore: 5,
+                weight: 0.5,
+                bloomLevel: 'Understand',
+                description: '',
+              },
+              {
+                criterionName: 'Ứng dụng',
+                maxScore: 5,
+                weight: 0.5,
+                bloomLevel: 'Understand',
+                description: '',
+              },
+            ],
+          },
+        },
+      ],
+    })
+
+    render(
+      <MemoryRouter>
+        <CreatePracticeQuestionForm />
+      </MemoryRouter>,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: /Tạo bộ câu hỏi bằng AI/i }))
+    await waitFor(() => expect(screen.getByRole('option', { name: /PRF192/i })).toBeInTheDocument())
+    fireEvent.change(screen.getByLabelText('Chọn môn học'), { target: { value: courseId } })
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Tạo bộ câu hỏi bằng AI' })).toBeEnabled())
+    fireEvent.click(screen.getByRole('button', { name: 'Tạo bộ câu hỏi bằng AI' }))
+    expect(await screen.findByText('Câu AI chặn dán ảnh')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Chỉnh sửa trước khi lưu' }))
+
+    const contentField = await screen.findByPlaceholderText(
+      'Viết đầy đủ yêu cầu mà sinh viên cần trình bày...',
+    )
+    fireEvent.paste(contentField, {
+      clipboardData: {
+        getData: () => '',
+        items: [{ kind: 'file', type: 'image/png', getAsFile: () => pastedFile }],
+        files: [pastedFile],
+      },
+    })
+    expect(questionService.uploadQuestionImage).not.toHaveBeenCalled()
+  })
 })

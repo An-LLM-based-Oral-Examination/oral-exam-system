@@ -108,13 +108,13 @@ describe('portal navigation boundaries', () => {
       expect.arrayContaining([
         '/examination-officer/dashboard',
         '/examination-officer/exams',
-        '/examination-officer/tickets/assign',
         '/examination-officer/monitor',
         '/examination-officer/grades',
         '/examination-officer/appeals',
         '/examination-officer/dlq',
       ]),
     )
+    expect(links).not.toContain('/examination-officer/tickets/assign')
     expect(links.some((path) => path?.startsWith('/lecturer/'))).toBe(false)
     expect(links.some((path) => path?.startsWith('/admin/'))).toBe(false)
     expect(links.some((path) => path?.startsWith('/department-head/'))).toBe(false)
