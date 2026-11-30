@@ -2,6 +2,7 @@ import { PortalSidebar, PortalSidebarBrand, PortalSidebarFooter } from '@/compon
 import { useEffect } from 'react'
 import { NavLink, useLocation } from 'react-router-dom'
 import {
+  AlertTriangle,
   BarChart3,
   Bell,
   Mic2,
@@ -11,12 +12,13 @@ import {
   CalendarDays,
   ChevronLeft,
   ClipboardCheck,
+  ClipboardList,
   FileCheck2,
+  FilePenLine,
   FileText,
   LayoutDashboard,
   PanelLeftClose,
   PanelLeftOpen,
-  ServerCog,
   SlidersHorizontal,
   UsersRound,
   X,
@@ -76,15 +78,15 @@ const PORTAL_NAVIGATION: Record<CanonicalRole, InstructorNavigationItem[]> = {
     { label: 'Tổng quan', path: ROUTE_PATHS.lecturer.dashboard, icon: LayoutDashboard, end: true },
     { label: 'Quản lý lớp học', path: ROUTE_PATHS.lecturer.classes, icon: UsersRound },
     { label: 'Câu hỏi luyện tập', path: ROUTE_PATHS.lecturer.questionBank, icon: BookOpenCheck, end: true },
-    { label: 'Soạn đề thi', path: '/lecturer/exam-authoring', icon: FileCheck2 },
+    { label: 'Soạn đề thi', path: '/lecturer/exam-authoring', icon: FilePenLine },
     { label: 'Hậu kiểm thi thật', path: ROUTE_PATHS.lecturer.audit, icon: FileCheck2 },
     { label: 'Chấm phúc khảo', path: ROUTE_PATHS.lecturer.appeals, icon: ClipboardCheck },
   ],
   DepartmentHead: [
     { label: 'Tổng quan', path: ROUTE_PATHS.departmentHead.dashboard, icon: LayoutDashboard, end: true },
     { label: 'Quản lý môn học', path: ROUTE_PATHS.departmentHead.courses, icon: BookOpen },
-    { label: 'Quản lý câu hỏi', path: ROUTE_PATHS.departmentHead.questionReview, icon: FileCheck2 },
-    { label: 'Chuẩn bị đề thi', path: '/department-head/exam-structures', icon: FileCheck2 },
+    { label: 'Quản lý câu hỏi', path: ROUTE_PATHS.departmentHead.questionReview, icon: BookOpenCheck },
+    { label: 'Chuẩn bị đề thi', path: '/department-head/exam-structures', icon: ClipboardList },
   ],
   ExaminationOfficer: [],
   Proctor: [
@@ -95,12 +97,41 @@ const PORTAL_NAVIGATION: Record<CanonicalRole, InstructorNavigationItem[]> = {
     { label: 'Người dùng', path: ROUTE_PATHS.admin.users, icon: UsersRound },
     { label: 'Học kỳ', path: ROUTE_PATHS.admin.semesters, icon: CalendarDays },
     { label: 'Môn học & CLO', path: ROUTE_PATHS.admin.courses, icon: BookOpen },
-    { label: 'Cấu hình MF-01', path: ROUTE_PATHS.admin.configs, icon: SlidersHorizontal },
-    { label: 'Thông báo 3NF', path: ROUTE_PATHS.admin.notifications, icon: Bell },
+    { label: 'Cấu hình luyện tập', path: ROUTE_PATHS.admin.configs, icon: SlidersHorizontal },
+    { label: 'Thông báo hệ thống', path: ROUTE_PATHS.admin.notifications, icon: Bell },
     { label: 'Nhật ký kiểm toán', path: ROUTE_PATHS.admin.auditLogs, icon: FileText },
-    { label: 'Lỗi chấm MF-01/02/05', path: ROUTE_PATHS.admin.dlq, icon: ServerCog },
+    { label: 'Bài chấm cần xử lý', path: ROUTE_PATHS.admin.dlq, icon: AlertTriangle },
   ],
 }
+
+interface AdminNavGroup {
+  id: string
+  label: string
+  paths: readonly string[]
+}
+
+const ADMIN_NAV_GROUPS: readonly AdminNavGroup[] = [
+  {
+    id: 'monitoring-accounts',
+    label: 'Giám sát & Tài khoản',
+    paths: [ROUTE_PATHS.admin.dashboard, ROUTE_PATHS.admin.users],
+  },
+  {
+    id: 'academic',
+    label: 'Học thuật',
+    paths: [ROUTE_PATHS.admin.semesters, ROUTE_PATHS.admin.courses],
+  },
+  {
+    id: 'system-incidents',
+    label: 'Hệ thống & Sự cố',
+    paths: [
+      ROUTE_PATHS.admin.configs,
+      ROUTE_PATHS.admin.notifications,
+      ROUTE_PATHS.admin.auditLogs,
+      ROUTE_PATHS.admin.dlq,
+    ],
+  },
+]
 
 export function Sidebar({ collapsed, mobileOpen, onCollapse, onMobileClose }: SidebarProps) {
   const location = useLocation()
@@ -177,36 +208,98 @@ export function Sidebar({ collapsed, mobileOpen, onCollapse, onMobileClose }: Si
             className="ml-auto flex size-11 shrink-0 items-center justify-center rounded-lg text-[#1C4D8D] transition-colors duration-150 hover:bg-[#4988C4]/10 hover:text-[#0F2854] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] motion-reduce:transition-none md:hidden"
             aria-label="Đóng menu"
           >
-            <X className="size-5" strokeWidth={1.5} aria-hidden="true" />
+            <X className="size-5" strokeWidth={2} aria-hidden="true" />
           </button>
         </PortalSidebarBrand>
 
         <div className="flex-1 overflow-y-auto overscroll-contain px-3 py-2">
 
-          <nav className="space-y-1.5" aria-label="Các phân hệ portal">
-            {visibleNavigation.map(({ label, path, icon: Icon, end }) => (
-              <NavLink
-                key={path}
-                to={path}
-                end={end}
-                onClick={onMobileClose}
-                title={collapsed ? label : undefined}
-                className={({ isActive }) =>
-                  cn(
-                    'group relative flex min-h-11 items-center gap-3 overflow-hidden rounded-xl px-3 text-sm font-semibold transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] motion-reduce:transition-none',
-                    (isActive || (path === ROUTE_PATHS.departmentHead.questionReview && location.pathname === ROUTE_PATHS.departmentHead.questionBank))
-                      ? 'bg-[#1C4D8D] text-white'
-                      : 'bg-[#D7F1F8] text-[#1C4D8D] hover:bg-[#c5e8f3] hover:text-[#0F2854]',
-                    collapsed && 'md:justify-center md:px-0',
+          <nav
+            className={portalRole === 'Admin' ? 'space-y-3' : 'space-y-1.5'}
+            aria-label="Các phân hệ portal"
+          >
+            {portalRole === 'Admin'
+              ? ADMIN_NAV_GROUPS.map((group, groupIndex) => {
+                  const groupItems = visibleNavigation.filter((item) =>
+                    group.paths.includes(item.path),
                   )
-                }
-              >
-                <Icon className="size-[18px] shrink-0" strokeWidth={1.5} aria-hidden="true" />
-                <span className={cn('min-w-0 flex-1 truncate', collapsed && 'md:hidden')}>
-                  {label}
-                </span>
-              </NavLink>
-            ))}
+                  if (groupItems.length === 0) return null
+                  return (
+                    <div key={group.id} className="space-y-1.5">
+                      {groupIndex > 0 ? (
+                        <div
+                          aria-hidden="true"
+                          className={cn(
+                            'hidden border-t border-[#4988C4]/45',
+                            collapsed && 'md:my-1.5 md:block',
+                          )}
+                        />
+                      ) : null}
+                      <p
+                        className={cn(
+                          'px-3 pt-1 pb-0.5 text-[11px] font-bold tracking-[0.08em] text-[#1C4D8D] uppercase',
+                          collapsed && 'md:hidden',
+                        )}
+                      >
+                        {group.label}
+                      </p>
+                      {groupItems.map(({ label, path, icon: Icon, end }) => (
+                        <NavLink
+                          key={path}
+                          to={path}
+                          end={end}
+                          onClick={onMobileClose}
+                          title={collapsed ? label : undefined}
+                          className={({ isActive }) =>
+                            cn(
+                              'group relative flex min-h-11 items-center gap-3 overflow-hidden rounded-xl px-3 text-sm font-semibold transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] motion-reduce:transition-none',
+                              isActive
+                                ? 'bg-[#1C4D8D] text-white'
+                                : 'bg-[#D7F1F8] text-[#1C4D8D] hover:bg-[#c5e8f3] hover:text-[#0F2854]',
+                              collapsed && 'md:justify-center md:px-0',
+                            )
+                          }
+                        >
+                          {({ isActive }) => (
+                            <>
+                              <Icon
+                                className="size-[18px] shrink-0"
+                                strokeWidth={isActive ? 2 : 1.85}
+                                aria-hidden="true"
+                              />
+                              <span className={cn('min-w-0 flex-1 truncate', collapsed && 'md:hidden')}>
+                                {label}
+                              </span>
+                            </>
+                          )}
+                        </NavLink>
+                      ))}
+                    </div>
+                  )
+                })
+              : visibleNavigation.map(({ label, path, icon: Icon, end }) => (
+                  <NavLink
+                    key={path}
+                    to={path}
+                    end={end}
+                    onClick={onMobileClose}
+                    title={collapsed ? label : undefined}
+                    className={({ isActive }) =>
+                      cn(
+                        'group relative flex min-h-11 items-center gap-3 overflow-hidden rounded-xl px-3 text-sm font-semibold transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] motion-reduce:transition-none',
+                        (isActive || (path === ROUTE_PATHS.departmentHead.questionReview && location.pathname === ROUTE_PATHS.departmentHead.questionBank))
+                          ? 'bg-[#1C4D8D] text-white'
+                          : 'bg-[#D7F1F8] text-[#1C4D8D] hover:bg-[#c5e8f3] hover:text-[#0F2854]',
+                        collapsed && 'md:justify-center md:px-0',
+                      )
+                    }
+                  >
+                    <Icon className="size-[18px] shrink-0" strokeWidth={1.85} aria-hidden="true" />
+                    <span className={cn('min-w-0 flex-1 truncate', collapsed && 'md:hidden')}>
+                      {label}
+                    </span>
+                  </NavLink>
+                ))}
           </nav>
         </div>
 
@@ -215,21 +308,21 @@ export function Sidebar({ collapsed, mobileOpen, onCollapse, onMobileClose }: Si
             type="button"
             onClick={onCollapse}
             className={cn(
-              'hidden min-h-10 w-full items-center justify-center gap-2 rounded-xl border border-[#4988C4] bg-[#D7F1F8] text-xs font-semibold text-[#0F2854] transition motion-reduce:transition-none hover:bg-[#c5e8f3] focus-visible:outline-2 focus-visible:outline-[#1C4D8D] md:flex',
+              'hidden min-h-10 w-full items-center justify-center gap-2 rounded-xl border border-[#4988C4] bg-[#D7F1F8] text-xs font-semibold text-[#0F2854] transition motion-reduce:transition-none hover:border-[#1C4D8D] hover:bg-[#c5e8f3] focus-visible:outline-2 focus-visible:outline-[#1C4D8D] md:flex',
               !collapsed && 'justify-between px-3',
             )}
             aria-label={collapsed ? 'Mở rộng thanh điều hướng' : 'Thu gọn thanh điều hướng'}
             aria-expanded={!collapsed}
           >
             {collapsed ? (
-              <PanelLeftOpen className="size-4" aria-hidden="true" />
+              <PanelLeftOpen className="size-4" strokeWidth={1.85} aria-hidden="true" />
             ) : (
               <>
                 <span className="flex items-center gap-2">
-                  <PanelLeftClose className="size-4" aria-hidden="true" />
+                  <PanelLeftClose className="size-4" strokeWidth={1.85} aria-hidden="true" />
                   Thu gọn
                 </span>
-                <ChevronLeft className="size-3.5" aria-hidden="true" />
+                <ChevronLeft className="size-3.5" strokeWidth={2} aria-hidden="true" />
               </>
             )}
           </button>

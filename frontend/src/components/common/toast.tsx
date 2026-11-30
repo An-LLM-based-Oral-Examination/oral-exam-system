@@ -24,26 +24,26 @@ const TONE_META: Record<
   success: {
     Icon: Check,
     shell: 'border-[#9ed4bc] bg-[#e8f8f1]',
-    icon: 'bg-[#16836a]',
-    closeHover: 'hover:bg-white/90 hover:text-[#16836a]',
+    icon: 'bg-[#14765e]',
+    closeHover: 'hover:bg-white hover:text-[#14765e]',
   },
   info: {
     Icon: Info,
     shell: 'border-[#8eb8e0] bg-[#E7F3FB]',
     icon: 'bg-[#1C4D8D]',
-    closeHover: 'hover:bg-white/90 hover:text-[#1C4D8D]',
+    closeHover: 'hover:bg-white hover:text-[#1C4D8D]',
   },
   warning: {
     Icon: AlertTriangle,
     shell: 'border-[#e3bd7b] bg-[#fff4e8]',
-    icon: 'bg-[#c26a12]',
-    closeHover: 'hover:bg-white/90 hover:text-[#c26a12]',
+    icon: 'bg-[#9a530d]',
+    closeHover: 'hover:bg-white hover:text-[#9a530d]',
   },
   error: {
     Icon: X,
     shell: 'border-[#f0b4bc] bg-[#fdecec]',
-    icon: 'bg-[#c2415b]',
-    closeHover: 'hover:bg-white/90 hover:text-[#c2415b]',
+    icon: 'bg-[#b8344b]',
+    closeHover: 'hover:bg-white hover:text-[#b8344b]',
   },
 }
 
@@ -69,14 +69,14 @@ function ToastCard({ item }: { item: ToastItem }) {
         <Icon className="size-3.5" strokeWidth={2.6} />
       </span>
 
-      <p className="min-w-0 flex-1 text-sm leading-snug font-medium text-[#2b3648]">{item.message}</p>
+      <p className="min-w-0 flex-1 text-sm leading-snug font-medium text-[#0F2854]">{item.message}</p>
 
       <button
         type="button"
         aria-label="Đóng thông báo"
         onClick={() => dismissToast(item.id)}
         className={cn(
-          'flex size-7 shrink-0 items-center justify-center rounded-md text-[#6b778c] transition',
+          'flex size-7 shrink-0 items-center justify-center rounded-md text-[#1E3A5F] transition',
           meta.closeHover,
         )}
       >

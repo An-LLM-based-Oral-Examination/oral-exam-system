@@ -35,7 +35,7 @@ export function QuestionDrawer({
       bodyClassName="bg-white p-0 sm:p-0"
       footer={
         footer && (
-          <div className="shrink-0 border-t border-[#82aedb]/55 bg-white px-4 py-3 sm:px-5">
+          <div className="shrink-0 border-t border-[#9EB7D2] bg-white px-4 py-3 sm:px-5">
             {footer}
           </div>
         )
@@ -48,7 +48,7 @@ export function QuestionDrawer({
               {title}
             </h2>
             {meta && (
-              <p className="mt-1.5 text-xs font-medium wrap-anywhere text-[#6f8198]">{meta}</p>
+              <p className="mt-1.5 text-xs font-medium wrap-anywhere text-[#1E3A5F]">{meta}</p>
             )}
           </div>
           <div className="flex shrink-0 items-center gap-1.5">

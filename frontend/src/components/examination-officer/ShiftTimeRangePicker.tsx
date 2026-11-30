@@ -114,7 +114,7 @@ export function ShiftTimeRangePicker({
     } else if (endDate.getTime() <= referenceNowMs) {
       list.push({
         tone: 'warning',
-        text: 'Khung giờ này kết thúc trước thời điểm hiện tại — thí sinh sẽ không thể check-in.',
+        text: 'Khung giờ này kết thúc trước thời điểm hiện tại — thí sinh sẽ không thể vào phòng thi.',
       })
     }
     const semStart = semesterBounds?.startDate?.slice(0, 10)
@@ -212,9 +212,9 @@ export function ShiftTimeRangePicker({
 
   return (
     <div className="space-y-2.5">
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#d9e8f2] bg-[#F8FBFD] px-3 py-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#CBD8E6] bg-[#F8FBFD] px-3 py-2">
         <div className="flex flex-wrap items-center gap-1.5">
-          <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#52657d]">
+          <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#1E3A5F]">
             <Clock className="size-3.5 text-[#1C4D8D]" aria-hidden="true" />
             Chọn nhanh:
           </span>
@@ -222,7 +222,7 @@ export function ShiftTimeRangePicker({
             type="button"
             disabled={disabled}
             onClick={applyNowPreset}
-            className="inline-flex items-center gap-1 rounded-lg border border-[#168b70]/40 bg-[#effbf5] px-2 py-1 text-[11px] font-bold text-[#146c54] transition hover:bg-[#dff6ec] disabled:opacity-50"
+            className="inline-flex items-center gap-1 rounded-lg border border-[#14765e] bg-[#effbf5] px-2 py-1 text-[11px] font-bold text-[#146c54] transition hover:border-[#0f5e4a] hover:bg-[#dff6ec] disabled:opacity-50"
           >
             <Zap className="size-3" aria-hidden="true" />
             {mode === 'edit' ? 'Sau 10 phút' : 'Thi ngay'}
@@ -237,7 +237,7 @@ export function ShiftTimeRangePicker({
                 'rounded-lg border px-2 py-1 text-[11px] font-bold transition disabled:opacity-50',
                 activeClock === preset.label
                   ? 'border-[#1C4D8D] bg-[#1C4D8D] text-white'
-                  : 'border-[#cfe2f3] bg-white text-[#1C4D8D] hover:bg-[#eaf4fc]',
+                  : 'border-[#7290B0] bg-white text-[#1C4D8D] hover:border-[#1C4D8D] hover:bg-[#eaf4fc]',
               )}
             >
               {preset.label}
@@ -250,7 +250,7 @@ export function ShiftTimeRangePicker({
             type="button"
             disabled={disabled}
             onClick={() => applyDayOffset(0)}
-            className="rounded-lg border border-[#d9e8f2] bg-white px-2 py-1 text-[11px] font-semibold text-[#52657d] transition hover:border-[#4988C4] hover:text-[#0F2854] disabled:opacity-50"
+            className="rounded-lg border border-[#7290B0] bg-white px-2 py-1 text-[11px] font-semibold text-[#1E3A5F] transition hover:border-[#4988C4] hover:text-[#0F2854] disabled:opacity-50"
           >
             Hôm nay
           </button>
@@ -258,7 +258,7 @@ export function ShiftTimeRangePicker({
             type="button"
             disabled={disabled}
             onClick={() => applyDayOffset(1)}
-            className="rounded-lg border border-[#d9e8f2] bg-white px-2 py-1 text-[11px] font-semibold text-[#52657d] transition hover:border-[#4988C4] hover:text-[#0F2854] disabled:opacity-50"
+            className="rounded-lg border border-[#7290B0] bg-white px-2 py-1 text-[11px] font-semibold text-[#1E3A5F] transition hover:border-[#4988C4] hover:text-[#0F2854] disabled:opacity-50"
           >
             Ngày mai
           </button>
@@ -266,7 +266,7 @@ export function ShiftTimeRangePicker({
       </div>
 
       <div className="grid gap-3 sm:grid-cols-2">
-        <label className="grid gap-1.5 text-xs font-bold text-[#52657d]" htmlFor={startId}>
+        <label className="grid gap-1.5 text-xs font-bold text-[#1E3A5F]" htmlFor={startId}>
           {startLabel}
           <input
             id={startId}
@@ -279,7 +279,7 @@ export function ShiftTimeRangePicker({
             onChange={(event) => applyStartAndKeepDuration(event.target.value)}
           />
         </label>
-        <label className="grid gap-1.5 text-xs font-bold text-[#52657d]" htmlFor={endId}>
+        <label className="grid gap-1.5 text-xs font-bold text-[#1E3A5F]" htmlFor={endId}>
           {endLabel}
           <input
             id={endId}
@@ -296,7 +296,7 @@ export function ShiftTimeRangePicker({
 
       <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
         <div className="flex flex-wrap items-center gap-1.5">
-          <span className="font-bold text-[#52657d]">Thời lượng:</span>
+          <span className="font-bold text-[#1E3A5F]">Thời lượng:</span>
           {DURATION_PRESETS.map((minutes) => (
             <button
               key={minutes}
@@ -307,7 +307,7 @@ export function ShiftTimeRangePicker({
                 'rounded-md border px-2 py-0.5 font-bold transition disabled:opacity-50',
                 exactDuration === minutes
                   ? 'border-[#1C4D8D] bg-[#eef7fd] text-[#1C4D8D]'
-                  : 'border-[#d9e8f2] bg-white text-[#52657d] hover:border-[#82aedb] hover:text-[#0F2854]',
+                  : 'border-[#7290B0] bg-white text-[#1E3A5F] hover:border-[#4988C4] hover:text-[#0F2854]',
               )}
             >
               {minutes}p

@@ -37,13 +37,31 @@ type AuditFilter = 'attention' | 'high-confidence' | 'pending' | 'all'
 const REVIEWED_STATUSES: ExamTicketStatus[] = ['AUDITED', 'PUBLISHED', 'LOCKED']
 
 const STATUS_META: Record<ExamTicketStatus, { label: string; className: string }> = {
-  SCHEDULED: { label: 'Đã xếp lịch', className: 'bg-[#f0f3f7] text-[#5b6c82]' },
+  SCHEDULED: { label: 'Đã xếp lịch', className: 'bg-[#f0f3f7] text-[#1E3A5F]' },
   IN_PROGRESS: { label: 'Đang thi', className: 'bg-[#4988C4]/16 text-[#1C4D8D]' },
   SUBMITTED: { label: 'Đã nộp', className: 'bg-[#4988C4]/16 text-[#1C4D8D]' },
   AI_GRADED: { label: 'AI đã chấm', className: 'bg-[#4988C4]/16 text-[#6256c6]' },
   AUDITED: { label: 'Đã hậu kiểm', className: 'bg-[#eaf9f4] text-[#17745b]' },
   PUBLISHED: { label: 'Đã công bố', className: 'bg-[#eaf9f4] text-[#17745b]' },
   LOCKED: { label: 'Đã khóa', className: 'bg-[#fff0f1] text-[#a93d48]' },
+}
+
+function getShiftStatusLabel(status: string): string {
+  switch (status.toLowerCase()) {
+    case 'scheduled':
+      return 'Đã lên lịch'
+    case 'in_progress':
+    case 'active':
+      return 'Đang diễn ra'
+    case 'completed':
+    case 'closed':
+      return 'Đã kết thúc'
+    case 'published':
+    case 'finalized':
+      return 'Đã công bố'
+    default:
+      return status
+  }
 }
 
 function getErrorMessage(error: unknown) {
@@ -197,8 +215,7 @@ export function AuditEvidencePage() {
   const lockedCount = evidence.filter((candidate) => candidate.isLocked).length
   const alreadyPublished =
     evidence.length > 0 &&
-    (evidence.every((candidate) => candidate.isLocked) ||
-      evidence.some((candidate) => candidate.status.toUpperCase() === 'PUBLISHED'))
+    evidence.some((candidate) => candidate.status.toUpperCase() === 'PUBLISHED')
 
   const filteredEvidence = useMemo(() => {
     if (filter === 'attention') return evidence.filter(needsLecturerAttention)
@@ -259,7 +276,7 @@ export function AuditEvidencePage() {
         lockTicket: (ticketId: string) => Promise<unknown>
       }
       await service.lockTicket(activeCandidate.ticketId)
-      setNotice('Đã khóa một chiều điểm của thí sinh.')
+      setNotice('Đã khóa điểm chính thức của thí sinh.')
       setReloadKey((key) => key + 1)
     } catch (lockError) {
       setError(getErrorMessage(lockError))
@@ -302,8 +319,8 @@ export function AuditEvidencePage() {
       <section className={ds.section}>
         <SectionHeader
           icon={Fingerprint}
-          title="Chọn ca thi hậu kiểm (Examiner Shift Picker)"
-          hint="Chọn ca thi được phân công làm Giám khảo để mở Evidence Panel 2 cột (không cần nhập UUID thủ công)."
+          title="Chọn ca thi hậu kiểm"
+          hint="Chọn ca thi được phân công làm Giám khảo để đối chiếu bằng chứng và chấm hậu kiểm."
         />
         <div className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center">
           <form onSubmit={openShift} className="flex min-w-0 flex-1 flex-col gap-2 sm:flex-row sm:items-start">
@@ -335,7 +352,7 @@ export function AuditEvidencePage() {
                 ) : null}
                 {availableShifts.map((shift) => (
                   <option key={shift.id} value={shift.id}>
-                    {shift.shiftName} · {shift.roomLab} ({shift.status})
+                    {shift.shiftName} · {shift.roomLab} · {getShiftStatusLabel(shift.status)}
                   </option>
                 ))}
               </select>
@@ -375,7 +392,7 @@ export function AuditEvidencePage() {
           className="min-h-[430px] justify-center"
           icon={FileSearch}
           title="Chọn ca thi cần hậu kiểm"
-          description="Chọn ca thi từ danh sách ca được phân công ở phía trên để tải bằng chứng hậu kiểm (Audio Waveform, Transcript & AI CoT)."
+          description="Chọn ca thi từ danh sách ca được phân công ở phía trên để nghe bản ghi âm, xem nội dung lời nói và phân tích chấm điểm AI."
           action={
             <div className="grid max-w-2xl gap-3 sm:grid-cols-3">
               {[
@@ -385,7 +402,7 @@ export function AuditEvidencePage() {
               ].map(({ icon: Icon, label }) => (
                 <div
                   key={label}
-                  className="flex items-center gap-2 rounded-xl border border-[#82aedb]/55 bg-white px-3 py-2.5 text-left text-xs font-semibold text-[#5b6b84]"
+                  className="flex items-center gap-2 rounded-xl border border-[#9EB7D2] bg-white px-3 py-2.5 text-left text-xs font-semibold text-[#1E3A5F]"
                 >
                   <Icon className="size-3.5 shrink-0 text-[#1C4D8D]" />
                   {label}
@@ -395,10 +412,10 @@ export function AuditEvidencePage() {
           }
         />
       ) : isLoading ? (
-        <section className="flex min-h-[430px] flex-col items-center justify-center rounded-2xl border border-[#82aedb]/55 bg-[#F8FBFD]">
+        <section className="flex min-h-[430px] flex-col items-center justify-center rounded-2xl border border-[#9EB7D2] bg-[#F8FBFD]">
           <LoaderCircle className="size-8 animate-spin text-[#1C4D8D] motion-reduce:animate-none" />
-          <p className="mt-3 text-sm font-semibold text-[#5b6b84]">
-            Đang tải Evidence Panel của ca thi...
+          <p className="mt-3 text-sm font-semibold text-[#1E3A5F]">
+            Đang tải bằng chứng hậu kiểm của ca thi...
           </p>
         </section>
       ) : evidence.length === 0 && !error ? (
@@ -431,7 +448,7 @@ export function AuditEvidencePage() {
                 value: completedScoreCount,
                 helper: `${progress}% hoàn tất ca thi`,
                 icon: UserRoundCheck,
-                tone: 'bg-[#ecfaf5] text-[#168367]',
+                tone: 'bg-[#ecfaf5] text-[#14765e]',
               },
               {
                 label: 'Đã khóa',
@@ -443,11 +460,11 @@ export function AuditEvidencePage() {
             ].map(({ label, value, helper, icon: Icon, tone }) => (
               <article
                 key={label}
-                className="rounded-2xl border border-[#82aedb]/55 bg-white p-4 shadow-[0_7px_26px_rgba(31,61,105,0.045)]"
+                className="rounded-2xl border border-[#9EB7D2] bg-white p-4 shadow-[0_7px_26px_rgba(31,61,105,0.045)]"
               >
                 <div className="flex items-start justify-between gap-3">
                   <div>
-                    <p className="text-xs font-medium text-[#5b6b84]">{label}</p>
+                    <p className="text-xs font-medium text-[#1E3A5F]">{label}</p>
                     <strong className="mt-2 block text-2xl font-black tracking-[-0.04em] text-[#0F2854]">
                       {String(value).padStart(2, '0')}
                     </strong>
@@ -456,17 +473,17 @@ export function AuditEvidencePage() {
                     <Icon className="size-4" />
                   </span>
                 </div>
-                <p className="mt-1 text-xs text-[#7b899c]">{helper}</p>
+                <p className="mt-1 text-xs text-[#1E3A5F]">{helper}</p>
               </article>
             ))}
           </section>
 
-          <section className="overflow-hidden rounded-2xl border border-[#82aedb]/55 bg-white shadow-[0_9px_30px_rgba(31,61,105,0.05)]">
-            <div className="flex flex-col gap-4 border-b border-[#82aedb]/55 p-4 sm:p-5 lg:flex-row lg:items-center lg:justify-between">
+          <section className="overflow-hidden rounded-2xl border border-[#9EB7D2] bg-white shadow-[0_9px_30px_rgba(31,61,105,0.05)]">
+            <div className="flex flex-col gap-4 border-b border-[#9EB7D2] p-4 sm:p-5 lg:flex-row lg:items-center lg:justify-between">
               <div className="min-w-0 flex-1">
                 <div className="flex items-center justify-between gap-3">
                   <div>
-                    <p className="text-xs font-bold tracking-[0.08em] text-[#5b6b84] uppercase">
+                    <p className="text-xs font-bold tracking-[0.08em] text-[#1E3A5F] uppercase">
                       Tiến độ ca thi
                     </p>
                     <h2 className="mt-1 text-base font-bold text-[#0F2854] sm:text-lg">
@@ -486,7 +503,7 @@ export function AuditEvidencePage() {
                 <button
                   type="button"
                   onClick={() => setReloadKey((key) => key + 1)}
-                  className="flex size-10 items-center justify-center rounded-xl border border-[#82aedb]/55 text-[#5b6b84] transition hover:bg-[#4988C4]/18 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D]"
+                  className="flex size-10 items-center justify-center rounded-xl border border-[#7290B0] text-[#1E3A5F] transition hover:border-[#1C4D8D] hover:bg-[#4988C4]/18 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D]"
                   aria-label="Tải lại bằng chứng"
                 >
                   <RefreshCw className="size-4" />
@@ -495,9 +512,9 @@ export function AuditEvidencePage() {
             </div>
 
             <div className="grid min-h-[680px] lg:grid-cols-[330px_minmax(0,1fr)]">
-              <aside className="border-b border-[#82aedb]/55 bg-white lg:border-r lg:border-b-0">
-                <div className="border-b border-[#82aedb]/55 p-3">
-                  <div className="flex items-center gap-2 text-xs font-bold text-[#667990]">
+              <aside className="border-b border-[#9EB7D2] bg-white lg:border-r lg:border-b-0">
+                <div className="border-b border-[#9EB7D2] p-3">
+                  <div className="flex items-center gap-2 text-xs font-bold text-[#1E3A5F]">
                     <Filter className="size-3.5" />
                     Phân nhóm hậu kiểm
                   </div>
@@ -523,8 +540,8 @@ export function AuditEvidencePage() {
                         className={cn(
                           'flex min-h-9 items-center justify-between gap-2 rounded-lg px-2.5 text-xs font-bold transition focus-visible:outline-2 focus-visible:outline-[#1C4D8D]',
                           filter === item.value
-                            ? 'bg-white text-[#314968] shadow-sm'
-                            : 'text-[#74849a] hover:text-[#425774]',
+                            ? 'bg-white text-[#0F2854] shadow-sm'
+                            : 'text-[#1E3A5F] hover:text-[#0F2854]',
                         )}
                       >
                         <span className="truncate">{item.label}</span>
@@ -553,8 +570,8 @@ export function AuditEvidencePage() {
                           className={cn(
                             'w-full rounded-xl border p-3 text-left transition focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#1C4D8D]',
                             active
-                              ? 'border-[#82aedb]/55 bg-white shadow-[0_7px_20px_rgba(69,75,155,0.09)]'
-                              : 'border-transparent hover:border-[#82aedb]/55 hover:bg-white',
+                              ? 'border-[#7290B0] bg-white shadow-[0_7px_20px_rgba(69,75,155,0.09)]'
+                              : 'border-transparent hover:border-[#7290B0] hover:bg-white',
                           )}
                         >
                           <div className="flex items-start gap-3">
@@ -564,17 +581,17 @@ export function AuditEvidencePage() {
                                 attention
                                   ? 'bg-[#fff0f1] text-[#b8404b]'
                                   : pending
-                                    ? 'bg-[#fff6e5] text-[#a66c12]'
-                                    : 'bg-[#eaf9f4] text-[#168367]',
+                                    ? 'bg-[#fff6e5] text-[#855209]'
+                                    : 'bg-[#eaf9f4] text-[#14765e]',
                               )}
                             >
                               {String(candidate.seatNumber).padStart(2, '0')}
                             </span>
                             <div className="min-w-0 flex-1">
-                              <p className="truncate text-xs font-bold text-[#293c57]">
+                              <p className="truncate text-xs font-bold text-[#0F2854]">
                                 {candidate.fullName || 'Chưa có họ tên'}
                               </p>
-                              <p className="mt-0.5 font-mono text-xs font-semibold text-[#8190a3]">
+                              <p className="mt-0.5 font-mono text-xs font-semibold text-[#1E3A5F]">
                                 {candidate.studentCode}
                               </p>
                               <div className="mt-2 flex flex-wrap items-center gap-1.5">
@@ -595,7 +612,7 @@ export function AuditEvidencePage() {
                               <span className="block font-mono text-sm font-black text-[#1C4D8D]">
                                 {score === null ? '—' : score.toFixed(1)}
                               </span>
-                              <span className="text-xs text-[#8c98a9]">/10</span>
+                              <span className="text-xs text-[#1E3A5F]">/10</span>
                             </div>
                           </div>
                         </button>
@@ -608,7 +625,7 @@ export function AuditEvidencePage() {
               <div className="min-w-0 bg-[#4988C4]/16 p-3 sm:p-4 lg:p-5">
                 {activeCandidate ? (
                   <div className="space-y-4">
-                    <section className="rounded-2xl border border-[#82aedb]/55 bg-white p-4 shadow-[0_8px_26px_rgba(31,61,105,0.045)]">
+                    <section className="rounded-2xl border border-[#9EB7D2] bg-white p-4 shadow-[0_8px_26px_rgba(31,61,105,0.045)]">
                       <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
                         <div className="flex items-center gap-3">
                           <span className="flex size-11 items-center justify-center rounded-2xl bg-[#4988C4]/16 font-mono text-xs font-black text-[#1C4D8D]">
@@ -618,7 +635,7 @@ export function AuditEvidencePage() {
                             <h2 className="text-base font-bold text-[#0F2854] sm:text-lg">
                               {activeCandidate.fullName || 'Chưa có họ tên'}
                             </h2>
-                            <p className="mt-0.5 font-mono text-xs font-semibold text-[#74859b]">
+                            <p className="mt-0.5 font-mono text-xs font-semibold text-[#1E3A5F]">
                               {activeCandidate.studentCode}
                             </p>
                           </div>
@@ -628,15 +645,15 @@ export function AuditEvidencePage() {
                           {activeCandidate.isLocked && (
                             <span className="inline-flex items-center gap-1 rounded-full border border-[#f3c2c8] bg-[#fff0f1] px-2 py-1 text-xs font-bold text-[#a93d48]">
                               <LockKeyhole className="size-3" />
-                              One-Way Lock
+                              Khóa điểm chính thức
                             </span>
                           )}
                         </div>
                       </div>
 
                       <div className="mt-4 grid gap-3 sm:grid-cols-3">
-                        <div className="rounded-xl border border-[#82aedb]/55 bg-white p-3">
-                          <p className="flex items-center gap-1.5 text-xs font-bold text-[#79889b] uppercase">
+                        <div className="rounded-xl border border-[#9EB7D2] bg-white p-3">
+                          <p className="flex items-center gap-1.5 text-xs font-bold text-[#1E3A5F] uppercase">
                             <Bot className="size-3.5 text-[#1C4D8D]" />
                             Điểm AI
                           </p>
@@ -644,13 +661,13 @@ export function AuditEvidencePage() {
                             {activeCandidate.aiScore === null
                               ? '—'
                               : activeCandidate.aiScore.toFixed(1)}
-                            <span className="ml-1 text-xs text-[#8290a2]">/10</span>
+                            <span className="ml-1 text-xs text-[#1E3A5F]">/10</span>
                           </p>
                         </div>
-                        <div className="rounded-xl border border-[#82aedb]/55 bg-white p-3">
-                          <p className="flex items-center gap-1.5 text-xs font-bold text-[#79889b] uppercase">
+                        <div className="rounded-xl border border-[#9EB7D2] bg-white p-3">
+                          <p className="flex items-center gap-1.5 text-xs font-bold text-[#1E3A5F] uppercase">
                             <Gauge className="size-3.5 text-[#1C4D8D]" />
-                            Confidence
+                            Độ tin cậy AI
                           </p>
                           <p
                             className={cn(
@@ -658,22 +675,22 @@ export function AuditEvidencePage() {
                               activeCandidate.confidenceScore !== null &&
                                 activeCandidate.confidenceScore < 0.7
                                 ? 'text-[#b8404b]'
-                                : 'text-[#168367]',
+                                : 'text-[#0f765b]',
                             )}
                           >
                             {formatConfidence(activeCandidate.confidenceScore)}
                           </p>
                         </div>
-                        <div className="rounded-xl border border-[#82aedb]/55 bg-white p-3">
-                          <p className="flex items-center gap-1.5 text-xs font-bold text-[#79889b] uppercase">
-                            <UserRoundCheck className="size-3.5 text-[#168367]" />
+                        <div className="rounded-xl border border-[#9EB7D2] bg-white p-3">
+                          <p className="flex items-center gap-1.5 text-xs font-bold text-[#1E3A5F] uppercase">
+                            <UserRoundCheck className="size-3.5 text-[#0f765b]" />
                             Điểm hiện tại
                           </p>
                           <p className="mt-2 font-mono text-lg font-black text-[#0F2854]">
                             {getDisplayedScore(activeCandidate) === null
                               ? '—'
                               : getDisplayedScore(activeCandidate)?.toFixed(1)}
-                            <span className="ml-1 text-xs text-[#8290a2]">/10</span>
+                            <span className="ml-1 text-xs text-[#1E3A5F]">/10</span>
                           </p>
                         </div>
                       </div>
@@ -707,30 +724,32 @@ export function AuditEvidencePage() {
                     />
 
                     <div className="grid gap-4 xl:grid-cols-2">
-                      <section className="rounded-2xl border border-[#82aedb]/55 bg-white p-4 shadow-[0_8px_26px_rgba(31,61,105,0.045)] sm:p-5">
+                      <section className="rounded-2xl border border-[#9EB7D2] bg-white p-4 shadow-[0_8px_26px_rgba(31,61,105,0.045)] sm:p-5">
                         <div className="flex items-center gap-2">
                           <FileSearch className="size-4 text-[#1C4D8D]" />
-                          <h3 className="text-sm font-bold text-[#0F2854]">Transcript Whisper</h3>
+                          <h3 className="text-sm font-bold text-[#0F2854]">
+                            Nội dung chuyển từ giọng nói
+                          </h3>
                         </div>
-                        <div className="mt-3 max-h-72 overflow-y-auto rounded-xl border border-[#82aedb]/55 bg-white p-3">
-                          <p className="text-xs leading-[1.7] whitespace-pre-wrap text-[#5b6b84]">
+                        <div className="mt-3 max-h-72 overflow-y-auto rounded-xl border border-[#9EB7D2] bg-white p-3">
+                          <p className="text-xs leading-[1.7] whitespace-pre-wrap text-[#1E3A5F]">
                             {activeCandidate.transcriptWhisper ||
-                              'Chưa có transcript để giảng viên đối chiếu.'}
+                              'Chưa có nội dung chuyển từ giọng nói để giảng viên đối chiếu.'}
                           </p>
                         </div>
                       </section>
 
-                      <section className="rounded-2xl border border-[#82aedb]/55 bg-white p-4 shadow-[0_8px_26px_rgba(31,61,105,0.045)] sm:p-5">
+                      <section className="rounded-2xl border border-[#9EB7D2] bg-white p-4 shadow-[0_8px_26px_rgba(31,61,105,0.045)] sm:p-5">
                         <div className="flex items-center gap-2">
                           <Sparkles className="size-4 text-[#1C4D8D]" />
                           <h3 className="text-sm font-bold text-[#0F2854]">
                             Phân tích AI theo tiêu chí
                           </h3>
                         </div>
-                        <div className="mt-3 max-h-72 overflow-y-auto rounded-xl border border-[#82aedb]/55 bg-white p-3">
-                          <p className="text-xs leading-[1.7] whitespace-pre-wrap text-[#5b6b84]">
+                        <div className="mt-3 max-h-72 overflow-y-auto rounded-xl border border-[#9EB7D2] bg-white p-3">
+                          <p className="text-xs leading-[1.7] whitespace-pre-wrap text-[#1E3A5F]">
                             {activeCandidate.cotTrace ||
-                              'Chưa có phân tích AI để hiển thị trong Evidence Panel.'}
+                              'Chưa có phân tích chấm điểm của AI để hiển thị.'}
                           </p>
                         </div>
                       </section>
@@ -744,7 +763,7 @@ export function AuditEvidencePage() {
                       isSaving={isSavingOverride}
                       onSaveOverride={saveOverride}
                     />}
-                    {canAudit && <div className="flex flex-wrap justify-end gap-2 rounded-2xl border border-[#82aedb]/55 bg-white p-4">
+                    {canAudit && <div className="flex flex-wrap justify-end gap-2 rounded-2xl border border-[#9EB7D2] bg-white p-4">
                       <button
                         type="button"
                         disabled={activeCandidate.isLocked || isLocking}
@@ -758,9 +777,9 @@ export function AuditEvidencePage() {
                   </div>
                 ) : (
                   <div className="flex min-h-[560px] flex-col items-center justify-center text-center">
-                    <FileSearch className="size-7 text-[#8797aa]" />
-                    <p className="mt-3 text-xs font-semibold text-[#687a91]">
-                      Chọn một thí sinh để mở Evidence Panel.
+                    <FileSearch className="size-7 text-[#1E3A5F]" />
+                    <p className="mt-3 text-xs font-semibold text-[#1E3A5F]">
+                      Chọn một thí sinh để xem bằng chứng hậu kiểm.
                     </p>
                   </div>
                 )}

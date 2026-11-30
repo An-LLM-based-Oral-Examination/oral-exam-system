@@ -230,7 +230,7 @@ describe('InClassExamSessionPage M2 cross-device fallback & question images', ()
 
     render(<RouterProvider router={router} />)
 
-    const textarea = (await screen.findByLabelText(/Transcript để kiểm tra và chỉnh sửa/i)) as HTMLTextAreaElement
+    const textarea = (await screen.findByLabelText(/Nội dung trả lời để kiểm tra và chỉnh sửa/i)) as HTMLTextAreaElement
     expect(textarea).toBeInTheDocument()
     expect(textarea.disabled).toBe(false)
     expect(screen.queryByRole('img')).toBeNull()
@@ -296,7 +296,7 @@ describe('InClassExamSessionPage M2 cross-device fallback & question images', ()
     expect(sentOptions?.fileName).toBeUndefined()
     expect(sentOptions?.vocabularyHint).toContain('PRN231')
 
-    const textarea = screen.getByLabelText(/Transcript để kiểm tra và chỉnh sửa/i) as HTMLTextAreaElement
+    const textarea = screen.getByLabelText(/Nội dung trả lời để kiểm tra và chỉnh sửa/i) as HTMLTextAreaElement
     expect(textarea.value).toBe('Domain chứa entity và business rules cốt lõi.')
     expect(textarea.disabled).toBe(false)
   })
@@ -329,7 +329,7 @@ describe('InClassExamSessionPage M2 cross-device fallback & question images', ()
     expect(await screen.findByText(/Trình duyệt chưa được cấp quyền micro/i)).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: /Hủy ghi âm lại/i }))
-    const textarea = screen.getByLabelText(/Transcript để kiểm tra và chỉnh sửa/i) as HTMLTextAreaElement
+    const textarea = screen.getByLabelText(/Nội dung trả lời để kiểm tra và chỉnh sửa/i) as HTMLTextAreaElement
     expect(textarea.disabled).toBe(false)
     expect(textarea.value).toBe('Bản nháp cũ cần được bảo toàn')
 
@@ -388,7 +388,7 @@ describe('InClassExamSessionPage M2 cross-device fallback & question images', ()
     })
 
     expect(await screen.findByText('STT service unavailable')).toBeInTheDocument()
-    const textarea = screen.getByLabelText(/Transcript để kiểm tra và chỉnh sửa/i) as HTMLTextAreaElement
+    const textarea = screen.getByLabelText(/Nội dung trả lời để kiểm tra và chỉnh sửa/i) as HTMLTextAreaElement
     expect(textarea.value).toBe('Nháp trước khi lỗi mạng STT')
     expect(textarea.disabled).toBe(false)
   })
@@ -600,7 +600,7 @@ describe('InClassExamSessionPage M2 cross-device fallback & question images', ()
       fireEvent.click(screen.getByRole('button', { name: 'Dừng ghi âm' }))
     })
 
-    const textarea = (await screen.findByLabelText(/Transcript để kiểm tra và chỉnh sửa/i)) as HTMLTextAreaElement
+    const textarea = (await screen.findByLabelText(/Nội dung trả lời để kiểm tra và chỉnh sửa/i)) as HTMLTextAreaElement
     expect(textarea.value).toBe('Câu trả lời cũ đã chuẩn bị kỹ')
     await waitFor(() => {
       expect(textarea.disabled).toBe(false)
@@ -687,7 +687,7 @@ describe('InClassExamSessionPage M2 cross-device fallback & question images', ()
     expect(img.getAttribute('src')).toBe('/uploads/questions/clean-arch.png')
     expect(screen.getByText('Sơ đồ Clean Architecture 4 tầng')).toBeInTheDocument()
 
-    const mainTextarea = screen.getByLabelText(/Transcript để kiểm tra và chỉnh sửa/i) as HTMLTextAreaElement
+    const mainTextarea = screen.getByLabelText(/Nội dung trả lời để kiểm tra và chỉnh sửa/i) as HTMLTextAreaElement
     fireEvent.change(mainTextarea, {
       target: { value: 'Domain ở trung tâm và Application điều phối use cases.' },
     })
@@ -708,7 +708,7 @@ describe('InClassExamSessionPage M2 cross-device fallback & question images', ()
       fireEvent.click(stopBtn)
     })
 
-    const fuTextarea = (await screen.findByLabelText(/Transcript câu trả lời phụ #1/i)) as HTMLTextAreaElement
+    const fuTextarea = (await screen.findByLabelText(/Nội dung câu trả lời phụ #1/i)) as HTMLTextAreaElement
     await waitFor(() => {
       expect(fuTextarea.value).toBe('Vì Infrastructure dễ thay đổi nên phụ thuộc vào Domain.')
     })
@@ -748,7 +748,7 @@ describe('InClassExamSessionPage M2 cross-device fallback & question images', ()
 
     expect(mockSpeechState.resetTranscript).toHaveBeenCalled()
 
-    const textarea = (await screen.findByLabelText(/Transcript để kiểm tra và chỉnh sửa/i)) as HTMLTextAreaElement
+    const textarea = (await screen.findByLabelText(/Nội dung trả lời để kiểm tra và chỉnh sửa/i)) as HTMLTextAreaElement
     expect(textarea.value).toBe('Bản gốc chưa chỉnh sửa')
 
     fireEvent.change(textarea, {
@@ -802,7 +802,7 @@ describe('InClassExamSessionPage M2 cross-device fallback & question images', ()
       })
     })
 
-    const textarea = (await screen.findByLabelText(/Transcript để kiểm tra và chỉnh sửa/i)) as HTMLTextAreaElement
+    const textarea = (await screen.findByLabelText(/Nội dung trả lời để kiểm tra và chỉnh sửa/i)) as HTMLTextAreaElement
     expect(textarea.value).toBe('Mở rộng nhưng đóng với sửa đổi mã nguồn cũ')
 
     fireEvent.click(screen.getByRole('button', { name: /^Nộp bài$/i }))
@@ -1034,7 +1034,7 @@ describe('InClassExamSessionPage M2 cross-device fallback & question images', ()
       fireEvent.click(stopBtn)
     })
 
-    const textarea = (await screen.findByLabelText(/Transcript để kiểm tra và chỉnh sửa/i)) as HTMLTextAreaElement
+    const textarea = (await screen.findByLabelText(/Nội dung trả lời để kiểm tra và chỉnh sửa/i)) as HTMLTextAreaElement
     await waitFor(() => {
       expect(textarea.value).toBe('Đáp án sạch của câu 2')
     })

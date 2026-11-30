@@ -60,7 +60,7 @@ describe('EO Shift Staff & Time UX Helpers', () => {
     expect(summary).toContain('(90 phút)')
   })
 
-  it('resolves staff pools strictly from officialExamService.getShiftStaff without leaking lecturers into proctors', async () => {
+  it('resolves staff pools strictly from officialExamService.getShiftStaff and filters out non-proctor/department_head roles', async () => {
     const spy = vi.spyOn(officialExamService, 'getShiftStaff').mockResolvedValueOnce({
       proctors: [
         {
@@ -70,6 +70,24 @@ describe('EO Shift Staff & Time UX Helpers', () => {
           username: 'haind',
           role: 'proctor',
           detail: 'haind@fpt.edu.vn',
+          isCourseAssigned: false,
+        },
+        {
+          userId: 'head-leaked',
+          fullName: 'Trưởng BM SE',
+          email: 'headse@fpt.edu.vn',
+          username: 'headse',
+          role: 'department_head',
+          detail: 'Trưởng BM SE',
+          isCourseAssigned: false,
+        },
+        {
+          userId: 'missing-role-proctor',
+          fullName: 'Thiếu vai trò',
+          email: 'norole@fpt.edu.vn',
+          username: 'norole',
+          role: '',
+          detail: '',
           isCourseAssigned: false,
         },
       ],
@@ -82,6 +100,24 @@ describe('EO Shift Staff & Time UX Helpers', () => {
           role: 'lecturer',
           detail: 'GV môn SWD392 · totnt@fpt.edu.vn',
           isCourseAssigned: true,
+        },
+        {
+          userId: 'head-leaked',
+          fullName: 'Trưởng BM SE',
+          email: 'headse@fpt.edu.vn',
+          username: 'headse',
+          role: 'department_head',
+          detail: 'Trưởng BM SE',
+          isCourseAssigned: true,
+        },
+        {
+          userId: 'missing-role-examiner',
+          fullName: 'Thiếu vai trò GK',
+          email: 'norole.gk@fpt.edu.vn',
+          username: 'norole_gk',
+          role: '',
+          detail: '',
+          isCourseAssigned: false,
         },
       ],
     })
@@ -260,5 +296,151 @@ describe('EO Shift Staff & Time UX Helpers', () => {
     ).toBeInTheDocument()
     expect(screen.getAllByText('Giám khảo trùng phòng khác')).toHaveLength(2)
     expect(screen.getByRole('button', { name: /Tiếp tục: Xem lại/i })).toBeDisabled()
+  })
+
+  it('SingleShiftDialog disables recommendation Apply buttons while candidate file is loading or invalid', () => {
+    const baseForm = createInitialShiftForm({ startDate: '2026-09-01', endDate: '2026-12-31' })
+    baseForm.semesterId = 'sem-1'
+    baseForm.courseId = 'course-1'
+    const invalidFile = new File(['bad'], 'bad.xlsx', {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    })
+
+    const commonProps = {
+      open: true,
+      busy: false,
+      isLoading: false,
+      isLoadingOfferings: false,
+      isLoadingLecturers: false,
+      semesters: [
+        {
+          id: 'sem-1',
+          code: 'FA26',
+          name: 'Fall 2026',
+          startDate: '2026-09-01',
+          endDate: '2026-12-31',
+          isActive: true,
+        },
+      ],
+      offerings: [
+        {
+          courseOfferingId: 'off-1',
+          courseId: 'course-1',
+          courseCode: 'SWD392',
+          courseName: 'Software Architecture',
+          description: null,
+          credits: 3,
+          academicProgramId: null,
+          academicProgramCode: null,
+          isCourseActive: true,
+          isSelected: true,
+        },
+      ],
+      selectedSemester: {
+        id: 'sem-1',
+        code: 'FA26',
+        name: 'Fall 2026',
+        startDate: '2026-09-01',
+        endDate: '2026-12-31',
+        isActive: true,
+      },
+      selectedCourse: {
+        courseOfferingId: 'off-1',
+        courseId: 'course-1',
+        courseCode: 'SWD392',
+        courseName: 'Software Architecture',
+        description: null,
+        credits: 3,
+        academicProgramId: null,
+        academicProgramCode: null,
+        isCourseActive: true,
+        isSelected: true,
+      },
+      selectedEligibleCourse: {
+        courseId: 'course-1',
+        courseCode: 'SWD392',
+        courseName: 'Software Architecture',
+        semesterId: 'sem-1',
+        semesterCode: 'FA26',
+        activeClassCount: 2,
+        eligibleStudentCount: 48,
+        maxStudentsPerRoom: 24,
+        recommendedRoomCount: 2,
+        activeExamStructureId: 'struct-1',
+        activeExamStructureName: 'Final',
+        handedOverExamSetCount: 24,
+        hasFollowUp: false,
+        maxFollowUpQuestions: 0,
+        existingSessionId: null,
+        existingSessionTitle: null,
+        existingSessionStatus: null,
+        feSession: null,
+        reSession: null,
+      },
+      selectedCourseSessions: [],
+      proctorOptions: [],
+      examinerOptions: [],
+      shiftForm: baseForm,
+      error: '',
+      offeringsError: '',
+      lecturersError: '',
+      onClose: vi.fn(),
+      onSubmit: vi.fn(),
+      onSemesterChange: vi.fn(),
+      onCourseChange: vi.fn(),
+      onChangeField: vi.fn(),
+    }
+
+    const { rerender } = render(
+      <CreateSingleShiftDialog
+        {...commonProps}
+        candidateFile={invalidFile}
+        candidateImportBusy
+        candidatePreview={null}
+      />,
+    )
+
+    expect(screen.getByRole('button', { name: /Áp dụng đề xuất & sang Bước 2/i })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Áp dụng' })).toBeDisabled()
+
+    rerender(
+      <CreateSingleShiftDialog
+        {...commonProps}
+        candidateFile={invalidFile}
+        candidateImportBusy={false}
+        candidatePreview={{
+          sessionId: 'sess-1',
+          examAttemptType: 'FE',
+          mode: 'REPLACE',
+          totalRows: 2,
+          validCount: 0,
+          invalidCount: 2,
+          duplicateCount: 0,
+          canCommit: false,
+          existingCandidateCount: 0,
+          projectedTotalCandidates: 0,
+          maxStudentsPerRoom: 24,
+          recommendedTotalRooms: 0,
+          issues: [{ sourceRow: 2, message: 'MSSV không hợp lệ' }],
+          rows: [],
+        }}
+      />,
+    )
+
+    expect(screen.getByRole('button', { name: /Áp dụng đề xuất & sang Bước 2/i })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Áp dụng' })).toBeDisabled()
+
+    // Removing the broken file re-enables both Apply buttons
+    rerender(
+      <CreateSingleShiftDialog
+        {...commonProps}
+        candidateFile={null}
+        candidateImportBusy={false}
+        candidatePreview={null}
+      />,
+    )
+
+    expect(screen.getByRole('button', { name: /Áp dụng đề xuất & sang Bước 2/i })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Áp dụng' })).toBeEnabled()
   })
 })

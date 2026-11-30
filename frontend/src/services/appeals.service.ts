@@ -44,7 +44,7 @@ function normalizeAppeal(value: unknown): Appeal {
     submissionId: readNullableString(record, 'submissionId'),
     reason: requiredString(record, 'reason', 'Đơn phúc khảo thiếu lý do.'),
     status: requiredString(record, 'status', 'Đơn phúc khảo thiếu trạng thái.'),
-    assignedTo: readNullableString(record, 'assignedTo') ?? undefined,
+    assignedTo: readNullableString(record, 'assignedTo'),
     assignedToName: readNullableString(record, 'assignedToName') ?? '',
     reviewedBy: readNullableString(record, 'reviewedBy'),
     reviewedByName: readNullableString(record, 'reviewedByName'),
@@ -52,6 +52,7 @@ function normalizeAppeal(value: unknown): Appeal {
     originalScore: readNullableNumber(record, 'originalScore'),
     proposedScore: readNullableNumber(record, 'proposedScore'),
     reviewNotes: readNullableString(record, 'reviewNotes'),
+    decisionNotes: readNullableString(record, 'decisionNotes'),
     createdAt: requiredDateString(record, 'createdAt', 'Đơn phúc khảo thiếu thời điểm tạo.'),
     updatedAt: requiredDateString(record, 'updatedAt', 'Đơn phúc khảo thiếu thời điểm cập nhật.'),
     resolvedAt: readNullableString(record, 'resolvedAt'),
@@ -60,16 +61,24 @@ function normalizeAppeal(value: unknown): Appeal {
 
 function normalizeLecturerSummary(value: unknown): LecturerAllocationSummary {
   const record = requireRecord(value, 'Thông tin phân bổ giảng viên không hợp lệ.')
+  const existingActiveCount = readNullableNumber(record, 'existingActiveCount')
+  const remainingQuota = readNullableNumber(record, 'remainingQuota')
   return {
     lecturerId: requiredString(record, 'lecturerId', 'Thiếu mã giảng viên.'),
     lecturerName: readNullableString(record, 'lecturerName') ?? 'Giảng viên',
     email: readNullableString(record, 'email') ?? '',
     assignedCount: readNumber(record, 'assignedCount') ?? 0,
+    ...(existingActiveCount !== null ? { existingActiveCount } : {}),
+    ...(remainingQuota !== null ? { remainingQuota } : {}),
   }
 }
 
 function normalizeProposalItem(value: unknown): AppealAssignmentProposalItem {
   const record = requireRecord(value, 'Đề xuất phân bổ đơn phúc khảo không hợp lệ.')
+  const rawEligible = field(record, 'eligibleLecturerIds')
+  const eligibleLecturerIds = Array.isArray(rawEligible)
+    ? rawEligible.filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+    : undefined
   return {
     appealId: requiredString(record, 'appealId', 'Thiếu mã đơn phúc khảo.'),
     ticketId: requiredString(record, 'ticketId', 'Thiếu mã vé thi.'),
@@ -83,6 +92,7 @@ function normalizeProposalItem(value: unknown): AppealAssignmentProposalItem {
     proposedLecturerName: readNullableString(record, 'proposedLecturerName'),
     originalScore: readNullableNumber(record, 'originalScore'),
     reason: readNullableString(record, 'reason') ?? '',
+    ...(eligibleLecturerIds ? { eligibleLecturerIds } : {}),
   }
 }
 

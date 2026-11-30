@@ -47,7 +47,7 @@ describe('CourseConfigurationDialog', () => {
     const onClose = vi.fn()
     render(<CourseConfigurationDialog courseId="course-1" onClose={onClose} />)
 
-    const bufferInput = await screen.findByLabelText(/Thời gian sửa transcript/i)
+    const bufferInput = await screen.findByLabelText(/Thời gian kiểm tra nội dung nhận diện/i)
     const modeSelect = screen.getByLabelText(/Chế độ nhập câu trả lời/i)
 
     expect(bufferInput).toHaveValue(60)
@@ -56,7 +56,7 @@ describe('CourseConfigurationDialog', () => {
     fireEvent.change(bufferInput, { target: { value: '5' } })
     fireEvent.click(screen.getByRole('button', { name: 'Lưu cấu hình' }))
     expect(await screen.findByRole('alert')).toHaveTextContent(
-      'Thời gian kiểm tra transcript phải là số nguyên từ 10 đến 300 giây.',
+      'Thời gian kiểm tra nội dung nhận diện phải là số nguyên từ 10 đến 300 giây.',
     )
     expect(courseService.updateConfiguration).not.toHaveBeenCalled()
 

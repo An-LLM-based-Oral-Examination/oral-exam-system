@@ -19,7 +19,7 @@ export function MicrophoneCheckPanel({ check }: { check: MicrophoneCheck }) {
           ? coloredCardTones.green
           : deviceState === 'error'
             ? coloredCardTones.rose
-            : 'border-[#82aedb]/55 bg-[#F4FBFD]',
+            : 'border-[#9EB7D2] bg-[#F4FBFD]',
       )}
     >
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -32,7 +32,7 @@ export function MicrophoneCheckPanel({ check }: { check: MicrophoneCheck }) {
               ? 'Chưa nghe thấy giọng nói'
               : deviceStatus.title}</span>
           </p>
-          <p title={deviceState === 'ready' ? deviceNames : undefined} className="mt-1 flex min-w-0 gap-1 text-xs leading-relaxed text-[#5b6b84]">
+          <p title={deviceState === 'ready' ? deviceNames : undefined} className="mt-1 flex min-w-0 gap-1 text-xs leading-relaxed text-[#1E3A5F]">
             {deviceState === 'error' && deviceIssue === 'silent'
               ? <span className="truncate">Hãy nói gần micro một câu ngắn rồi thử lại.</span>
               : deviceState === 'ready' && deviceNames

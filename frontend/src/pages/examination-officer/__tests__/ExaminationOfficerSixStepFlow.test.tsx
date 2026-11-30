@@ -123,7 +123,7 @@ describe('Examination Officer 6-Step MF-04 Flow & FE-3 Monitor/Audit Picker', ()
     expect(screen.getByText('Do Trưởng BM cấu hình')).toBeInTheDocument()
 
     fireEvent.click(screen.getByLabelText('Chọn môn PRN231'))
-    fireEvent.click(screen.getByRole('button', { name: /Khởi tạo 1 kỳ thi đợt FE/ }))
+    fireEvent.click(screen.getByRole('button', { name: /Khởi tạo 1 đợt Thi lần 1/ }))
 
     await waitFor(() =>
       expect(officialExamService.batchCreateSessions).toHaveBeenCalledWith(
@@ -212,7 +212,7 @@ describe('Examination Officer 6-Step MF-04 Flow & FE-3 Monitor/Audit Picker', ()
 
     expect(await screen.findByText('SE170001')).toBeInTheDocument()
 
-    const fileInput = screen.getByLabelText('Chọn file danh sách thí sinh (Excel/CSV)')
+    const fileInput = screen.getByLabelText('Chọn tệp danh sách thí sinh')
     const oversizedFile = new File([new Uint8Array(2 * 1024 * 1024 + 10)], 'huge.csv', {
       type: 'text/csv',
     })
@@ -223,7 +223,7 @@ describe('Examination Officer 6-Step MF-04 Flow & FE-3 Monitor/Audit Picker', ()
 
     const validFile = new File(['MSSV\nSE170001\nSE170002'], 'roster.csv', { type: 'text/csv' })
     fireEvent.change(fileInput, { target: { files: [validFile] } })
-    fireEvent.click(screen.getByRole('button', { name: /Kiểm tra file/ }))
+    fireEvent.click(screen.getByRole('button', { name: /Kiểm tra tệp/ }))
 
     expect(await screen.findByText('1 phòng')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: /Xác nhận lưu 2 thí sinh/ }))
@@ -276,7 +276,7 @@ describe('Examination Officer 6-Step MF-04 Flow & FE-3 Monitor/Audit Picker', ()
     )
 
     expect(screen.getByText('3 phòng')).toBeInTheDocument()
-    expect(screen.getByRole('alert')).toHaveTextContent(/thiếu bộ đề HANDED_OVER/i)
+    expect(screen.getByRole('alert')).toHaveTextContent(/thiếu bộ đề đã bàn giao/i)
   })
 
   it('Step 4: BatchShiftCreatorModal validates room/staff conflicts and calls batchOpenShifts without raw UUID inputs', async () => {
@@ -414,7 +414,7 @@ describe('Examination Officer 6-Step MF-04 Flow & FE-3 Monitor/Audit Picker', ()
       />,
     )
 
-    fireEvent.click(screen.getByRole('button', { name: /Chạy thử \(Dry-Run\)/ }))
+    fireEvent.click(screen.getByRole('button', { name: /Xem trước phân bổ/ }))
     expect(await screen.findByText(/Cân bằng đều ca cuối \(chênh ≤ 1 SV\)/)).toBeInTheDocument()
     expect(screen.getByText('Lab 301')).toBeInTheDocument()
     expect(screen.getByText('Lab 303')).toBeInTheDocument()
@@ -578,9 +578,9 @@ describe('Examination Officer 6-Step MF-04 Flow & FE-3 Monitor/Audit Picker', ()
     expect(shiftCheckbox).not.toBeChecked()
     expect(screen.getByText(/Phòng đích tham gia phân bổ \(0\/1\)/)).toBeInTheDocument()
     expect(
-      screen.getByText(/Vui lòng chọn ít nhất một phòng thi để chạy thử phân bổ\./),
+      screen.getByText(/Vui lòng chọn ít nhất một phòng thi để xem trước phân bổ\./),
     ).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /Chạy thử \(Dry-Run\)/ })).toBeDisabled()
+    expect(screen.getByRole('button', { name: /Xem trước phân bổ/ })).toBeDisabled()
     unmount()
 
     render(
@@ -596,7 +596,7 @@ describe('Examination Officer 6-Step MF-04 Flow & FE-3 Monitor/Audit Picker', ()
       />,
     )
 
-    const roomCountInput = screen.getByLabelText('Số lượng phòng K') as HTMLInputElement
+    const roomCountInput = screen.getByLabelText('Số lượng phòng') as HTMLInputElement
     expect(roomCountInput.value).toBe('15')
     fireEvent.change(roomCountInput, { target: { value: '25' } })
     expect(screen.getByRole('button', { name: /Mở 25 phòng thi/ })).toBeInTheDocument()

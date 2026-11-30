@@ -11,6 +11,7 @@ import type {
 } from '@/types/auth.types'
 import { clearMockExamSession } from '@/utils/mockExamSessionStorage'
 import { clearPracticeRuntimes } from '@/utils/practiceSessionStorage'
+import { clearInClassExamSession } from '@/utils/inClassExamSessionStorage'
 import { safeJsonParse } from '@/utils/json.utils'
 import { browserAuthSession } from '@/services/browserAuthSession'
 import {
@@ -378,6 +379,7 @@ export const authService = {
     rotateSessionEpoch()
     clearPracticeRuntimes()
     clearMockExamSession()
+    clearInClassExamSession()
     sessionStorage.removeItem('access_token')
     sessionStorage.removeItem('refresh_token')
     sessionStorage.removeItem('user_profile')

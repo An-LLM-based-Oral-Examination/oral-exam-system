@@ -54,7 +54,7 @@ export function StudentNotificationDrawer({
           type="button"
           onClick={onMarkAllRead}
           disabled={unreadCount === 0 || isLoading}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-[#4988C4]/45 px-2.5 py-1.5 text-xs font-bold text-[#1C4D8D] transition hover:bg-[#F4FBFD] disabled:cursor-not-allowed disabled:opacity-45"
+          className="inline-flex items-center gap-1.5 rounded-lg border border-[#7290B0] px-2.5 py-1.5 text-xs font-bold text-[#1C4D8D] transition hover:bg-[#F4FBFD] disabled:cursor-not-allowed disabled:opacity-45"
         >
           <CheckCheck className="size-3.5" aria-hidden="true" />
           Đọc tất cả
@@ -62,7 +62,7 @@ export function StudentNotificationDrawer({
       }
     >
       {isLoading ? (
-        <div className="flex min-h-48 items-center justify-center gap-2 text-sm text-[#61779b]">
+        <div className="flex min-h-48 items-center justify-center gap-2 text-sm text-[#1E3A5F]">
           <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />
           Đang tải thông báo...
         </div>
@@ -81,7 +81,7 @@ export function StudentNotificationDrawer({
       ) : notifications.length === 0 ? (
         <EmptyState className="m-4 min-h-48 justify-center" icon={Bell} title="Bạn chưa có thông báo mới." />
       ) : (
-        <div className="divide-y divide-[#4988C4]/15">
+        <div className="divide-y divide-[#CBD8E6]">
           {notifications.map((notification) => (
             <button
               key={notification.id}
@@ -101,11 +101,11 @@ export function StudentNotificationDrawer({
                 <span className="min-w-0 flex-1">
                   <span className="flex items-start justify-between gap-3">
                     <strong className="text-sm text-[#0F2854]">{notification.title}</strong>
-                    <time className="shrink-0 text-[11px] text-[#7890b1]">
+                    <time className="shrink-0 text-[11px] text-[#1E3A5F]">
                       {formatCreatedAt(notification.createdAt)}
                     </time>
                   </span>
-                  <span className="mt-1 block text-sm leading-5 text-[#536b8f]">
+                  <span className="mt-1 block text-sm leading-5 text-[#1E3A5F]">
                     {notification.message}
                   </span>
                 </span>

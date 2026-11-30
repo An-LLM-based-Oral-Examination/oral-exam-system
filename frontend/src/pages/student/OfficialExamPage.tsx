@@ -80,24 +80,43 @@ function extractErrorCode(error: unknown): string {
 function mf04ErrorMessage(error: unknown) {
   const code = extractErrorCode(error)
   if (code === 'TICKET_LOCKED') {
-    return 'Vé thi đã bị khóa (LOCKED). Bạn không thể tiếp tục ghi âm hoặc nộp bài. Vui lòng liên hệ Giám thị hoặc Cán bộ Khảo thí.'
+    return 'Vé thi đã bị khóa. Bạn không thể tiếp tục ghi âm hoặc nộp bài. Vui lòng liên hệ Giám thị hoặc Cán bộ Khảo thí.'
   }
   if (code === 'DEVICE_MISMATCH') {
-    return 'Vé thi này đã được khóa với một thiết bị BYOD khác. Vui lòng liên hệ Giám thị hoặc Cán bộ Khảo thí để mở khóa chuyển máy.'
+    return 'Vé thi này đã được khóa với một máy tính dự thi khác. Vui lòng liên hệ Giám thị hoặc Cán bộ Khảo thí để mở khóa chuyển máy.'
   }
   if (code === 'ACTIVE_SESSION_CONFLICT') {
     return 'Vé thi đang có một phiên hoạt động trên thiết bị hoặc cửa sổ khác. Vui lòng đóng phiên cũ hoặc liên hệ Giám thị.'
   }
   if (code === 'DEVICE_IN_USE_OTHER_TICKET') {
-    return 'Thiết bị BYOD này đang được gắn với một vé thi khác trong cùng ca thi. Vui lòng dùng đúng laptop cá nhân của bạn hoặc báo Giám thị.'
+    return 'Máy tính dự thi này đang được gắn với một vé thi khác trong cùng ca thi. Vui lòng dùng đúng máy tính cá nhân của bạn hoặc báo Giám thị.'
   }
   if (code === 'VOICE_ONLY_EDIT_FORBIDDEN') {
-    return 'Kỳ thi ở chế độ VoiceOnly, không cho phép chỉnh sửa thủ công bản transcript.'
+    return 'Kỳ thi đang ở chế độ chỉ thu âm giọng nói, không cho phép chỉnh sửa thủ công nội dung trả lời.'
   }
   if (code === 'TRANSCRIPT_EDIT_LIMIT_EXCEEDED') {
-    return 'Tỷ lệ chỉnh sửa transcript vượt quá ngưỡng tối đa 35% (HTTP 422). Vui lòng giữ nguyên hoặc chỉnh sửa nhỏ thuật ngữ.'
+    return 'Tỷ lệ chỉnh sửa nội dung vượt quá ngưỡng tối đa 35%. Vui lòng giữ nguyên hoặc chỉnh sửa nhỏ thuật ngữ.'
   }
   return userMessage(error, 'Không hoàn tất được thao tác phòng thi. Vui lòng thử lại.')
+}
+
+function formatDifficultyLabel(difficulty?: string | null) {
+  const normalized = (difficulty ?? '').trim().toLowerCase()
+  if (normalized === 'easy') return 'Dễ'
+  if (normalized === 'medium') return 'Trung bình'
+  if (normalized === 'hard') return 'Khó'
+  return difficulty || ''
+}
+
+function formatSubmissionStatusLabel(status?: string | null) {
+  const normalized = (status ?? '').trim().toUpperCase()
+  if (normalized === 'SUBMITTED') return 'Đã nộp bài'
+  if (normalized === 'AI_GRADED') return 'Đã chấm sơ bộ'
+  if (normalized === 'AUDITED') return 'Đã hậu kiểm'
+  if (normalized === 'PUBLISHED') return 'Đã công bố'
+  if (normalized === 'IN_PROGRESS') return 'Đang thi'
+  if (normalized === 'LOCKED') return 'Đã khóa'
+  return status || 'Đang xử lý'
 }
 
 async function calculateSha256Hashes(blob: Blob): Promise<{ hex: string; base64: string }> {
@@ -312,7 +331,7 @@ function OfficialExamLivePage() {
               : current,
           )
           setError(
-            `Vé thi đã bị khóa tự động do vượt quá giới hạn vi phạm Kiosk (${result.violationCount}/${result.lockThreshold}). Vui lòng liên hệ Giám thị hoặc Cán bộ Khảo thí.`,
+            `Vé thi đã bị khóa tự động do vượt quá giới hạn vi phạm quy chế làm bài (${result.violationCount}/${result.lockThreshold}). Vui lòng liên hệ Giám thị hoặc Cán bộ Khảo thí.`,
           )
         } else {
           setTicket((current) =>
@@ -327,7 +346,7 @@ function OfficialExamLivePage() {
               : current,
           )
           setNotice(
-            `Cảnh báo Kiosk (${result.violationCount}/${result.maxViolations}): ${event.details} Còn ${result.remainingStrikes} lần trước khi tự động khóa vé.`,
+            `Cảnh báo phòng thi (${result.violationCount}/${result.maxViolations}): ${event.details} Còn ${result.remainingStrikes} lần trước khi tự động khóa vé.`,
           )
         }
       } catch (requestError) {
@@ -669,7 +688,7 @@ function OfficialExamLivePage() {
       setNeedsSessionRebind(false)
       await refreshTicket()
       setNotice(
-        'Điểm danh nhận máy BYOD thành công. Hãy kiểm tra microphone (≥ 60dB) và bắt đầu ghi âm bài thi.',
+        'Điểm danh nhận máy thành công. Hãy kiểm tra microphone (≥ 60dB) và bắt đầu ghi âm bài thi.',
       )
     } catch (requestError) {
       const code = extractErrorCode(requestError)
@@ -695,7 +714,7 @@ function OfficialExamLivePage() {
       setMicTested(false)
       setMicPeakDb(0)
       setError(
-        'Trình duyệt hoặc thiết bị không hỗ trợ Web Audio API / Microphone (AudioContext không khả dụng). Không thể bỏ qua bước kiểm tra microphone ≥ 60dB — vui lòng kiểm tra thiết bị hoặc liên hệ Giám thị.',
+        'Trình duyệt chưa hỗ trợ hoặc chưa cấp quyền truy cập micro. Không thể bỏ qua bước kiểm tra micro ≥ 60dB — vui lòng kiểm tra quyền micro hoặc liên hệ Giám thị.',
       )
       return
     }
@@ -746,7 +765,7 @@ function OfficialExamLivePage() {
           setMicTested(true)
           stopMicTest()
           setNotice(
-            `Kiểm tra Microphone đạt chuẩn (${estimatedDb}dB ≥ 60dB). Hãy bấm "Bắt đầu ghi âm & Vào chế độ Kiosk Lockdown" để mở đề thi.`,
+            `Kiểm tra Microphone đạt chuẩn (${estimatedDb}dB ≥ 60dB). Hãy bấm "Bắt đầu ghi âm & Vào chế độ làm bài toàn màn hình" để mở đề thi.`,
           )
           return
         }
@@ -769,7 +788,7 @@ function OfficialExamLivePage() {
     const AudioContextCtor = getBrowserAudioContextCtor()
     if (!AudioContextCtor || !navigator.mediaDevices?.getUserMedia) {
       setError(
-        'Thiết bị không hỗ trợ ghi âm Web Audio (AudioContext/getUserMedia không khả dụng). Vui lòng liên hệ Giám thị.',
+        'Trình duyệt chưa hỗ trợ hoặc chưa cấp quyền truy cập micro. Vui lòng kiểm tra quyền micro hoặc liên hệ Giám thị.',
       )
       return
     }
@@ -787,7 +806,7 @@ function OfficialExamLivePage() {
       recordingStartedAtRef.current = Date.now()
       setRecordingSeconds(0)
       setNotice(
-        'Đang ghi âm toàn bộ bài thi trong chế độ Kiosk Lockdown. Không rời khỏi màn hình phòng thi.',
+        'Đang ghi âm toàn bộ bài thi trong chế độ làm bài toàn màn hình. Không rời khỏi màn hình phòng thi.',
       )
     } catch (recordingError) {
       setError(mf04ErrorMessage(recordingError))
@@ -905,7 +924,7 @@ function OfficialExamLivePage() {
     const currentText = (answers[storageKey] ?? baseline).trim()
 
     if (!turnAudio) {
-      setError('Vui lòng thu âm câu trả lời trước khi tải lên R2 và lưu lượt trả lời.')
+      setError('Vui lòng thu âm câu trả lời trước khi tải lên hệ thống và lưu lượt trả lời.')
       return
     }
 
@@ -919,7 +938,7 @@ function OfficialExamLivePage() {
           [storageKey]: `Tỷ lệ chỉnh sửa (${pct}%) vượt giới hạn tối đa 35%. Vui lòng giảm mức chỉnh sửa trước khi lưu.`,
         }))
         setError(
-          `Tỷ lệ chỉnh sửa transcript (${pct}%) vượt quá ngưỡng tối đa 35%. Không thể lưu lượt trả lời.`,
+          `Tỷ lệ chỉnh sửa nội dung (${pct}%) vượt quá ngưỡng tối đa 35%. Không thể lưu lượt trả lời.`,
         )
         return
       }
@@ -1002,15 +1021,15 @@ function OfficialExamLivePage() {
             }
           })
           setNotice(
-            `Đã niêm phong audio Câu ${questionNumber} và sinh câu hỏi phụ #${nextFollowUp.followUpIndex}. Hãy trả lời câu hỏi phụ ngay bên dưới.`,
+            `Đã lưu bản ghi âm Câu ${questionNumber} và sinh câu hỏi phụ #${nextFollowUp.followUpIndex}. Hãy trả lời câu hỏi phụ ngay bên dưới.`,
           )
         } else {
           setNotice(
-            `Đã niêm phong audio Câu ${questionNumber}. Không có câu hỏi phụ bổ sung — bạn có thể chuyển sang câu tiếp theo.`,
+            `Đã lưu bản ghi âm Câu ${questionNumber}. Không có câu hỏi phụ bổ sung — bạn có thể chuyển sang câu tiếp theo.`,
           )
         }
       } else {
-        setNotice(`Đã niêm phong audio lượt trả lời Câu ${questionNumber} lên Cloudflare R2.`)
+        setNotice(`Đã lưu bản ghi âm lượt trả lời Câu ${questionNumber}.`)
       }
     } catch (submitError) {
       const code = extractErrorCode(submitError)
@@ -1306,19 +1325,19 @@ function OfficialExamLivePage() {
       <div className={cn(ds.page, 'pb-8')}>
         <div
           role="note"
-          className="flex items-start gap-2.5 rounded-2xl border border-[#82aedb]/55 bg-[#F4FBFD] px-4 py-3 text-xs text-[#245997]"
+          className="flex items-start gap-2.5 rounded-2xl border border-[#9EB7D2] bg-[#F4FBFD] px-4 py-3 text-xs text-[#245997]"
         >
           <Info className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
           <p>
-            <strong>Web Kiosk Prototype / Dự phòng:</strong> Màn hình này phục vụ kiểm thử và dự
-            phòng. Kỳ thi chính thức BYOD trên laptop cá nhân sử dụng ứng dụng{' '}
-            <code>OralExamination.DesktopKiosk</code> có Giám thị trực tiếp giám sát.
+            <strong>Chế độ thi trên trình duyệt (dự phòng):</strong> Màn hình này phục vụ kiểm thử và
+            dự phòng. Kỳ thi chính thức trên máy tính dự thi sử dụng{' '}
+            <strong>Ứng dụng thi chính thức trên máy tính</strong> có Giám thị trực tiếp giám sát.
           </p>
         </div>
         <EmptyState
           icon={ShieldAlert}
-          title="Chưa có vé thi tại máy trạm này"
-          description="Kiểm tra đúng ca thi được phân bổ, thiết bị BYOD đã check-in và thời gian mở đề, sau đó thử tải lại vé thi."
+          title="Chưa có vé thi trên máy tính này"
+          description="Kiểm tra đúng ca thi được phân bổ, máy tính dự thi đã điểm danh nhận máy và thời gian mở đề, sau đó thử tải lại vé thi."
           action={
             <div className="flex flex-col items-center gap-3">
               {error ? (
@@ -1352,38 +1371,44 @@ function OfficialExamLivePage() {
         : 'Chờ nhận máy'
   const studentName = user?.fullName ?? 'Sinh viên'
   const inputModeLabel = isVoiceOnly
-    ? 'Chỉ thu âm giọng nói (VoiceOnly)'
+    ? 'Chỉ thu âm giọng nói'
     : 'Thu âm kèm hiệu đính thuật ngữ (≤ 35%)'
+  const examAttemptLabel =
+    ticket.examAttemptType?.toUpperCase() === 'RE'
+      ? 'Thi lại'
+      : ticket.examAttemptType?.toUpperCase() === 'FE'
+        ? 'Thi lần 1'
+        : ticket.examAttemptType || 'Chính thức'
 
   return (
     <div className={cn(ds.page, 'pb-8')}>
       <div
         role="note"
-        className="flex items-start gap-2.5 rounded-2xl border border-[#82aedb]/55 bg-[#F4FBFD] px-4 py-3 text-xs text-[#245997]"
+        className="flex items-start gap-2.5 rounded-2xl border border-[#9EB7D2] bg-[#F4FBFD] px-4 py-3 text-xs text-[#245997]"
       >
         <Laptop className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
         <p>
-          <strong>Web Kiosk Prototype / Dự phòng:</strong> Vé thi được khóa theo thiết bị BYOD (1
-          thiết bị · 1 phiên hoạt động · <code>{bridge.getDeviceId().slice(0, 22)}…</code>). Nếu cần
-          đổi máy, vui lòng báo Giám thị hoặc Cán bộ Khảo thí.
+          <strong>Chế độ thi trên trình duyệt (dự phòng):</strong> Vé thi được khóa theo máy tính dự
+          thi (1 thiết bị · 1 phiên hoạt động). Nếu cần đổi máy, vui lòng báo Giám thị hoặc Cán bộ
+          Khảo thí.
         </p>
       </div>
 
       <PageBanner
         icon={Mic2}
-        eyebrow={`Kỳ thi vấn đáp chính thức (${ticket.examAttemptType}) · ${statusLabel}`}
+        eyebrow={`Kỳ thi vấn đáp chính thức · ${examAttemptLabel} · ${statusLabel}`}
         title={ticket.sessionTitle || ticket.shiftName}
         description={`Phòng ${ticket.roomLab} · Ghế #${ticket.seatNumber} · ${studentName}`}
         extras={
           <>
-            <BannerFact icon={Clock3}>Theo giờ ca Lab</BannerFact>
+            <BannerFact icon={Clock3}>Theo giờ ca thi</BannerFact>
             <BannerFact icon={Mic2} tone="green">
               {hasPerTurnFollowUp
-                ? `Có Follow-up (tối đa ${ticket.maxFollowUpQuestions} câu/lượt)`
+                ? `Có Câu hỏi phụ (tối đa ${ticket.maxFollowUpQuestions} câu/lượt)`
                 : 'Ghi âm toàn bộ phiên'}
             </BannerFact>
             <BannerFact icon={LockKeyhole} tone="violet">
-              Vi phạm Kiosk: {kiosk.violations}/{kiosk.maxViolations} (khóa ở lần{' '}
+              Vi phạm quy chế: {kiosk.violations}/{kiosk.maxViolations} (khóa ở lần{' '}
               {kiosk.lockThreshold})
             </BannerFact>
           </>
@@ -1419,7 +1444,7 @@ function OfficialExamLivePage() {
           <div>
             <strong>
               {kiosk.isLocked || isSuspended
-                ? 'Vé thi đã bị khóa do vi phạm quy chế Kiosk.'
+                ? 'Vé thi đã bị khóa do vi phạm quy chế phòng thi.'
                 : 'Lỗi microphone.'}
             </strong>
             <p className="mt-1">
@@ -1473,8 +1498,8 @@ function OfficialExamLivePage() {
                 >
                   <CheckCircle2 className="size-4" />
                   {!isInProgress
-                    ? 'Xác nhận nhận máy (Check-in)'
-                    : 'Khôi phục phiên / Gắn lại thiết bị BYOD'}
+                    ? 'Xác nhận nhận máy'
+                    : 'Khôi phục phiên / Gắn lại máy tính dự thi'}
                 </button>
               ) : !audioRecorder.isRecording && !hasRecordedAudioBlob ? (
                 <>
@@ -1486,7 +1511,7 @@ function OfficialExamLivePage() {
                       'inline-flex h-10 items-center gap-2 rounded-xl border px-4 text-sm font-bold transition disabled:opacity-50',
                       micTested
                         ? 'border-[#16836a] bg-[#effbf6] text-[#16785f]'
-                        : 'border-[#82aedb]/55 bg-[#F4FBFD] text-[#1C4D8D] hover:bg-[#4988C4]/16',
+                        : 'border-[#7290B0] bg-[#F4FBFD] text-[#1C4D8D] hover:border-[#1C4D8D] hover:bg-[#4988C4]/16',
                     )}
                   >
                     <Volume2 className="size-4" />
@@ -1503,7 +1528,7 @@ function OfficialExamLivePage() {
                     className="inline-flex h-10 items-center gap-2 rounded-xl bg-[#1C4D8D] px-4 text-sm font-bold text-white transition duration-200 hover:-translate-y-0.5 hover:bg-[#0F2854] hover:shadow-[0_12px_22px_rgba(15,40,84,0.28)] disabled:opacity-50 motion-reduce:transform-none"
                   >
                     <Mic2 className="size-4" />
-                    Bắt đầu ghi âm &amp; Vào chế độ Kiosk Lockdown
+                    Bắt đầu ghi âm &amp; Vào chế độ làm bài toàn màn hình
                   </button>
                 </>
               ) : (
@@ -1526,7 +1551,7 @@ function OfficialExamLivePage() {
             <div className="mb-4 rounded-2xl border border-[#bcebdc] bg-[#effbf6] p-4 text-sm text-[#16785f]">
               <strong>Bài thi đã được tiếp nhận và niêm phong an toàn.</strong> Bạn có thể ký biên
               bản phòng thi và theo dõi kết quả sau khi Cán bộ Khảo thí công bố điểm.{' '}
-              {submission && `Trạng thái: ${submission.status}.`}
+              {submission && `Trạng thái: ${formatSubmissionStatusLabel(submission.status)}.`}
             </div>
           )}
           {audioRecorder.isRecording && (
@@ -1538,21 +1563,21 @@ function OfficialExamLivePage() {
             </div>
           )}
           {!canViewQuestions ? (
-            <div className="rounded-2xl border border-dashed border-[#82aedb]/55 bg-[#F4FBFD] p-8 text-center">
+            <div className="rounded-2xl border border-dashed border-[#9EB7D2] bg-[#F4FBFD] p-8 text-center">
               <LockKeyhole className="mx-auto size-10 text-[#1C4D8D]" />
               <h3 className="mt-3 text-base font-bold text-[#0F2854]">
                 {isTicketLocked
-                  ? 'Phiên thi đang bị khóa tại máy trạm'
+                  ? 'Phiên thi đang bị khóa trên máy tính dự thi'
                   : 'Nội dung đề thi đang được niêm phong bảo mật'}
               </h3>
-              <p className="mx-auto mt-2 max-w-xl text-sm leading-relaxed text-[#596b84]">
+              <p className="mx-auto mt-2 max-w-xl text-sm leading-relaxed text-[#1E3A5F]">
                 {isTicketLocked
-                  ? 'Phiên làm bài đã dừng do trạng thái khóa từ máy chủ. Vui lòng liên hệ Giám thị hoặc Cán bộ Khảo thí để được hướng dẫn.'
+                  ? 'Phiên làm bài đã dừng do trạng thái khóa từ hệ thống. Vui lòng liên hệ Giám thị hoặc Cán bộ Khảo thí để được hướng dẫn.'
                   : !isInProgress
-                    ? 'Vui lòng bấm "Xác nhận nhận máy (Check-in)" để đối chiếu thiết bị BYOD trước khi bước vào ca thi.'
+                    ? 'Vui lòng bấm "Xác nhận nhận máy" để đối chiếu máy tính dự thi trước khi bước vào ca thi.'
                     : requiresByodCheckIn
-                      ? 'Thiết bị BYOD vừa được Khảo thí mở khóa hoặc phiên Kiosk cần khôi phục sau sự cố. Vui lòng bấm "Khôi phục phiên / Gắn lại thiết bị BYOD" để nhận lại token phiên mới và tiếp tục thi.'
-                      : 'Để mở đề thi, vui lòng thực hiện bước Kiểm tra Microphone (≥ 60dB), sau đó bấm "Bắt đầu ghi âm & Vào chế độ Kiosk Lockdown".'}
+                      ? 'Máy tính dự thi vừa được Khảo thí mở khóa hoặc phiên thi cần khôi phục sau sự cố. Vui lòng bấm "Khôi phục phiên / Gắn lại máy tính dự thi" để nhận lại mã phiên mới và tiếp tục thi.'
+                      : 'Để mở đề thi, vui lòng thực hiện bước Kiểm tra Microphone (≥ 60dB), sau đó bấm "Bắt đầu ghi âm & Vào chế độ làm bài toàn màn hình".'}
               </p>
               {isInProgress && !requiresByodCheckIn && !isTicketLocked && (
                 <div className="mt-4 inline-flex items-center gap-2 rounded-full bg-white px-4 py-1.5 text-xs font-semibold text-[#1C4D8D] shadow-xs">
@@ -1597,7 +1622,7 @@ function OfficialExamLivePage() {
                   return (
                     <article
                       key={question.questionId}
-                      className="rounded-2xl border border-[#82aedb]/55 bg-[#F4FBFD] p-4"
+                      className="rounded-2xl border border-[#9EB7D2] bg-[#F4FBFD] p-4"
                     >
                       <div className="flex items-start gap-3">
                         <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-[#1C4D8D] text-sm font-bold text-white">
@@ -1606,8 +1631,9 @@ function OfficialExamLivePage() {
                         <div className="min-w-0 flex-1">
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <p className="text-xs font-bold text-[#1C4D8D]">
-                              {question.title || `Câu hỏi ${index + 1}`} · {question.difficulty}
-                              {isMainSaved ? ' · Đã lưu R2' : ''}
+                              {question.title || `Câu hỏi ${index + 1}`} ·{' '}
+                              {formatDifficultyLabel(question.difficulty)}
+                              {isMainSaved ? ' · Đã lưu bản ghi âm' : ''}
                             </p>
                             {audioRecorder.isRecording && !isSubmitted && !isMainSaved && (
                               <div className="flex flex-wrap gap-2">
@@ -1667,25 +1693,25 @@ function OfficialExamLivePage() {
                             <img
                               src={getExamQuestionImageUrl(question.imageUrl) ?? undefined}
                               alt={question.imageDescription || question.title || 'Hình ảnh câu hỏi'}
-                              className="mt-3 max-h-72 w-full rounded-xl border border-[#82aedb]/55 bg-white object-contain"
+                              className="mt-3 max-h-72 w-full rounded-xl border border-[#9EB7D2] bg-white object-contain"
                             />
                           )}
                           {question.imageDescription && (
-                            <p className="mt-2 text-xs italic text-[#60718a]">
+                            <p className="mt-2 text-xs italic text-[#1E3A5F]">
                               {question.imageDescription}
                             </p>
                           )}
 
                           {isVoiceOnly ? (
-                            <p className="mt-3 text-xs font-semibold text-[#52657d]">
-                              Chế độ VoiceOnly: khóa hoàn toàn chỉnh sửa transcript thủ công.
+                            <p className="mt-3 text-xs font-semibold text-[#1E3A5F]">
+                              Chế độ chỉ thu âm giọng nói: khóa hoàn toàn chỉnh sửa thủ công nội dung
+                              trả lời.
                             </p>
                           ) : !isSubmitted ? (
                             <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs">
                               {!hasVoiceBaseline ? (
-                                <span className="font-semibold text-[#60718a]">
-                                  Voice-First Gate: Hãy thu âm giọng nói trước để mở khóa hiệu đính
-                                  thuật ngữ.
+                                <span className="font-semibold text-[#1E3A5F]">
+                                  Hãy thu âm giọng nói trước để mở khóa hiệu đính thuật ngữ.
                                 </span>
                               ) : bufferRemainingSeconds > 0 ? (
                                 <span className="font-semibold text-[#16785f]">
@@ -1702,7 +1728,7 @@ function OfficialExamLivePage() {
                           ) : null}
 
                           <textarea
-                            aria-label={`Transcript câu ${index + 1}`}
+                            aria-label={`Nội dung trả lời câu ${index + 1}`}
                             value={answers[question.questionId] ?? ''}
                             readOnly={isTextareaLocked}
                             disabled={isTextareaLocked}
@@ -1725,12 +1751,12 @@ function OfficialExamLivePage() {
                             }}
                             placeholder={
                               isVoiceOnly
-                                ? 'Chế độ Chỉ Giọng Nói (VoiceOnly): Hệ thống tự động bóc băng âm thanh, không cho phép gõ phím.'
+                                ? 'Chế độ chỉ thu âm giọng nói: Hệ thống tự động nhận diện từ giọng nói, không cho phép gõ phím.'
                                 : !hasVoiceBaseline
                                   ? 'Bắt buộc thu âm giọng nói trước khi hiệu đính thuật ngữ chuyên ngành...'
                                   : 'Kiểm tra và hiệu đính các thuật ngữ chuyên ngành trong thời gian đệm (≤ 35%)...'
                             }
-                            className="mt-2 min-h-24 w-full resize-y rounded-xl border border-[#4988C4] bg-white p-3 text-sm text-[#0F2854] outline-none focus:border-[#1C4D8D] disabled:bg-[#f0f3f7]"
+                            className="mt-2 min-h-24 w-full resize-y rounded-xl border border-[#4988C4] bg-white p-3 text-sm text-[#0F2854] placeholder:text-[#27476E] outline-none focus:border-[#1C4D8D] disabled:bg-[#f0f3f7]"
                           />
                           {revisionError && (
                             <p role="alert" className="mt-1.5 text-xs font-semibold text-[#b33d52]">
@@ -1739,7 +1765,7 @@ function OfficialExamLivePage() {
                           )}
 
                           {followUps.length > 0 && (
-                            <div className="mt-4 space-y-3 border-t border-[#d9e8f2] pt-3">
+                            <div className="mt-4 space-y-3 border-t border-[#CBD8E6] pt-3">
                               {followUps.map((followUp) => {
                                 const fuKey = turnKey(question.questionId, followUp.followUpIndex)
                                 const fuBaseline = voiceBaselinesByQuestion[fuKey] ?? ''
@@ -1767,7 +1793,7 @@ function OfficialExamLivePage() {
                                       <p className="flex items-center gap-1.5 text-xs font-bold text-[#1C4D8D]">
                                         <MessageSquarePlus className="size-3.5" />
                                         Câu hỏi phụ #{followUp.followUpIndex}
-                                        {followUp.recorded ? ' · Đã lưu R2' : ''}
+                                        {followUp.recorded ? ' · Đã lưu bản ghi âm' : ''}
                                       </p>
                                       {audioRecorder.isRecording &&
                                         !isSubmitted &&
@@ -1830,7 +1856,7 @@ function OfficialExamLivePage() {
                                       {followUp.prompt}
                                     </p>
                                     <textarea
-                                      aria-label={`Transcript câu ${index + 1} phụ ${followUp.followUpIndex}`}
+                                      aria-label={`Nội dung trả lời câu ${index + 1} phụ ${followUp.followUpIndex}`}
                                       value={answers[fuKey] ?? ''}
                                       readOnly={fuLocked}
                                       disabled={fuLocked}
@@ -1846,10 +1872,10 @@ function OfficialExamLivePage() {
                                       }}
                                       placeholder={
                                         isVoiceOnly
-                                          ? 'Chế độ VoiceOnly: chỉ thu âm giọng nói.'
+                                          ? 'Chế độ chỉ thu âm giọng nói.'
                                           : 'Thu âm câu trả lời phụ trước để mở khóa hiệu đính (≤ 35%)...'
                                       }
-                                      className="mt-2 min-h-20 w-full resize-y rounded-lg border border-[#82aedb] bg-[#F8FBFD] p-2.5 text-xs text-[#0F2854] outline-none disabled:bg-[#f0f3f7]"
+                                      className="mt-2 min-h-20 w-full resize-y rounded-lg border border-[#7290B0] bg-[#F8FBFD] p-2.5 text-xs text-[#0F2854] placeholder:text-[#27476E] outline-none disabled:border-[#4988C4] disabled:bg-[#f0f3f7]"
                                     />
                                     {fuRevError && (
                                       <p
@@ -1876,14 +1902,14 @@ function OfficialExamLivePage() {
       </section>
 
       {sealed && !isTicketLocked && (
-        <p className="flex items-center gap-2 text-xs font-semibold text-[#16836a]">
+        <p className="flex items-center gap-2 text-xs font-semibold text-[#0f765b]">
           <CheckCircle2 className="size-4" />
-          Bản ghi âm đã được tải lên và niêm phong mã băm SHA-256 an toàn.
+          Bản ghi âm đã được tải lên và niêm phong an toàn.
         </p>
       )}
 
       {isSubmitted && !isTicketLocked && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#82aedb]/55 bg-white p-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#9EB7D2] bg-white p-4">
           <p className="text-xs font-medium text-[#0F2854]">
             Theo dõi trạng thái xử lý bài thi sau khi nộp.
           </p>
@@ -1891,14 +1917,14 @@ function OfficialExamLivePage() {
             type="button"
             disabled={busy}
             onClick={() => void refreshSubmission()}
-            className="rounded-xl border border-[#82aedb]/55 bg-[#F4FBFD] px-3.5 py-2 text-xs font-bold text-[#1C4D8D] transition hover:bg-[#4988C4]/16"
+            className="rounded-xl border border-[#7290B0] bg-[#F4FBFD] px-3.5 py-2 text-xs font-bold text-[#1C4D8D] transition hover:border-[#1C4D8D] hover:bg-[#4988C4]/16"
           >
             Cập nhật trạng thái
           </button>
         </div>
       )}
 
-      <p className="flex items-start gap-2 text-xs leading-relaxed text-[#5b6b84]">
+      <p className="flex items-start gap-2 text-xs leading-relaxed text-[#1E3A5F]">
         <ShieldAlert className="mt-0.5 size-4 shrink-0 text-[#1C4D8D]" />
         Bản thu âm ca thi chính thức được niêm phong bảo mật. Kết quả điểm thi sẽ hiển thị tại mục
         Kết quả sau khi Cán bộ Khảo thí công bố điểm.

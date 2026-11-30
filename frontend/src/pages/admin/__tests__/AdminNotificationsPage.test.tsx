@@ -342,4 +342,34 @@ describe('AdminNotificationsPage', () => {
     })
     infoSpy.mockRestore()
   })
+
+  it('M1: distinguishes SECURITY_ALERT in rose and MAINTENANCE_ALERT in amber from ACADEMIC_NOTICE', async () => {
+    vi.mocked(adminService.getNotifications).mockResolvedValueOnce({
+      items: [
+        { ...sampleNotification, id: 'n-sec', title: 'Cảnh báo đăng nhập lạ', type: 'SECURITY_ALERT' },
+        { ...sampleNotification, id: 'n-mnt', title: 'Bảo trì định kỳ', type: 'MAINTENANCE_ALERT' },
+        { ...sampleNotification, id: 'n-aca', title: 'Thông báo lịch thi', type: 'ACADEMIC_NOTICE' },
+      ],
+      totalCount: 3,
+      unreadTotalCount: 3,
+      page: 1,
+      pageSize: 20,
+      totalPages: 1,
+    })
+
+    render(
+      <MemoryRouter>
+        <AdminNotificationsPage />
+      </MemoryRouter>,
+    )
+
+    const secBadge = (await screen.findAllByText('Cảnh báo bảo mật'))[0]
+    expect(secBadge).toHaveClass('bg-rose-50', 'text-rose-800')
+
+    const mntBadge = screen.getAllByText('Cảnh báo bảo trì')[0]
+    expect(mntBadge).toHaveClass('bg-amber-50', 'text-amber-800')
+
+    const acaBadge = screen.getAllByText('Thông báo học vụ')[0]
+    expect(acaBadge).toHaveClass('bg-[#edf5fd]', 'text-[#1C4D8D]')
+  })
 })

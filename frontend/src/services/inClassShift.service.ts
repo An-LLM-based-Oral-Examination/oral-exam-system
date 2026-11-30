@@ -222,7 +222,7 @@ function normalizeShift(raw: unknown, fallbackClass?: LecturerClassOption): InCl
     selectedCloIds: readStringArray(raw, 'selectedCloIds', 'SelectedCloIds', 'cloIds'),
     ...(selectedCloCodes.length > 0 ? { selectedCloCodes } : {}),
     passwordRotationSeconds: readNumber(raw, 'passwordRotationSeconds') || 300,
-    gracePeriodSeconds: readNumber(raw, 'gracePeriodSeconds') || 60,
+    gracePeriodSeconds: readNumber(raw, 'gracePeriodSeconds') || 45,
     joinedCount:
       readNumber(raw, 'participantsCount', 'joinedCount', 'participantCount') ||
       (Array.isArray(raw.participants) ? raw.participants.length : 0),
@@ -550,9 +550,12 @@ function groupStudents(
 
     const aiScore = average(effectiveAiScores)
     const finalScore = average(effectiveFinalScores)
+    const isAbsent = row.participantStatus === 'ABSENT'
     const overridden = answers.some((item) => item.lecturerScore != null || item.status === 'AUDITED')
     const allDone = answers.length > 0 && answers.every((item) => item.status !== 'PENDING')
-    const anyGraded = answers.some((item) => item.status === 'GRADED' || item.status === 'AUDITED')
+    const allGraded =
+      answers.length > 0 &&
+      answers.every((item) => item.status === 'GRADED' || item.status === 'AUDITED')
     const participationDone =
       row.participantStatus === 'SUBMITTED' ||
       row.participantStatus === 'GRADING' ||
@@ -562,13 +565,27 @@ function groupStudents(
       row.participantStatus === 'FINALIZED' ||
       row.participantStatus === 'COMPLETED'
     let status: InClassSubmission['status'] = 'JOINED'
-    if (overridden && (allDone || participationDone)) status = 'AUDITED'
-    else if (anyGraded && (allDone || participationDone)) status = 'GRADED'
-    else if (allDone || participationDone) status = aiScore != null || finalScore != null ? 'GRADED' : 'GRADING'
-    else if (answers.some((item) => item.status !== 'PENDING') || row.participantStatus === 'IN_PROGRESS') {
+    if (isAbsent) {
+      status = 'ABSENT'
+    } else if (overridden && (allDone || participationDone)) {
+      status = 'AUDITED'
+    } else if (allGraded && (allDone || participationDone)) {
+      status = 'GRADED'
+    } else if (allDone || participationDone) {
+      status =
+        answers.length === 0 &&
+        (row.participantStatus === 'GRADED' ||
+          row.participantStatus === 'AI_GRADED' ||
+          aiScore != null ||
+          finalScore != null)
+          ? 'GRADED'
+          : 'GRADING'
+    } else if (answers.some((item) => item.status !== 'PENDING') || row.participantStatus === 'IN_PROGRESS') {
       status = 'IN_PROGRESS'
     }
-    if (shiftLocked && status !== 'JOINED' && status !== 'IN_PROGRESS') status = 'FINALIZED'
+    if (shiftLocked && status !== 'JOINED' && status !== 'IN_PROGRESS' && status !== 'ABSENT') {
+      status = 'FINALIZED'
+    }
     return {
       id: studentId,
       shiftId,
@@ -814,19 +831,33 @@ export const inClassShiftService = {
     if (!isRecord(response.data)) {
       throw Object.assign(new Error('Không có mã OTP.'), { detail: 'Không có mã OTP.' })
     }
-    const code = readString(response.data, 'currentPassword', 'currentOtpCode', 'otpCode')
+    const code = readString(
+      response.data,
+      'currentPassword',
+      'CurrentPassword',
+      'currentOtpCode',
+      'otpCode',
+    )
     if (!code) {
       throw Object.assign(new Error('Không có mã OTP.'), { detail: 'Không có mã OTP.' })
     }
-    const expiresAt = readString(response.data, 'validTo', 'expiresAt')
-    const generatedAt = readString(response.data, 'validFrom', 'generatedAt')
+    const expiresAt = readString(response.data, 'validTo', 'ValidTo', 'expiresAt', 'ExpiresAt')
+    const generatedAt = readString(
+      response.data,
+      'validFrom',
+      'ValidFrom',
+      'generatedAt',
+      'GeneratedAt',
+    )
+    const rawGrace = readNullableNumber(response.data, 'gracePeriodSeconds', 'GracePeriodSeconds')
+    const rawRemaining = readNullableNumber(response.data, 'remainingSeconds', 'RemainingSeconds')
     return {
-      shiftId: readString(response.data, 'shiftId') || shiftId,
+      shiftId: readString(response.data, 'shiftId', 'ShiftId') || shiftId,
       currentOtpCode: code.toUpperCase(),
       generatedAt: generatedAt || new Date().toISOString(),
       expiresAt: expiresAt || new Date(Date.now() + 300_000).toISOString(),
-      gracePeriodSeconds: readNumber(response.data, 'gracePeriodSeconds'),
-      remainingSeconds: readNumber(response.data, 'remainingSeconds') || 300,
+      gracePeriodSeconds: rawGrace != null && rawGrace > 0 ? rawGrace : 45,
+      remainingSeconds: rawRemaining != null && rawRemaining >= 0 ? rawRemaining : 300,
       previousOtpCode: null,
     }
   },
@@ -1096,18 +1127,18 @@ export const inClassShiftService = {
       .map((item) => {
         const resolvedPrompt = resolveAskedFollowUpPrompt(item, byId, parsed)
         const {
-          rawGeneratedFollowUpPrompt: _unusedRawPrompt,
+          rawGeneratedFollowUpPrompt,
           submittedAtMs: _unusedSubmittedAtMs,
           rawIndex: _unusedRawIndex,
           ...rest
         } = item
-        void _unusedRawPrompt
         void _unusedSubmittedAtMs
         void _unusedRawIndex
         return {
           ...rest,
           mainOrderIndex: questionOrderById.get(item.questionId) ?? 1,
           followUpPrompt: resolvedPrompt,
+          nextFollowUpPrompt: rawGeneratedFollowUpPrompt,
         }
       })
       .sort((left, right) => {
@@ -1131,7 +1162,7 @@ export const inClassShiftService = {
       status: 'FINALIZED',
       isLocked: readBool(data, 'isLocked') || true,
       finalizedAt: readString(data, 'finalizedAt') || new Date().toISOString(),
-      message: 'Đã chốt bảng điểm ca thi trong lớp và kích hoạt One-Way Lock.',
+      message: 'Đã chốt và khóa bảng điểm chính thức của ca thi.',
     }
   },
 }

@@ -68,6 +68,41 @@ function formatDateTime(raw: string): string {
   return Number.isNaN(parsed.getTime()) ? raw : parsed.toLocaleString('vi-VN')
 }
 
+function getNotificationTypeBadgeClass(type: string): string {
+  switch (type.trim().toUpperCase()) {
+    case 'SECURITY_ALERT':
+      return adminUi.badgeDanger
+    case 'MAINTENANCE_ALERT':
+      return adminUi.badgeWarning
+    case 'ACADEMIC_NOTICE':
+      return adminUi.badgeInfo
+    default:
+      return adminUi.badgeNeutral
+  }
+}
+
+function getNotificationRowAccentClass(type: string): string {
+  switch (type.trim().toUpperCase()) {
+    case 'SECURITY_ALERT':
+      return '[box-shadow:inset_4px_0_0_#e11d48]'
+    case 'MAINTENANCE_ALERT':
+      return '[box-shadow:inset_4px_0_0_#d97706]'
+    default:
+      return ''
+  }
+}
+
+function getNotificationMobileAccentClass(type: string): string {
+  switch (type.trim().toUpperCase()) {
+    case 'SECURITY_ALERT':
+      return 'border-l-4 border-l-rose-600'
+    case 'MAINTENANCE_ALERT':
+      return 'border-l-4 border-l-amber-500'
+    default:
+      return ''
+  }
+}
+
 export function AdminNotificationsPage() {
   const { getString, getEnum, getPage, setParams, resetParams } = useUrlQueryState({
     q: '',
@@ -327,7 +362,7 @@ export function AdminNotificationsPage() {
         description="Gửi thông báo tới toàn bộ tài khoản, theo vai trò hoặc người nhận cụ thể và theo dõi trạng thái đọc."
         meta={
           <span className={cn(adminUi.badgeWarning, 'tabular-nums')}>
-            <MailCheck className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+            <MailCheck className="size-3.5" strokeWidth={1.9} aria-hidden="true" />
             Chưa đọc: {unreadTotalCount.toLocaleString('vi-VN')}
           </span>
         }
@@ -341,13 +376,13 @@ export function AdminNotificationsPage() {
             >
               <RefreshCw
                 className={cn('size-4 motion-reduce:animate-none', loading && 'animate-spin')}
-                strokeWidth={1.75}
+                strokeWidth={1.9}
                 aria-hidden="true"
               />
               Làm mới
             </button>
             <button type="button" onClick={handleOpenDispatch} className={adminUi.btnPrimary}>
-              <Send className="size-4" strokeWidth={1.75} aria-hidden="true" />
+              <Send className="size-4" strokeWidth={1.9} aria-hidden="true" />
               Phát thông báo mới
             </button>
           </>
@@ -445,7 +480,7 @@ export function AdminNotificationsPage() {
                   </button>
                 ) : (
                   <button type="button" onClick={handleOpenDispatch} className={adminUi.btnPrimary}>
-                    <Send className="size-4" strokeWidth={1.75} aria-hidden="true" />
+                    <Send className="size-4" strokeWidth={1.9} aria-hidden="true" />
                     Phát thông báo mới
                   </button>
                 )
@@ -469,21 +504,24 @@ export function AdminNotificationsPage() {
                 </thead>
                 <tbody className={adminUi.tbody}>
                   {notifications.map((item) => (
-                    <tr key={item.id} className={adminUi.tr}>
+                    <tr
+                      key={item.id}
+                      className={cn(adminUi.tr, getNotificationRowAccentClass(item.type))}
+                    >
                       <td className="max-w-sm px-5 py-3.5">
                         <p className="text-sm font-semibold text-[#0F2854]">{item.title}</p>
-                        <p className="mt-0.5 line-clamp-2 text-[13px] text-slate-600">
+                        <p className="mt-0.5 line-clamp-2 text-[13px] text-[#1E3A5F]">
                           {item.message}
                         </p>
                       </td>
                       <td className="px-4 py-3.5">
-                        <span className={adminUi.badgeInfo}>
+                        <span className={getNotificationTypeBadgeClass(item.type)}>
                           {getNotificationTypeLabel(item.type)}
                         </span>
                       </td>
                       <td className="px-4 py-3.5">
                         <p className="text-sm font-semibold text-[#0F2854]">{item.userFullName}</p>
-                        <p className="mt-0.5 text-[13px] text-slate-600">
+                        <p className="mt-0.5 text-[13px] text-[#1E3A5F]">
                           {item.userEmail} · {getAdminRoleShortLabel(item.userRole)}
                         </p>
                       </td>
@@ -492,7 +530,7 @@ export function AdminNotificationsPage() {
                           {item.isRead ? 'Đã đọc' : 'Chưa đọc'}
                         </span>
                       </td>
-                      <td className="px-4 py-3.5 text-[13px] font-medium text-slate-600 tabular-nums">
+                      <td className="px-4 py-3.5 text-[13px] font-medium text-[#1E3A5F] tabular-nums">
                         {formatDateTime(item.createdAt)}
                       </td>
                       <td className="px-5 py-3.5 text-right">
@@ -504,7 +542,7 @@ export function AdminNotificationsPage() {
                           }}
                           className={adminUi.btnRowDanger}
                         >
-                          <Trash2 className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                          <Trash2 className="size-3.5" strokeWidth={1.85} aria-hidden="true" />
                           Thu hồi
                         </button>
                       </td>
@@ -517,7 +555,10 @@ export function AdminNotificationsPage() {
             {/* Mobile Card List */}
             <div className="space-y-3 p-4 md:hidden">
               {notifications.map((item) => (
-                <article key={item.id} className={adminUi.mobileCard}>
+                <article
+                  key={item.id}
+                  className={cn(adminUi.mobileCard, getNotificationMobileAccentClass(item.type))}
+                >
                   <div className="flex items-start justify-between gap-2">
                     <p className="min-w-0 break-words [overflow-wrap:anywhere] text-sm font-bold text-[#0F2854]">
                       {item.title}
@@ -531,11 +572,11 @@ export function AdminNotificationsPage() {
                       {item.isRead ? 'Đã đọc' : 'Chưa đọc'}
                     </span>
                   </div>
-                  <p className="mt-1.5 break-words [overflow-wrap:anywhere] text-sm leading-relaxed text-slate-700">
+                  <p className="mt-1.5 break-words [overflow-wrap:anywhere] text-sm leading-relaxed text-[#1E3A5F]">
                     {item.message}
                   </p>
-                  <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-slate-600">
-                    <span className={adminUi.badgeInfo}>
+                  <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-[#1E3A5F]">
+                    <span className={getNotificationTypeBadgeClass(item.type)}>
                       {getNotificationTypeLabel(item.type)}
                     </span>
                     <span className="font-medium tabular-nums">
@@ -543,7 +584,7 @@ export function AdminNotificationsPage() {
                     </span>
                   </div>
                   <p className="mt-2 break-words [overflow-wrap:anywhere] text-[13px] font-medium text-[#0F2854]">
-                    {item.userFullName} (<span className="break-all text-slate-600">{item.userEmail}</span>)
+                    {item.userFullName} (<span className="break-all text-[#1E3A5F]">{item.userEmail}</span>)
                   </p>
                   <button
                     type="button"
@@ -553,7 +594,7 @@ export function AdminNotificationsPage() {
                     }}
                     className={cn(adminUi.btnMobileDanger, 'mt-3 w-full')}
                   >
-                    <Trash2 className="size-4" strokeWidth={1.75} aria-hidden="true" />
+                    <Trash2 className="size-4" strokeWidth={1.85} aria-hidden="true" />
                     Thu hồi thông báo
                   </button>
                 </article>
@@ -676,7 +717,7 @@ export function AdminNotificationsPage() {
           ) : null}
 
           {dispatchForm.targetScope === 'USER' ? (
-            <div className="space-y-3 rounded-xl border border-slate-300 bg-[#f7fafd] p-4">
+            <div className="space-y-3 rounded-xl border border-[#94A3B8] bg-[#f7fafd] p-4">
               <div>
                 <label htmlFor="notif-recipient-search" className={adminUi.label}>
                   Tìm tài khoản người nhận (chỉ tài khoản đang hoạt động)
@@ -696,7 +737,7 @@ export function AdminNotificationsPage() {
                     disabled={isLoadingRecipients}
                     className={cn(adminUi.btnSecondary, 'shrink-0')}
                   >
-                    <Search className="size-4" strokeWidth={1.75} aria-hidden="true" />
+                    <Search className="size-4" strokeWidth={1.9} aria-hidden="true" />
                     Tìm
                   </button>
                 </div>
@@ -753,7 +794,7 @@ export function AdminNotificationsPage() {
               <label htmlFor="notif-title" className={adminUi.label}>
                 Tiêu đề thông báo
               </label>
-              <span className="text-xs font-medium text-slate-600 tabular-nums">
+              <span className="text-xs font-medium text-[#1E3A5F] tabular-nums">
                 {dispatchForm.title.length}/255
               </span>
             </div>
@@ -783,7 +824,7 @@ export function AdminNotificationsPage() {
               <label htmlFor="notif-message" className={adminUi.label}>
                 Nội dung thông báo
               </label>
-              <span className="text-xs font-medium text-slate-600 tabular-nums">
+              <span className="text-xs font-medium text-[#1E3A5F] tabular-nums">
                 {dispatchForm.message.length}/2000
               </span>
             </div>

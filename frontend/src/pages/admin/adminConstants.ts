@@ -5,16 +5,16 @@ export interface AdminRoleOption {
 }
 
 export const ADMIN_ROLE_OPTIONS: readonly AdminRoleOption[] = [
-  { value: 'student', label: 'Sinh viên (student)', shortLabel: 'Sinh viên' },
-  { value: 'lecturer', label: 'Giảng viên (lecturer)', shortLabel: 'Giảng viên' },
-  { value: 'department_head', label: 'Trưởng bộ môn (department_head)', shortLabel: 'Trưởng BM' },
+  { value: 'student', label: 'Sinh viên', shortLabel: 'Sinh viên' },
+  { value: 'lecturer', label: 'Giảng viên', shortLabel: 'Giảng viên' },
+  { value: 'department_head', label: 'Trưởng bộ môn', shortLabel: 'Trưởng BM' },
   {
     value: 'examination_officer',
-    label: 'Cán bộ khảo thí (examination_officer)',
+    label: 'Cán bộ khảo thí',
     shortLabel: 'Khảo thí',
   },
-  { value: 'proctor', label: 'Giám thị phòng lab (proctor)', shortLabel: 'Giám thị' },
-  { value: 'admin', label: 'Quản trị viên (admin)', shortLabel: 'Quản trị viên' },
+  { value: 'proctor', label: 'Giám thị phòng thi', shortLabel: 'Giám thị' },
+  { value: 'admin', label: 'Quản trị viên', shortLabel: 'Quản trị viên' },
 ]
 
 export const USER_STATUS_FILTER_OPTIONS = [
@@ -38,7 +38,7 @@ export const NOTIFICATION_READ_FILTER_OPTIONS = [
 
 export const NOTIFICATION_SCOPE_OPTIONS = [
   { value: 'ALL_ACTIVE', label: 'Toàn bộ tài khoản đang hoạt động' },
-  { value: 'ROLE', label: 'Theo vai trò RBAC' },
+  { value: 'ROLE', label: 'Theo vai trò' },
   { value: 'USER', label: 'Một tài khoản cụ thể' },
 ] as const
 
@@ -50,8 +50,8 @@ export const AUDIT_ENTITY_PRESETS = [
   { value: 'academic_programs', label: 'academic_programs — Chương trình ĐT' },
   { value: 'courses', label: 'courses — Môn học' },
   { value: 'course_clos', label: 'course_clos — Chuẩn đầu ra CLO' },
-  { value: 'system_configs', label: 'system_configs — Cấu hình MF-01' },
-  { value: 'notifications', label: 'notifications — Thông báo 3NF' },
+  { value: 'system_configs', label: 'system_configs — Cấu hình luyện tập' },
+  { value: 'notifications', label: 'notifications — Thông báo hệ thống' },
 ] as const
 
 export const AUDIT_ACTION_PRESETS = [
@@ -83,7 +83,7 @@ export const AUDIT_ACTION_PRESETS = [
     value: 'COURSE_DEPARTMENT_HEAD_ASSIGNED',
     label: 'COURSE_DEPARTMENT_HEAD_ASSIGNED — Gán Trưởng BM môn học',
   },
-  { value: 'SYSTEM_CONFIG_UPDATED', label: 'SYSTEM_CONFIG_UPDATED — Sửa cấu hình MF-01' },
+  { value: 'SYSTEM_CONFIG_UPDATED', label: 'SYSTEM_CONFIG_UPDATED — Sửa cấu hình luyện tập' },
   { value: 'NOTIFICATION_DISPATCHED', label: 'NOTIFICATION_DISPATCHED — Phát thông báo' },
   { value: 'NOTIFICATION_DELETED', label: 'NOTIFICATION_DELETED — Thu hồi thông báo' },
 ] as const
@@ -111,6 +111,29 @@ export function getAdminRoleShortLabel(role: string): string {
   const normalized = normalizeAdminRoleValue(role)
   const matched = ADMIN_ROLE_OPTIONS.find((item) => item.value === normalized)
   return matched ? matched.shortLabel : role
+}
+
+const ADMIN_ROLE_BADGE_CLASSES: Record<string, string> = {
+  admin:
+    'inline-flex items-center gap-1 rounded-full border border-indigo-300 bg-indigo-50 px-2.5 py-0.5 text-xs font-semibold text-indigo-800',
+  department_head:
+    'inline-flex items-center gap-1 rounded-full border border-purple-300 bg-purple-50 px-2.5 py-0.5 text-xs font-semibold text-purple-800',
+  examination_officer:
+    'inline-flex items-center gap-1 rounded-full border border-orange-300 bg-orange-50 px-2.5 py-0.5 text-xs font-semibold text-orange-800',
+  proctor:
+    'inline-flex items-center gap-1 rounded-full border border-teal-300 bg-teal-50 px-2.5 py-0.5 text-xs font-semibold text-teal-800',
+  lecturer:
+    'inline-flex items-center gap-1 rounded-full border border-[#94b8da] bg-[#edf5fd] px-2.5 py-0.5 text-xs font-semibold text-[#1C4D8D]',
+  student:
+    'inline-flex items-center gap-1 rounded-full border border-[#B6C7DA] bg-[#F1F5FA] px-2.5 py-0.5 text-xs font-semibold text-[#0F2854]',
+}
+
+export function getAdminRoleBadgeClass(role: string): string {
+  const normalized = normalizeAdminRoleValue(role)
+  return (
+    ADMIN_ROLE_BADGE_CLASSES[normalized] ??
+    'inline-flex items-center gap-1 rounded-full border border-[#B6C7DA] bg-[#F1F5FA] px-2.5 py-0.5 text-xs font-semibold text-[#0F2854]'
+  )
 }
 
 export function getNotificationTypeLabel(type: string): string {

@@ -51,12 +51,21 @@ function formatDateVi(raw?: string | null): string {
   return Number.isNaN(parsed.getTime()) ? raw : parsed.toLocaleDateString('vi-VN')
 }
 
+function toLocalDateInputValue(date: Date): string {
+  const year = date.getFullYear()
+  const month = String(date.getMonth() + 1).padStart(2, '0')
+  const day = String(date.getDate()).padStart(2, '0')
+  return `${year}-${month}-${day}`
+}
+
 function makeDefaultSemesterForm(): SaveSemesterPayload {
+  const start = new Date()
+  const end = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 90)
   return {
     code: '',
     name: '',
-    startDate: new Date().toISOString().slice(0, 10),
-    endDate: new Date(Date.now() + 90 * 24 * 3600 * 1000).toISOString().slice(0, 10),
+    startDate: toLocalDateInputValue(start),
+    endDate: toLocalDateInputValue(end),
     isActive: true,
   }
 }
@@ -226,8 +235,8 @@ export function AdminSemestersPage() {
         description="Tạo, cập nhật trạng thái học kỳ và chọn danh mục môn mở giảng dạy theo từng kỳ."
         meta={
           <span className={adminUi.badgeWarning}>
-            <ShieldAlert className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-            Cấm xóa (ON DELETE RESTRICT)
+            <ShieldAlert className="size-3.5" strokeWidth={1.9} aria-hidden="true" />
+            Học kỳ không thể xóa sau khi tạo
           </span>
         }
         actions={
@@ -240,13 +249,13 @@ export function AdminSemestersPage() {
             >
               <RefreshCw
                 className={cn('size-4 motion-reduce:animate-none', loading && 'animate-spin')}
-                strokeWidth={1.75}
+                strokeWidth={1.9}
                 aria-hidden="true"
               />
               Làm mới
             </button>
             <button type="button" onClick={handleOpenCreate} className={adminUi.btnPrimary}>
-              <Plus className="size-4" strokeWidth={1.75} aria-hidden="true" />
+              <Plus className="size-4" strokeWidth={1.9} aria-hidden="true" />
               Thêm học kỳ mới
             </button>
           </>
@@ -334,7 +343,7 @@ export function AdminSemestersPage() {
                     </button>
                   ) : (
                     <button type="button" onClick={handleOpenCreate} className={adminUi.btnPrimary}>
-                      <Plus className="size-4" strokeWidth={1.75} aria-hidden="true" />
+                      <Plus className="size-4" strokeWidth={1.9} aria-hidden="true" />
                       Thêm học kỳ mới
                     </button>
                   )
@@ -364,10 +373,10 @@ export function AdminSemestersPage() {
                         {s.code}
                       </td>
                       <td className="px-4 py-3.5 text-sm font-semibold text-[#0F2854]">{s.name}</td>
-                      <td className="px-4 py-3.5 text-[13px] font-medium text-slate-700 tabular-nums">
+                      <td className="px-4 py-3.5 text-[13px] font-medium text-[#1E3A5F] tabular-nums">
                         {formatDateVi(s.startDate)} – {formatDateVi(s.endDate)}
                       </td>
-                      <td className="px-4 py-3.5 text-[13px] font-medium text-slate-700 tabular-nums">
+                      <td className="px-4 py-3.5 text-[13px] font-medium text-[#1E3A5F] tabular-nums">
                         {s.coursesCount ?? 0} môn · {s.classesCount ?? 0} lớp
                       </td>
                       <td className="px-4 py-3.5">
@@ -382,7 +391,7 @@ export function AdminSemestersPage() {
                             onClick={() => setOfferingsSemester(s)}
                             className={adminUi.btnRowPrimary}
                           >
-                            <Layers className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                            <Layers className="size-3.5" strokeWidth={1.9} aria-hidden="true" />
                             Môn mở trong kỳ
                           </button>
                           <button
@@ -391,7 +400,7 @@ export function AdminSemestersPage() {
                             aria-label={`Sửa học kỳ ${s.code}`}
                             className={adminUi.btnRowNeutral}
                           >
-                            <Pencil className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                            <Pencil className="size-3.5" strokeWidth={1.9} aria-hidden="true" />
                             Sửa
                           </button>
                         </div>
@@ -421,7 +430,7 @@ export function AdminSemestersPage() {
                     </span>
                   </div>
 
-                  <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-[13px] font-medium text-slate-600 tabular-nums">
+                  <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-[13px] font-medium text-[#1E3A5F] tabular-nums">
                     <span>
                       {formatDateVi(s.startDate)} – {formatDateVi(s.endDate)}
                     </span>
@@ -436,7 +445,7 @@ export function AdminSemestersPage() {
                       onClick={() => setOfferingsSemester(s)}
                       className={adminUi.btnMobilePrimary}
                     >
-                      <Layers className="size-4" strokeWidth={1.75} aria-hidden="true" />
+                      <Layers className="size-4" strokeWidth={1.9} aria-hidden="true" />
                       Môn mở trong kỳ
                     </button>
                     <button
@@ -445,7 +454,7 @@ export function AdminSemestersPage() {
                       onClick={() => handleOpenEdit(s)}
                       className={adminUi.btnMobileNeutral}
                     >
-                      <Pencil className="size-4" strokeWidth={1.75} aria-hidden="true" />
+                      <Pencil className="size-4" strokeWidth={1.9} aria-hidden="true" />
                       Sửa
                     </button>
                   </div>
@@ -592,7 +601,7 @@ export function AdminSemestersPage() {
               onChange={(event) =>
                 setForm((prev) => ({ ...prev, isActive: event.target.checked }))
               }
-              className="size-4 rounded border-slate-400 text-[#1C4D8D] focus:ring-[#4988C4]"
+              className="size-4 rounded border-[#7290B0] text-[#1C4D8D] focus:ring-[#4988C4]"
             />
             Đang mở hoạt động
           </label>

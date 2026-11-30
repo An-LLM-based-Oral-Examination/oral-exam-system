@@ -22,9 +22,9 @@ export const Button: React.FC<ButtonProps> = ({
   const variants = {
     primary:
       'bg-[#1C4D8D] text-white shadow-[0_8px_16px_rgba(28,77,141,0.22)] hover:bg-[#0F2854] hover:shadow-[0_12px_22px_rgba(15,40,84,0.28)] focus-visible:outline-[#1C4D8D]',
-    secondary: 'bg-[#4988C4] text-white hover:bg-[#1C4D8D] hover:shadow-[0_8px_16px_rgba(15,40,84,0.18)] focus-visible:outline-[#4988C4]',
+    secondary: 'bg-[#235d99] text-white hover:bg-[#1C4D8D] hover:shadow-[0_8px_16px_rgba(15,40,84,0.18)] focus-visible:outline-[#235d99]',
     danger:
-      'border border-[#f3c2c8] bg-[#fdecec] text-[#c2415b] hover:bg-[#f8d5d8] hover:shadow-[0_8px_16px_rgba(194,65,91,0.16)] focus-visible:outline-[#c2415b]',
+      'border border-rose-600 bg-[#fdecec] text-[#9f1239] hover:border-rose-700 hover:bg-[#f8d5d8] hover:shadow-[0_8px_16px_rgba(184,52,75,0.16)] focus-visible:outline-[#9f1239]',
     outline:
       'border border-[#4988C4] bg-white text-[#1C4D8D] hover:border-[#1C4D8D] hover:bg-[#E7F3FB] hover:shadow-[0_8px_16px_rgba(15,40,84,0.14)] focus-visible:outline-[#1C4D8D]',
     ghost: 'bg-transparent text-[#1C4D8D] hover:bg-[#F4FBFD] focus-visible:outline-[#1C4D8D]',

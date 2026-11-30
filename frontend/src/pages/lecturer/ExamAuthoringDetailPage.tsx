@@ -263,7 +263,7 @@ export function ExamAuthoringDetailPage() {
                   <span className={ds.dangerChip}>Cấu trúc cũ</span>
                 )}
               </div>
-              <p className="mt-2 text-sm wrap-anywhere text-[#5b6b84]">
+              <p className="mt-2 text-sm wrap-anywhere text-[#1E3A5F]">
                 {data.course?.name ?? prep.courseCode} · <strong>{prep.courseCode}</strong> ·{' '}
                 {prep.semesterCode}
               </p>
@@ -315,7 +315,7 @@ export function ExamAuthoringDetailPage() {
             </div>
           </div>
           {assignment.notes && (
-            <p className="mt-3 text-sm wrap-anywhere whitespace-pre-wrap text-[#5b6b84]">
+            <p className="mt-3 text-sm wrap-anywhere whitespace-pre-wrap text-[#1E3A5F]">
               <strong>Ghi chú trưởng bộ môn:</strong> {assignment.notes}
             </p>
           )}
@@ -394,14 +394,14 @@ export function ExamAuthoringDetailPage() {
           />
         </div>
         {!locked && status === 'DRAFT' && ready.length > 0 && (
-          <div className="mt-3 flex flex-wrap items-center gap-2 border-y border-[#82aedb]/55 bg-[#F4FBFD] px-5 py-3">
+          <div className="mt-3 flex flex-wrap items-center gap-2 border-y border-[#9EB7D2] bg-[#F4FBFD] px-5 py-3">
             <button
               type="button"
               disabled={loading}
               onClick={() =>
                 setCheckedIds(checkedReady.length === ready.length ? [] : ready.map((p) => p.id))
               }
-              className="inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-[#4988C4] bg-white px-3 text-xs font-bold text-[#5b6b84] transition duration-200 hover:-translate-y-0.5 hover:bg-white disabled:opacity-45 motion-reduce:transform-none"
+              className="inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-[#4988C4] bg-white px-3 text-xs font-bold text-[#1E3A5F] transition duration-200 hover:-translate-y-0.5 hover:bg-white disabled:opacity-45 motion-reduce:transform-none"
             >
               {checkedReady.length === ready.length ? (
                 <X className="size-3.5" />
@@ -410,13 +410,13 @@ export function ExamAuthoringDetailPage() {
               )}
               {checkedReady.length === ready.length ? 'Bỏ chọn' : 'Chọn tất cả'}
             </button>
-            <span className="text-xs font-semibold text-[#5b6b84]">
+            <span className="text-xs font-semibold text-[#1E3A5F]">
               Đã chọn {checkedReady.length} bộ đề hoàn chỉnh
             </span>
           </div>
         )}
         {!locked && (
-          <p className="px-5 pt-3 text-xs text-[#5b6b84]">
+          <p className="px-5 pt-3 text-xs text-[#1E3A5F]">
             Đã có {committed + ready.length}/{assignment.setCount} bộ đề hợp lệ. Có thể soạn thêm;
             chỉ gửi các bản nháp hoàn chỉnh.
           </p>
@@ -581,12 +581,12 @@ export function ExamAuthoringDetailPage() {
               {
                 label: 'Được giao',
                 count: assignment.setCount,
-                tone: 'border-[#82aedb]/55 bg-[#E7F3FB] text-[#1C4D8D]',
+                tone: 'border-[#9EB7D2] bg-[#E7F3FB] text-[#1C4D8D]',
               },
               {
                 label: 'Đã gửi / duyệt',
                 count: committed,
-                tone: 'border-[#a9dfc7] bg-[#eaf8f1] text-[#16836a]',
+                tone: 'border-[#a9dfc7] bg-[#eaf8f1] text-[#14765e]',
               },
               {
                 label: 'Đang chọn',
@@ -606,8 +606,8 @@ export function ExamAuthoringDetailPage() {
             <h3 className="text-sm font-bold text-[#0F2854]">Bản nháp hoàn chỉnh</h3>
             <span className={ds.infoChip}>{ready.length} bộ đề</span>
           </div>
-          <p className="mb-3 text-sm text-[#5b6b84]">Chọn bộ đề để gửi trưởng bộ môn duyệt.</p>
-          <div className="divide-y divide-[#82aedb]/40 overflow-hidden rounded-xl border border-[#82aedb]/55 bg-white">
+          <p className="mb-3 text-sm text-[#1E3A5F]">Chọn bộ đề để gửi trưởng bộ môn duyệt.</p>
+          <div className="divide-y divide-[#CBD8E6] overflow-hidden rounded-xl border border-[#9EB7D2] bg-white">
             {ready.map((p) => (
               <label
                 key={p.id}
@@ -638,11 +638,11 @@ export function ExamAuthoringDetailPage() {
             ))}
           </div>
           <div
-            className="mt-3 space-y-2 rounded-xl border border-[#82aedb]/55 bg-[#F4FBFD] p-3"
+            className="mt-3 space-y-2 rounded-xl border border-[#9EB7D2] bg-[#F4FBFD] p-3"
             aria-live="polite"
           >
             <div className="flex items-center justify-between gap-2 text-sm">
-              <span className="font-semibold text-[#5b6b84]">Sau khi gửi</span>
+              <span className="font-semibold text-[#1E3A5F]">Sau khi gửi</span>
               <strong className="text-[#1C4D8D]">
                 {committed + submitIds.length}/{assignment.setCount} bộ đề
               </strong>
@@ -659,8 +659,8 @@ export function ExamAuthoringDetailPage() {
               className={cn(
                 'text-xs',
                 committed + submitIds.length >= assignment.setCount
-                  ? 'text-[#16836a]'
-                  : 'text-[#a5660e]',
+                  ? 'text-[#0f765b]'
+                  : 'text-[#945808]',
               )}
             >
               {committed + submitIds.length >= assignment.setCount
@@ -739,7 +739,7 @@ export function ExamAuthoringDetailPage() {
           }
         >
           <div className="space-y-3">
-            <p className="text-sm leading-relaxed text-[#4a5d75]">
+            <p className="text-sm leading-relaxed text-[#1E3A5F]">
               Bản nháp <strong>{deletingPaper.setCode}</strong> sẽ được hủy kích hoạt và giải phóng
               lượt sử dụng câu hỏi đã chọn. Lịch sử phiên bản vẫn được lưu giữ để đối soát.
             </p>

@@ -4,10 +4,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { AdminOverviewPage } from '../AdminOverviewPage'
 import { adminService } from '@/services/admin.service'
 
-vi.mock('@/components/admin/AbuseMetricsPanel', () => ({
-  AbuseMetricsPanel: () => <div data-testid="abuse-metrics-panel" />,
-}))
-
 vi.mock('@/services/admin.service', () => ({
   adminService: {
     getUsers: vi.fn(),
@@ -81,7 +77,7 @@ describe('AdminOverviewPage', () => {
     })
   })
 
-  it('renders KPI strip, diagnostics panels, and quick nav strictly within /admin/*', async () => {
+  it('renders academic KPI strip, academic attention block, quick nav strictly within /admin/*, and hides DevOps panels', async () => {
     render(
       <MemoryRouter>
         <AdminOverviewPage />
@@ -92,13 +88,34 @@ describe('AdminOverviewPage', () => {
       expect(screen.getByText('42')).toBeInTheDocument()
       expect(screen.getByText('1/2')).toBeInTheDocument()
       expect(screen.getByText('1/1')).toBeInTheDocument()
-      expect(screen.getByText('4/1000 (0%)')).toBeInTheDocument()
-      expect(screen.getByText('DLQ chờ xử lý (MF-01/02/05)')).toBeInTheDocument()
-      expect(screen.getAllByText('7').length).toBeGreaterThanOrEqual(2)
-      expect(screen.getByText('MF-01: 1 · MF-02: 2 · MF-05: 4')).toBeInTheDocument()
+      expect(screen.getAllByText('Bài chấm cần xử lý lại').length).toBeGreaterThanOrEqual(2)
+      expect(screen.getByText('7')).toBeInTheDocument()
+      expect(screen.getByText('Luyện tập: 1 · Thi thử: 2 · Kiểm tra lớp: 4')).toBeInTheDocument()
     })
 
-    expect(screen.getByTestId('abuse-metrics-panel')).toBeInTheDocument()
+    // Must NOT render DevOps panels or technical jargon
+    expect(screen.queryByText(/Hiệu năng HTTP API/i)).toBeNull()
+    expect(screen.queryByText(/Working Set/i)).toBeNull()
+    expect(screen.queryByText(/GC Heap/i)).toBeNull()
+    expect(screen.queryByText(/Bảo vệ API và đăng nhập/i)).toBeNull()
+    expect(screen.queryByText(/Lỗi 5xx/i)).toBeNull()
+    expect(screen.queryByText(/MF-01/i)).toBeNull()
+    expect(screen.queryByText(/DLQ/i)).toBeNull()
+
+    // Academic status block shows active semester, unassigned course warning, and grading breakdown
+    expect(screen.getByText('Tình trạng học thuật cần lưu ý')).toBeInTheDocument()
+    expect(screen.getByText('FA26')).toBeInTheDocument()
+    expect(screen.getByText(/Fall 2026/)).toBeInTheDocument()
+    expect(screen.getByText('1 môn chưa phân công')).toBeInTheDocument()
+    expect(screen.getByText('PRN231')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /Phân công ngay/i })).toHaveAttribute(
+      'href',
+      '/admin/courses',
+    )
+    expect(screen.getByRole('link', { name: /Xử lý bài chấm lỗi/i })).toHaveAttribute(
+      'href',
+      '/admin/dlq',
+    )
 
     const links = screen.getAllByRole('link').map((el) => el.getAttribute('href'))
     expect(links.length).toBeGreaterThanOrEqual(10)
@@ -106,6 +123,10 @@ describe('AdminOverviewPage', () => {
     expect(links.some((href) => href?.includes('official-exam') || href?.includes('appeals'))).toBe(
       false,
     )
+
+    const quickNavLink = screen.getByRole('link', { name: 'Người dùng' })
+    expect(quickNavLink).toHaveClass('border-[#7290B0]')
+    expect(quickNavLink.className).not.toContain('border-[#9EB7D2]')
   })
 
   it('handles partial Promise.allSettled failure gracefully and preserves working panels', async () => {
@@ -123,5 +144,43 @@ describe('AdminOverviewPage', () => {
     const alert = await screen.findByRole('alert')
     expect(alert).toHaveTextContent('Dịch vụ người dùng tạm thời quá tải.')
     expect(screen.getByText('1/2')).toBeInTheDocument()
+    expect(screen.getByText('Tình trạng học thuật cần lưu ý')).toBeInTheDocument()
+  })
+
+  it('escalates grading issues KPI card by pending count (>=5 danger, 1..4 warning, 0 default) without showing 5xx badges', async () => {
+    vi.mocked(adminService.getRuntimeDiagnostics).mockResolvedValueOnce({
+      timestamp: '2026-11-18T12:00:00Z',
+      uptime: '0.01:00:00',
+      boundedChannels: { gradingQueue: { count: 4, capacity: 1000 } },
+      deadLetterQueue: {
+        totalPending: 6,
+        byFlowType: { practice: 2, mockExam: 1, inClassExam: 3 },
+      },
+      abuseMetrics: { requests: 10, rejected: 0, loginLockouts: 0 },
+      performance: {
+        totalRequests: 10,
+        serverErrors5xx: 3,
+        serverErrorRatePercent: 30,
+        averageLatencyMs: 12.5,
+        p95LatencyMs: 25.0,
+      },
+      system: { workingSetMb: 120, gcTotalMemoryMb: 40, threadCount: 12 },
+    })
+
+    render(
+      <MemoryRouter>
+        <AdminOverviewPage />
+      </MemoryRouter>,
+    )
+
+    await screen.findByText('Luyện tập: 2 · Thi thử: 1 · Kiểm tra lớp: 3')
+    expect(screen.queryByText(/Lỗi 5xx/i)).toBeNull()
+
+    const kpiCard = screen.getAllByText('Bài chấm cần xử lý lại')[0].closest('article')!
+    expect(kpiCard).toHaveClass('border-rose-400', 'border-t-rose-600', 'bg-rose-50')
+    expect(screen.getByRole('link', { name: 'Xem bài chấm lỗi' })).toHaveAttribute(
+      'href',
+      '/admin/dlq',
+    )
   })
 })

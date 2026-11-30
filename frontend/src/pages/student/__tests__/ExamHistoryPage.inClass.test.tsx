@@ -259,4 +259,189 @@ describe('ExamHistoryPage MF-05 In-Class Exam integration & Invariant #9', () =>
     const continueLink = screen.getByRole('link', { name: /Tiếp tục làm/i })
     expect(continueLink).toHaveAttribute('href', '/in-class-exam/session?shiftId=shift-live-42')
   })
+
+  it('M1-4: excludes unfinalized in-class & unpublished official tickets from KPI counts and hides detail button for mock in_progress', async () => {
+    mocks.getMockHistory.mockResolvedValue({
+      items: [
+        {
+          sessionId: 'mock-live-1',
+          courseId: 'c1',
+          courseCode: 'SWT301',
+          courseName: 'Software Testing',
+          startedAt: '2026-11-29T08:00:00Z',
+          durationMinutes: 20,
+          totalScore: null,
+          status: 'IN_PROGRESS',
+          answeredQuestions: 1,
+          totalQuestions: 5,
+        },
+      ],
+      pageIndex: 1,
+      pageSize: 50,
+      totalCount: 1,
+      totalPages: 1,
+    })
+    mocks.listStudentShifts.mockResolvedValue([
+      makeShift({
+        id: 'shift-unfinalized',
+        title: 'Ca lab chưa chốt',
+        status: 'CLOSED',
+        isLocked: false,
+        myFinalScore: null,
+      }),
+    ])
+    mocks.apiGet.mockResolvedValue({
+      data: {
+        officialExamTickets: [
+          {
+            ticketId: 'tick-unpub',
+            shiftId: 's-1',
+            courseCode: 'PRN231',
+            courseName: 'Web API',
+            sessionTitle: 'Kỳ thi FE',
+            shiftName: 'Ca 1',
+            roomLab: 'P101',
+            examDate: '2026-11-29',
+            startTime: '08:00',
+            endTime: '09:00',
+            seatNumber: 1,
+            status: 'AUDITED',
+            finalScore: 8.5,
+            isLocked: false,
+            studentAcknowledgementStatus: 'NONE',
+          },
+        ],
+      },
+    })
+
+    render(
+      <MemoryRouter initialEntries={['/results']}>
+        <ExamHistoryPage />
+      </MemoryRouter>,
+    )
+
+    expect(await screen.findByText('Ca lab chưa chốt')).toBeInTheDocument()
+    // Mock IN_PROGRESS must NOT render "Xem câu hỏi & nhận xét", while In-Class still has 1
+    expect(screen.getAllByRole('button', { name: /Xem câu hỏi & nhận xét/i })).toHaveLength(1)
+    expect(screen.getByText('ca kiểm tra').closest('article')).toHaveTextContent('0ca kiểm tra')
+    expect(screen.getByText('vé thi phòng Lab').closest('article')).toHaveTextContent('0vé thi phòng Lab')
+  })
+
+  it('M1-4: excludes blur-locked unpublished LOCKED tickets from officialCount and results list while keeping published LOCKED tickets', async () => {
+    mocks.listStudentShifts.mockResolvedValue([])
+    mocks.apiGet.mockResolvedValue({
+      data: {
+        officialExamTickets: [
+          {
+            ticketId: 'tick-blur-flag',
+            shiftId: 's-1',
+            courseCode: 'PRN231',
+            courseName: 'Blur Locked With Flag',
+            sessionTitle: 'Kỳ thi FE',
+            shiftName: 'Ca 1',
+            roomLab: 'P101',
+            examDate: '2026-11-29',
+            startTime: '08:00',
+            endTime: '09:00',
+            seatNumber: 1,
+            status: 'LOCKED',
+            finalScore: null,
+            isLocked: false,
+            isGradesPublished: false,
+            gradesPublishedAt: null,
+            studentAcknowledgementStatus: 'PENDING',
+          },
+          {
+            ticketId: 'tick-blur-legacy',
+            shiftId: 's-2',
+            courseCode: 'SWT301',
+            courseName: 'Blur Locked Without Flag',
+            sessionTitle: 'Kỳ thi FE',
+            shiftName: 'Ca 2',
+            roomLab: 'P102',
+            examDate: '2026-11-29',
+            startTime: '10:00',
+            endTime: '11:00',
+            seatNumber: 2,
+            status: 'LOCKED',
+            finalScore: null,
+            isLocked: false,
+            studentAcknowledgementStatus: 'PENDING',
+          },
+          {
+            ticketId: 'tick-published-locked',
+            shiftId: 's-3',
+            courseCode: 'SWD392',
+            courseName: 'Published Locked Exam',
+            sessionTitle: 'Kỳ thi FE',
+            shiftName: 'Ca 3',
+            roomLab: 'P103',
+            examDate: '2026-11-29',
+            startTime: '13:00',
+            endTime: '14:00',
+            seatNumber: 3,
+            status: 'LOCKED',
+            finalScore: 8.5,
+            isLocked: true,
+            isGradesPublished: true,
+            gradesPublishedAt: '2026-11-29T15:00:00Z',
+            studentAcknowledgementStatus: 'PENDING',
+          },
+        ],
+      },
+    })
+
+    render(
+      <MemoryRouter initialEntries={['/results']}>
+        <ExamHistoryPage />
+      </MemoryRouter>,
+    )
+
+    expect(await screen.findByText('Published Locked Exam')).toBeInTheDocument()
+    expect(screen.queryByText('Blur Locked With Flag')).toBeNull()
+    expect(screen.queryByText('Blur Locked Without Flag')).toBeNull()
+    expect(screen.queryByText('Đã công bố điểm')).toBeNull()
+    expect(screen.getByText('Đã công bố & Khóa điểm')).toBeInTheDocument()
+    expect(screen.getByText('vé thi phòng Lab').closest('article')).toHaveTextContent('1vé thi phòng Lab')
+  })
+
+  it('M1-4: reports officialCount === 0 when only blur-locked unpublished LOCKED tickets exist', async () => {
+    mocks.listStudentShifts.mockResolvedValue([])
+    mocks.apiGet.mockResolvedValue({
+      data: {
+        officialExamTickets: [
+          {
+            ticketId: 'tick-blur-only',
+            shiftId: 's-1',
+            courseCode: 'PRN231',
+            courseName: 'Unpublished Blur Ticket',
+            sessionTitle: 'Kỳ thi FE',
+            shiftName: 'Ca 1',
+            roomLab: 'P101',
+            examDate: '2026-11-29',
+            startTime: '08:00',
+            endTime: '09:00',
+            seatNumber: 1,
+            status: 'LOCKED',
+            finalScore: null,
+            isLocked: false,
+            isGradesPublished: false,
+            studentAcknowledgementStatus: 'PENDING',
+          },
+        ],
+      },
+    })
+
+    render(
+      <MemoryRouter initialEntries={['/results']}>
+        <ExamHistoryPage />
+      </MemoryRouter>,
+    )
+
+    await waitFor(() => {
+      expect(screen.getByText('vé thi phòng Lab').closest('article')).toHaveTextContent('0vé thi phòng Lab')
+    })
+    expect(screen.queryByText('Unpublished Blur Ticket')).toBeNull()
+    expect(screen.queryByText('Đã công bố điểm')).toBeNull()
+  })
 })

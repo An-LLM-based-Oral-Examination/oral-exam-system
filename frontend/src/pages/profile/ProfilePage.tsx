@@ -59,12 +59,12 @@ function ProfileField({
   value: string
 }) {
   return (
-    <div className="flex min-w-0 items-center gap-3 rounded-xl border border-[#82aedb]/45 bg-[#F8FBFD] px-4 py-3">
+    <div className="flex min-w-0 items-center gap-3 rounded-xl border border-[#9EB7D2] bg-[#F8FBFD] px-4 py-3">
       <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-[#E7F3FB] text-[#1C4D8D]">
         <Icon className="size-4" aria-hidden="true" />
       </span>
       <div className="min-w-0">
-        <p className="text-[10px] font-bold tracking-[0.08em] text-[#718096] uppercase">{label}</p>
+        <p className="text-[10px] font-bold tracking-[0.08em] text-[#1E3A5F] uppercase">{label}</p>
         <p className="mt-0.5 truncate text-sm font-bold text-[#0F2854]" title={value}>{value}</p>
       </div>
     </div>
@@ -90,7 +90,7 @@ function PreferenceToggle({
       role="switch"
       aria-checked={checked}
       onClick={() => onChange(!checked)}
-      className="flex h-[88px] w-full items-center justify-between gap-4 rounded-xl border border-[#82aedb]/45 bg-white px-4 py-2.5 text-left transition hover:border-[#4988C4] hover:bg-[#F8FBFD] focus-visible:outline-2 focus-visible:outline-[#1C4D8D]"
+      className="flex h-[88px] w-full items-center justify-between gap-4 rounded-xl border border-[#7290B0] bg-white px-4 py-2.5 text-left transition hover:border-[#4988C4] hover:bg-[#F8FBFD] focus-visible:outline-2 focus-visible:outline-[#1C4D8D]"
     >
       <span className="flex min-w-0 items-start gap-3">
         <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-[#E7F3FB] text-[#1C4D8D]">
@@ -98,13 +98,13 @@ function PreferenceToggle({
         </span>
         <span className="min-w-0">
           <span className="block text-base font-bold text-[#0F2854]">{title}</span>
-          <span className="mt-0.5 block text-xs leading-relaxed text-[#5b6b84]">{description}</span>
+          <span className="mt-0.5 block text-xs leading-relaxed text-[#1E3A5F]">{description}</span>
         </span>
       </span>
       <span
         className={cn(
           'relative h-6 w-11 shrink-0 rounded-full transition-colors',
-          checked ? 'bg-[#16836a]' : 'bg-[#cbd5e1]',
+          checked ? 'bg-[#16836a]' : 'bg-[#7290B0]',
         )}
         aria-hidden="true"
       >
@@ -148,11 +148,11 @@ export function ProfilePage() {
             <div className="min-w-0 flex-1">
               <h2 className="truncate text-2xl font-black text-[#0F2854]" title={fullName}>{fullName}</h2>
               <div className="mt-3 flex flex-wrap gap-2">
-                <span className="inline-flex items-center gap-1.5 rounded-full border border-[#82aedb]/55 bg-white px-2.5 py-1 text-xs font-bold text-[#1C4D8D]">
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-[#9EB7D2] bg-white px-2.5 py-1 text-xs font-bold text-[#1C4D8D]">
                   <UsersRound className="size-3.5" aria-hidden="true" />
                   {roleLabel}
                 </span>
-                <span className="inline-flex items-center gap-1.5 rounded-full border border-[#b7e4cf] bg-[#eef9f5] px-2.5 py-1 text-xs font-bold text-[#16836a]">
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-[#b7e4cf] bg-[#eef9f5] px-2.5 py-1 text-xs font-bold text-[#14765e]">
                   <BadgeCheck className="size-3.5" aria-hidden="true" />
                   Tài khoản đang hoạt động
                 </span>
@@ -181,14 +181,14 @@ export function ProfilePage() {
               hint="Thông tin định danh được đồng bộ từ tài khoản hệ thống"
             />
             <div className={cn(ds.sectionBody, 'space-y-5')}>
-              <div className="flex flex-col gap-4 rounded-2xl border border-[#82aedb]/55 bg-[linear-gradient(135deg,#eef8fc_0%,#ffffff_65%)] p-4 sm:flex-row sm:items-center">
+              <div className="flex flex-col gap-4 rounded-2xl border border-[#9EB7D2] bg-[linear-gradient(135deg,#eef8fc_0%,#ffffff_65%)] p-4 sm:flex-row sm:items-center">
                 <span className="grid size-20 shrink-0 place-items-center rounded-2xl bg-[#0F2854] text-2xl font-black text-white shadow-[0_10px_24px_rgba(15,40,84,0.24)]">
                   {getInitials(fullName) || 'ND'}
                 </span>
                 <div className="min-w-0">
                   <h2 className="truncate text-xl font-black text-[#0F2854]">{fullName}</h2>
-                  <p className="mt-1 truncate text-sm text-[#5b6b84]">{user?.email || 'Chưa cập nhật email'}</p>
-                  <span className="mt-2 inline-flex items-center gap-1.5 rounded-full border border-[#82aedb]/55 bg-white px-2.5 py-1 text-xs font-bold text-[#1C4D8D]">
+                  <p className="mt-1 truncate text-sm text-[#1E3A5F]">{user?.email || 'Chưa cập nhật email'}</p>
+                  <span className="mt-2 inline-flex items-center gap-1.5 rounded-full border border-[#9EB7D2] bg-white px-2.5 py-1 text-xs font-bold text-[#1C4D8D]">
                     <UsersRound className="size-3.5" aria-hidden="true" />
                     {roleLabel}
                   </span>
@@ -223,34 +223,34 @@ export function ProfilePage() {
               )}
             >
               <div className="flex items-start gap-3">
-                <span className="grid size-11 shrink-0 place-items-center rounded-xl border border-[#b7e4cf] bg-white text-[#16836a] shadow-sm">
+                <span className="grid size-11 shrink-0 place-items-center rounded-xl border border-[#b7e4cf] bg-white text-[#14765e] shadow-sm">
                   <ShieldCheck className="size-5" aria-hidden="true" />
                 </span>
                 <div>
                   <p className="text-base font-bold text-[#0F2854]">Tài khoản được bảo vệ</p>
-                  <p className="mt-1 text-xs leading-relaxed text-[#5b6b84]">
+                  <p className="mt-1 text-xs leading-relaxed text-[#1E3A5F]">
                     Mật khẩu được mã hóa và phiên đăng nhập được kiểm soát bằng token bảo mật.
                   </p>
                 </div>
               </div>
             </div>
 
-            <div aria-disabled={isGoogleLogin} className={cn('flex h-full flex-1 flex-col justify-between gap-4 rounded-2xl border border-[#82aedb]/55 bg-[linear-gradient(135deg,#edf7fc_0%,#ffffff_72%)] p-4 sm:flex-row sm:items-center', isGoogleLogin && 'border-slate-200 bg-none bg-slate-100 opacity-65')}>
+            <div aria-disabled={isGoogleLogin} className={cn('flex h-full flex-1 flex-col justify-between gap-4 rounded-2xl border border-[#9EB7D2] bg-[linear-gradient(135deg,#edf7fc_0%,#ffffff_72%)] p-4 sm:flex-row sm:items-center', isGoogleLogin && 'border-[#9EB7D2] bg-none bg-[#F4FBFD]')}>
               <div className="flex min-w-0 items-start gap-3">
-                <span className="grid size-11 shrink-0 place-items-center rounded-xl border border-[#82aedb]/45 bg-[#E7F3FB] text-[#1C4D8D]">
+                <span className="grid size-11 shrink-0 place-items-center rounded-xl border border-[#9EB7D2] bg-[#E7F3FB] text-[#1C4D8D]">
                   <KeyRound className="size-5" aria-hidden="true" />
                 </span>
                 <div className="min-w-0">
                   <p className="text-base font-bold text-[#0F2854]">Mật khẩu đăng nhập</p>
-                  <p className="mt-1 text-xs leading-relaxed text-[#5b6b84]">
+                  <p className="mt-1 text-xs leading-relaxed text-[#1E3A5F]">
                     {isGoogleLogin ? 'Bạn đang đăng nhập bằng Google. Mật khẩu được quản lý trong tài khoản Google.' : 'Đổi mật khẩu định kỳ và không dùng lại ở dịch vụ khác.'}
                   </p>
-                  <span className="mt-2 inline-flex rounded-full border border-[#f0d09d] bg-[#fff7e8] px-2.5 py-1 text-[11px] font-bold text-[#b45f0b]">
+                  <span className="mt-2 inline-flex rounded-full border border-[#f0d09d] bg-[#fff7e8] px-2.5 py-1 text-[11px] font-bold text-[#855209]">
                     {isGoogleLogin ? 'Đăng nhập Google' : 'Khuyến nghị bảo mật'}
                   </span>
                 </div>
               </div>
-              <button type="button" disabled={isGoogleLogin} onClick={() => setPasswordOpen(true)} className={cn(ds.outlineButton, 'shrink-0 self-start disabled:cursor-not-allowed disabled:border-slate-300 disabled:bg-slate-200 disabled:text-slate-500 sm:self-center')}>
+              <button type="button" disabled={isGoogleLogin} onClick={() => setPasswordOpen(true)} className={cn(ds.outlineButton, 'shrink-0 self-start disabled:cursor-not-allowed disabled:border-[#7290B0] disabled:bg-[#F4FBFD] disabled:text-[#1E3A5F] sm:self-center')}>
                 <KeyRound className="size-4" aria-hidden="true" />
                 Đổi mật khẩu
               </button>
@@ -282,7 +282,7 @@ export function ProfilePage() {
                 onChange={(checked) => changePreference('confirmBeforeLeavingMockExam', checked)}
               />
               </div>
-              <p className="mt-auto px-1 text-[11px] leading-relaxed text-[#718096]">
+              <p className="mt-auto px-1 text-[11px] leading-relaxed text-[#1E3A5F]">
                 Các tùy chọn này không đồng bộ sang thiết bị khác và sẽ mất khi xóa dữ liệu trình duyệt.
               </p>
             </div>

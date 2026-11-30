@@ -584,6 +584,18 @@ export function createApiMocksController(
       if (path === '/api/v1/student/in-class-shifts/my' && method === 'GET') {
         return jsonFulfill(route, 200, [])
       }
+      if (path === '/api/v1/practice/config' && method === 'GET') {
+        const requestedCourseId = parsed.searchParams.get('courseId')
+        return jsonFulfill(route, 200, {
+          minMixedPracticeQuestions: 3,
+          maxMixedPracticeQuestions: 10,
+          maxPracticeQuestionsPerSession: 10,
+          maxPracticeFollowUpQuestions: 2,
+          sessionInactivityTimeoutMinutes: 5,
+          transcriptBufferSeconds: 60,
+          courseId: requestedCourseId && requestedCourseId.trim() ? requestedCourseId : null,
+        })
+      }
       if (path === '/api/v1/practice/student/history' && method === 'GET') {
         return jsonFulfill(route, 200, [])
       }

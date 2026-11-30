@@ -151,11 +151,11 @@ describe('Task 09 official exam action boundaries', () => {
     expect(screen.queryByRole('button', { name: 'Mở ca thi' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Cấp vé thi' })).toBeNull()
 
-    fireEvent.click(screen.getByLabelText('Bật Follow-up cho PRN231 FE'))
-    fireEvent.change(screen.getByLabelText('Số câu Follow-up cho PRN231 FE'), {
+    fireEvent.click(screen.getByLabelText('Bật câu hỏi phụ cho PRN231 FE'))
+    fireEvent.change(screen.getByLabelText('Số câu hỏi phụ cho PRN231 FE'), {
       target: { value: '3' },
     })
-    fireEvent.click(screen.getByRole('button', { name: 'Lưu Follow-up' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu cấu hình câu hỏi phụ' }))
     await waitFor(() =>
       expect(mocks.configureFollowUp).toHaveBeenCalledWith('session-1', {
         hasFollowUp: true,
@@ -350,12 +350,12 @@ describe('Task 09 DLQ flows', () => {
     mocks.listDlq.mockResolvedValue([{ id: 'task', flowType, status: 'pending', retryCount: 1, taskType: 'GRADING', errorMessage: 'Retry needed', createdAt: '2026-11-14' }])
     mocks.replay.mockResolvedValue({ message: 'Replayed' })
     render(<MemoryRouter><DeadLetterQueuePage /></MemoryRouter>)
-    fireEvent.click(await screen.findByRole('button', { name: 'Replay task' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Chấm lại' }))
     await waitFor(() => expect(mocks.replay).toHaveBeenCalledWith('task'))
   })
   it.each([
-    ['Admin', ['Tất cả luồng được phép', 'Luyện tập (MF-01)', 'Thi thử (MF-02)', 'Ca thi trong lớp (MF-05)'], 'ALL'],
-    ['ExaminationOfficer', ['Thi thật Kiosk (MF-04)'], 'OFFICIAL_EXAM'],
+    ['Admin', ['Tất cả luồng được phép', 'Luyện tập', 'Thi thử', 'Kiểm tra trên lớp'], 'ALL'],
+    ['ExaminationOfficer', ['Thi chính thức'], 'OFFICIAL_EXAM'],
   ])('%s requests and offers only allowed flows', async (role, expectedLabels, initialFlow) => {
     mocks.role = role
     render(<MemoryRouter><DeadLetterQueuePage /></MemoryRouter>)
@@ -369,11 +369,11 @@ describe('Task 09 DLQ flows', () => {
     const optionTexts = optionElements.map((option) => option.textContent?.trim())
     expect(optionTexts).toEqual(expectedLabels)
     if (role === 'Admin') {
-      expect(screen.queryByText('Thi thật Kiosk (MF-04)')).toBeNull()
-      fireEvent.click(screen.getByRole('option', { name: 'Ca thi trong lớp (MF-05)' }))
+      expect(screen.queryByText('Thi chính thức')).toBeNull()
+      fireEvent.click(screen.getByRole('option', { name: 'Kiểm tra trên lớp' }))
       await waitFor(() => expect(mocks.listDlq).toHaveBeenLastCalledWith('pending', 'IN_CLASS_EXAM'))
     } else {
-      expect(screen.queryByText('Ca thi trong lớp (MF-05)')).toBeNull()
+      expect(screen.queryByText('Kiểm tra trên lớp')).toBeNull()
     }
   })
   it.each(['Instructor', 'DepartmentHead', 'Proctor', 'Student'])('%s does not load DLQ', async (role) => {
@@ -476,6 +476,60 @@ describe('Task 09 DLQ flows', () => {
       )
     })
   })
+
+  it.each(['PRACTICE', 'MOCK_EXAM', 'IN_CLASS_EXAM'])(
+    'M1: Admin can replay and resolve abandoned %s DLQ tasks while resolved tasks stay disabled',
+    async (flowType) => {
+      mocks.role = 'Admin'
+      mocks.listDlq.mockResolvedValue([
+        {
+          id: `abandoned-${flowType}`,
+          flowType,
+          status: 'abandoned',
+          retryCount: 5,
+          taskType: 'GRADING',
+          errorMessage: `Abandoned ${flowType} task`,
+          createdAt: '2026-11-28T08:00:00Z',
+        },
+        {
+          id: `resolved-${flowType}`,
+          flowType,
+          status: 'resolved',
+          retryCount: 2,
+          taskType: 'GRADING',
+          errorMessage: `Resolved ${flowType} task`,
+          createdAt: '2026-11-28T08:00:00Z',
+          resolvedAt: '2026-11-28T09:00:00Z',
+        },
+      ])
+      mocks.replay.mockResolvedValue({ message: 'Replayed abandoned' })
+      mocks.resolve.mockResolvedValue({ message: 'Resolved abandoned' })
+
+      render(
+        <MemoryRouter initialEntries={['/admin/dlq?status=all']}>
+          <DeadLetterQueuePage />
+        </MemoryRouter>,
+      )
+
+      await screen.findByText(`Abandoned ${flowType} task`)
+      const replayButtons = screen.getAllByRole('button', { name: 'Chấm lại' })
+      const resolveButtons = screen.getAllByRole('button', { name: 'Đánh dấu đã xử lý' })
+
+      expect(replayButtons[0]).toBeEnabled()
+      expect(resolveButtons[0]).toBeEnabled()
+      expect(replayButtons[1]).toBeDisabled()
+      expect(resolveButtons[1]).toBeDisabled()
+
+      fireEvent.click(replayButtons[0])
+      await waitFor(() => expect(mocks.replay).toHaveBeenCalledWith(`abandoned-${flowType}`))
+
+      fireEvent.click(resolveButtons[0])
+      fireEvent.click(screen.getByRole('button', { name: 'Xác nhận đã xử lý' }))
+      await waitFor(() =>
+        expect(mocks.resolve).toHaveBeenCalledWith(`abandoned-${flowType}`, undefined),
+      )
+    },
+  )
 })
 
 describe('Task 09 publish controls', () => {
@@ -490,6 +544,33 @@ describe('Task 09 publish controls', () => {
     expect(Boolean(screen.queryByRole('button', { name: 'Khóa điểm vé thi' }))).toBe(canAudit)
     expect(mocks.publish).not.toHaveBeenCalled()
   })
+
+  it('M4-8: AuditEvidencePage shows Chờ công bố toàn ca when all tickets are locked AUDITED (not PUBLISHED)', async () => {
+    mocks.role = 'Instructor'
+    mocks.audit.mockResolvedValueOnce([
+      {
+        ticketId: 'ticket-locked-audited',
+        studentCode: 'SE170001',
+        fullName: 'Nguyen Van A',
+        seatNumber: 1,
+        status: 'AUDITED',
+        aiScore: 8,
+        finalScore: 8,
+        confidenceScore: 0.9,
+        isSuspicious: false,
+        isLocked: true,
+      },
+    ])
+
+    render(
+      <MemoryRouter initialEntries={['/lecturer/audit?shiftId=11111111-1111-1111-1111-111111111111']}>
+        <AuditEvidencePage />
+      </MemoryRouter>,
+    )
+
+    expect(await screen.findByText('Chờ công bố toàn ca')).toBeInTheDocument()
+    expect(screen.queryByText('Điểm đã công bố')).toBeNull()
+  })
 })
 
 describe('Task 09 sidebar portal boundaries', () => {
@@ -497,7 +578,7 @@ describe('Task 09 sidebar portal boundaries', () => {
     ['Instructor', 'Quản lý lớp học', 'Câu hỏi luyện tập', ['Lỗi chấm ca lớp', 'Phúc khảo được giao', 'Hậu kiểm điểm']],
     ['Instructor', 'Hậu kiểm thi thật', 'Chấm phúc khảo', ['Lỗi chấm ca lớp', 'Quản lý phúc khảo']],
     ['DepartmentHead', 'Quản lý câu hỏi', 'Chuẩn bị đề thi', ['Quản lý phúc khảo']],
-    ['Admin', 'Lỗi chấm MF-01/02/05', null, ['Quản lý phúc khảo']],
+    ['Admin', 'Bài chấm cần xử lý', null, ['Quản lý phúc khảo']],
     ['Proctor', 'Điểm danh', null, ['Lỗi chấm ca lớp']],
   ] as Array<[string, string, string | null, string[]]>)('%s sees only its permitted portals in the shared sidebar', (role, primaryLink, secondaryLink, hiddenLinks) => {
     mocks.role = role
@@ -515,7 +596,7 @@ describe('Task 09 sidebar portal boundaries', () => {
     render(<MemoryRouter><ExaminationOfficerLayout /></MemoryRouter>)
     expect(screen.getByRole('link', { name: 'Kỳ thi chính thức' })).toBeTruthy()
     expect(screen.getByRole('link', { name: 'Phúc khảo' })).toBeTruthy()
-    expect(screen.getByRole('link', { name: 'Lỗi chấm AI' })).toBeTruthy()
+    expect(screen.getByRole('link', { name: 'Bài chấm cần xử lý' })).toBeTruthy()
     expect(screen.queryByRole('link', { name: 'Phúc khảo được giao' })).toBeNull()
   })
 })

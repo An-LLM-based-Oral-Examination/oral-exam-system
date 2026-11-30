@@ -44,15 +44,15 @@ export function ScoreOverrideForm({
   return (
     <form
       onSubmit={handleSubmit}
-      className="overflow-hidden rounded-2xl border border-[#82aedb]/55 bg-white shadow-[0_10px_34px_rgba(31,61,105,0.06)]"
+      className="overflow-hidden rounded-2xl border border-[#9EB7D2] bg-white shadow-[0_8px_22px_rgba(31,61,105,0.06)]"
       aria-labelledby="score-review-title"
     >
-      <div className="flex flex-col gap-3 border-b border-[#82aedb]/55 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
+      <div className="flex flex-col gap-3 border-b border-[#CBD8E6] px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
         <div>
           <h3 id="score-review-title" className="text-sm font-bold text-[#0F2854]">
             Điểm hậu kiểm của giảng viên
           </h3>
-          <p className="mt-1 text-xs text-[#728197]">
+          <p className="mt-1 text-xs text-[#1E3A5F]">
             Mọi thay đổi phải có giải trình trước khi công bố điểm toàn ca.
           </p>
         </div>
@@ -60,7 +60,7 @@ export function ScoreOverrideForm({
           className={`inline-flex w-fit items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-bold ${
             isLocked
               ? 'border border-[#f0c5c9] bg-[#fff1f2] text-[#ad3541]'
-              : 'border border-[#82aedb]/55 bg-[#4988C4]/16 text-[#1C4D8D]'
+              : 'border border-[#9EB7D2] bg-[#4988C4]/16 text-[#1C4D8D]'
           }`}
         >
           {isLocked ? (
@@ -68,7 +68,7 @@ export function ScoreOverrideForm({
           ) : (
             <CheckCircle2 className="size-3.5" aria-hidden="true" />
           )}
-          {isLocked ? 'Đã khóa một chiều' : 'Đang hậu kiểm'}
+          {isLocked ? 'Đã khóa điểm chính thức' : 'Đang hậu kiểm'}
         </span>
       </div>
 
@@ -90,7 +90,7 @@ export function ScoreOverrideForm({
             </span>
             <div
               className={cn(
-                'mt-1.5 flex items-baseline gap-1 rounded-xl border border-[#82aedb]/55 bg-white px-3 py-2.5 focus-within:border-[#6991ee] focus-within:ring-2 focus-within:ring-[#BDE8F5]',
+                'mt-1.5 flex items-baseline gap-1 rounded-xl border border-[#7290B0] bg-white px-3 py-2.5 focus-within:border-[#6991ee] focus-within:ring-2 focus-within:ring-[#BDE8F5]',
                 scoreError && fieldInvalidClass,
               )}
             >
@@ -108,7 +108,7 @@ export function ScoreOverrideForm({
                 disabled={isReadOnly || isSaving}
                 className="min-w-0 flex-1 bg-transparent font-mono text-lg font-black text-[#0F2854] outline-none disabled:cursor-not-allowed disabled:opacity-60"
               />
-              <span className="text-xs font-bold text-[#7e8ca0]">/10</span>
+              <span className="text-xs font-bold text-[#1E3A5F]">/10</span>
             </div>
             <FieldError message={scoreError} />
           </label>
@@ -116,7 +116,7 @@ export function ScoreOverrideForm({
           <label className="block">
             <span className={cn(fieldLabelClass(Boolean(reasonError)), 'flex items-center justify-between gap-2')}>
               Lý do điều chỉnh
-              <span className="text-[#b33c48] normal-case">Bắt buộc khi override</span>
+              <span className="text-[#b33c48] normal-case">Bắt buộc khi điều chỉnh</span>
             </span>
             <textarea
               value={reason}
@@ -128,9 +128,9 @@ export function ScoreOverrideForm({
               minLength={10}
               maxLength={2000}
               aria-invalid={Boolean(reasonError)}
-              placeholder="Đối chiếu audio, transcript và từng tiêu chí rubric trước khi giải trình..."
+              placeholder="Đối chiếu bản ghi âm, nội dung trả lời và từng tiêu chí chấm điểm trước khi giải trình..."
               className={cn(
-                'mt-1.5 min-h-24 w-full resize-y rounded-xl border border-[#4988C4] bg-white px-3 py-2.5 text-xs leading-relaxed text-[#0F2854] transition outline-none placeholder:text-[#9aa8ba] focus:border-[#6991ee] focus:ring-2 focus:ring-[#4988C4]/30 disabled:cursor-not-allowed disabled:opacity-60',
+                'mt-1.5 min-h-24 w-full resize-y rounded-xl border border-[#4988C4] bg-white px-3 py-2.5 text-xs leading-relaxed text-[#0F2854] transition outline-none placeholder:text-[#27476E] focus:border-[#6991ee] focus:ring-2 focus:ring-[#4988C4]/30 disabled:cursor-not-allowed disabled:opacity-60',
                 reasonError && fieldInvalidClass,
               )}
             />
@@ -139,7 +139,7 @@ export function ScoreOverrideForm({
         </div>
       </div>
 
-      <div className="flex justify-end border-t border-[#82aedb]/55 bg-white px-4 py-3 sm:px-5">
+      <div className="flex justify-end border-t border-[#CBD8E6] bg-white px-4 py-3 sm:px-5">
         <button
           type="submit"
           disabled={isReadOnly || isSaving}

@@ -1,0 +1,197 @@
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { MemoryRouter } from 'react-router-dom'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { PracticePage } from '../PracticePage'
+import { courseService } from '@/services/course.service'
+import { practiceService } from '@/services/practice.service'
+
+vi.mock('@/hooks/useAuth', () => ({
+  useAuth: () => ({
+    user: {
+      id: '00000000-0000-4000-8000-000000000002',
+      fullName: 'Sinh viên Test',
+      email: 'sv@fpt.edu.vn',
+      role: 'student',
+    },
+  }),
+}))
+
+vi.mock('@/hooks/useMicrophoneCheck', () => ({
+  useMicrophoneCheck: () => ({
+    deviceState: 'ready',
+    deviceNames: ['Default Mic'],
+    selectedDeviceId: 'default',
+    error: null,
+    isTesting: false,
+    volumeLevel: 0,
+    recheck: vi.fn(),
+    startTest: vi.fn(),
+    stopTest: vi.fn(),
+    selectDevice: vi.fn(),
+  }),
+}))
+
+vi.mock('@/components/common/MicrophoneCheckPanel', () => ({
+  MicrophoneCheckPanel: () => <div data-testid="mic-check-panel" />,
+}))
+
+vi.mock('@/services/course.service', () => ({
+  courseService: {
+    getEnrolledCourses: vi.fn(),
+  },
+}))
+
+vi.mock('@/services/practice.service', () => ({
+  practiceService: {
+    getRuntimeConfig: vi.fn(),
+    getStudentHistory: vi.fn(),
+    startSession: vi.fn(),
+    getSession: vi.fn(),
+  },
+}))
+
+vi.mock('@/services/speech.service', () => ({
+  getTtsVoiceForCourse: () => 'vi-VN-HoaiMyNeural',
+  isEnglishCourse: () => false,
+  isSpeechPlaybackCancellation: () => false,
+  playNaturalSpeech: vi.fn().mockResolvedValue(undefined),
+  stopSpeechPlayback: vi.fn(),
+}))
+
+describe('PracticePage — Dynamic Runtime Config Bounds (M1-3)', () => {
+  beforeEach(() => {
+    vi.mocked(courseService.getEnrolledCourses).mockResolvedValue([
+      {
+        id: '11111111-1111-4111-8111-111111111111',
+        code: 'PRN231',
+        name: 'Building Cross-Platform Back-End Application With .NET',
+        credits: 3,
+        transcriptBufferSeconds: 60,
+        maxFollowUpQuestions: 2,
+        hasFollowUp: true,
+        examInputMode: 'VoiceWithTranscriptEdit',
+        isActive: true,
+      },
+    ])
+    vi.mocked(practiceService.getStudentHistory).mockResolvedValue([])
+  })
+
+  afterEach(() => {
+    cleanup()
+    vi.clearAllMocks()
+  })
+
+  it('loads dynamic min/max mixed question bounds from getRuntimeConfig and updates UI controls', async () => {
+    vi.mocked(practiceService.getRuntimeConfig).mockResolvedValue({
+      minMixedPracticeQuestions: 4,
+      maxMixedPracticeQuestions: 15,
+      maxPracticeQuestionsPerSession: 20,
+      maxPracticeFollowUpQuestions: 2,
+      sessionInactivityTimeoutMinutes: 5,
+      transcriptBufferSeconds: 60,
+      courseId: '11111111-1111-4111-8111-111111111111',
+    })
+
+    render(
+      <MemoryRouter>
+        <PracticePage />
+      </MemoryRouter>,
+    )
+
+    expect(await screen.findByText(/4–15 câu · Không có câu hỏi phụ/i)).toBeInTheDocument()
+    const fullModeRadio = screen.getByRole('radio', { name: /Luyện trọn gói/i })
+    fullModeRadio.click()
+
+    const slider = await screen.findByRole('slider', {
+      name: 'Chọn số câu hỏi từ 4 đến 15',
+    })
+    expect(slider).toHaveAttribute('min', '4')
+    expect(slider).toHaveAttribute('max', '15')
+    expect(screen.getByText('4 câu')).toBeInTheDocument()
+    expect(screen.getByText('15 câu')).toBeInTheDocument()
+  })
+
+  it('falls back safely to 3–10 bounds when getRuntimeConfig fails', async () => {
+    vi.mocked(practiceService.getRuntimeConfig).mockRejectedValue(new Error('Network error'))
+
+    render(
+      <MemoryRouter>
+        <PracticePage />
+      </MemoryRouter>,
+    )
+
+    await waitFor(() => {
+      expect(practiceService.getRuntimeConfig).toHaveBeenCalled()
+    })
+    expect(await screen.findByText(/3–10 câu · Không có câu hỏi phụ/i)).toBeInTheDocument()
+  })
+
+  it('M1-3: clamps questionCount back to 3..10 when falling back after switching from a course with max > 10', async () => {
+    const courseAId = '11111111-1111-4111-8111-111111111111'
+    const courseBId = '22222222-2222-4222-8222-222222222222'
+    vi.mocked(courseService.getEnrolledCourses).mockResolvedValue([
+      {
+        id: courseAId,
+        code: 'PRN231',
+        name: 'Building Cross-Platform Back-End Application With .NET',
+        credits: 3,
+        transcriptBufferSeconds: 60,
+        maxFollowUpQuestions: 2,
+        hasFollowUp: true,
+        examInputMode: 'VoiceWithTranscriptEdit',
+        isActive: true,
+      },
+      {
+        id: courseBId,
+        code: 'SWT301',
+        name: 'Software Testing',
+        credits: 3,
+        transcriptBufferSeconds: 60,
+        maxFollowUpQuestions: 2,
+        hasFollowUp: true,
+        examInputMode: 'VoiceWithTranscriptEdit',
+        isActive: true,
+      },
+    ])
+    vi.mocked(practiceService.getRuntimeConfig).mockImplementation(async (courseId?: string) => {
+      if (courseId === courseBId) {
+        throw new Error('Network error')
+      }
+      return {
+        minMixedPracticeQuestions: 4,
+        maxMixedPracticeQuestions: 20,
+        maxPracticeQuestionsPerSession: 20,
+        maxPracticeFollowUpQuestions: 2,
+        sessionInactivityTimeoutMinutes: 5,
+        transcriptBufferSeconds: 60,
+        courseId: courseId ?? null,
+      }
+    })
+
+    render(
+      <MemoryRouter>
+        <PracticePage />
+      </MemoryRouter>,
+    )
+
+    expect(await screen.findByText(/4–20 câu · Không có câu hỏi phụ/i)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('radio', { name: /Luyện trọn gói/i }))
+
+    const slider = await screen.findByRole('slider', {
+      name: 'Chọn số câu hỏi từ 4 đến 20',
+    })
+    fireEvent.change(slider, { target: { value: '18' } })
+    expect(screen.getByText(/18 câu hỏi · khoảng/i)).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Chọn môn học' }))
+    fireEvent.click(await screen.findByRole('option', { name: 'SWT301 · Software Testing' }))
+
+    expect(await screen.findByText(/3–10 câu · Không có câu hỏi phụ/i)).toBeInTheDocument()
+    const fallbackSlider = await screen.findByRole('slider', {
+      name: 'Chọn số câu hỏi từ 3 đến 10',
+    })
+    expect(fallbackSlider).toHaveAttribute('max', '10')
+    expect(fallbackSlider).toHaveValue('10')
+    expect(screen.getByText(/10 câu hỏi · khoảng/i)).toBeInTheDocument()
+  })
+})

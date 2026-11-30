@@ -74,12 +74,12 @@ interface RecentActivity {
 }
 
 const COURSE_CODE_TONES = [
-  'border border-[#4988C4]/35 bg-[#4988C4]/16 text-[#1C4D8D]',
-  'border border-[#16836a]/30 bg-[#e8f8f3] text-[#16836a]',
-  'border border-[#c26a12]/30 bg-[#fff4e8] text-[#c26a12]',
+  'border border-[#7CB0E0] bg-[#4988C4]/16 text-[#1C4D8D]',
+  'border border-[#14765e]/30 bg-[#e8f8f3] text-[#14765e]',
+  'border border-[#9a530d]/30 bg-[#fff4e8] text-[#9a530d]',
   'border border-[#6d4cc4]/30 bg-[#f3eefe] text-[#6d4cc4]',
   'border border-[#0e7490]/30 bg-[#e7f6fb] text-[#0e7490]',
-  'border border-[#c2415b]/30 bg-[#fdecef] text-[#c2415b]',
+  'border border-[#b8344b]/30 bg-[#fdecef] text-[#b8344b]',
   'border border-[#3d7a2a]/30 bg-[#eef8e8] text-[#3d7a2a]',
 ]
 
@@ -182,7 +182,7 @@ function buildOverviewStats(
       cardClassName: coloredCardTones.blue,
       iconClassName: 'bg-[#1C4D8D] text-white',
       badgeText: 'Học kỳ hiện tại',
-      badgeClassName: 'border border-[#82aedb]/55 bg-white text-[#1C4D8D]',
+      badgeClassName: 'border border-[#9EB7D2] bg-white text-[#1C4D8D]',
     },
     {
       label: 'Phiên luyện tập hoàn tất',
@@ -196,9 +196,9 @@ function buildOverviewStats(
             : `${passRate}% phiên đạt từ 5.0 điểm`,
       icon: Mic2,
       cardClassName: coloredCardTones.green,
-      iconClassName: 'bg-[#16836a] text-white',
+      iconClassName: 'bg-[#14765e] text-white',
       badgeText: 'Tích lũy',
-      badgeClassName: 'bg-white text-[#16836a]',
+      badgeClassName: 'bg-white text-[#14765e]',
     },
     {
       label: 'Điểm trung bình tích lũy',
@@ -212,7 +212,7 @@ function buildOverviewStats(
       icon: Gauge,
       cardClassName: coloredCardTones.violet,
       iconClassName: 'bg-[#6d4cc4] text-white',
-      badgeText: 'Theo Rubric',
+      badgeText: 'Theo tiêu chí',
       badgeClassName: 'bg-white text-[#6d4cc4]',
     },
   ]
@@ -318,9 +318,9 @@ function getSemesterLabel(date: Date) {
 }
 
 function getActivityBadgeClass(type: RecentActivity['type']) {
-  if (type === 'mock') return 'border border-[#b8d6ec] bg-[#E7F3FB] text-[#36597D]'
+  if (type === 'mock') return 'border border-[#b8d6ec] bg-[#E7F3FB] text-[#1C4D8D]'
   if (type === 'guided') return 'border border-[#d9ccf6] bg-[#f3eefe] text-[#6d4cc4]'
-  return 'border border-[#b7e4cf] bg-[#e8f8f3] text-[#16836a]'
+  return 'border border-[#b7e4cf] bg-[#e8f8f3] text-[#14765e]'
 }
 
 export function StudentDashboardPage() {
@@ -461,12 +461,12 @@ export function StudentDashboardPage() {
         description="Quản lý lớp học phần tại đây. Luyện tập và thi thử chỉ mở các môn của lớp bạn đã tham gia."
         extras={
           <>
-            <BannerFact icon={Mic2}>Luyện tập theo Rubric</BannerFact>
+            <BannerFact icon={Mic2}>Luyện tập theo tiêu chí</BannerFact>
             <BannerFact icon={Gauge} tone="green">
               Thi thử không tính điểm
             </BannerFact>
             <BannerFact icon={CalendarDays} tone="violet">
-              Theo dõi lịch thi Lab
+              Theo dõi lịch thi chính thức
             </BannerFact>
           </>
         }
@@ -500,14 +500,14 @@ export function StudentDashboardPage() {
               <Icon className="size-5" />
             </span>
             <div className="min-w-0">
-              <p className="truncate text-[11px] font-bold tracking-[0.06em] text-[#5b6b84] uppercase">{label}</p>
+              <p className="truncate text-[11px] font-bold tracking-[0.06em] text-[#1E3A5F] uppercase">{label}</p>
               <div className="mt-0.5 flex items-baseline gap-1.5">
                 <strong className="text-[1.65rem] leading-none font-black tracking-[-0.04em] text-[#0F2854]">{value}</strong>
                 {suffix && <span className="text-xs font-bold text-[#1C4D8D]">{suffix}</span>}
               </div>
-              <p className="mt-1 flex items-center gap-1 truncate text-xs font-semibold text-[#5b6b84]">
-                {trend ? <TrendingUp className="size-3.5 shrink-0 text-[#16836a]" /> : <CheckCircle2 className="size-3.5 shrink-0 text-[#1C4D8D]" />}
-                <span className={cn('truncate', trend && 'text-[#16836a]')}>{helper}</span>
+              <p className="mt-1 flex items-center gap-1 truncate text-xs font-semibold text-[#1E3A5F]">
+                {trend ? <TrendingUp className="size-3.5 shrink-0 text-[#14765e]" /> : <CheckCircle2 className="size-3.5 shrink-0 text-[#1C4D8D]" />}
+                <span className={cn('truncate', trend && 'text-[#14765e]')}>{helper}</span>
               </p>
             </div>
           </article>
@@ -517,15 +517,15 @@ export function StudentDashboardPage() {
       {activeOfficialTickets.length > 0 && (
         <section
           aria-label="Lịch thi chính thức"
-          className={cn(ds.section, 'border-[#4988C4]/65')}
+          className={cn(ds.section, 'border-[#4988C4]')}
         >
           <SectionHeader
             icon={ShieldCheck}
             title="Phòng thi chính thức"
             badge={`${activeOfficialTickets.length} vé`}
-            hint="Ưu tiên dùng ứng dụng OralExamination Desktop Kiosk; chỉ vào Web dự phòng khi có hướng dẫn của Giám thị"
+            hint="Ưu tiên dùng Ứng dụng thi chính thức trên máy tính; chỉ vào chế độ thi trên trình duyệt (dự phòng) khi có hướng dẫn của Giám thị"
           />
-          <ul className="divide-y divide-[#b7cce1]/65 px-4 py-2 sm:px-5">
+          <ul className="divide-y divide-[#CBD8E6] px-4 py-2 sm:px-5">
             {activeOfficialTickets.map((ticket) => {
               const isInProgress = ticket.status.trim().toUpperCase() === 'IN_PROGRESS'
               return (
@@ -547,8 +547,8 @@ export function StudentDashboardPage() {
                         className={cn(
                           'inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-bold',
                           isInProgress
-                            ? 'border-[#b7e4cf] bg-[#e8f8f1] text-[#16836a]'
-                            : 'border-[#82aedb]/55 bg-[#E7F3FB] text-[#1C4D8D]',
+                            ? 'border-[#b7e4cf] bg-[#e8f8f1] text-[#14765e]'
+                            : 'border-[#9EB7D2] bg-[#E7F3FB] text-[#1C4D8D]',
                         )}
                       >
                         {isInProgress ? 'Đang thi' : 'Đã xếp lịch'}
@@ -557,7 +557,7 @@ export function StudentDashboardPage() {
                         {ticket.shiftName || ticket.courseName}
                       </strong>
                     </div>
-                    <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-medium text-[#5b6b84]">
+                    <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-medium text-[#1E3A5F]">
                       <span className="inline-flex items-center gap-1">
                         <MapPin className="size-3.5 shrink-0 text-[#1C4D8D]" aria-hidden="true" />
                         Phòng {ticket.roomLab} · Ghế #{String(ticket.seatNumber).padStart(2, '0')}
@@ -579,7 +579,7 @@ export function StudentDashboardPage() {
                     to="/exam"
                     className={cn(ds.primaryButton, 'w-fit shrink-0')}
                   >
-                    {isInProgress ? 'Tiếp tục thi (Web dự phòng)' : 'Vào phòng thi (Web dự phòng)'}
+                    {isInProgress ? 'Tiếp tục thi (dự phòng)' : 'Vào phòng thi (dự phòng)'}
                     <ArrowRight className="size-4" aria-hidden="true" />
                   </Link>
                 </li>
@@ -602,7 +602,7 @@ export function StudentDashboardPage() {
               <div className="flex min-h-[180px] flex-1 flex-col gap-3">
                 <ul className="grid flex-1 grid-rows-2">
                   {visibleShifts.map((shift) => (
-                    <li key={shift.id} className="grid grid-cols-[auto_minmax(0,1fr)] content-center items-center gap-x-3 gap-y-2 rounded-b-lg border-b border-[#b7cce1] bg-white px-3 py-1.5 sm:px-4 relative transition-shadow hover:z-10 hover:shadow-[0_5px_5px_-5px_rgba(15,40,84,0.35)] hover:border-[#82aedb]/40 sm:grid-cols-[auto_minmax(0,1fr)_auto]">
+                    <li key={shift.id} className="grid grid-cols-[auto_minmax(0,1fr)] content-center items-center gap-x-3 gap-y-2 rounded-b-lg border-b border-[#b7cce1] bg-white px-3 py-1.5 sm:px-4 relative transition-shadow hover:z-10 hover:shadow-[0_5px_5px_-5px_rgba(15,40,84,0.35)] hover:border-[#9EB7D2] sm:grid-cols-[auto_minmax(0,1fr)_auto]">
                       <span className="grid size-10 place-items-center rounded-lg bg-[#E7F3FB] text-[#1C4D8D]">
                         <CalendarDays className="size-5" aria-hidden="true" />
                       </span>
@@ -612,14 +612,14 @@ export function StudentDashboardPage() {
                           <span className={cn(
                             'inline-flex items-center gap-1 shrink-0 rounded-full border px-2.5 py-0.5 text-xs font-bold',
                             shift.status === 'ACTIVE'
-                              ? 'border-[#b7e4cf] bg-[#e8f8f1] text-[#16836a]'
-                              : 'border-[#f3e0bf] bg-[#fff6e8] text-[#c26a12]',
+                              ? 'border-[#b7e4cf] bg-[#e8f8f1] text-[#14765e]'
+                              : 'border-[#f3e0bf] bg-[#fff6e8] text-[#9a530d]',
                           )}>
                             <TimerReset className="size-3 shrink-0" aria-hidden="true" />
                             {shift.status === 'ACTIVE' ? 'Đang mở' : 'Sắp mở'}
                           </span>
-                          <span className="inline-flex items-center gap-1 text-sm font-medium text-slate-600"><UsersRound className="size-3.5 shrink-0" aria-hidden="true" />{shift.className}</span>
-                          <span className="inline-flex items-center gap-1 text-sm font-medium text-slate-600">
+                          <span className="inline-flex items-center gap-1 text-sm font-medium text-[#1E3A5F]"><UsersRound className="size-3.5 shrink-0" aria-hidden="true" />{shift.className}</span>
+                          <span className="inline-flex items-center gap-1 text-sm font-medium text-[#1E3A5F]">
                             <Clock3 className="size-3.5 shrink-0" aria-hidden="true" />
                             <time dateTime={shift.startTime}>{new Date(shift.startTime).toLocaleString('vi-VN', { dateStyle: 'short', timeStyle: 'short' })}</time>
                           </span>
@@ -645,7 +645,7 @@ export function StudentDashboardPage() {
                 />
               </div>
             ) : isLoading ? (
-              <p role="status" className="text-sm text-slate-600">Đang tải ca kiểm tra…</p>
+              <p role="status" className="text-sm text-[#1E3A5F]">Đang tải ca kiểm tra…</p>
             ) : (
               <EmptyState compact className="min-h-[202px] w-full flex-1 justify-center" icon={CalendarDays} title={shifts ? 'Chưa có ca kiểm tra sắp tới' : 'Không tải được ca kiểm tra'}
                 description={shifts ? 'Xem danh sách ca kiểm tra để tra cứu các ca đã diễn ra.' : 'Tải lại trang để thử lấy lịch ca kiểm tra.'}
@@ -666,7 +666,7 @@ export function StudentDashboardPage() {
                     : null
 
                   return (
-                    <div key={resumeActivity.id} className="grid grid-cols-[auto_minmax(0,1fr)] content-center items-center gap-x-2 gap-y-2 rounded-b-lg border-b border-[#b7cce1] bg-white px-2 py-1.5 sm:px-4 relative transition-shadow hover:z-10 hover:shadow-[0_5px_5px_-5px_rgba(15,40,84,0.35)] hover:border-[#82aedb]/40 sm:grid-cols-[auto_minmax(0,1fr)_auto]">
+                    <div key={resumeActivity.id} className="grid grid-cols-[auto_minmax(0,1fr)] content-center items-center gap-x-2 gap-y-2 rounded-b-lg border-b border-[#b7cce1] bg-white px-2 py-1.5 sm:px-4 relative transition-shadow hover:z-10 hover:shadow-[0_5px_5px_-5px_rgba(15,40,84,0.35)] hover:border-[#9EB7D2] sm:grid-cols-[auto_minmax(0,1fr)_auto]">
                       <span className="grid size-9 place-items-center rounded-lg bg-[#E7F3FB] text-[#1C4D8D]">
                         <TimerReset className="size-4" aria-hidden="true" />
                       </span>
@@ -677,7 +677,7 @@ export function StudentDashboardPage() {
                             {resumeActivity.typeLabel}
                           </span>
                           {resumeRemainingSeconds !== null && (
-                            <span className="inline-flex items-center gap-1 rounded-full border border-[#f0d09d] bg-[#fff7e8] px-2.5 py-0.5 text-[11px] font-bold tabular-nums text-[#b45f0b]">
+                            <span className="inline-flex items-center gap-1 rounded-full border border-[#f0d09d] bg-[#fff7e8] px-2.5 py-0.5 text-[11px] font-bold tabular-nums text-[#855209]">
                               <Clock3 className="size-3 shrink-0" aria-hidden="true" />
                               Còn {formatRemainingTime(resumeRemainingSeconds)}
                             </span>
@@ -704,7 +704,7 @@ export function StudentDashboardPage() {
                 </div>
               </div>
             ) : isLoading ? (
-              <p role="status" className="text-sm text-slate-600">Đang tải phiên học…</p>
+              <p role="status" className="text-sm text-[#1E3A5F]">Đang tải phiên học…</p>
             ) : (
               <EmptyState
                 compact
@@ -748,7 +748,7 @@ export function StudentDashboardPage() {
 
         </div>
 
-        <div className={displayedActivities.length ? "divide-y divide-[#4988C4]/30 px-4 sm:px-6" : ds.sectionBody}>
+        <div className={displayedActivities.length ? "divide-y divide-[#CBD8E6] px-4 sm:px-6" : ds.sectionBody}>
           {!isLoading && displayedActivities.length === 0 && (
             <EmptyState
               compact
@@ -784,7 +784,7 @@ export function StudentDashboardPage() {
                     >
                       {activity.typeLabel}
                     </span>
-                    <span className="text-xs font-medium text-[#5b6b84]">
+                    <span className="text-xs font-medium text-[#1E3A5F]">
                       {activity.completedLabel}
                     </span>
                   </div>
@@ -792,14 +792,14 @@ export function StudentDashboardPage() {
                     {activity.title}
                   </h3>
                   {activity.courseName && activity.courseName !== activity.title && (
-                    <p className="mt-1 max-w-[28rem] truncate text-xs font-medium text-[#5b6b84]">
+                    <p className="mt-1 max-w-[28rem] truncate text-xs font-medium text-[#1E3A5F]">
                       {activity.courseName}
                     </p>
                   )}
                 </div>
               </div>
 
-              <div className="flex items-center pl-[88px] text-xs md:border-l md:border-[#d9e6f2] md:pl-3">
+              <div className="flex items-center pl-[88px] text-xs md:border-l md:border-[#CBD8E6] md:pl-3">
                 <strong className="inline-flex items-center gap-1.5 text-sm font-extrabold whitespace-nowrap text-[#0F2854]">
                   <FileCheck2 className="size-4 shrink-0 text-[#1C4D8D]" aria-hidden="true" />
                   {activity.progressLabel}
@@ -810,8 +810,8 @@ export function StudentDashboardPage() {
                   className={cn(
                     'inline-flex min-h-7 items-center gap-1.5 rounded-full border px-2.5 text-xs font-extrabold whitespace-nowrap',
                     activity.resultLabel === 'Chưa có điểm'
-                      ? 'border-[#f0d09d] bg-[#fff7e8] text-[#b45f0b]'
-                      : 'border-[#b7e4cf] bg-[#e8f8f1] text-[#16836a]',
+                      ? 'border-[#f0d09d] bg-[#fff7e8] text-[#855209]'
+                      : 'border-[#b7e4cf] bg-[#e8f8f1] text-[#14765e]',
                   )}
                 >
                   {activity.resultLabel === 'Chưa có điểm'
@@ -837,7 +837,7 @@ export function StudentDashboardPage() {
           ))}
         </div>
 
-        <div className="flex flex-wrap items-center justify-end gap-3 border-t border-[#82aedb]/55 bg-[#F4FBFD] px-4 py-3 text-xs text-[#5b6b84] sm:px-6">
+        <div className="flex flex-wrap items-center justify-end gap-3 border-t border-[#9EB7D2] bg-[#F4FBFD] px-4 py-3 text-xs text-[#1E3A5F] sm:px-6">
           <Link
             to="/results"
             className="inline-flex items-center gap-1 font-bold text-[#1C4D8D] hover:underline"

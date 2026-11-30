@@ -5,7 +5,7 @@ import {
   LoaderCircle,
   RefreshCw,
   RotateCcw,
-  ServerCog,
+  ShieldCheck,
 } from 'lucide-react'
 import { deadLetterQueueService } from '@/services/deadLetterQueue.service'
 import type { DeadLetterQueueTask } from '@/types/deadLetterQueue.types'
@@ -18,6 +18,10 @@ import { FieldError } from '@/components/common/formField'
 import { fieldInvalidClass, fieldLabelClass } from '@/components/common/formFieldClasses'
 import { toast } from '@/components/common/toastStore'
 import { userMessage } from '@/lib/userMessage'
+import {
+  formatDlqStatusLabel,
+  formatDlqTaskTypeLabel,
+} from '@/components/examination-officer/eoFormatters'
 
 function formatDate(value: string): string {
   const date = new Date(value)
@@ -48,7 +52,7 @@ export function ExaminationOfficerDlqPage() {
       setTasks(nextTasks)
     } catch (requestError) {
       if (epoch !== loadEpochRef.current) return
-      const message = userMessage(requestError, 'Không thể tải hàng đợi lỗi MF-04.')
+      const message = userMessage(requestError, 'Không thể tải danh sách bài chấm cần xử lý.')
       setError(message)
       toast.error(message)
     } finally {
@@ -73,10 +77,10 @@ export function ExaminationOfficerDlqPage() {
     setError('')
     try {
       const result = await deadLetterQueueService.replayForExaminationOfficer(task.id)
-      toast.success(userMessage(result.message, 'Đã yêu cầu replay task MF-04.'))
+      toast.success(userMessage(result.message, 'Đã gửi yêu cầu chấm lại bài thi.'))
       await load()
     } catch (requestError) {
-      const message = userMessage(requestError, 'Không thể replay task MF-04.')
+      const message = userMessage(requestError, 'Không thể gửi yêu cầu chấm lại bài thi.')
       setError(message)
       toast.error(message)
     } finally {
@@ -115,12 +119,12 @@ export function ExaminationOfficerDlqPage() {
         resolvingTask.id,
         trimmedNotes,
       )
-      toast.success(userMessage(result.message, 'Đã đánh dấu task đã xử lý.'))
+      toast.success(userMessage(result.message, 'Đã xác nhận xử lý bài chấm.'))
       setResolvingTask(null)
       setResolveNotes('')
       await load()
     } catch (requestError) {
-      const message = userMessage(requestError, 'Không thể đánh dấu task đã xử lý.')
+      const message = userMessage(requestError, 'Không thể xác nhận xử lý bài chấm.')
       setResolveApiError(message)
       toast.error(message)
     } finally {
@@ -131,13 +135,13 @@ export function ExaminationOfficerDlqPage() {
   return (
     <div className={ds.page}>
       <PageBanner
-        icon={ServerCog}
-        eyebrow="CỔNG KHẢO THÍ · MF-04"
-        title="Dead-Letter Queue thi thật"
-        description="Theo dõi, replay và xác nhận xử lý các tác vụ chấm thi thật bị lỗi. Dữ liệu được lọc server-side theo luồng OFFICIAL_EXAM."
+        icon={AlertTriangle}
+        eyebrow="CỔNG KHẢO THÍ"
+        title="Bài chấm cần xử lý"
+        description="Theo dõi, gửi chấm lại và xác nhận xử lý các bài thi chính thức gặp gián đoạn trong quá trình chấm tự động."
         extras={
           <span className={ds.bannerChip}>
-            <AlertTriangle className="size-4" /> Zero Data Loss
+            <ShieldCheck className="size-4" /> Bảo toàn dữ liệu bài thi
           </span>
         }
       />
@@ -162,21 +166,21 @@ export function ExaminationOfficerDlqPage() {
           )}
         >
           <div>
-            <h2 className={ds.sectionTitle}>Task lỗi MF-04</h2>
+            <h2 className={ds.sectionTitle}>Danh sách bài chấm cần xử lý</h2>
             <p className={ds.sectionHint}>
-              Chỉ các task thuộc luồng OFFICIAL_EXAM của Cán bộ Khảo thí.
+              Chỉ hiển thị các bài thuộc kỳ thi chính thức do Khảo thí phụ trách.
             </p>
           </div>
           <div className="flex gap-2">
             <select
-              aria-label="Lọc trạng thái DLQ"
+              aria-label="Lọc trạng thái bài chấm"
               className={cn(ds.field, ds.filterStatus)}
               value={status}
               onChange={(event) => setStatus(event.target.value)}
             >
-              <option value="pending">Đang chờ (pending)</option>
-              <option value="resolved">Đã xử lý (resolved)</option>
-              <option value="abandoned">Đã hủy (abandoned)</option>
+              <option value="pending">Chờ xử lý</option>
+              <option value="resolved">Đã xử lý</option>
+              <option value="abandoned">Đã đóng</option>
               <option value="all">Tất cả trạng thái</option>
             </select>
             <button
@@ -190,48 +194,48 @@ export function ExaminationOfficerDlqPage() {
           </div>
         </div>
         {loading ? (
-          <div className="p-8 text-center text-sm font-semibold text-[#5b6b84]">
-            Đang tải task lỗi…
+          <div className="p-8 text-center text-sm font-semibold text-[#1E3A5F]">
+            Đang tải danh sách bài chấm…
           </div>
         ) : tasks.length === 0 ? (
           <div className="p-6">
             <EmptyState
               compact
               icon={CheckCircle2}
-              title="Không có task cần xử lý"
-              description="Không tìm thấy task MF-04 theo bộ lọc hiện tại."
+              title="Không có bài chấm cần xử lý"
+              description="Không có bài thi nào phù hợp với bộ lọc hiện tại."
             />
           </div>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full min-w-[900px] text-left text-sm">
-              <thead className="bg-[#F4FBFD] text-xs font-bold tracking-[0.06em] text-[#5b6b84] uppercase">
+              <thead className="bg-[#F4FBFD] text-xs font-bold tracking-[0.06em] text-[#1E3A5F] uppercase">
                 <tr>
-                  <th className="px-5 py-3">Task</th>
-                  <th className="px-5 py-3">Lỗi</th>
-                  <th className="px-5 py-3">Retry</th>
-                  <th className="px-5 py-3">Tạo lúc</th>
+                  <th className="px-5 py-3">Loại bài chấm</th>
+                  <th className="px-5 py-3">Nội dung sự cố</th>
+                  <th className="px-5 py-3">Số lần thử</th>
+                  <th className="px-5 py-3">Thời điểm</th>
                   <th className="px-5 py-3">Trạng thái</th>
                   <th className="px-5 py-3 text-right">Thao tác</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#d9e8f2]">
+              <tbody className="divide-y divide-[#CBD8E6]">
                 {tasks.map((task) => (
                   <tr key={task.id} className="hover:bg-[#F8FBFD]">
                     <td
-                      className="max-w-[190px] truncate px-5 py-3 font-semibold text-[#0F2854]"
+                      className="max-w-[210px] truncate px-5 py-3 font-semibold text-[#0F2854]"
                       title={task.id}
                     >
-                      {task.taskType}
+                      {formatDlqTaskTypeLabel(task.taskType)}
                     </td>
                     <td
-                      className="max-w-[320px] truncate px-5 py-3 text-[#5b6b84]"
+                      className="max-w-[320px] truncate px-5 py-3 font-medium text-[#1E3A5F]"
                       title={task.errorMessage}
                     >
                       {task.errorMessage}
                     </td>
-                    <td className="px-5 py-3 text-[#5b6b84]">{task.retryCount}</td>
-                    <td className="px-5 py-3 whitespace-nowrap text-[#5b6b84]">
+                    <td className="px-5 py-3 font-semibold text-[#0F2854]">{task.retryCount}</td>
+                    <td className="px-5 py-3 whitespace-nowrap font-medium text-[#1E3A5F]">
                       {formatDate(task.createdAt)}
                     </td>
                     <td className="px-5 py-3">
@@ -244,7 +248,7 @@ export function ExaminationOfficerDlqPage() {
                               : ds.dangerChip
                         }
                       >
-                        {task.status}
+                        {formatDlqStatusLabel(task.status)}
                       </span>
                     </td>
                     <td className="px-5 py-3">
@@ -255,7 +259,7 @@ export function ExaminationOfficerDlqPage() {
                           onClick={() => void replay(task)}
                           disabled={busyId === task.id || task.status.toLowerCase() === 'resolved'}
                         >
-                          <RotateCcw className="size-4" /> Replay
+                          <RotateCcw className="size-4" /> Chấm lại
                         </button>
                         <button
                           type="button"
@@ -281,8 +285,8 @@ export function ExaminationOfficerDlqPage() {
         size="sm"
         variant="calm"
         icon={CheckCircle2}
-        eyebrow="XỬ LÝ SỰ CỐ DLQ · MF-04"
-        title="Đánh dấu task đã xử lý"
+        eyebrow="XÁC NHẬN XỬ LÝ BÀI CHẤM"
+        title="Xác nhận đã xử lý bài chấm"
         busy={Boolean(busyId)}
         onClose={closeResolveDialog}
         footer={
@@ -317,20 +321,21 @@ export function ExaminationOfficerDlqPage() {
                 {resolveApiError}
               </div>
             ) : null}
-            <div className="rounded-xl border border-[#d9e8f2] bg-[#F8FBFD] p-3 text-xs text-[#52657d]">
+            <div className="rounded-xl border border-[#CBD8E6] bg-[#F8FBFD] p-3 text-xs text-[#1E3A5F]">
               <p className="font-bold text-[#0F2854]">
-                {resolvingTask.taskType} · Retry {resolvingTask.retryCount}
+                {formatDlqTaskTypeLabel(resolvingTask.taskType)} · Đã thử {resolvingTask.retryCount}{' '}
+                lần
               </p>
               <p className="mt-1 break-words [overflow-wrap:anywhere]">
                 {resolvingTask.errorMessage}
               </p>
             </div>
             <label htmlFor="eo-dlq-resolve-notes" className={fieldLabelClass(Boolean(resolveNotesError))}>
-              Ghi chú xử lý (tối thiểu 5 ký tự) *
+              Ghi chú xử lý *
               <textarea
                 id="eo-dlq-resolve-notes"
                 className={cn(ds.field, 'mt-1.5 min-h-24 py-2', resolveNotesError && fieldInvalidClass)}
-                placeholder="Nhập nguyên nhân hoặc biện pháp khắc phục sự cố MF-04…"
+                placeholder="Nhập nguyên nhân hoặc biện pháp khắc phục đã thực hiện (tối thiểu 5 ký tự)…"
                 value={resolveNotes}
                 onChange={(event) => {
                   setResolveNotes(event.target.value)

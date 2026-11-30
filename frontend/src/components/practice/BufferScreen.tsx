@@ -172,7 +172,7 @@ export const BufferScreen: React.FC<BufferScreenProps> = ({
           }
           setValidationMessage(
             revision.reason ??
-              'VOICE_FIRST_GATE: Chỉ được hiệu đính thuật ngữ trên bản bóc băng giọng nói.',
+              'Chỉ được chỉnh sửa thuật ngữ trên nội dung đã nhận diện từ giọng nói.',
           )
           return
         }
@@ -225,25 +225,25 @@ export const BufferScreen: React.FC<BufferScreenProps> = ({
         aria-describedby="buffer-screen-description"
         className="relative flex max-h-[calc(100dvh-1.5rem)] w-full max-w-3xl flex-col overflow-hidden rounded-[22px] border border-white/70 bg-white shadow-[0_32px_90px_rgba(2,18,45,0.34)] sm:max-h-[calc(100dvh-3rem)]"
       >
-        <CardHeader className="shrink-0 space-y-0 border-b border-[#82aedb]/55 bg-[linear-gradient(135deg,#f8fbff_0%,#edf4ff_100%)] p-4 sm:p-6">
+        <CardHeader className="shrink-0 space-y-0 border-b border-[#9EB7D2] bg-[linear-gradient(135deg,#f8fbff_0%,#edf4ff_100%)] p-4 sm:p-6">
           <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
             <div className="flex min-w-0 items-start gap-3">
               <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-[#1C4D8D] text-white shadow-[0_8px_20px_rgba(36,94,234,0.24)] sm:size-11">
                 <Edit3 className="size-5" aria-hidden="true" />
               </span>
               <div className="min-w-0">
-                <p className="text-xs font-bold tracking-[0.1em] text-[#52709c] uppercase">
+                <p className="text-xs font-bold tracking-[0.1em] text-[#1C4D8D] uppercase">
                   Rà soát trước khi nộp
                 </p>
                 <CardTitle
                   id="buffer-screen-title"
-                  className="mt-1 text-lg leading-tight font-bold text-[#12213b] sm:text-xl"
+                  className="mt-1 text-lg leading-tight font-bold text-[#0F2854] sm:text-xl"
                 >
                   Hiệu đính bản trả lời
                 </CardTitle>
                 <p
                   id="buffer-screen-description"
-                  className="mt-1.5 max-w-xl text-xs leading-relaxed text-[#62738c]"
+                  className="mt-1.5 max-w-xl text-xs leading-relaxed text-[#1E3A5F]"
                 >
                   Kiểm tra nội dung lần cuối trước khi hệ thống tự động nộp câu trả lời khi hết thời
                   gian.
@@ -259,7 +259,7 @@ export const BufferScreen: React.FC<BufferScreenProps> = ({
                   ? 'border-rose-200 bg-rose-50 text-rose-700'
                   : timeLeft <= safeDuration / 3
                     ? 'border-amber-200 bg-amber-50 text-amber-700'
-                    : 'border-[#82aedb]/55 bg-white text-[#1C4D8D]'
+                    : 'border-[#9EB7D2] bg-white text-[#1C4D8D]'
               }`}
             >
               <Clock
@@ -298,7 +298,7 @@ export const BufferScreen: React.FC<BufferScreenProps> = ({
               role="alert"
               className="flex items-start gap-2.5 rounded-xl border border-amber-300 bg-amber-50 p-3.5 text-sm leading-relaxed text-amber-900 shadow-sm"
             >
-              <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-600" aria-hidden="true" />
+              <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-700" aria-hidden="true" />
               <div className="flex-1">
                 <p className="font-semibold text-amber-900">
                   {INAUDIBLE_TRANSCRIPT_BANNER}
@@ -315,7 +315,7 @@ export const BufferScreen: React.FC<BufferScreenProps> = ({
               role="alert"
               className="flex items-start gap-2.5 rounded-xl border border-amber-300 bg-amber-50 p-3.5 text-sm leading-relaxed text-amber-900 shadow-sm"
             >
-              <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-600" aria-hidden="true" />
+              <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-700" aria-hidden="true" />
               <p className="flex-1 text-xs font-semibold leading-relaxed text-amber-900">
                 {warningMessage}
               </p>
@@ -326,22 +326,22 @@ export const BufferScreen: React.FC<BufferScreenProps> = ({
             <div>
               <label
                 htmlFor="practice-transcript-editor"
-                className="text-xs font-bold text-[#273953]"
+                className="text-xs font-bold text-[#0F2854]"
               >
                 Bản trả lời của bạn
               </label>
-              <p className="mt-1 text-sm leading-relaxed text-[#78879a]">
+              <p className="mt-1 text-sm leading-relaxed text-[#1E3A5F]">
                 Bạn có thể sửa lỗi phiên âm hoặc lỗi nhập liệu trước khi xác nhận nộp.
               </p>
             </div>
-            <span className="shrink-0 text-sm font-semibold text-[#8794a6]" aria-live="polite">
+            <span className="shrink-0 text-sm font-semibold text-[#1E3A5F]" aria-live="polite">
               {transcript.trim().length} ký tự
             </span>
           </div>
 
           <div
             className={cn(
-              'rounded-2xl border border-[#82aedb]/55 bg-[#4988C4]/16 p-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.8)] focus-within:border-[#7fa4ff] focus-within:ring-3 focus-within:ring-[#1C4D8D]/10',
+              'rounded-2xl border border-[#7290B0] bg-[#4988C4]/16 p-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.8)] focus-within:border-[#7fa4ff] focus-within:ring-3 focus-within:ring-[#1C4D8D]/10',
               validationMessage && cn(fieldInvalidClass, 'focus-within:border-[#c2415b] focus-within:ring-[#c2415b]/25'),
             )}
           >
@@ -355,7 +355,7 @@ export const BufferScreen: React.FC<BufferScreenProps> = ({
                   : 'practice-transcript-help'
               }
               className={cn(
-                'min-h-44 w-full resize-y rounded-xl border-0 bg-white p-3.5 text-sm leading-6 text-[#24344c] shadow-sm outline-none placeholder:text-[#a1adbd] disabled:cursor-wait disabled:bg-[#f6f8fb] sm:min-h-56 sm:p-4',
+                'min-h-44 w-full resize-y rounded-xl border-0 bg-white p-3.5 text-sm leading-6 text-[#0F2854] shadow-sm outline-none placeholder:text-[#27476E] disabled:cursor-wait disabled:bg-[#f6f8fb] sm:min-h-56 sm:p-4',
                 validationMessage && 'ring-1 ring-[#c2415b]',
               )}
               value={transcript}
@@ -381,7 +381,7 @@ export const BufferScreen: React.FC<BufferScreenProps> = ({
 
           <div
             id="practice-transcript-help"
-            className="flex items-start gap-2.5 rounded-xl border border-[#82aedb]/55 bg-[#4988C4]/16 px-3.5 py-3 text-sm leading-relaxed text-[#536a8a]"
+            className="flex items-start gap-2.5 rounded-xl border border-[#9EB7D2] bg-[#4988C4]/16 px-3.5 py-3 text-sm leading-relaxed text-[#1E3A5F]"
           >
             <CheckCircle className="mt-0.5 size-4 shrink-0 text-[#1C4D8D]" aria-hidden="true" />
             <span>
@@ -397,7 +397,7 @@ export const BufferScreen: React.FC<BufferScreenProps> = ({
           )}
         </CardContent>
 
-        <CardFooter className="mt-0 shrink-0 flex-col-reverse gap-2.5 border-t border-[#82aedb]/55 bg-[#4988C4]/16 p-4 pt-4 sm:flex-row sm:justify-between sm:px-6 sm:py-4">
+        <CardFooter className="mt-0 shrink-0 flex-col-reverse gap-2.5 border-t border-[#9EB7D2] bg-[#4988C4]/16 p-4 pt-4 sm:flex-row sm:justify-between sm:px-6 sm:py-4">
           <div className="flex flex-wrap items-center gap-2">
             {onCancel && (
               <Button
@@ -405,7 +405,7 @@ export const BufferScreen: React.FC<BufferScreenProps> = ({
                 size="sm"
                 onClick={() => onCancel(transcriptRef.current)}
                 disabled={isSubmitting}
-                className="h-10 w-full rounded-xl border-[#4988C4] bg-white px-4 text-[#50627b] hover:bg-[#f1f5fb] focus:ring-[#1C4D8D] sm:w-auto"
+                className="h-10 w-full rounded-xl border-[#4988C4] bg-white px-4 text-[#1E3A5F] hover:bg-[#f1f5fb] focus:ring-[#1C4D8D] sm:w-auto"
               >
                 Quay lại câu hỏi
               </Button>
@@ -419,7 +419,7 @@ export const BufferScreen: React.FC<BufferScreenProps> = ({
               className={cn(
                 'h-10 w-full rounded-xl px-4 font-semibold sm:w-auto',
                 isInitialInaudible
-                  ? 'border-amber-400 bg-amber-50 text-amber-900 hover:bg-amber-100 focus:ring-amber-500'
+                  ? 'border-amber-700 bg-amber-50 text-amber-900 hover:border-amber-700 hover:bg-amber-100 focus:ring-amber-500'
                   : 'border-[#4988C4] bg-white text-[#1C4D8D] hover:bg-[#f1f5fb] focus:ring-[#1C4D8D]',
               )}
             >

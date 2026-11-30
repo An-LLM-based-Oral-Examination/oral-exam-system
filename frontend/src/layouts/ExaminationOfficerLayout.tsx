@@ -6,6 +6,7 @@ import { useStudentNotifications } from '@/hooks/useStudentNotifications'
 import { useEffect, useState, type ReactNode } from 'react'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import {
+  AlertTriangle,
   Bell,
   CalendarDays,
   ChevronLeft,
@@ -17,7 +18,6 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   ScanSearch,
-  ServerCog,
   TicketCheck,
   UserRound,
   X,
@@ -42,7 +42,7 @@ const navigation: OfficerNavItem[] = [
   { label: 'Giám sát ca thi', path: '/examination-officer/monitor', icon: ScanSearch },
   { label: 'Công bố điểm', path: '/examination-officer/grades', icon: FileBarChart2 },
   { label: 'Phúc khảo', path: '/examination-officer/appeals', icon: ClipboardCheck },
-  { label: 'Lỗi chấm AI', path: '/examination-officer/dlq', icon: ServerCog },
+  { label: 'Bài chấm cần xử lý', path: '/examination-officer/dlq', icon: AlertTriangle },
 ]
 
 const pageLabels: Array<{ prefix: string; label: string; icon: LucideIcon }> = [
@@ -53,7 +53,7 @@ const pageLabels: Array<{ prefix: string; label: string; icon: LucideIcon }> = [
   { prefix: '/examination-officer/monitor', label: 'Giám sát ca thi', icon: ScanSearch },
   { prefix: '/examination-officer/grades', label: 'Công bố điểm', icon: FileBarChart2 },
   { prefix: '/examination-officer/appeals', label: 'Phúc khảo', icon: ClipboardCheck },
-  { prefix: '/examination-officer/dlq', label: 'Lỗi chấm AI', icon: ServerCog },
+  { prefix: '/examination-officer/dlq', label: 'Bài chấm cần xử lý', icon: AlertTriangle },
 ]
 
 function OfficerNavbar({ onOpenSidebar }: { onOpenSidebar: () => void }) {
@@ -119,7 +119,7 @@ function OfficerNavbar({ onOpenSidebar }: { onOpenSidebar: () => void }) {
           <button
             type="button"
             onClick={onOpenSidebar}
-            className="flex size-10 shrink-0 items-center justify-center rounded-xl border border-[#4988C4]/30 bg-[#BDE8F5] text-[#0F2854] md:hidden"
+            className="flex size-10 shrink-0 items-center justify-center rounded-xl border border-[#1C4D8D] bg-[#BDE8F5] text-[#0F2854] md:hidden"
             aria-label="Mở menu Khảo thí"
           >
             <Menu className="size-5" aria-hidden="true" />
@@ -148,7 +148,7 @@ function OfficerNavbar({ onOpenSidebar }: { onOpenSidebar: () => void }) {
             >
               <Bell className="size-[17px]" />
               {notifications.unreadCount > 0 ? (
-                <span className="absolute -top-1 -right-1 flex min-h-4 min-w-4 items-center justify-center rounded-full bg-[#ef5c72] px-1 text-[9px] leading-none font-bold text-white ring-2 ring-white">
+                <span className="absolute -top-1 -right-1 flex min-h-4 min-w-4 items-center justify-center rounded-full bg-[#be123c] px-1 text-[9px] leading-none font-bold text-white ring-2 ring-white">
                   {notifications.unreadCount > 99 ? '99+' : notifications.unreadCount}
                 </span>
               ) : null}
@@ -162,7 +162,7 @@ function OfficerNavbar({ onOpenSidebar }: { onOpenSidebar: () => void }) {
                 {user?.fullName ?? 'Cán bộ Khảo thí'}
               </p>
               <p className="max-w-[180px] truncate text-xs font-medium text-[#1C4D8D]">
-                {user?.email ?? 'examination_officer'}
+                {user?.email || 'Cán bộ Khảo thí'}
               </p>
             </div>
             <div className="flex size-9 items-center justify-center rounded-full bg-[#0F2854] text-xs font-bold text-white">
@@ -172,7 +172,7 @@ function OfficerNavbar({ onOpenSidebar }: { onOpenSidebar: () => void }) {
           <button
             type="button"
             onClick={handleLogout}
-            className="flex size-10 items-center justify-center rounded-xl border border-[#f3c2c8] bg-[#fdecec] text-[#c2415b]"
+            className="flex size-10 items-center justify-center rounded-xl border border-rose-600 bg-[#fdecec] text-[#9f1239] transition hover:border-rose-700 hover:bg-[#f8d5d8]"
             aria-label="Đăng xuất"
           >
             <LogOut className="size-4" aria-hidden="true" />
@@ -314,7 +314,7 @@ export function ExaminationOfficerLayout({ children }: { children?: ReactNode })
   const [collapsed, setCollapsed] = useState(false)
   const [mobileOpen, setMobileOpen] = useState(false)
   return (
-    <div className="min-h-dvh bg-[#FFFFFF] text-[#0F2854]">
+    <div className="min-h-dvh bg-[#EFF4F9] text-[#0F2854]">
 
       <OfficerSidebar
         collapsed={collapsed}

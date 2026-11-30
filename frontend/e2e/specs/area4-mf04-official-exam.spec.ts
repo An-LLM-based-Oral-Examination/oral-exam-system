@@ -138,7 +138,7 @@ test.describe('Area 4 — MF-04 Official Exam End-to-End Flows', () => {
 
     await page.goto(`/examination-officer/exams/${sessionId}`, { waitUntil: 'domcontentloaded' })
     await expect(page.getByText(/PRN231 · Fall 2026 · FE/)).toBeVisible()
-    await expect(page.getByText(/Bước 2 · Import Danh sách Thí sinh dự thi/)).toBeVisible()
+    await expect(page.getByText(/Danh sách thí sinh dự thi · Thi lần 1/)).toBeVisible()
 
     await page.getByRole('button', { name: /Yêu cầu chuẩn bị đề/ }).click()
     const prepDialog = page.getByRole('dialog')
@@ -278,7 +278,7 @@ test.describe('Area 4 — MF-04 Official Exam End-to-End Flows', () => {
 
     await page.getByRole('button', { name: /#01.*SE180001/ }).click()
     await page
-      .getByPlaceholder('Mô tả hành vi vi phạm tại máy trạm...')
+      .getByPlaceholder('Mô tả hành vi vi phạm trong phòng thi...')
       .fill('Thí sinh mở tài liệu giấy trên bàn thi.')
     await page.getByRole('button', { name: 'Báo cáo vi phạm' }).click()
     await expect(page.getByText(/Đã ghi nhận biên bản vi phạm tại ghế #1/)).toBeVisible()
@@ -358,7 +358,7 @@ test.describe('Area 4 — MF-04 Official Exam End-to-End Flows', () => {
 
     await page.getByLabel(/Điểm chính thức/).fill('8')
     await page
-      .getByPlaceholder(/Đối chiếu audio, transcript và từng tiêu chí rubric/)
+      .getByPlaceholder(/Đối chiếu bản ghi âm, nội dung trả lời và từng tiêu chí chấm điểm/)
       .fill('Đã đối chiếu audio: thí sinh giải thích đầy đủ DIP và ví dụ DI.')
     await page.getByRole('button', { name: 'Lưu điểm hậu kiểm' }).click()
 
@@ -555,7 +555,9 @@ test.describe('Area 4 — MF-04 Official Exam End-to-End Flows', () => {
     await page.getByRole('button', { name: /Thu âm trả lời câu này/ }).click()
     await page.getByRole('button', { name: /Dừng & Bóc băng câu này/ }).click()
     await page.getByRole('button', { name: /Lưu câu trả lời & Kiểm tra câu phụ/ }).click()
-    await expect(page.getByText(/Dependency Inversion Principle · medium · Đã lưu R2/)).toBeVisible()
+    await expect(
+      page.getByText(/Dependency Inversion Principle · Trung bình · Đã lưu bản ghi âm/),
+    ).toBeVisible()
 
     await page.getByRole('button', { name: /Nộp bài và niêm phong/ }).click()
     await expect(
@@ -668,7 +670,7 @@ test.describe('Area 4 — MF-04 Official Exam End-to-End Flows', () => {
     await page.getByRole('button', { name: /Bắt đầu ghi âm/ }).click()
 
     await page.getByRole('button', { name: /Nộp bài và niêm phong/ }).click()
-    await expect(page.getByText(/Vé thi đã bị khóa \(LOCKED\)/)).toBeVisible()
+    await expect(page.getByText('Vé thi đã bị khóa do vi phạm quy chế phòng thi.')).toBeVisible()
     await expect(page.getByRole('button', { name: /Nộp bài và niêm phong/ })).toHaveCount(0)
   })
 })

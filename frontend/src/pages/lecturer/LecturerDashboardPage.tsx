@@ -178,7 +178,7 @@ export function LecturerDashboardPage() {
         helper: semesterCode ? `Kỳ ${semesterCode}` : 'Kỳ hiện tại',
         icon: GraduationCap,
         iconClassName: 'bg-[#1C4D8D] text-white',
-        cardClassName: 'border-[#88b2de]/55 bg-[linear-gradient(145deg,#e9f5fc_0%,#cae3f5_100%)] shadow-[0_14px_28px_rgba(28,77,141,0.18)]',
+        cardClassName: 'border-[#7AA9D8] bg-[linear-gradient(145deg,#e9f5fc_0%,#cae3f5_100%)] shadow-[0_14px_28px_rgba(28,77,141,0.18)]',
       },
       {
         label: 'Lớp phụ trách',
@@ -186,7 +186,7 @@ export function LecturerDashboardPage() {
         helper: 'Lớp đã mở trong kỳ này',
         icon: UsersRound,
         iconClassName: 'bg-[#c26a12] text-white',
-        cardClassName: 'border-[#edca8c]/55 bg-[linear-gradient(145deg,#fff4e2_0%,#f9dcac_100%)] shadow-[0_14px_28px_rgba(194,106,18,0.16)]',
+        cardClassName: 'border-[#D9AF5B] bg-[linear-gradient(145deg,#fff4e2_0%,#f9dcac_100%)] shadow-[0_14px_28px_rgba(194,106,18,0.16)]',
       },
       {
         label: 'Sinh viên',
@@ -194,7 +194,7 @@ export function LecturerDashboardPage() {
         helper: 'Đang theo học các lớp',
         icon: Users,
         iconClassName: 'bg-[#6d4cc4] text-white',
-        cardClassName: 'border-[#c4afe8]/55 bg-[linear-gradient(145deg,#f2eafc_0%,#ddcef7_100%)] shadow-[0_14px_28px_rgba(109,76,196,0.16)]',
+        cardClassName: 'border-[#A990DC] bg-[linear-gradient(145deg,#f2eafc_0%,#ddcef7_100%)] shadow-[0_14px_28px_rgba(109,76,196,0.16)]',
       },
       {
         label: 'Câu đã duyệt',
@@ -202,7 +202,7 @@ export function LecturerDashboardPage() {
         helper: 'Sẵn sàng đưa vào ca thi',
         icon: CheckCircle2,
         iconClassName: 'bg-[#16836a] text-white',
-        cardClassName: 'border-[#82cfad]/55 bg-[linear-gradient(145deg,#e8f7f1_0%,#c6ebd9_100%)] shadow-[0_14px_28px_rgba(22,131,106,0.16)]',
+        cardClassName: 'border-[#6BBF9B] bg-[linear-gradient(145deg,#e8f7f1_0%,#c6ebd9_100%)] shadow-[0_14px_28px_rgba(22,131,106,0.16)]',
       },
     ],
     [assignedCourses.length, classes, questions, semesterCode],
@@ -221,7 +221,7 @@ export function LecturerDashboardPage() {
             <span className="text-[#BDE8F5]">{user?.fullName ?? 'Giảng viên'}</span>
           </>
         }
-        description="Soạn câu hỏi luyện tập, mở ca vấn đáp trên lớp (OTP 5 phút), rồi hậu kiểm bằng chứng trước khi công bố điểm chính thức."
+        description="Soạn câu hỏi luyện tập, mở ca vấn đáp trên lớp với mã vào phòng đổi mỗi 5 phút, rồi hậu kiểm bằng chứng trước khi công bố điểm chính thức."
         extras={
           <>
             <BannerFact icon={FilePenLine}>Soạn câu hỏi luyện tập</BannerFact>
@@ -253,11 +253,11 @@ export function LecturerDashboardPage() {
               <Icon className="size-5" aria-hidden="true" />
             </span>
             <div className="min-w-0">
-              <p className="truncate text-[11px] font-bold tracking-[0.06em] text-[#5b6b84] uppercase">{label}</p>
+              <p className="truncate text-[11px] font-bold tracking-[0.06em] text-[#1E3A5F] uppercase">{label}</p>
               <strong className={cn('mt-0.5 block text-[1.65rem] leading-none font-black tracking-[-0.04em] text-[#0F2854]', isLoading && 'animate-pulse motion-reduce:animate-none')}>
                 {isLoading ? '…' : String(value).padStart(2, '0')}
               </strong>
-              <p className="mt-1 truncate text-xs font-semibold text-[#5b6b84]">{helper}</p>
+              <p className="mt-1 truncate text-xs font-semibold text-[#1E3A5F]">{helper}</p>
             </div>
           </article>
         ))}
@@ -286,7 +286,7 @@ export function LecturerDashboardPage() {
         </div>
         <div className={ds.sectionBody}>
           {isLoading ? (
-            <p className="text-sm font-semibold text-[#5b6b84]">Đang tải môn được phân công...</p>
+            <p className="text-sm font-semibold text-[#1E3A5F]">Đang tải môn được phân công...</p>
           ) : assignedCourses.length === 0 ? (
             <EmptyState
               icon={GraduationCap}
@@ -303,7 +303,7 @@ export function LecturerDashboardPage() {
                   <li
                     key={course.courseOfferingId}
                     className={cn(
-                      'group relative flex h-full flex-col overflow-hidden rounded-[22px] border border-[#82aedb]/55 transition duration-200',
+                      'group relative flex h-full flex-col overflow-hidden rounded-[22px] border border-[#9EB7D2] transition duration-200',
                       'bg-[linear-gradient(180deg,#EAF5FB_0%,#F8FBFD_22%,#FFFFFF_48%,#FFFFFF_100%)]',
                       'hover:-translate-y-0.5 hover:border-[#4988C4] hover:bg-[linear-gradient(180deg,#DCEFFA_0%,#F4FBFD_24%,#F8FBFD_52%,#F8FBFD_100%)] hover:shadow-[0_14px_28px_rgba(15,40,84,0.16)]',
                       ds.panelShadow,
@@ -331,7 +331,7 @@ export function LecturerDashboardPage() {
                       <h3 className="mt-3 line-clamp-2 text-base leading-snug font-bold text-[#0F2854] sm:text-[17px]">
                         {course.courseName}
                       </h3>
-                      <p className="mt-1.5 line-clamp-2 text-xs font-semibold text-[#5b6b84]">
+                      <p className="mt-1.5 line-clamp-2 text-xs font-semibold text-[#1E3A5F]">
                         {courseClasses.length > 0
                           ? courseClasses
                               .map((item) => item.code || item.name)

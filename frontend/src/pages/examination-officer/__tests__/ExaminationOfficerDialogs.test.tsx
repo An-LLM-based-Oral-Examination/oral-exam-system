@@ -1,3 +1,4 @@
+import { StrictMode } from 'react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -17,6 +18,13 @@ vi.mock('@/services/officialExam.service', () => ({
     getEnrollmentEstimate: vi.fn(),
     publishShift: vi.fn(),
     updateShift: vi.fn(),
+    updateShiftStatus: vi.fn(),
+  },
+}))
+
+vi.mock('@/services/proctor.service', () => ({
+  proctorService: {
+    getShiftAttendance: vi.fn(),
   },
 }))
 
@@ -68,22 +76,39 @@ describe('EO Design-System Dialogs (zero window.confirm / window.prompt)', () =>
         status: 'scheduled',
       },
     ])
-    vi.mocked(officialExamService.getShifts).mockResolvedValue([
-      {
-        id: 'shift-1',
-        sessionId: 'session-1',
-        shiftName: 'Ca 1',
-        roomLab: 'LAB-301',
-        startTime: '2026-11-20T08:00:00.000Z',
-        endTime: '2026-11-20T09:30:00.000Z',
-        proctorUserId: 'proctor-1',
-        examinerUserId: 'examiner-1',
-        examinerName: 'Giám khảo 1',
-        proctorName: 'Giám thị 1',
-        status: 'scheduled',
-        isExamPublished: false,
-      },
-    ])
+    vi.mocked(officialExamService.getShifts)
+      .mockResolvedValueOnce([
+        {
+          id: 'shift-1',
+          sessionId: 'session-1',
+          shiftName: 'Ca 1',
+          roomLab: 'LAB-301',
+          startTime: '2026-11-20T08:00:00.000Z',
+          endTime: '2026-11-20T09:30:00.000Z',
+          proctorUserId: 'proctor-1',
+          examinerUserId: 'examiner-1',
+          examinerName: 'Giám khảo 1',
+          proctorName: 'Giám thị 1',
+          status: 'scheduled',
+          isExamPublished: false,
+        },
+      ])
+      .mockResolvedValue([
+        {
+          id: 'shift-1',
+          sessionId: 'session-1',
+          shiftName: 'Ca 1',
+          roomLab: 'LAB-301',
+          startTime: '2026-11-20T08:00:00.000Z',
+          endTime: '2026-11-20T09:30:00.000Z',
+          proctorUserId: 'proctor-1',
+          examinerUserId: 'examiner-1',
+          examinerName: 'Giám khảo 1',
+          proctorName: 'Giám thị 1',
+          status: 'scheduled',
+          isExamPublished: true,
+        },
+      ])
     vi.mocked(officialExamService.getExamSets).mockResolvedValue([])
     vi.mocked(officialExamService.publishShift).mockResolvedValue({
       success: true,
@@ -102,13 +127,16 @@ describe('EO Design-System Dialogs (zero window.confirm / window.prompt)', () =>
       </MemoryRouter>,
     )
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Xuất bản đề' }, { timeout: 3000 }))
+    fireEvent.click(
+      await screen.findByRole('tab', { name: /Bước 3 · Mở ca & Giám sát/i }, { timeout: 3000 }),
+    )
+    fireEvent.click(await screen.findByRole('button', { name: 'Mở đề thi' }, { timeout: 3000 }))
     expect(confirmSpy).not.toHaveBeenCalled()
     expect(await screen.findByRole('alertdialog')).toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Xác nhận xuất bản' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Xác nhận mở đề' }))
     await waitFor(() => expect(officialExamService.publishShift).toHaveBeenCalledWith('shift-1'))
-    expect(await screen.findByRole('button', { name: 'Đã xuất bản' })).toBeDisabled()
+    expect(await screen.findByRole('button', { name: 'Đã mở đề' })).toBeDisabled()
     expect(screen.getByText('Đã lên lịch')).toBeInTheDocument()
     expect(screen.queryByText('PUBLISHED')).not.toBeInTheDocument()
     confirmSpy.mockRestore()
@@ -166,7 +194,7 @@ describe('EO Design-System Dialogs (zero window.confirm / window.prompt)', () =>
 
     render(<ExaminationOfficerDlqPage />)
 
-    const select = await screen.findByLabelText('Lọc trạng thái DLQ', {}, { timeout: 3000 })
+    const select = await screen.findByLabelText('Lọc trạng thái bài chấm', {}, { timeout: 3000 })
     const optionValues = Array.from(select.querySelectorAll('option')).map((opt) => opt.value)
     expect(optionValues).toEqual(['pending', 'resolved', 'abandoned', 'all'])
     expect(optionValues).not.toContain('failed')
@@ -222,7 +250,7 @@ describe('EO Design-System Dialogs (zero window.confirm / window.prompt)', () =>
     )
 
     expect(
-      await screen.findByText(/Bước 2 · Import Danh sách Thí sinh dự thi/i, {}, { timeout: 3000 }),
+      await screen.findByText(/Danh sách thí sinh dự thi/i, {}, { timeout: 3000 }),
     ).toBeInTheDocument()
 
     fireEvent.click(
@@ -312,6 +340,9 @@ describe('EO Design-System Dialogs (zero window.confirm / window.prompt)', () =>
       </MemoryRouter>,
     )
 
+    fireEvent.click(
+      await screen.findByRole('tab', { name: /Bước 2 · Ca thi & Chia phòng/i }, { timeout: 3000 }),
+    )
     fireEvent.click(await screen.findByRole('button', { name: 'Cập nhật ca' }, { timeout: 3000 }))
     expect(await screen.findByRole('dialog')).toBeInTheDocument()
 
@@ -515,7 +546,7 @@ describe('EO Design-System Dialogs (zero window.confirm / window.prompt)', () =>
       />,
     )
 
-    const input = screen.getByLabelText('Số lượng phòng K') as HTMLInputElement
+    const input = screen.getByLabelText('Số lượng phòng') as HTMLInputElement
     expect(input.value).toBe('1')
 
     await user.clear(input)
@@ -523,7 +554,7 @@ describe('EO Design-System Dialogs (zero window.confirm / window.prompt)', () =>
 
     await user.type(input, '15')
     expect(input.value).toBe('15')
-    expect(screen.getAllByLabelText(/^Tên phòng Lab \d+$/)).toHaveLength(15)
+    expect(screen.getAllByLabelText(/^Tên phòng \d+$/)).toHaveLength(15)
     expect(screen.getByRole('button', { name: 'Mở 15 phòng thi' })).toBeInTheDocument()
 
     // Empty blur restores current valid room count
@@ -531,25 +562,310 @@ describe('EO Design-System Dialogs (zero window.confirm / window.prompt)', () =>
     expect(input.value).toBe('')
     fireEvent.blur(input)
     expect(input.value).toBe('15')
-    expect(screen.getAllByLabelText(/^Tên phòng Lab \d+$/)).toHaveLength(15)
+    expect(screen.getAllByLabelText(/^Tên phòng \d+$/)).toHaveLength(15)
 
     // Out-of-range > 50 clamps to 50 on blur
     await user.clear(input)
     await user.type(input, '75')
     fireEvent.blur(input)
     expect(input.value).toBe('50')
-    expect(screen.getAllByLabelText(/^Tên phòng Lab \d+$/)).toHaveLength(50)
+    expect(screen.getAllByLabelText(/^Tên phòng \d+$/)).toHaveLength(50)
 
     // Out-of-range < 1 clamps to 1 on blur
     await user.clear(input)
     await user.type(input, '0')
     fireEvent.blur(input)
     expect(input.value).toBe('1')
-    expect(screen.getAllByLabelText(/^Tên phòng Lab \d+$/)).toHaveLength(1)
+    expect(screen.getAllByLabelText(/^Tên phòng \d+$/)).toHaveLength(1)
 
     // Preset button synchronizes draft input state
     await user.click(screen.getByRole('button', { name: '3' }))
     expect(input.value).toBe('3')
-    expect(screen.getAllByLabelText(/^Tên phòng Lab \d+$/)).toHaveLength(3)
+    expect(screen.getAllByLabelText(/^Tên phòng \d+$/)).toHaveLength(3)
+  })
+
+  it('M4-3 & M4-8: enables Mở khóa máy for LOCKED non-suspended tickets in BYOD dialog and reloads after updateShiftStatus', async () => {
+    const { proctorService } = await import('@/services/proctor.service')
+    vi.mocked(officialExamService.getSessions).mockResolvedValue([
+      {
+        id: 'session-1',
+        courseId: 'course-1',
+        title: 'PRN231 · FE',
+        examDate: '2099-11-20',
+        hasFollowUp: false,
+        maxFollowUpQuestions: 2,
+        examInputMode: 'VoiceOnly',
+        transcriptBufferSeconds: 60,
+        status: 'scheduled',
+      },
+    ])
+    vi.mocked(officialExamService.getShifts)
+      .mockResolvedValueOnce([
+        {
+          id: 'shift-1',
+          sessionId: 'session-1',
+          shiftName: 'Ca 1',
+          roomLab: 'LAB-301',
+          startTime: '2099-11-20T08:00:00.000Z',
+          endTime: '2099-11-20T09:30:00.000Z',
+          proctorUserId: 'proctor-1',
+          examinerUserId: 'examiner-1',
+          examinerName: 'Giám khảo 1',
+          proctorName: 'Giám thị 1',
+          status: 'scheduled',
+          isExamPublished: false,
+          assignedTicketsCount: 2,
+          maxSeats: 24,
+        },
+      ])
+      .mockResolvedValue([
+        {
+          id: 'shift-1',
+          sessionId: 'session-1',
+          shiftName: 'Ca 1',
+          roomLab: 'LAB-301',
+          startTime: '2099-11-20T08:00:00.000Z',
+          endTime: '2099-11-20T09:30:00.000Z',
+          proctorUserId: 'proctor-1',
+          examinerUserId: 'examiner-1',
+          examinerName: 'Giám khảo 1',
+          proctorName: 'Giám thị 1',
+          status: 'cancelled',
+          isExamPublished: false,
+          assignedTicketsCount: 0,
+          maxSeats: 24,
+        },
+      ])
+    vi.mocked(officialExamService.getExamSets).mockResolvedValue([])
+    vi.mocked(officialExamService.updateShiftStatus).mockResolvedValue({
+      id: 'shift-1',
+      sessionId: 'session-1',
+      shiftName: 'Ca 1',
+      roomLab: 'LAB-301',
+      startTime: '2099-11-20T08:00:00.000Z',
+      endTime: '2099-11-20T09:30:00.000Z',
+      proctorUserId: 'proctor-1',
+      examinerUserId: 'examiner-1',
+      examinerName: 'Giám khảo 1',
+      proctorName: 'Giám thị 1',
+      status: 'cancelled',
+    })
+    vi.mocked(proctorService.getShiftAttendance).mockResolvedValue({
+      shiftId: 'shift-1',
+      shiftName: 'Ca 1',
+      roomLab: 'LAB-301',
+      shiftStatus: 'in_progress',
+      startTime: '2099-11-20T08:00:00.000Z',
+      endTime: '2099-11-20T09:30:00.000Z',
+      totalSeats: 24,
+      assignedTicketsCount: 2,
+      checkedInCount: 2,
+      inProgressCount: 1,
+      submittedCount: 1,
+      suspendedCount: 0,
+      seats: [
+        {
+          seatNumber: 1,
+          ticketId: 'ticket-locked-1',
+          studentId: 'stu-1',
+          studentCode: 'SE170001',
+          fullName: 'SV Auto-Lock',
+          isOccupied: true,
+          isCheckedIn: true,
+          status: 'LOCKED',
+          isSuspended: false,
+          suspensionReason: null,
+          ipAddress: null,
+          checkedInAt: null,
+          submittedAt: null,
+          deviceId: 'BYOD-01',
+          deviceUnlockCount: 0,
+        },
+        {
+          seatNumber: 2,
+          ticketId: 'ticket-submitted-2',
+          studentId: 'stu-2',
+          studentCode: 'SE170002',
+          fullName: 'SV Đã Nộp',
+          isOccupied: true,
+          isCheckedIn: true,
+          status: 'SUBMITTED',
+          isSuspended: false,
+          suspensionReason: null,
+          ipAddress: null,
+          checkedInAt: null,
+          submittedAt: '2099-11-20T08:30:00.000Z',
+          deviceId: 'BYOD-02',
+          deviceUnlockCount: 0,
+        },
+      ],
+    })
+
+    render(
+      <MemoryRouter initialEntries={['/examination-officer/exams/session-1']}>
+        <Routes>
+          <Route
+            path="/examination-officer/exams/:sessionId"
+            element={<ExaminationOfficerExamDetailPage />}
+          />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    fireEvent.click(
+      await screen.findByRole('tab', { name: /Bước 3 · Mở ca & Giám sát/i }, { timeout: 3000 }),
+    )
+    fireEvent.click(await screen.findByRole('button', { name: /Thiết bị dự thi/i }, { timeout: 3000 }))
+    const unlockButtons = await screen.findAllByRole('button', { name: 'Mở khóa máy' })
+    expect(unlockButtons[0]).toBeEnabled()
+    expect(unlockButtons[1]).toBeDisabled()
+    const closeButtons = screen.getAllByRole('button', { name: 'Đóng' })
+    fireEvent.click(closeButtons[closeButtons.length - 1])
+
+    fireEvent.click(screen.getByRole('button', { name: 'Đổi trạng thái' }))
+    fireEvent.change(await screen.findByLabelText(/Trạng thái mới/i), {
+      target: { value: 'cancelled' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Cập nhật trạng thái' }))
+
+    await waitFor(() =>
+      expect(officialExamService.updateShiftStatus).toHaveBeenCalledWith('shift-1', 'cancelled'),
+    )
+    await waitFor(() => expect(officialExamService.getShifts).toHaveBeenCalledTimes(2))
+    expect(await screen.findByText('Đã hủy')).toBeInTheDocument()
+
+    // Verify Step 4 tab shows grade publication link without long vertical scrolling
+    fireEvent.click(screen.getByRole('tab', { name: /Bước 4 · Điểm & Công bố/i }))
+    expect(await screen.findByRole('link', { name: /Công bố điểm/i })).toHaveAttribute(
+      'href',
+      '/examination-officer/grades/shift-1',
+    )
+  })
+
+  it('BatchShiftCreatorModal autoFillStaff stays pure under React.StrictMode, reports shortages, and accepts 1..40 seats', async () => {
+    render(
+      <StrictMode>
+        <BatchShiftCreatorModal
+          open
+          sessionId="session-1"
+          defaultExamDate="2026-11-20"
+          recommendedRooms={2}
+          proctors={[
+            { userId: 'proctor-1', fullName: 'Giám thị 1', detail: 'gt1@fe.edu.vn' },
+            { userId: 'proctor-2', fullName: 'Giám thị 2', detail: 'gt2@fe.edu.vn' },
+          ]}
+          examiners={[
+            { userId: 'examiner-1', fullName: 'Giám khảo 1', detail: 'gk1@fe.edu.vn' },
+          ]}
+          onClose={vi.fn()}
+          onCreated={vi.fn()}
+        />
+      </StrictMode>,
+    )
+
+    // StrictMode double-invokes state updaters; autoFillStaff must still assign room 1 and room 2 accurately
+    fireEvent.click(screen.getByRole('button', { name: /Tự điền nhanh Giám thị & Giám khảo/i }))
+
+    expect((screen.getByLabelText('Giám thị phòng 1') as HTMLSelectElement).value).toBe('proctor-1')
+    expect((screen.getByLabelText('Giám thị phòng 2') as HTMLSelectElement).value).toBe('proctor-2')
+    expect((screen.getByLabelText('Giám khảo phòng 1') as HTMLSelectElement).value).toBe('examiner-1')
+    expect((screen.getByLabelText('Giám khảo phòng 2') as HTMLSelectElement).value).toBe('')
+    expect(
+      screen.getByText(/Đã tự điền 3 vị trí\. Còn 1 vị trí chưa đủ Giám thị\/Giám khảo/i),
+    ).toBeInTheDocument()
+
+    // Verify capacity upper bound is 40 seats (not 24)
+    const seatInput1 = screen.getByLabelText('Sức chứa phòng 1') as HTMLInputElement
+    expect(seatInput1.max).toBe('40')
+    fireEvent.change(seatInput1, { target: { value: '36' } })
+    expect(seatInput1.value).toBe('36')
+  })
+
+  it('ExaminationOfficerExamDetailPage preserves ?step= across reload and clears stale state + closes dialogs + resets step when switching sessionId', async () => {
+    const feSession = {
+      id: 'session-fe',
+      courseId: 'course-1',
+      semesterId: 'sem-1',
+      examAttemptType: 'FE' as const,
+      title: 'PRN231 · Thi lần 1',
+      examDate: '2099-11-20',
+      hasFollowUp: false,
+      maxFollowUpQuestions: 2,
+      examInputMode: 'VoiceOnly',
+      transcriptBufferSeconds: 60,
+      status: 'scheduled',
+    }
+    const reSession = {
+      id: 'session-re',
+      courseId: 'course-1',
+      semesterId: 'sem-1',
+      examAttemptType: 'RE' as const,
+      title: 'PRN231 · Thi lại',
+      examDate: '2099-12-05',
+      hasFollowUp: false,
+      maxFollowUpQuestions: 2,
+      examInputMode: 'VoiceOnly',
+      transcriptBufferSeconds: 60,
+      status: 'scheduled',
+    }
+    vi.mocked(officialExamService.getSessions).mockResolvedValue([feSession, reSession])
+    vi.mocked(officialExamService.getShifts).mockImplementation(async (params) =>
+      params?.sessionId === 'session-fe'
+        ? [
+            {
+              id: 'shift-fe-1',
+              sessionId: 'session-fe',
+              shiftName: 'Ca FE 1',
+              roomLab: 'Phòng FE-101',
+              startTime: '2099-11-20T08:00:00.000Z',
+              endTime: '2099-11-20T09:30:00.000Z',
+              proctorUserId: 'p1',
+              examinerUserId: 'e1',
+              proctorName: 'Giám thị FE',
+              examinerName: 'Giám khảo FE',
+              status: 'scheduled',
+              isExamPublished: false,
+              maxSeats: 24,
+            },
+          ]
+        : [],
+    )
+    vi.mocked(officialExamService.getExamSets).mockResolvedValue([])
+
+    // 1. Mount directly at ?step=3 -> restores Step 3 immediately (F5 behavior)
+    render(
+      <MemoryRouter initialEntries={['/examination-officer/exams/session-fe?step=3']}>
+        <Routes>
+          <Route
+            path="/examination-officer/exams/:sessionId"
+            element={<ExaminationOfficerExamDetailPage />}
+          />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    expect(
+      await screen.findByRole('button', { name: 'Mở đề thi' }, { timeout: 3000 }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('tab', { name: /Bước 3 · Mở ca & Giám sát/i }),
+    ).toHaveAttribute('aria-selected', 'true')
+
+    // Open a dialog on session-fe, then switch via Thi lại tab to session-re
+    fireEvent.click(screen.getByRole('button', { name: 'Đổi trạng thái' }))
+    expect(await screen.findByRole('dialog')).toBeInTheDocument()
+
+    // Click sibling attempt tab "Thi lại" (navigates to /examination-officer/exams/session-re without ?step=)
+    fireEvent.click(screen.getByRole('tab', { name: /Thi lại/i }))
+
+    // Dialog closes, step resets to Step 1, and old FE shift disappears
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(
+      await screen.findByRole('heading', { name: 'PRN231 · Thi lại' }, { timeout: 3000 }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('tab', { name: /Bước 1 · Chuẩn bị đề & Thí sinh/i }),
+    ).toHaveAttribute('aria-selected', 'true')
+    expect(screen.queryByText('Ca FE 1')).not.toBeInTheDocument()
   })
 })

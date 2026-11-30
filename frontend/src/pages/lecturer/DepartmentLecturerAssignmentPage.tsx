@@ -227,7 +227,7 @@ export function DepartmentLecturerAssignmentPage({
         </p>
       )}
       {loading ? (
-        <p role="status" className="flex items-center justify-center gap-2 p-5 text-sm text-[#5b6b84]">
+        <p role="status" className="flex items-center justify-center gap-2 p-5 text-sm text-[#1E3A5F]">
           <LoaderCircle className="size-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />
           Đang tải môn phụ trách…
         </p>
@@ -300,7 +300,7 @@ export function DepartmentLecturerAssignmentPage({
                   type="button"
                   aria-label="Xóa tìm kiếm"
                   disabled={saving || loadingAssignments}
-                  className="absolute top-1/2 right-2 grid size-7 -translate-y-1/2 place-items-center rounded-md text-[#5b6b84] hover:bg-[#E7F3FB] hover:text-[#1C4D8D]"
+                  className="absolute top-1/2 right-2 grid size-7 -translate-y-1/2 place-items-center rounded-md text-[#1E3A5F] hover:bg-[#E7F3FB] hover:text-[#1C4D8D]"
                   onClick={() => {
                     setLookup({ search: '', delay: SEARCH_DELAY_MS })
                     setCandidates([])
@@ -330,11 +330,11 @@ export function DepartmentLecturerAssignmentPage({
                       'w-full rounded-xl border px-3 py-2.5 text-left transition',
                       selectedLecturerId === row.id
                         ? 'border-[#4988C4] bg-[#E7F3FB]'
-                        : 'border-transparent bg-[#F8FBFD] hover:border-[#82aedb]/55',
+                        : 'border-[#7290B0] bg-[#F8FBFD] hover:border-[#4988C4]',
                     )}
                   >
                     <span className="block text-sm font-bold text-[#0F2854]">{row.fullName}</span>
-                    <span className="block text-xs [overflow-wrap:anywhere] text-[#5b6b84]">{row.email}</span>
+                    <span className="block text-xs [overflow-wrap:anywhere] text-[#1E3A5F]">{row.email}</span>
                   </button>
                 ))}
               </div>
@@ -411,7 +411,7 @@ export function DepartmentLecturerAssignmentPage({
                   <UserRoundPlus className="size-4" aria-hidden="true" /> Thêm phân công
                 </button>} />
             ) : (
-              <ul aria-label="Giảng viên được phân công" className="divide-y divide-[#82aedb]/55">
+              <ul aria-label="Giảng viên được phân công" className="divide-y divide-[#CBD8E6]">
                 {assigned.map((row) => (
                   <li
                     key={row.lecturerId}
@@ -423,11 +423,11 @@ export function DepartmentLecturerAssignmentPage({
                     </span>
                       <p className="text-base font-bold [overflow-wrap:anywhere] text-[#0F2854]">{row.fullName}</p>
                     </div>
-                    <p className="min-w-0 text-sm [overflow-wrap:anywhere] text-[#5b6b84]">{row.email}</p>
+                    <p className="min-w-0 text-sm [overflow-wrap:anywhere] text-[#1E3A5F]">{row.email}</p>
                     <RosterDate label="Ngày phân công" value={row.assignedAt} />
                     <button
                       type="button"
-                      className={cn(ds.outlineButton, 'ml-auto h-9 shrink-0 border-[#e8a8b5] bg-[#fff7f8] px-3 text-xs text-[#c2415b] hover:border-[#c2415b] hover:bg-[#ffe9ed] focus-visible:outline-[#c2415b]')}
+                      className={cn(ds.outlineButton, 'ml-auto h-9 shrink-0 border-rose-500 bg-[#fff7f8] px-3 text-xs text-[#b8344b] hover:border-[#b8344b] hover:bg-[#ffe9ed] focus-visible:outline-[#b8344b]')}
                       disabled={disabled}
                       aria-label={`Gỡ phân công ${row.fullName}`}
                       onClick={() =>

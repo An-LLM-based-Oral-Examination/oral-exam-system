@@ -36,6 +36,49 @@ function formatDeviceShort(deviceId?: string | null) {
   return deviceId.length > 14 ? `${deviceId.slice(0, 12)}…` : deviceId
 }
 
+function formatShiftStatusLabel(status?: string | null) {
+  const normalized = (status ?? '').trim().toUpperCase()
+  if (normalized === 'SCHEDULED') return 'Chưa bắt đầu'
+  if (normalized === 'IN_PROGRESS' || normalized === 'ACTIVE') return 'Đang diễn ra'
+  if (normalized === 'COMPLETED' || normalized === 'CLOSED') return 'Đã kết thúc'
+  if (normalized === 'PUBLISHED') return 'Đã công bố điểm'
+  return status || 'Chưa xác định'
+}
+
+function formatTicketStatusLabel(status?: string | null) {
+  const normalized = (status ?? '').trim().toUpperCase()
+  if (!normalized || normalized === 'SCHEDULED') return 'Chưa vào thi'
+  if (normalized === 'IN_PROGRESS') return 'Đang thi'
+  if (normalized === 'SUBMITTED') return 'Đã nộp bài'
+  if (normalized === 'AI_GRADED') return 'Đã chấm sơ bộ'
+  if (normalized === 'AUDITED') return 'Đã hậu kiểm'
+  if (normalized === 'PUBLISHED') return 'Đã công bố'
+  if (normalized === 'LOCKED') return 'Đã khóa'
+  return status || 'Chưa vào thi'
+}
+
+function formatSeverityLabel(severity?: string | null) {
+  const normalized = (severity ?? '').trim().toUpperCase()
+  if (normalized === 'LOW') return 'Thấp'
+  if (normalized === 'MEDIUM') return 'Trung bình'
+  if (normalized === 'HIGH') return 'Cao'
+  if (normalized === 'CRITICAL') return 'Nghiêm trọng'
+  return severity || 'Trung bình'
+}
+
+function formatEventTypeLabel(eventType?: string | null) {
+  const normalized = (eventType ?? '').trim().toUpperCase()
+  if (normalized === 'WINDOW_BLUR') return 'Rời màn hình thi'
+  if (normalized === 'TAB_SWITCH_OR_BLUR') return 'Chuyển cửa sổ / rời màn hình'
+  if (normalized === 'PROCTOR_REPORTED_VIOLATION') return 'Vi phạm quy chế'
+  if (normalized === 'UNAUTHORIZED_DEVICE') return 'Thiết bị / tài liệu cấm'
+  if (normalized === 'IDENTITY_MISMATCH') return 'Sai lệch giấy tờ'
+  if (normalized === 'FULLSCREEN_EXIT') return 'Thoát toàn màn hình'
+  if (normalized === 'MULTI_DISPLAY') return 'Phát hiện nhiều màn hình'
+  if (normalized === 'VM_DETECTED') return 'Phát hiện máy ảo'
+  return eventType || 'Cảnh báo giám sát'
+}
+
 export function ProctorAttendancePage() {
   const { user } = useAuth()
   const [availableShifts, setAvailableShifts] = useState<ExamShift[]>([])
@@ -221,7 +264,7 @@ export function ProctorAttendancePage() {
         details: violationDetails.trim(),
       })
       setNotice(
-        `Đã ghi nhận biên bản vi phạm tại ghế #${selectedSeat.seatNumber} vào exam_anti_cheat_logs.`,
+        `Đã ghi nhận biên bản vi phạm tại ghế #${selectedSeat.seatNumber} vào nhật ký giám sát phòng thi.`,
       )
       setViolationDetails('')
       await loadAttendanceFor(shiftId)
@@ -238,7 +281,7 @@ export function ProctorAttendancePage() {
       suspendReason.trim().length < 10 ? 'Lý do đình chỉ cần ít nhất 10 ký tự.' : ''
     const countError =
       !Number.isInteger(blurViolationCount) || blurViolationCount < 0
-        ? 'Số lần blur phải là số nguyên không âm.'
+        ? 'Số lần rời màn hình phải là số nguyên không âm.'
         : ''
     setSuspendReasonError(reasonError)
     setBlurCountError(countError)
@@ -309,24 +352,24 @@ export function ProctorAttendancePage() {
       <LecturerPageBanner
         icon={MonitorCheck}
         eyebrow={
-          seatCapacity ? `Giám thị phòng Lab (${seatCapacity} ghế)` : 'Giám thị phòng Lab'
+          seatCapacity ? `Giám thị phòng thi · ${seatCapacity} ghế` : 'Giám thị phòng thi'
         }
         title="Điểm danh & Báo cáo vi phạm phòng thi"
         description={
           seatCapacity
-            ? `Giám thị đối chiếu trực tiếp thẻ SV/CCCD điểm danh STT (SeatNumber 1–${seatCapacity}, không lưu CCCD trên trình duyệt), giám sát thiết bị BYOD & cảnh báo Anti-Cheat thời gian thực.`
-            : 'Chọn ca thi được phân công để đối chiếu thẻ SV/CCCD, theo dõi sơ đồ ghế phòng Lab (1–40 ghế) và nhận cảnh báo Anti-Cheat thời gian thực.'
+            ? `Giám thị đối chiếu thẻ sinh viên/CCCD để điểm danh theo số ghế (1–${seatCapacity}), giám sát máy tính dự thi và ghi nhận vi phạm trong phòng thi.`
+            : 'Chọn ca thi được phân công để đối chiếu thẻ sinh viên/CCCD, theo dõi sơ đồ ghế phòng thi và nhận cảnh báo giám sát trực tiếp.'
         }
         extras={
           <>
             <BannerFact icon={Armchair}>
-              {seatCapacity ? `Sơ đồ ${seatCapacity} ghế Lab` : 'Sơ đồ ghế Lab (1–40 ghế)'}
+              {seatCapacity ? `Sơ đồ ${seatCapacity} ghế Lab` : 'Sơ đồ ghế phòng thi'}
             </BannerFact>
             <BannerFact icon={UserCheck} tone="green">
               Điểm danh thẻ SV/CCCD
             </BannerFact>
             <BannerFact icon={ShieldAlert} tone="violet">
-              Cảnh báo Anti-Cheat Live
+              Cảnh báo giám sát trực tiếp
             </BannerFact>
           </>
         }
@@ -364,7 +407,7 @@ export function ProctorAttendancePage() {
             <option value="">
               {loadingShifts
                 ? 'Đang tải danh sách ca thi được phân công…'
-                : 'Chọn ca thi phòng Lab'}
+                : 'Chọn ca thi phòng thi'}
             </option>
             {shiftId && !hasCurrentShiftInList ? (
               <option value={shiftId}>
@@ -373,7 +416,7 @@ export function ProctorAttendancePage() {
             ) : null}
             {availableShifts.map((shift) => (
               <option key={shift.id} value={shift.id}>
-                {shift.shiftName} · {shift.roomLab} ({shift.status})
+                {shift.shiftName} · {shift.roomLab} · {formatShiftStatusLabel(shift.status)}
               </option>
             ))}
           </select>
@@ -415,9 +458,9 @@ export function ProctorAttendancePage() {
             ].map(([label, value]) => (
               <div
                 key={String(label)}
-                className="rounded-2xl border border-[#82aedb]/55 bg-white p-4"
+                className="rounded-2xl border border-[#9EB7D2] bg-white p-4"
               >
-                <p className="text-xs font-bold text-[#708097]">{label}</p>
+                <p className="text-xs font-bold text-[#1E3A5F]">{label}</p>
                 <p className="mt-2 font-mono text-2xl font-black text-[#0F2854]">{value}</p>
               </div>
             ))}
@@ -428,7 +471,7 @@ export function ProctorAttendancePage() {
               icon={UserCheck}
               title={`${monitor.shiftName} · ${monitor.roomLab}`}
               badge={`${monitor.assignedTicketsCount}/${monitor.totalSeats} ghế`}
-              hint={`Điểm danh ghế Lab (1–${monitor.totalSeats}) · Còn trống ${Math.max(0, monitor.totalSeats - monitor.assignedTicketsCount)} ghế · trạng thái: ${monitor.shiftStatus}`}
+              hint={`Điểm danh số ghế 1–${monitor.totalSeats} · Còn trống ${Math.max(0, monitor.totalSeats - monitor.assignedTicketsCount)} ghế · Trạng thái: ${formatShiftStatusLabel(monitor.shiftStatus)}`}
               action={
                 <div className="flex flex-wrap items-center gap-2">
                   <span
@@ -442,7 +485,7 @@ export function ProctorAttendancePage() {
                   >
                     <Radio className="mr-1 inline size-3" />
                     {antiCheatHub.status === 'connected'
-                      ? 'Anti-Cheat Live'
+                      ? 'Giám sát trực tiếp'
                       : antiCheatHub.status === 'reconnecting'
                         ? 'Đang kết nối lại'
                         : 'Đồng bộ dự phòng'}
@@ -479,14 +522,14 @@ export function ProctorAttendancePage() {
                     className={cn(
                       'min-h-32 rounded-2xl border p-3 text-left transition hover:-translate-y-0.5',
                       seat.isSuspended
-                        ? 'border-[#f0c5c9] bg-[#fff5f6]'
+                        ? 'border-rose-500 bg-[#fff5f6]'
                         : hasAlert
-                          ? 'border-[#e5989b] bg-[#fff5f6]'
+                          ? 'border-rose-500 bg-[#fff5f6]'
                           : seat.isCheckedIn
-                            ? 'border-[#b7e4cf] bg-[#effaf6]'
+                            ? 'border-emerald-600 bg-[#effaf6]'
                             : seat.isOccupied
-                              ? 'border-[#ead9ae] bg-[#fff9ec]'
-                              : 'border-[#82aedb]/55 bg-white',
+                              ? 'border-amber-600 bg-[#fff9ec]'
+                              : 'border-[#7290B0] bg-white',
                     )}
                   >
                     <div className="flex items-center justify-between gap-1">
@@ -502,25 +545,25 @@ export function ProctorAttendancePage() {
                         {seat.isSuspended ? (
                           <AlertTriangle className="size-4 text-[#b8404b]" />
                         ) : seat.isCheckedIn ? (
-                          <CheckCircle2 className="size-4 text-[#16836a]" />
+                          <CheckCircle2 className="size-4 text-[#0f765b]" />
                         ) : (
-                          <UserX className="size-4 text-[#9aa8ba]" />
+                          <UserX className="size-4 text-[#1E3A5F]" />
                         )}
                       </div>
                     </div>
                     <p className="mt-2.5 truncate text-xs font-bold text-[#0F2854]">
                       {seat.fullName || 'Ghế trống'}
                     </p>
-                    <p className="mt-1 truncate font-mono text-[10px] text-[#718298]">
+                    <p className="mt-1 truncate font-mono text-[10px] text-[#1E3A5F]">
                       {seat.studentCode || 'Chưa cấp vé'}
                     </p>
                     {seat.isOccupied ? (
                       <>
                         <p className="mt-1 truncate text-[10px] font-semibold text-[#245997]">
-                          Đề: {seat.setCode || '—'} · {seat.status || 'SCHEDULED'}
+                          Đề: {seat.setCode || '—'} · {formatTicketStatusLabel(seat.status)}
                         </p>
                         <p
-                          className="mt-1 flex items-center gap-1 truncate font-mono text-[10px] text-[#5b6b84]"
+                          className="mt-1 flex items-center gap-1 truncate font-mono text-[10px] text-[#1E3A5F]"
                           title={seat.deviceId ?? undefined}
                         >
                           <Laptop className="size-3 shrink-0" />
@@ -534,19 +577,19 @@ export function ProctorAttendancePage() {
             </div>
           </section>
 
-          <section className={ds.section} aria-label="Cảnh báo chống gian lận thời gian thực">
+          <section className={ds.section} aria-label="Cảnh báo giám sát phòng thi trực tiếp">
             <SectionHeader
               icon={ShieldAlert}
-              title="Cảnh báo Anti-Cheat thời gian thực"
+              title="Cảnh báo giám sát trực tiếp"
               badge={antiCheatHub.alerts.length}
-              hint="Nhận sự kiện trực tiếp từ /hubs/anti-cheat khi thí sinh thoát toàn màn hình hoặc vi phạm Kiosk."
+              hint="Nhận cảnh báo trực tiếp khi thí sinh thoát toàn màn hình hoặc vi phạm quy chế làm bài."
             />
             {antiCheatHub.alerts.length === 0 ? (
-              <div className="p-4 text-xs font-medium text-[#687a91]">
-                Chưa có cảnh báo chống gian lận thời gian thực trong ca thi này.
+              <div className="p-4 text-xs font-medium text-[#1E3A5F]">
+                Chưa có cảnh báo vi phạm trực tiếp trong ca thi này.
               </div>
             ) : (
-              <ul className="divide-y divide-[#d9e8f2] px-4 py-2">
+              <ul className="divide-y divide-[#CBD8E6] px-4 py-2">
                 {antiCheatHub.alerts.slice(0, 12).map((alert) => (
                   <li
                     key={alert.clientEventId || alert.id}
@@ -556,9 +599,11 @@ export function ProctorAttendancePage() {
                       <strong className="text-[#0F2854]">
                         {alert.studentCode || alert.studentId} · {alert.studentName || 'Thí sinh'}
                       </strong>{' '}
-                      <span className="font-mono text-[#52657d]">[{alert.eventType}]</span>
+                      <span className="font-semibold text-[#1E3A5F]">
+                        [{formatEventTypeLabel(alert.eventType)}]
+                      </span>
                       {alert.details ? (
-                        <span className="ml-2 text-[#5b6b84]">— {alert.details}</span>
+                        <span className="ml-2 text-[#1E3A5F]">— {alert.details}</span>
                       ) : null}
                     </div>
                     <div className="flex items-center gap-2">
@@ -570,9 +615,9 @@ export function ProctorAttendancePage() {
                             : 'rounded-full border border-[#ead9ae] bg-[#fff9ec] px-2.5 py-1 text-xs font-bold text-[#8a5d17]'
                         }
                       >
-                        {alert.severity} · Lần {alert.violationCount}
+                        {formatSeverityLabel(alert.severity)} · Lần {alert.violationCount}
                       </span>
-                      <span className="font-mono text-[11px] text-[#7c8ca1]">
+                      <span className="font-mono text-[11px] text-[#1E3A5F]">
                         {new Date(alert.occurredAt).toLocaleTimeString('vi-VN')}
                       </span>
                     </div>
@@ -583,16 +628,16 @@ export function ProctorAttendancePage() {
           </section>
 
           {selectedSeat?.ticketId && (
-            <section className="space-y-4 rounded-2xl border border-[#82aedb]/55 bg-white p-5">
+            <section className="space-y-4 rounded-2xl border border-[#9EB7D2] bg-white p-5">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h2 className="font-bold text-[#0F2854]">
                     Ghế #{selectedSeat.seatNumber} ·{' '}
                     {selectedSeat.fullName || selectedSeat.studentCode}
                   </h2>
-                  <p className="mt-1 text-xs text-[#687a91]">
+                  <p className="mt-1 text-xs text-[#1E3A5F]">
                     MSSV: {selectedSeat.studentCode || '—'} · Trạng thái:{' '}
-                    {selectedSeat.status || 'SCHEDULED'} · Thiết bị:{' '}
+                    {formatTicketStatusLabel(selectedSeat.status)} · Thiết bị:{' '}
                     {selectedSeat.deviceId || 'Chưa gắn'} · Vi phạm:{' '}
                     {Math.max(
                       selectedSeat.violationCount ?? 0,
@@ -626,7 +671,7 @@ export function ProctorAttendancePage() {
               {canRecordAttendance && (
                 <div className="rounded-xl border border-[#d6e4f2] bg-[#f8fbfd] p-4">
                   <h3 className="text-xs font-bold tracking-wider text-[#1C4D8D] uppercase">
-                    Đổi ghế trong phạm vi sức chứa ca thi (1–{monitor.totalSeats})
+                    Đổi số ghế trong ca thi · 1–{monitor.totalSeats}
                   </h3>
                   <div className="mt-3 flex flex-wrap items-start gap-3">
                     <label
@@ -663,10 +708,10 @@ export function ProctorAttendancePage() {
               {canRecordAttendance && (
                 <div className="rounded-xl border border-[#d6e4f2] bg-[#f8fbfd] p-4">
                   <h3 className="text-xs font-bold tracking-wider text-[#1C4D8D] uppercase">
-                    Báo cáo vi phạm quy chế phòng thi (Lưu vào exam_anti_cheat_logs)
+                    Báo cáo vi phạm quy chế phòng thi
                   </h3>
                   <div className="mt-3 grid gap-3 sm:grid-cols-[180px_140px_1fr_auto] sm:items-start">
-                    <label className="text-xs font-bold text-[#63758e]">
+                    <label className="text-xs font-bold text-[#1E3A5F]">
                       Loại vi phạm
                       <select
                         className={cn(ds.field, 'mt-1')}
@@ -676,23 +721,23 @@ export function ProctorAttendancePage() {
                         <option value="PROCTOR_REPORTED_VIOLATION">
                           Vi phạm quy chế phòng thi
                         </option>
-                        <option value="TAB_SWITCH_OR_BLUR">Chuyển tab / thoát Kiosk</option>
+                        <option value="TAB_SWITCH_OR_BLUR">Chuyển cửa sổ / rời màn hình thi</option>
                         <option value="UNAUTHORIZED_DEVICE">
                           Sử dụng tài liệu / thiết bị cấm
                         </option>
                         <option value="IDENTITY_MISMATCH">Sai lệch thẻ SV / CCCD</option>
                       </select>
                     </label>
-                    <label className="text-xs font-bold text-[#63758e]">
+                    <label className="text-xs font-bold text-[#1E3A5F]">
                       Mức độ
                       <select
                         className={cn(ds.field, 'mt-1')}
                         value={violationSeverity}
                         onChange={(event) => setViolationSeverity(event.target.value)}
                       >
-                        <option value="MEDIUM">MEDIUM</option>
-                        <option value="HIGH">HIGH</option>
-                        <option value="CRITICAL">CRITICAL</option>
+                        <option value="MEDIUM">Trung bình</option>
+                        <option value="HIGH">Cao</option>
+                        <option value="CRITICAL">Nghiêm trọng</option>
                       </select>
                     </label>
                     <label className={fieldLabelClass(Boolean(violationDetailsError))}>
@@ -708,7 +753,7 @@ export function ProctorAttendancePage() {
                           setViolationDetails(event.target.value)
                           if (violationDetailsError) setViolationDetailsError('')
                         }}
-                        placeholder="Mô tả hành vi vi phạm tại máy trạm..."
+                        placeholder="Mô tả hành vi vi phạm trong phòng thi..."
                         aria-invalid={Boolean(violationDetailsError)}
                       />
                       <FieldError message={violationDetailsError} />
@@ -728,7 +773,7 @@ export function ProctorAttendancePage() {
               {canSuspendTicket && (
                 <div className="grid gap-3 border-t border-[#e8edf3] pt-4 sm:grid-cols-[1fr_auto_auto] sm:items-start">
                   <label className={fieldLabelClass(Boolean(suspendReasonError))}>
-                    Lý do đình chỉ vé thi (Thẩm quyền Cán bộ Khảo thí)
+                    Lý do đình chỉ vé thi
                     <input
                       className={cn(ds.field, 'mt-1', suspendReasonError && fieldInvalidClass)}
                       value={suspendReason}
@@ -736,13 +781,13 @@ export function ProctorAttendancePage() {
                         setSuspendReason(event.target.value)
                         if (suspendReasonError) setSuspendReasonError('')
                       }}
-                      placeholder="Ví dụ: blur quá 3 lần hoặc gian lận nghiêm trọng"
+                      placeholder="Ví dụ: rời màn hình quá 3 lần hoặc vi phạm quy chế nghiêm trọng"
                       aria-invalid={Boolean(suspendReasonError)}
                     />
                     <FieldError message={suspendReasonError} />
                   </label>
                   <label className={fieldLabelClass(Boolean(blurCountError))}>
-                    Số lần blur
+                    Số lần rời màn hình
                     <input
                       type="number"
                       min="0"
@@ -773,7 +818,7 @@ export function ProctorAttendancePage() {
         <EmptyState
           icon={Armchair}
           title="Chưa mở ca điểm danh"
-          description="Chọn ca thi phòng Lab được phân công ở thanh phía trên để xem sơ đồ ghế phòng Lab và điểm danh."
+          description="Chọn ca thi được phân công ở thanh phía trên để xem sơ đồ ghế phòng thi và điểm danh."
         />
       )}
     </div>

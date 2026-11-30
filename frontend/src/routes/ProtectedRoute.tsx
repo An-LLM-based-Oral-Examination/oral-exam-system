@@ -29,13 +29,13 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({ allowedRoles }) 
 
     return (
       <div role="alert" className="flex min-h-[60vh] items-center justify-center p-6">
-        <div className="w-full max-w-md space-y-4 rounded-2xl border border-[#82aedb]/55 bg-white p-6 text-center shadow-[0_14px_32px_rgba(15,40,84,0.08)]">
+        <div className="w-full max-w-md space-y-4 rounded-2xl border border-[#9EB7D2] bg-white p-6 text-center shadow-[0_14px_32px_rgba(15,40,84,0.08)]">
           <p className="text-sm font-semibold text-[#0F2854]">{authError}</p>
           <div className="flex flex-wrap items-center justify-center gap-2.5">
             <button
               type="button"
               onClick={retryAuthentication}
-              className="inline-flex min-h-10 items-center justify-center rounded-xl border border-[#82aedb] bg-white px-4 py-2 text-sm font-semibold text-[#1C4D8D] transition hover:bg-[#E7F3FB]"
+              className="inline-flex min-h-10 items-center justify-center rounded-xl border border-[#4988C4] bg-white px-4 py-2 text-sm font-semibold text-[#1C4D8D] transition hover:bg-[#E7F3FB]"
             >
               Thử lại
             </button>

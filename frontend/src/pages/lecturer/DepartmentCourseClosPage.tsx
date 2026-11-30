@@ -145,7 +145,7 @@ export default function DepartmentCourseClosPage({
     {!managedCourse && <header className={cn(ds.section, ds.sectionHeader)}>
       <div className={ds.sectionTitleRow}>
         <span className={ds.sectionIconWrap}><BookOpenCheck className={ds.sectionIcon} /></span>
-        <h1 className={ds.sectionTitle}>Chuẩn đầu ra môn học (CLO)</h1>
+        <h1 className={ds.sectionTitle}>Chuẩn đầu ra môn học</h1>
       </div>
       <p className={ds.sectionHint}>Quản lý các chuẩn đầu ra được câu hỏi và cấu trúc đề tham chiếu.</p>
     </header>}
@@ -196,7 +196,7 @@ export default function DepartmentCourseClosPage({
             action={<button type="button" className={ds.primaryButton} disabled={busy} onClick={() => startEdit()}>
               <Plus className="size-4" aria-hidden="true" /> Thêm CLO
             </button>} />
-        : <ul aria-label="Danh sách CLO" className="divide-y divide-[#82aedb]/55">
+        : <ul aria-label="Danh sách CLO" className="divide-y divide-[#CBD8E6]">
             {clos.map((clo) => {
               const createdAt = new Date(clo.createdAt)
 
@@ -204,20 +204,20 @@ export default function DepartmentCourseClosPage({
               <li key={clo.id} className="flex flex-wrap items-center gap-3 py-4 transition-colors hover:bg-[#F4FBFD] lg:grid lg:grid-cols-[minmax(0,1fr)_140px_auto]">
                 <div className="min-w-0 basis-full [overflow-wrap:anywhere] lg:pr-12">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="inline-flex rounded-lg border border-[#82aedb]/65 bg-[#E7F3FB] px-2.5 py-1 font-mono text-sm font-bold text-[#1C4D8D]">{clo.cloCode}</span>
-                    <span className={cn('rounded-full px-2 py-1 text-xs font-bold whitespace-nowrap', clo.isActive ? 'bg-[#eaf9f4] text-[#17745b]' : 'bg-[#f1f3f6] text-[#6f7c8e]')}>
+                    <span className="inline-flex rounded-lg border border-[#9EB7D2] bg-[#E7F3FB] px-2.5 py-1 font-mono text-sm font-bold text-[#1C4D8D]">{clo.cloCode}</span>
+                    <span className={cn('rounded-full px-2 py-1 text-xs font-bold whitespace-nowrap', clo.isActive ? 'bg-[#eaf9f4] text-[#17745b]' : 'bg-[#EEF3F8] text-[#1E3A5F]')}>
                       {clo.isActive ? 'Hoạt động' : 'Ngừng sử dụng'}
                     </span>
                   </div>
                   <p className="mt-2 text-sm leading-snug font-bold whitespace-pre-wrap text-[#0F2854]">{clo.description}</p>
                   {Number.isFinite(createdAt.getTime()) && (
-                    <p className="mt-1 text-xs text-[#8794a6]">
+                    <p className="mt-1 text-xs text-[#1E3A5F]">
                       Tạo ngày <time dateTime={createdAt.toISOString()}>{createdDateFormatter.format(createdAt)}</time>
                     </p>
                   )}
                 </div>
                 <div className="flex items-center gap-2 lg:block">
-                  <span className="text-xs font-semibold text-[#8995a6] lg:block">Bloom mục tiêu</span>
+                  <span className="text-xs font-semibold text-[#1E3A5F] lg:block">Bloom mục tiêu</span>
                   <span className="mt-0.5 inline-flex rounded-lg bg-[#4988C4]/16 px-2 py-1 text-xs font-bold text-[#1C4D8D]">{clo.bloomLevel}</span>
                 </div>
                 <div className="ml-auto flex shrink-0 items-center gap-2 whitespace-nowrap">
@@ -226,7 +226,7 @@ export default function DepartmentCourseClosPage({
                   </button>
                   <button
                     type="button"
-                    className={cn(button, 'h-9 border-[#e8a8b5] bg-[#fff7f8] px-3 text-xs text-[#c2415b] hover:border-[#c2415b] hover:bg-[#ffe9ed]')}
+                    className={cn(button, 'h-9 border-rose-500 bg-[#fff7f8] px-3 text-xs text-[#b8344b] hover:border-[#b8344b] hover:bg-[#ffe9ed]')}
                     aria-label={`Xóa ${clo.cloCode}`}
                     disabled={busy}
                     onClick={() => { setDeleting(clo); setError(''); setNotice('') }}
@@ -275,7 +275,7 @@ export default function DepartmentCourseClosPage({
             options={CLO_BLOOM_LEVELS.map((level) => ({ value: level, label: level }))}
             onChange={(value) => updateForm('bloomLevel', value as CloBloomLevel)}
           />
-          <p className="mt-1.5 text-xs leading-relaxed text-[#5b6b84]">Mức tư duy mà sinh viên cần đạt</p>
+          <p className="mt-1.5 text-xs leading-relaxed text-[#1E3A5F]">Mức tư duy mà sinh viên cần đạt</p>
           {fieldErrors.bloomLevel && <div role="alert"><FieldError message={fieldErrors.bloomLevel} /></div>}
         </div>
         <TextareaField label="Tên / mô tả chuẩn đầu ra" error={fieldErrors.description} wrapperClassName="sm:col-span-2"    placeholder="Nhập kiến thức hoặc năng lực sinh viên cần đạt" rows={3} maxLength={1000} required disabled={busy} value={form.description} onChange={event => updateForm('description', event.target.value)} />
@@ -288,13 +288,13 @@ export default function DepartmentCourseClosPage({
             aria-checked={form.isActive}
             disabled={busy}
             onClick={() => setForm({ ...form, isActive: !form.isActive })}
-            className="flex w-full items-center justify-between gap-3 rounded-xl border border-[#82aedb]/45 bg-white px-3 py-3 text-left transition hover:border-[#4988C4] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] disabled:opacity-50 sm:col-span-2"
+            className="flex w-full items-center justify-between gap-3 rounded-xl border border-[#7290B0] bg-white px-3 py-3 text-left transition hover:border-[#4988C4] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] disabled:opacity-50 sm:col-span-2"
           >
             <span>
               <span className="block text-sm font-bold text-[#0F2854]">Hoạt động</span>
-              <span className="mt-0.5 block text-xs leading-relaxed text-[#5b6b84]">Cho phép chọn CLO khi tạo câu hỏi.</span>
+              <span className="mt-0.5 block text-xs leading-relaxed text-[#1E3A5F]">Cho phép chọn CLO khi tạo câu hỏi.</span>
             </span>
-            <span aria-hidden="true" className={cn('relative h-6 w-11 shrink-0 rounded-full transition-colors', form.isActive ? 'bg-[#16836a]' : 'bg-[#cbd5e1]')}>
+            <span aria-hidden="true" className={cn('relative h-6 w-11 shrink-0 rounded-full transition-colors', form.isActive ? 'bg-[#16836a]' : 'bg-[#64748b]')}>
               <span className={cn('absolute top-0.5 left-0.5 size-5 rounded-full bg-white shadow-sm transition-transform motion-reduce:transition-none', form.isActive && 'translate-x-5')} />
             </span>
           </button>

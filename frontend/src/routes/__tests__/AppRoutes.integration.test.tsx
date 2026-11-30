@@ -227,7 +227,7 @@ describe('appRoutes integration RBAC', () => {
       {
         path: '/admin/dashboard',
         expectedPath: '/admin/dashboard',
-        heading: 'Tổng quan & Vận hành hệ thống',
+        heading: 'Tổng quan quản trị đào tạo',
       },
       {
         path: '/admin/users',
@@ -248,12 +248,12 @@ describe('appRoutes integration RBAC', () => {
       {
         path: '/admin/dlq',
         expectedPath: '/admin/dlq',
-        heading: 'Hàng đợi lỗi AI (MF-01 / MF-02 / MF-05)',
+        heading: 'Bài chấm cần xử lý lại',
       },
       {
         path: '/dlq',
         expectedPath: '/admin/dlq',
-        heading: 'Hàng đợi lỗi AI (MF-01 / MF-02 / MF-05)',
+        heading: 'Bài chấm cần xử lý lại',
       },
       {
         path: '/admin/semesters',
@@ -269,7 +269,7 @@ describe('appRoutes integration RBAC', () => {
       {
         path: '/admin/configs',
         expectedPath: '/admin/configs',
-        heading: 'Cấu hình hệ thống MF-01',
+        heading: 'Cấu hình luyện tập',
       },
     ]
 

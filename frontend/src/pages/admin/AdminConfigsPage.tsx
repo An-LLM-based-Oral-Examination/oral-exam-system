@@ -119,11 +119,11 @@ export function AdminConfigsPage() {
           })
         }),
       )
-      const msg = `Đã khởi tạo ${missingCanonicalKeys.length} tham số mặc định cho luồng luyện tập MF-01.`
+      const msg = `Đã khởi tạo ${missingCanonicalKeys.length} tham số mặc định cho luồng luyện tập.`
       toast.success(msg)
       setStatusMessage(msg)
     } catch (err: unknown) {
-      initProblem = extractProblemDetails(err, 'Không thể khởi tạo các tham số mặc định MF-01.')
+      initProblem = extractProblemDetails(err, 'Không thể khởi tạo các tham số mặc định cho luồng luyện tập.')
       toast.error(initProblem.detail)
     } finally {
       await loadConfigs()
@@ -225,7 +225,7 @@ export function AdminConfigsPage() {
     <div className={ds.page}>
       <AdminPageHeader
         icon={SlidersHorizontal}
-        title="Cấu hình hệ thống MF-01"
+        title="Cấu hình luyện tập"
         count={configs.length}
         description="Điều chỉnh số câu hỏi mỗi phiên, câu hỏi phụ, thời gian đệm và thời gian tự động đóng phiên luyện tập."
         actions={
@@ -238,7 +238,7 @@ export function AdminConfigsPage() {
             >
               <RefreshCw
                 className={cn('size-4 motion-reduce:animate-none', loading && 'animate-spin')}
-                strokeWidth={1.75}
+                strokeWidth={1.85}
                 aria-hidden="true"
               />
               Làm mới
@@ -256,7 +256,7 @@ export function AdminConfigsPage() {
                     aria-hidden="true"
                   />
                 ) : (
-                  <Plus className="size-4" strokeWidth={1.75} aria-hidden="true" />
+                  <Plus className="size-4" strokeWidth={1.85} aria-hidden="true" />
                 )}
                 Khởi tạo {missingCanonicalKeys.length} tham số mặc định còn thiếu
               </button>
@@ -312,7 +312,7 @@ export function AdminConfigsPage() {
                 title={
                   urlQuery
                     ? 'Không tìm thấy tham số phù hợp'
-                    : 'Chưa có tham số hệ thống nào trong bảng system_configs.'
+                    : 'Chưa có tham số cấu hình luyện tập nào.'
                 }
                 description={
                   urlQuery
@@ -360,7 +360,7 @@ export function AdminConfigsPage() {
                             {c.key}
                           </span>
                           {rule ? (
-                            <span className="mt-1 block text-xs font-medium text-slate-600 tabular-nums">
+                            <span className="mt-1 block text-xs font-medium text-[#1E3A5F] tabular-nums">
                               Miền: {rule.min} – {rule.max}
                             </span>
                           ) : null}
@@ -370,10 +370,10 @@ export function AdminConfigsPage() {
                             {c.value}
                           </span>
                         </td>
-                        <td className="max-w-md px-4 py-3.5 text-sm leading-relaxed text-slate-700">
+                        <td className="max-w-md px-4 py-3.5 text-sm leading-relaxed text-[#1E3A5F]">
                           {c.description || rule?.description || '—'}
                         </td>
-                        <td className="px-4 py-3.5 text-[13px] font-medium text-slate-600 tabular-nums">
+                        <td className="px-4 py-3.5 text-[13px] font-medium text-[#1E3A5F] tabular-nums">
                           {formatDateTimeVi(c.updatedAt)}
                         </td>
                         <td className="px-5 py-3.5 text-right">
@@ -383,7 +383,7 @@ export function AdminConfigsPage() {
                             onClick={() => handleOpenEdit(c)}
                             className={adminUi.btnRowPrimary}
                           >
-                            <Pencil className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                            <Pencil className="size-3.5" strokeWidth={1.9} aria-hidden="true" />
                             Chỉnh sửa
                           </button>
                         </td>
@@ -406,7 +406,7 @@ export function AdminConfigsPage() {
                           {c.key}
                         </p>
                         {rule ? (
-                          <p className="mt-0.5 text-xs font-medium text-slate-600 tabular-nums">
+                          <p className="mt-0.5 text-xs font-medium text-[#1E3A5F] tabular-nums">
                             Miền hợp lệ: {rule.min} – {rule.max}
                           </p>
                         ) : null}
@@ -416,10 +416,10 @@ export function AdminConfigsPage() {
                       </span>
                     </div>
 
-                    <p className="mt-2.5 text-sm leading-relaxed text-slate-700">
+                    <p className="mt-2.5 text-sm leading-relaxed text-[#1E3A5F]">
                       {c.description || rule?.description || '—'}
                     </p>
-                    <p className="mt-2 text-xs font-medium text-slate-600 tabular-nums">
+                    <p className="mt-2 text-xs font-medium text-[#1E3A5F] tabular-nums">
                       Cập nhật: {formatDateTimeVi(c.updatedAt)}
                     </p>
 
@@ -430,7 +430,7 @@ export function AdminConfigsPage() {
                         onClick={() => handleOpenEdit(c)}
                         className={cn(adminUi.btnMobilePrimary, 'w-full')}
                       >
-                        <Pencil className="size-4" strokeWidth={1.75} aria-hidden="true" />
+                        <Pencil className="size-4" strokeWidth={1.9} aria-hidden="true" />
                         Chỉnh sửa
                       </button>
                     </div>

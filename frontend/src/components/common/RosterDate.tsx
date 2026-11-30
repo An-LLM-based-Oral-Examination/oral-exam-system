@@ -9,7 +9,7 @@ export function RosterDate({ label, value }: { label: string; value?: string | n
   const date = value ? new Date(value) : null
   return (
     <div className="shrink-0 whitespace-nowrap">
-      <p className="text-xs text-[#5b6b84]">{label}</p>
+      <p className="text-xs text-[#1E3A5F]">{label}</p>
       <p className="text-sm font-semibold tabular-nums text-[#0F2854]">
         {date && Number.isFinite(date.getTime())
           ? <time dateTime={date.toISOString()}>{dateFormatter.format(date)}</time>

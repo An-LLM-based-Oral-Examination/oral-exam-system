@@ -19,6 +19,10 @@ import { EmptyState } from '@/components/common/EmptyState'
 import { toast } from '@/components/common/toastStore'
 import { userMessage } from '@/lib/userMessage'
 import { DEFAULT_SHIFT_CAPACITY, getShiftCapacityMetrics } from '@/lib/shiftCapacity'
+import {
+  getShiftStatusMeta,
+  getTicketStatusMeta,
+} from '@/components/examination-officer/eoFormatters'
 import { BulkTicketImportPanel } from './BulkTicketImportPanel'
 
 interface TicketFormState {
@@ -75,8 +79,9 @@ function formatShiftLabel(shift: ExamShift, session?: OfficialExamSession) {
     .join(' · ')
 }
 
-function formatShiftStatus(status: string) {
-  return status.replaceAll('_', ' ')
+function isShiftAssignable(shift: ExamShift) {
+  const normalized = shift.status.trim().toLowerCase()
+  return normalized !== 'cancelled' && normalized !== 'completed'
 }
 
 export function ExaminationOfficerTicketAssignmentPage() {
@@ -127,22 +132,32 @@ export function ExaminationOfficerTicketAssignmentPage() {
     () => new Map(sessions.map((session) => [session.id, session])),
     [sessions],
   )
-  const selectedShift = shifts.find((shift) => shift.id === ticketForm.shiftId)
+  const assignableShifts = useMemo(() => shifts.filter(isShiftAssignable), [shifts])
+  const selectedShift = assignableShifts.find((shift) => shift.id === ticketForm.shiftId)
   const selectedShiftTickets = issuedTickets.filter(
     (ticket) => ticket.shiftId === ticketForm.shiftId,
   )
   const shiftSummary = useMemo(
     () => ({
-      total: shifts.length,
-      upcoming: shifts.filter((shift) => new Date(shift.startTime).getTime() > Date.now()).length,
+      total: assignableShifts.length,
+      upcoming: assignableShifts.filter((shift) => new Date(shift.startTime).getTime() > Date.now())
+        .length,
       issued: issuedTickets.length,
       selected: selectedShift?.shiftName || 'Chưa chọn',
     }),
-    [issuedTickets.length, selectedShift?.shiftName, shifts],
+    [assignableShifts, issuedTickets.length, selectedShift?.shiftName],
   )
 
   const openTicketDialog = (shiftId?: string, mode: TicketMode = 'single') => {
-    const nextShiftId = shiftId || ticketForm.shiftId || shifts[0]?.id || ''
+    const requestedShift = shiftId ? shifts.find((item) => item.id === shiftId) : undefined
+    if (requestedShift && !isShiftAssignable(requestedShift)) {
+      toast.error('Không thể cấp vé cho ca thi đã hủy hoặc đã kết thúc.')
+      return
+    }
+    const currentAssignable = assignableShifts.some((item) => item.id === ticketForm.shiftId)
+      ? ticketForm.shiftId
+      : ''
+    const nextShiftId = shiftId || currentAssignable || assignableShifts[0]?.id || ''
     setTicketForm((current) => ({
       ...current,
       shiftId: nextShiftId,
@@ -196,8 +211,9 @@ export function ExaminationOfficerTicketAssignmentPage() {
     <div className={ds.page}>
       <PageBanner
         icon={TicketCheck}
+        eyebrow="CỔNG KHẢO THÍ"
         title="Cấp vé thi"
-        description="Chọn ca thi để cấp vé lẻ hoặc mở luồng import roster phát vé hàng loạt."
+        description="Chọn ca thi để cấp vé cá nhân hoặc nhập danh sách thí sinh phát vé hàng loạt."
       />
 
       {error && !isTicketDialogOpen ? (
@@ -223,7 +239,7 @@ export function ExaminationOfficerTicketAssignmentPage() {
                 ref={ticketDialogButtonRef}
                 type="button"
                 onClick={() => openTicketDialog()}
-                disabled={isLoading || shifts.length === 0}
+                disabled={isLoading || assignableShifts.length === 0}
                 className={ds.primaryButton}
               >
                 <TicketCheck className="size-4" /> Cấp vé thi
@@ -231,10 +247,10 @@ export function ExaminationOfficerTicketAssignmentPage() {
               <button
                 type="button"
                 onClick={() => openTicketDialog(undefined, 'bulk')}
-                disabled={isLoading || shifts.length === 0}
+                disabled={isLoading || assignableShifts.length === 0}
                 className={ds.outlineButton}
               >
-                <FileSpreadsheet className="size-4" /> Import hàng loạt
+                <FileSpreadsheet className="size-4" /> Nhập hàng loạt
               </button>
               <button
                 type="button"
@@ -280,11 +296,11 @@ export function ExaminationOfficerTicketAssignmentPage() {
               )}
             >
               <div className="flex items-center gap-3">
-                <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-white/70 text-[#245997]">
+                <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-white text-[#1C4D8D]">
                   <Icon className="size-5" aria-hidden="true" />
                 </span>
                 <div className="min-w-0">
-                  <p className="text-[11px] font-bold tracking-[0.08em] text-[#5b6b84] uppercase">
+                  <p className="text-[11px] font-bold tracking-[0.08em] text-[#1E3A5F] uppercase">
                     {label}
                   </p>
                   <p className="mt-0.5 truncate text-xl font-black text-[#0F2854]">{value}</p>
@@ -300,10 +316,10 @@ export function ExaminationOfficerTicketAssignmentPage() {
           icon={ClipboardList}
           title="Danh sách ca thi"
           badge={isLoading ? '…' : `${shifts.length} ca`}
-          hint="Chọn đúng ca thi để mở popup cấp vé hoặc chuyển sang import roster hàng loạt."
+          hint="Chọn đúng ca thi để mở cửa sổ cấp vé hoặc nhập danh sách phát vé hàng loạt."
         />
         {isLoading ? (
-          <div className="flex items-center justify-center gap-2 p-10 text-sm font-semibold text-[#5b6b84]">
+          <div className="flex items-center justify-center gap-2 p-10 text-sm font-semibold text-[#1E3A5F]">
             <LoaderCircle className="size-5 animate-spin" /> Đang tải danh sách ca thi…
           </div>
         ) : shifts.length === 0 ? (
@@ -318,7 +334,7 @@ export function ExaminationOfficerTicketAssignmentPage() {
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full min-w-[980px] text-left text-sm">
-              <thead className="bg-[#F4FBFD] text-xs font-bold tracking-[0.06em] text-[#5b6b84] uppercase">
+              <thead className="bg-[#F4FBFD] text-xs font-bold tracking-[0.06em] text-[#1E3A5F] uppercase">
                 <tr>
                   <th className="px-5 py-3">Ca thi</th>
                   <th className="px-5 py-3">Kỳ thi / môn</th>
@@ -330,26 +346,29 @@ export function ExaminationOfficerTicketAssignmentPage() {
                   <th className="px-5 py-3 text-right">Thao tác</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#d9e8f2]">
+              <tbody className="divide-y divide-[#CBD8E6]">
                 {shifts.map((shift) => {
                   const session = sessionsById.get(shift.sessionId)
                   const capacity = getShiftCapacityMetrics(shift)
+                  const statusMeta = getShiftStatusMeta(shift.status)
+                  const isPublished =
+                    Boolean(shift.isExamPublished) || shift.status.toUpperCase() === 'PUBLISHED'
                   return (
                     <tr key={shift.id} className="transition-colors hover:bg-[#F8FBFD]">
                       <td className="px-5 py-4 font-bold text-[#0F2854]">
                         {shift.shiftName || shift.id}
                       </td>
-                      <td className="max-w-[250px] px-5 py-4 text-[#5b6b84]">
+                      <td className="max-w-[250px] px-5 py-4 font-medium text-[#1E3A5F]">
                         <span className="block truncate" title={session?.title}>
                           {session?.title || 'Chưa cập nhật'}
                         </span>
                       </td>
-                      <td className="px-5 py-4 text-[#5b6b84]">
+                      <td className="px-5 py-4 font-medium text-[#1E3A5F]">
                         <span className="inline-flex items-center gap-1.5">
                           <MapPin className="size-3.5" /> {shift.roomLab || 'Chưa cập nhật'}
                         </span>
                       </td>
-                      <td className="px-5 py-4 whitespace-nowrap text-xs text-[#5b6b84]">
+                      <td className="px-5 py-4 whitespace-nowrap text-xs font-medium text-[#1E3A5F]">
                         <span className="block font-semibold text-[#0F2854]">
                           Sức chứa tối đa: {capacity.maxSeats ?? '—'}
                         </span>
@@ -358,33 +377,29 @@ export function ExaminationOfficerTicketAssignmentPage() {
                           {capacity.remainingSeats ?? '—'}
                         </span>
                       </td>
-                      <td className="px-5 py-4 whitespace-nowrap text-[#5b6b84]">
+                      <td className="px-5 py-4 whitespace-nowrap font-medium text-[#1E3A5F]">
                         <span className="inline-flex items-center gap-1.5">
                           <CalendarClock className="size-3.5" />
                           {formatShiftDate(shift.startTime)} · {formatShiftTime(shift.startTime)}–
                           {formatShiftTime(shift.endTime)}
                         </span>
                       </td>
-                      <td className="px-5 py-4 text-xs text-[#5b6b84]">
+                      <td className="px-5 py-4 text-xs font-medium text-[#1E3A5F]">
                         <span className="block">Giám thị: {shift.proctorName || 'Chưa gán'}</span>
                         <span className="mt-1 block">
                           Giám khảo: {shift.examinerName || 'Chưa gán'}
                         </span>
                       </td>
                       <td className="px-5 py-4">
-                        <span
-                          className={
-                            shift.status.toUpperCase() === 'PUBLISHED'
-                              ? ds.successChip
-                              : ds.infoChip
-                          }
-                        >
-                          {formatShiftStatus(shift.status)}
-                        </span>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className={statusMeta.chipClass}>{statusMeta.label}</span>
+                          {isPublished ? <span className={ds.successChip}>Đề đã mở</span> : null}
+                        </div>
                       </td>
                       <td className="px-5 py-4 text-right">
                         <button
                           type="button"
+                          disabled={!isShiftAssignable(shift)}
                           onClick={() => openTicketDialog(shift.id, 'single')}
                           className={ds.outlineButton}
                         >
@@ -413,33 +428,34 @@ export function ExaminationOfficerTicketAssignmentPage() {
               compact
               icon={TicketCheck}
               title="Chưa có vé nào trong phiên này"
-              description="Mở popup Cấp vé thi hoặc import roster để bắt đầu phát vé cho sinh viên."
+              description="Mở cửa sổ Cấp vé thi hoặc Nhập hàng loạt để bắt đầu phát vé cho sinh viên."
             />
           ) : (
             <div className="grid gap-2 md:grid-cols-2">
               {issuedTickets.map((ticket) => {
                 const shift = shifts.find((item) => item.id === ticket.shiftId)
+                const ticketStatusMeta = getTicketStatusMeta(ticket.status)
                 return (
                   <article
                     key={ticket.id}
-                    className="rounded-xl border border-[#d9e8f2] bg-[#F8FBFD] px-3 py-3"
+                    className="rounded-xl border border-[#9EB7D2] bg-[#F8FBFD] px-3 py-3"
                   >
                     <div className="flex items-start justify-between gap-3">
                       <div>
                         <strong className="block text-sm text-[#0F2854]">
                           MSSV: {ticket.studentCode || ticket.studentId}
                         </strong>
-                        <span className="mt-1 block text-xs text-[#5b6b84]">
+                        <span className="mt-1 block text-xs font-medium text-[#1E3A5F]">
                           {shift
                             ? formatShiftLabel(shift, sessionsById.get(shift.sessionId))
                             : ticket.shiftId}{' '}
                           · Ghế {ticket.seatNumber} ·{' '}
                           {ticket.ipAddress
-                            ? `IP kiểm toán: ${ticket.ipAddress}`
-                            : 'BYOD tự khóa thiết bị'}
+                            ? `Địa chỉ mạng: ${ticket.ipAddress}`
+                            : 'Tự khóa theo thiết bị dự thi'}
                         </span>
                       </div>
-                      <span className={ds.infoChip}>{ticket.status}</span>
+                      <span className={ticketStatusMeta.chipClass}>{ticketStatusMeta.label}</span>
                     </div>
                   </article>
                 )
@@ -454,12 +470,12 @@ export function ExaminationOfficerTicketAssignmentPage() {
         align="center"
         size="lg"
         maxHeight="max-h-[min(92dvh,720px)]"
-        eyebrow="CẤP VÉ MF-04"
+        eyebrow="CẤP VÉ DỰ THI"
         title={
           selectedShift
-            ? `${ticketMode === 'bulk' ? 'Import hàng loạt' : 'Cấp vé'} · ${selectedShift.shiftName || selectedShift.id}`
+            ? `${ticketMode === 'bulk' ? 'Nhập hàng loạt' : 'Cấp vé'} · ${selectedShift.shiftName || selectedShift.id}`
             : ticketMode === 'bulk'
-              ? 'Import hàng loạt'
+              ? 'Nhập hàng loạt'
               : 'Cấp vé thi'
         }
         icon={TicketCheck}
@@ -480,7 +496,7 @@ export function ExaminationOfficerTicketAssignmentPage() {
                 'rounded-lg px-3 py-2 text-xs font-bold transition-colors',
                 ticketMode === 'single'
                   ? 'bg-white text-[#0F2854] shadow-sm'
-                  : 'text-[#5b6b84] hover:text-[#245997]',
+                  : 'text-[#1E3A5F] hover:text-[#1C4D8D]',
               )}
             >
               Cấp vé cá nhân
@@ -494,10 +510,10 @@ export function ExaminationOfficerTicketAssignmentPage() {
                 'rounded-lg px-3 py-2 text-xs font-bold transition-colors',
                 ticketMode === 'bulk'
                   ? 'bg-white text-[#0F2854] shadow-sm'
-                  : 'text-[#5b6b84] hover:text-[#245997]',
+                  : 'text-[#1E3A5F] hover:text-[#1C4D8D]',
               )}
             >
-              Import hàng loạt
+              Nhập hàng loạt
             </button>
           </div>
         }
@@ -542,7 +558,7 @@ export function ExaminationOfficerTicketAssignmentPage() {
               onClick={() => setTicketMode('single')}
               className={cn(
                 'flex-1 rounded-lg px-3 py-2 text-xs font-bold',
-                ticketMode === 'single' ? 'bg-white text-[#0F2854] shadow-sm' : 'text-[#5b6b84]',
+                ticketMode === 'single' ? 'bg-white text-[#0F2854] shadow-sm' : 'text-[#1E3A5F]',
               )}
             >
               Cấp vé cá nhân
@@ -554,16 +570,16 @@ export function ExaminationOfficerTicketAssignmentPage() {
               onClick={() => setTicketMode('bulk')}
               className={cn(
                 'flex-1 rounded-lg px-3 py-2 text-xs font-bold',
-                ticketMode === 'bulk' ? 'bg-white text-[#0F2854] shadow-sm' : 'text-[#5b6b84]',
+                ticketMode === 'bulk' ? 'bg-white text-[#0F2854] shadow-sm' : 'text-[#1E3A5F]',
               )}
             >
-              Import hàng loạt
+              Nhập hàng loạt
             </button>
           </div>
           {ticketMode === 'bulk' ? (
             <>
               <label
-                className="grid gap-1.5 text-xs font-bold text-[#52657d]"
+                className="grid gap-1.5 text-xs font-bold text-[#1E3A5F]"
                 htmlFor="bulk-ticket-shift"
               >
                 Ca thi *
@@ -581,7 +597,7 @@ export function ExaminationOfficerTicketAssignmentPage() {
                   }
                 >
                   <option value="">Chọn ca thi</option>
-                  {shifts.map((shift) => (
+                  {assignableShifts.map((shift) => (
                     <option key={shift.id} value={shift.id}>
                       {formatShiftLabel(shift, sessionsById.get(shift.sessionId))}
                     </option>
@@ -610,8 +626,8 @@ export function ExaminationOfficerTicketAssignmentPage() {
                   {error}
                 </div>
               ) : null}
-              <div className="rounded-2xl border border-[#bcd6ef] bg-white px-4 py-3 text-sm text-[#245997]">
-                <p className="text-[11px] font-bold tracking-[0.08em] text-[#5b6b84] uppercase">
+              <div className="rounded-2xl border border-[#bcd6ef] bg-white px-4 py-3 text-sm text-[#1C4D8D]">
+                <p className="text-[11px] font-bold tracking-[0.08em] text-[#1E3A5F] uppercase">
                   Ca đang cấp vé
                 </p>
                 <p className="mt-1 font-bold text-[#0F2854]">
@@ -619,13 +635,13 @@ export function ExaminationOfficerTicketAssignmentPage() {
                     ? formatShiftLabel(selectedShift, sessionsById.get(selectedShift.sessionId))
                     : 'Chọn ca thi'}
                 </p>
-                <p className="mt-1 text-xs text-[#71829a]">
+                <p className="mt-1 text-xs font-medium text-[#1E3A5F]">
                   {selectedShiftTickets.length} vé vừa cấp trong phiên này · Ghế kế tiếp:{' '}
                   {ticketForm.seatNumber}
                 </p>
               </div>
               <label
-                className="grid gap-1.5 text-xs font-bold text-[#52657d]"
+                className="grid gap-1.5 text-xs font-bold text-[#1E3A5F]"
                 htmlFor="ticket-shift"
               >
                 Ca thi *
@@ -643,7 +659,7 @@ export function ExaminationOfficerTicketAssignmentPage() {
                   }
                 >
                   <option value="">Chọn ca thi</option>
-                  {shifts.map((shift) => (
+                  {assignableShifts.map((shift) => (
                     <option key={shift.id} value={shift.id}>
                       {formatShiftLabel(shift, sessionsById.get(shift.sessionId))}
                     </option>
@@ -651,7 +667,7 @@ export function ExaminationOfficerTicketAssignmentPage() {
                 </select>
               </label>
               <label
-                className="grid gap-1.5 text-xs font-bold text-[#52657d]"
+                className="grid gap-1.5 text-xs font-bold text-[#1E3A5F]"
                 htmlFor="ticket-student-code"
               >
                 Mã số sinh viên *
@@ -667,7 +683,7 @@ export function ExaminationOfficerTicketAssignmentPage() {
               </label>
               <div className="grid gap-3 sm:grid-cols-2">
                 <label
-                  className="grid gap-1.5 text-xs font-bold text-[#52657d]"
+                  className="grid gap-1.5 text-xs font-bold text-[#1E3A5F]"
                   htmlFor="ticket-seat-number"
                 >
                   Số ghế *
@@ -688,10 +704,10 @@ export function ExaminationOfficerTicketAssignmentPage() {
                   />
                 </label>
                 <label
-                  className="grid gap-1.5 text-xs font-bold text-[#52657d]"
+                  className="grid gap-1.5 text-xs font-bold text-[#1E3A5F]"
                   htmlFor="ticket-ip-address"
                 >
-                  IP kiểm toán (tùy chọn — BYOD tự khóa thiết bị)
+                  Địa chỉ mạng (không bắt buộc)
                   <input
                     id="ticket-ip-address"
                     placeholder="Có thể để trống"

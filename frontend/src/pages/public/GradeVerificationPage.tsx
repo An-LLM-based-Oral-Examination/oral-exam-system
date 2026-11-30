@@ -96,16 +96,16 @@ export function GradeVerificationPage() {
   }
 
   return (
-    <div className="min-h-screen bg-[#f8fafc] px-4 py-8 text-[#0F2854]">
+    <div className="min-h-screen bg-[#EFF4F9] px-4 py-8 text-[#0F2854]">
       <div className="mx-auto max-w-4xl space-y-6">
-        <header className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#d9e8f2] bg-white px-6 py-5 shadow-xs">
+        <header className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#9EB7D2] bg-white px-6 py-5 shadow-xs">
           <div className="flex items-center gap-3">
             <div className="grid size-11 place-items-center rounded-xl bg-[#0F2854] text-white">
               <ShieldCheck className="size-6" aria-hidden="true" />
             </div>
             <div>
-              <p className="text-xs font-bold tracking-wider text-[#2563eb] uppercase">
-                Xác thực chứng thư số PKI · MF-04
+              <p className="text-xs font-bold tracking-wider text-[#1C4D8D] uppercase">
+                Xác thực chứng thư số PKI
               </p>
               <h1 className="text-xl font-extrabold text-[#0F2854]">
                 Tra cứu tính toàn vẹn biên bản bảng điểm
@@ -117,7 +117,7 @@ export function GradeVerificationPage() {
           </Link>
         </header>
 
-        <section className="rounded-2xl border border-[#d9e8f2] bg-white p-6 shadow-xs">
+        <section className="rounded-2xl border border-[#9EB7D2] bg-white p-6 shadow-xs">
           <form onSubmit={handleSubmit} className="space-y-3">
             <label htmlFor="certificate-hash-input" className="block text-sm font-bold text-[#0F2854]">
               Mã băm niêm phong SHA-256 (64 ký tự từ mã QR hoặc biên bản PDF)
@@ -129,7 +129,7 @@ export function GradeVerificationPage() {
                 value={hashInput}
                 onChange={(event) => setHashInput(event.target.value)}
                 placeholder="Nhập mã SHA-256 gồm 64 ký tự thập lục phân..."
-                className="flex-1 rounded-xl border border-[#cbd5e1] bg-white px-4 py-2.5 font-mono text-sm text-[#0F2854] focus:border-[#2563eb] focus:ring-2 focus:ring-[#2563eb]/20 focus:outline-none"
+                className="flex-1 rounded-xl border border-[#4988C4] bg-white px-4 py-2.5 font-mono text-sm text-[#0F2854] placeholder:text-[#27476E] focus:border-[#1C4D8D] focus:ring-2 focus:ring-[#1C4D8D]/20 focus:outline-none"
                 autoComplete="off"
                 spellCheck={false}
               />
@@ -183,59 +183,59 @@ export function GradeVerificationPage() {
               </span>
             </div>
 
-            <div className="grid gap-4 rounded-2xl border border-[#d9e8f2] bg-white p-6 shadow-xs sm:grid-cols-2">
+            <div className="grid gap-4 rounded-2xl border border-[#9EB7D2] bg-white p-6 shadow-xs sm:grid-cols-2">
               <div>
-                <p className="text-xs font-bold text-[#5b6b84] uppercase">Đơn vị phát hành</p>
+                <p className="text-xs font-bold text-[#1E3A5F] uppercase">Đơn vị phát hành</p>
                 <p className="mt-1 font-semibold text-[#0F2854]">{result.university || '—'}</p>
-                <p className="text-xs text-[#5b6b84]">{result.digitalSignatureIssuer}</p>
+                <p className="text-xs text-[#1E3A5F]">{result.digitalSignatureIssuer}</p>
               </div>
               <div>
-                <p className="text-xs font-bold text-[#5b6b84] uppercase">Kỳ thi & Ca thi</p>
+                <p className="text-xs font-bold text-[#1E3A5F] uppercase">Kỳ thi & Ca thi</p>
                 <p className="mt-1 font-semibold text-[#0F2854]">
                   {result.sessionTitle} · {result.shiftName}
                 </p>
-                <p className="text-xs text-[#5b6b84]">
+                <p className="text-xs text-[#1E3A5F]">
                   Phòng {result.roomLab} · Giám thị: {result.proctorName || '—'}
                 </p>
               </div>
               <div>
-                <p className="text-xs font-bold text-[#5b6b84] uppercase">Thời điểm ký & xác thực</p>
+                <p className="text-xs font-bold text-[#1E3A5F] uppercase">Thời điểm ký & xác thực</p>
                 <p className="mt-1 text-sm text-[#0F2854]">
                   Ký lúc: <strong>{formatDateTime(result.certificateSignedAt)}</strong>
                 </p>
-                <p className="text-xs text-[#5b6b84]">
+                <p className="text-xs text-[#1E3A5F]">
                   Đối chiếu lúc: {formatDateTime(result.verifiedAtUtc)}
                 </p>
               </div>
               <div>
-                <p className="text-xs font-bold text-[#5b6b84] uppercase">Trạng thái khóa một chiều</p>
+                <p className="text-xs font-bold text-[#1E3A5F] uppercase">Trạng thái khóa một chiều</p>
                 <p className="mt-1 flex items-center gap-1.5 text-sm font-semibold text-[#0F2854]">
-                  <LockKeyhole className="size-4 text-[#16a34a]" aria-hidden="true" />
+                  <LockKeyhole className="size-4 text-[#0f765b]" aria-hidden="true" />
                   {result.lockedTicketsCount} / {result.totalStudents} thí sinh đã khóa cứng
                 </p>
                 {result.certificateThumbprint ? (
-                  <p className="mt-1 truncate font-mono text-xs text-[#5b6b84]">
+                  <p className="mt-1 truncate font-mono text-xs text-[#1E3A5F]">
                     Thumbprint: {result.certificateThumbprint}
                   </p>
                 ) : null}
               </div>
               <div className="sm:col-span-2">
-                <p className="text-xs font-bold text-[#5b6b84] uppercase">Mã băm SHA-256 đã xác minh</p>
-                <code className="mt-1 block rounded-xl bg-[#f1f5f9] px-3 py-2 font-mono text-xs break-all text-[#0F2854]">
+                <p className="text-xs font-bold text-[#1E3A5F] uppercase">Mã băm SHA-256 đã xác minh</p>
+                <code className="mt-1 block rounded-xl bg-[#F4FBFD] px-3 py-2 font-mono text-xs break-all text-[#0F2854]">
                   {result.certificateHash}
                 </code>
               </div>
             </div>
 
-            <div className="overflow-hidden rounded-2xl border border-[#d9e8f2] bg-white shadow-xs">
-              <div className="border-b border-[#d9e8f2] px-6 py-4">
+            <div className="overflow-hidden rounded-2xl border border-[#9EB7D2] bg-white shadow-xs">
+              <div className="border-b border-[#CBD8E6] px-6 py-4">
                 <h3 className="text-sm font-bold text-[#0F2854]">
                   Bảng điểm đã niêm phong ({result.studentScores.length} thí sinh)
                 </h3>
               </div>
               <div className="overflow-x-auto">
                 <table className="w-full min-w-[600px] text-left text-sm">
-                  <thead className="bg-[#F4FBFD] text-xs font-bold text-[#5b6b84] uppercase">
+                  <thead className="bg-[#F4FBFD] text-xs font-bold text-[#1E3A5F] uppercase">
                     <tr>
                       <th className="px-5 py-3">Ghế</th>
                       <th className="px-5 py-3">MSSV</th>
@@ -244,14 +244,14 @@ export function GradeVerificationPage() {
                       <th className="px-5 py-3">Khóa</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-[#d9e8f2]">
+                  <tbody className="divide-y divide-[#CBD8E6]">
                     {result.studentScores.map((row) => (
                       <tr key={`${row.seatNumber}-${row.studentCode}`}>
-                        <td className="px-5 py-3 font-mono text-xs font-bold text-[#5b6b84]">
+                        <td className="px-5 py-3 font-mono text-xs font-bold text-[#1E3A5F]">
                           #{row.seatNumber}
                         </td>
                         <td className="px-5 py-3 font-semibold text-[#0F2854]">{row.studentCode}</td>
-                        <td className="px-5 py-3 text-[#334155]">{row.fullName}</td>
+                        <td className="px-5 py-3 text-[#0F2854]">{row.fullName}</td>
                         <td className="px-5 py-3 font-bold text-[#0F2854]">
                           {row.finalScore !== null ? row.finalScore.toFixed(2) : '—'}
                         </td>

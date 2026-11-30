@@ -736,17 +736,7 @@ function normalizeEligibleCourse(value: unknown): SemesterEligibleExamCourse {
   const existingSessionId = readNullableString(record, 'existingSessionId')
   const existingSessionTitle = readNullableString(record, 'existingSessionTitle')
   const existingSessionStatus = readNullableString(record, 'existingSessionStatus')
-  const feSession =
-    normalizeEligibleSessionSummary(field(record, 'feSession')) ??
-    (existingSessionId
-      ? {
-          sessionId: existingSessionId,
-          title: existingSessionTitle ?? '',
-          status: existingSessionStatus ?? 'scheduled',
-          candidateCount: readNumber(record, 'feCandidateCount') ?? 0,
-          allocatedCount: 0,
-        }
-      : null)
+  const feSession = normalizeEligibleSessionSummary(field(record, 'feSession'))
   return {
     courseId: requiredString(record, 'courseId', 'Môn đủ điều kiện thiếu mã môn.'),
     courseCode: requiredString(record, 'courseCode', 'Môn đủ điều kiện thiếu mã hiển thị.'),

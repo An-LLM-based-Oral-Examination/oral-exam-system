@@ -27,6 +27,7 @@ import { EmptyState } from '@/components/common/EmptyState'
 import { ListPagination } from '@/components/common/ListPagination'
 import { toast } from '@/components/common/toastStore'
 import { userMessage } from '@/lib/userMessage'
+import { formatAttemptTypeLabel } from './eoFormatters'
 
 const MAX_CANDIDATE_FILE_BYTES = 2 * 1024 * 1024
 const ACCEPTED_EXTENSIONS = ['.csv', '.xlsx']
@@ -35,6 +36,7 @@ interface CandidateRosterImportPanelProps {
   sessionId: string
   examAttemptType: ExamAttemptType
   onRosterChanged: () => Promise<void> | void
+  refreshTrigger?: number
 }
 
 function triggerDownload(blob: Blob, fileName: string) {
@@ -50,6 +52,7 @@ export function CandidateRosterImportPanel({
   sessionId,
   examAttemptType,
   onRosterChanged,
+  refreshTrigger = 0,
 }: CandidateRosterImportPanelProps) {
   const fileInputRef = useRef<HTMLInputElement>(null)
   const loadEpochRef = useRef(0)
@@ -102,7 +105,7 @@ export function CandidateRosterImportPanel({
       window.clearTimeout(timer)
       loadEpochRef.current += 1
     }
-  }, [loadCandidates])
+  }, [loadCandidates, refreshTrigger])
 
   const selectFile = (file: File | undefined) => {
     if (!file || previewing || committing) return
@@ -138,7 +141,7 @@ export function CandidateRosterImportPanel({
     try {
       const file = await officialExamService.downloadCandidateTemplate(format)
       triggerDownload(file.blob, file.fileName)
-      toast.success(`Đã tải file mẫu DSSV (${format.toUpperCase()}).`)
+      toast.success(`Đã tải tệp mẫu danh sách thí sinh (${format.toUpperCase()}).`)
     } catch (downloadError) {
       const message = userMessage(downloadError, 'Không thể tải file mẫu danh sách thí sinh.')
       setError(message)
@@ -174,7 +177,7 @@ export function CandidateRosterImportPanel({
       setSelectedFile(null)
       setPreview(null)
       if (fileInputRef.current) fileInputRef.current.value = ''
-      const successMsg = `Đã lưu ${result.importedCount} thí sinh vào đợt ${result.examAttemptType} (tổng ${result.totalCandidateCount} SV · đề xuất ${result.recommendedTotalRooms} phòng).`
+      const successMsg = `Đã lưu ${result.importedCount} thí sinh vào đợt ${formatAttemptTypeLabel(result.examAttemptType)} (tổng ${result.totalCandidateCount} SV · đề xuất ${result.recommendedTotalRooms} phòng).`
       setNotice(successMsg)
       toast.success(successMsg)
       if (pageNumber !== 1) {
@@ -199,7 +202,9 @@ export function CandidateRosterImportPanel({
     setError('')
     try {
       await officialExamService.removeSessionCandidate(sessionId, removingCandidate.studentId)
-      toast.success(`Đã xóa thí sinh ${removingCandidate.studentCode} khỏi đợt ${examAttemptType}.`)
+      toast.success(
+        `Đã gỡ thí sinh ${removingCandidate.studentCode} khỏi đợt ${formatAttemptTypeLabel(examAttemptType)}.`,
+      )
       setRemovingCandidate(null)
       await loadCandidates()
       await Promise.resolve(onRosterChanged())
@@ -207,7 +212,7 @@ export function CandidateRosterImportPanel({
       setRemovingCandidate(null)
       const message = userMessage(
         removeError,
-        'Không thể xóa thí sinh (có thể thí sinh đã được cấp vé thi).',
+        'Không thể gỡ thí sinh (có thể thí sinh đã được cấp vé thi).',
       )
       setError(message)
       toast.error(message)
@@ -217,15 +222,17 @@ export function CandidateRosterImportPanel({
   }
 
   const items = candidatesPage?.items ?? []
+  const attemptLabel = formatAttemptTypeLabel(examAttemptType)
+  const modeLabel = mode === 'REPLACE' ? 'Thay thế danh sách cũ' : 'Thêm vào danh sách hiện có'
 
   return (
     <div className="space-y-4">
       <section className={ds.section} aria-labelledby="eo-step-2-import-heading">
         <SectionHeader
           icon={UploadCloud}
-          title={`Bước 2 · Import Danh sách Thí sinh dự thi (${examAttemptType})`}
+          title={`Danh sách thí sinh dự thi · ${attemptLabel}`}
           badge={`${candidatesPage?.totalCount ?? 0} thí sinh`}
-          hint="Chỉ cần cột MSSV (studentCode) — tối đa 2 MB (<= 2.000 dòng). Không cần số ghế hay mã thiết bị BYOD."
+          hint="Chỉ cần cột MSSV · tối đa 2 MB (tối đa 2.000 dòng). Hệ thống tự xếp ghế và gán thiết bị khi thí sinh dự thi."
           action={
             <div className="flex flex-wrap gap-2">
               <button
@@ -239,7 +246,7 @@ export function CandidateRosterImportPanel({
                 ) : (
                   <FileSpreadsheet className="size-4" />
                 )}
-                Tải mẫu XLSX
+                Tải mẫu Excel
               </button>
               <button
                 type="button"
@@ -271,7 +278,7 @@ export function CandidateRosterImportPanel({
           {notice ? (
             <div
               role="status"
-              className="flex items-center gap-2 rounded-xl border border-[#b7e4cf] bg-[#effaf6] px-4 py-3 text-sm font-semibold text-[#176f58]"
+              className="flex items-center gap-2 rounded-xl border border-[#b7e4cf] bg-[#effaf6] px-4 py-3 text-sm font-semibold text-[#146c54]"
             >
               <CheckCircle2 className="size-4 shrink-0" aria-hidden="true" />
               <span>{notice}</span>
@@ -279,7 +286,7 @@ export function CandidateRosterImportPanel({
           ) : null}
 
           <div className="flex flex-wrap items-center gap-4">
-            <span className="text-xs font-bold text-[#52657d] uppercase">Chế độ import:</span>
+            <span className="text-xs font-bold text-[#1E3A5F] uppercase">Cách cập nhật:</span>
             <label className="inline-flex items-center gap-2 text-xs font-semibold text-[#0F2854]">
               <input
                 type="radio"
@@ -291,7 +298,7 @@ export function CandidateRosterImportPanel({
                   setPreview(null)
                 }}
               />
-              Thay thế toàn bộ (REPLACE)
+              Thay thế danh sách cũ
             </label>
             <label className="inline-flex items-center gap-2 text-xs font-semibold text-[#0F2854]">
               <input
@@ -304,13 +311,13 @@ export function CandidateRosterImportPanel({
                   setPreview(null)
                 }}
               />
-              Bổ sung thêm thí sinh (APPEND)
+              Thêm vào danh sách hiện có
             </label>
           </div>
 
           <div
             className={cn(
-              'rounded-xl border border-dashed border-[#82aedb] bg-[#f7fbff] p-6 text-center',
+              'rounded-xl border border-dashed border-[#4988C4] bg-[#f7fbff] p-5 text-center',
               (previewing || committing) && 'pointer-events-none opacity-60',
             )}
             onDragOver={(event) => event.preventDefault()}
@@ -319,7 +326,7 @@ export function CandidateRosterImportPanel({
             <input
               ref={fileInputRef}
               id={`candidate-roster-input-${sessionId}`}
-              aria-label="Chọn file danh sách thí sinh (Excel/CSV)"
+              aria-label="Chọn tệp danh sách thí sinh"
               type="file"
               accept=".csv,.xlsx"
               className="sr-only"
@@ -327,23 +334,22 @@ export function CandidateRosterImportPanel({
             />
             <label
               htmlFor={`candidate-roster-input-${sessionId}`}
-              className="mx-auto flex max-w-lg cursor-pointer flex-col items-center gap-2 text-[#1C4D8D]"
+              className="mx-auto flex max-w-lg cursor-pointer flex-col items-center gap-1.5 text-[#1C4D8D]"
             >
-              <UploadCloud className="size-8" aria-hidden="true" />
-              <strong className="text-sm">Kéo thả hoặc chọn file DSSV (.xlsx / .csv)</strong>
-              <span className="text-xs text-[#5b6b84]">
-                Chỉ cần cột <code>studentCode</code> / <code>MSSV</code> (đã lọc SV cấm thi cho FE
-                hoặc SV thi lại cho RE) · Tối đa 2 MB
+              <UploadCloud className="size-7" aria-hidden="true" />
+              <strong className="text-sm">Kéo thả hoặc chọn tệp danh sách thí sinh</strong>
+              <span className="text-xs font-medium text-[#1E3A5F]">
+                Chỉ cần cột MSSV · hỗ trợ tệp Excel hoặc CSV tối đa 2 MB
               </span>
             </label>
           </div>
 
           {selectedFile ? (
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#d9e8f2] bg-[#F8FBFD] px-4 py-3">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#CBD8E6] bg-[#F8FBFD] px-4 py-3">
               <div>
                 <strong className="block text-sm text-[#0F2854]">{selectedFile.name}</strong>
-                <span className="text-xs text-[#64758c]">
-                  {Math.ceil(selectedFile.size / 1024)} KB · Chế độ {mode}
+                <span className="text-xs font-medium text-[#1E3A5F]">
+                  {Math.ceil(selectedFile.size / 1024)} KB · {modeLabel}
                 </span>
               </div>
               <button
@@ -357,13 +363,13 @@ export function CandidateRosterImportPanel({
                 ) : (
                   <ClipboardCheck className="size-4" />
                 )}
-                Kiểm tra file (Preview)
+                Kiểm tra tệp
               </button>
             </div>
           ) : null}
 
           {preview ? (
-            <div className="space-y-4 rounded-2xl border border-[#82aedb]/55 bg-white p-4">
+            <div className="space-y-4 rounded-2xl border border-[#9EB7D2] bg-white p-4">
               <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
                 {[
                   ['Tổng dòng đọc', preview.totalRows],
@@ -374,9 +380,9 @@ export function CandidateRosterImportPanel({
                 ].map(([label, value]) => (
                   <div
                     key={String(label)}
-                    className="rounded-xl border border-[#d9e8f2] bg-[#F8FBFD] px-3 py-2.5"
+                    className="rounded-xl border border-[#CBD8E6] bg-[#F8FBFD] px-3 py-2.5"
                   >
-                    <span className="block text-[11px] font-bold text-[#5b6b84] uppercase">
+                    <span className="block text-[11px] font-bold text-[#1E3A5F] uppercase">
                       {label}
                     </span>
                     <strong className="mt-1 block font-mono text-lg font-black text-[#0F2854]">
@@ -400,9 +406,9 @@ export function CandidateRosterImportPanel({
                 </div>
               ) : null}
 
-              <div className="max-h-72 overflow-auto rounded-xl border border-[#d9e8f2]">
+              <div className="max-h-72 overflow-auto rounded-xl border border-[#CBD8E6]">
                 <table className="w-full min-w-[680px] text-left text-xs">
-                  <thead className="bg-[#F4FBFD] font-bold text-[#5b6b84] uppercase">
+                  <thead className="bg-[#F4FBFD] font-bold text-[#1E3A5F] uppercase">
                     <tr>
                       <th className="px-3 py-2.5">Dòng</th>
                       <th className="px-3 py-2.5">MSSV</th>
@@ -410,22 +416,24 @@ export function CandidateRosterImportPanel({
                       <th className="px-3 py-2.5">Trạng thái</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-[#edf3f7]">
+                  <tbody className="divide-y divide-[#CBD8E6]">
                     {preview.rows.map((row) => (
                       <tr
                         key={`${row.sourceRow}-${row.studentCode}`}
                         className={row.isValid ? 'bg-white' : 'bg-[#fff5f6]'}
                       >
-                        <td className="px-3 py-2 font-mono text-[#64758c]">{row.sourceRow}</td>
+                        <td className="px-3 py-2 font-mono text-[#1E3A5F]">{row.sourceRow}</td>
                         <td className="px-3 py-2 font-mono font-bold text-[#0F2854]">
                           {row.studentCode || '—'}
                         </td>
-                        <td className="px-3 py-2 text-[#52657d]">{row.fullName || '—'}</td>
+                        <td className="px-3 py-2 font-medium text-[#1E3A5F]">
+                          {row.fullName || '—'}
+                        </td>
                         <td className="px-3 py-2">
                           {row.isValid ? (
                             <span className={ds.successChip}>
                               <CheckCircle2 className="mr-1 inline size-3" /> Hợp lệ
-                              {!row.isEnrolledInSemester ? ' (Ngoài lớp kỳ này)' : ''}
+                              {!row.isEnrolledInSemester ? ' · Ngoài lớp kỳ này' : ''}
                             </span>
                           ) : (
                             <div className="space-y-0.5 font-semibold text-[#a43d4b]">
@@ -459,17 +467,17 @@ export function CandidateRosterImportPanel({
         </div>
       </section>
 
-      <section className={ds.section} aria-label="Danh sách thí sinh đã import">
+      <section className={ds.section} aria-label="Danh sách thí sinh đã thêm">
         <SectionHeader
           icon={UsersRound}
-          title="Danh sách thí sinh trong đợt thi"
+          title="Thí sinh trong đợt thi"
           badge={`${candidatesPage?.allocatedCount ?? 0}/${candidatesPage?.totalCount ?? 0} đã xếp phòng`}
-          hint="Tìm kiếm MSSV/họ tên hoặc gỡ thí sinh chưa xếp phòng."
+          hint="Tìm kiếm MSSV hoặc họ tên, hoặc gỡ thí sinh chưa xếp phòng."
           action={
             <label className="relative block w-64">
               <span className="sr-only">Tìm kiếm thí sinh theo MSSV hoặc họ tên</span>
               <Search
-                className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-[#687a91]"
+                className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-[#1E3A5F]"
                 aria-hidden="true"
               />
               <input
@@ -487,7 +495,7 @@ export function CandidateRosterImportPanel({
         />
 
         {loadingList ? (
-          <div className="flex items-center justify-center gap-2 p-8 text-xs font-semibold text-[#5b6b84]">
+          <div className="flex items-center justify-center gap-2 p-8 text-xs font-semibold text-[#1E3A5F]">
             <LoaderCircle className="size-4 animate-spin text-[#1C4D8D]" />
             Đang tải danh sách thí sinh…
           </div>
@@ -497,14 +505,14 @@ export function CandidateRosterImportPanel({
               compact
               icon={UsersRound}
               title="Chưa có thí sinh nào"
-              description="Tải file danh sách MSSV ở phía trên để nạp thí sinh cho đợt thi này."
+              description="Tải tệp danh sách MSSV ở phía trên để thêm thí sinh vào đợt thi này."
             />
           </div>
         ) : (
           <>
             <div className="overflow-x-auto">
               <table className="w-full min-w-[740px] text-left text-sm">
-                <thead className="bg-[#F4FBFD] text-xs font-bold text-[#5b6b84] uppercase">
+                <thead className="bg-[#F4FBFD] text-xs font-bold text-[#1E3A5F] uppercase">
                   <tr>
                     <th className="px-5 py-3">MSSV</th>
                     <th className="px-5 py-3">Họ tên</th>
@@ -512,7 +520,7 @@ export function CandidateRosterImportPanel({
                     <th className="px-5 py-3 text-right">Thao tác</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[#d9e8f2]">
+                <tbody className="divide-y divide-[#CBD8E6]">
                   {items.map((candidate) => (
                     <tr key={candidate.studentId} className="hover:bg-[#F8FBFD]">
                       <td className="px-5 py-3 font-mono font-bold text-[#1C4D8D]">
@@ -521,7 +529,9 @@ export function CandidateRosterImportPanel({
                       <td className="px-5 py-3">
                         <strong className="block text-[#0F2854]">{candidate.fullName}</strong>
                         {candidate.email ? (
-                          <span className="text-xs text-[#5b6b84]">{candidate.email}</span>
+                          <span className="text-xs font-medium text-[#1E3A5F]">
+                            {candidate.email}
+                          </span>
                         ) : null}
                       </td>
                       <td className="px-5 py-3">
@@ -538,7 +548,7 @@ export function CandidateRosterImportPanel({
                           type="button"
                           disabled={candidate.isAllocated || removingBusy}
                           onClick={() => setRemovingCandidate(candidate)}
-                          className="inline-flex items-center gap-1 rounded-lg border border-[#f3c2c8] bg-white px-2.5 py-1.5 text-xs font-bold text-[#a43d4b] transition hover:bg-[#fff5f6] disabled:cursor-not-allowed disabled:opacity-45"
+                          className="inline-flex items-center gap-1 rounded-lg border border-rose-500 bg-white px-2.5 py-1.5 text-xs font-bold text-[#a43d4b] transition hover:bg-[#fff5f6] disabled:cursor-not-allowed disabled:opacity-45"
                         >
                           <Trash2 className="size-3.5" /> Gỡ
                         </button>
@@ -554,8 +564,8 @@ export function CandidateRosterImportPanel({
               const pageCount = Math.max(1, Math.ceil(totalCount / pageSize))
               if (pageCount <= 1) return null
               return (
-                <div className="flex flex-col gap-2 border-t border-[#d9e8f2] bg-[#F8FBFD] sm:flex-row sm:items-center sm:justify-between">
-                  <p className="px-5 pt-3 text-xs font-medium text-[#5b6b84] sm:py-3">
+                <div className="flex flex-col gap-2 border-t border-[#CBD8E6] bg-[#F8FBFD] sm:flex-row sm:items-center sm:justify-between">
+                  <p className="px-5 pt-3 text-xs font-semibold text-[#1E3A5F] sm:py-3">
                     Hiển thị {items.length}/{totalCount} thí sinh · Trang {pageNumber}/{pageCount}
                   </p>
                   <ListPagination
@@ -575,9 +585,9 @@ export function CandidateRosterImportPanel({
         <ConfirmDialog
           variant="calm"
           tone={mode === 'REPLACE' ? 'warning' : 'info'}
-          eyebrow="XÁC NHẬN IMPORT DSSV"
-          title={`Lưu ${preview.validCount} thí sinh theo chế độ ${mode}?`}
-          message={`Sau khi lưu, đợt ${preview.examAttemptType} sẽ có dự kiến ${preview.projectedTotalCandidates} thí sinh (đề xuất ${preview.recommendedTotalRooms} phòng chuẩn ${preview.maxStudentsPerRoom} SV/phòng).`}
+          eyebrow="XÁC NHẬN LƯU DANH SÁCH THÍ SINH"
+          title={`Lưu ${preview.validCount} thí sinh (${modeLabel.toLowerCase()})?`}
+          message={`Sau khi lưu, đợt ${formatAttemptTypeLabel(preview.examAttemptType)} sẽ có dự kiến ${preview.projectedTotalCandidates} thí sinh (đề xuất ${preview.recommendedTotalRooms} phòng chuẩn ${preview.maxStudentsPerRoom} SV/phòng).`}
           confirmLabel="Xác nhận lưu danh sách"
           cancelLabel="Kiểm tra lại"
           pending={committing}
@@ -592,7 +602,7 @@ export function CandidateRosterImportPanel({
           tone="danger"
           eyebrow="GỠ THÍ SINH KHỎI ĐỢT THI"
           title={`Gỡ thí sinh ${removingCandidate.studentCode}?`}
-          message={`Xóa ${removingCandidate.fullName} (${removingCandidate.studentCode}) khỏi danh sách thí sinh đợt ${examAttemptType}.`}
+          message={`Gỡ ${removingCandidate.fullName} (${removingCandidate.studentCode}) khỏi danh sách thí sinh đợt ${attemptLabel}.`}
           confirmLabel="Xác nhận gỡ"
           cancelLabel="Hủy"
           pending={removingBusy}

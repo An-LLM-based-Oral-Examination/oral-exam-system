@@ -22,6 +22,20 @@ interface AppealRegradeEvidenceDrawerProps {
   onClose: () => void
 }
 
+const TICKET_STATUS_LABELS: Record<string, string> = {
+  SCHEDULED: 'Đã xếp lịch',
+  IN_PROGRESS: 'Đang làm bài',
+  SUBMITTED: 'Đã nộp bài',
+  AI_GRADED: 'AI đã chấm',
+  AUDITED: 'Đã hậu kiểm',
+  PUBLISHED: 'Đã công bố điểm',
+  LOCKED: 'Đã khóa bài thi',
+}
+
+function formatTicketStatus(status: string): string {
+  return TICKET_STATUS_LABELS[status.trim().toUpperCase()] ?? status
+}
+
 export function AppealRegradeEvidenceDrawer({
   appealId,
   studentCode,
@@ -86,13 +100,13 @@ export function AppealRegradeEvidenceDrawer({
         role="dialog"
         aria-modal="true"
         aria-label="Hồ sơ bằng chứng phúc khảo"
-        className="flex h-full w-full max-w-2xl flex-col border-l border-[#d9e8f2] bg-white shadow-[-16px_0_40px_rgba(15,40,84,0.18)]"
+        className="flex h-full w-full max-w-2xl flex-col border-l border-[#9EB7D2] bg-white shadow-[-16px_0_40px_rgba(15,40,84,0.18)]"
       >
-        <header className="flex items-start justify-between gap-3 border-b border-[#d9e8f2] bg-[#F4FBFD] px-5 py-4">
+        <header className="flex items-start justify-between gap-3 border-b border-[#CBD8E6] bg-[#F4FBFD] px-5 py-4">
           <div className="min-w-0">
             <p className="flex items-center gap-1.5 text-[11px] font-bold tracking-[0.08em] text-[#1C4D8D] uppercase">
               <FileAudio2 className="size-3.5" aria-hidden="true" />
-              Bằng chứng đơn vé (Single-Ticket BOLA)
+              Hồ sơ bằng chứng bài thi
             </p>
             <h2 className="mt-1 truncate text-base font-black text-[#0F2854]">
               {evidence?.studentCode || studentCode || 'Thí sinh'}
@@ -101,8 +115,9 @@ export function AppealRegradeEvidenceDrawer({
                 : ''}
             </h2>
             {evidence ? (
-              <p className="mt-0.5 text-xs text-[#5b6b84]">
-                Ghế #{String(evidence.seatNumber).padStart(2, '0')} · Trạng thái: {evidence.status}
+              <p className="mt-0.5 text-xs text-[#1E3A5F]">
+                Ghế #{String(evidence.seatNumber).padStart(2, '0')} · Trạng thái:{' '}
+                {formatTicketStatus(evidence.status)}
               </p>
             ) : null}
           </div>
@@ -129,9 +144,9 @@ export function AppealRegradeEvidenceDrawer({
 
         <div className="flex-1 space-y-4 overflow-y-auto p-5">
           {loading ? (
-            <div className="flex min-h-[260px] flex-col items-center justify-center gap-2 text-xs font-semibold text-[#5b6b84]">
+            <div className="flex min-h-[260px] flex-col items-center justify-center gap-2 text-xs font-semibold text-[#1E3A5F]">
               <LoaderCircle className="size-7 animate-spin text-[#1C4D8D]" />
-              <span>Đang tải âm thanh Cloudflare R2, SHA-256, transcript và AI CoT…</span>
+              <span>Đang tải bản ghi âm, nội dung chuyển giọng nói và nhận xét AI…</span>
             </div>
           ) : error ? (
             <div
@@ -150,21 +165,21 @@ export function AppealRegradeEvidenceDrawer({
           ) : evidence ? (
             <>
               <div className="grid gap-3 sm:grid-cols-3">
-                <div className="rounded-xl border border-[#d9e8f2] bg-[#F8FBFD] p-3">
-                  <p className="text-[11px] font-bold text-[#687a91] uppercase">Điểm AI</p>
+                <div className="rounded-xl border border-[#CBD8E6] bg-[#F8FBFD] p-3">
+                  <p className="text-[11px] font-bold text-[#1E3A5F] uppercase">Điểm AI</p>
                   <strong className="mt-1 block font-mono text-xl font-black text-[#0F2854]">
                     {evidence.aiScore === null ? '—' : evidence.aiScore.toFixed(1)}
                   </strong>
                 </div>
-                <div className="rounded-xl border border-[#d9e8f2] bg-[#F8FBFD] p-3">
-                  <p className="text-[11px] font-bold text-[#687a91] uppercase">Điểm hiện tại</p>
+                <div className="rounded-xl border border-[#CBD8E6] bg-[#F8FBFD] p-3">
+                  <p className="text-[11px] font-bold text-[#1E3A5F] uppercase">Điểm hiện tại</p>
                   <strong className="mt-1 block font-mono text-xl font-black text-[#1C4D8D]">
                     {evidence.finalScore === null ? '—' : evidence.finalScore.toFixed(1)}
                   </strong>
                 </div>
-                <div className="rounded-xl border border-[#d9e8f2] bg-[#F8FBFD] p-3">
-                  <p className="text-[11px] font-bold text-[#687a91] uppercase">Độ tin cậy AI</p>
-                  <strong className="mt-1 block font-mono text-xl font-black text-[#168367]">
+                <div className="rounded-xl border border-[#CBD8E6] bg-[#F8FBFD] p-3">
+                  <p className="text-[11px] font-bold text-[#1E3A5F] uppercase">Độ tin cậy AI</p>
+                  <strong className="mt-1 block font-mono text-xl font-black text-[#0f765b]">
                     {evidence.confidenceScore === null
                       ? '—'
                       : `${Math.round(evidence.confidenceScore * 100)}%`}
@@ -180,18 +195,18 @@ export function AppealRegradeEvidenceDrawer({
                 ticketId={evidence.ticketId}
               />
 
-              <div className="rounded-xl border border-[#d9e8f2] bg-[#F8FBFD] p-3 text-xs text-[#52657d]">
+              <div className="rounded-xl border border-[#CBD8E6] bg-[#F8FBFD] p-3 text-xs text-[#1E3A5F]">
                 <p className="flex items-center gap-1.5 font-bold text-[#0F2854]">
-                  <ShieldCheck className="size-4 text-[#168367]" aria-hidden="true" />
-                  Mã băm toàn vẹn âm thanh (SHA-256)
+                  <ShieldCheck className="size-4 text-[#0f765b]" aria-hidden="true" />
+                  Mã xác thực toàn vẹn bản ghi âm
                 </p>
-                <p className="mt-1 break-all font-mono text-[11px] text-[#245997]">
-                  {evidence.audioHashSha256 || 'Chưa có mã băm SHA-256.'}
+                <p className="mt-1 break-all font-mono text-[11px] text-[#1C4D8D]">
+                  {evidence.audioHashSha256 || 'Chưa có mã xác thực toàn vẹn bản ghi âm.'}
                 </p>
               </div>
 
               {evidence.questionContent ? (
-                <section className="rounded-xl border border-[#d9e8f2] bg-white p-4 text-xs text-[#52657d]">
+                <section className="rounded-xl border border-[#CBD8E6] bg-white p-4 text-xs text-[#1E3A5F]">
                   <p className="font-bold text-[#0F2854]">
                     Câu hỏi chính{evidence.questionTitle ? `: ${evidence.questionTitle}` : ''}
                   </p>
@@ -202,49 +217,49 @@ export function AppealRegradeEvidenceDrawer({
               ) : null}
 
               <div className="grid gap-3 sm:grid-cols-2">
-                <section className="rounded-xl border border-[#d9e8f2] bg-[#F8FBFD] p-4 text-xs text-[#52657d]">
-                  <p className="font-bold text-[#0F2854]">Transcript Whisper (Bài làm gốc)</p>
+                <section className="rounded-xl border border-[#CBD8E6] bg-[#F8FBFD] p-4 text-xs text-[#1E3A5F]">
+                  <p className="font-bold text-[#0F2854]">Nội dung chuyển giọng nói (Bài làm gốc)</p>
                   <p className="mt-2 whitespace-pre-wrap leading-relaxed">
-                    {evidence.transcriptWhisper || 'Chưa có transcript.'}
+                    {evidence.transcriptWhisper || 'Chưa có nội dung chuyển giọng nói.'}
                   </p>
                 </section>
 
-                <section className="rounded-xl border border-[#d9e8f2] bg-[#F8FBFD] p-4 text-xs text-[#52657d]">
+                <section className="rounded-xl border border-[#CBD8E6] bg-[#F8FBFD] p-4 text-xs text-[#1E3A5F]">
                   <p className="flex items-center gap-1.5 font-bold text-[#0F2854]">
                     <Sparkles className="size-3.5 text-[#1C4D8D]" aria-hidden="true" />
-                    Chuỗi lập luận AI (CoT)
+                    Phân tích chấm điểm của AI
                   </p>
                   <p className="mt-2 whitespace-pre-wrap leading-relaxed">
-                    {evidence.cotTrace || 'Chưa có chuỗi lập luận AI CoT.'}
+                    {evidence.cotTrace || 'Chưa có phân tích chấm điểm của AI.'}
                   </p>
                 </section>
               </div>
 
-              <section className="space-y-3 rounded-xl border border-[#82aedb]/55 bg-white p-4">
+              <section className="space-y-3 rounded-xl border border-[#9EB7D2] bg-white p-4">
                 <div className="flex items-center justify-between gap-2">
                   <h3 className="flex items-center gap-1.5 text-xs font-bold tracking-[0.06em] text-[#1C4D8D] uppercase">
                     <MessageSquareQuote className="size-4" aria-hidden="true" />
-                    Các lượt câu hỏi phụ (Follow-up · {followUps.length})
+                    Các lượt câu hỏi phụ ({followUps.length})
                   </h3>
                 </div>
 
                 {followUps.length === 0 ? (
-                  <p className="text-xs text-[#687a91]">
-                    Bài thi này không có câu hỏi phụ (Follow-up) đi kèm.
+                  <p className="text-xs text-[#1E3A5F]">
+                    Bài thi này không có câu hỏi phụ đi kèm.
                   </p>
                 ) : (
                   <div className="space-y-3">
                     {followUps.map((item) => (
                       <article
                         key={item.submissionId}
-                        className="space-y-2.5 rounded-xl border border-[#d9e8f2] bg-[#F8FBFD] p-3.5 text-xs text-[#52657d]"
+                        className="space-y-2.5 rounded-xl border border-[#CBD8E6] bg-[#F8FBFD] p-3.5 text-xs text-[#1E3A5F]"
                       >
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <strong className="text-[#0F2854]">
                             Câu phụ #{item.followUpIndex}
                           </strong>
                           <span className={ds.infoChip}>
-                            AI: {item.aiScore === null ? '—' : item.aiScore.toFixed(1)} · Final:{' '}
+                            Điểm AI: {item.aiScore === null ? '—' : item.aiScore.toFixed(1)} · Điểm chốt:{' '}
                             {item.finalScore === null ? '—' : item.finalScore.toFixed(1)}
                           </span>
                         </div>
@@ -254,12 +269,13 @@ export function AppealRegradeEvidenceDrawer({
                           </p>
                         ) : null}
                         <p className="whitespace-pre-wrap leading-relaxed">
-                          <strong>Transcript:</strong>{' '}
-                          {item.transcriptWhisper || 'Chưa có transcript.'}
+                          <strong className="text-[#0F2854]">Nội dung chuyển giọng nói:</strong>{' '}
+                          {item.transcriptWhisper || 'Chưa có nội dung chuyển giọng nói.'}
                         </p>
                         {item.cotTrace ? (
                           <p className="whitespace-pre-wrap leading-relaxed">
-                            <strong>AI CoT:</strong> {item.cotTrace}
+                            <strong className="text-[#0F2854]">Phân tích chấm điểm của AI:</strong>{' '}
+                            {item.cotTrace}
                           </p>
                         ) : null}
                         {item.audioR2Url ? (
@@ -279,7 +295,7 @@ export function AppealRegradeEvidenceDrawer({
               </section>
             </>
           ) : (
-            <p className="text-xs text-[#687a91]">
+            <p className="text-xs text-[#1E3A5F]">
               Chưa có dữ liệu bằng chứng cho đơn phúc khảo này.
             </p>
           )}

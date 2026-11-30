@@ -133,12 +133,12 @@ export function useKioskLockdown(options: UseKioskLockdownOptions = {}) {
       emitViolation(
         'DISALLOWED_PROCESS',
         'medium',
-        'Thí sinh mở menu chuột phải bị chặn trong chế độ Kiosk.',
+        'Thí sinh mở menu chuột phải bị chặn trong phòng thi.',
       )
     }
 
     const handleBlur = () => {
-      emitViolation('WINDOW_BLUR', 'high', 'Cửa sổ thi mất tiêu điểm (window blur).')
+      emitViolation('WINDOW_BLUR', 'high', 'Cửa sổ làm bài mất tiêu điểm.')
     }
 
     const handleVisibilityChange = () => {
@@ -154,7 +154,7 @@ export function useKioskLockdown(options: UseKioskLockdownOptions = {}) {
         emitViolation(
           'FULLSCREEN_EXIT',
           'high',
-          'Thí sinh thoát khỏi chế độ toàn màn hình Kiosk.',
+          'Thí sinh thoát khỏi chế độ toàn màn hình khi đang thi.',
         )
       }
     }
@@ -173,7 +173,7 @@ export function useKioskLockdown(options: UseKioskLockdownOptions = {}) {
         emitViolation(
           'DISALLOWED_PROCESS',
           'medium',
-          `Tổ hợp phím bị chặn trong chế độ Kiosk (${key}).`,
+          `Tổ hợp phím bị chặn trong phòng thi (${key}).`,
         )
       }
     }

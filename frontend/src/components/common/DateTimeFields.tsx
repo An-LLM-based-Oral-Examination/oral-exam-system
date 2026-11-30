@@ -144,7 +144,7 @@ export function ClockField({
               style={{ top: box.top, bottom: box.bottom, left: box.left, width: box.width }}
               className="fixed z-[120] overflow-hidden rounded-2xl border border-[#4988C4] bg-white shadow-[0_16px_40px_rgba(15,40,84,0.18)]"
             >
-              <div className="grid grid-cols-2 border-b border-[#4988C4] bg-[#f4fbfd] px-2 py-2 text-center text-[11px] font-bold tracking-[0.04em] text-[#5b6b84] uppercase">
+              <div className="grid grid-cols-2 border-b border-[#4988C4] bg-[#f4fbfd] px-2 py-2 text-center text-[11px] font-bold tracking-[0.04em] text-[#1E3A5F] uppercase">
                 <span>Giờ</span>
                 <span>Phút</span>
               </div>
@@ -169,7 +169,7 @@ export function ClockField({
                 </div>
                 <div
                   ref={minuteListRef}
-                  className="max-h-48 overflow-y-auto border-l border-[#82aedb]/55 py-1"
+                  className="max-h-48 overflow-y-auto border-l border-[#CBD8E6] py-1"
                 >
                   {CLOCK_MINUTES.map((item) => (
                     <button
@@ -353,7 +353,7 @@ export function DateField({
               </div>
               <div className="grid grid-cols-7 gap-0.5 px-2 pt-2">
                 {WEEKDAYS.map((day) => (
-                  <span key={day} className="py-1 text-center text-[11px] font-bold text-[#5b6b84]">
+                  <span key={day} className="py-1 text-center text-[11px] font-bold text-[#1E3A5F]">
                     {day}
                   </span>
                 ))}
@@ -381,7 +381,7 @@ export function DateField({
                   ),
                 )}
               </div>
-              <div className="border-t border-[#82aedb]/55 px-2 py-2">
+              <div className="border-t border-[#CBD8E6] px-2 py-2">
                 <button
                   type="button"
                   onClick={() => pick(todayKey)}

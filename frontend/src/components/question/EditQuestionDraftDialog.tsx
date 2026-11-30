@@ -336,7 +336,7 @@ function EditQuestionDraftForm({
         (trimmedImageUrl.length > MAX_IMAGE_URL_LENGTH || !isSafeQuestionImageUrl(trimmedImageUrl))
       ) {
         nextErrors.imageUrl =
-          'Đường dẫn hình ảnh không hợp lệ (tối đa 500 ký tự, chỉ chấp nhận /uploads/questions/... hoặc HTTPS công khai an toàn).'
+          'Đường dẫn hình ảnh không hợp lệ (tối đa 500 ký tự, chỉ chấp nhận ảnh tải lên hệ thống hoặc đường dẫn HTTPS công khai an toàn).'
       }
       if (!clearImage && imageDescription.trim().length > MAX_IMAGE_DESCRIPTION_LENGTH) {
         nextErrors.imageDescription = 'Mô tả ảnh không được vượt quá 2000 ký tự.'
@@ -481,7 +481,7 @@ function EditQuestionDraftForm({
       }
     >
       <form id="edit-question-draft-form" noValidate onSubmit={handleSubmit} className="space-y-3">
-        <section className="rounded-2xl border border-[#82aedb]/55 bg-[#F4FBFD] p-4">
+        <section className="rounded-2xl border border-[#9EB7D2] bg-[#F4FBFD] p-4">
           <div className="grid gap-3 sm:grid-cols-2">
             <div>
               <span className={fieldLabelClass(false)}>Độ khó</span>
@@ -542,11 +542,11 @@ function EditQuestionDraftForm({
           </div>
         </section>
 
-        <section className="space-y-3 rounded-2xl border border-[#82aedb]/55 bg-white p-4">
+        <section className="space-y-3 rounded-2xl border border-[#9EB7D2] bg-white p-4">
           <label className="block">
             <span className={cn('flex items-center justify-between gap-2', fieldLabelClass(Boolean(errors.title)))}>
               <span>Tiêu đề câu hỏi</span>
-              <span className="text-[11px] font-medium normal-case text-[#6f8198]">
+              <span className="text-[11px] font-medium normal-case text-[#1E3A5F]">
                 {title.trim().length}/300
               </span>
             </span>
@@ -588,7 +588,7 @@ function EditQuestionDraftForm({
             <FieldError message={errors.content} />
           </label>
 
-          <div className="space-y-2 rounded-xl border border-[#82aedb]/45 bg-[#F8FBFE] p-3">
+          <div className="space-y-2 rounded-xl border border-[#9EB7D2] bg-[#F8FBFE] p-3">
             <span className={fieldLabelClass(Boolean(errors.imageUrl || errors.imageDescription))}>
               Hình ảnh minh họa
             </span>
@@ -630,14 +630,14 @@ function EditQuestionDraftForm({
                       onClick={handleRemoveImage}
                       className={cn(
                         ds.outlineButton,
-                        'border-red-200 text-red-700 hover:border-red-400 hover:bg-red-50',
+                        'border-rose-500 text-red-700 hover:border-rose-600 hover:bg-red-50',
                       )}
                     >
                       <X className="size-4" />
                       Xóa ảnh
                     </button>
                   ) : (
-                    <span className="text-xs text-slate-600">PNG, JPG, WebP · tối đa 5 MB</span>
+                    <span className="text-xs text-[#1E3A5F]">PNG, JPG, WebP · tối đa 5 MB</span>
                   )}
                 </div>
                 {imageUrl && (
@@ -667,7 +667,7 @@ function EditQuestionDraftForm({
               </>
             ) : (
               <div className="space-y-2">
-                <p className="text-xs text-[#5b6b84]">
+                <p className="text-xs text-[#1E3A5F]">
                   Chỉ câu hỏi tạo thủ công mới hỗ trợ đính kèm hình ảnh.
                 </p>
                 {(imageUrl || imageDescription.trim()) && (
@@ -697,7 +697,7 @@ function EditQuestionDraftForm({
               <span
                 className={cn(
                   'text-[11px] font-semibold normal-case',
-                  sampleAnswerIsValid ? 'text-[#16836a]' : 'text-[#b03a46]',
+                  sampleAnswerIsValid ? 'text-[#14765e]' : 'text-[#b03a46]',
                 )}
               >
                 {sampleAnswer.trim().length}/50 ký tự tối thiểu
@@ -743,7 +743,7 @@ function EditQuestionDraftForm({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h3 className="text-sm font-bold text-[#0F2854]">Barem Rubric chấm điểm</h3>
-              <p className="text-xs text-[#5b6b84]">
+              <p className="text-xs text-[#1E3A5F]">
                 Tối thiểu 2 tiêu chí dương, tổng điểm chính xác 10.00.
               </p>
             </div>
@@ -805,7 +805,7 @@ function EditQuestionDraftForm({
             {criteria.map((criterion, index) => (
               <div
                 key={criterion.localId}
-                className="rounded-2xl border border-[#82aedb]/55 bg-[#F4FBFD]/50 p-3.5"
+                className="rounded-2xl border border-[#9EB7D2] bg-[#F4FBFD]/50 p-3.5"
               >
                 <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_110px_auto] sm:items-start">
                   <label className="block min-w-0">
@@ -862,7 +862,7 @@ function EditQuestionDraftForm({
                       onClick={() => removeCriterion(criterion.localId)}
                       disabled={isSaving || criteria.length <= 2}
                       aria-label={`Xóa tiêu chí ${index + 1}`}
-                      className="flex size-10 items-center justify-center rounded-xl border border-red-200 bg-red-50 text-red-700 transition enabled:hover:border-red-500 enabled:hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-35"
+                      className="flex size-10 items-center justify-center rounded-xl border border-rose-500 bg-red-50 text-red-700 transition enabled:hover:border-red-500 enabled:hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-35"
                     >
                       <Trash2 className="size-4" />
                     </button>

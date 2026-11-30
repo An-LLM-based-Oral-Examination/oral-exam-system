@@ -107,4 +107,53 @@ describe('RuntimeDiagnosticsPanel', () => {
     fireEvent.click(screen.getByRole('button', { name: /Thử lại/i }))
     expect(onRefresh).toHaveBeenCalledTimes(1)
   })
+
+  it('highlights 5xx in rose and DLQ in amber with primary CTA when non-zero, and stays neutral when zero', () => {
+    const { rerender } = render(
+      <MemoryRouter>
+        <RuntimeDiagnosticsPanel
+          data={sampleDiagnostics}
+          loading={false}
+          error={null}
+          onRefresh={vi.fn()}
+        />
+      </MemoryRouter>,
+    )
+
+    expect(screen.getByTestId('runtime-5xx-card')).toHaveClass('border-rose-400', 'bg-rose-50')
+    expect(screen.getByTestId('runtime-dlq-box')).toHaveClass('border-amber-400', 'bg-[#fff8eb]')
+    expect(screen.getByRole('link', { name: /Mở hàng đợi lỗi MF-01\/02\/05/i })).toHaveClass(
+      'bg-[#1C4D8D]',
+      'text-white',
+    )
+
+    rerender(
+      <MemoryRouter>
+        <RuntimeDiagnosticsPanel
+          data={{
+            ...sampleDiagnostics,
+            deadLetterQueue: {
+              totalPending: 0,
+              byFlowType: { practice: 0, mockExam: 0, inClassExam: 0 },
+            },
+            performance: {
+              ...sampleDiagnostics.performance,
+              serverErrors5xx: 0,
+              serverErrorRatePercent: 0,
+            },
+          }}
+          loading={false}
+          error={null}
+          onRefresh={vi.fn()}
+        />
+      </MemoryRouter>,
+    )
+
+    expect(screen.getByTestId('runtime-5xx-card')).toHaveClass('border-[#CBD8E6]', 'bg-white')
+    expect(screen.getByTestId('runtime-dlq-box')).toHaveClass('border-[#CBD8E6]', 'bg-[#f7fafd]')
+    expect(screen.getByRole('link', { name: /Mở hàng đợi lỗi MF-01\/02\/05/i })).toHaveClass(
+      'bg-white',
+      'text-[#0F2854]',
+    )
+  })
 })

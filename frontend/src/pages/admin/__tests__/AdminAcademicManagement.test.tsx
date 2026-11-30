@@ -128,7 +128,7 @@ describe('Admin Academic Management — Semesters, Programs & Courses (M3)', () 
 
     expect(screen.queryByText('SU25')).not.toBeInTheDocument()
     expect(screen.getByPlaceholderText(/Tìm mã học kỳ/i)).toHaveValue('FA26')
-    expect(screen.getByText(/ON DELETE RESTRICT/i)).toBeInTheDocument()
+    expect(screen.getByText(/Học kỳ không thể xóa sau khi tạo/i)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /^Xóa$/i })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Xóa học kỳ/i })).not.toBeInTheDocument()
   })
@@ -449,7 +449,7 @@ describe('Admin Academic Management — Semesters, Programs & Courses (M3)', () 
 
     expect(screen.getByText('Số tín chỉ phải là số nguyên từ 1 đến 10.')).toBeInTheDocument()
     expect(
-      screen.getByText('Hạn ngạch thi thử mỗi ngày (max_mock_exams_per_day) phải từ 1 đến 20 lượt.'),
+      screen.getByText('Hạn ngạch thi thử mỗi ngày phải từ 1 đến 20 lượt.'),
     ).toBeInTheDocument()
     expect(mockCreateCourse).not.toHaveBeenCalled()
 
@@ -462,7 +462,7 @@ describe('Admin Academic Management — Semesters, Programs & Courses (M3)', () 
 
     expect(screen.getByText('Số tín chỉ phải là số nguyên từ 1 đến 10.')).toBeInTheDocument()
     expect(
-      screen.getByText('Hạn ngạch thi thử mỗi ngày (max_mock_exams_per_day) phải từ 1 đến 20 lượt.'),
+      screen.getByText('Hạn ngạch thi thử mỗi ngày phải từ 1 đến 20 lượt.'),
     ).toBeInTheDocument()
     expect(mockCreateCourse).not.toHaveBeenCalled()
   })
@@ -925,6 +925,120 @@ describe('Admin Academic Management — Semesters, Programs & Courses (M3)', () 
           departmentHeadUserId: '00000000-0000-0000-0000-000000000000',
         }),
       )
+    })
+  })
+
+  it('M1: uses local date instead of UTC in AdminSemestersPage, defaults to active semester in AdminCoursesPage, and renders warning badge for unassigned department heads', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      const targetInstant = new Date('2026-11-29T18:00:00Z')
+      vi.setSystemTime(targetInstant)
+      const formatLocalDate = (d: Date) =>
+        `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+      const expectedStart = formatLocalDate(targetInstant)
+      const expectedEnd = formatLocalDate(
+        new Date(targetInstant.getFullYear(), targetInstant.getMonth(), targetInstant.getDate() + 90),
+      )
+
+      const { unmount } = render(
+        <MemoryRouter>
+          <AdminSemestersPage />
+        </MemoryRouter>,
+      )
+      await waitFor(() => expect(screen.getAllByText('FA26').length).toBeGreaterThan(0))
+
+      fireEvent.click(screen.getByRole('button', { name: /Thêm học kỳ mới/i }))
+      expect(screen.getByLabelText(/Ngày bắt đầu/i)).toHaveValue(expectedStart)
+      expect(screen.getByLabelText(/Ngày kết thúc/i)).toHaveValue(expectedEnd)
+      unmount()
+    } finally {
+      vi.useRealTimers()
+    }
+
+    mockGetSemesters.mockResolvedValueOnce([
+      {
+        id: 'sem-old',
+        code: 'SU25',
+        name: 'Summer 2025',
+        startDate: '2025-05-01T00:00:00Z',
+        endDate: '2025-08-31T00:00:00Z',
+        isActive: false,
+        coursesCount: 1,
+        classesCount: 2,
+        createdAt: '2025-04-01T00:00:00Z',
+      },
+      {
+        id: 'sem-1',
+        code: 'FA26',
+        name: 'Fall 2026',
+        startDate: '2026-09-01T00:00:00Z',
+        endDate: '2026-12-31T00:00:00Z',
+        isActive: true,
+        coursesCount: 2,
+        classesCount: 4,
+        createdAt: '2026-08-01T00:00:00Z',
+      },
+    ])
+    mockGetCourses.mockResolvedValueOnce([
+      {
+        id: 'course-unassigned',
+        code: 'SWP391',
+        name: 'Software Development Project',
+        credits: 3,
+        academicProgramId: 'prog-1',
+        departmentHeadUserId: null,
+        departmentHeadName: null,
+        semesterId: 'sem-1',
+        semesterCode: 'FA26',
+        maxMockExamsPerDay: 3,
+        mockExamDurationMinutes: 30,
+        mockExamTotalQuestions: 5,
+        hasFollowUp: true,
+        examInputMode: 'VoiceWithTranscriptEdit',
+        isActive: true,
+      },
+    ])
+
+    render(
+      <MemoryRouter>
+        <AdminCoursesPage />
+      </MemoryRouter>,
+    )
+
+    const unassignedBadges = await screen.findAllByText('Chưa phân công')
+    expect(unassignedBadges.length).toBeGreaterThanOrEqual(3)
+    for (const badge of unassignedBadges) {
+      expect(badge).toHaveClass('bg-amber-50', 'text-amber-800')
+    }
+
+    fireEvent.click(screen.getByRole('button', { name: /Thêm môn học mới/i }))
+    expect(screen.getByRole('combobox', { name: /Học kỳ áp dụng/i })).toHaveValue('sem-1')
+  })
+
+  it('M3-2: reloads both programs and courses after assigning program or course department head', async () => {
+    mockAssignProgramDepartmentHead.mockResolvedValueOnce(undefined as never)
+    mockAssignDepartmentHead.mockResolvedValueOnce(undefined as never)
+
+    render(
+      <MemoryRouter>
+        <AdminCoursesPage />
+      </MemoryRouter>,
+    )
+
+    await waitFor(() => {
+      expect(mockGetCourses).toHaveBeenCalledTimes(1)
+      expect(mockGetAcademicPrograms).toHaveBeenCalledTimes(1)
+    })
+
+    const assignBtns = await screen.findAllByRole('button', { name: /Gán Trưởng BM/i })
+    fireEvent.click(assignBtns[0])
+    fireEvent.change(screen.getByLabelText(/Chọn Trưởng bộ môn/i), { target: { value: 'dh-1' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu phân công ngành' }))
+
+    await waitFor(() => {
+      expect(mockAssignProgramDepartmentHead).toHaveBeenCalledTimes(1)
+      expect(mockGetCourses).toHaveBeenCalledTimes(2)
+      expect(mockGetAcademicPrograms).toHaveBeenCalledTimes(2)
     })
   })
 })

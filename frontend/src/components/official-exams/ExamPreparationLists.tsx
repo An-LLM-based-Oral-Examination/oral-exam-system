@@ -67,13 +67,13 @@ export function ExamPaperRows({
                 )}
                 {!p.assignmentId && <span className={ds.dangerChip}>Chưa gắn phân công</span>}
               </div>
-              <p className="mt-1.5 text-sm font-medium wrap-anywhere text-[#5b6b84]">
+              <p className="mt-1.5 text-sm font-medium wrap-anywhere text-[#1E3A5F]">
                 {authorName(p)}
               </p>
             </div>
           </div>
           <div>
-            <p className="text-xs text-[#78879a]">
+            <p className="text-xs text-[#1E3A5F]">
               {p.submittedAt ? 'Thời gian gửi' : 'Tạo bản nháp'}
             </p>
             <p className="mt-1 text-sm font-semibold text-[#0F2854]">
@@ -81,7 +81,7 @@ export function ExamPaperRows({
             </p>
           </div>
           <div>
-            <p className="text-xs text-[#78879a]">Số câu</p>
+            <p className="text-xs text-[#1E3A5F]">Số câu</p>
             <p className="mt-1 text-sm font-bold text-[#0F2854]">{p.questions.length} câu</p>
           </div>
           <div className="flex flex-wrap justify-end gap-2">
@@ -102,7 +102,7 @@ export function ExamPaperRows({
                 type="button"
                 className={cn(
                   ds.outlineButton,
-                  'border-[#c2415b] text-[#c2415b] hover:border-[#a83249] hover:bg-[#fff1f3]',
+                  'border-[#c2415b] text-[#9f1239] hover:border-[#9f1239] hover:bg-[#fff1f3]',
                 )}
                 onClick={(e) => {
                   e.stopPropagation()
@@ -148,7 +148,7 @@ export function ExamAssignmentRows({
           <div className="min-w-0">
             <p className="text-base font-bold wrap-anywhere text-[#0F2854]">{a.lecturerName}</p>
             {a.notes && (
-              <p className="mt-1 text-sm wrap-anywhere whitespace-pre-wrap text-[#5b6b84]">
+              <p className="mt-1 text-sm wrap-anywhere whitespace-pre-wrap text-[#1E3A5F]">
                 {a.notes}
               </p>
             )}
@@ -157,22 +157,22 @@ export function ExamAssignmentRows({
             )}
           </div>
           <div>
-            <p className="text-xs text-[#78879a]">Thời gian phân công</p>
+            <p className="text-xs text-[#1E3A5F]">Thời gian phân công</p>
             <p className="mt-1 text-sm font-semibold text-[#0F2854]">
               {preparationDate(a.assignedAt)}
             </p>
           </div>
           <div>
-            <p className="text-xs text-[#78879a]">Được giao</p>
+            <p className="text-xs text-[#1E3A5F]">Được giao</p>
             <p className="mt-1 text-sm font-bold text-[#0F2854]">{a.setCount} bộ đề</p>
           </div>
           <div>
-            <p className="text-xs text-[#78879a]">Hạn nộp</p>
+            <p className="text-xs text-[#1E3A5F]">Hạn nộp</p>
             <p
               className={cn(
                 'mt-1 text-sm font-semibold',
                 a.approved + a.handedOver < a.setCount && Date.parse(a.deadline) < now
-                  ? 'text-[#c2415b]'
+                  ? 'text-[#9f1239]'
                   : 'text-[#0F2854]',
               )}
             >
@@ -185,10 +185,10 @@ export function ExamAssignmentRows({
               max={a.setCount}
               aria-label={`Tiến độ ${a.lecturerName}`}
             />
-            <p className="mt-2 text-xs font-semibold text-[#5b6b84]">
+            <p className="mt-2 text-xs font-semibold text-[#1E3A5F]">
               {a.approved + a.handedOver}/{a.setCount} đã duyệt · {a.pending} chờ duyệt
             </p>
-            <p className="mt-1 text-xs text-[#78879a]">
+            <p className="mt-1 text-xs text-[#1E3A5F]">
               {a.draft} nháp · {a.needsRevision} cần sửa · {a.rejected} từ chối
             </p>
           </div>

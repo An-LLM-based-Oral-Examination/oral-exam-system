@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest'
-import { buildShiftRoomRecommendation } from '../eoFormatters'
+import {
+  buildShiftRoomRecommendation,
+  formatAntiCheatEventLabel,
+  formatAttemptTypeLabel,
+  formatDlqStatusLabel,
+  formatDlqTaskTypeLabel,
+  formatExamWaveBlockLabel,
+  formatPreparationStatusLabel,
+  formatSeverityLabel,
+} from '../eoFormatters'
 
 describe('buildShiftRoomRecommendation', () => {
   it('handles 0 students cleanly with default 24 seats', () => {
@@ -88,5 +97,22 @@ describe('buildShiftRoomRecommendation', () => {
       studentsPerShift: 56,
       roomDistributionText: '2 phòng × 19 SV & 1 phòng × 18 SV',
     })
+  })
+})
+
+describe('EO Vietnamese display formatters', () => {
+  it('formats attempt types, waves, preparation statuses, grading tasks, and anti-cheat events in plain Vietnamese', () => {
+    expect(formatAttemptTypeLabel('FE')).toBe('Thi lần 1')
+    expect(formatAttemptTypeLabel('RE')).toBe('Thi lại')
+    expect(formatExamWaveBlockLabel('B10W')).toBe('Học kỳ chính (10 tuần)')
+    expect(formatExamWaveBlockLabel('B3W')).toBe('Học kỳ rút gọn (3 tuần)')
+    expect(formatPreparationStatusLabel('HANDED_OVER')).toBe('Đã bàn giao đề')
+    expect(formatPreparationStatusLabel('IN_PROGRESS')).toBe('Đang chuẩn bị đề')
+    expect(formatDlqStatusLabel('pending')).toBe('Chờ xử lý')
+    expect(formatDlqStatusLabel('resolved')).toBe('Đã xử lý')
+    expect(formatDlqStatusLabel('abandoned')).toBe('Đã đóng')
+    expect(formatDlqTaskTypeLabel('OFFICIAL_GRADING')).toBe('Chấm bài thi chính thức')
+    expect(formatAntiCheatEventLabel('WINDOW_BLUR')).toBe('Rời cửa sổ thi')
+    expect(formatSeverityLabel('CRITICAL')).toBe('Nghiêm trọng')
   })
 })

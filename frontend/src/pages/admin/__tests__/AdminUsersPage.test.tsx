@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { AdminUsersPage } from '../AdminUsersPage'
-import { adminService } from '@/services/admin.service'
+import { adminService, type AdminUserItem } from '@/services/admin.service'
 
 vi.mock('@/hooks/useAuth', () => ({
   useAuth: () => ({
@@ -85,7 +85,7 @@ describe('AdminUsersPage', () => {
     fireEvent.click(screen.getByRole('button', { name: /Tạo tài khoản mới/i }))
 
     expect(screen.queryByLabelText(/Phòng ban|Department/i)).toBeNull()
-    expect(screen.getByText(/mustChangePassword = true/i)).toBeInTheDocument()
+    expect(screen.getByText(/đổi mật khẩu ngay lần đăng nhập đầu tiên/i)).toBeInTheDocument()
 
     fireEvent.change(screen.getByLabelText(/Email đăng nhập/i), {
       target: { value: 'new@fpt.edu.vn' },
@@ -159,7 +159,7 @@ describe('AdminUsersPage', () => {
 
     const confirmDialog = await screen.findByRole('alertdialog')
     expect(confirmDialog).toHaveTextContent(
-      'Lưu ý: Tài khoản Admin không thể tự khóa chính mình (HTTP 409).',
+      'Lưu ý: Tài khoản Quản trị viên không thể tự khóa chính mình.',
     )
 
     fireEvent.click(screen.getByRole('button', { name: 'Xác nhận khóa tài khoản' }))
@@ -295,7 +295,7 @@ describe('AdminUsersPage', () => {
         temporaryPassword: 'TempPass#2026',
         reason: 'Quên mật khẩu',
       })
-      expect(screen.getByRole('status')).toHaveTextContent(/mustChangePassword = true/i)
+      expect(screen.getByRole('status')).toHaveTextContent(/buộc đổi mật khẩu khi đăng nhập/i)
     })
   })
 
@@ -437,8 +437,8 @@ describe('AdminUsersPage', () => {
     fireEvent.click(screen.getByRole('button', { name: /Tạo tài khoản mới/i }))
 
     // Switch role to lecturer -> username input appears
-    fireEvent.change(screen.getByLabelText(/Vai trò RBAC/i), { target: { value: 'lecturer' } })
-    const usernameInput = screen.getByLabelText(/Tên đăng nhập \(username/i) as HTMLInputElement
+    fireEvent.change(screen.getByLabelText(/Vai trò tài khoản/i), { target: { value: 'lecturer' } })
+    const usernameInput = screen.getByLabelText(/Tên đăng nhập/i) as HTMLInputElement
     expect(screen.queryByLabelText(/Mã sinh viên/i)).toBeNull()
 
     // Client validation: < 3 chars & invalid chars
@@ -463,12 +463,12 @@ describe('AdminUsersPage', () => {
 
     // Switching back to student clears username and switching back to lecturer stays cleared
     fireEvent.change(usernameInput, { target: { value: '  GiangVien.SE  ' } })
-    fireEvent.change(screen.getByLabelText(/Vai trò RBAC/i), { target: { value: 'student' } })
-    fireEvent.change(screen.getByLabelText(/Vai trò RBAC/i), { target: { value: 'lecturer' } })
-    expect((screen.getByLabelText(/Tên đăng nhập \(username/i) as HTMLInputElement).value).toBe('')
+    fireEvent.change(screen.getByLabelText(/Vai trò tài khoản/i), { target: { value: 'student' } })
+    fireEvent.change(screen.getByLabelText(/Vai trò tài khoản/i), { target: { value: 'lecturer' } })
+    expect((screen.getByLabelText(/Tên đăng nhập/i) as HTMLInputElement).value).toBe('')
 
     // Submit with normalized lowercase username -> 422 -> 409 -> success
-    fireEvent.change(screen.getByLabelText(/Tên đăng nhập \(username/i), {
+    fireEvent.change(screen.getByLabelText(/Tên đăng nhập/i), {
       target: { value: '  GiangVien.SE  ' },
     })
     fireEvent.click(screen.getByRole('button', { name: 'Tạo tài khoản' }))
@@ -496,7 +496,7 @@ describe('AdminUsersPage', () => {
 
     // Blank username for non-student omits username key
     fireEvent.click(screen.getByRole('button', { name: /Tạo tài khoản mới/i }))
-    fireEvent.change(screen.getByLabelText(/Vai trò RBAC/i), {
+    fireEvent.change(screen.getByLabelText(/Vai trò tài khoản/i), {
       target: { value: 'department_head' },
     })
     fireEvent.change(screen.getByLabelText(/Email đăng nhập/i), {
@@ -539,7 +539,7 @@ describe('AdminUsersPage', () => {
 
     const dialog = screen.getByRole('dialog')
     expect(dialog).toHaveTextContent('@anvse180101')
-    expect(screen.queryByLabelText(/Tên đăng nhập \(username/i)).toBeNull()
+    expect(screen.queryByLabelText(/Tên đăng nhập/i)).toBeNull()
 
     fireEvent.change(screen.getByLabelText(/Email đăng nhập/i), {
       target: { value: '  SV01.UPDATED@fpt.edu.vn  ' },
@@ -559,7 +559,7 @@ describe('AdminUsersPage', () => {
         studentCode: 'SE180199',
       })
       expect(screen.getByRole('status')).toHaveTextContent(
-        /đã tăng auth_version và thu hồi phiên đăng nhập cũ/i,
+        /đã thu hồi các phiên đăng nhập cũ/i,
       )
     })
   })
@@ -615,7 +615,7 @@ describe('AdminUsersPage', () => {
     fireEvent.change(screen.getByLabelText(/Họ và tên/i), {
       target: { value: 'Giảng Viên Mới' },
     })
-    fireEvent.change(screen.getByLabelText(/Tên đăng nhập \(username/i), {
+    fireEvent.change(screen.getByLabelText(/Tên đăng nhập/i), {
       target: { value: '   ' },
     })
 
@@ -725,5 +725,118 @@ describe('AdminUsersPage', () => {
         studentCode: 'SE180999',
       }),
     )
+  })
+
+  it('M1: renders 6 distinct RBAC role badge styles, highlights locked users, and distinguishes self badge', async () => {
+    vi.mocked(adminService.getUsers).mockResolvedValueOnce({
+      items: [
+        { ...sampleUser, id: 'admin-self', email: 'admin@fpt.edu.vn', fullName: 'Admin Self', role: 'admin', studentCode: null, isActive: true },
+        { ...sampleUser, id: 'u-dh', email: 'dh@fpt.edu.vn', fullName: 'Trưởng BM User', role: 'department_head', studentCode: null, isActive: true },
+        { ...sampleUser, id: 'u-eo', email: 'eo@fpt.edu.vn', fullName: 'Khảo Thí User', role: 'examination_officer', studentCode: null, isActive: true },
+        { ...sampleUser, id: 'u-pr', email: 'pr@fpt.edu.vn', fullName: 'Giám Thị User', role: 'proctor', studentCode: null, isActive: true },
+        { ...sampleUser, id: 'u-lec', email: 'lec@fpt.edu.vn', fullName: 'Giảng Viên User', role: 'lecturer', studentCode: null, isActive: false },
+        { ...sampleUser, id: 'u-stu', email: 'stu@fpt.edu.vn', fullName: 'Sinh Viên User', role: 'student', studentCode: 'SE180998', isActive: true },
+      ],
+      totalCount: 6,
+      page: 1,
+      pageSize: 20,
+      totalPages: 1,
+    })
+
+    render(
+      <MemoryRouter>
+        <AdminUsersPage />
+      </MemoryRouter>,
+    )
+
+    await screen.findAllByText('Admin Self')
+
+    const roleLabels = ['Quản trị viên', 'Trưởng BM', 'Khảo thí', 'Giám thị', 'Giảng viên', 'Sinh viên']
+    const roleClassNames = new Set(
+      roleLabels.map((label) => screen.getAllByText(label)[0].className),
+    )
+    expect(roleClassNames.size).toBe(6)
+
+    const lockedRow = screen.getAllByText('Giảng Viên User')[0].closest('tr')!
+    expect(lockedRow).toHaveClass('bg-rose-50')
+    const lockedMobileCard = screen.getAllByText('Giảng Viên User')[1].closest('article')!
+    expect(lockedMobileCard).toHaveClass('bg-rose-50', 'border-rose-400')
+
+    const selfBadges = screen.getAllByText('Tài khoản hiện tại')
+    expect(selfBadges[0]).toHaveClass('bg-[#0F2854]', 'text-white')
+    expect(selfBadges[0].className).not.toBe(screen.getAllByText('Quản trị viên')[0].className)
+  })
+
+  it('M1-4: optimistically updates @username in user table immediately when updateUser returns new username', async () => {
+    let resolveReload!: (value: {
+      items: AdminUserItem[]
+      totalCount: number
+      page: number
+      pageSize: number
+      totalPages: number
+    }) => void
+    const deferredReload = new Promise<{
+      items: AdminUserItem[]
+      totalCount: number
+      page: number
+      pageSize: number
+      totalPages: number
+    }>((resolve) => {
+      resolveReload = resolve
+    })
+
+    const initialLecturer: AdminUserItem = {
+      ...sampleUser,
+      id: 'user-lec-opt',
+      email: 'lec.opt@fpt.edu.vn',
+      fullName: 'Giảng Viên Opt',
+      studentCode: null,
+      username: 'lec.before',
+      role: 'lecturer',
+    }
+    const updatedLecturer: AdminUserItem = {
+      ...initialLecturer,
+      username: 'lec.after',
+    }
+
+    vi.mocked(adminService.getUsers)
+      .mockResolvedValueOnce({
+        items: [initialLecturer],
+        totalCount: 1,
+        page: 1,
+        pageSize: 20,
+        totalPages: 1,
+      })
+      .mockReturnValueOnce(deferredReload)
+    vi.mocked(adminService.updateUser).mockResolvedValueOnce(updatedLecturer)
+
+    render(
+      <MemoryRouter>
+        <AdminUsersPage />
+      </MemoryRouter>,
+    )
+
+    await screen.findAllByText('Giảng Viên Opt')
+    expect(screen.getAllByText('@lec.before').length).toBeGreaterThan(0)
+
+    fireEvent.click(screen.getAllByRole('button', { name: 'Sửa' })[0])
+    fireEvent.change(screen.getByLabelText(/Tên đăng nhập/i), {
+      target: { value: 'lec.after' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu thay đổi' }))
+
+    // Even before background loadUsers resolves, optimistic update renders @lec.after
+    await waitFor(() => {
+      expect(screen.getAllByText('@lec.after').length).toBeGreaterThan(0)
+    })
+
+    resolveReload({
+      items: [updatedLecturer],
+      totalCount: 1,
+      page: 1,
+      pageSize: 20,
+      totalPages: 1,
+    })
+    await waitFor(() => expect(adminService.getUsers).toHaveBeenCalledTimes(2))
   })
 })

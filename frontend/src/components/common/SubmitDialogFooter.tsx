@@ -33,7 +33,7 @@ export function SubmitDialogFooter({
         type="button"
         className={
           isCalm
-            ? 'inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl border border-[#0F2854]/15 bg-white px-4 text-xs font-medium text-[#5b6b84] transition-colors duration-150 hover:bg-[#F4FBFD] hover:text-[#0F2854] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] disabled:pointer-events-none disabled:opacity-45 motion-reduce:transition-none'
+            ? 'inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl border border-[#7290B0] bg-white px-4 text-sm font-semibold text-[#1E3A5F] transition-colors duration-150 hover:bg-[#F4FBFD] hover:text-[#0F2854] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] disabled:pointer-events-none disabled:opacity-45 motion-reduce:transition-none'
             : ds.outlineButton
         }
         disabled={busy}
@@ -47,7 +47,7 @@ export function SubmitDialogFooter({
         disabled={busy || disabled}
         className={cn(
           isCalm
-            ? 'inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-[#1C4D8D] px-4 text-xs font-medium text-white transition-colors duration-150 hover:bg-[#0F2854] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] disabled:pointer-events-none disabled:opacity-45 motion-reduce:transition-none'
+            ? 'inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-[#1C4D8D] px-4 text-sm font-semibold text-white transition-colors duration-150 hover:bg-[#0F2854] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] disabled:pointer-events-none disabled:opacity-45 motion-reduce:transition-none'
             : ds.primaryButton,
           danger && 'bg-[#a83249] hover:bg-[#8b263a] focus-visible:outline-[#a83249]',
         )}
@@ -58,7 +58,7 @@ export function SubmitDialogFooter({
             aria-hidden="true"
           />
         ) : (
-          Icon && <Icon className="size-4" strokeWidth={1.5} aria-hidden="true" />
+          Icon && <Icon className="size-4" strokeWidth={1.9} aria-hidden="true" />
         )}
         {busy ? busyLabel : label}
       </button>
