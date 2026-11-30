@@ -7,6 +7,7 @@ using MediatR;
 using Microsoft.EntityFrameworkCore;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
+using OralExamination.Application.Features.Notifications;
 using OralExamination.Application.Features.OfficialExams;
 using OralExamination.Application.Features.OfficialExams.DTOs;
 using OralExamination.Domain.Enums;
@@ -31,6 +32,7 @@ public sealed class ApproveExamSetCommandHandler(IApplicationDbContext context)
             return Result<ApproveExamSetResultDto>.Failure("VALIDATION: Nhận xét tối đa 2000 ký tự.");
 
         var examSet = await context.ExamSets
+            .Include(es => es.Course)
             .Include(es => es.ExamSetQuestions)
                 .ThenInclude(esq => esq.ExamQuestion).ThenInclude(q => q.Rubric).ThenInclude(r => r.Criteria)
             .FirstOrDefaultAsync(es => es.Id == request.ExamSetId, cancellationToken);
@@ -124,6 +126,25 @@ public sealed class ApproveExamSetCommandHandler(IApplicationDbContext context)
         }
 
         await ExamPaperRules.Record(context, examSet, request.ActorUserId, "OFFICIAL", request.ReviewNotes, cancellationToken);
+        if (examSet.CreatedBy.HasValue && examSet.CreatedBy.Value != Guid.Empty && examSet.CreatedBy.Value != request.ActorUserId &&
+            await context.Users.AsNoTracking().AnyAsync(u => u.Id == examSet.CreatedBy.Value && u.IsActive, cancellationToken))
+        {
+            var courseCode = examSet.Course?.Code ?? string.Empty;
+            context.Notifications.Add(WorkflowNotificationFactory.Create(
+                examSet.CreatedBy.Value,
+                WorkflowNotificationTypes.ExamSetApproved,
+                $"Bộ đề {examSet.SetCode} đã được duyệt",
+                $"Trưởng Bộ môn đã phê duyệt bộ đề {examSet.SetCode}{(string.IsNullOrEmpty(courseCode) ? "" : $" ({courseCode})")}.",
+                "exam_set",
+                examSet.Id,
+                new Dictionary<string, string?>
+                {
+                    ["examSetId"] = examSet.Id.ToString(),
+                    ["sessionId"] = examSet.SessionId?.ToString(),
+                    ["assignmentId"] = examSet.AssignmentId?.ToString(),
+                    ["courseCode"] = courseCode
+                }));
+        }
         try { await context.SaveChangesAsync(cancellationToken); }
         catch (DbUpdateConcurrencyException) { return Result<ApproveExamSetResultDto>.Failure("CONFLICT: Bộ đề vừa được xử lý đồng thời. Vui lòng tải lại."); }
 

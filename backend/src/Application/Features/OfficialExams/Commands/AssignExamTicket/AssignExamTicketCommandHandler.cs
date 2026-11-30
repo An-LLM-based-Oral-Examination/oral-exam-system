@@ -23,9 +23,30 @@ public sealed class AssignExamTicketCommandHandler : IRequestHandler<AssignExamT
         _validator = validator;
     }
 
-    public Task<Result<ExamTicketResponse>> Handle(AssignExamTicketCommand request, CancellationToken cancellationToken) =>
-        _context.ExecuteShiftMutationAsync(request.ShiftId, true,
-            ct => HandleLockedAsync(request, ct), cancellationToken);
+    public async Task<Result<ExamTicketResponse>> Handle(AssignExamTicketCommand request, CancellationToken cancellationToken)
+    {
+        var sessionId = request.ShiftId != Guid.Empty
+            ? await _context.RealExamSessionShifts
+                .AsNoTracking()
+                .Where(s => s.Id == request.ShiftId)
+                .Select(s => (Guid?)s.SessionId)
+                .FirstOrDefaultAsync(cancellationToken)
+            : null;
+
+        if (sessionId.HasValue && sessionId.Value != Guid.Empty)
+        {
+            return await _context.ExecuteOfficialSessionAllocationAsync(
+                sessionId.Value,
+                ct => HandleLockedAsync(request, ct),
+                cancellationToken);
+        }
+
+        return await _context.ExecuteShiftMutationAsync(
+            request.ShiftId,
+            true,
+            ct => HandleLockedAsync(request, ct),
+            cancellationToken);
+    }
 
     private async Task<Result<ExamTicketResponse>> HandleLockedAsync(AssignExamTicketCommand request, CancellationToken cancellationToken)
     {
@@ -120,14 +141,41 @@ public sealed class AssignExamTicketCommandHandler : IRequestHandler<AssignExamT
         var resolvedExamSetId = await TryResolveHandedOverExamSetIdAsync(_context, shift, cancellationToken);
         if (!resolvedExamSetId.HasValue)
         {
-            return Result<ExamTicketResponse>.Failure(
-                $"UNPROCESSABLE: {OfficialExamErrors.NoAvailableExamSet} Vui lòng yêu cầu Trưởng bộ môn bàn giao thêm bộ đề (HANDED_OVER).");
+            if (!request.AllowWithoutExamSet)
+            {
+                return Result<ExamTicketResponse>.Failure(
+                    $"UNPROCESSABLE: {OfficialExamErrors.NoAvailableExamSet} Vui lòng yêu cầu Trưởng bộ môn bàn giao thêm bộ đề (HANDED_OVER).");
+            }
+
+            if (shift.IsExamPublished || string.Equals(shift.Status, ExamShiftWindow.InProgress, StringComparison.OrdinalIgnoreCase))
+            {
+                return Result<ExamTicketResponse>.Failure(
+                    "CONFLICT: Ca thi đã mở đề hoặc đang diễn ra, bắt buộc phải có bộ đề đã bàn giao để xếp thí sinh.");
+            }
         }
 
         string? ipAddress = null;
         if (!string.IsNullOrWhiteSpace(request.IpAddress))
         {
             WorkstationAddress.TryNormalize(request.IpAddress, out ipAddress);
+        }
+
+        if (request.AllowWithoutExamSet)
+        {
+            var inCandidates = await _context.OfficialExamCandidates.AsNoTracking().AnyAsync(
+                c => c.SessionId == shift.SessionId && c.StudentId == student.Id,
+                cancellationToken);
+            if (!inCandidates)
+            {
+                _context.OfficialExamCandidates.Add(new OfficialExamCandidate
+                {
+                    Id = Guid.NewGuid(),
+                    SessionId = shift.SessionId,
+                    StudentId = student.Id,
+                    ImportedBy = request.ActorUserId,
+                    ImportedAt = DateTime.UtcNow
+                });
+            }
         }
 
         var ticket = new StudentExamTicket
@@ -142,7 +190,15 @@ public sealed class AssignExamTicketCommandHandler : IRequestHandler<AssignExamT
             CheckedInAt = DateTime.UtcNow
         };
         _context.StudentExamTickets.Add(ticket);
-        await _context.SaveChangesAsync(cancellationToken);
+        try
+        {
+            await _context.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateException)
+        {
+            return Result<ExamTicketResponse>.Failure(
+                "CONFLICT: Thí sinh hoặc số ghế vừa được cập nhật đồng thời. Vui lòng tải lại danh sách và thử lại.");
+        }
 
         return Result<ExamTicketResponse>.Success(ToResponse(ticket));
     }

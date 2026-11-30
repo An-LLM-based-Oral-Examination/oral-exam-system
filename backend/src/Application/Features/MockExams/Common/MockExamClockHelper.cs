@@ -5,6 +5,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
 using OralExamination.Application.Common.Interfaces;
+using OralExamination.Application.Features.OfficialExams.Common;
 using OralExamination.Domain.Entities;
 
 namespace OralExamination.Application.Features.MockExams.Common;
@@ -51,6 +52,7 @@ public static class MockExamClockHelper
             structureDuration = await context.ExamStructures
                 .AsNoTracking()
                 .Where(s => s.CourseId == session.CourseId && s.IsActive)
+                .WhereMockOnly(context)
                 .OrderByDescending(s => s.CreatedAt)
                 .Select(s => s.DurationMinutes)
                 .FirstOrDefaultAsync(cancellationToken);
@@ -73,6 +75,7 @@ public static class MockExamClockHelper
         var rows = await context.ExamStructures
             .AsNoTracking()
             .Where(s => distinctIds.Contains(s.CourseId) && s.IsActive)
+            .WhereMockOnly(context)
             .OrderByDescending(s => s.CreatedAt)
             .Select(s => new { s.CourseId, s.DurationMinutes })
             .ToListAsync(cancellationToken);

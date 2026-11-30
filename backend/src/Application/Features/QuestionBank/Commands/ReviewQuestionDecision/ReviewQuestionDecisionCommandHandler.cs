@@ -6,6 +6,7 @@ using MediatR;
 using Microsoft.EntityFrameworkCore;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
+using OralExamination.Application.Features.Notifications;
 using OralExamination.Application.Features.QuestionBank.DTOs;
 using OralExamination.Application.Features.QuestionBank;
 using OralExamination.Domain.Entities;
@@ -86,6 +87,43 @@ public sealed class ReviewQuestionDecisionCommandHandler
                 item.Request.Version++;
             }
         }
+        async Task NotifyQuestionAuthorAsync(Guid? submittedBy, Guid questionId, string questionTitle, string usageScope)
+        {
+            if (!submittedBy.HasValue || submittedBy.Value == Guid.Empty || submittedBy.Value == reviewer.Id)
+            {
+                return;
+            }
+
+            if (!await _context.Users.AsNoTracking().AnyAsync(u => u.Id == submittedBy.Value && u.IsActive, cancellationToken))
+            {
+                return;
+            }
+
+            var decisionLabel = normalizedDecision switch
+            {
+                ApprovalStatus.Approved => "đã được duyệt",
+                ApprovalStatus.NeedsRevision => "cần chỉnh sửa",
+                ApprovalStatus.Rejected => "đã bị từ chối",
+                _ => "đã được thẩm định"
+            };
+            var noteSuffix = string.IsNullOrWhiteSpace(normalizedReviewNotes) ? string.Empty : $" Nhận xét: {normalizedReviewNotes}";
+            _context.Notifications.Add(WorkflowNotificationFactory.Create(
+                submittedBy.Value,
+                WorkflowNotificationTypes.QuestionReviewDecided,
+                $"Câu hỏi ({course.Code}) {decisionLabel}",
+                $"Câu hỏi \"{questionTitle}\" môn {course.Code} {decisionLabel} bởi Trưởng Bộ môn.{noteSuffix}",
+                usageScope == "practice" ? "practice_question" : "exam_question",
+                questionId,
+                new System.Collections.Generic.Dictionary<string, string?>
+                {
+                    ["questionId"] = questionId.ToString(),
+                    ["courseId"] = courseId.ToString(),
+                    ["courseCode"] = course.Code,
+                    ["decision"] = normalizedDecision,
+                    ["usageScope"] = usageScope
+                },
+                now));
+        }
         string message;
 
         // Nhánh câu hỏi chỉ thuộc kho Luyện tập / Thi thử (PracticeQuestions)
@@ -141,6 +179,7 @@ public sealed class ReviewQuestionDecisionCommandHandler
             }
 
             RecordRequestDecision();
+            await NotifyQuestionAuthorAsync(practiceOnlyQuestion.SubmittedBy, practiceOnlyQuestion.Id, practiceOnlyQuestion.Title, "practice");
             try
             {
                 await _context.SaveChangesAsync(cancellationToken);
@@ -219,6 +258,7 @@ public sealed class ReviewQuestionDecisionCommandHandler
         }
 
         RecordRequestDecision();
+        await NotifyQuestionAuthorAsync(question!.SubmittedBy, question.Id, question.Title, "exam");
         try
         {
             await _context.SaveChangesAsync(cancellationToken);

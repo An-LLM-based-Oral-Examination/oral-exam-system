@@ -242,8 +242,8 @@ public class Mf03ReconciliationTests
         recreated.IsSuccess.Should().BeTrue(recreated.Error);
     }
 
-    [Fact(DisplayName = "MF-03: Cảnh báo trùng ẩn danh và gửi duyệt theo hạn mức tái sử dụng")]
-    public async Task YellowPendingWarning_IsAnonymous_AndSubmissionRespectsReuseQuota()
+    [Fact(DisplayName = "M2-03: GetAvailableExamSetQuestions đánh dấu vàng ẩn danh cho GV khác và chặn nộp >70% khi MaxUses > 1")]
+    public async Task YellowPendingWarning_IsAnonymous_AndBlocksOver70PercentSubmissionWhenMaxUsesGt1()
     {
         var (db, _, lecA, lecB, _, course, clo, session, structureId, assignmentAId, assignmentBId) =
             await CreateAssignedPreparationAsync(requiredSetCount: 4, reusePercent: 50, totalQuestions: 10);
@@ -275,14 +275,26 @@ public class Mf03ReconciliationTests
             .Distinct()
             .Should().ContainSingle().Which.Should().Be("Đã có người chọn, đang chờ duyệt");
 
-        // GV B tạo đề dùng 8 câu vàng + 2 câu sạch vẫn trong hạn mức sử dụng mỗi câu
+        // GV B tạo đề dùng 8 câu vàng + 2 câu sạch = 80% > 70% -> bị chặn khi nộp duyệt
         var eightYellowTwoClean = bankQuestions.Take(8).Concat(bankQuestions.Skip(10).Take(2)).Select(q => q.Id).ToList();
-        var setB = await createHandler.Handle(new CreateExamSetCommand(
+        var setBTooMuchYellow = await createHandler.Handle(new CreateExamSetCommand(
             structureId, course.Id, session.Id, "L2-S1", eightYellowTwoClean, lecB.Id, lecB.Role, assignmentBId), default);
-        setB.IsSuccess.Should().BeTrue(setB.Error);
+        setBTooMuchYellow.IsSuccess.Should().BeTrue(setBTooMuchYellow.Error);
 
-        var submit = await submitHandler.Handle(new(setB.Value.Id, lecB.Id, lecB.Role), default);
-        submit.IsSuccess.Should().BeTrue(submit.Error);
+        var blockedSubmit = await submitHandler.Handle(new(setBTooMuchYellow.Value.Id, lecB.Id, lecB.Role), default);
+        blockedSubmit.IsSuccess.Should().BeFalse();
+        blockedSubmit.Error.Should().StartWith("UNPROCESSABLE:");
+        blockedSubmit.Error.Should().Contain("70%");
+
+        // Thay thành 7 câu vàng + 2 câu sạch + 1 câu mới (70% <= 70%) -> cho phép nộp duyệt
+        var freshQ = await SeedBankQuestionAsync(db, course.Id, clo.Id, lecB.Id, "Câu 13", "Nội dung câu hỏi ngân hàng số 13 hoàn toàn mới.");
+        var sevenYellowThreeClean = bankQuestions.Take(7).Concat(bankQuestions.Skip(10).Take(2)).Append(freshQ).Select(q => q.Id).ToList();
+        var workflow = new ExamPreparationCommandHandler(db);
+        (await workflow.Handle(new(setBTooMuchYellow.Value.Id, lecB.Id, lecB.Role, PreparationAction.SaveDraft,
+            Draft: new(sevenYellowThreeClean)), default)).IsSuccess.Should().BeTrue();
+
+        var allowedSubmit = await submitHandler.Handle(new(setBTooMuchYellow.Value.Id, lecB.Id, lecB.Role), default);
+        allowedSubmit.IsSuccess.Should().BeTrue(allowedSubmit.Error);
     }
 
     [Fact(DisplayName = "M2-04: Câu tạo tay IsPaperPrivate PR#47 đi qua ApproveExamSet (IsActive=false) -> Lọc kho kỳ sau (kèm SetCode) & đồng bộ Promote tránh trùng")]

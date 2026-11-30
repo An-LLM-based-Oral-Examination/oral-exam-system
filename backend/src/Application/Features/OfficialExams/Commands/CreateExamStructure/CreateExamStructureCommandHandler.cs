@@ -9,6 +9,7 @@ using Microsoft.EntityFrameworkCore;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Authorization;
 using OralExamination.Application.Common.Models;
+using OralExamination.Application.Features.OfficialExams.Common;
 using OralExamination.Application.Features.OfficialExams.DTOs;
 using OralExamination.Domain.Entities;
 using OralExamination.Domain.Enums;
@@ -65,18 +66,18 @@ public sealed class CreateExamStructureCommandHandler(IApplicationDbContext cont
         }
 
         if (string.IsNullOrWhiteSpace(request.Name) ||
-            request.Name.Trim().Length > 200 ||
-            request.TotalQuestions is < 1 or > 20 ||
-            request.DurationMinutes is < 5 or > 180)
+            request.Name.Trim().Length > ExamStructureBounds.MaxNameLength ||
+            request.TotalQuestions is < ExamStructureBounds.MockMinTotalQuestions or > ExamStructureBounds.MockMaxTotalQuestions ||
+            request.DurationMinutes is < ExamStructureBounds.MockMinDurationMinutes or > ExamStructureBounds.MockMaxDurationMinutes)
         {
             return Result<ExamStructureDto>.Failure(
-                "VALIDATION: Tên cấu trúc đề (1-200 ký tự), số lượng câu hỏi (1-20) hoặc thời lượng (5-180 phút) không hợp lệ.");
+                $"VALIDATION: Tên cấu trúc đề (1-{ExamStructureBounds.MaxNameLength} ký tự), số lượng câu hỏi ({ExamStructureBounds.MockMinTotalQuestions}-{ExamStructureBounds.MockMaxTotalQuestions}) hoặc thời lượng ({ExamStructureBounds.MockMinDurationMinutes}-{ExamStructureBounds.MockMaxDurationMinutes} phút) không hợp lệ.");
         }
 
-        if (request.RequiredSetCount is < 1 or > 20)
+        if (request.RequiredSetCount is < ExamStructureBounds.MinRequiredSetCount or > ExamStructureBounds.MaxRequiredSetCount)
         {
             return Result<ExamStructureDto>.Failure(
-                "VALIDATION: Số lượng bộ đề cần soạn (RequiredSetCount) phải nằm trong khoảng từ 1 đến 20.");
+                $"VALIDATION: Số lượng bộ đề cần soạn (RequiredSetCount) phải nằm trong khoảng từ {ExamStructureBounds.MinRequiredSetCount} đến {ExamStructureBounds.MaxRequiredSetCount}.");
         }
 
         var normalizedSlotDefinitions = "[]";
@@ -158,6 +159,19 @@ public sealed class CreateExamStructureCommandHandler(IApplicationDbContext cont
         }
 
         var now = DateTime.UtcNow;
+        if (request.IsActive)
+        {
+            var otherActiveMockStructures = await _context.ExamStructures
+                .Where(s => s.CourseId == course.Id && s.IsActive)
+                .WhereMockOnly(_context)
+                .ToListAsync(cancellationToken);
+
+            foreach (var other in otherActiveMockStructures)
+            {
+                other.IsActive = false;
+            }
+        }
+
         var structure = new ExamStructure
         {
             Id = Guid.NewGuid(),

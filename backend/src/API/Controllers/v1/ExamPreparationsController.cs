@@ -49,6 +49,17 @@ public sealed class ExamPreparationsController(ISender sender) : ControllerBase
     public async Task<IActionResult> AssignBatch(Guid sessionId, AssignExamAuthors body, CancellationToken ct) =>
         Respond(await sender.Send(new ExamPreparationCommand(sessionId, Actor, Role, PreparationAction.AssignBatch, Assignments: body), ct));
 
+    [HttpPut("preparation/assignments/{id:guid}")]
+    [HttpPatch("preparation/assignments/{id:guid}")]
+    [Authorize(Roles = "department_head")]
+    public async Task<IActionResult> UpdateAssignment(Guid id, UpdateExamAuthorAssignment body, CancellationToken ct) =>
+        Respond(await sender.Send(new ExamPreparationCommand(id, Actor, Role, PreparationAction.UpdateAssignment, AssignmentUpdate: body), ct));
+
+    [HttpDelete("preparation/assignments/{id:guid}")]
+    [Authorize(Roles = "department_head")]
+    public async Task<IActionResult> DeleteAssignment(Guid id, CancellationToken ct) =>
+        Respond(await sender.Send(new ExamPreparationCommand(id, Actor, Role, PreparationAction.DeleteAssignment), ct));
+
     [HttpPost("preparation/assignments/{id:guid}/submit-review")]
     [Authorize(Roles = "lecturer")]
     public async Task<IActionResult> SubmitAssignment(Guid id, SubmitExamAssignment body, CancellationToken ct) =>

@@ -14,4 +14,5 @@ public sealed record GetExamStructuresQuery(
     Guid? StructureId = null,
     bool? IsActive = true,
     Guid? ActorUserId = null,
-    string? ActorRole = null) : IRequest<Result<List<ExamStructureDto>>>;
+    string? ActorRole = null,
+    bool? MockOnly = null) : IRequest<Result<List<ExamStructureDto>>>;

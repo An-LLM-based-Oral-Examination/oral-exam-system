@@ -34,7 +34,7 @@ public static class PaperBankRules
                 .OrderByDescending(x => x.Percent).ThenBy(x => x.Row.Id).FirstOrDefault();
             var percent = match?.Percent ?? 0;
             result.Add(new(q.ExamQuestionId, source, q.ExamQuestion.Title, percent, ExamSimilarityRules.Band(percent),
-                percent >= 85 ? "DO_NOT_ADD_RECOMMENDED" : percent >= 70 ? "PREFER_EXISTING" : percent >= 50 ? "REVIEW_MATCH" : "CAN_ADD",
+                percent >= 80 ? "DO_NOT_ADD_RECOMMENDED" : percent >= 70 ? "PREFER_EXISTING" : percent >= 50 ? "REVIEW_MATCH" : "CAN_ADD",
                 match?.Row.Id, match?.Row.Title, match?.Row.Content));
         }
         return result;

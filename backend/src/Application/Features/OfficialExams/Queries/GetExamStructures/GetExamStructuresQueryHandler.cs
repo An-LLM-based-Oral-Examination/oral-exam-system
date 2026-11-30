@@ -8,6 +8,7 @@ using Microsoft.EntityFrameworkCore;
 using OralExamination.Application.Common.Authorization;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
+using OralExamination.Application.Features.OfficialExams.Common;
 using OralExamination.Application.Features.OfficialExams.DTOs;
 using OralExamination.Domain.Enums;
 
@@ -131,6 +132,15 @@ public sealed class GetExamStructuresQueryHandler(IApplicationDbContext context)
         if (request.IsActive.HasValue)
         {
             query = query.Where(e => e.IsActive == request.IsActive.Value);
+        }
+
+        if (request.MockOnly == true)
+        {
+            query = query.WhereMockOnly(_context);
+        }
+        else if (request.MockOnly == false)
+        {
+            query = query.WhereOfficialOnly(_context);
         }
 
         var items = await query
