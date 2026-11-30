@@ -210,13 +210,13 @@ export function ExamAuthoringPage() {
                         {p.title}
                       </h3>
                       {a.notes && (
-                        <p className="mt-1 line-clamp-2 text-sm wrap-anywhere text-[#1E3A5F]">
+                        <p className="mt-1 line-clamp-2 text-sm wrap-anywhere text-[#5b6b84]">
                           {a.notes}
                         </p>
                       )}
                     </div>
                     <div>
-                      <p className="text-xs text-[#1E3A5F]">Hạn nộp</p>
+                      <p className="text-xs text-[#78879a]">Hạn nộp</p>
                       <p className="mt-1 text-sm font-semibold text-[#0F2854]">
                         {preparationDate(a.deadline)}
                       </p>
@@ -227,7 +227,7 @@ export function ExamAuthoringPage() {
                         max={a.setCount}
                         aria-label={`Tiến độ ${p.courseCode}`}
                       />
-                      <p className="mt-2 text-xs font-semibold text-[#1E3A5F]">
+                      <p className="mt-2 text-xs font-semibold text-[#5b6b84]">
                         {a.approved + a.handedOver}/{a.setCount} đã duyệt · {a.pending} chờ duyệt
                       </p>
                     </div>

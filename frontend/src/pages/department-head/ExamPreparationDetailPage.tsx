@@ -5,7 +5,6 @@ import {
   CalendarDays,
   Clock3,
   FileCheck2,
-  MessageSquareMore,
   Plus,
   Send,
   Settings2,
@@ -27,16 +26,11 @@ import { StatusTabs } from '@/components/common/StatusTabs'
 import { ProgressBar } from '@/components/common/ProgressBar'
 import { ListPagination } from '@/components/common/ListPagination'
 import { ExamPaperReviewDrawer } from '@/components/official-exams/ExamPaperReviewDrawer'
-import { OfficialFollowUpDialog } from '@/components/official-exams/OfficialFollowUpDialog'
 import {
   ExamAssignmentDialog,
   ExamBlueprintDialog,
   ExamDeliveryDialog,
 } from '@/components/official-exams/ExamPreparationDialogs'
-import {
-  SamplePaperCreateDialog,
-  SamplePaperViewerDialog,
-} from '@/components/official-exams/SamplePaperDialogs'
 import { ExamPaperRows, ExamAssignmentRows } from '@/components/official-exams/ExamPreparationLists'
 import {
   ExamLoadError,
@@ -72,9 +66,7 @@ export function ExamPreparationDetailPage() {
   const requestedFilter = params.get('paperStatus') ?? ''
   const filter = statuses.some((status) => status === requestedFilter) ? requestedFilter : ''
   const authorFilter = params.get('author') ?? ''
-  const [dialog, setDialog] = useState<
-    'blueprint' | 'assignment' | 'delivery' | 'follow-up' | 'sample-create' | 'sample-view'
-  >()
+  const [dialog, setDialog] = useState<'blueprint' | 'assignment' | 'delivery'>()
   const [selectedId, setSelectedId] = useState<string>()
   const search = useSearchInput((query) => change('q', query), params.get('q') ?? '')
   function change(key: string, value: string) {
@@ -86,20 +78,7 @@ export function ExamPreparationDetailPage() {
   }
   const preparation = data?.preparation
   const blueprint = data?.blueprint
-  const allPapers = data?.papers ?? []
-  const samplePaper = allPapers.find(
-    (p) =>
-      Boolean(p.isSampleSet) &&
-      p.structureId === preparation?.examStructureId &&
-      p.isActive &&
-      p.status !== 'REJECTED',
-  )
-  const excludedSampleQuestionIds = allPapers
-    .filter((p) => !p.isSampleSet && p.status !== 'REJECTED')
-    .flatMap((p) =>
-      p.questions.flatMap((q) => [q.questionId, q.sourceQuestionId].filter((id): id is string => Boolean(id))),
-    )
-  const papers = allPapers.filter((p) => !p.isSampleSet && p.status !== 'DRAFT')
+  const papers = (data?.papers ?? []).filter((p) => !p.isSampleSet && p.status !== 'DRAFT')
   const locked = preparation?.status === 'HANDED_OVER' || data?.session?.status !== 'scheduled'
   const hasBlueprint = Boolean(
     blueprint &&
@@ -194,7 +173,7 @@ export function ExamPreparationDetailPage() {
                 <h1 className={cn(ds.sectionTitle, 'wrap-anywhere')}>{preparation.title}</h1>
                 <ExamStatusBadge preparation status={preparation.status} />
               </div>
-              <p className="mt-2 text-sm leading-relaxed wrap-anywhere text-[#1E3A5F]">
+              <p className="mt-2 text-sm leading-relaxed wrap-anywhere text-[#5b6b84]">
                 {data.course?.name ?? preparation.courseCode} ·{' '}
                 <strong>{preparation.courseCode}</strong> · {preparation.semesterCode} ·{' '}
                 {data.session?.examAttemptType === 'RE' ? 'Thi lại' : 'Thi cuối kỳ'}
@@ -206,7 +185,7 @@ export function ExamPreparationDetailPage() {
                   {blueprint.cloIds.length} CLO
                 </p>
               ) : (
-                <p className="mt-2 text-sm text-[#1E3A5F]">
+                <p className="mt-2 text-sm text-[#5b6b84]">
                   Cấu hình đề thi trước khi phân công giảng viên.
                 </p>
               )}
@@ -219,56 +198,23 @@ export function ExamPreparationDetailPage() {
                   Hạn: {preparationDate(preparation.deadline)}
                 </span>
                 {data.session && (
-                  <>
-                    <span className={ds.infoChip}>
-                      <CalendarDays className="size-3.5" />
-                      Ngày thi: {new Date(data.session.examDate).toLocaleDateString('vi-VN')}
-                    </span>
-                    <span className={ds.infoChip}>
-                      <MessageSquareMore className="size-3.5" />
-                      Câu hỏi phụ:{' '}
-                      {data.session.hasFollowUp
-                        ? `Bật (tối đa ${data.session.maxFollowUpQuestions} câu)`
-                        : 'Tắt'}
-                    </span>
-                  </>
+                  <span className={ds.infoChip}>
+                    <CalendarDays className="size-3.5" />
+                    Ngày thi: {new Date(data.session.examDate).toLocaleDateString('vi-VN')}
+                  </span>
                 )}
               </div>
             </div>
-            <div className="flex w-full max-w-xs flex-col gap-3 lg:w-72">
-              <div className="flex flex-wrap justify-end gap-2">
-                {data.session && (
-                  <button
-                    type="button"
-                    className={ds.outlineButton}
-                    disabled={loading || locked}
-                    onClick={() => setDialog('follow-up')}
-                  >
-                    <MessageSquareMore className="size-4" />
-                    Câu hỏi phụ
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className={ds.outlineButton}
-                  disabled={loading || (locked && !blueprint)}
-                  onClick={() => setDialog('blueprint')}
-                >
-                  <Settings2 className="size-4" />
-                  {blueprint ? 'Xem cấu trúc' : 'Cấu hình đề thi'}
-                </button>
-                {hasBlueprint && (samplePaper || !locked) && (
-                  <button
-                    type="button"
-                    className={ds.outlineButton}
-                    disabled={loading}
-                    onClick={() => setDialog(samplePaper ? 'sample-view' : 'sample-create')}
-                  >
-                    <FileCheck2 className="size-4" />
-                    {samplePaper ? `Xem đề mẫu (${samplePaper.setCode})` : 'Tạo đề mẫu'}
-                  </button>
-                )}
-              </div>
+            <div className="flex w-full max-w-xs flex-col gap-3 lg:w-64">
+              <button
+                type="button"
+                className={cn(ds.outlineButton, 'self-end')}
+                disabled={loading || (locked && !blueprint)}
+                onClick={() => setDialog('blueprint')}
+              >
+                <Settings2 className="size-4" />
+                {blueprint ? 'Xem cấu trúc' : 'Cấu hình đề thi'}
+              </button>
               <div>
                 <ProgressBar
                   aria-label="Tiến độ chuẩn bị đề"
@@ -282,19 +228,19 @@ export function ExamPreparationDetailPage() {
             </div>
           </div>
           {preparation.notes && (
-            <p className="mt-3 text-sm leading-relaxed wrap-anywhere whitespace-pre-wrap text-[#1E3A5F]">
+            <p className="mt-3 text-sm leading-relaxed wrap-anywhere whitespace-pre-wrap text-[#5b6b84]">
               <strong>Ghi chú Khảo thí:</strong> {preparation.notes}
             </p>
           )}
           {preparation.handedOverAt && (
-            <p className="mt-2 text-sm font-semibold text-[#0f765b]">
+            <p className="mt-2 text-sm font-semibold text-[#16836a]">
               Đã bàn giao {preparationDate(preparation.handedOverAt)}
             </p>
           )}
           <div
             role="tablist"
             aria-label="Nội dung yêu cầu chuẩn bị đề"
-            className="mt-4 grid grid-cols-2 gap-1 rounded-[18px] border border-[#9EB7D2] bg-white p-1 shadow-[0_6px_14px_rgba(15,40,84,0.12)]"
+            className="mt-4 grid grid-cols-2 gap-1 rounded-[18px] border border-[#82aedb]/55 bg-white/80 p-1 shadow-[0_6px_14px_rgba(15,40,84,0.12)]"
           >
             {(
               [
@@ -323,7 +269,7 @@ export function ExamPreparationDetailPage() {
                   'flex min-h-10 items-center justify-center gap-2 rounded-[14px] px-3 py-2 text-sm font-bold transition',
                   tab === t.id
                     ? 'bg-[#1C4D8D] text-white shadow-[0_8px_18px_rgba(28,77,141,0.28)]'
-                    : 'text-[#1E3A5F] hover:bg-[#F4FBFD] hover:text-[#0F2854]',
+                    : 'text-[#5f7088] hover:bg-[#F4FBFD]',
                 )}
               >
                 <t.icon className="size-4" />
@@ -537,13 +483,6 @@ export function ExamPreparationDetailPage() {
           onSaved={refresh}
         />
       )}
-      {dialog === 'follow-up' && data.session && (
-        <OfficialFollowUpDialog
-          session={data.session}
-          onClose={() => setDialog(undefined)}
-          onSaved={refresh}
-        />
-      )}
       {dialog === 'delivery' && (
         <ExamDeliveryDialog
           preparation={preparation}
@@ -553,27 +492,6 @@ export function ExamPreparationDetailPage() {
             setSelectedId(undefined)
             refresh()
           }}
-        />
-      )}
-      {dialog === 'sample-create' && preparation.examStructureId && (
-        <SamplePaperCreateDialog
-          courseId={preparation.courseId}
-          courseCode={preparation.courseCode}
-          structureId={preparation.examStructureId}
-          sessionId={preparation.sessionId}
-          clos={data.clos}
-          excludedQuestionIds={excludedSampleQuestionIds}
-          onClose={() => setDialog(undefined)}
-          onSaved={refresh}
-        />
-      )}
-      {dialog === 'sample-view' && samplePaper && (
-        <SamplePaperViewerDialog
-          paper={samplePaper}
-          clos={data.clos}
-          canDelete={!locked}
-          onClose={() => setDialog(undefined)}
-          onDeleted={refresh}
         />
       )}
       {selected && (

@@ -7,7 +7,7 @@ namespace OralExamination.Application.Features.OfficialExams.Common;
 
 public static class ExamSimilarityRules
 {
-    public static string Band(decimal percent) => percent >= 80 ? "VERY_HIGH" : percent >= 70 ? "HIGH" : percent >= 50 ? "MODERATE" : "LOW";
+    public static string Band(decimal percent) => percent >= 85 ? "VERY_HIGH" : percent >= 70 ? "HIGH" : percent >= 50 ? "MODERATE" : "LOW";
 
     public static async Task<PaperSimilarityReport> Report(IApplicationDbContext db, Guid id, CancellationToken ct)
     {
@@ -83,7 +83,7 @@ public static class ExamSimilarityRules
         Func<IReadOnlySet<string>> leftAnswer, Func<IReadOnlySet<string>> rightAnswer)
     {
         var content = TrigramSimilarityCalculator.CalculateSimilarity(left, right);
-        if (content < 0.50m || content >= 0.80m)
+        if (content < 0.50m || content >= 0.85m)
             return TrigramSimilarityCalculator.ToSimilarityPercent(content);
         var a = leftAnswer(); var b = rightAnswer();
         if (a.Count == 0 || b.Count == 0)

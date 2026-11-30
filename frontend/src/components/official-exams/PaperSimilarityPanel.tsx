@@ -26,7 +26,7 @@ export function PaperSimilarityPanel({
           )}
           Tương đồng bộ đề
         </div>
-        <span className="shrink-0 rounded-lg bg-white px-3 py-1 text-lg font-bold tabular-nums">
+        <span className="shrink-0 rounded-lg bg-white/80 px-3 py-1 text-lg font-bold tabular-nums">
           {report.similarityPercent}%
         </span>
       </div>
@@ -35,7 +35,7 @@ export function PaperSimilarityPanel({
       ) : high ? (
         <>
           <p className="mt-2 text-sm font-semibold wrap-anywhere">
-            {report.similarityPercent >= 80 ? 'Tương đồng rất cao' : 'Tương đồng cao'} ·{' '}
+            {report.similarityPercent >= 85 ? 'Tương đồng rất cao' : 'Tương đồng cao'} ·{' '}
             {report.comparedPaper.setCode}
           </p>
           <p className="mt-1 text-xs wrap-anywhere">
@@ -47,13 +47,13 @@ export function PaperSimilarityPanel({
           >
             <summary className="cursor-pointer text-sm font-bold">Xem câu đối chiếu</summary>
             {match ? (
-              <div className="mt-2 min-w-0 rounded-xl border border-current/15 bg-white p-3">
+              <div className="mt-2 min-w-0 rounded-xl border border-current/15 bg-white/80 p-3">
                 <p className="text-xs font-bold">
                   Câu {match.orderIndex} · {match.percent}%
                   {match.sameSource ? ' · Trùng nguồn' : ''}
                 </p>
                 <p className="mt-1 text-sm font-bold wrap-anywhere text-[#0F2854]">{match.title}</p>
-                <p className="mt-1 text-sm leading-relaxed wrap-anywhere whitespace-pre-wrap text-[#1E3A5F]">
+                <p className="mt-1 text-sm leading-relaxed wrap-anywhere whitespace-pre-wrap text-[#5b6b84]">
                   {match.content}
                 </p>
               </div>
