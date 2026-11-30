@@ -34,7 +34,7 @@ public sealed class BatchOpenExamShiftsCommandHandler(IApplicationDbContext cont
 
         if (string.IsNullOrWhiteSpace(request.ShiftGroupName))
         {
-            return Result<BatchOpenExamShiftsResponse>.Failure("BAD_REQUEST: Tên nhóm ca thi (shiftGroupName) không được để trống.");
+            return Result<BatchOpenExamShiftsResponse>.Failure("BAD_REQUEST: Tên nhóm ca thi không được để trống.");
         }
 
         if (request.StartTime == default || request.EndTime == default)
@@ -52,7 +52,7 @@ public sealed class BatchOpenExamShiftsCommandHandler(IApplicationDbContext cont
 
         if (request.Rooms is null || request.Rooms.Count == 0)
         {
-            return Result<BatchOpenExamShiftsResponse>.Failure("BAD_REQUEST: Cần khai báo ít nhất 1 phòng thi (rooms) cho ca thi.");
+            return Result<BatchOpenExamShiftsResponse>.Failure("BAD_REQUEST: Cần khai báo ít nhất 1 phòng thi cho ca thi.");
         }
 
         var normalizedGroupName = request.ShiftGroupName.Trim();
@@ -63,19 +63,19 @@ public sealed class BatchOpenExamShiftsCommandHandler(IApplicationDbContext cont
         {
             if (room is null || string.IsNullOrWhiteSpace(room.RoomLab))
             {
-                return Result<BatchOpenExamShiftsResponse>.Failure("BAD_REQUEST: Mã phòng Lab (roomLab) không được để trống.");
+                return Result<BatchOpenExamShiftsResponse>.Failure("BAD_REQUEST: Mã phòng thi không được để trống.");
             }
 
             var trimmedLab = room.RoomLab.Trim();
             if (trimmedLab.Length > 50)
             {
-                return Result<BatchOpenExamShiftsResponse>.Failure("BAD_REQUEST: Mã phòng Lab không được vượt quá 50 ký tự.");
+                return Result<BatchOpenExamShiftsResponse>.Failure("BAD_REQUEST: Mã phòng thi không được vượt quá 50 ký tự.");
             }
 
             var combinedShiftName = $"{normalizedGroupName} - {trimmedLab}";
             if (combinedShiftName.Length > 100)
             {
-                return Result<BatchOpenExamShiftsResponse>.Failure("BAD_REQUEST: Tổng độ dài tên ca và mã phòng Lab không được vượt quá 100 ký tự.");
+                return Result<BatchOpenExamShiftsResponse>.Failure("BAD_REQUEST: Tổng độ dài tên ca và mã phòng thi không được vượt quá 100 ký tự.");
             }
 
             if (room.MaxSeats < OfficialExamRules.MinSeat || room.MaxSeats > OfficialExamRules.MaxSeat)
@@ -92,12 +92,12 @@ public sealed class BatchOpenExamShiftsCommandHandler(IApplicationDbContext cont
 
             if (room.ProctorUserId.HasValue && room.ProctorUserId.Value == Guid.Empty)
             {
-                return Result<BatchOpenExamShiftsResponse>.Failure("UNPROCESSABLE: Mã Giám thị (proctorUserId) không hợp lệ.");
+                return Result<BatchOpenExamShiftsResponse>.Failure("UNPROCESSABLE: Mã Giám thị không hợp lệ.");
             }
 
             if (room.ExaminerUserId.HasValue && room.ExaminerUserId.Value == Guid.Empty)
             {
-                return Result<BatchOpenExamShiftsResponse>.Failure("UNPROCESSABLE: Mã Giám khảo (examinerUserId) không hợp lệ.");
+                return Result<BatchOpenExamShiftsResponse>.Failure("UNPROCESSABLE: Mã Giám khảo không hợp lệ.");
             }
 
             if (room.ProctorUserId.HasValue && room.ExaminerUserId.HasValue
@@ -187,10 +187,10 @@ public sealed class BatchOpenExamShiftsCommandHandler(IApplicationDbContext cont
         {
             if (!referencedUsers.TryGetValue(examinerId, out var user)
                 || !user.IsActive
-                || (user.Role != UserRole.Lecturer && user.Role != UserRole.DepartmentHead))
+                || user.Role != UserRole.Lecturer)
             {
                 return Result<BatchOpenExamShiftsResponse>.Failure(
-                    "UNPROCESSABLE: Giảng viên chấm thi (examinerUserId) bắt buộc phải là tài khoản đang hoạt động có vai trò Giảng viên (lecturer) hoặc Trưởng bộ môn (department_head).");
+                    "UNPROCESSABLE: Giảng viên chấm thi (examinerUserId) bắt buộc phải là tài khoản đang hoạt động có vai trò Giảng viên (lecturer).");
             }
         }
 

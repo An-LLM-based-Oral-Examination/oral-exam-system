@@ -102,7 +102,8 @@ public sealed class GetInClassShiftCurrentPasswordQueryHandler(
             details.Password,
             details.RemainingSeconds,
             details.ValidFrom,
-            details.ValidTo
+            details.ValidTo,
+            45
         );
 
         return Result<ActiveShiftPasswordResponse>.Success(response);

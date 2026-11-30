@@ -83,7 +83,9 @@ internal sealed class LegacySubmitExamSetForReviewCommandHandler(IApplicationDbC
             return Result.Failure("CONFLICT: Bộ đề đã bị xóa mềm và không thể nộp duyệt.");
         }
 
-        if (examSet.Status != ExamSetStatus.Draft && examSet.Status != ExamSetStatus.Rejected)
+        if (examSet.Status != ExamSetStatus.Draft
+            && examSet.Status != ExamSetStatus.Rejected
+            && examSet.Status != ExamSetStatus.NeedsRevision)
         {
             return Result.Failure(OfficialExamErrors.ExamSetStatusInvalid);
         }
@@ -103,7 +105,9 @@ internal sealed class LegacySubmitExamSetForReviewCommandHandler(IApplicationDbC
             esq.ExamQuestion is null
             || esq.ExamQuestion.IsDeleted
             || esq.ExamQuestion.ApprovalStatus == ApprovalStatus.Rejected
-            || esq.ExamQuestion.ApprovalStatus == ApprovalStatus.NeedsRevision
+            || (esq.ExamQuestion.ApprovalStatus == ApprovalStatus.NeedsRevision
+                && esq.ExamQuestion.BankCurationStatus != BankCurationStatus.PendingCuration
+                && !esq.ExamQuestion.IsPaperCopy)
             || esq.ExamQuestion.BankCurationStatus == BankCurationStatus.ExcludedFromBank);
         if (hasInvalidQuestion)
         {
@@ -150,17 +154,19 @@ internal sealed class LegacySubmitExamSetForReviewCommandHandler(IApplicationDbC
                 "UNPROCESSABLE: Không thể nộp duyệt bộ đề thi thật có chứa câu hỏi thuộc Đề mẫu.");
         }
 
+        var targetSessionId = examSet.SessionId;
+
         // (a) Ẩn sau khi duyệt: chặn nộp bộ đề chứa câu hỏi đã thuộc bộ đề OFFICIAL / HANDED_OVER trong cùng đợt/cấu trúc đề
         var hasApprovedQuestionInCycle = await context.ExamSetQuestions
             .AsNoTracking()
             .AnyAsync(esq =>
-                questionIds.Contains(esq.ExamQuestionId)
+                sampleCheckIds.Contains(esq.SourceQuestionId ?? esq.ExamQuestion.OriginQuestionId ?? esq.ExamQuestionId)
                 && esq.ExamSetId != examSet.Id
                 && esq.ExamSet.IsActive
                 && !esq.ExamSet.IsSampleSet
                 && (esq.ExamSet.Status == ExamSetStatus.Official || esq.ExamSet.Status == ExamSetStatus.HandedOver)
-                && (esq.ExamSet.StructureId == examSet.StructureId
-                    || (examSet.SessionId.HasValue && esq.ExamSet.SessionId == examSet.SessionId.Value)),
+                && esq.ExamSet.StructureId == examSet.StructureId
+                && esq.ExamSet.SessionId == targetSessionId,
                 cancellationToken);
         if (hasApprovedQuestionInCycle)
         {
@@ -177,13 +183,14 @@ internal sealed class LegacySubmitExamSetForReviewCommandHandler(IApplicationDbC
             var hasSelfReusedQuestion = await context.ExamSetQuestions
                 .AsNoTracking()
                 .AnyAsync(esq =>
-                    questionIds.Contains(esq.ExamQuestionId)
+                    sampleCheckIds.Contains(esq.SourceQuestionId ?? esq.ExamQuestion.OriginQuestionId ?? esq.ExamQuestionId)
                     && esq.ExamSetId != examSet.Id
                     && esq.ExamSet.IsActive
                     && !esq.ExamSet.IsSampleSet
                     && esq.ExamSet.Status != ExamSetStatus.Rejected
                     && esq.ExamSet.CreatedBy == selfOwnerId.Value
-                    && esq.ExamSet.StructureId == examSet.StructureId,
+                    && esq.ExamSet.StructureId == examSet.StructureId
+                    && esq.ExamSet.SessionId == targetSessionId,
                     cancellationToken);
             if (hasSelfReusedQuestion)
             {
@@ -196,14 +203,15 @@ internal sealed class LegacySubmitExamSetForReviewCommandHandler(IApplicationDbC
         var yellowQuestionIds = await context.ExamSetQuestions
             .AsNoTracking()
             .Where(esq =>
-                questionIds.Contains(esq.ExamQuestionId)
+                sampleCheckIds.Contains(esq.SourceQuestionId ?? esq.ExamQuestion.OriginQuestionId ?? esq.ExamQuestionId)
                 && esq.ExamSetId != examSet.Id
                 && esq.ExamSet.StructureId == examSet.StructureId
+                && esq.ExamSet.SessionId == targetSessionId
                 && esq.ExamSet.IsActive
                 && !esq.ExamSet.IsSampleSet
                 && esq.ExamSet.Status == ExamSetStatus.SubmittedForReview
                 && (!esq.ExamSet.CreatedBy.HasValue || esq.ExamSet.CreatedBy.Value != creatorId))
-            .Select(esq => esq.ExamQuestionId)
+            .Select(esq => esq.SourceQuestionId ?? esq.ExamQuestion.OriginQuestionId ?? esq.ExamQuestionId)
             .Distinct()
             .ToListAsync(cancellationToken);
 
@@ -220,10 +228,14 @@ internal sealed class LegacySubmitExamSetForReviewCommandHandler(IApplicationDbC
         examSet.Status = ExamSetStatus.SubmittedForReview;
         examSet.SubmittedAt = DateTime.UtcNow;
 
-        // Cascade any draft questions in this set to submitted_for_review
+        // Cascade any draft or inline/private needs-revision questions in this set to submitted_for_review
         foreach (var esq in examSet.ExamSetQuestions)
         {
-            if (esq.ExamQuestion != null && esq.ExamQuestion.ApprovalStatus == ApprovalStatus.Draft)
+            if (esq.ExamQuestion != null
+                && (esq.ExamQuestion.ApprovalStatus == ApprovalStatus.Draft
+                    || (esq.ExamQuestion.ApprovalStatus == ApprovalStatus.NeedsRevision
+                        && (esq.ExamQuestion.BankCurationStatus == BankCurationStatus.PendingCuration
+                            || esq.ExamQuestion.IsPaperCopy))))
             {
                 esq.ExamQuestion.ApprovalStatus = ApprovalStatus.SubmittedForReview;
                 esq.ExamQuestion.SubmittedBy ??= request.ActorUserId;

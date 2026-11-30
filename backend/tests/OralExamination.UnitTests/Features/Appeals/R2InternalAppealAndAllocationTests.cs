@@ -137,6 +137,13 @@ public class R2InternalAppealAndAllocationTests
         context.Users.AddRange(student, deptHead, officer, lecturer);
         context.Semesters.Add(semester);
         context.Courses.Add(course);
+        context.CourseLecturers.Add(new CourseLecturer
+        {
+            CourseId = course.Id,
+            LecturerUserId = lecturer.Id,
+            AssignedByUserId = deptHead.Id,
+            IsActive = true
+        });
         context.OfficialExamSessions.Add(session);
         context.RealExamSessionShifts.Add(shift);
         context.StudentExamTickets.Add(ticket);
@@ -218,6 +225,13 @@ public class R2InternalAppealAndAllocationTests
             IsActive = true
         };
         context.Users.Add(initialExaminer);
+        context.CourseLecturers.Add(new CourseLecturer
+        {
+            CourseId = ticket.Shift.Session.CourseId,
+            LecturerUserId = initialExaminer.Id,
+            AssignedByUserId = deptHead.Id,
+            IsActive = true
+        });
 
         var appeal = new AppealRequest
         {

@@ -130,9 +130,9 @@ public sealed class GetAppealAllocationProposalQueryHandler(IApplicationDbContex
         var activeLoads = lecturerIds.Count == 0
             ? new Dictionary<Guid, int>()
             : await _context.AppealRequests.AsNoTracking()
-                .Where(a => lecturerIds.Contains(a.AssignedTo) &&
+                .Where(a => a.AssignedTo.HasValue && lecturerIds.Contains(a.AssignedTo.Value) &&
                     (a.Status == AppealStatus.AssignedToLecturer || a.Status == AppealStatus.RegradedByLecturer))
-                .GroupBy(a => a.AssignedTo)
+                .GroupBy(a => a.AssignedTo!.Value)
                 .Select(group => new { LecturerId = group.Key, Count = group.Count() })
                 .ToDictionaryAsync(item => item.LecturerId, item => item.Count, cancellationToken);
         int globalRemainingQuota = lecturers.Sum(lecturer =>
@@ -202,6 +202,13 @@ public sealed class GetAppealAllocationProposalQueryHandler(IApplicationDbContex
                 lecturerAssignments[chosenLecturer.Id].Add(appeal.Id);
             }
 
+            var activeLecturerIdSet = lecturerIds.ToHashSet();
+            var itemCourseId = appeal.Ticket?.Shift?.Session?.CourseId ?? appeal.Session?.CourseId;
+            var itemEligibleLecturerIds = itemCourseId.HasValue && itemCourseId.Value != Guid.Empty &&
+                eligibleLecturerIdsByCourse.TryGetValue(itemCourseId.Value, out var courseLecturerSet)
+                ? courseLecturerSet.Where(activeLecturerIdSet.Contains).ToList()
+                : new List<Guid>();
+
             proposalItems.Add(new AppealAssignmentProposalItemDto
             {
                 AppealId = appeal.Id,
@@ -215,7 +222,8 @@ public sealed class GetAppealAllocationProposalQueryHandler(IApplicationDbContex
                 ProposedLecturerId = chosenLecturer?.Id,
                 ProposedLecturerName = chosenLecturer?.FullName,
                 OriginalScore = appeal.OriginalScore,
-                Reason = appeal.Reason
+                Reason = appeal.Reason,
+                EligibleLecturerIds = itemEligibleLecturerIds
             });
         }
 

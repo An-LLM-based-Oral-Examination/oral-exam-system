@@ -1,6 +1,8 @@
 using MediatR;
+using Microsoft.EntityFrameworkCore;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
+using OralExamination.Application.Features.Practice.Common;
 using OralExamination.Application.Features.Speech;
 using System;
 using System.IO;
@@ -12,10 +14,14 @@ namespace OralExamination.Application.Features.Practice.Commands.UploadAudioPrac
 public sealed class UploadAudioPracticeCommandHandler : IRequestHandler<UploadAudioPracticeCommand, Result<UploadAudioPracticeResponse>>
 {
     private readonly ISpeechToTextService _speechToTextService;
+    private readonly IApplicationDbContext? _context;
 
-    public UploadAudioPracticeCommandHandler(ISpeechToTextService speechToTextService)
+    public UploadAudioPracticeCommandHandler(
+        ISpeechToTextService speechToTextService,
+        IApplicationDbContext? context = null)
     {
         _speechToTextService = speechToTextService;
+        _context = context;
     }
 
     public async Task<Result<UploadAudioPracticeResponse>> Handle(UploadAudioPracticeCommand request, CancellationToken cancellationToken)
@@ -112,6 +118,7 @@ public sealed class UploadAudioPracticeCommandHandler : IRequestHandler<UploadAu
             if (!string.IsNullOrWhiteSpace(normalizedServer))
             {
                 TranscriptHelper.RegisterVerifiedTranscript(normalizedServer, request.ActorUserId);
+                await TryRefreshSessionActivityAsync(request, cancellationToken);
                 return Result<UploadAudioPracticeResponse>.Success(
                     new UploadAudioPracticeResponse(Transcript: normalizedServer));
             }
@@ -120,6 +127,7 @@ public sealed class UploadAudioPracticeCommandHandler : IRequestHandler<UploadAu
                 !TranscriptHelper.IsServerConfirmedSilence(detailed, sttException) &&
                 (!isUnverifiedSpoofedStream || TranscriptHelper.IsVerifiedServerTranscript(normalizedClient, request.ActorUserId)))
             {
+                await TryRefreshSessionActivityAsync(request, cancellationToken);
                 return Result<UploadAudioPracticeResponse>.Success(
                     new UploadAudioPracticeResponse(Transcript: normalizedClient));
             }
@@ -147,6 +155,7 @@ public sealed class UploadAudioPracticeCommandHandler : IRequestHandler<UploadAu
                 if (!string.IsNullOrWhiteSpace(finalTranscript) &&
                     (!isUnverifiedSpoofedStream || TranscriptHelper.IsVerifiedServerTranscript(finalTranscript, request.ActorUserId)))
                 {
+                    await TryRefreshSessionActivityAsync(request, cancellationToken);
                     return Result<UploadAudioPracticeResponse>.Success(
                         new UploadAudioPracticeResponse(Transcript: finalTranscript));
                 }
@@ -159,6 +168,54 @@ public sealed class UploadAudioPracticeCommandHandler : IRequestHandler<UploadAu
         finally
         {
             bufferStream?.Dispose();
+        }
+    }
+
+    private async Task TryRefreshSessionActivityAsync(UploadAudioPracticeCommand request, CancellationToken cancellationToken)
+    {
+        if (_context is null ||
+            !request.SessionId.HasValue || request.SessionId.Value == Guid.Empty ||
+            !request.ActorUserId.HasValue || request.ActorUserId.Value == Guid.Empty)
+        {
+            return;
+        }
+
+        var sessionId = request.SessionId.Value;
+        var actorId = request.ActorUserId.Value;
+
+        try
+        {
+            await _context.ExecutePracticeSessionMutationAsync(sessionId, async lockCt =>
+            {
+                var timeoutMinutes = await PracticeSessionTimeoutHelper.GetTimeoutMinutesAsync(_context, lockCt);
+                var session = await _context.PracticeSessions
+                    .FirstOrDefaultAsync(ps => ps.Id == sessionId, lockCt);
+
+                if (session is null ||
+                    session.StudentId != actorId ||
+                    !string.Equals(session.Status, "in_progress", StringComparison.OrdinalIgnoreCase))
+                {
+                    return false;
+                }
+
+                var utcNow = DateTime.UtcNow;
+                if (PracticeSessionTimeoutHelper.IsTimedOut(session, timeoutMinutes, utcNow))
+                {
+                    return false;
+                }
+
+                session.LastActivityAt = utcNow;
+                await _context.SaveChangesAsync(lockCt);
+                return true;
+            }, cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch
+        {
+            // Không làm gãy kết quả STT nếu không thể làm mới trạng thái session
         }
     }
 }

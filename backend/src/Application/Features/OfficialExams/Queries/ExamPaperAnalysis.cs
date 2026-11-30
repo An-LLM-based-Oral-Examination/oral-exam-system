@@ -46,8 +46,14 @@ public sealed class ExamPaperAnalysisQueryHandler(IApplicationDbContext db) : IR
             var preparation = await db.ExamPreparations.AsNoTracking().SingleOrDefaultAsync(x => x.SessionId == r.Id, ct);
             if (preparation is null) return Result<object>.Failure("NOT_FOUND: Chưa có yêu cầu chuẩn bị đề.");
             var counts = await ExamReuseRules.Counts(db, r.Id, ct);
+            var sampleIds = await db.ExamSetQuestions.AsNoTracking()
+                .Where(esq => esq.ExamSet.CourseId == courseId && esq.ExamSet.IsSampleSet && esq.ExamSet.IsActive && esq.ExamSet.Status != ExamSetStatus.Rejected)
+                .Select(esq => esq.SourceQuestionId ?? esq.ExamQuestion.OriginQuestionId ?? esq.ExamQuestionId)
+                .Distinct()
+                .ToListAsync(ct);
             var bank = await db.ExamQuestions.AsNoTracking().Where(q => q.CourseId == courseId && !q.IsPaperCopy && q.IsActive && !q.IsDeleted &&
                 q.ApprovalStatus == ApprovalStatus.Approved && q.CloId != null && b.CloIds.Contains(q.CloId.Value) &&
+                !sampleIds.Contains(q.Id) && (!q.OriginQuestionId.HasValue || !sampleIds.Contains(q.OriginQuestionId.Value)) &&
                 (q.BankCurationStatus == BankCurationStatus.BankReady || q.BankCurationStatus == BankCurationStatus.CuratedIntoBank))
                 .Select(q => new { Source = q.OriginQuestionId ?? q.Id, q.Difficulty }).Distinct().ToListAsync(ct);
             var session = await db.OfficialExamSessions.AsNoTracking().SingleAsync(x => x.Id == r.Id, ct);

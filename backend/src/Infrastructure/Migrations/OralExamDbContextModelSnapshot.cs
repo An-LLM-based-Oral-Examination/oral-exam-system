@@ -219,7 +219,7 @@ namespace OralExamination.Infrastructure.Migrations
                         .HasColumnName("id")
                         .HasDefaultValueSql("gen_random_uuid()");
 
-                    b.Property<Guid>("AssignedTo")
+                    b.Property<Guid?>("AssignedTo")
                         .HasColumnType("uuid")
                         .HasColumnName("assigned_to");
 
@@ -233,6 +233,10 @@ namespace OralExamination.Infrastructure.Migrations
                         .HasMaxLength(50)
                         .HasColumnType("character varying(50)")
                         .HasColumnName("decision");
+
+                    b.Property<string>("DecisionNotes")
+                        .HasColumnType("text")
+                        .HasColumnName("decision_notes");
 
                     b.Property<decimal?>("OriginalScore")
                         .HasPrecision(4, 2)
@@ -4071,8 +4075,7 @@ namespace OralExamination.Infrastructure.Migrations
                     b.HasOne("OralExamination.Domain.Entities.User", "AssignedToUser")
                         .WithMany()
                         .HasForeignKey("AssignedTo")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
+                        .OnDelete(DeleteBehavior.Restrict);
 
                     b.HasOne("OralExamination.Domain.Entities.User", "ReviewedByUser")
                         .WithMany()

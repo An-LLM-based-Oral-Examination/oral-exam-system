@@ -177,6 +177,11 @@ internal sealed class LegacyCreateExamSetCommandHandler(IApplicationDbContext co
                     "UNPROCESSABLE: Không thể đưa câu hỏi đã bị loại khỏi ngân hàng đề (EXCLUDED_FROM_BANK) vào bộ đề.");
             }
 
+            var canonicalIds = existingQuestions
+                .SelectMany(q => q.OriginQuestionId.HasValue ? new[] { q.Id, q.OriginQuestionId.Value } : new[] { q.Id })
+                .Distinct()
+                .ToList();
+
             if (!request.IsSampleSet)
             {
                 if (existingQuestions.Any(q =>
@@ -197,15 +202,10 @@ internal sealed class LegacyCreateExamSetCommandHandler(IApplicationDbContext co
                         "FORBIDDEN: Giảng viên không thể đưa câu hỏi nháp hoặc đang chờ duyệt của giảng viên khác vào bộ đề.");
                 }
 
-                var sampleCheckIds = existingQuestions
-                    .SelectMany(q => q.OriginQuestionId.HasValue ? new[] { q.Id, q.OriginQuestionId.Value } : new[] { q.Id })
-                    .Distinct()
-                    .ToList();
-
                 var usedInSampleSet = await context.ExamSetQuestions
                     .AsNoTracking()
                     .AnyAsync(esq =>
-                        sampleCheckIds.Contains(esq.SourceQuestionId ?? esq.ExamQuestion.OriginQuestionId ?? esq.ExamQuestionId)
+                        canonicalIds.Contains(esq.SourceQuestionId ?? esq.ExamQuestion.OriginQuestionId ?? esq.ExamQuestionId)
                         && esq.ExamSet.CourseId == request.CourseId
                         && esq.ExamSet.IsSampleSet
                         && esq.ExamSet.IsActive
@@ -220,12 +220,12 @@ internal sealed class LegacyCreateExamSetCommandHandler(IApplicationDbContext co
                 var usedInApprovedSet = await context.ExamSetQuestions
                     .AsNoTracking()
                     .AnyAsync(esq =>
-                        existingQuestionIds.Contains(esq.ExamQuestionId)
+                        canonicalIds.Contains(esq.SourceQuestionId ?? esq.ExamQuestion.OriginQuestionId ?? esq.ExamQuestionId)
                         && esq.ExamSet.IsActive
                         && !esq.ExamSet.IsSampleSet
                         && (esq.ExamSet.Status == ExamSetStatus.Official || esq.ExamSet.Status == ExamSetStatus.HandedOver)
-                        && (esq.ExamSet.StructureId == request.StructureId
-                            || (request.SessionId.HasValue && esq.ExamSet.SessionId == request.SessionId.Value)),
+                        && esq.ExamSet.StructureId == request.StructureId
+                        && esq.ExamSet.SessionId == request.SessionId,
                         cancellationToken);
                 if (usedInApprovedSet)
                 {
@@ -238,8 +238,9 @@ internal sealed class LegacyCreateExamSetCommandHandler(IApplicationDbContext co
                     var reusedBySameLecturer = await context.ExamSetQuestions
                         .AsNoTracking()
                         .AnyAsync(esq =>
-                            existingQuestionIds.Contains(esq.ExamQuestionId)
+                            canonicalIds.Contains(esq.SourceQuestionId ?? esq.ExamQuestion.OriginQuestionId ?? esq.ExamQuestionId)
                             && esq.ExamSet.StructureId == request.StructureId
+                            && esq.ExamSet.SessionId == request.SessionId
                             && esq.ExamSet.IsActive
                             && !esq.ExamSet.IsSampleSet
                             && esq.ExamSet.CreatedBy == actor.Id
@@ -250,6 +251,23 @@ internal sealed class LegacyCreateExamSetCommandHandler(IApplicationDbContext co
                         return Result<ExamSetDto>.Failure(
                             "UNPROCESSABLE: Câu hỏi đã được bạn chọn ở bộ đề trước trong cùng cấu trúc đề này.");
                     }
+                }
+            }
+            else
+            {
+                var usedInRealSet = await context.ExamSetQuestions
+                    .AsNoTracking()
+                    .AnyAsync(esq =>
+                        canonicalIds.Contains(esq.SourceQuestionId ?? esq.ExamQuestion.OriginQuestionId ?? esq.ExamQuestionId)
+                        && esq.ExamSet.CourseId == request.CourseId
+                        && !esq.ExamSet.IsSampleSet
+                        && esq.ExamSet.IsActive
+                        && esq.ExamSet.Status != ExamSetStatus.Rejected,
+                        cancellationToken);
+                if (usedInRealSet)
+                {
+                    return Result<ExamSetDto>.Failure(
+                        "UNPROCESSABLE: Không thể đưa câu hỏi đã nằm trong bộ đề thi thật vào Đề mẫu.");
                 }
             }
         }
@@ -321,6 +339,7 @@ internal sealed class LegacyCreateExamSetCommandHandler(IApplicationDbContext co
                 Id = Guid.NewGuid(),
                 ExamSetId = examSet.Id,
                 ExamQuestionId = question.Id,
+                SourceQuestionId = question.OriginQuestionId ?? question.Id,
                 OrderIndex = order++
             });
         }

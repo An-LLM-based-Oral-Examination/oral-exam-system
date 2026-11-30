@@ -57,7 +57,10 @@ public sealed class GetAppealEvidenceQueryHandler : IRequestHandler<GetAppealEvi
         if (actor.Role == UserRole.Lecturer)
         {
             var isAssignedToActor = appeal.AssignedTo == actor.Id;
-            var isAllowedStatus = appeal.Status is AppealStatus.AssignedToLecturer or AppealStatus.RegradedByLecturer;
+            var isAllowedStatus = appeal.Status is AppealStatus.AssignedToLecturer
+                or AppealStatus.RegradedByLecturer
+                or AppealStatus.Approved
+                or AppealStatus.Rejected;
             if (!isAssignedToActor || !isAllowedStatus)
             {
                 return Result<AuditEvidenceItemDto>.Failure(

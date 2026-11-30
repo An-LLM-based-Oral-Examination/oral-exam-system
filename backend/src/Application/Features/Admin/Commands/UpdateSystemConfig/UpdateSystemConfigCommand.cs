@@ -121,9 +121,9 @@ public sealed class UpdateSystemConfigCommandHandler
             case "MinMixedPracticeQuestions":
             case "MaxMixedPracticeQuestions":
                 if (!int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var mixedCount) ||
-                    mixedCount < 3 || mixedCount > 10)
+                    mixedCount < 3 || mixedCount > 50)
                 {
-                    return $"{key} bắt buộc là số nguyên trong khoảng từ 3 đến 10 câu.";
+                    return $"{key} bắt buộc là số nguyên trong khoảng từ 3 đến 50 câu.";
                 }
                 break;
 

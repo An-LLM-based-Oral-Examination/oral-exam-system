@@ -12,6 +12,13 @@ public sealed class CreateDraftQuestionCommandValidator : AbstractValidator<Crea
     {
         RuleFor(v => v.CourseId).NotEmpty().WithMessage("Mã môn học không được để trống.");
         RuleFor(v => v.LecturerId).NotEmpty().WithMessage("Định danh giảng viên không được để trống.");
+        RuleFor(v => v.CloId)
+            .NotNull().WithMessage("Câu hỏi bắt buộc phải gắn với một CLO của môn học.")
+            .Must(id => id.HasValue && id.Value != Guid.Empty)
+            .WithMessage("CloId không được là Guid.Empty.");
+        RuleFor(v => v.StructureId)
+            .Must(id => !id.HasValue || id.Value != Guid.Empty)
+            .WithMessage("StructureId không được là Guid.Empty.");
         RuleFor(v => v.Title).NotEmpty().MaximumLength(300).WithMessage("Tiêu đề không được để trống và <= 300 ký tự.");
         RuleFor(v => v.Content).NotEmpty().WithMessage("Nội dung câu hỏi không được để trống.");
 

@@ -262,6 +262,19 @@ public sealed class P0HardeningBolaRbacAndClassJoinTests
         impersonationResult.IsSuccess.Should().BeFalse();
         impersonationResult.Error.Should().StartWith("FORBIDDEN:");
 
+        var cloA = new CourseClo
+        {
+            Id = Guid.NewGuid(),
+            CourseId = courseA.Id,
+            CloCode = "CLO1",
+            Description = "CLO A",
+            BloomLevel = BloomLevel.Analyze,
+            OrderIndex = 1,
+            IsActive = true
+        };
+        db.CourseClos.Add(cloA);
+        await db.SaveChangesAsync();
+
         // 3. Head A tạo hợp lệ trong Course A thuộc quyền quản lý của mình
         var validHeadResult = await handler.Handle(new CreateDraftQuestionCommand(
             CourseId: courseA.Id,
@@ -278,6 +291,7 @@ public sealed class P0HardeningBolaRbacAndClassJoinTests
             FollowUpPrompt: null,
             Rubric: BuildValidRubricDraft(),
             ApprovedBy: headA.Id,
+            CloId: cloA.Id,
             ActorUserId: headA.Id), CancellationToken.None);
 
         validHeadResult.IsSuccess.Should().BeTrue();

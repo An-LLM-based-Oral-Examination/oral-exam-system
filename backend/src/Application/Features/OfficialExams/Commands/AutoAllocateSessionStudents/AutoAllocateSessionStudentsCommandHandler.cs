@@ -87,7 +87,7 @@ public sealed class AutoAllocateSessionStudentsCommandHandler(
 
         var allActiveSessionShifts = await context.RealExamSessionShifts
             .AsNoTracking()
-            .Where(shift => shift.SessionId == session.Id)
+            .Where(shift => shift.SessionId == session.Id && shift.Status.ToLower() != ExamShiftWindow.Cancelled)
             .OrderBy(shift => shift.StartTime)
             .ThenBy(shift => shift.EndTime)
             .ThenBy(shift => shift.RoomLab)

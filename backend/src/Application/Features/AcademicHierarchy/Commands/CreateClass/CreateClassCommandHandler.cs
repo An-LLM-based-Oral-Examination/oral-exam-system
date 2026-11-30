@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using FluentValidation;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
+using OralExamination.Application.Common.Authorization;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
 using OralExamination.Application.Features.AcademicHierarchy.DTOs;
@@ -140,7 +141,7 @@ public sealed class CreateClassCommandHandler(
                 "FORBIDDEN: Giảng viên không được tạo lớp mạo danh giảng viên khác.");
         }
 
-        var owningDepartmentHeadId = course.AcademicProgram?.DepartmentHeadUserId ?? course.DepartmentHeadUserId;
+        var owningDepartmentHeadId = AcademicCourseOwnership.EffectiveDepartmentHead(course);
         if (string.Equals(actorRole, UserRole.DepartmentHead, StringComparison.OrdinalIgnoreCase) &&
             owningDepartmentHeadId != actorUserId)
         {

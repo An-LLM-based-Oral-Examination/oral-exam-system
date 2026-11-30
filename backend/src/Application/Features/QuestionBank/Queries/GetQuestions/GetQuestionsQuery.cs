@@ -20,5 +20,6 @@ public sealed record GetQuestionsQuery(
     string? ActorRole = null,
     Guid? ApprovedBy = null,
     Guid? CloId = null,
-    bool? BankReadyOnly = null
+    bool? BankReadyOnly = null,
+    bool ExcludeRealExamSets = false
 ) : IRequest<Result<PagedResult<QuestionSummaryDto>>>;

@@ -442,6 +442,7 @@ DO $reconcile_pre$
                 assigned_to uuid NULL,
                 created_at timestamp with time zone NULL DEFAULT CURRENT_TIMESTAMP,
                 decision character varying(50) NULL,
+                decision_notes text NULL,
                 original_score numeric(4,2) NULL,
                 proposed_score numeric(4,2) NULL,
                 reason text NOT NULL,
@@ -1473,8 +1474,13 @@ DO $reconcile_pre$
                 ALTER TABLE in_class_shift_passwords ADD COLUMN IF NOT EXISTS grace_until timestamp with time zone NULL;
             END IF;
 
-            -- appeal_requests: mở rộng status varchar(40), map legacy status và đồng bộ ck_appeal_requests_status
+            -- appeal_requests: mở rộng status varchar(40), cho phép assigned_to NULL, bổ sung decision_notes và đồng bộ ck_appeal_requests_status
             IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'appeal_requests') THEN
+                ALTER TABLE appeal_requests ADD COLUMN IF NOT EXISTS decision_notes text NULL;
+                BEGIN
+                    ALTER TABLE appeal_requests ALTER COLUMN assigned_to DROP NOT NULL;
+                EXCEPTION WHEN OTHERS THEN NULL;
+                END;
                 BEGIN
                     IF EXISTS (
                         SELECT 1 FROM information_schema.columns
@@ -2774,6 +2780,45 @@ CREATE INDEX IF NOT EXISTS "ix_question_review_request_items_reviewed_by"
                     "[FAIL CLOSED] Startup Verification Probe: Cột official_exam_sessions.semester_id bắt buộc phải là NOT NULL (M4)!");
             }
 
+            // 1b. Fail-closed verification for appeal_requests (assigned_to nullable, decision_notes present, status >= varchar(40))
+            cmd.CommandText = """
+                SELECT column_name, is_nullable, character_maximum_length
+                FROM information_schema.columns
+                WHERE table_schema = 'public'
+                  AND table_name = 'appeal_requests'
+                  AND column_name IN ('assigned_to', 'decision_notes', 'status');
+                """;
+            var appealColumns = new System.Collections.Generic.Dictionary<string, (string IsNullable, int? MaxLength)>(System.StringComparer.OrdinalIgnoreCase);
+            using (var reader = await cmd.ExecuteReaderAsync(cancellationToken))
+            {
+                while (await reader.ReadAsync(cancellationToken))
+                {
+                    appealColumns[reader.GetString(0)] = (
+                        reader.GetString(1),
+                        reader.IsDBNull(2) ? null : reader.GetInt32(2));
+                }
+            }
+
+            if (!appealColumns.TryGetValue("assigned_to", out var assignedToCol) ||
+                !string.Equals(assignedToCol.IsNullable, "YES", System.StringComparison.OrdinalIgnoreCase))
+            {
+                throw new System.InvalidOperationException(
+                    "[FAIL CLOSED] Startup Verification Probe: Cột appeal_requests.assigned_to bắt buộc phải cho phép NULL!");
+            }
+
+            if (!appealColumns.ContainsKey("decision_notes"))
+            {
+                throw new System.InvalidOperationException(
+                    "[FAIL CLOSED] Startup Verification Probe: Thiếu cột appeal_requests.decision_notes trong cơ sở dữ liệu!");
+            }
+
+            if (!appealColumns.TryGetValue("status", out var appealStatusCol) ||
+                (appealStatusCol.MaxLength.HasValue && appealStatusCol.MaxLength.Value < 40))
+            {
+                throw new System.InvalidOperationException(
+                    "[FAIL CLOSED] Startup Verification Probe: Cột appeal_requests.status phải có độ dài tối thiểu 40 ký tự!");
+            }
+
             // 2. Verify required validated CHECK constraints
             var requiredChecks = new (string Table, string Constraint)[]
             {
@@ -2786,7 +2831,8 @@ CREATE INDEX IF NOT EXISTS "ix_question_review_request_items_reviewed_by"
                 ("exam_question_submissions", "ck_exam_question_submissions_follow_up_consistency"),
                 ("exam_question_submissions", "ck_exam_question_submissions_transcript_edit_ratio"),
                 ("exam_questions", "ck_exam_questions_bank_curation_status"),
-                ("exam_sets", "ck_exam_sets_status")
+                ("exam_sets", "ck_exam_sets_status"),
+                ("appeal_requests", "ck_appeal_requests_status")
             };
 
             cmd.CommandText = """
@@ -2805,7 +2851,8 @@ CREATE INDEX IF NOT EXISTS "ix_question_review_request_items_reviewed_by"
                       'ck_exam_question_submissions_follow_up_consistency',
                       'ck_exam_question_submissions_transcript_edit_ratio',
                       'ck_exam_questions_bank_curation_status',
-                      'ck_exam_sets_status'
+                      'ck_exam_sets_status',
+                      'ck_appeal_requests_status'
                   );
                 """;
             var foundChecks = new System.Collections.Generic.Dictionary<string, (bool Validated, string Definition)>(System.StringComparer.OrdinalIgnoreCase);
@@ -2834,6 +2881,13 @@ CREATE INDEX IF NOT EXISTS "ix_question_review_request_items_reviewed_by"
                 {
                     throw new System.InvalidOperationException(
                         $"[FAIL CLOSED] Startup Verification Probe: CHECK constraint ck_exam_sets_status trên bảng exam_sets thiếu trạng thái 'NEEDS_REVISION'! Hiện tại: {checkInfo.Definition}");
+                }
+                if (string.Equals(constraint, "ck_appeal_requests_status", System.StringComparison.OrdinalIgnoreCase) &&
+                    (!checkInfo.Definition.Contains("SUBMITTED_TO_EXAM_OFFICE", System.StringComparison.OrdinalIgnoreCase) ||
+                     !checkInfo.Definition.Contains("REGRADED_BY_LECTURER", System.StringComparison.OrdinalIgnoreCase)))
+                {
+                    throw new System.InvalidOperationException(
+                        $"[FAIL CLOSED] Startup Verification Probe: CHECK constraint ck_appeal_requests_status trên bảng appeal_requests không khớp quy trình 5 bước! Hiện tại: {checkInfo.Definition}");
                 }
             }
 

@@ -12,12 +12,13 @@ public partial class AppealRequest
     public Guid? SubmissionId { get; set; }
     public string Reason { get; set; } = null!;
     public string Status { get; set; } = "SUBMITTED_TO_EXAM_OFFICE";
-    public Guid AssignedTo { get; set; }
+    public Guid? AssignedTo { get; set; }
     public Guid? ReviewedBy { get; set; }
     public string? Decision { get; set; }
     public decimal? OriginalScore { get; set; }
     public decimal? ProposedScore { get; set; }
     public string? ReviewNotes { get; set; }
+    public string? DecisionNotes { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
     public DateTime? ResolvedAt { get; set; }
@@ -26,6 +27,6 @@ public partial class AppealRequest
     public virtual User Student { get; set; } = null!;
     public virtual OfficialExamSession Session { get; set; } = null!;
     public virtual ExamQuestionSubmission? Submission { get; set; }
-    public virtual User AssignedToUser { get; set; } = null!;
+    public virtual User? AssignedToUser { get; set; }
     public virtual User? ReviewedByUser { get; set; }
 }

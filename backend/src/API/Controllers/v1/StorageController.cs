@@ -89,6 +89,7 @@ public class StorageController : ControllerBase
         IFormFile? file,
         [FromForm] string? clientTranscript = null,
         [FromForm] string? vocabularyHint = null,
+        [FromForm] Guid? sessionId = null,
         CancellationToken ct = default)
     {
         IFormFile? targetFile = file;
@@ -108,6 +109,16 @@ public class StorageController : ControllerBase
         if (string.IsNullOrWhiteSpace(resolvedVocabularyHint) && HttpContext != null && Request?.HasFormContentType == true)
         {
             resolvedVocabularyHint = Request.Form["vocabularyHint"].FirstOrDefault();
+        }
+
+        var resolvedSessionId = sessionId;
+        if ((!resolvedSessionId.HasValue || resolvedSessionId.Value == Guid.Empty) && HttpContext != null && Request?.HasFormContentType == true)
+        {
+            var rawSessionId = Request.Form["sessionId"].FirstOrDefault();
+            if (Guid.TryParse(rawSessionId, out var parsedSessionId) && parsedSessionId != Guid.Empty)
+            {
+                resolvedSessionId = parsedSessionId;
+            }
         }
 
         if (targetFile == null || targetFile.Length == 0)
@@ -193,7 +204,8 @@ public class StorageController : ControllerBase
                 contentType,
                 string.IsNullOrWhiteSpace(resolvedClientTranscript) ? null : resolvedClientTranscript,
                 sanitizedHint,
-                ActorUserId: GetCurrentUserId());
+                ActorUserId: GetCurrentUserId(),
+                SessionId: resolvedSessionId);
             var result = await _sender.Send(command, ct);
 
             if (!result.IsSuccess)

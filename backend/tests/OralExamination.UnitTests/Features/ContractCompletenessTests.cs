@@ -139,7 +139,18 @@ public class ContractCompletenessTests
             Role = UserRole.Lecturer,
             IsActive = true
         };
+        var clo = new CourseClo
+        {
+            Id = Guid.NewGuid(),
+            CourseId = course.Id,
+            CloCode = "CLO1",
+            Description = "CLO 1",
+            BloomLevel = BloomLevel.Understand,
+            OrderIndex = 1,
+            IsActive = true
+        };
         db.Courses.Add(course);
+        db.CourseClos.Add(clo);
         db.Users.Add(lecturer);
         db.CourseLecturers.Add(new CourseLecturer
         {
@@ -208,7 +219,8 @@ public class ContractCompletenessTests
             "Câu hỏi phụ",
             null!,
             validResult.Value.Id,
-            null), CancellationToken.None);
+            null,
+            CloId: clo.Id), CancellationToken.None);
 
         questionResult.IsSuccess.Should().BeTrue();
     }
@@ -234,7 +246,18 @@ public class ContractCompletenessTests
             Role = UserRole.DepartmentHead,
             IsActive = true
         };
+        var clo = new CourseClo
+        {
+            Id = Guid.NewGuid(),
+            CourseId = course.Id,
+            CloCode = "CLO1",
+            Description = "CLO 1",
+            BloomLevel = BloomLevel.Analyze,
+            OrderIndex = 1,
+            IsActive = true
+        };
         db.Courses.Add(course);
+        db.CourseClos.Add(clo);
         db.Users.Add(head);
         course.DepartmentHeadUserId = head.Id;
         await db.SaveChangesAsync();
@@ -266,7 +289,8 @@ public class ContractCompletenessTests
                     new List<string> { "Domain độc lập", "DIP" },
                     true,
                     "Nếu đổi DB thì sao?",
-                    rubric),
+                    rubric,
+                    CloId: clo.Id),
                 new(
                     "Câu hỏi ôn luyện Dependency Injection",
                     "Trình bày sự khác biệt giữa Transient, Scoped và Singleton.",
@@ -278,7 +302,8 @@ public class ContractCompletenessTests
                     new List<string> { "Transient", "Scoped", "Singleton" },
                     true,
                     "Khi nào dùng Scoped?",
-                    rubric)
+                    rubric,
+                    CloId: clo.Id)
             }), CancellationToken.None);
 
         result.IsSuccess.Should().BeTrue();
@@ -669,7 +694,8 @@ public class ContractCompletenessTests
                 {
                     new("Tiêu chí 1", 5.00m, 50m, "Analyze", "Mô tả 1", 1),
                     new("Tiêu chí 2", 4.00m, 50m, "Apply", "Mô tả 2", 2)
-                }));
+                }),
+            CloId: Guid.NewGuid());
         var validationResult = validator.Validate(invalidRubricCommand);
         validationResult.IsValid.Should().BeFalse();
 

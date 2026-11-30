@@ -9,6 +9,7 @@ using Microsoft.EntityFrameworkCore;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
 using OralExamination.Application.Features.Appeals.DTOs;
+using OralExamination.Application.Features.OfficialExams.Commands;
 using OralExamination.Domain.Enums;
 
 namespace OralExamination.Application.Features.Appeals.Commands.BatchAssignAppeals;
@@ -50,6 +51,7 @@ public sealed class BatchAssignAppealsCommandHandler(
         }
 
         var appeals = await _context.AppealRequests
+            .Include(a => a.Session)
             .Include(a => a.Student)
             .Include(a => a.Ticket)
                 .ThenInclude(t => t.Shift)
@@ -74,9 +76,9 @@ public sealed class BatchAssignAppealsCommandHandler(
         }
 
         var existingLoads = await _context.AppealRequests.AsNoTracking()
-            .Where(a => lecturerIds.Contains(a.AssignedTo) &&
+            .Where(a => a.AssignedTo.HasValue && lecturerIds.Contains(a.AssignedTo.Value) &&
                 (a.Status == AppealStatus.AssignedToLecturer || a.Status == AppealStatus.RegradedByLecturer))
-            .GroupBy(a => a.AssignedTo)
+            .GroupBy(a => a.AssignedTo!.Value)
             .Select(group => new { LecturerId = group.Key, Count = group.Count() })
             .ToDictionaryAsync(item => item.LecturerId, item => item.Count, cancellationToken);
         foreach (var group in request.Assignments.GroupBy(a => a.LecturerId))
@@ -90,6 +92,7 @@ public sealed class BatchAssignAppealsCommandHandler(
         }
 
         var assignedDtos = new List<AppealResponseDto>();
+        var courseAccessCache = new Dictionary<(Guid CourseId, Guid LecturerId), bool>();
 
         foreach (var assignment in request.Assignments)
         {
@@ -109,6 +112,26 @@ public sealed class BatchAssignAppealsCommandHandler(
             {
                 return Result<BatchAssignAppealsResponseDto>.Failure(
                     $"CONFLICT: Giảng viên {lecturer.FullName} đã là Giám khảo chấm ban đầu hoặc Giảng viên hậu kiểm của bài thi {appeal.Id}, không thể phân công chấm lại.");
+            }
+
+            var courseId = appeal.Ticket?.Shift?.Session?.CourseId ?? appeal.Session?.CourseId ?? Guid.Empty;
+            if (courseId == Guid.Empty)
+            {
+                return Result<BatchAssignAppealsResponseDto>.Failure(
+                    "UNPROCESSABLE: Giảng viên không được phân công giảng dạy môn học của đơn phúc khảo.");
+            }
+
+            if (!courseAccessCache.TryGetValue((courseId, lecturer.Id), out var canAccessCourse))
+            {
+                canAccessCourse = await OfficialExamAuthorization.CanLecturerAccessCourseAsync(
+                    _context, courseId, lecturer.Id, cancellationToken);
+                courseAccessCache[(courseId, lecturer.Id)] = canAccessCourse;
+            }
+
+            if (!canAccessCourse)
+            {
+                return Result<BatchAssignAppealsResponseDto>.Failure(
+                    "UNPROCESSABLE: Giảng viên không được phân công giảng dạy môn học của đơn phúc khảo.");
             }
 
             var previousStatus = appeal.Status;
@@ -138,6 +161,8 @@ public sealed class BatchAssignAppealsCommandHandler(
                 ReviewedBy = officer.Id,
                 ReviewedByName = officer.FullName,
                 OriginalScore = appeal.OriginalScore,
+                ReviewNotes = appeal.ReviewNotes,
+                DecisionNotes = appeal.DecisionNotes,
                 CreatedAt = appeal.CreatedAt,
                 UpdatedAt = appeal.UpdatedAt
             });

@@ -105,7 +105,7 @@ public sealed class ApproveExamSetCommandHandler(IApplicationDbContext context)
                     && !q.IsPaperCopy
                     && !q.IsDeleted
                     && q.BankCurationStatus == BankCurationStatus.PendingCuration
-                    && (q.ApprovalStatus == ApprovalStatus.Draft || q.ApprovalStatus == ApprovalStatus.SubmittedForReview))
+                    && (q.ApprovalStatus == ApprovalStatus.Draft || q.ApprovalStatus == ApprovalStatus.SubmittedForReview || q.ApprovalStatus == ApprovalStatus.NeedsRevision))
                 .ToListAsync(cancellationToken);
             foreach (var sourceQuestion in privateSources)
             {

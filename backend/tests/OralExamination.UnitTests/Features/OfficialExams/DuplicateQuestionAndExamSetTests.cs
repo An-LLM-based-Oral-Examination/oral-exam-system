@@ -27,23 +27,28 @@ public class DuplicateQuestionAndExamSetTests
         s.Source.IsActive = true; s.Source.ApprovalStatus = ApprovalStatus.Approved;
         var open = await s.Create("OPEN");
         var own = await s.Create("OWN");
-        ExamSet Add(string code) {
+        ExamSet Add(string code, ExamQuestion? target = null) {
+            var q = target ?? s.Source;
             var set = new ExamSet { SetCode = code, CourseId = s.Course.Id, StructureId = s.StructureId,
                 SessionId = s.Session.Id, CreatedBy = s.Author.Id, Status = ExamSetStatus.Draft };
-            set.ExamSetQuestions.Add(new() { ExamSetId = set.Id, ExamSet = set, ExamQuestionId = s.Source.Id,
-                ExamQuestion = s.Source, SourceQuestionId = s.Source.Id, OrderIndex = 1 });
+            set.ExamSetQuestions.Add(new() { ExamSetId = set.Id, ExamSet = set, ExamQuestionId = q.Id,
+                ExamQuestion = q, SourceQuestionId = q.Id, OrderIndex = 1 });
             s.Db.ExamSets.Add(set); return set;
         }
+        var sampleOnlyId = await s.NewSource();
+        var sampleOnly = await s.Db.ExamQuestions.SingleAsync(x => x.Id == sampleOnlyId);
+        sampleOnly.IsActive = true; sampleOnly.ApprovalStatus = ApprovalStatus.Approved;
         Add("FOREIGN").CreatedBy = Guid.NewGuid();
         Add("OTHER-SESSION").SessionId = Guid.NewGuid();
         Add("INACTIVE").IsActive = false;
-        Add("SAMPLE").IsSampleSet = true;
+        Add("SAMPLE", sampleOnly).IsSampleSet = true;
         Add("REJECTED").Status = ExamSetStatus.Rejected;
         await s.Db.SaveChangesAsync();
         var query = new OralExamination.Application.Features.OfficialExams.Queries.GetAvailableExamSetQuestions.GetAvailableExamSetQuestionsQueryHandler(s.Db);
         var result = await query.Handle(new(s.StructureId, s.Author.Id, s.Author.Role,
             SessionId: s.Session.Id, ExcludeExamSetId: open.Id), default);
         result.IsSuccess.Should().BeTrue(result.Error);
+        result.Value.Items.Should().NotContain(x => x.QuestionId == sampleOnly.Id);
         var row = result.Value.Items.Single(x => x.QuestionId == s.Source.Id);
         row.UsedCount.Should().Be(1); row.CanSelect.Should().BeFalse();
         (await ExamReuseRules.Counts(s.Db, s.Session.Id, default)).Should().BeEmpty();
@@ -456,6 +461,9 @@ public class DuplicateQuestionAndExamSetTests
         var similarity = await ExamSimilarityRules.Report(s.Db, set.Id, default);
         similarity.ComparedPaper!.SetCode.Should().Be("CURRENT_FE");
         similarity.Questions.Single().Matches.Should().ContainSingle();
+        var seededSample = await s.Db.ExamSets.SingleAsync(x => x.CourseId == s.Course.Id && x.IsSampleSet);
+        seededSample.IsActive = false;
+        await s.Db.SaveChangesAsync();
         await s.Approve(set); set.Status.Should().Be(ExamSetStatus.Official);
     }
 

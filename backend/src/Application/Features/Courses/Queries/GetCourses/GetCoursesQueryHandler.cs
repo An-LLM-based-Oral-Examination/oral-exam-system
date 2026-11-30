@@ -40,8 +40,12 @@ public sealed class GetCoursesQueryHandler : IRequestHandler<GetCoursesQuery, Re
                 AcademicProgramId = c.AcademicProgramId,
                 SemesterId = c.SemesterId,
                 SemesterCode = c.Semester != null ? c.Semester.Code : null,
-                DepartmentHeadUserId = c.DepartmentHeadUserId,
-                DepartmentHeadName = c.DepartmentHeadUser != null ? c.DepartmentHeadUser.FullName : null,
+                DepartmentHeadUserId = c.AcademicProgram != null && c.AcademicProgram.DepartmentHeadUserId != null && c.AcademicProgram.DepartmentHeadUserId != Guid.Empty
+                    ? c.AcademicProgram.DepartmentHeadUserId
+                    : c.DepartmentHeadUserId,
+                DepartmentHeadName = c.AcademicProgram != null && c.AcademicProgram.DepartmentHeadUserId != null && c.AcademicProgram.DepartmentHeadUserId != Guid.Empty
+                    ? (c.AcademicProgram.DepartmentHeadUser != null ? c.AcademicProgram.DepartmentHeadUser.FullName : null)
+                    : (c.DepartmentHeadUser != null ? c.DepartmentHeadUser.FullName : null),
                 TranscriptBufferSeconds = c.TranscriptBufferSeconds,
                 MaxFollowUpQuestions = c.MaxFollowUpQuestions,
                 MaxMockExamsPerDay = c.MaxMockExamsPerDay,

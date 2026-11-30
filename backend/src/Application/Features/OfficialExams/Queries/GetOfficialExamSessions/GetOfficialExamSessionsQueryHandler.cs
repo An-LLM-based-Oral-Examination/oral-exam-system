@@ -97,7 +97,8 @@ public sealed class GetOfficialExamSessionsQueryHandler(IApplicationDbContext co
 
             var assignedShiftSessionIds = _context.RealExamSessionShifts
                 .AsNoTracking()
-                .Where(sh => sh.ExaminerUserId == actor.Id || sh.ProctorUserId == actor.Id)
+                .Where(sh => sh.Status.ToLower() != ExamShiftWindow.Cancelled
+                    && (sh.ExaminerUserId == actor.Id || sh.ProctorUserId == actor.Id))
                 .Select(sh => sh.SessionId);
 
             query = query.Where(s =>
@@ -108,7 +109,7 @@ public sealed class GetOfficialExamSessionsQueryHandler(IApplicationDbContext co
         {
             var proctorSessionIds = _context.RealExamSessionShifts
                 .AsNoTracking()
-                .Where(sh => sh.ProctorUserId == actor.Id)
+                .Where(sh => sh.Status.ToLower() != ExamShiftWindow.Cancelled && sh.ProctorUserId == actor.Id)
                 .Select(sh => sh.SessionId);
 
             query = query.Where(s => proctorSessionIds.Contains(s.Id));
@@ -195,7 +196,7 @@ public sealed class GetOfficialExamSessionsQueryHandler(IApplicationDbContext co
             ? []
             : await _context.RealExamSessionShifts
                 .AsNoTracking()
-                .Where(sh => sessionIds.Contains(sh.SessionId))
+                .Where(sh => sessionIds.Contains(sh.SessionId) && sh.Status.ToLower() != ExamShiftWindow.Cancelled)
                 .Select(sh => new { sh.Id, sh.SessionId })
                 .ToListAsync(cancellationToken);
 

@@ -1493,12 +1493,13 @@ public partial class OralExamDbContext : DbContext, IApplicationDbContext
             entity.Property(e => e.SubmissionId).HasColumnName("submission_id");
             entity.Property(e => e.Reason).HasColumnName("reason").IsRequired();
             entity.Property(e => e.Status).HasColumnName("status").HasMaxLength(40).HasDefaultValue("SUBMITTED_TO_EXAM_OFFICE").IsRequired();
-            entity.Property(e => e.AssignedTo).HasColumnName("assigned_to").IsRequired();
+            entity.Property(e => e.AssignedTo).HasColumnName("assigned_to");
             entity.Property(e => e.ReviewedBy).HasColumnName("reviewed_by");
             entity.Property(e => e.Decision).HasColumnName("decision").HasMaxLength(50);
             entity.Property(e => e.OriginalScore).HasColumnName("original_score").HasPrecision(4, 2);
             entity.Property(e => e.ProposedScore).HasColumnName("proposed_score").HasPrecision(4, 2);
             entity.Property(e => e.ReviewNotes).HasColumnName("review_notes");
+            entity.Property(e => e.DecisionNotes).HasColumnName("decision_notes");
             entity.Property(e => e.CreatedAt).HasColumnName("created_at").HasDefaultValueSql("CURRENT_TIMESTAMP");
             entity.Property(e => e.UpdatedAt).HasColumnName("updated_at").HasDefaultValueSql("CURRENT_TIMESTAMP");
             entity.Property(e => e.ResolvedAt).HasColumnName("resolved_at");

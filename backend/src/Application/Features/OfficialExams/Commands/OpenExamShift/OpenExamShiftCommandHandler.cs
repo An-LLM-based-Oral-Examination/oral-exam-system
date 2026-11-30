@@ -70,7 +70,7 @@ public sealed class OpenExamShiftCommandHandler : IRequestHandler<OpenExamShiftC
                 var examiner = await _context.Users.AsNoTracking().FirstOrDefaultAsync(user => user.Id == request.ExaminerUserId, ct);
                 if (examiner is null
                     || !examiner.IsActive
-                    || (examiner.Role != UserRole.Lecturer && examiner.Role != UserRole.DepartmentHead))
+                    || examiner.Role != UserRole.Lecturer)
                 {
                     return Result<ExamShiftResponse>.Failure("Giảng viên chấm thi phải là giảng viên đang hoạt động.");
                 }

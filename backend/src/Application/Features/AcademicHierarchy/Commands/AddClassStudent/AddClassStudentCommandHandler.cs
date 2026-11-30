@@ -4,6 +4,7 @@ using System.Threading.Tasks;
 using FluentValidation;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
+using OralExamination.Application.Common.Authorization;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
 using OralExamination.Application.Features.AcademicHierarchy.DTOs;
@@ -64,8 +65,7 @@ public sealed class AddClassStudentCommandHandler
         }
 
         var isClassLecturer = targetClass.LecturerId.HasValue && targetClass.LecturerId.Value == request.ActorUserId;
-        var departmentHeadId = targetClass.Course.AcademicProgram?.DepartmentHeadUserId
-                               ?? targetClass.Course.DepartmentHeadUserId;
+        var departmentHeadId = AcademicCourseOwnership.EffectiveDepartmentHead(targetClass.Course);
         var isCourseDeptHead = departmentHeadId == request.ActorUserId;
 
         if (!isClassLecturer && !isCourseDeptHead)
@@ -117,8 +117,7 @@ public sealed class AddClassStudentCommandHandler
             }
 
             var trackedIsClassLecturer = trackedClass.LecturerId.HasValue && trackedClass.LecturerId.Value == request.ActorUserId;
-            var trackedDepartmentHeadId = trackedClass.Course.AcademicProgram?.DepartmentHeadUserId
-                                          ?? trackedClass.Course.DepartmentHeadUserId;
+            var trackedDepartmentHeadId = AcademicCourseOwnership.EffectiveDepartmentHead(trackedClass.Course);
             var trackedIsCourseDeptHead = trackedDepartmentHeadId == request.ActorUserId;
 
             if (!trackedIsClassLecturer && !trackedIsCourseDeptHead)

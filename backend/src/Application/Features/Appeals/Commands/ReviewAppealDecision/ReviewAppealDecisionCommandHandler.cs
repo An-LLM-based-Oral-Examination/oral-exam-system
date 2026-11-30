@@ -85,6 +85,12 @@ public sealed class ReviewAppealDecisionCommandHandler : IRequestHandler<ReviewA
             return Result<AppealResponseDto>.Failure("Đơn phúc khảo này đã có quyết định xử lý trước đó.");
         }
 
+        if (!string.Equals(request.Decision, AppealStatus.Approved, StringComparison.Ordinal) &&
+            !string.Equals(request.Decision, AppealStatus.Rejected, StringComparison.Ordinal))
+        {
+            return Result<AppealResponseDto>.Failure("UNPROCESSABLE: Quyết định phúc khảo chỉ chấp nhận APPROVED hoặc REJECTED.");
+        }
+
         if (request.Decision == AppealStatus.Approved && !appeal.ProposedScore.HasValue)
         {
             return Result<AppealResponseDto>.Failure("CONFLICT: Đơn phúc khảo chưa có điểm chấm lại hợp lệ.");
@@ -94,12 +100,13 @@ public sealed class ReviewAppealDecisionCommandHandler : IRequestHandler<ReviewA
             return Result<AppealResponseDto>.Failure("CONFLICT: Điểm quyết định phải đúng với điểm do giảng viên độc lập đề xuất.");
         }
 
+        var normalizedNotes = (request.ReviewNotes ?? string.Empty).Trim();
         var effectiveProposedScore = appeal.ProposedScore;
         var previousStatus = appeal.Status;
 
         appeal.ReviewedBy = request.ReviewerId;
         appeal.Decision = request.Decision;
-        appeal.ReviewNotes = request.ReviewNotes.Trim();
+        appeal.DecisionNotes = normalizedNotes;
         appeal.ProposedScore = effectiveProposedScore;
         appeal.Status = request.Decision;
         appeal.ResolvedAt = DateTime.UtcNow;
@@ -108,6 +115,7 @@ public sealed class ReviewAppealDecisionCommandHandler : IRequestHandler<ReviewA
         if (request.Decision == AppealStatus.Approved && effectiveProposedScore.HasValue)
         {
             var ticketSubmissions = await _context.ExamQuestionSubmissions
+                .Include(s => s.AiEvaluations)
                 .Where(s => s.TicketId == appeal.TicketId)
                 .ToListAsync(cancellationToken);
 
@@ -135,7 +143,7 @@ public sealed class ReviewAppealDecisionCommandHandler : IRequestHandler<ReviewA
                 .FirstOrDefaultAsync(a => a.TicketId == appeal.TicketId, cancellationToken);
             if (audit != null)
             {
-                audit.OverrideReason = request.ReviewNotes.Trim();
+                audit.OverrideReason = normalizedNotes;
                 if (appeal.SubmissionId.HasValue && ticketSubmissions.Count > 1)
                 {
                     audit.AuditedScore = OfficialExamScoreAggregator.ComputeTicketFinalScore(ticketSubmissions)
@@ -189,7 +197,7 @@ public sealed class ReviewAppealDecisionCommandHandler : IRequestHandler<ReviewA
         }
 
         AppealWorkflowEffects.AddTransitionAudit(_context, reviewer.Id, appeal, previousStatus, appeal.Status,
-            request.ReviewNotes.Trim());
+            normalizedNotes);
         await AppealWorkflowEffects.AddNotificationIfMissingAsync(_context, appeal.StudentId, appeal,
             "APPEAL_DECIDED", "Đơn phúc khảo đã có quyết định",
             $"Đơn phúc khảo của bạn đã được quyết định: {appeal.Status}.", cancellationToken);
@@ -209,13 +217,14 @@ public sealed class ReviewAppealDecisionCommandHandler : IRequestHandler<ReviewA
             Reason = appeal.Reason,
             Status = appeal.Status,
             AssignedTo = appeal.AssignedTo,
-            AssignedToName = appeal.AssignedToUser?.FullName ?? string.Empty,
+            AssignedToName = appeal.AssignedToUser?.FullName,
             ReviewedBy = appeal.ReviewedBy,
             ReviewedByName = reviewer.FullName,
             Decision = appeal.Decision,
             OriginalScore = appeal.OriginalScore,
             ProposedScore = appeal.ProposedScore,
             ReviewNotes = appeal.ReviewNotes,
+            DecisionNotes = appeal.DecisionNotes,
             CreatedAt = appeal.CreatedAt,
             UpdatedAt = appeal.UpdatedAt,
             ResolvedAt = appeal.ResolvedAt

@@ -6,6 +6,7 @@ using Microsoft.EntityFrameworkCore;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
 using OralExamination.Application.Features.Appeals.DTOs;
+using OralExamination.Application.Features.OfficialExams.Commands;
 using OralExamination.Domain.Enums;
 
 namespace OralExamination.Application.Features.Appeals.Commands.AssignAppealLecturer;
@@ -42,6 +43,7 @@ public sealed class AssignAppealLecturerCommandHandler
         }
 
         var appeal = await _context.AppealRequests
+            .Include(a => a.Session)
             .Include(a => a.Ticket).ThenInclude(t => t.Shift).ThenInclude(s => s.Session)
             .Include(a => a.Ticket).ThenInclude(t => t.LecturerAudit)
             .Include(a => a.Student)
@@ -64,6 +66,14 @@ public sealed class AssignAppealLecturerCommandHandler
              appeal.Ticket.LecturerAudit.LecturerId == lecturer.Id))
         {
             return Result<AppealResponseDto>.Failure("Giảng viên được phân công chấm lại không được trùng với Giám khảo hoặc Giảng viên hậu kiểm ban đầu của bài thi này.");
+        }
+
+        var courseId = appeal.Ticket?.Shift?.Session?.CourseId ?? appeal.Session?.CourseId ?? Guid.Empty;
+        if (courseId == Guid.Empty ||
+            !await OfficialExamAuthorization.CanLecturerAccessCourseAsync(_context, courseId, lecturer.Id, cancellationToken))
+        {
+            return Result<AppealResponseDto>.Failure(
+                "UNPROCESSABLE: Giảng viên không được phân công giảng dạy môn học của đơn phúc khảo.");
         }
 
         var activeWorkload = await _context.AppealRequests.CountAsync(a =>
@@ -103,6 +113,8 @@ public sealed class AssignAppealLecturerCommandHandler
             ReviewedBy = assigner.Id,
             ReviewedByName = assigner.FullName,
             OriginalScore = appeal.OriginalScore,
+            ReviewNotes = appeal.ReviewNotes,
+            DecisionNotes = appeal.DecisionNotes,
             CreatedAt = appeal.CreatedAt,
             UpdatedAt = appeal.UpdatedAt
         });

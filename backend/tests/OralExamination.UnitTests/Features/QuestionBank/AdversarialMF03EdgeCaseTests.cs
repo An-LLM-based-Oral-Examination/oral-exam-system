@@ -81,9 +81,21 @@ public class AdversarialMF03EdgeCaseTests
             IsActive = true
         };
 
+        var clo = new CourseClo
+        {
+            Id = Guid.NewGuid(),
+            CourseId = course.Id,
+            CloCode = "CLO1",
+            Description = "CLO 1",
+            BloomLevel = BloomLevel.Evaluate,
+            OrderIndex = 1,
+            IsActive = true
+        };
+
         context.Users.AddRange(lecturer, head);
         context.Semesters.Add(semester);
         context.Courses.Add(course);
+        context.CourseClos.Add(clo);
         context.CourseLecturers.Add(new CourseLecturer
         {
             CourseId = course.Id, LecturerUserId = lecturer.Id, AssignedByUserId = head.Id
@@ -97,7 +109,8 @@ public class AdversarialMF03EdgeCaseTests
         Guid courseId,
         Guid lecturerId,
         string? sampleAnswer,
-        List<RubricCriterionDraftDto> criteria)
+        List<RubricCriterionDraftDto> criteria,
+        Guid? cloId = null)
     {
         var rubric = new RubricDraftDto(
             Name: "Barem Rubric Đối Kháng",
@@ -119,7 +132,8 @@ public class AdversarialMF03EdgeCaseTests
             UsageScope: "official_exam",
             HasFollowUp: false,
             FollowUpPrompt: null,
-            Rubric: rubric
+            Rubric: rubric,
+            CloId: cloId ?? Guid.NewGuid()
         );
     }
 
@@ -179,7 +193,8 @@ public class AdversarialMF03EdgeCaseTests
             new("Tiêu chí 3", 3.3333m, 33.34m, "analyze", "Mô tả", 3)
         };
 
-        var command = BuildCreateCommand(course.Id, lecturer.Id, new string('X', 50), criteria);
+        var cloId = context.CourseClos.Local.First(c => c.CourseId == course.Id).Id;
+        var command = BuildCreateCommand(course.Id, lecturer.Id, new string('X', 50), criteria, cloId);
 
         var result = await handler.Handle(command, CancellationToken.None);
 
@@ -201,7 +216,8 @@ public class AdversarialMF03EdgeCaseTests
             new("Tiêu chí 3", 3.3333m, 33.34m, "analyze", "Mô tả", 3)
         };
 
-        var command = BuildCreateCommand(course.Id, lecturer.Id, new string('X', 50), criteria);
+        var cloId = context.CourseClos.Local.First(c => c.CourseId == course.Id).Id;
+        var command = BuildCreateCommand(course.Id, lecturer.Id, new string('X', 50), criteria, cloId);
 
         var result = await handler.Handle(command, CancellationToken.None);
 
@@ -240,7 +256,8 @@ public class AdversarialMF03EdgeCaseTests
             new("Tiêu chí Âm", -5.00m, -50m, "apply", "Mô tả", 2)
         };
 
-        var command = BuildCreateCommand(course.Id, lecturer.Id, new string('X', 50), criteria);
+        var cloId = context.CourseClos.Local.First(c => c.CourseId == course.Id).Id;
+        var command = BuildCreateCommand(course.Id, lecturer.Id, new string('X', 50), criteria, cloId);
 
         var result = await handler.Handle(command, CancellationToken.None);
 

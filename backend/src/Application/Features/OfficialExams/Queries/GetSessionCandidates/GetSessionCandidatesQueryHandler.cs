@@ -75,7 +75,7 @@ public sealed class GetSessionCandidatesQueryHandler(IApplicationDbContext conte
 
         var shifts = await context.RealExamSessionShifts
             .AsNoTracking()
-            .Where(sh => sh.SessionId == session.Id)
+            .Where(sh => sh.SessionId == session.Id && sh.Status.ToLower() != ExamShiftWindow.Cancelled)
             .Select(sh => new { sh.Id, sh.RoomLab })
             .ToListAsync(cancellationToken);
 

@@ -105,7 +105,7 @@ public class OfficialShiftMutationPostgresTests(PostgresFixture fixture)
     public async Task PublishWins_DeleteWaitsThenReturnsPublishedConflict()
     {
         await using var database = await fixture.CreateDatabaseAsync();
-        var (data, officer) = await Seed(database, true);
+        var (data, officer) = await Seed(database, false);
         var barrier = new SavingBarrier();
         await using var publishing = database.CreateContext(barrier);
         var publish = new PublishExamShiftCommandHandler(publishing).Handle(new(data.Ticket.ShiftId, officer.Id, officer.Role), default);

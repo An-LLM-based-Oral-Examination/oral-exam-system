@@ -46,31 +46,34 @@ public sealed class GetStudentDashboardQueryHandler(
             return Result<StudentDashboardDto>.Failure("Sinh viên không tồn tại trong hệ thống.");
         }
 
-        // 1. Thống kê Luyện tập (MF-01) — Tự động đóng các phiên quá hạn không tương tác (Batch SaveChanges 1 lần)
+        // 1. Thống kê Luyện tập (MF-01) — Tự động đóng các phiên quá hạn không tương tác (bọc trong khóa từng phiên)
         var timeoutMinutes = await PracticeSessionTimeoutHelper.GetTimeoutMinutesAsync(context, cancellationToken);
-        var activePracticeSessions = await context.PracticeSessions
-            .Include(ps => ps.Answers)
+        var activePracticeSessionIds = await context.PracticeSessions
+            .AsNoTracking()
             .Where(ps => ps.StudentId == request.StudentId && ps.Status == "in_progress")
+            .Select(ps => ps.Id)
             .ToListAsync(cancellationToken);
 
-        bool anyTimedOutPracticeClosed = false;
-        foreach (var activeSession in activePracticeSessions)
+        foreach (var activeSessionId in activePracticeSessionIds)
         {
-            var closed = await PracticeSessionTimeoutHelper.TryAutoCloseIfTimedOutAsync(
-                context,
-                activeSession,
-                timeoutMinutes,
-                cancellationToken,
-                saveChanges: false);
-            if (closed)
+            await context.ExecutePracticeSessionMutationAsync(activeSessionId, async lockCt =>
             {
-                anyTimedOutPracticeClosed = true;
-            }
-        }
+                var trackedPractice = await context.PracticeSessions
+                    .Include(ps => ps.Answers)
+                    .FirstOrDefaultAsync(ps => ps.Id == activeSessionId && ps.StudentId == request.StudentId, lockCt);
 
-        if (anyTimedOutPracticeClosed)
-        {
-            await context.SaveChangesAsync(cancellationToken);
+                if (trackedPractice is null || !string.Equals(trackedPractice.Status, "in_progress", StringComparison.OrdinalIgnoreCase))
+                {
+                    return false;
+                }
+
+                return await PracticeSessionTimeoutHelper.TryAutoCloseIfTimedOutAsync(
+                    context,
+                    trackedPractice,
+                    timeoutMinutes,
+                    lockCt,
+                    saveChanges: true);
+            }, cancellationToken);
         }
 
         var practiceSessions = await context.PracticeSessions
@@ -100,25 +103,40 @@ public sealed class GetStudentDashboardQueryHandler(
             ? Math.Round(practiceSessionScores.Average(), 2, MidpointRounding.AwayFromZero)
             : null;
 
-        // 2. Thống kê Thi thử (MF-02) — Tự động đóng các ca thi thử đã hết giờ
+        // 2. Thống kê Thi thử (MF-02) — Tự động đóng các ca thi thử đã hết giờ (bọc trong khóa từng phiên)
         var nowUtc = DateTime.UtcNow;
         try
         {
-            var expiredMockSessions = await context.MockExamSessions
-                .Include(ms => ms.Answers)
-                    .ThenInclude(a => a.AiEvaluations)
-                        .ThenInclude(e => e.Details)
-                            .ThenInclude(d => d.Criterion)
+            var expiredMockSessionIds = await context.MockExamSessions
+                .AsNoTracking()
                 .Where(ms => ms.StudentId == request.StudentId &&
                              ms.Status == "in_progress" &&
                              ms.PausedAt == null &&
                              nowUtc > ms.ExpiresAt.AddSeconds(10))
+                .Select(ms => ms.Id)
                 .ToListAsync(cancellationToken);
 
-            if (expiredMockSessions.Count > 0)
+            foreach (var expiredMockId in expiredMockSessionIds)
             {
-                foreach (var expired in expiredMockSessions)
+                await context.ExecuteMockExamGradingAsync(expiredMockId, async lockCt =>
                 {
+                    var expired = await context.MockExamSessions
+                        .Include(ms => ms.Answers)
+                            .ThenInclude(a => a.AiEvaluations)
+                                .ThenInclude(e => e.Details)
+                                    .ThenInclude(d => d.Criterion)
+                        .AsSplitQuery()
+                        .FirstOrDefaultAsync(ms => ms.Id == expiredMockId && ms.StudentId == request.StudentId, lockCt);
+
+                    var lockNowUtc = DateTime.UtcNow;
+                    if (expired is null ||
+                        !string.Equals(expired.Status, "in_progress", StringComparison.OrdinalIgnoreCase) ||
+                        expired.PausedAt.HasValue ||
+                        lockNowUtc <= expired.ExpiresAt.AddSeconds(10))
+                    {
+                        return false;
+                    }
+
                     expired.SubmittedAt ??= expired.ExpiresAt;
                     var mainAnswers = expired.Answers.Where(a => !a.IsFollowUp).ToList();
                     var answeredMains = mainAnswers.Where(a => !string.IsNullOrWhiteSpace(a.AnswerText)).ToList();
@@ -172,9 +190,10 @@ public sealed class GetStudentDashboardQueryHandler(
                     {
                         expired.Status = "submitted";
                     }
-                }
 
-                await context.SaveChangesAsync(cancellationToken);
+                    await context.SaveChangesAsync(lockCt);
+                    return true;
+                }, cancellationToken);
             }
         }
         catch (Exception ex)
@@ -261,7 +280,7 @@ public sealed class GetStudentDashboardQueryHandler(
             };
         }).ToList();
 
-        // 4. Phân tích độ thông thạo theo Tiêu chí Rubric & Bloom Level (Tối ưu O(1) qua ix_ai_evaluations_student + tương thích ngược)
+        // 4. Phân tích độ thông thạo theo Tiêu chí Rubric & Bloom Level (chặt chẽ theo AnswerType & trạng thái công bố/chốt sổ)
         List<StudentCriterionMasteryDto> criterionMastery;
         try
         {
@@ -270,10 +289,25 @@ public sealed class GetStudentDashboardQueryHandler(
                 .Include(d => d.Criterion)
                 .Include(d => d.Evaluation)
                 .Where(d =>
-                    d.Evaluation.StudentId == request.StudentId ||
-                    (d.Evaluation.StudentId == null && (
-                        (d.Evaluation.PracticeAnswer != null && d.Evaluation.PracticeAnswer.StudentId == request.StudentId) ||
-                        (d.Evaluation.MockExamAnswer != null && d.Evaluation.MockExamAnswer.Session.StudentId == request.StudentId))))
+                    ((d.Evaluation.AnswerType == "practice" || d.Evaluation.AnswerType == null) &&
+                        d.Evaluation.PracticeAnswer != null &&
+                        d.Evaluation.PracticeAnswer.StudentId == request.StudentId)
+                    ||
+                    (d.Evaluation.AnswerType == "mock_exam" &&
+                        d.Evaluation.MockExamAnswer != null &&
+                        d.Evaluation.MockExamAnswer.Session.StudentId == request.StudentId)
+                    ||
+                    (d.Evaluation.AnswerType == "exam" &&
+                        d.Evaluation.ExamSubmission != null &&
+                        d.Evaluation.ExamSubmission.Ticket.StudentId == request.StudentId &&
+                        (d.Evaluation.ExamSubmission.Ticket.Status == ExamTicketStatus.Published ||
+                         (d.Evaluation.ExamSubmission.Ticket.Status == ExamTicketStatus.Locked &&
+                          d.Evaluation.ExamSubmission.Ticket.GradesPublishedAt != null)))
+                    ||
+                    (d.Evaluation.AnswerType == "in_class" &&
+                        d.Evaluation.InClassSubmission != null &&
+                        d.Evaluation.InClassSubmission.StudentId == request.StudentId &&
+                        d.Evaluation.InClassSubmission.Shift.Status == "FINALIZED"))
                 .ToListAsync(cancellationToken);
 
             criterionMastery = evalDetails
@@ -352,14 +386,16 @@ public sealed class GetStudentDashboardQueryHandler(
                 SessionTitle = t.Shift?.Session?.Title ?? string.Empty,
                 ShiftName = t.Shift?.ShiftName ?? string.Empty,
                 RoomLab = t.Shift?.RoomLab ?? string.Empty,
-                ExamDate = t.Shift?.Session?.ExamDate ?? (t.Shift != null ? DateOnly.FromDateTime(t.Shift.StartTime) : todayUtc),
+                ExamDate = t.Shift?.Session?.ExamDate ?? (t.Shift != null ? DateOnly.FromDateTime(t.Shift.StartTime) : todayVn),
                 StartTime = t.Shift?.StartTime ?? t.CheckedInAt,
                 EndTime = t.Shift?.EndTime ?? t.CheckedInAt,
                 SeatNumber = t.SeatNumber,
                 Status = t.Status,
                 FinalScore = visibleScore,
                 IsLocked = t.IsLocked,
-                StudentAcknowledgementStatus = t.StudentAcknowledgementStatus ?? "PENDING"
+                StudentAcknowledgementStatus = t.StudentAcknowledgementStatus ?? "PENDING",
+                IsGradesPublished = isGradeVisible,
+                GradesPublishedAt = isGradeVisible ? t.GradesPublishedAt : null
             };
         }).ToList();
 

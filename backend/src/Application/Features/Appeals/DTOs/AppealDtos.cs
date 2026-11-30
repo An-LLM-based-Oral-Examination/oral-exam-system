@@ -18,14 +18,15 @@ public sealed class AppealResponseDto
     public Guid? SubmissionId { get; set; }
     public string Reason { get; set; } = string.Empty;
     public string Status { get; set; } = string.Empty;
-    public Guid AssignedTo { get; set; }
-    public string AssignedToName { get; set; } = string.Empty;
+    public Guid? AssignedTo { get; set; }
+    public string? AssignedToName { get; set; }
     public Guid? ReviewedBy { get; set; }
     public string? ReviewedByName { get; set; }
     public string? Decision { get; set; }
     public decimal? OriginalScore { get; set; }
     public decimal? ProposedScore { get; set; }
     public string? ReviewNotes { get; set; }
+    public string? DecisionNotes { get; set; }
     public DateTime CreatedAt { get; set; }
     public DateTime UpdatedAt { get; set; }
     public DateTime? ResolvedAt { get; set; }
@@ -173,6 +174,7 @@ public sealed class AppealAssignmentProposalItemDto
     public string? ProposedLecturerName { get; set; }
     public decimal? OriginalScore { get; set; }
     public string Reason { get; set; } = string.Empty;
+    public IReadOnlyList<Guid> EligibleLecturerIds { get; set; } = Array.Empty<Guid>();
 }
 
 /// <summary>

@@ -208,6 +208,9 @@ public class PostgresSchemaReconcilerCoverageTests
         sql.Should().MatchRegex(@"ALTER\s+TABLE\s+practice_answers\s+ADD\s+COLUMN\s+IF\s+NOT\s+EXISTS\s+processing_started_at\s+timestamp\s+with\s+time\s+zone");
         sql.Should().MatchRegex(@"ALTER\s+TABLE\s+in_class_exam_submissions\s+ADD\s+COLUMN\s+IF\s+NOT\s+EXISTS\s+processing_started_at\s+timestamp\s+with\s+time\s+zone");
         sql.Should().Contain("status character varying(40) NOT NULL");
+        sql.Should().Contain("decision_notes text NULL");
+        sql.Should().MatchRegex(@"ALTER\s+TABLE\s+appeal_requests\s+ADD\s+COLUMN\s+IF\s+NOT\s+EXISTS\s+decision_notes\s+text\s+NULL");
+        sql.Should().MatchRegex(@"ALTER\s+TABLE\s+appeal_requests\s+ALTER\s+COLUMN\s+assigned_to\s+DROP\s+NOT\s+NULL");
         sql.Should().Contain("uq_ai_evaluations_practice_answer");
         sql.Should().Contain("uq_ai_evaluations_mock_exam_answer");
         sql.Should().Contain("uq_ai_evaluations_in_class_submission");

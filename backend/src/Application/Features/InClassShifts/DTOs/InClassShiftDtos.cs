@@ -152,7 +152,8 @@ public sealed record ActiveShiftPasswordResponse(
     string CurrentPassword,
     int RemainingSeconds,
     DateTime ValidFrom,
-    DateTime ValidTo
+    DateTime ValidTo,
+    int GracePeriodSeconds = 45
 );
 
 public sealed record JoinInClassShiftResponse(

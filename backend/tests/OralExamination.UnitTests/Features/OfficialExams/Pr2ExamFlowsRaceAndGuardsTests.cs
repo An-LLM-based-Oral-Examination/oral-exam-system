@@ -602,10 +602,12 @@ public sealed class Pr2ExamFlowsRaceAndGuardsTests
         var head = new User { Id = Guid.NewGuid(), Email = "head.pr2@fpt.edu.vn", FullName = "Head", Role = UserRole.DepartmentHead, IsActive = true };
         var lecturer = new User { Id = Guid.NewGuid(), Email = "lec.pr2@fpt.edu.vn", FullName = "Lecturer", Role = UserRole.Lecturer, IsActive = true };
         var course = new Course { Id = Guid.NewGuid(), Code = "PRN231", Name = "PRN231", DepartmentHeadUserId = head.Id, IsActive = true };
+        var clo = new CourseClo { Id = Guid.NewGuid(), CourseId = course.Id, CloCode = "CLO1", Description = "CLO 1", BloomLevel = BloomLevel.Understand, OrderIndex = 1, IsActive = true };
         var structure = new ExamStructure { Id = Guid.NewGuid(), CourseId = course.Id, Name = "Struct PR2", TotalQuestions = 1, IsActive = true };
 
         db.Users.AddRange(head, lecturer);
         db.Courses.Add(course);
+        db.CourseClos.Add(clo);
         db.CourseLecturers.Add(new CourseLecturer { Id = Guid.NewGuid(), CourseId = course.Id, LecturerUserId = lecturer.Id, IsActive = true });
         db.ExamStructures.Add(structure);
         await db.SaveChangesAsync();
@@ -627,7 +629,8 @@ public sealed class Pr2ExamFlowsRaceAndGuardsTests
             [
                 new RubricCriterionDraftDto("Khái niệm", 5.0m, 0.5m, "Understand", "Đúng khái niệm", 1),
                 new RubricCriterionDraftDto("Thứ tự pipeline", 5.0m, 0.5m, "Apply", "Đúng thứ tự", 2)
-            ])), CancellationToken.None);
+            ]),
+            CloId: clo.Id), CancellationToken.None);
 
         draftRes.IsSuccess.Should().BeTrue(because: draftRes.Error);
         var question = await db.ExamQuestions.SingleAsync(q => q.Id == draftRes.Value);
