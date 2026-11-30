@@ -15,7 +15,7 @@ export function ExamStatusBadge({
     : ['REJECTED', 'NEEDS_REVISION'].includes(status)
       ? ds.dangerChip
       : status === 'SUBMITTED_FOR_REVIEW' || status === 'REQUESTED'
-        ? 'inline-flex rounded-full border border-[#f3d19a] bg-[#fff8eb] px-2.5 py-1 text-xs font-bold text-[#855209]'
+        ? 'inline-flex rounded-full border border-[#f3d19a] bg-[#fff8eb] px-2.5 py-1 text-xs font-bold text-[#9a6b12]'
         : ds.infoChip
   return (
     <span className={cn(tone, 'shrink-0 whitespace-nowrap')}>

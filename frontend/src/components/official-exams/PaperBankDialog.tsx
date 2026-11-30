@@ -63,7 +63,6 @@ export function PaperBankDialog({
         courseId,
         usageScope: 'exam',
         approvalStatus: 'APPROVED',
-        bankReadyOnly: true,
         pageNumber: 1,
         pageSize: 100,
       })
@@ -76,7 +75,6 @@ export function PaperBankDialog({
               courseId,
               usageScope: 'exam',
               approvalStatus: 'APPROVED',
-              bankReadyOnly: true,
               pageNumber: next + offset,
               pageSize: 100,
             }),
@@ -165,11 +163,6 @@ export function PaperBankDialog({
   }
   const matching = (result ?? []).filter(
     (q) =>
-      q.isActive !== false &&
-      (!q.bankCurationStatus ||
-        q.bankCurationStatus === 'BANK_READY' ||
-        q.bankCurationStatus === 'CURATED_INTO_BANK') &&
-      (!usage || usage.some((row) => row.questionId === q.id)) &&
       (!cloId || q.cloId === cloId) &&
       (!difficulty || q.difficulty === difficulty) &&
       (!bloom || q.bloomLevel === bloom),
@@ -247,10 +240,7 @@ export function PaperBankDialog({
             ...clos.map((c) => ({ value: c.id, label: `${c.cloCode} — ${c.description}` })),
           ]}
           wrapOptions
-          onChange={(v) => {
-            setCloId(v)
-            setPage(1)
-          }}
+          onChange={setCloId}
           className="w-full"
           menuMinWidth={0}
         />
@@ -274,7 +264,7 @@ export function PaperBankDialog({
           description="Thử điều chỉnh bộ lọc hoặc tạo câu hỏi mới."
         />
       ) : (
-        <div className="divide-y divide-[#CBD8E6]">
+        <div className="divide-y divide-[#82aedb]/45">
           {visible.map((q) => {
             const why = reason(q)
             const checked = selected.some((s) => s.id === q.id)
@@ -307,23 +297,13 @@ export function PaperBankDialog({
                     <span className={ds.infoChip}>{q.bloomLevel}</span>
                   </div>
                   <p className="text-sm font-bold wrap-anywhere text-[#0F2854]">{q.title}</p>
-                  {(() => {
-                    const usageRow = usage?.find((row) => row.questionId === q.id)
-                    if (!usageRow) return null
-                    return (
-                      <div className="mt-1 flex flex-wrap items-center gap-2">
-                        <p className="text-xs text-[#1E3A5F]">
-                          Đã dùng {usageRow.usedCount}/{usageRow.maxUses} đề trong kỳ thi
-                        </p>
-                        {usageRow.isYellowPendingByOtherLecturer && (
-                          <span className="inline-flex items-center rounded-full border border-[#efd092] bg-[#fff7e6] px-2 py-0.5 text-xs font-bold text-[#94600e]">
-                            {usageRow.yellowWarningLabel ?? 'Đã có người chọn, đang chờ duyệt'}
-                          </span>
-                        )}
-                      </div>
-                    )
-                  })()}
-                  {why && <p className="mt-1 text-xs text-[#1E3A5F]">{why}</p>}
+                  {usage?.find((row) => row.questionId === q.id) && (
+                    <p className="mt-1 text-xs text-[#6f8198]">
+                      Đã dùng {usage.find((row) => row.questionId === q.id)!.usedCount}/
+                      {usage.find((row) => row.questionId === q.id)!.maxUses} đề trong kỳ thi
+                    </p>
+                  )}
+                  {why && <p className="mt-1 text-xs text-[#5b6b84]">{why}</p>}
                 </div>
               </label>
             )

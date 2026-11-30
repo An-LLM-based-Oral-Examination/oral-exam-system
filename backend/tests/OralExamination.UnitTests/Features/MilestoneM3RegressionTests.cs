@@ -595,12 +595,13 @@ public sealed class MilestoneM3RegressionTests
         filtered.Value.Items.Select(x => x.Id).Should().Contain([qInSample.Id, qFree.Id]);
     }
 
-    // ── M3-5: 80% threshold, PendingCuration cross-compare, NeedsRevision, SessionId overlap ──
+    // ── M3-5: Similarity threshold, PendingCuration cross-compare, NeedsRevision, SessionId overlap ──
 
-    [Fact(DisplayName = "M3-5: Ngưỡng similarity >= 80%, so chéo PendingCuration ở PaperBankRules, giữ IsActive=false và scope SessionId ở OverlapEnricher")]
-    public async Task M3_5_SimilarityThreshold80_PendingPeerCheck_AndSessionScopedOverlap()
+    [Fact(DisplayName = "M3-5: Ngưỡng similarity >= 85%, so chéo PendingCuration ở PaperBankRules, giữ IsActive=false và scope SessionId ở OverlapEnricher")]
+    public async Task M3_5_SimilarityThreshold85_PendingPeerCheck_AndSessionScopedOverlap()
     {
-        ExamSimilarityRules.Band(80.0m).Should().Be("VERY_HIGH");
+        ExamSimilarityRules.Band(80.0m).Should().Be("HIGH");
+        ExamSimilarityRules.Band(85.0m).Should().Be("VERY_HIGH");
         ExamSimilarityRules.Band(79.9m).Should().Be("HIGH");
 
         await using var context = CreateDbContext();
@@ -651,10 +652,10 @@ public sealed class MilestoneM3RegressionTests
         legacyApprove.IsSuccess.Should().BeTrue(legacyApprove.Error);
         (await context.ExamQuestions.AsNoTracking().SingleAsync(q => q.Id == pendingTarget.Id)).IsActive.Should().BeFalse();
 
-        // PaperBankRules cross-compares with PendingCuration peer (>= 80% => DO_NOT_ADD_RECOMMENDED)
+        // PaperBankRules cross-compares with PendingCuration peer (>= 85% => DO_NOT_ADD_RECOMMENDED)
         var bankCandidates = await PaperBankRules.Candidates(context, paperPending.Id, CancellationToken.None);
         bankCandidates.Should().ContainSingle();
-        bankCandidates[0].SimilarityPercent.Should().BeGreaterThanOrEqualTo(80m);
+        bankCandidates[0].SimilarityPercent.Should().BeGreaterThanOrEqualTo(85m);
         bankCandidates[0].Recommendation.Should().Be("DO_NOT_ADD_RECOMMENDED");
 
         // ExamSetOverlapEnricher scopes by SessionId (feOverlap in FE does NOT collide with reOfficial in RE)
