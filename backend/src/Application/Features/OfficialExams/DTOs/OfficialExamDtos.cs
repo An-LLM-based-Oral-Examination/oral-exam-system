@@ -397,6 +397,13 @@ public sealed class AssignExamTicketRequest
     public string? StudentCode { get; set; }
     public int SeatNumber { get; set; }
     public string? IpAddress { get; set; }
+    public bool AllowWithoutExamSet { get; set; } = false;
+}
+
+public sealed class UpdateExamTicketRequest
+{
+    public Guid? TargetShiftId { get; set; }
+    public int? SeatNumber { get; set; }
 }
 
 public sealed record WorkstationExamQuestionDto(

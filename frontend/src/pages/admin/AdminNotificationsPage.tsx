@@ -84,9 +84,9 @@ function getNotificationTypeBadgeClass(type: string): string {
 function getNotificationRowAccentClass(type: string): string {
   switch (type.trim().toUpperCase()) {
     case 'SECURITY_ALERT':
-      return '[box-shadow:inset_4px_0_0_#e11d48]'
+      return 'bg-rose-50/70 hover:bg-rose-100/70'
     case 'MAINTENANCE_ALERT':
-      return '[box-shadow:inset_4px_0_0_#d97706]'
+      return 'bg-[#fffbeb] hover:bg-amber-100/70'
     default:
       return ''
   }
@@ -95,9 +95,9 @@ function getNotificationRowAccentClass(type: string): string {
 function getNotificationMobileAccentClass(type: string): string {
   switch (type.trim().toUpperCase()) {
     case 'SECURITY_ALERT':
-      return 'border-l-4 border-l-rose-600'
+      return 'border-rose-400 bg-rose-50'
     case 'MAINTENANCE_ALERT':
-      return 'border-l-4 border-l-amber-500'
+      return 'border-amber-400 bg-[#fffbeb]'
     default:
       return ''
   }

@@ -16,10 +16,10 @@ interface AdminStatCardProps {
 }
 
 const TONE_CARD_SURFACE = {
-  default: 'border-[#9EB7D2] border-t-[#1C4D8D] bg-white hover:border-[#4988C4]',
-  warning: 'border-amber-400 border-t-amber-600 bg-[#fffbeb] hover:border-amber-500',
-  danger: 'border-rose-400 border-t-rose-600 bg-rose-50 hover:border-rose-500',
-  success: 'border-emerald-400 border-t-emerald-600 bg-emerald-50 hover:border-emerald-500',
+  default: 'border-[#9EB7D2] bg-white hover:border-[#4988C4]',
+  warning: 'border-amber-400 bg-[#fffbeb] hover:border-amber-500',
+  danger: 'border-rose-400 bg-rose-50 hover:border-rose-500',
+  success: 'border-emerald-400 bg-emerald-50 hover:border-emerald-500',
 } as const
 
 const TONE_VALUE_TEXT = {
@@ -50,7 +50,7 @@ export function AdminStatCard({
   return (
     <article
       className={cn(
-        'flex flex-col justify-between rounded-2xl border border-t-[3px] p-5 shadow-[0_1px_3px_rgba(15,40,84,0.06)] transition-colors duration-150 motion-reduce:transition-none',
+        'flex flex-col justify-between rounded-2xl border p-5 shadow-[0_1px_3px_rgba(15,40,84,0.06)] transition-colors duration-150 motion-reduce:transition-none',
         TONE_CARD_SURFACE[tone],
         className,
       )}

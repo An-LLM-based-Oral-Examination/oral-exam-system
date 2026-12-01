@@ -1,5 +1,5 @@
 import { TwoStepProgress } from '@/design/TwoStepProgress'
-import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type FormEvent } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import {
   AlertCircle,
@@ -41,6 +41,7 @@ import type {
   UsageScope,
 } from '@/types/rubric.types'
 import { cn } from '@/lib/utils'
+import { extractClipboardImageFile, useDocumentImagePaste } from '@/lib/questionImageClipboard'
 import { userMessage } from '@/lib/userMessage'
 import {
   hasValidScorePrecision,
@@ -243,23 +244,37 @@ export function CreatePracticeQuestionForm({
   const [imageDescription, setImageDescription] = useState('')
   const [isUploadingImage, setIsUploadingImage] = useState(false)
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const pasteScopeRef = useRef<HTMLElement>(null)
+  const isUploadingImageRef = useRef(false)
 
-  const handleImageFileChange = async (event: React.ChangeEvent<HTMLInputElement>) => {
-    if (manualSource !== 'manual') return
-    const file = event.target.files?.[0]
-    if (!file) return
+  const clearManualError = (...keys: Array<keyof ManualFieldErrors>) => {
+    setManualErrors((current) => {
+      if (!keys.some((key) => current[key])) return current
+      const next = { ...current }
+      for (const key of keys) delete next[key]
+      return next
+    })
+  }
+
+  const uploadImageFile = async (file: File) => {
+    if (manualSource !== 'manual' || isSaving || isUploadingImage || isUploadingImageRef.current) {
+      return
+    }
 
     if (file.size > 5 * 1024 * 1024) {
       toast.error('Kích thước tệp vượt quá 5MB. Vui lòng chọn ảnh nhỏ hơn.')
+      if (fileInputRef.current) fileInputRef.current.value = ''
       return
     }
 
     const validTypes = ['image/png', 'image/jpeg', 'image/jpg', 'image/webp']
-    if (!validTypes.includes(file.type)) {
+    if (!validTypes.includes(file.type.toLowerCase())) {
       toast.error('Định dạng tệp không được hỗ trợ. Chỉ chấp nhận PNG, JPG, JPEG hoặc WEBP.')
+      if (fileInputRef.current) fileInputRef.current.value = ''
       return
     }
 
+    isUploadingImageRef.current = true
     setIsUploadingImage(true)
     try {
       const uploadRes = await questionService.uploadQuestionImage(file, imageDescription)
@@ -269,10 +284,35 @@ export function CreatePracticeQuestionForm({
     } catch (uploadErr) {
       toast.error(getErrorMessage(uploadErr) || 'Không thể tải hình ảnh lên.')
     } finally {
+      isUploadingImageRef.current = false
       setIsUploadingImage(false)
       if (fileInputRef.current) fileInputRef.current.value = ''
     }
   }
+
+  const handleImageFileChange = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0]
+    if (!file) return
+    await uploadImageFile(file)
+  }
+
+  const handleImagePaste = (event: ClipboardEvent<HTMLElement>) => {
+    if (manualSource !== 'manual' || isSaving || isUploadingImage || isUploadingImageRef.current) {
+      return
+    }
+    const file = extractClipboardImageFile(event)
+    if (!file) return
+    event.preventDefault()
+    void uploadImageFile(file)
+  }
+
+  useDocumentImagePaste(
+    mode === 'manual' && step === 1 && manualSource === 'manual' && !isSaving && !isUploadingImage,
+    pasteScopeRef,
+    (file) => {
+      void uploadImageFile(file)
+    },
+  )
 
   const handleRemoveImage = () => {
     setImageUrl(null)
@@ -308,15 +348,6 @@ export function CreatePracticeQuestionForm({
   const rubricIsValid = Math.abs(totalRubricScore - 10) < 0.001
   const sampleAnswerIsValid = sampleAnswer.trim().length >= 50
   const numberOfQuestions = easyCount + mediumCount + hardCount
-
-  const clearManualError = (...keys: Array<keyof ManualFieldErrors>) => {
-    setManualErrors((current) => {
-      if (!keys.some((key) => current[key])) return current
-      const next = { ...current }
-      for (const key of keys) delete next[key]
-      return next
-    })
-  }
 
   const clearAiError = (...keys: Array<keyof AiFieldErrors>) => {
     setAiErrors((current) => {
@@ -1141,7 +1172,12 @@ export function CreatePracticeQuestionForm({
                 </div>
               </details>
             )}
-            {step === 1 && <section className={cn('rounded-2xl border border-[#9EB7D2] bg-white p-3 sm:p-4', ds.panelShadow)}>
+            {step === 1 && (
+              <section
+                ref={pasteScopeRef}
+                onPaste={handleImagePaste}
+                className={cn('rounded-2xl border border-[#9EB7D2] bg-white p-3 sm:p-4', ds.panelShadow)}
+              >
               <div
                 className={cn(
                   'grid gap-3',
@@ -1251,7 +1287,9 @@ export function CreatePracticeQuestionForm({
                         )}
                       />
                     ) : (
-                      <span className="text-xs text-[#1E3A5F]">PNG, JPG, WebP · tối đa 5 MB</span>
+                      <span className="text-xs text-[#1E3A5F]">
+                        PNG, JPG, WebP · tối đa 5 MB · Dán ảnh bằng Ctrl+V
+                      </span>
                     )}
                   </div>
                   <FieldError message={manualErrors.imageUrl || manualErrors.imageDescription} />
@@ -1321,7 +1359,8 @@ export function CreatePracticeQuestionForm({
                 />
               </details>
 
-            </section>}
+            </section>
+            )}
 
             {step === 2 && <section className={cn('rounded-2xl border-2 bg-white p-3 sm:p-4', rubricIsValid ? 'border-[#8bd6bd]' : 'border-[#e46a74]', ds.panelShadow)}>
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">

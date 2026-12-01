@@ -28,13 +28,35 @@ public class UpdateCourseConfigurationCommandHandlerTests
         {
             ActorRole = $"department_head:{ownerId}",
             MockExamDifficultyDistribution = distribution,
-            MockExamTotalQuestions = 99
+            MockExamTotalQuestions = null
         };
         var result = await new UpdateCourseConfigurationCommandHandler(context).Handle(command, default);
         result.IsSuccess.Should().Be(valid);
         course.MockExamTotalQuestions.Should().Be(valid ? 4 : originalCount);
         if (valid) course.MockExamDifficultyDistribution.Should().NotBeNull();
         else course.MockExamDifficultyDistribution.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task Handle_RejectsMismatchedTotalQuestionsAndDifficultyDistribution()
+    {
+        using var context = CreateDbContext();
+        var ownerId = Guid.NewGuid();
+        var course = await SeedCourseAsync(context, ownerId);
+        var originalCount = course.MockExamTotalQuestions;
+
+        var mismatch = await new UpdateCourseConfigurationCommandHandler(context).Handle(
+            new UpdateCourseConfigurationCommand(course.Id, 60, 2, true)
+            {
+                ActorRole = $"department_head:{ownerId}",
+                MockExamDifficultyDistribution = "{\"easy\":1,\"medium\":2,\"hard\":1}",
+                MockExamTotalQuestions = 99
+            }, default);
+
+        mismatch.IsSuccess.Should().BeFalse();
+        mismatch.Error.Should().StartWith("VALIDATION:");
+        course.MockExamTotalQuestions.Should().Be(originalCount);
+        course.MockExamDifficultyDistribution.Should().BeNull();
     }
 
     [Theory]

@@ -31,11 +31,33 @@ vi.mock('@/services/examPreparation.service', () => ({
     configure: vi.fn(),
     assign: vi.fn(),
     assignBatch: vi.fn(),
+    updateAssignment: vi.fn(),
+    deleteAssignment: vi.fn(),
     handOver: vi.fn(),
+    createSamplePaper: vi.fn(),
+    deleteSamplePaper: vi.fn(),
+    getBankCurationCandidates: vi.fn(),
+    decideBankCuration: vi.fn(),
+  },
+}))
+vi.mock('@/services/question.service', () => ({
+  questionService: {
+    getQuestions: vi.fn(),
   },
 }))
 vi.mock('@/services/officialExam.service', () => ({
-  officialExamService: { getSessions: vi.fn(), configureFollowUp: vi.fn() },
+  officialExamService: {
+    getSessions: vi.fn(),
+    configureFollowUp: vi.fn(),
+    getExamStructures: vi.fn(),
+    createExamStructure: vi.fn(),
+    updateExamStructure: vi.fn(),
+  },
+}))
+vi.mock('@/services/course.service', () => ({
+  courseService: {
+    getLecturerCourses: vi.fn(),
+  },
 }))
 vi.mock('@/services/class.service', () => ({ classService: { listSemesters: vi.fn() } }))
 vi.mock('@/services/courseClo.service', () => ({
@@ -195,8 +217,13 @@ beforeEach(() => {
   vi.mocked(service.promoteQuestions).mockResolvedValue({})
   vi.mocked(service.bankCandidates).mockResolvedValue([])
   vi.mocked(service.history).mockResolvedValue([])
-  vi.mocked(service.configure).mockResolvedValue({ structureId: 'new-structure' })
+  vi.mocked(service.configure).mockResolvedValue({
+    structureId: 'new-structure',
+    updatedInPlace: false,
+  })
   vi.mocked(service.assign).mockResolvedValue({ id: 'new-assignment' })
+  vi.mocked(service.updateAssignment).mockResolvedValue({ id: 'assignment' })
+  vi.mocked(service.deleteAssignment).mockResolvedValue(undefined)
   vi.mocked(service.handOver).mockResolvedValue({})
   vi.mocked(service.decide).mockImplementation(async (id, decision, notes) => {
     stored = stored.map((p) =>
@@ -413,10 +440,28 @@ describe('Chuẩn bị đề thi trưởng bộ môn', () => {
     mount()
     fireEvent.click(await screen.findByRole('button', { name: 'Xem bộ đề DE-01' }))
     fireEvent.click(await screen.findByRole('tab', { name: /^Câu 2/ }))
-    expect(await screen.findByText('Tương đồng cao · DE-CU')).toBeTruthy()
+    expect(await screen.findByText('Tương đồng rất cao · DE-CU')).toBeTruthy()
     fireEvent.click(screen.getByText('Xem câu đối chiếu'))
     expect(screen.getByText('Nội dung đối chiếu')).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Duyệt bộ đề' })).not.toBeDisabled()
+  })
+  it('M3-5: renders "Tương đồng cao" in yellow band (70-79%) at 75%', async () => {
+    vi.mocked(service.similarity).mockResolvedValue({
+      examSetId: '01',
+      similarityPercent: 75,
+      comparedPaper: {
+        examSetId: 'old',
+        setCode: 'DE-CU',
+        sessionId: 'old-session',
+        sessionTitle: 'Thi lại kỳ trước',
+        semesterCode: 'SU26',
+        questionCount: 3,
+      },
+      questions: [],
+    })
+    mount()
+    fireEvent.click(await screen.findByRole('button', { name: 'Xem bộ đề DE-01' }))
+    expect(await screen.findByText('Tương đồng cao · DE-CU')).toBeTruthy()
   })
   it('shows only the overall percentage below 70 and hides comparison details', async () => {
     vi.mocked(service.similarity).mockResolvedValue({
@@ -560,15 +605,16 @@ describe('Chuẩn bị đề thi trưởng bộ môn', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Xem bộ đề DE-01' }))
     expect(screen.queryByText('Phản hồi cũ')).toBeNull()
     expect(screen.queryByRole('button', { name: 'Duyệt bộ đề' })).toBeNull()
-    expect(screen.queryByRole('button', { name: /^Bàn giao/ })).toBeNull()
+    expect(screen.getByText(/Đã bàn giao \d{2}:\d{2}/)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /Bàn giao \(/ })).toBeNull()
   })
   it('counts only approved papers under the current blueprint toward delivery', async () => {
     stored[0].status = 'OFFICIAL'
     stored[0].structureId = 'old'
     stored[1].status = 'OFFICIAL'
     mount()
-    expect(await screen.findByRole('button', { name: 'Bàn giao (1/2)' })).toBeDisabled()
-    expect(screen.getByText('Cấu trúc cũ')).toBeTruthy()
+    expect(await screen.findByText('Cấu trúc cũ')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Bàn giao (1/2)' })).toBeDisabled()
   })
   it('requires enough selected approved sets before confirming delivery', async () => {
     stored.forEach((p) => {
@@ -589,7 +635,7 @@ describe('Chuẩn bị đề thi trưởng bộ môn', () => {
       ),
     )
   })
-  it('saves follow-up settings from the blueprint form and blocks invalid counts', async () => {
+  it('saves follow-up settings from the blueprint form with updateInPlace=true when no active papers and blocks invalid counts', async () => {
     const saved = vi.fn()
     const session = (await officialExamService.getSessions())[0]
     render(
@@ -599,11 +645,12 @@ describe('Chuẩn bị đề thi trưởng bộ môn', () => {
         current={blueprint}
         clos={clos}
         locked={false}
+        hasActivePapers={false}
         onClose={vi.fn()}
         onSaved={saved}
       />,
     )
-    fireEvent.click(screen.getByRole('button', { name: 'Tạo phiên bản mới' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Chỉnh sửa cấu trúc' }))
     fireEvent.click(screen.getByRole('switch', { name: 'Câu hỏi phụ' }))
     fireEvent.change(screen.getByLabelText('Số câu phụ tối đa'), { target: { value: '6' } })
     fireEvent.submit(document.getElementById('exam-blueprint')!)
@@ -624,10 +671,35 @@ describe('Chuẩn bị đề thi trưởng bộ môn', () => {
         easyCount: 1,
         mediumCount: 1,
         hardCount: 1,
+        updateInPlace: true,
       }),
     )
   })
-  it('validates difficulty distribution inline instead of submitting an invalid blueprint', async () => {
+  it('warns and submits updateInPlace=false when editing blueprint with active papers', async () => {
+    const saved = vi.fn()
+    render(
+      <ExamBlueprintDialog
+        sessionId="session"
+        current={blueprint}
+        clos={clos}
+        locked={false}
+        hasActivePapers
+        onClose={vi.fn()}
+        onSaved={saved}
+      />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Tạo phiên bản mới' }))
+    expect(screen.getByText(/tạo phiên bản cấu trúc mới/i)).toBeTruthy()
+    fireEvent.submit(document.getElementById('exam-blueprint')!)
+    await waitFor(() => expect(saved).toHaveBeenCalled())
+    expect(service.configure).toHaveBeenCalledWith(
+      'session',
+      expect.objectContaining({
+        updateInPlace: false,
+      }),
+    )
+  })
+  it('validates difficulty distribution and duration bounds (1-20 questions, 5-180 minutes) inline', async () => {
     render(
       <ExamBlueprintDialog
         sessionId="session"
@@ -638,14 +710,31 @@ describe('Chuẩn bị đề thi trưởng bộ môn', () => {
         onSaved={vi.fn()}
       />,
     )
-    fireEvent.click(screen.getByRole('button', { name: 'Tạo phiên bản mới' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Chỉnh sửa cấu trúc' }))
+    const form =
+      screen.getByRole('button', { name: 'Lưu cấu trúc' }).closest('form') ??
+      document.getElementById('exam-blueprint')!
+
     for (const key of ['easyCount', 'mediumCount', 'hardCount'])
       fireEvent.change(document.getElementById('blueprint-' + key)!, { target: { value: '0' } })
-    fireEvent.submit(
-      screen.getByRole('button', { name: 'Lưu cấu trúc' }).closest('form') ??
-        document.getElementById('exam-blueprint')!,
-    )
-    expect(await screen.findByText('Tổng số câu phải là số nguyên dương hợp lệ.')).toBeTruthy()
+    fireEvent.submit(form)
+    expect(await screen.findByText('Tổng số câu phải là số nguyên từ 1 đến 20.')).toBeTruthy()
+    expect(service.configure).not.toHaveBeenCalled()
+
+    fireEvent.change(document.getElementById('blueprint-easyCount')!, { target: { value: '21' } })
+    fireEvent.submit(form)
+    expect(await screen.findByText('Tổng số câu phải là số nguyên từ 1 đến 20.')).toBeTruthy()
+    expect(service.configure).not.toHaveBeenCalled()
+
+    fireEvent.change(document.getElementById('blueprint-easyCount')!, { target: { value: '3' } })
+    fireEvent.change(document.getElementById('blueprint-duration')!, { target: { value: '4' } })
+    fireEvent.submit(form)
+    expect(await screen.findByText('Thời gian làm bài phải từ 5 đến 180 phút.')).toBeTruthy()
+    expect(service.configure).not.toHaveBeenCalled()
+
+    fireEvent.change(document.getElementById('blueprint-duration')!, { target: { value: '181' } })
+    fireEvent.submit(form)
+    expect(await screen.findByText('Thời gian làm bài phải từ 5 đến 180 phút.')).toBeTruthy()
     expect(service.configure).not.toHaveBeenCalled()
   })
   it('assigns multiple lecturers with shared deadline and individual quotas in one request', async () => {
@@ -706,5 +795,674 @@ describe('Chuẩn bị đề thi trưởng bộ môn', () => {
     expect(await screen.findByText('Không có giảng viên để phân công')).toBeTruthy()
     expect(screen.queryByRole('alert')).toBeNull()
     expect(screen.getByRole('button', { name: 'Giao soạn đề' })).toBeDisabled()
+  })
+
+  it('uses clean 2-tab Hai layout without overlapping header buttons and updates blueprint + follow-up in place', async () => {
+    stored = []
+    vi.mocked(service.list).mockResolvedValue([
+      {
+        ...preparation,
+        assignments: preparation.assignments.map((a) => ({ ...a, pending: 0 })),
+      },
+    ])
+    vi.mocked(service.configure).mockResolvedValue({
+      structureId: 'structure',
+      updatedInPlace: true,
+    })
+    vi.mocked(officialExamService.configureFollowUp).mockResolvedValue({
+      id: 'session',
+      courseId: 'course',
+      semesterId: 'term',
+      title: preparation.title,
+      examDate: '2099-12-31',
+      examAttemptType: 'FE',
+      hasFollowUp: true,
+      maxFollowUpQuestions: 4,
+      examInputMode: 'VoiceWithTranscriptEdit',
+      transcriptBufferSeconds: 60,
+      status: 'scheduled',
+    })
+    mount(`${base}/session`)
+    expect(await screen.findByRole('tab', { name: 'Bộ đề' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('tab', { name: 'Phân công' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Giao giảng viên soạn đề' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Câu hỏi phụ' })).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Xem cấu trúc' }))
+    const viewDialog = await screen.findByRole('dialog', { name: 'Cấu trúc đề thi' })
+    fireEvent.click(within(viewDialog).getByRole('button', { name: 'Chỉnh sửa cấu trúc' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Cấu hình đề thi' })
+    fireEvent.click(within(dialog).getByRole('switch', { name: 'Câu hỏi phụ' }))
+    fireEvent.change(within(dialog).getByLabelText('Số câu phụ tối đa'), {
+      target: { value: '4' },
+    })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Lưu cấu trúc' }))
+    await waitFor(() =>
+      expect(officialExamService.configureFollowUp).toHaveBeenCalledWith('session', {
+        hasFollowUp: true,
+        maxFollowUpQuestions: 4,
+      }),
+    )
+    expect(service.configure).toHaveBeenCalledWith(
+      'session',
+      expect.objectContaining({
+        updateInPlace: true,
+      }),
+    )
+  })
+
+  it('respects BE updatedInPlace=false when lecturer has DRAFT and waits for new structureId before opening assignment dialog', async () => {
+    const { toast } = await import('@/components/common/toastStore')
+    const toastSpy = vi.spyOn(toast, 'success')
+    stored = []
+    let activeStructureId = 'structure'
+    vi.mocked(service.list).mockImplementation(async () => [
+      {
+        ...preparation,
+        examStructureId: activeStructureId,
+        assignments: [
+          {
+            ...preparation.assignments[0],
+            structureId: 'structure',
+            draft: 1,
+            pending: 0,
+          },
+        ],
+      },
+    ])
+    vi.mocked(service.blueprint).mockImplementation(async (id) => ({
+      ...blueprint,
+      id,
+    }))
+    vi.mocked(service.configure).mockImplementation(async () => {
+      activeStructureId = 'structure-v2'
+      return { structureId: 'structure-v2', updatedInPlace: false }
+    })
+    vi.mocked(lecturerAssignmentService.assignments).mockResolvedValue([
+      {
+        lecturerId: 'lecturer',
+        fullName: 'Nguyễn An',
+        email: 'an@test.local',
+        isActive: true,
+        semesterId: 'term',
+        semesterCode: 'FA26',
+        courseOfferingId: 'offering',
+      },
+    ])
+
+    mount(`${base}/session`)
+    fireEvent.click(await screen.findByRole('button', { name: 'Xem cấu trúc' }))
+    const viewDialog = await screen.findByRole('dialog', { name: 'Cấu trúc đề thi' })
+    fireEvent.click(within(viewDialog).getByRole('button', { name: 'Tạo phiên bản mới' }))
+    const blueprintDialog = await screen.findByRole('dialog', { name: 'Cấu hình đề thi' })
+    expect(within(blueprintDialog).getByText(/tạo phiên bản cấu trúc mới/i)).toBeTruthy()
+    fireEvent.click(
+      within(blueprintDialog).getByRole('button', { name: 'Lưu & Giao giảng viên ngay' }),
+    )
+
+    await waitFor(() =>
+      expect(toastSpy).toHaveBeenCalledWith('Đã tạo phiên bản cấu trúc đề thi mới.'),
+    )
+    const assignDialog = await screen.findByRole('dialog', { name: 'Phân công soạn đề' })
+    fireEvent.click(await within(assignDialog).findByRole('checkbox', { name: /Nguyễn An/ }))
+    fireEvent.click(
+      within(assignDialog).getByRole('button', { name: 'Phân công 1 giảng viên · 1 bộ đề' }),
+    )
+    await waitFor(() =>
+      expect(service.assignBatch).toHaveBeenCalledWith(
+        'session',
+        expect.objectContaining({
+          structureId: 'structure-v2',
+        }),
+      ),
+    )
+    toastSpy.mockRestore()
+  })
+
+  it('shows strictly 2 tabs on ExamPreparationPage and falls back legacy ?view=structures to preparations', async () => {
+    mount(base)
+    expect(await screen.findByRole('tab', { name: 'Chuẩn bị đề thi' })).toBeTruthy()
+    expect(screen.getByRole('tab', { name: 'Lọc kho kỳ sau' })).toBeTruthy()
+    expect(screen.queryByRole('tab', { name: /Cấu trúc đề/ })).toBeNull()
+    cleanup()
+
+    mount(`${base}?view=structures`)
+    expect(await screen.findByRole('tab', { name: 'Chuẩn bị đề thi' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    )
+    expect(await screen.findByRole('link', { name: /Kỳ thi PRN231 FE/ })).toBeTruthy()
+  })
+
+  it('creates and deletes Sample Set without counting it toward requiredSetCount', async () => {
+    const { questionService } = await import('@/services/question.service')
+    vi.mocked(questionService.getQuestions).mockResolvedValue({
+      items: [
+        {
+          id: 'q-sample-1',
+          courseId: 'course',
+          courseCode: 'PRN231',
+          title: 'Câu đề mẫu số 1',
+          difficulty: 'medium',
+          bloomLevel: 'Apply',
+          source: 'manual',
+          approvalStatus: 'APPROVED',
+          submittedBy: 'head',
+          approvedBy: 'head',
+          cloId: 'clo',
+          createdAt: '2026-11-20T00:00:00Z',
+          totalRubricScore: 10,
+        },
+      ],
+      totalCount: 1,
+      pageNumber: 1,
+      pageSize: 100,
+      totalPages: 1,
+    })
+    vi.mocked(service.createSamplePaper).mockResolvedValue({
+      ...makePaper('sample'),
+      assignmentId: null,
+      setCode: 'MAU-PRN231',
+      status: 'DRAFT',
+      isSampleSet: true,
+    })
+    vi.mocked(service.deleteSamplePaper).mockResolvedValue(undefined)
+
+    mount(`${base}/session`)
+    fireEvent.click(await screen.findByRole('button', { name: 'Tạo đề mẫu' }))
+    const createDialog = await screen.findByRole('dialog', { name: 'Tạo đề mẫu tham khảo' })
+    fireEvent.click(await within(createDialog).findByRole('checkbox'))
+    fireEvent.click(within(createDialog).getByRole('button', { name: 'Lưu đề mẫu' }))
+    await waitFor(() =>
+      expect(service.createSamplePaper).toHaveBeenCalledWith({
+        structureId: 'structure',
+        courseId: 'course',
+        sessionId: 'session',
+        setCode: 'MAU-PRN231',
+        questionIds: ['q-sample-1'],
+      }),
+    )
+
+    stored.push({
+      ...makePaper('sample'),
+      assignmentId: null,
+      setCode: 'MAU-PRN231',
+      status: 'DRAFT',
+      isSampleSet: true,
+    })
+    cleanup()
+    mount(`${base}/session`)
+    expect(await screen.findByRole('button', { name: 'Xem bộ đề DE-01' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Xem bộ đề MAU-PRN231' })).toBeNull()
+    expect(screen.getByText(/Đề mẫu: MAU-PRN231/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Xem đề mẫu' }))
+    const viewDialog = await screen.findByRole('dialog', { name: /Đề mẫu: MAU-PRN231/ })
+    fireEvent.click(within(viewDialog).getByRole('button', { name: 'Xóa đề mẫu' }))
+    fireEvent.click(within(viewDialog).getByRole('button', { name: 'Xác nhận xóa' }))
+    await waitFor(() => expect(service.deleteSamplePaper).toHaveBeenCalledWith('sample'))
+  })
+
+  it('creates Sample Set with inline manual questions when approved bank has 0 questions', async () => {
+    const { questionService } = await import('@/services/question.service')
+    vi.mocked(questionService.getQuestions).mockResolvedValue({
+      items: [],
+      totalCount: 0,
+      pageNumber: 1,
+      pageSize: 100,
+      totalPages: 1,
+    })
+    vi.mocked(service.createSamplePaper).mockResolvedValue({
+      ...makePaper('sample-manual'),
+      assignmentId: null,
+      setCode: 'MAU-PRN231',
+      status: 'DRAFT',
+      isSampleSet: true,
+    })
+
+    mount(`${base}/session`)
+    fireEvent.click(await screen.findByRole('button', { name: 'Tạo đề mẫu' }))
+    const createDialog = await screen.findByRole('dialog', { name: 'Tạo đề mẫu tham khảo' })
+    expect(
+      await within(createDialog).findByText(
+        /Ngân hàng câu hỏi thi thật của môn này hiện chưa có câu nào đã duyệt/,
+      ),
+    ).toBeTruthy()
+
+    fireEvent.click(within(createDialog).getByRole('tab', { name: /Soạn câu mẫu trực tiếp/ }))
+    fireEvent.change(within(createDialog).getByLabelText('Tiêu đề câu hỏi'), {
+      target: { value: 'Phân tích Dependency Injection' },
+    })
+    fireEvent.change(within(createDialog).getByLabelText('Nội dung câu hỏi'), {
+      target: { value: 'Trình bày nguyên lý và lợi ích của Dependency Injection trong ASP.NET Core.' },
+    })
+    fireEvent.change(within(createDialog).getByLabelText(/Đáp án mẫu/), {
+      target: {
+        value:
+          'Dependency Injection giúp tách rời sự phụ thuộc giữa các lớp, tăng khả năng kiểm thử đơn vị và quản lý vòng đời dịch vụ tập trung.',
+      },
+    })
+    fireEvent.click(within(createDialog).getByRole('button', { name: 'Thêm câu mẫu vào danh sách' }))
+    expect(
+      within(createDialog).getByText(/Câu 1: Phân tích Dependency Injection/),
+    ).toBeTruthy()
+
+    fireEvent.click(within(createDialog).getByRole('button', { name: 'Lưu đề mẫu' }))
+    await waitFor(() =>
+      expect(service.createSamplePaper).toHaveBeenCalledWith({
+        structureId: 'structure',
+        courseId: 'course',
+        sessionId: 'session',
+        setCode: 'MAU-PRN231',
+        questionIds: [],
+        inlineManualQuestions: [
+          expect.objectContaining({
+            title: 'Phân tích Dependency Injection',
+            difficulty: 'medium',
+            cloId: 'clo',
+            bloomLevel: 'Analyze',
+            rubric: expect.objectContaining({
+              totalMaxScore: 10,
+              criteria: expect.arrayContaining([
+                expect.objectContaining({ maxScore: 6, orderIndex: 1 }),
+                expect.objectContaining({ maxScore: 4, orderIndex: 2 }),
+              ]),
+            }),
+          }),
+        ],
+      }),
+    )
+  })
+
+  it('edits and deletes lecturer authoring assignments on Step 2', async () => {
+    vi.mocked(service.list).mockResolvedValue([
+      {
+        ...preparation,
+        assignments: [
+          ...preparation.assignments,
+          {
+            id: 'assignment-empty',
+            lecturerId: 'lecturer-2',
+            lecturerName: 'Trần Bình',
+            structureId: 'structure',
+            setCount: 1,
+            deadline: '2099-12-30T12:00:00Z',
+            notes: '',
+            assignedAt: '2026-11-21T00:00:00Z',
+            blueprint,
+            draft: 0,
+            pending: 0,
+            needsRevision: 0,
+            rejected: 0,
+            approved: 0,
+            handedOver: 0,
+          },
+        ],
+      },
+    ])
+
+    mount(`${base}/session?tab=assignments`)
+    expect(await screen.findByRole('button', { name: 'Gỡ phân công Nguyễn An' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Gỡ phân công Trần Bình' })).not.toBeDisabled()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Sửa phân công Nguyễn An' }))
+    const editDialog = await screen.findByRole('dialog', { name: 'Chỉnh sửa phân công soạn đề' })
+    fireEvent.change(within(editDialog).getByLabelText('Số bộ đề được giao'), {
+      target: { value: '3' },
+    })
+    fireEvent.change(within(editDialog).getByLabelText('Ghi chú cho giảng viên'), {
+      target: { value: 'Ưu tiên CLO1' },
+    })
+    fireEvent.click(within(editDialog).getByRole('button', { name: 'Lưu thay đổi' }))
+    await waitFor(() =>
+      expect(service.updateAssignment).toHaveBeenCalledWith(
+        'assignment',
+        expect.objectContaining({
+          setCount: 3,
+          notes: 'Ưu tiên CLO1',
+        }),
+      ),
+    )
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Gỡ phân công Trần Bình' }))
+    const confirmDialog = await screen.findByRole('alertdialog')
+    fireEvent.click(within(confirmDialog).getByRole('button', { name: 'Gỡ phân công' }))
+    await waitFor(() => expect(service.deleteAssignment).toHaveBeenCalledWith('assignment-empty'))
+  })
+
+  it('displays red colliding SetCodes banner in ExamPaperReviewDrawer and executes CourseBankCurationPanel workflow', async () => {
+    stored[0] = {
+      ...stored[0],
+      overlapSeverity: 'RED_APPROVED',
+      redOverlapQuestionCount: 1,
+      questions: stored[0].questions.map((q, idx) =>
+        idx === 0 ? { ...q, overlapSeverity: 'RED_APPROVED', duplicateInSets: ['DE-99'] } : q,
+      ),
+    }
+    mount(`${base}/session`)
+    fireEvent.click(await screen.findByRole('button', { name: 'Xem bộ đề DE-01' }))
+    const banner = await screen.findByRole('region', { name: 'Cảnh báo trùng câu giữa các bộ đề' })
+    expect(banner).toHaveTextContent('DE-99')
+    cleanup()
+
+    vi.mocked(service.getBankCurationCandidates).mockResolvedValue({
+      courseId: 'course',
+      courseCode: 'PRN231',
+      totalPendingCount: 1,
+      redCount: 1,
+      yellowCount: 0,
+      clearCount: 0,
+      items: [
+        {
+          questionId: 'cand-1',
+          title: 'Câu tạo tay trùng cao',
+          content: 'Nội dung câu tạo tay cần kiểm tra trùng lặp với kho đề.',
+          difficulty: 'medium',
+          bloomLevel: 'Apply',
+          cloId: 'clo',
+          cloCode: 'CLO1',
+          approvalStatus: 'APPROVED',
+          bankCurationStatus: 'PENDING_CURATION',
+          submittedBy: 'lecturer',
+          submittedByName: 'Nguyễn An',
+          sourceSetCodes: ['DE-01'],
+          createdAt: '2026-11-23T08:00:00Z',
+          maxSimilarityScore: 0.85,
+          maxSimilarityPercent: 85,
+          highestBand: 'RED_80_PLUS',
+          matches: [
+            {
+              comparedQuestionId: 'bank-99',
+              title: 'Câu ngân hàng gốc',
+              content: 'Nội dung câu ngân hàng gốc để đối chiếu 2 cột.',
+              difficulty: 'medium',
+              bloomLevel: 'Apply',
+              bankCurationStatus: 'BANK_READY',
+              isFromExistingBank: true,
+              sourceSetCodes: [],
+              similarityScore: 0.85,
+              similarityPercent: 85,
+              band: 'RED_80_PLUS',
+            },
+          ],
+        },
+      ],
+    })
+    vi.mocked(service.decideBankCuration).mockResolvedValue({
+      courseId: 'course',
+      decision: 'CURATED_INTO_BANK',
+      processedCount: 1,
+      questionIds: ['cand-1'],
+      curatedAt: '2026-11-24T00:00:00Z',
+    })
+
+    mount(base)
+    fireEvent.click(await screen.findByRole('tab', { name: 'Lọc kho kỳ sau' }))
+    expect(await screen.findByText('Câu tạo tay trùng cao')).toBeTruthy()
+    expect(screen.getByText('Câu ngân hàng gốc')).toBeTruthy()
+    expect(screen.getByText('Đề DE-01')).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Nạp vào kho' }))
+    const confirmDialog = await screen.findByRole('dialog', {
+      name: 'Xác nhận nạp câu hỏi vào ngân hàng',
+    })
+    fireEvent.click(within(confirmDialog).getByRole('button', { name: 'Nạp vào kho' }))
+    await waitFor(() =>
+      expect(service.decideBankCuration).toHaveBeenCalledWith('course', {
+        questionIds: ['cand-1'],
+        decision: 'CURATED_INTO_BANK',
+        notes: undefined,
+      }),
+    )
+  })
+
+  it('filters out inactive, PENDING_CURATION, and EXCLUDED_FROM_BANK questions in SamplePaperCreateDialog and passes bankReadyOnly=true', async () => {
+    const { questionService } = await import('@/services/question.service')
+    vi.mocked(questionService.getQuestions).mockResolvedValue({
+      items: [
+        {
+          id: 'q-ready',
+          courseId: 'course',
+          courseCode: 'PRN231',
+          title: 'Câu ngân hàng chuẩn',
+          difficulty: 'medium',
+          bloomLevel: 'Apply',
+          source: 'manual',
+          approvalStatus: 'APPROVED',
+          submittedBy: 'head',
+          approvedBy: 'head',
+          cloId: 'clo',
+          createdAt: '2026-11-20T00:00:00Z',
+          totalRubricScore: 10,
+          isActive: true,
+          bankCurationStatus: 'BANK_READY',
+        },
+        {
+          id: 'q-curated',
+          courseId: 'course',
+          courseCode: 'PRN231',
+          title: 'Câu đã nạp kho',
+          difficulty: 'easy',
+          bloomLevel: 'Understand',
+          source: 'manual',
+          approvalStatus: 'APPROVED',
+          submittedBy: 'head',
+          approvedBy: 'head',
+          cloId: 'clo',
+          createdAt: '2026-11-20T00:00:00Z',
+          totalRubricScore: 10,
+          isActive: true,
+          bankCurationStatus: 'CURATED_INTO_BANK',
+        },
+        {
+          id: 'q-inactive',
+          courseId: 'course',
+          courseCode: 'PRN231',
+          title: 'Câu đã tạm ẩn',
+          difficulty: 'medium',
+          bloomLevel: 'Apply',
+          source: 'manual',
+          approvalStatus: 'APPROVED',
+          submittedBy: 'head',
+          approvedBy: 'head',
+          cloId: 'clo',
+          createdAt: '2026-11-20T00:00:00Z',
+          totalRubricScore: 10,
+          isActive: false,
+          bankCurationStatus: 'BANK_READY',
+        },
+        {
+          id: 'q-pending',
+          courseId: 'course',
+          courseCode: 'PRN231',
+          title: 'Câu tạo tay chờ lọc',
+          difficulty: 'medium',
+          bloomLevel: 'Apply',
+          source: 'manual',
+          approvalStatus: 'APPROVED',
+          submittedBy: 'lecturer',
+          approvedBy: 'head',
+          cloId: 'clo',
+          createdAt: '2026-11-20T00:00:00Z',
+          totalRubricScore: 10,
+          isActive: false,
+          bankCurationStatus: 'PENDING_CURATION',
+        },
+        {
+          id: 'q-excluded',
+          courseId: 'course',
+          courseCode: 'PRN231',
+          title: 'Câu đã loại khỏi kho',
+          difficulty: 'hard',
+          bloomLevel: 'Analyze',
+          source: 'manual',
+          approvalStatus: 'APPROVED',
+          submittedBy: 'lecturer',
+          approvedBy: 'head',
+          cloId: 'clo',
+          createdAt: '2026-11-20T00:00:00Z',
+          totalRubricScore: 10,
+          isActive: false,
+          bankCurationStatus: 'EXCLUDED_FROM_BANK',
+        },
+        {
+          id: 'source-1',
+          courseId: 'course',
+          courseCode: 'PRN231',
+          title: 'Câu đã chọn ở đề thi thật',
+          difficulty: 'medium',
+          bloomLevel: 'Apply',
+          source: 'manual',
+          approvalStatus: 'APPROVED',
+          submittedBy: 'lecturer',
+          approvedBy: 'head',
+          cloId: 'clo',
+          createdAt: '2026-11-20T00:00:00Z',
+          totalRubricScore: 10,
+          isActive: true,
+          bankCurationStatus: 'BANK_READY',
+        },
+      ],
+      totalCount: 6,
+      pageNumber: 1,
+      pageSize: 100,
+      totalPages: 1,
+    })
+
+    mount(`${base}/session`)
+    fireEvent.click(await screen.findByRole('button', { name: 'Tạo đề mẫu' }))
+    const createDialog = await screen.findByRole('dialog', { name: 'Tạo đề mẫu tham khảo' })
+
+    expect(await within(createDialog).findByText('Câu ngân hàng chuẩn')).toBeTruthy()
+    expect(within(createDialog).getByText('Câu đã nạp kho')).toBeTruthy()
+    expect(within(createDialog).queryByText('Câu đã tạm ẩn')).toBeNull()
+    expect(within(createDialog).queryByText('Câu tạo tay chờ lọc')).toBeNull()
+    expect(within(createDialog).queryByText('Câu đã loại khỏi kho')).toBeNull()
+    expect(within(createDialog).queryByText('Câu đã chọn ở đề thi thật')).toBeNull()
+    expect(questionService.getQuestions).toHaveBeenCalledWith(
+      expect.objectContaining({
+        courseId: 'course',
+        usageScope: 'exam',
+        approvalStatus: 'APPROVED',
+        bankReadyOnly: true,
+        excludeRealExamSets: true,
+      }),
+    )
+  })
+
+  it('M3-5: renders PENDING_CURATION indicator chip on manual question inside ExamPaperReviewDrawer', async () => {
+    stored[0].questions[0].bankCurationStatus = 'PENDING_CURATION'
+    mount()
+    fireEvent.click(await screen.findByRole('button', { name: 'Xem bộ đề DE-01' }))
+    expect(await screen.findByText('Câu tạo tay · Chờ lọc kho')).toBeTruthy()
+  })
+
+  it('disables Gỡ when lecturer has an active rejected set and shows needsRevision in ExamAssignmentEditDialog', async () => {
+    vi.mocked(service.list).mockResolvedValue([
+      {
+        ...preparation,
+        assignments: [
+          {
+            ...preparation.assignments[0],
+            draft: 0,
+            pending: 0,
+            needsRevision: 2,
+            rejected: 0,
+            approved: 0,
+            handedOver: 0,
+          },
+          {
+            id: 'assignment-rejected-only',
+            lecturerId: 'lecturer-rejected',
+            lecturerName: 'Lê Cường',
+            structureId: 'structure',
+            setCount: 1,
+            deadline: '2099-12-30T12:00:00Z',
+            notes: '',
+            assignedAt: '2026-11-21T00:00:00Z',
+            blueprint,
+            draft: 0,
+            pending: 0,
+            needsRevision: 0,
+            rejected: 1,
+            approved: 0,
+            handedOver: 0,
+          },
+        ],
+      },
+    ])
+
+    mount(`${base}/session?tab=assignments`)
+    expect(await screen.findByRole('button', { name: 'Gỡ phân công Lê Cường' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Gỡ phân công Nguyễn An' })).toBeDisabled()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Sửa phân công Nguyễn An' }))
+    const editDialog = await screen.findByRole('dialog', { name: 'Chỉnh sửa phân công soạn đề' })
+    expect(within(editDialog).getByText(/2 cần sửa/)).toBeTruthy()
+  })
+
+  it('filters SamplePaperCreateDialog CLOs by blueprint and warns when saving with an unsaved manual draft', async () => {
+    const { questionService } = await import('@/services/question.service')
+    vi.mocked(courseCloService.list).mockResolvedValue([
+      ...clos,
+      {
+        id: 'clo-outside',
+        courseId: 'course',
+        cloCode: 'CLO9',
+        description: 'CLO ngoài cấu trúc đề',
+        bloomLevel: 'Create',
+        orderIndex: 2,
+        isActive: true,
+        createdAt: '2026-01-01T00:00:00Z',
+      },
+    ])
+    vi.mocked(questionService.getQuestions).mockResolvedValue({
+      items: [],
+      totalCount: 0,
+      pageNumber: 1,
+      pageSize: 100,
+      totalPages: 1,
+    })
+
+    mount(`${base}/session`)
+    fireEvent.click(await screen.findByRole('button', { name: 'Tạo đề mẫu' }))
+    const createDialog = await screen.findByRole('dialog', { name: 'Tạo đề mẫu tham khảo' })
+
+    fireEvent.click(within(createDialog).getByRole('tab', { name: /Soạn câu mẫu trực tiếp/ }))
+    const cloSelect = within(createDialog).getByLabelText('Chuẩn đầu ra (CLO)') as HTMLSelectElement
+    expect(Array.from(cloSelect.options).map((o) => o.textContent)).toEqual(['CLO1'])
+
+    fireEvent.change(within(createDialog).getByLabelText('Tiêu đề câu hỏi'), {
+      target: { value: 'Câu mẫu nhập dở chưa thêm' },
+    })
+    fireEvent.click(within(createDialog).getByRole('button', { name: 'Lưu đề mẫu' }))
+    expect(
+      await within(createDialog).findByText(/Bạn đang nhập dở một câu mẫu trực tiếp chưa thêm/),
+    ).toBeTruthy()
+    expect(service.createSamplePaper).not.toHaveBeenCalled()
+  })
+
+  it('replaces the footer button DOM node when switching ExamBlueprintDialog to edit mode without auto-submitting', async () => {
+    const onSavedAndAssign = vi.fn()
+    render(
+      <ExamBlueprintDialog
+        sessionId="session"
+        current={blueprint}
+        clos={clos}
+        locked={false}
+        hasActivePapers
+        onClose={vi.fn()}
+        onSaved={vi.fn()}
+        onSavedAndAssign={onSavedAndAssign}
+      />,
+    )
+
+    const startEditButton = screen.getByRole('button', { name: 'Tạo phiên bản mới' })
+    fireEvent.click(startEditButton)
+
+    const saveButton = await screen.findByRole('button', { name: 'Lưu cấu trúc' })
+    expect(saveButton).not.toBe(startEditButton)
+    expect(saveButton.getAttribute('type')).toBe('submit')
+    expect(service.configure).not.toHaveBeenCalled()
+    expect(onSavedAndAssign).not.toHaveBeenCalled()
   })
 })

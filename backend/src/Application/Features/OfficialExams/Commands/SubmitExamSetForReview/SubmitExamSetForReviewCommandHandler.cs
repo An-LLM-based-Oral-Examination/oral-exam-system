@@ -7,6 +7,7 @@ using Microsoft.EntityFrameworkCore;
 using OralExamination.Application.Common.Authorization;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
+using OralExamination.Application.Features.Notifications;
 using OralExamination.Application.Features.OfficialExams;
 using OralExamination.Domain.Enums;
 
@@ -112,6 +113,24 @@ public sealed class SubmitExamSetForReviewCommandHandler(IApplicationDbContext c
         }
 
         await ExamPaperRules.Record(context, examSet, request.ActorUserId, "SUBMITTED_FOR_REVIEW", null, cancellationToken);
+        var departmentHeadId = AcademicCourseOwnership.EffectiveDepartmentHead(examSet.Course);
+        if (departmentHeadId.HasValue && departmentHeadId.Value != actor.Id &&
+            await context.Users.AsNoTracking().AnyAsync(u => u.Id == departmentHeadId.Value && u.IsActive, cancellationToken))
+        {
+            context.Notifications.Add(WorkflowNotificationFactory.Create(
+                departmentHeadId.Value,
+                WorkflowNotificationTypes.ExamSetSubmitted,
+                $"Bộ đề {examSet.SetCode} chờ duyệt ({examSet.Course.Code})",
+                $"{actor.FullName} đã gửi duyệt bộ đề {examSet.SetCode} môn {examSet.Course.Code}.",
+                "exam_set",
+                examSet.Id,
+                new System.Collections.Generic.Dictionary<string, string?>
+                {
+                    ["examSetId"] = examSet.Id.ToString(),
+                    ["sessionId"] = examSet.SessionId?.ToString(),
+                    ["courseCode"] = examSet.Course.Code
+                }));
+        }
         await context.SaveChangesAsync(cancellationToken);
         return Result.Success();
     }

@@ -16,6 +16,7 @@ import { DialogFooter, FormDialog } from '@/design/overlays'
 import { BannerFact, PageBanner } from '@/design/ui'
 import { ds } from '@/design/system'
 import { scheduleUi } from '@/lib/scheduleUi'
+import { shouldIgnoreRowClick } from '@/lib/interactiveRow'
 import { cn } from '@/lib/utils'
 import { userMessage } from '@/lib/userMessage'
 import { inClassShiftService } from '@/services/inClassShift.service'
@@ -890,9 +891,26 @@ export function StudentInClassExamPage() {
                     : myStatus ?? SHIFT_STATUS[shift.status]
                 const inProgress = myStatusKey === 'JOINED' || myStatusKey === 'IN_PROGRESS'
                 const canSeeScores = canViewPublishedResults(shift)
+                const canOpenResults = alreadyDone && canSeeScores
+                const canOpenJoin = !alreadyDone && myStatusKey !== 'ABSENT' && shift.status === 'ACTIVE'
+                const isInteractive = canOpenResults || canOpenJoin
                 const factClass = 'inline-flex items-center gap-1.5 rounded-lg bg-[#D1EFF8] px-2.5 py-1.5 text-xs font-semibold text-[#1C4D8D]'
                 return (
-                  <li key={shift.id} className="flex flex-col gap-3 bg-white px-4 py-4 transition hover:bg-[#F8FBFD] sm:flex-row sm:items-center sm:justify-between sm:px-5">
+                  <li
+                    key={shift.id}
+                    onClick={(event) => {
+                      if (!isInteractive || shouldIgnoreRowClick(event)) return
+                      if (canOpenResults) {
+                        void openResults(shift)
+                      } else if (canOpenJoin) {
+                        openJoin(shift, inProgress ? 'resume' : 'enter')
+                      }
+                    }}
+                    className={cn(
+                      'flex flex-col gap-3 bg-white px-4 py-4 transition sm:flex-row sm:items-center sm:justify-between sm:px-5',
+                      isInteractive && 'cursor-pointer hover:bg-[#EBF5FC]',
+                    )}
+                  >
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className={cn('inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-bold', status.chip)}>
@@ -914,7 +932,10 @@ export function StudentInClassExamPage() {
                         </span>
                       </div>
                     </div>
-                    <div className="flex shrink-0 flex-wrap items-center gap-2">
+                    <div
+                      data-row-click-ignore="true"
+                      className="flex shrink-0 flex-wrap items-center gap-2"
+                    >
                     {alreadyDone ? (
                       <div className="flex flex-wrap gap-2">
                         {canSeeScores ? (

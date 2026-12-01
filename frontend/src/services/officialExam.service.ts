@@ -21,6 +21,7 @@ import {
 import type {
   AcknowledgeOfficialGradeResponse,
   AssignExamTicketRequest,
+  UpdateExamTicketRequest,
   AutoAllocatedRoom,
   AutoAllocatedShiftGroup,
   AutoAllocateStudentsRequest,
@@ -1060,6 +1061,15 @@ export const officialExamService = {
   async assignTicket(payload: AssignExamTicketRequest): Promise<ExamTicket> {
     const response = await apiClient.post<unknown>('/official-exams/tickets', payload)
     return normalizeTicket(unwrapPayload(response.data))
+  },
+
+  async updateTicket(ticketId: string, payload: UpdateExamTicketRequest): Promise<ExamTicket> {
+    const response = await apiClient.patch<unknown>(`/official-exams/tickets/${ticketId}`, payload)
+    return normalizeTicket(unwrapPayload(response.data))
+  },
+
+  async deleteTicket(ticketId: string): Promise<void> {
+    await apiClient.delete<unknown>(`/official-exams/tickets/${ticketId}`)
   },
 
   async previewTicketRosterImport(

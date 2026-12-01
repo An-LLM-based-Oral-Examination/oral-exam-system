@@ -31,8 +31,10 @@ const lecturer = {
   courseOfferingId: 'offering-fall',
 }
 const candidate = { id: 'teacher-b', fullName: 'Trần Bình', email: 'binh@example.test' }
+const secondCandidate = { id: 'teacher-c', fullName: 'Lê Cường', email: 'cuong@example.test' }
 
 beforeEach(() => {
+  vi.clearAllMocks()
   mocks.role = 'DepartmentHead'
   mocks.offerings.mockResolvedValue([offering])
   mocks.assignments.mockResolvedValue([lecturer])
@@ -79,17 +81,42 @@ describe('Department lecturer assignments', () => {
     )
   })
 
-  it('searches only after two characters, selects a lecturer and requires confirmation before adding', async () => {
+  it('preloads available lecturers on open, filters 1-char client-side without extra API calls, searches at 2+ chars, and requires confirmation before adding', async () => {
+    mocks.search.mockImplementation(async (_offeringId: string, query = '') => {
+      if (!query) return [candidate, secondCandidate]
+      return [candidate]
+    })
     render(<DepartmentLecturerAssignmentPage />)
     await screen.findByRole('button', { name: 'Gỡ phân công Nguyễn An' })
     fireEvent.click(screen.getByRole('button', { name: 'Thêm phân công' }))
+
+    expect(await screen.findByRole('option', { name: 'Trần Bình — binh@example.test' })).toBeTruthy()
+    expect(screen.getByRole('option', { name: 'Lê Cường — cuong@example.test' })).toBeTruthy()
+    expect(screen.getByText('Chọn từ danh sách bên dưới (2 giảng viên chưa phân công)')).toBeTruthy()
+    expect(mocks.search).toHaveBeenCalledTimes(1)
+    expect(mocks.search).toHaveBeenCalledWith(offering.courseOfferingId, '', expect.any(AbortSignal))
+
     fireEvent.change(screen.getByLabelText('Tìm giảng viên'), {
       target: { value: 'b' },
     })
-    expect(mocks.search).not.toHaveBeenCalled()
+    expect(screen.getByRole('option', { name: 'Trần Bình — binh@example.test' })).toBeTruthy()
+    expect(screen.queryByRole('option', { name: 'Lê Cường — cuong@example.test' })).toBeNull()
+    expect(mocks.search).toHaveBeenCalledTimes(1)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Xóa tìm kiếm' }))
+    expect(screen.getByRole('option', { name: 'Lê Cường — cuong@example.test' })).toBeTruthy()
+    expect(mocks.search).toHaveBeenCalledTimes(1)
+
     fireEvent.change(screen.getByLabelText('Tìm giảng viên'), {
       target: { value: 'binh' },
     })
+    await waitFor(() =>
+      expect(mocks.search).toHaveBeenCalledWith(
+        offering.courseOfferingId,
+        'binh',
+        expect.any(AbortSignal),
+      ),
+    )
     fireEvent.click(await screen.findByRole('option', { name: 'Trần Bình — binh@example.test' }))
     fireEvent.click(screen.getByRole('button', { name: 'Thêm giảng viên' }))
     expect(screen.getByRole('alertdialog')).toBeTruthy()
@@ -171,5 +198,47 @@ describe('Department lecturer assignments', () => {
       ),
     )
     expect(screen.getByRole('dialog')).toBeInTheDocument()
+  })
+
+  it('does not hang the searching spinner when typing trailing whitespace after a 2+ char query', async () => {
+    mocks.search.mockResolvedValue([candidate])
+    render(<DepartmentLecturerAssignmentPage />)
+    await screen.findByRole('button', { name: 'Gỡ phân công Nguyễn An' })
+    fireEvent.click(screen.getByRole('button', { name: 'Thêm phân công' }))
+    await screen.findByRole('option', { name: 'Trần Bình — binh@example.test' })
+
+    const input = screen.getByLabelText('Tìm giảng viên')
+    fireEvent.change(input, { target: { value: 'bi' } })
+    await waitFor(() =>
+      expect(mocks.search).toHaveBeenCalledWith(
+        offering.courseOfferingId,
+        'bi',
+        expect.any(AbortSignal),
+      ),
+    )
+    await waitFor(() => expect(screen.queryByText('Đang tìm giảng viên')).toBeNull())
+    const callCountBeforeSpace = mocks.search.mock.calls.length
+
+    fireEvent.change(input, { target: { value: 'bi ' } })
+    expect(screen.queryByText('Đang tìm giảng viên')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Xóa tìm kiếm' })).toBeTruthy()
+    expect(screen.getByRole('option', { name: 'Trần Bình — binh@example.test' })).toBeTruthy()
+    expect(mocks.search).toHaveBeenCalledTimes(callCountBeforeSpace)
+  })
+
+  it('clears initial directoryError once a remote search succeeds', async () => {
+    mocks.search.mockImplementation(async (_offeringId: string, query = '') => {
+      if (!query) throw { detail: 'Tạm thời không tải được danh bạ.' }
+      return [candidate]
+    })
+    render(<DepartmentLecturerAssignmentPage />)
+    await screen.findByRole('button', { name: 'Gỡ phân công Nguyễn An' })
+    fireEvent.click(screen.getByRole('button', { name: 'Thêm phân công' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Tạm thời không tải được danh bạ.')
+
+    fireEvent.change(screen.getByLabelText('Tìm giảng viên'), { target: { value: 'binh' } })
+    expect(await screen.findByRole('option', { name: 'Trần Bình — binh@example.test' })).toBeTruthy()
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 })

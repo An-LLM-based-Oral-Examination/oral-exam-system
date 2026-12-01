@@ -20,6 +20,7 @@ using OralExamination.Application.Features.OfficialExams.Commands.AssignExamTick
 using OralExamination.Application.Features.OfficialExams.Commands.ConfigureOfficialExamFollowUp;
 using OralExamination.Application.Features.OfficialExams.Commands.CreateOfficialExamSession;
 using OralExamination.Application.Features.OfficialExams.Commands.DeleteExamTicket;
+using OralExamination.Application.Features.OfficialExams.Commands.UpdateExamTicket;
 using OralExamination.Application.Features.OfficialExams.Commands.DeleteOfficialExamSession;
 using OralExamination.Application.Features.OfficialExams.Commands.LockExamTicket;
 using OralExamination.Application.Features.OfficialExams.Commands.UpdateOfficialExamSession;
@@ -1032,9 +1033,50 @@ public class OfficialExamsController : ControllerBase
             request.StudentId,
             request.SeatNumber,
             request.IpAddress,
-            request.StudentCode), cancellationToken);
+            request.StudentCode,
+            request.AllowWithoutExamSet), cancellationToken);
 
         return result.IsSuccess ? Ok(result.Value) : OfficialExamProblem(result.Error);
+    }
+
+    /// <summary>
+    /// Khảo thí đổi số ghế hoặc chuyển phòng cho một vé thi chưa điểm danh trước khi mở ca.
+    /// </summary>
+    [HttpPatch("tickets/{ticketId:guid}")]
+    [HttpPut("tickets/{ticketId:guid}")]
+    [Authorize(Roles = "examination_officer")]
+    [ProducesResponseType(typeof(ExamTicketResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> UpdateTicket(
+        Guid ticketId,
+        [FromBody] UpdateExamTicketRequest? request,
+        CancellationToken cancellationToken = default)
+    {
+        var actorId = GetActorId();
+        if (actorId is null)
+        {
+            return Unauthorized();
+        }
+
+        if (request is null)
+        {
+            return OfficialExamWorkflowProblem("BAD_REQUEST: Nội dung cập nhật vị trí thí sinh không được để trống.");
+        }
+
+        var result = await _sender.Send(
+            new UpdateExamTicketCommand(
+                actorId.Value,
+                GetActorRole(),
+                ticketId,
+                request.TargetShiftId,
+                request.SeatNumber),
+            cancellationToken);
+
+        return result.IsSuccess ? Ok(result.Value) : OfficialExamWorkflowProblem(result.Error);
     }
 
     /// <summary>

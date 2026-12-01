@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useStudentNotifications } from '@/hooks/useStudentNotifications'
 import { StudentNotificationDrawer } from '@/components/student/StudentNotificationDrawer'
 import { toast } from '@/components/common/toastStore'
-import { resolveStudentNotificationRoute } from '@/utils/notificationDeepLink'
+import { resolveNotificationRoute } from '@/utils/notificationDeepLink'
 import { PortalHeader } from '@/components/layout/PortalChrome'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { canonicalRole } from '@/routes/routeAccess'
@@ -166,10 +166,8 @@ export function Navbar({ onOpenSidebar }: NavbarProps) {
     }
 
     setIsNotificationOpen(false)
-    if (isStudent) {
-      const route = resolveStudentNotificationRoute(notification)
-      if (route) navigate(route)
-    }
+    const route = resolveNotificationRoute(notification, normalizedRole)
+    if (route) navigate(route)
   }
 
   return (

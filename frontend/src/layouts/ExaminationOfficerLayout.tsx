@@ -18,7 +18,6 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   ScanSearch,
-  TicketCheck,
   UserRound,
   X,
   type LucideIcon,
@@ -27,6 +26,7 @@ import universityTechLogo from '@/assets/university-tech-logo.png'
 import { useAuth } from '@/hooks/useAuth'
 import { lockBodyScroll } from '@/design/bodyScrollLock'
 import { cn } from '@/lib/utils'
+import { resolveNotificationRoute } from '@/utils/notificationDeepLink'
 
 interface OfficerNavItem {
   label: string
@@ -38,7 +38,6 @@ interface OfficerNavItem {
 const navigation: OfficerNavItem[] = [
   { label: 'Tổng quan', path: '/examination-officer/dashboard', icon: LayoutDashboard, end: true },
   { label: 'Kỳ thi chính thức', path: '/examination-officer/exams', icon: CalendarDays },
-  { label: 'Cấp vé thi', path: '/examination-officer/tickets/assign', icon: TicketCheck },
   { label: 'Giám sát ca thi', path: '/examination-officer/monitor', icon: ScanSearch },
   { label: 'Công bố điểm', path: '/examination-officer/grades', icon: FileBarChart2 },
   { label: 'Phúc khảo', path: '/examination-officer/appeals', icon: ClipboardCheck },
@@ -49,7 +48,6 @@ const pageLabels: Array<{ prefix: string; label: string; icon: LucideIcon }> = [
   { prefix: '/profile', label: 'Hồ sơ cá nhân', icon: UserRound },
   { prefix: '/examination-officer/dashboard', label: 'Tổng quan Khảo thí', icon: LayoutDashboard },
   { prefix: '/examination-officer/exams', label: 'Kỳ thi chính thức', icon: CalendarDays },
-  { prefix: '/examination-officer/tickets', label: 'Cấp vé thi', icon: TicketCheck },
   { prefix: '/examination-officer/monitor', label: 'Giám sát ca thi', icon: ScanSearch },
   { prefix: '/examination-officer/grades', label: 'Công bố điểm', icon: FileBarChart2 },
   { prefix: '/examination-officer/appeals', label: 'Phúc khảo', icon: ClipboardCheck },
@@ -85,6 +83,8 @@ function OfficerNavbar({ onOpenSidebar }: { onOpenSidebar: () => void }) {
       return
     }
     setIsNotificationOpen(false)
+    const route = resolveNotificationRoute(notification, 'ExaminationOfficer')
+    if (route) navigate(route)
   }
 
   return (

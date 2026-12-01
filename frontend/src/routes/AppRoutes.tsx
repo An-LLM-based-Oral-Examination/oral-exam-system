@@ -41,7 +41,6 @@ import {
   ExaminationOfficerDashboardPage,
   ExaminationOfficerExamListPage,
   ExaminationOfficerExamDetailPage,
-  ExaminationOfficerTicketAssignmentPage,
   ExaminationOfficerRosterImportPage,
   ExaminationOfficerMonitorSelectorPage,
   ExaminationOfficerShiftMonitorPage,
@@ -142,7 +141,7 @@ export const appRoutes = createRoutesFromElements(
             />
             <Route
               path="/examination-officer/tickets/assign"
-              element={<ExaminationOfficerTicketAssignmentPage />}
+              element={<Navigate to="/examination-officer/exams" replace />}
             />
             <Route
               path="/examination-officer/shifts/:shiftId/tickets/import"

@@ -102,7 +102,7 @@ export const BufferScreen: React.FC<BufferScreenProps> = ({
     transcriptElementRef.current?.focus()
 
     const handleDialogKeyboard = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && onCancel && !isSubmittingRef.current) {
+      if (event.key === 'Escape' && onCancel && !isSubmittingRef.current && !hasSubmittedRef.current) {
         onCancel(transcriptRef.current)
         return
       }

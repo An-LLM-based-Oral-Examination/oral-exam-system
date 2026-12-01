@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { ArrowRight, CalendarDays, RefreshCw, ScanSearch, Users } from 'lucide-react'
-import { Link } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { officialExamService } from '@/services/officialExam.service'
 import type { ExamShift, OfficialExamSession } from '@/types/officialExam.types'
 import { PageBanner, SectionHeader } from '@/design/ui'
 import { ds } from '@/design/system'
+import { shouldIgnoreRowClick } from '@/lib/interactiveRow'
 import { cn } from '@/lib/utils'
 import { EmptyState } from '@/components/common/EmptyState'
 import { SearchField } from '@/components/common/SearchField'
@@ -15,6 +16,7 @@ import {
 import { userMessage } from '@/lib/userMessage'
 
 export function ExaminationOfficerMonitorSelectorPage() {
+  const navigate = useNavigate()
   const [shifts, setShifts] = useState<ExamShift[]>([])
   const [sessions, setSessions] = useState<OfficialExamSession[]>([])
   const [search, setSearch] = useState('')
@@ -126,7 +128,11 @@ export function ExaminationOfficerMonitorSelectorPage() {
             return (
               <article
                 key={shift.id}
-                className="flex flex-col justify-between rounded-xl border border-[#9EB7D2] bg-[#F8FBFD] p-4"
+                onClick={(event) => {
+                  if (shouldIgnoreRowClick(event)) return
+                  navigate(`/examination-officer/monitor/${shift.id}`)
+                }}
+                className="flex cursor-pointer flex-col justify-between rounded-xl border border-[#9EB7D2] bg-[#F8FBFD] p-4 transition hover:border-[#4988C4] hover:bg-[#EDF6FD]"
               >
                 <div>
                   <div className="flex items-start justify-between gap-2">

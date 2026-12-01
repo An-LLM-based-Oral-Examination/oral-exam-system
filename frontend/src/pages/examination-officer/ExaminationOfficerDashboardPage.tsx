@@ -227,14 +227,8 @@ export function ExaminationOfficerDashboardPage() {
           {
             to: '/examination-officer/exams',
             title: 'Kỳ thi & Mở ca',
-            desc: 'Tạo ca thi, nhập thí sinh, chia phòng',
+            desc: 'Yêu cầu đề, xếp phòng tự động hoặc thêm tay',
             icon: CalendarDays,
-          },
-          {
-            to: '/examination-officer/tickets/assign',
-            title: 'Cấp vé thi',
-            desc: 'Cấp vé lẻ hoặc nhập danh sách ca',
-            icon: TicketCheck,
           },
           {
             to: '/examination-officer/monitor',
@@ -247,6 +241,12 @@ export function ExaminationOfficerDashboardPage() {
             title: 'Công bố điểm',
             desc: 'Khóa điểm chính thức & xuất biên bản',
             icon: FileBarChart2,
+          },
+          {
+            to: '/examination-officer/appeals',
+            title: 'Phúc khảo',
+            desc: 'Phân công giảng viên & quyết định phúc khảo',
+            icon: ClipboardCheck,
           },
         ].map(({ to, title, desc, icon: Icon }) => (
           <Link

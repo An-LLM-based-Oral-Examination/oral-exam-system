@@ -5,7 +5,7 @@ import { useSearchInput } from '@/hooks/useSearchInput'
 import { TwoStepProgress } from '@/design/TwoStepProgress'
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { createPortal } from 'react-dom'
-import { Link, useSearchParams } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import {
   AlertCircle,
   CheckCircle2,
@@ -32,6 +32,7 @@ import { ConfirmDialog } from '@/design/ConfirmDialog'
 import { DialogFooter, FormDialog } from '@/design/overlays'
 import { ds } from '@/design/system'
 import { scheduleUi } from '@/lib/scheduleUi'
+import { shouldIgnoreRowClick } from '@/lib/interactiveRow'
 import { cn } from '@/lib/utils'
 import { userMessage } from '@/lib/userMessage'
 import { inClassShiftService } from '@/services/inClassShift.service'
@@ -1234,6 +1235,7 @@ export function InClassShiftHubPage({
   classId?: string
   embedded?: boolean
 } = {}) {
+  const navigate = useNavigate()
   const [searchParams] = useSearchParams()
   const [classes, setClasses] = useState<LecturerClassOption[]>([])
   const [shifts, setShifts] = useState<InClassShift[]>([])
@@ -1455,10 +1457,17 @@ export function InClassShiftHubPage({
                     : ''
                 const factClass =
                   'inline-flex items-center gap-1.5 rounded-lg bg-[#D1EFF8] px-2.5 py-1.5 text-xs font-semibold text-[#1C4D8D]'
+                const resultsPath = shift.classId
+                  ? `/lecturer/classes/${shift.classId}/shifts/${shift.id}/results`
+                  : '/lecturer/classes'
                 return (
                 <li
                   key={shift.id}
-                  className="flex flex-col gap-3 bg-white px-4 py-4 transition hover:bg-[#F8FBFD] sm:flex-row sm:items-center sm:justify-between sm:px-5"
+                  onClick={(event) => {
+                    if (shouldIgnoreRowClick(event)) return
+                    navigate(resultsPath)
+                  }}
+                  className="flex cursor-pointer flex-col gap-3 bg-white px-4 py-4 transition hover:bg-[#EBF5FC] sm:flex-row sm:items-center sm:justify-between sm:px-5"
                 >
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
@@ -1530,7 +1539,10 @@ export function InClassShiftHubPage({
                       </span>
                     </div>
                   </div>
-                  <div className="flex flex-wrap items-center gap-2 sm:shrink-0">
+                  <div
+                    data-row-click-ignore="true"
+                    className="flex flex-wrap items-center gap-2 sm:shrink-0"
+                  >
                     {shift.status === 'SCHEDULED' && (
                       <button
                         type="button"

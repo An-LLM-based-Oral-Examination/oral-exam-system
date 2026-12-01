@@ -9,6 +9,7 @@ import { FieldError } from '@/components/common/formField'
 import { ConfirmDialog } from '@/design/ConfirmDialog'
 import { FormDialog } from '@/design/overlays'
 import { ds } from '@/design/system'
+import { shouldIgnoreRowClick } from '@/lib/interactiveRow'
 import { cn } from '@/lib/utils'
 import { courseCloService } from '@/services/courseClo.service'
 import { CLO_BLOOM_LEVELS, type CloBloomLevel, type CourseClo, type ManagedCloCourse, type UpdateCourseCloInput } from '@/types/courseClo.types'
@@ -201,7 +202,17 @@ export default function DepartmentCourseClosPage({
               const createdAt = new Date(clo.createdAt)
 
               return (
-              <li key={clo.id} className="flex flex-wrap items-center gap-3 py-4 transition-colors hover:bg-[#F4FBFD] lg:grid lg:grid-cols-[minmax(0,1fr)_140px_auto]">
+              <li
+                key={clo.id}
+                onClick={(event) => {
+                  if (busy || shouldIgnoreRowClick(event)) return
+                  startEdit(clo)
+                }}
+                className={cn(
+                  'flex flex-wrap items-center gap-3 py-4 transition-colors lg:grid lg:grid-cols-[minmax(0,1fr)_140px_auto]',
+                  !busy && 'cursor-pointer hover:bg-[#EBF5FC]',
+                )}
+              >
                 <div className="min-w-0 basis-full [overflow-wrap:anywhere] lg:pr-12">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="inline-flex rounded-lg border border-[#9EB7D2] bg-[#E7F3FB] px-2.5 py-1 font-mono text-sm font-bold text-[#1C4D8D]">{clo.cloCode}</span>
@@ -220,7 +231,10 @@ export default function DepartmentCourseClosPage({
                   <span className="text-xs font-semibold text-[#1E3A5F] lg:block">Bloom mục tiêu</span>
                   <span className="mt-0.5 inline-flex rounded-lg bg-[#4988C4]/16 px-2 py-1 text-xs font-bold text-[#1C4D8D]">{clo.bloomLevel}</span>
                 </div>
-                <div className="ml-auto flex shrink-0 items-center gap-2 whitespace-nowrap">
+                <div
+                  data-row-click-ignore="true"
+                  className="ml-auto flex shrink-0 items-center gap-2 whitespace-nowrap"
+                >
                   <button type="button" className={cn(button, 'h-9 px-3 text-xs')} aria-label={`Sửa ${clo.cloCode}`} disabled={busy} onClick={() => startEdit(clo)}>
                     <Pencil className="size-3.5" aria-hidden="true" /> Sửa
                   </button>

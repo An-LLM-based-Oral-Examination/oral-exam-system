@@ -10,6 +10,8 @@ using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Authorization;
 using OralExamination.Application.Common.Models;
 using OralExamination.Application.Features.Courses.DTOs;
+using OralExamination.Application.Features.OfficialExams.Common;
+using OralExamination.Domain.Entities;
 using OralExamination.Domain.Enums;
 
 namespace OralExamination.Application.Features.Courses.Commands.UpdateCourseConfiguration;
@@ -80,17 +82,20 @@ public sealed class UpdateCourseConfigurationCommandHandler : IRequestHandler<Up
         }
         else
         {
-            if (request.MockExamDurationMinutes.HasValue && request.MockExamDurationMinutes.Value < 1)
+            if (request.MockExamDurationMinutes.HasValue &&
+                (request.MockExamDurationMinutes.Value < ExamStructureBounds.MockMinDurationMinutes ||
+                 request.MockExamDurationMinutes.Value > ExamStructureBounds.MockMaxDurationMinutes))
             {
                 return Result<CourseConfigurationDto>.Failure(
-                    "VALIDATION: Thời lượng thi thử (MockExamDurationMinutes) phải lớn hơn hoặc bằng 1 phút.");
+                    $"VALIDATION: Thời lượng thi thử (MockExamDurationMinutes) phải từ {ExamStructureBounds.MockMinDurationMinutes} đến {ExamStructureBounds.MockMaxDurationMinutes} phút.");
             }
 
             if (request.MockExamTotalQuestions.HasValue &&
-                (request.MockExamTotalQuestions.Value < 1 || request.MockExamTotalQuestions.Value > 100))
+                (request.MockExamTotalQuestions.Value < ExamStructureBounds.MockMinTotalQuestions ||
+                 request.MockExamTotalQuestions.Value > ExamStructureBounds.MockMaxTotalQuestions))
             {
                 return Result<CourseConfigurationDto>.Failure(
-                    "VALIDATION: Tổng số câu hỏi thi thử (MockExamTotalQuestions) phải từ 1 đến 100 câu.");
+                    $"VALIDATION: Tổng số câu hỏi thi thử (MockExamTotalQuestions) phải từ {ExamStructureBounds.MockMinTotalQuestions} đến {ExamStructureBounds.MockMaxTotalQuestions} câu.");
             }
 
             string? validatedDifficultyJson = null;
@@ -109,12 +114,20 @@ public sealed class UpdateCourseConfigurationCommandHandler : IRequestHandler<Up
                 var levels = new[] { "easy", "medium", "hard" };
                 if (distribution is null || distribution.Count != 3 ||
                     levels.Any(level => !distribution.ContainsKey(level)) ||
-                    distribution.Values.Any(count => count < 0 || count > 100) ||
-                    distribution.Values.Sum() is < 1 or > 100)
-                    return Result<CourseConfigurationDto>.Failure("VALIDATION: Phân bổ độ khó phải có từ 1 đến 100 câu.");
+                    distribution.Values.Any(count => count < 0 || count > ExamStructureBounds.MockMaxTotalQuestions) ||
+                    distribution.Values.Sum() is < ExamStructureBounds.MockMinTotalQuestions or > ExamStructureBounds.MockMaxTotalQuestions)
+                    return Result<CourseConfigurationDto>.Failure(
+                        $"VALIDATION: Phân bổ độ khó phải có từ {ExamStructureBounds.MockMinTotalQuestions} đến {ExamStructureBounds.MockMaxTotalQuestions} câu.");
+
+                validatedDifficultyTotal = distribution.Values.Sum();
+                if (request.MockExamTotalQuestions.HasValue &&
+                    request.MockExamTotalQuestions.Value != validatedDifficultyTotal.Value)
+                {
+                    return Result<CourseConfigurationDto>.Failure(
+                        $"VALIDATION: Tổng số câu hỏi thi thử ({request.MockExamTotalQuestions.Value}) phải bằng tổng phân bổ độ khó ({validatedDifficultyTotal.Value}).");
+                }
 
                 validatedDifficultyJson = JsonSerializer.Serialize(distribution);
-                validatedDifficultyTotal = distribution.Values.Sum();
             }
 
             string? validatedBloomJson = null;
@@ -201,15 +214,29 @@ public sealed class UpdateCourseConfigurationCommandHandler : IRequestHandler<Up
                 course.MockExamDurationMinutes = request.MockExamDurationMinutes.Value;
             }
 
+            var resetDifficultyCountsOnMockStructure = false;
             if (request.MockExamDifficultyDistribution is null && request.MockExamTotalQuestions.HasValue)
             {
                 course.MockExamTotalQuestions = request.MockExamTotalQuestions.Value;
+                if (!string.IsNullOrWhiteSpace(course.MockExamDifficultyDistribution) &&
+                    !TryParseDifficultyCounts(course.MockExamDifficultyDistribution, course.MockExamTotalQuestions, out _, out _, out _))
+                {
+                    course.MockExamDifficultyDistribution = null;
+                    resetDifficultyCountsOnMockStructure = true;
+                }
             }
 
             if (validatedBloomJson is not null)
             {
                 course.MockExamBloomDistribution = validatedBloomJson;
             }
+
+            await UpsertActiveMockExamStructureAsync(
+                course,
+                actorUserId!.Value,
+                validatedBloomJson,
+                resetDifficultyCountsOnMockStructure,
+                cancellationToken);
         }
 
         await _context.SaveChangesAsync(cancellationToken);
@@ -232,6 +259,130 @@ public sealed class UpdateCourseConfigurationCommandHandler : IRequestHandler<Up
         };
 
         return Result<CourseConfigurationDto>.Success(dto);
+    }
+
+    private async Task UpsertActiveMockExamStructureAsync(
+        Course course,
+        Guid actorUserId,
+        string? validatedBloomJson,
+        bool resetDifficultyCountsOnMockStructure,
+        CancellationToken cancellationToken)
+    {
+        var totalQuestions = course.MockExamTotalQuestions > 0 ? course.MockExamTotalQuestions : 5;
+        var durationMinutes = course.MockExamDurationMinutes > 0 ? course.MockExamDurationMinutes : 30;
+        var hasDifficultyCounts = TryParseDifficultyCounts(
+            course.MockExamDifficultyDistribution,
+            totalQuestions,
+            out var easyCount,
+            out var mediumCount,
+            out var hardCount);
+
+        var activeMockStructures = await _context.ExamStructures
+            .Where(s => s.CourseId == course.Id && s.IsActive)
+            .WhereMockOnly(_context)
+            .OrderByDescending(s => s.CreatedAt)
+            .ToListAsync(cancellationToken);
+
+        if (activeMockStructures.Count > 0)
+        {
+            var primary = activeMockStructures[0];
+            primary.TotalQuestions = totalQuestions;
+            primary.DurationMinutes = durationMinutes;
+            if (hasDifficultyCounts)
+            {
+                primary.EasyCount = easyCount;
+                primary.MediumCount = mediumCount;
+                primary.HardCount = hardCount;
+            }
+            else if (resetDifficultyCountsOnMockStructure)
+            {
+                primary.EasyCount = 0;
+                primary.MediumCount = 0;
+                primary.HardCount = 0;
+            }
+            if (validatedBloomJson is not null)
+            {
+                primary.BloomDistribution = validatedBloomJson;
+            }
+
+            for (var i = 1; i < activeMockStructures.Count; i++)
+            {
+                activeMockStructures[i].IsActive = false;
+            }
+
+            return;
+        }
+
+        var mockName = $"Cấu trúc Thi thử {course.Code}";
+        if (mockName.Length > ExamStructureBounds.MaxNameLength)
+        {
+            mockName = mockName[..ExamStructureBounds.MaxNameLength];
+        }
+
+        var effectiveBloomJson = validatedBloomJson
+            ?? (!string.IsNullOrWhiteSpace(course.MockExamBloomDistribution)
+                ? course.MockExamBloomDistribution.Trim()
+                : "{}");
+
+        _context.ExamStructures.Add(new ExamStructure
+        {
+            Id = Guid.NewGuid(),
+            CourseId = course.Id,
+            CreatedBy = actorUserId,
+            Name = mockName,
+            TotalQuestions = totalQuestions,
+            DurationMinutes = durationMinutes,
+            EasyCount = hasDifficultyCounts ? easyCount : 0,
+            MediumCount = hasDifficultyCounts ? mediumCount : 0,
+            HardCount = hasDifficultyCounts ? hardCount : 0,
+            BloomDistribution = effectiveBloomJson,
+            SlotDefinitions = "[]",
+            RequiredSetCount = 1,
+            IsActive = true,
+            CreatedAt = DateTime.UtcNow
+        });
+    }
+
+    private static bool TryParseDifficultyCounts(
+        string? json,
+        int expectedTotal,
+        out int easy,
+        out int medium,
+        out int hard)
+    {
+        easy = medium = hard = 0;
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            return false;
+        }
+
+        try
+        {
+            var raw = JsonSerializer.Deserialize<Dictionary<string, int>>(json);
+            if (raw is null)
+            {
+                return false;
+            }
+
+            var map = new Dictionary<string, int>(raw, StringComparer.OrdinalIgnoreCase);
+            if (!map.TryGetValue("easy", out easy) ||
+                !map.TryGetValue("medium", out medium) ||
+                !map.TryGetValue("hard", out hard))
+            {
+                return false;
+            }
+
+            if (easy < 0 || medium < 0 || hard < 0)
+            {
+                return false;
+            }
+
+            return (long)easy + medium + hard == expectedTotal;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
     }
 
     private static bool AreCourseConfigJsonEquivalent(string? requested, string? persisted)

@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Eye } from 'lucide-react'
+import { Eye, Pencil, Trash2 } from 'lucide-react'
 import { ds } from '@/design/system'
 import { cn } from '@/lib/utils'
 import { preparationDate } from '@/lib/examPreparation'
@@ -14,10 +14,12 @@ export function ExamPaperRows({
   authorName,
   onSelect,
   onEdit,
+  onDelete,
   selection,
 }: {
   selection?: { ids: string[]; eligibleIds: string[]; onToggle: (id: string) => void }
   onEdit?: (id: string) => void
+  onDelete?: (paper: ExamPaper) => void
   papers: ExamPaper[]
   structureId: string | null
   selectedId?: string
@@ -65,13 +67,13 @@ export function ExamPaperRows({
                 )}
                 {!p.assignmentId && <span className={ds.dangerChip}>Chưa gắn phân công</span>}
               </div>
-              <p className="mt-1.5 text-sm font-medium wrap-anywhere text-[#5b6b84]">
+              <p className="mt-1.5 text-sm font-medium wrap-anywhere text-[#1E3A5F]">
                 {authorName(p)}
               </p>
             </div>
           </div>
           <div>
-            <p className="text-xs text-[#78879a]">
+            <p className="text-xs text-[#1E3A5F]">
               {p.submittedAt ? 'Thời gian gửi' : 'Tạo bản nháp'}
             </p>
             <p className="mt-1 text-sm font-semibold text-[#0F2854]">
@@ -79,7 +81,7 @@ export function ExamPaperRows({
             </p>
           </div>
           <div>
-            <p className="text-xs text-[#78879a]">Số câu</p>
+            <p className="text-xs text-[#1E3A5F]">Số câu</p>
             <p className="mt-1 text-sm font-bold text-[#0F2854]">{p.questions.length} câu</p>
           </div>
           <div className="flex flex-wrap justify-end gap-2">
@@ -93,6 +95,22 @@ export function ExamPaperRows({
                 }}
               >
                 Chỉnh sửa
+              </button>
+            )}
+            {onDelete && ['DRAFT', 'NEEDS_REVISION', 'REJECTED'].includes(p.status) && (
+              <button
+                type="button"
+                className={cn(
+                  ds.outlineButton,
+                  'border-[#c2415b] text-[#9f1239] hover:border-[#9f1239] hover:bg-[#fff1f3]',
+                )}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  onDelete(p)
+                }}
+              >
+                <Trash2 className="size-4" />
+                Xóa nháp
               </button>
             )}
             <button
@@ -115,67 +133,126 @@ export function ExamPaperRows({
 export function ExamAssignmentRows({
   assignments,
   structureId,
+  locked = false,
+  onEdit,
+  onDelete,
 }: {
   assignments: ExamAuthoringAssignment[]
   structureId: string | null
+  locked?: boolean
+  onEdit?: (assignment: ExamAuthoringAssignment) => void
+  onDelete?: (assignment: ExamAuthoringAssignment) => void
 }) {
   const [now] = useState(Date.now)
+  const showActions = !locked && Boolean(onEdit || onDelete)
   return (
     <DividedList as="div" className="px-4 sm:px-5">
-      {assignments.map((a) => (
-        <div
-          key={a.id}
-          className="grid min-w-0 items-center gap-4 py-4 sm:grid-cols-2 lg:grid-cols-[minmax(0,1fr)_145px_100px_145px_minmax(130px,0.7fr)]"
-        >
-          <div className="min-w-0">
-            <p className="text-base font-bold wrap-anywhere text-[#0F2854]">{a.lecturerName}</p>
-            {a.notes && (
-              <p className="mt-1 text-sm wrap-anywhere whitespace-pre-wrap text-[#5b6b84]">
-                {a.notes}
-              </p>
+      {assignments.map((a) => {
+        const linkedPaperCount =
+          a.draft + a.pending + a.needsRevision + a.approved + a.handedOver + a.rejected
+        const canDelete = linkedPaperCount === 0
+        const isOutdatedStructure = Boolean(structureId && a.structureId !== structureId)
+        return (
+          <div
+            key={a.id}
+            className={cn(
+              'grid min-w-0 items-center gap-4 py-4 sm:grid-cols-2',
+              showActions
+                ? 'lg:grid-cols-[minmax(0,1fr)_135px_90px_135px_minmax(130px,0.7fr)_auto]'
+                : 'lg:grid-cols-[minmax(0,1fr)_145px_100px_145px_minmax(130px,0.7fr)]',
             )}
-            {a.structureId !== structureId && (
-              <span className={cn(ds.dangerChip, 'mt-2')}>Cấu trúc cũ</span>
-            )}
-          </div>
-          <div>
-            <p className="text-xs text-[#78879a]">Thời gian phân công</p>
-            <p className="mt-1 text-sm font-semibold text-[#0F2854]">
-              {preparationDate(a.assignedAt)}
-            </p>
-          </div>
-          <div>
-            <p className="text-xs text-[#78879a]">Được giao</p>
-            <p className="mt-1 text-sm font-bold text-[#0F2854]">{a.setCount} bộ đề</p>
-          </div>
-          <div>
-            <p className="text-xs text-[#78879a]">Hạn nộp</p>
-            <p
-              className={cn(
-                'mt-1 text-sm font-semibold',
-                a.approved + a.handedOver < a.setCount && Date.parse(a.deadline) < now
-                  ? 'text-[#c2415b]'
-                  : 'text-[#0F2854]',
+          >
+            <div className="min-w-0">
+              <p className="text-base font-bold wrap-anywhere text-[#0F2854]">{a.lecturerName}</p>
+              {a.notes && (
+                <p className="mt-1 text-sm wrap-anywhere whitespace-pre-wrap text-[#1E3A5F]">
+                  {a.notes}
+                </p>
               )}
-            >
-              {preparationDate(a.deadline)}
-            </p>
+              {a.structureId !== structureId && (
+                <span className={cn(ds.dangerChip, 'mt-2')}>Cấu trúc cũ</span>
+              )}
+            </div>
+            <div>
+              <p className="text-xs text-[#1E3A5F]">Thời gian phân công</p>
+              <p className="mt-1 text-sm font-semibold text-[#0F2854]">
+                {preparationDate(a.assignedAt)}
+              </p>
+            </div>
+            <div>
+              <p className="text-xs text-[#1E3A5F]">Được giao</p>
+              <p className="mt-1 text-sm font-bold text-[#0F2854]">{a.setCount} bộ đề</p>
+            </div>
+            <div>
+              <p className="text-xs text-[#1E3A5F]">Hạn nộp</p>
+              <p
+                className={cn(
+                  'mt-1 text-sm font-semibold',
+                  a.approved + a.handedOver < a.setCount && Date.parse(a.deadline) < now
+                    ? 'text-[#9f1239]'
+                    : 'text-[#0F2854]',
+                )}
+              >
+                {preparationDate(a.deadline)}
+              </p>
+            </div>
+            <div>
+              <ProgressBar
+                value={a.approved + a.handedOver}
+                max={a.setCount}
+                aria-label={`Tiến độ ${a.lecturerName}`}
+              />
+              <p className="mt-2 text-xs font-semibold text-[#1E3A5F]">
+                {a.approved + a.handedOver}/{a.setCount} đã duyệt · {a.pending} chờ duyệt
+              </p>
+              <p className="mt-1 text-xs text-[#1E3A5F]">
+                {a.draft} nháp · {a.needsRevision} cần sửa · {a.rejected} từ chối
+              </p>
+            </div>
+            {showActions && (
+              <div className="flex flex-wrap items-center justify-end gap-1.5">
+                {onEdit && (
+                  <button
+                    type="button"
+                    aria-label={`Sửa phân công ${a.lecturerName}`}
+                    disabled={isOutdatedStructure}
+                    title={
+                      isOutdatedStructure
+                        ? 'Phân công thuộc phiên bản cấu trúc cũ, không thể chỉnh sửa.'
+                        : `Sửa phân công ${a.lecturerName}`
+                    }
+                    className={cn(ds.outlineButton, 'h-9 px-3 text-xs')}
+                    onClick={() => onEdit(a)}
+                  >
+                    <Pencil className="size-3.5" aria-hidden="true" />
+                    Sửa
+                  </button>
+                )}
+                {onDelete && (
+                  <button
+                    type="button"
+                    aria-label={`Gỡ phân công ${a.lecturerName}`}
+                    disabled={!canDelete}
+                    title={
+                      canDelete
+                        ? `Gỡ phân công ${a.lecturerName}`
+                        : `Không thể gỡ vì giảng viên đã tạo ${linkedPaperCount} bộ đề gắn với phân công này`
+                    }
+                    className={cn(
+                      ds.outlineButton,
+                      'h-9 border-[#c2415b] bg-[#fff7f8] px-3 text-xs text-[#9f1239] hover:border-[#9f1239] hover:bg-[#ffe9ed] disabled:border-[#CBD8E6] disabled:bg-[#F4F7FA] disabled:text-[#1E3A5F] disabled:opacity-45',
+                    )}
+                    onClick={() => onDelete(a)}
+                  >
+                    <Trash2 className="size-3.5" aria-hidden="true" />
+                    Gỡ
+                  </button>
+                )}
+              </div>
+            )}
           </div>
-          <div>
-            <ProgressBar
-              value={a.approved + a.handedOver}
-              max={a.setCount}
-              aria-label={`Tiến độ ${a.lecturerName}`}
-            />
-            <p className="mt-2 text-xs font-semibold text-[#5b6b84]">
-              {a.approved + a.handedOver}/{a.setCount} đã duyệt · {a.pending} chờ duyệt
-            </p>
-            <p className="mt-1 text-xs text-[#78879a]">
-              {a.draft} nháp · {a.needsRevision} cần sửa · {a.rejected} từ chối
-            </p>
-          </div>
-        </div>
-      ))}
+        )
+      })}
     </DividedList>
   )
 }

@@ -72,6 +72,14 @@ public static partial class DevelopmentDataSeeder
     public static readonly Guid StructureEnt403Id = Guid.Parse("00000000-0000-0000-0000-000000000e95");
     public static readonly Guid StructureEnt503Id = Guid.Parse("00000000-0000-0000-0000-000000000e96");
 
+    public static readonly Guid MockStructurePrn231Id = Guid.Parse("00000000-0000-0000-0000-000000000f80");
+    public static readonly Guid MockStructureEnt001Id = Guid.Parse("00000000-0000-0000-0000-000000000f81");
+    public static readonly Guid MockStructureEnt104Id = Guid.Parse("00000000-0000-0000-0000-000000000f82");
+    public static readonly Guid MockStructureEnt203Id = Guid.Parse("00000000-0000-0000-0000-000000000f83");
+    public static readonly Guid MockStructureEnt303Id = Guid.Parse("00000000-0000-0000-0000-000000000f84");
+    public static readonly Guid MockStructureEnt403Id = Guid.Parse("00000000-0000-0000-0000-000000000f85");
+    public static readonly Guid MockStructureEnt503Id = Guid.Parse("00000000-0000-0000-0000-000000000f86");
+
     public static readonly Guid ClassPrn231Id = Guid.Parse("00000000-0000-0000-0000-000000000010");
     public static readonly Guid ClassEnt001Id = Guid.Parse("00000000-0000-0000-0000-000000000eb1");
     public static readonly Guid ClassEnt104Id = Guid.Parse("00000000-0000-0000-0000-000000000eb2");
@@ -1402,7 +1410,11 @@ public static partial class DevelopmentDataSeeder
         var existingStructures = await context.ExamStructures.ToListAsync(cancellationToken);
         foreach (var structure in structures)
         {
-            var existing = existingStructures.FirstOrDefault(s => s.Id == structure.Id || s.CourseId == structure.CourseId);
+            var existing = existingStructures.FirstOrDefault(s => s.Id == structure.Id)
+                ?? existingStructures.FirstOrDefault(s => s.CourseId == structure.CourseId &&
+                    s.Id != MockStructurePrn231Id && s.Id != MockStructureEnt001Id && s.Id != MockStructureEnt104Id &&
+                    s.Id != MockStructureEnt203Id && s.Id != MockStructureEnt303Id && s.Id != MockStructureEnt403Id &&
+                    s.Id != MockStructureEnt503Id);
             if (existing == null)
             {
                 context.ExamStructures.Add(structure);
@@ -1415,15 +1427,119 @@ public static partial class DevelopmentDataSeeder
                 existing.BloomDistribution = structure.BloomDistribution;
             }
         }
+
+        var mockStructures = new List<ExamStructure>
+        {
+            new()
+            {
+                Id = MockStructurePrn231Id,
+                CourseId = prnCourse.Id,
+                CreatedBy = creatorId,
+                Name = "Cấu trúc Thi thử PRN231 (FA26)",
+                TotalQuestions = 5,
+                DurationMinutes = 30,
+                BloomDistribution = "{\"Understand\": 2, \"Apply\": 2, \"Analyze\": 1}",
+                IsActive = true,
+                CreatedAt = SeedTimestampUtc
+            },
+            new()
+            {
+                Id = MockStructureEnt001Id,
+                CourseId = ent001Course.Id,
+                CreatedBy = creatorId,
+                Name = "Cấu trúc Thi thử ENT001 (FA26)",
+                TotalQuestions = 5,
+                DurationMinutes = 20,
+                BloomDistribution = "{\"Understand\": 2, \"Apply\": 2, \"Analyze\": 1}",
+                IsActive = true,
+                CreatedAt = SeedTimestampUtc
+            },
+            new()
+            {
+                Id = MockStructureEnt104Id,
+                CourseId = ent104Course.Id,
+                CreatedBy = creatorId,
+                Name = "Cấu trúc Thi thử ENT104 (FA26)",
+                TotalQuestions = 5,
+                DurationMinutes = 20,
+                BloomDistribution = "{\"Understand\": 2, \"Apply\": 2, \"Analyze\": 1}",
+                IsActive = true,
+                CreatedAt = SeedTimestampUtc
+            },
+            new()
+            {
+                Id = MockStructureEnt203Id,
+                CourseId = ent203Course.Id,
+                CreatedBy = creatorId,
+                Name = "Cấu trúc Thi thử ENT203 (FA26)",
+                TotalQuestions = 5,
+                DurationMinutes = 20,
+                BloomDistribution = "{\"Understand\": 2, \"Apply\": 2, \"Analyze\": 1}",
+                IsActive = true,
+                CreatedAt = SeedTimestampUtc
+            },
+            new()
+            {
+                Id = MockStructureEnt303Id,
+                CourseId = ent303Course.Id,
+                CreatedBy = creatorId,
+                Name = "Cấu trúc Thi thử ENT303 (FA26)",
+                TotalQuestions = 5,
+                DurationMinutes = 20,
+                BloomDistribution = "{\"Understand\": 2, \"Apply\": 2, \"Analyze\": 1}",
+                IsActive = true,
+                CreatedAt = SeedTimestampUtc
+            },
+            new()
+            {
+                Id = MockStructureEnt403Id,
+                CourseId = ent403Course.Id,
+                CreatedBy = creatorId,
+                Name = "Cấu trúc Thi thử ENT403 (FA26)",
+                TotalQuestions = 5,
+                DurationMinutes = 20,
+                BloomDistribution = "{\"Understand\": 2, \"Apply\": 2, \"Analyze\": 1}",
+                IsActive = true,
+                CreatedAt = SeedTimestampUtc
+            },
+            new()
+            {
+                Id = MockStructureEnt503Id,
+                CourseId = ent503Course.Id,
+                CreatedBy = creatorId,
+                Name = "Cấu trúc Thi thử ENT503 (FA26)",
+                TotalQuestions = 5,
+                DurationMinutes = 20,
+                BloomDistribution = "{\"Understand\": 2, \"Apply\": 2, \"Analyze\": 1}",
+                IsActive = true,
+                CreatedAt = SeedTimestampUtc
+            }
+        };
+
+        foreach (var mockStructure in mockStructures)
+        {
+            var existingMock = existingStructures.FirstOrDefault(s => s.Id == mockStructure.Id);
+            if (existingMock == null)
+            {
+                context.ExamStructures.Add(mockStructure);
+            }
+            else
+            {
+                existingMock.IsActive = true;
+                existingMock.TotalQuestions = mockStructure.TotalQuestions;
+                existingMock.DurationMinutes = mockStructure.DurationMinutes;
+                existingMock.BloomDistribution = mockStructure.BloomDistribution;
+            }
+        }
         await context.SaveChangesAsync(cancellationToken);
 
-        var actualPrnStruct = await context.ExamStructures.FirstAsync(s => s.CourseId == prnCourse.Id && s.IsActive, cancellationToken);
-        var actualEnt001Struct = await context.ExamStructures.FirstAsync(s => s.CourseId == ent001Course.Id && s.IsActive, cancellationToken);
-        var actualEnt104Struct = await context.ExamStructures.FirstAsync(s => s.CourseId == ent104Course.Id && s.IsActive, cancellationToken);
-        var actualEnt203Struct = await context.ExamStructures.FirstAsync(s => s.CourseId == ent203Course.Id && s.IsActive, cancellationToken);
-        var actualEnt303Struct = await context.ExamStructures.FirstAsync(s => s.CourseId == ent303Course.Id && s.IsActive, cancellationToken);
-        var actualEnt403Struct = await context.ExamStructures.FirstAsync(s => s.CourseId == ent403Course.Id && s.IsActive, cancellationToken);
-        var actualEnt503Struct = await context.ExamStructures.FirstAsync(s => s.CourseId == ent503Course.Id && s.IsActive, cancellationToken);
+        var actualPrnStruct = await context.ExamStructures.OrderByDescending(s => s.Id == StructurePrn231Id).FirstAsync(s => s.CourseId == prnCourse.Id && s.IsActive && s.Id != MockStructurePrn231Id, cancellationToken);
+        var actualEnt001Struct = await context.ExamStructures.OrderByDescending(s => s.Id == StructureEnt001Id).FirstAsync(s => s.CourseId == ent001Course.Id && s.IsActive && s.Id != MockStructureEnt001Id, cancellationToken);
+        var actualEnt104Struct = await context.ExamStructures.OrderByDescending(s => s.Id == StructureEnt104Id).FirstAsync(s => s.CourseId == ent104Course.Id && s.IsActive && s.Id != MockStructureEnt104Id, cancellationToken);
+        var actualEnt203Struct = await context.ExamStructures.OrderByDescending(s => s.Id == StructureEnt203Id).FirstAsync(s => s.CourseId == ent203Course.Id && s.IsActive && s.Id != MockStructureEnt203Id, cancellationToken);
+        var actualEnt303Struct = await context.ExamStructures.OrderByDescending(s => s.Id == StructureEnt303Id).FirstAsync(s => s.CourseId == ent303Course.Id && s.IsActive && s.Id != MockStructureEnt303Id, cancellationToken);
+        var actualEnt403Struct = await context.ExamStructures.OrderByDescending(s => s.Id == StructureEnt403Id).FirstAsync(s => s.CourseId == ent403Course.Id && s.IsActive && s.Id != MockStructureEnt403Id, cancellationToken);
+        var actualEnt503Struct = await context.ExamStructures.OrderByDescending(s => s.Id == StructureEnt503Id).FirstAsync(s => s.CourseId == ent503Course.Id && s.IsActive && s.Id != MockStructureEnt503Id, cancellationToken);
 
         var examSets = new List<ExamSet>
         {
@@ -3721,7 +3837,9 @@ public static partial class DevelopmentDataSeeder
     private static async Task EnsureOfficialExamAuditEvidenceAsync(OralExamDbContext context, CancellationToken cancellationToken)
     {
         var prnCourse = await context.Courses.FirstAsync(c => c.Code == "PRN231", cancellationToken);
-        var prnStructure = await context.ExamStructures.FirstAsync(s => s.CourseId == prnCourse.Id && s.IsActive, cancellationToken);
+        var prnStructure = await context.ExamStructures
+            .OrderByDescending(s => s.Id == StructurePrn231Id)
+            .FirstAsync(s => s.CourseId == prnCourse.Id && s.IsActive && s.Id != MockStructurePrn231Id, cancellationToken);
         var prnSet02 = await context.ExamSets
             .Where(s => s.CourseId == prnCourse.Id && (s.Id == ExamSetPrn231Set02Id || s.SetCode == "PRN231-SET02"))
             .OrderByDescending(s => s.Id == ExamSetPrn231Set02Id)

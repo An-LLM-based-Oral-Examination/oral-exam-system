@@ -11,6 +11,7 @@ using OralExamination.Application.Common.Models;
 using OralExamination.Application.Features.AcademicHierarchy;
 using OralExamination.Application.Features.MockExams.Common;
 using OralExamination.Application.Features.MockExams.DTOs;
+using OralExamination.Application.Features.OfficialExams.Common;
 using OralExamination.Domain.Entities;
 using OralExamination.Domain.Enums;
 
@@ -78,10 +79,11 @@ public sealed class StartMockExamCommandHandler : IRequestHandler<StartMockExamC
             ? course.MockExamBloomDistribution
             : "{\"Remember\": 1, \"Understand\": 2, \"Apply\": 2}";
 
-        // 3. Chỉ sử dụng cấu trúc đề đã được cán bộ học thuật thiết lập.
+        // 3. Chỉ sử dụng cấu trúc đề thi thử (tách biệt hoàn toàn cấu trúc Đợt thi chính thức qua nguồn sự thật ExamStructureClassification).
         var structure = await _context.ExamStructures
             .AsNoTracking()
             .Where(s => s.CourseId == request.CourseId && s.IsActive)
+            .WhereMockOnly(_context)
             .OrderByDescending(s => s.CreatedAt)
             .FirstOrDefaultAsync(cancellationToken);
 

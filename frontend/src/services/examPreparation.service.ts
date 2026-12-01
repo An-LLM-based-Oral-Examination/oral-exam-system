@@ -12,6 +12,11 @@ import type {
   ExamCapacityReport,
   PaperDecisionResult,
   AvailablePaperQuestion,
+  BankCurationCandidatesResponse,
+  DecideBankCurationRequest,
+  DecideBankCurationResult,
+  InlineExamQuestionInput,
+  UpdateExamAssignmentInput,
 } from '@/types/examPreparation.types'
 import type { CreateDraftQuestionRequest } from '@/types/rubric.types'
 const root = '/official-exams'
@@ -52,7 +57,7 @@ export const examPreparationService = {
   },
   async configure(sessionId: string, input: BlueprintInput) {
     return (
-      await apiClient.post<{ structureId: string }>(
+      await apiClient.post<{ structureId: string; updatedInPlace: boolean }>(
         `${root}/sessions/${sessionId}/preparation/blueprints`,
         input,
       )
@@ -90,6 +95,17 @@ export const examPreparationService = {
         input,
       )
     ).data
+  },
+  async updateAssignment(id: string, input: UpdateExamAssignmentInput) {
+    return (
+      await apiClient.put<{ id: string }>(
+        `${root}/preparation/assignments/${id}`,
+        input,
+      )
+    ).data
+  },
+  async deleteAssignment(id: string) {
+    await apiClient.delete(`${root}/preparation/assignments/${id}`)
   },
   async decide(id: string, decision: PaperDecision, notes: string) {
     return (
@@ -165,12 +181,52 @@ export const examPreparationService = {
   }) {
     return (await apiClient.post<ExamPaper>(`${root}/exam-sets`, input)).data
   },
+  async createSamplePaper(input: {
+    structureId: string
+    courseId: string
+    sessionId?: string | null
+    setCode: string
+    questionIds: string[]
+    inlineManualQuestions?: InlineExamQuestionInput[]
+  }) {
+    return (
+      await apiClient.post<ExamPaper>(`${root}/exam-sets`, {
+        ...input,
+        isSampleSet: true,
+      })
+    ).data
+  },
+  async deleteSamplePaper(id: string) {
+    await apiClient.delete(`${root}/exam-sets/${id}`)
+  },
+  async archiveDraftPaper(id: string) {
+    return (await apiClient.delete(`${root}/preparation/exam-sets/${id}`)).data as unknown
+  },
   async savePaper(id: string, questionIds: string[]) {
     return (await apiClient.put(`${root}/exam-sets/${id}/draft`, { questionIds })).data as unknown
   },
   async createQuestion(input: CreateDraftQuestionRequest) {
     return (
       await apiClient.post<{ questionId: string }>('/questions', { ...input, usageScope: 'exam' })
+    ).data
+  },
+  async getBankCurationCandidates(courseId: string, band?: string, signal?: AbortSignal) {
+    return (
+      await apiClient.get<BankCurationCandidatesResponse>(
+        `${root}/courses/${courseId}/bank-curation-candidates`,
+        {
+          params: band && band !== 'ALL' ? { band } : undefined,
+          signal,
+        },
+      )
+    ).data
+  },
+  async decideBankCuration(courseId: string, payload: DecideBankCurationRequest) {
+    return (
+      await apiClient.post<DecideBankCurationResult>(
+        `${root}/courses/${courseId}/bank-curation/decide`,
+        payload,
+      )
     ).data
   },
   async submitAssignment(id: string, examSetIds: string[]) {

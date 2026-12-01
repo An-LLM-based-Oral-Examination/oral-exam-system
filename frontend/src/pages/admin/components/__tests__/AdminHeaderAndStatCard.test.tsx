@@ -6,7 +6,7 @@ import { AdminPageHeader } from '../AdminPageHeader'
 import { AdminStatCard } from '../AdminStatCard'
 
 describe('AdminPageHeader & AdminStatCard', () => {
-  it('renders AdminPageHeader with top accent bar and solid navy icon container', () => {
+  it('renders AdminPageHeader cleanly without decorative top accent bar and keeps solid navy icon container', () => {
     render(
       <AdminPageHeader
         icon={LayoutDashboard}
@@ -16,8 +16,7 @@ describe('AdminPageHeader & AdminStatCard', () => {
       />,
     )
 
-    const accent = screen.getByTestId('admin-page-header-accent')
-    expect(accent).toHaveClass('h-1', 'inset-x-0', 'top-0')
+    expect(screen.queryByTestId('admin-page-header-accent')).not.toBeInTheDocument()
 
     const iconWrap = screen.getByTestId('admin-page-header-icon')
     expect(iconWrap).toHaveClass('bg-[#1C4D8D]', 'text-white')
@@ -25,56 +24,57 @@ describe('AdminPageHeader & AdminStatCard', () => {
     expect(screen.getByText('12')).toBeInTheDocument()
   })
 
-  it('switches AdminStatCard surface, top border, icon wrap, and value color by tone', () => {
+  it('switches AdminStatCard surface, border, icon wrap, and value color by tone without top stripe', () => {
     const { rerender } = render(
       <MemoryRouter>
         <AdminStatCard
-          label="DLQ chờ xử lý"
+          label="Bài chấm cần xử lý lại"
           value="0"
           icon={AlertTriangle}
           tone="default"
           to="/admin/dlq"
-          linkLabel="Mở hàng đợi"
+          linkLabel="Xem bài chấm lỗi"
         />
       </MemoryRouter>,
     )
 
-    const defaultCard = screen.getByText('DLQ chờ xử lý').closest('article')!
-    expect(defaultCard).toHaveClass('border-t-[3px]', 'border-t-[#1C4D8D]', 'bg-white')
+    const defaultCard = screen.getByText('Bài chấm cần xử lý lại').closest('article')!
+    expect(defaultCard).toHaveClass('border-[#9EB7D2]', 'bg-white')
+    expect(defaultCard).not.toHaveClass('border-t-[3px]')
     expect(screen.getByText('0')).toHaveClass('text-[#0F2854]')
 
     rerender(
       <MemoryRouter>
         <AdminStatCard
-          label="DLQ chờ xử lý"
+          label="Bài chấm cần xử lý lại"
           value="3"
           icon={AlertTriangle}
           tone="warning"
           to="/admin/dlq"
-          linkLabel="Mở hàng đợi"
+          linkLabel="Xem bài chấm lỗi"
         />
       </MemoryRouter>,
     )
 
-    const warningCard = screen.getByText('DLQ chờ xử lý').closest('article')!
-    expect(warningCard).toHaveClass('border-amber-400', 'border-t-amber-600', 'bg-[#fffbeb]')
+    const warningCard = screen.getByText('Bài chấm cần xử lý lại').closest('article')!
+    expect(warningCard).toHaveClass('border-amber-400', 'bg-[#fffbeb]')
     expect(screen.getByText('3')).toHaveClass('text-amber-900')
 
     rerender(
       <MemoryRouter>
         <AdminStatCard
-          label="DLQ chờ xử lý"
+          label="Bài chấm cần xử lý lại"
           value="9"
           icon={AlertTriangle}
           tone="danger"
           to="/admin/dlq"
-          linkLabel="Mở hàng đợi"
+          linkLabel="Xem bài chấm lỗi"
         />
       </MemoryRouter>,
     )
 
-    const dangerCard = screen.getByText('DLQ chờ xử lý').closest('article')!
-    expect(dangerCard).toHaveClass('border-rose-400', 'border-t-rose-600', 'bg-rose-50')
+    const dangerCard = screen.getByText('Bài chấm cần xử lý lại').closest('article')!
+    expect(dangerCard).toHaveClass('border-rose-400', 'bg-rose-50')
     expect(screen.getByText('9')).toHaveClass('text-rose-800')
   })
 })

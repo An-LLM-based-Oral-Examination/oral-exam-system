@@ -54,9 +54,9 @@ export const ds = {
   sectionHint: 'mt-0.5 text-sm text-[#1E3A5F]',
   sectionBody: 'rounded-b-2xl bg-white p-4 sm:p-5',
   primaryButton:
-    'inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-[#1C4D8D] px-4 text-sm font-bold text-white shadow-[0_8px_16px_rgba(28,77,141,0.22)] transition duration-200 hover:-translate-y-0.5 hover:bg-[#0F2854] hover:shadow-[0_12px_22px_rgba(15,40,84,0.28)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] disabled:pointer-events-none disabled:opacity-45 motion-reduce:transform-none',
+    'inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-[#1C4D8D] px-4 text-sm font-bold text-white shadow-[0_8px_16px_rgba(28,77,141,0.22)] transition duration-200 enabled:hover:-translate-y-0.5 enabled:hover:bg-[#0F2854] enabled:hover:shadow-[0_12px_22px_rgba(15,40,84,0.28)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] disabled:cursor-not-allowed disabled:opacity-45 motion-reduce:transform-none',
   outlineButton:
-    'inline-flex h-10 items-center justify-center gap-1.5 rounded-xl border border-[#4988C4] bg-white px-4 text-sm font-bold text-[#1C4D8D] transition duration-200 hover:-translate-y-0.5 hover:border-[#1C4D8D] hover:bg-[#E7F3FB] hover:shadow-[0_8px_16px_rgba(15,40,84,0.14)] focus-visible:outline-2 focus-visible:outline-[#1C4D8D] disabled:pointer-events-none motion-reduce:transform-none',
+    'inline-flex h-10 items-center justify-center gap-1.5 rounded-xl border border-[#4988C4] bg-white px-4 text-sm font-bold text-[#1C4D8D] transition duration-200 enabled:hover:-translate-y-0.5 enabled:hover:border-[#1C4D8D] enabled:hover:bg-[#E7F3FB] enabled:hover:shadow-[0_8px_16px_rgba(15,40,84,0.14)] focus-visible:outline-2 focus-visible:outline-[#1C4D8D] disabled:cursor-not-allowed disabled:opacity-45 motion-reduce:transform-none',
   successChip:
     'inline-flex items-center gap-1 rounded-full border border-[#b7e4cf] bg-[#e8f8f1] px-2.5 py-1 text-xs font-bold text-[#14765e]',
   dangerChip:
@@ -86,7 +86,7 @@ export const overlay = {
   scrimCenter:
     'fixed inset-0 flex items-center justify-center bg-[#0F2854]/50 p-4 backdrop-blur-[3px] sm:p-5',
   scrimDrawer:
-    'fixed inset-0 bg-[#0F2854]/45 backdrop-blur-[2px] lg:pointer-events-none lg:bg-transparent lg:backdrop-blur-none',
+    'fixed inset-0 bg-[#0F2854]/25 backdrop-blur-[1px] lg:bg-[#0F2854]/15',
   panel:
     'flex w-full flex-col overflow-hidden rounded-t-3xl border border-[#9EB7D2] bg-white shadow-[0_24px_60px_rgba(15,40,84,0.22)] sm:rounded-3xl',
   panelCompact:

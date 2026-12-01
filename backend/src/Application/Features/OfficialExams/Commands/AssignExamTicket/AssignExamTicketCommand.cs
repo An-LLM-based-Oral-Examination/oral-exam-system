@@ -10,4 +10,5 @@ public sealed record AssignExamTicketCommand(
     Guid StudentId,
     int SeatNumber,
     string? IpAddress,
-    string? StudentCode = null) : IRequest<Result<ExamTicketResponse>>;
+    string? StudentCode = null,
+    bool AllowWithoutExamSet = false) : IRequest<Result<ExamTicketResponse>>;

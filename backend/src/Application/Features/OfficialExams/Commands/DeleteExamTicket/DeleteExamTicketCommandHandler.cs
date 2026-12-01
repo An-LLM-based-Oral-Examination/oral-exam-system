@@ -109,17 +109,7 @@ public sealed class DeleteExamTicketCommandHandler(IApplicationDbContext context
             return Result.Failure("CONFLICT: Vé thi đã có đơn phúc khảo liên quan, không thể xóa.");
         }
 
-        var inProgressStatus = "status=" + ExamTicketStatus.InProgress;
-        var attendanceHistory = await context.AuditLogs
-            .AsNoTracking()
-            .Where(log => log.Action == "PROCTOR_ATTENDANCE_UPDATED"
-                && log.EntityName == "student_exam_tickets"
-                && log.EntityId == ticket.Id)
-            .Select(log => new { log.OldValues, log.NewValues })
-            .ToListAsync(cancellationToken);
-
-        if (attendanceHistory.Any(log => log.OldValues == inProgressStatus
-                || (log.NewValues?.StartsWith(inProgressStatus + ";", StringComparison.Ordinal) ?? false)))
+        if (await ShiftMutationGuard.HasInProgressAttendanceHistoryAsync(context, ticket.Id, cancellationToken))
         {
             return Result.Failure("CONFLICT: Vé thi đã từng được điểm danh vào thi, không thể xóa.");
         }

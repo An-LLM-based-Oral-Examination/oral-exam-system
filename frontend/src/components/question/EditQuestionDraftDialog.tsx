@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type FormEvent } from 'react'
 import { Check, ImagePlus, LoaderCircle, PencilLine, Plus, Save, Trash2, X } from 'lucide-react'
 import { FilterDropMenu } from '@/components/common/FilterDropMenu'
 import { FieldError } from '@/components/common/formField'
@@ -7,6 +7,7 @@ import { toast } from '@/components/common/toastStore'
 import { QuestionImage } from '@/components/question/QuestionImage'
 import { DialogFooter, FormDialog } from '@/design/overlays'
 import { ds } from '@/design/system'
+import { extractClipboardImageFile, useDocumentImagePaste } from '@/lib/questionImageClipboard'
 import { cn } from '@/lib/utils'
 import { userMessage } from '@/lib/userMessage'
 import {
@@ -156,6 +157,8 @@ function EditQuestionDraftForm({
   const [isUploadingImage, setIsUploadingImage] = useState(false)
   const [imageError, setImageError] = useState('')
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const pasteScopeRef = useRef<HTMLElement>(null)
+  const isUploadingImageRef = useRef(false)
   const isManualSource = (question.source || 'manual').trim().toLowerCase() === 'manual'
 
   const [availableClos, setAvailableClos] = useState<CourseClo[]>([])
@@ -266,10 +269,8 @@ function EditQuestionDraftForm({
     )
   }
 
-  const handleImageFileChange = async (event: React.ChangeEvent<HTMLInputElement>) => {
-    if (!isManualSource || isSaving || isUploadingImage) return
-    const file = event.target.files?.[0]
-    if (!file) return
+  const uploadImageFile = async (file: File) => {
+    if (!isManualSource || isSaving || isUploadingImage || isUploadingImageRef.current) return
 
     if (file.size > 5 * 1024 * 1024) {
       setImageError('Kích thước tệp vượt quá 5 MB. Vui lòng chọn ảnh nhỏ hơn.')
@@ -278,12 +279,13 @@ function EditQuestionDraftForm({
     }
 
     const validTypes = ['image/png', 'image/jpeg', 'image/jpg', 'image/webp']
-    if (!validTypes.includes(file.type)) {
+    if (!validTypes.includes(file.type.toLowerCase())) {
       setImageError('Định dạng tệp không được hỗ trợ. Chỉ chấp nhận PNG, JPG hoặc WebP.')
       if (fileInputRef.current) fileInputRef.current.value = ''
       return
     }
 
+    isUploadingImageRef.current = true
     setIsUploadingImage(true)
     setImageError('')
     try {
@@ -295,10 +297,33 @@ function EditQuestionDraftForm({
     } catch (uploadError) {
       setImageError(userMessage(uploadError, 'Không thể tải hình ảnh lên.'))
     } finally {
+      isUploadingImageRef.current = false
       setIsUploadingImage(false)
       if (fileInputRef.current) fileInputRef.current.value = ''
     }
   }
+
+  const handleImageFileChange = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0]
+    if (!file) return
+    await uploadImageFile(file)
+  }
+
+  const handleImagePaste = (event: ClipboardEvent<HTMLElement>) => {
+    if (!isManualSource || isSaving || isUploadingImage || isUploadingImageRef.current) return
+    const file = extractClipboardImageFile(event)
+    if (!file) return
+    event.preventDefault()
+    void uploadImageFile(file)
+  }
+
+  useDocumentImagePaste(
+    isManualSource && !isSaving && !isUploadingImage,
+    pasteScopeRef,
+    (file) => {
+      void uploadImageFile(file)
+    },
+  )
 
   const handleRemoveImage = () => {
     setImageUrl(null)
@@ -542,7 +567,11 @@ function EditQuestionDraftForm({
           </div>
         </section>
 
-        <section className="space-y-3 rounded-2xl border border-[#9EB7D2] bg-white p-4">
+        <section
+          ref={pasteScopeRef}
+          onPaste={handleImagePaste}
+          className="space-y-3 rounded-2xl border border-[#9EB7D2] bg-white p-4"
+        >
           <label className="block">
             <span className={cn('flex items-center justify-between gap-2', fieldLabelClass(Boolean(errors.title)))}>
               <span>Tiêu đề câu hỏi</span>
@@ -637,7 +666,9 @@ function EditQuestionDraftForm({
                       Xóa ảnh
                     </button>
                   ) : (
-                    <span className="text-xs text-[#1E3A5F]">PNG, JPG, WebP · tối đa 5 MB</span>
+                    <span className="text-xs text-[#1E3A5F]">
+                      PNG, JPG, WebP · tối đa 5 MB · Dán ảnh bằng Ctrl+V
+                    </span>
                   )}
                 </div>
                 {imageUrl && (

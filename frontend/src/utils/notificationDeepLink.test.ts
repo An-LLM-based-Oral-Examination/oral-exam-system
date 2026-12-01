@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { resolveStudentNotificationRoute } from './notificationDeepLink'
+import { resolveNotificationRoute, resolveStudentNotificationRoute } from './notificationDeepLink'
 import type { StudentNotification } from '@/types/notification.types'
 
 function notification(overrides: Partial<StudentNotification> = {}): StudentNotification {
@@ -49,5 +49,113 @@ describe('resolveStudentNotificationRoute', () => {
         }),
       ),
     ).toBeNull()
+  })
+})
+
+describe('resolveNotificationRoute (multi-role)', () => {
+  const sessionId = '00000000-0000-4000-8000-000000000010'
+  const assignmentId = '00000000-0000-4000-8000-000000000020'
+  const requestId = '00000000-0000-4000-8000-000000000030'
+  const appealId = '00000000-0000-4000-8000-000000000040'
+
+  it('routes DepartmentHead preparation & question review notifications to exact detail pages', () => {
+    expect(
+      resolveNotificationRoute(
+        notification({
+          type: 'EXAM_PREPARATION_REQUESTED',
+          relatedEntityName: 'official_exam_session',
+          relatedEntityId: sessionId,
+        }),
+        'DepartmentHead',
+      ),
+    ).toBe(`/department-head/exam-structures/${sessionId}`)
+
+    expect(
+      resolveNotificationRoute(
+        notification({
+          type: 'EXAM_SET_SUBMITTED',
+          metadata: { sessionId },
+        }),
+        'DepartmentHead',
+      ),
+    ).toBe(`/department-head/exam-structures/${sessionId}`)
+
+    expect(
+      resolveNotificationRoute(
+        notification({
+          type: 'QUESTION_REVIEW_SUBMITTED',
+          metadata: { requestId },
+        }),
+        'DepartmentHead',
+      ),
+    ).toBe(`/department-head/question-review/${requestId}`)
+  })
+
+  it('routes Instructor authoring & review notifications directly to authoring detail or question bank', () => {
+    expect(
+      resolveNotificationRoute(
+        notification({
+          type: 'EXAM_AUTHORING_ASSIGNED',
+          metadata: { sessionId, assignmentId },
+        }),
+        'Instructor',
+      ),
+    ).toBe(`/lecturer/exam-authoring/${sessionId}/${assignmentId}`)
+
+    expect(
+      resolveNotificationRoute(
+        notification({
+          type: 'EXAM_SET_NEEDS_REVISION',
+          metadata: { sessionId, assignmentId },
+        }),
+        'Instructor',
+      ),
+    ).toBe(`/lecturer/exam-authoring/${sessionId}/${assignmentId}`)
+
+    expect(
+      resolveNotificationRoute(
+        notification({
+          type: 'QUESTION_REVIEW_DECIDED',
+          metadata: { questionId: assignmentId },
+        }),
+        'Instructor',
+      ),
+    ).toBe('/lecturer/question-bank')
+  })
+
+  it('routes ExaminationOfficer handover & appeal notifications cleanly and ignores unsafe metadata', () => {
+    expect(
+      resolveNotificationRoute(
+        notification({
+          type: 'EXAM_PREPARATION_HANDED_OVER',
+          relatedEntityName: 'official_exam_session',
+          relatedEntityId: sessionId,
+        }),
+        'ExaminationOfficer',
+      ),
+    ).toBe(`/examination-officer/exams/${sessionId}`)
+
+    expect(
+      resolveNotificationRoute(
+        notification({
+          type: 'APPEAL_FORWARDED',
+          relatedEntityName: 'appeal_request',
+          relatedEntityId: appealId,
+        }),
+        'ExaminationOfficer',
+      ),
+    ).toBe(`/examination-officer/appeals/${appealId}`)
+
+    expect(
+      resolveNotificationRoute(
+        notification({
+          type: 'EXAM_PREPARATION_HANDED_OVER',
+          relatedEntityName: null,
+          relatedEntityId: null,
+          metadata: { sessionId: '../../evil', url: 'https://evil.test' },
+        }),
+        'ExaminationOfficer',
+      ),
+    ).toBe('/examination-officer/exams')
   })
 })
