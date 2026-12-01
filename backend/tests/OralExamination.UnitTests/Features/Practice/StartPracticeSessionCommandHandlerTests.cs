@@ -125,6 +125,8 @@ public class StartPracticeSessionCommandHandlerTests
         sessionInDb.Should().NotBeNull();
         sessionInDb!.Status.Should().Be("in_progress");
         sessionInDb.PracticeMode.Should().Be("per_question");
+        sessionInDb.StudentId.Should().Be(student.Id);
+        sessionInDb.CourseId.Should().Be(course.Id);
     }
 
     [Fact(DisplayName = "2. (Edge Case Thiếu Đề) Báo lỗi tiếng Việt chính xác và không tạo phiên rác khi kho đề thiếu câu hỏi")]

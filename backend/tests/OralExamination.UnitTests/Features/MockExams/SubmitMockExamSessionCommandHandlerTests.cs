@@ -257,10 +257,23 @@ public class SubmitMockExamSessionCommandHandlerTests
         q2Score.Should().NotBeNull();
         q2Score!.Score.Should().Be(0.0m);
         q2Score.Feedback.Should().Contain("Hết giờ làm bài - Không có câu trả lời");
+
+        var updatedSession = await context.MockExamSessions
+            .Include(s => s.Answers)
+            .SingleAsync(s => s.Id == session.Id);
+        updatedSession.Status.Should().Be("graded");
+        updatedSession.TotalScore.Should().Be(4.00m);
+        updatedSession.Answers.Single(a => a.Id == a1.Id).Status.Should().Be("graded");
+        updatedSession.Answers.Single(a => a.Id == a2.Id).Status.Should().Be("pending");
+        aiMock.Verify(
+            x => x.GradeAnswerAsync(It.IsAny<AiGradingRequest>(), It.IsAny<CancellationToken>()),
+            Times.Once);
     }
 
-    [Fact(DisplayName = "3. Chặn nộp trùng khi ca thi đã ở trạng thái submitted hoặc graded")]
-    public async Task Handle_Should_Fail_When_Session_Already_Submitted_Or_Graded()
+    [Theory(DisplayName = "3. Chặn nộp trùng khi ca thi đã ở trạng thái submitted hoặc graded")]
+    [InlineData("submitted")]
+    [InlineData("graded")]
+    public async Task Handle_Should_Fail_When_Session_Already_Submitted_Or_Graded(string existingStatus)
     {
         using var context = CreateDbContext();
         var (course, _, _) = SeedCourseAndQuestions(context);
@@ -272,7 +285,7 @@ public class SubmitMockExamSessionCommandHandlerTests
             CourseId = course.Id,
             StartedAt = DateTime.UtcNow.AddMinutes(-30),
             ExpiresAt = DateTime.UtcNow.AddMinutes(0),
-            Status = "graded"
+            Status = existingStatus
         };
         context.MockExamSessions.Add(session);
         await context.SaveChangesAsync();
@@ -285,6 +298,11 @@ public class SubmitMockExamSessionCommandHandlerTests
 
         result.IsSuccess.Should().BeFalse();
         result.Error.Should().Contain("đã được nộp và chấm điểm trước đó");
+        (await context.MockExamSessions.SingleAsync(s => s.Id == session.Id)).Status.Should().Be(existingStatus);
+        (await context.AiEvaluations.CountAsync()).Should().Be(0);
+        aiMock.Verify(
+            x => x.GradeAnswerAsync(It.IsAny<AiGradingRequest>(), It.IsAny<CancellationToken>()),
+            Times.Never);
     }
 
     [Fact(DisplayName = "4. Chặn nộp bài khi sinh viên không sở hữu ca thi hoặc ca thi không tồn tại")]
@@ -311,12 +329,18 @@ public class SubmitMockExamSessionCommandHandlerTests
         var res1 = await handler.Handle(wrongStudentCmd, CancellationToken.None);
         res1.IsSuccess.Should().BeFalse();
         res1.Error.Should().Contain("không có quyền");
+        res1.Error.ToLowerInvariant().Should().NotContain("score");
+        res1.Error.ToLowerInvariant().Should().NotContain("answer");
 
         // Case 2: Session not found
         var notFoundCmd = new SubmitMockExamSessionCommand(Guid.NewGuid(), ownerId);
         var res2 = await handler.Handle(notFoundCmd, CancellationToken.None);
         res2.IsSuccess.Should().BeFalse();
         res2.Error.Should().Contain("không tồn tại");
+        (await context.MockExamSessions.SingleAsync(s => s.Id == session.Id)).Status.Should().Be("in_progress");
+        aiMock.Verify(
+            x => x.GradeAnswerAsync(It.IsAny<AiGradingRequest>(), It.IsAny<CancellationToken>()),
+            Times.Never);
     }
 
     [Fact(DisplayName = "5. SubmitMockExamSessionCommandValidator kiểm tra tính hợp lệ tham số")]

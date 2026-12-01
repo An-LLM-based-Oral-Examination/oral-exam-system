@@ -594,4 +594,116 @@ public class PublishGradesCommandHandlerTests
         suspendResult.IsSuccess.Should().BeTrue(because: suspendResult.Error);
         suspendResult.Value.Status.Should().Be(ExamTicketStatus.Audited);
     }
+
+    [Fact(DisplayName = "16. Ca thi chưa kết thúc thì báo lỗi và không thay đổi vé thi")]
+    public async Task Handle_Should_Fail_Without_Mutation_When_Shift_Has_Not_Ended()
+    {
+        using var context = CreateDbContext();
+        var (officer, shift, tickets) = await SeedShiftDataAsync(context, ticketCount: 1, allScored: true);
+        shift.Status = "in_progress";
+        shift.EndTime = DateTime.UtcNow.AddMinutes(30);
+        await context.SaveChangesAsync();
+
+        var result = await new PublishGradesCommandHandler(context)
+            .Handle(new PublishGradesCommand(shift.Id, officer.Id), CancellationToken.None);
+
+        result.IsSuccess.Should().BeFalse();
+        result.Error.Should().Be(PublishGradesErrors.ShiftNotEnded);
+        tickets[0].IsLocked.Should().BeFalse();
+        tickets[0].Status.Should().Be(ExamTicketStatus.Audited);
+        tickets[0].GradesPublishedAt.Should().BeNull();
+        shift.Status.Should().Be("in_progress");
+        shift.CertificateHash.Should().BeNull();
+    }
+
+    [Fact(DisplayName = "17. LecturerAudit thiếu lý do override thì chưa đủ điều kiện công bố")]
+    public async Task Handle_Should_Fail_When_LecturerAudit_Has_No_OverrideReason()
+    {
+        using var context = CreateDbContext();
+        var (officer, shift, tickets) = await SeedShiftDataAsync(context, ticketCount: 1, allScored: false);
+        var auditor = new User { Email = "auditor.no-reason@test", FullName = "Auditor", Role = UserRole.Lecturer, IsActive = true };
+        var audit = new LecturerAudit
+        {
+            TicketId = tickets[0].Id,
+            LecturerId = auditor.Id,
+            OriginalAiScore = 0m,
+            AuditedScore = 8m,
+            OverrideReason = "   "
+        };
+        context.Users.Add(auditor);
+        context.LecturerAudits.Add(audit);
+        tickets[0].LecturerAudit = audit;
+        await context.SaveChangesAsync();
+
+        var result = await new PublishGradesCommandHandler(context)
+            .Handle(new PublishGradesCommand(shift.Id, officer.Id), CancellationToken.None);
+
+        result.IsSuccess.Should().BeFalse();
+        result.Error.Should().Be(PublishGradesErrors.IncompleteGrades);
+        tickets[0].IsLocked.Should().BeFalse();
+        audit.IsLocked.Should().BeFalse();
+    }
+
+    [Fact(DisplayName = "18. AI score hợp lệ được đồng bộ sang FinalScore khi công bố")]
+    public async Task Handle_Should_Copy_AiScore_To_FinalScore_When_Publishing()
+    {
+        using var context = CreateDbContext();
+        var (officer, shift, tickets) = await SeedShiftDataAsync(context, ticketCount: 1, allScored: true);
+        var ticket = tickets[0];
+        var submission = ticket.Submissions.Single();
+        ticket.Status = ExamTicketStatus.AiGraded;
+        submission.GradingStatus = "ai_graded";
+        submission.AiScore = 8.5m;
+        submission.FinalScore = null;
+        await context.SaveChangesAsync();
+
+        var result = await new PublishGradesCommandHandler(context)
+            .Handle(new PublishGradesCommand(shift.Id, officer.Id), CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+        submission.FinalScore.Should().Be(8.5m);
+        ticket.IsLocked.Should().BeTrue();
+        ticket.Status.Should().Be(ExamTicketStatus.Published);
+    }
+
+    [Theory(DisplayName = "19. Điểm ngoài khoảng 0-10 không được công bố")]
+    [InlineData(-0.01)]
+    [InlineData(10.01)]
+    public async Task Handle_Should_Fail_When_Score_Is_Outside_Valid_Range(double invalidScore)
+    {
+        using var context = CreateDbContext();
+        var (officer, shift, tickets) = await SeedShiftDataAsync(context, ticketCount: 1, allScored: true);
+        var submission = tickets[0].Submissions.Single();
+        submission.AiScore = (decimal)invalidScore;
+        submission.FinalScore = (decimal)invalidScore;
+        await context.SaveChangesAsync();
+
+        var result = await new PublishGradesCommandHandler(context)
+            .Handle(new PublishGradesCommand(shift.Id, officer.Id), CancellationToken.None);
+
+        result.IsSuccess.Should().BeFalse();
+        result.Error.Should().Be(PublishGradesErrors.IncompleteGrades);
+        tickets[0].IsLocked.Should().BeFalse();
+    }
+
+    [Theory(DisplayName = "20. Grading job chưa completed thì chưa được công bố")]
+    [InlineData("pending")]
+    [InlineData("failed")]
+    public async Task Handle_Should_Fail_When_GradingJob_Is_Not_Completed(string jobStatus)
+    {
+        using var context = CreateDbContext();
+        var (officer, shift, tickets) = await SeedShiftDataAsync(context, ticketCount: 1, allScored: true);
+        var submission = tickets[0].Submissions.Single();
+        var job = new GradingJob { SubmissionId = submission.Id, Status = jobStatus, Submission = submission };
+        submission.GradingJob = job;
+        context.GradingJobs.Add(job);
+        await context.SaveChangesAsync();
+
+        var result = await new PublishGradesCommandHandler(context)
+            .Handle(new PublishGradesCommand(shift.Id, officer.Id), CancellationToken.None);
+
+        result.IsSuccess.Should().BeFalse();
+        result.Error.Should().Be(PublishGradesErrors.IncompleteGrades);
+        tickets[0].IsLocked.Should().BeFalse();
+    }
 }

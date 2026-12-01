@@ -55,12 +55,18 @@ public class RefreshTokenCommandHandlerTests
         SeedRefreshToken(context, user.Id, rawToken, DateTime.UtcNow.AddDays(-1));
         await context.SaveChangesAsync();
 
-        var handler = CreateHandler(context, new FakeIssuer());
+        var issuer = new FakeIssuer();
+        var handler = CreateHandler(context, issuer);
 
         var result = await handler.Handle(new RefreshTokenCommand(rawToken), CancellationToken.None);
 
         result.IsSuccess.Should().BeFalse();
         result.Error.Should().Contain("hết hạn");
+        issuer.Calls.Should().Be(0);
+
+        var tokens = await context.RefreshTokens.ToListAsync();
+        tokens.Should().ContainSingle();
+        tokens[0].RevokedAt.Should().BeNull();
     }
 
     [Fact]
@@ -80,7 +86,8 @@ public class RefreshTokenCommandHandlerTests
 
         await context.SaveChangesAsync();
 
-        var handler = CreateHandler(context, new FakeIssuer());
+        var issuer = new FakeIssuer();
+        var handler = CreateHandler(context, issuer);
 
         var result = await handler.Handle(new RefreshTokenCommand(revokedRawToken), CancellationToken.None);
 
@@ -94,6 +101,7 @@ public class RefreshTokenCommandHandlerTests
             .ToListAsync();
         allTokens.Should().OnlyContain(t => t.RevokedAt.HasValue,
             "tất cả refresh token của user phải bị thu hồi khi phát hiện replay attack");
+        issuer.Calls.Should().Be(0);
     }
 
     [Fact]
@@ -124,23 +132,31 @@ public class RefreshTokenCommandHandlerTests
     public async Task Handle_NonExistentToken_ReturnsFailure()
     {
         await using var context = CreateDbContext();
-        var handler = CreateHandler(context, new FakeIssuer());
+        var issuer = new FakeIssuer();
+        var handler = CreateHandler(context, issuer);
 
         var result = await handler.Handle(new RefreshTokenCommand("does-not-exist"), CancellationToken.None);
 
         result.IsSuccess.Should().BeFalse();
         result.Error.Should().Contain("không hợp lệ");
+        issuer.Calls.Should().Be(0);
+        (await context.RefreshTokens.CountAsync()).Should().Be(0);
     }
 
     [Fact]
     public async Task Handle_EmptyToken_ReturnsValidationFailure()
     {
         await using var context = CreateDbContext();
-        var handler = CreateHandler(context, new FakeIssuer());
+        var issuer = new FakeIssuer();
+        var handler = CreateHandler(context, issuer);
 
         var result = await handler.Handle(new RefreshTokenCommand(""), CancellationToken.None);
 
         result.IsSuccess.Should().BeFalse();
+        result.Error.Should().Contain("refreshToken");
+        result.Error.Should().Contain("không được để trống");
+        issuer.Calls.Should().Be(0);
+        (await context.RefreshTokens.CountAsync()).Should().Be(0);
     }
 
     [Fact(DisplayName = "T3-F008: Khi transaction commit thất bại, handler phải throw/fail và tuyệt đối không phát hành access token")]

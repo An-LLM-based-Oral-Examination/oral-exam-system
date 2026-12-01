@@ -180,7 +180,16 @@ public class CreateAppealCommandHandlerTests
             GradingStatus = "audited"
         };
 
-        context.Users.AddRange(student, deptHead);
+        var examinationOfficer = new User
+        {
+            Id = Guid.NewGuid(),
+            Email = "examofficer.test@fpt.edu.vn",
+            FullName = "Cán Bộ Khảo Thí",
+            Role = UserRole.ExaminationOfficer,
+            IsActive = true
+        };
+
+        context.Users.AddRange(student, deptHead, examinationOfficer);
         context.Semesters.Add(semester);
         context.Courses.Add(course);
         context.Rubrics.Add(rubric);
@@ -356,6 +365,7 @@ public class CreateAppealCommandHandlerTests
 
         // Đổi role deptHead thành lecturer để không có Officer hay DeptHead nào
         deptHead.Role = UserRole.Lecturer;
+        var examinationOfficer = await context.Users.SingleAsync(user => user.Role == UserRole.ExaminationOfficer);
 
         var admin = new User
         {

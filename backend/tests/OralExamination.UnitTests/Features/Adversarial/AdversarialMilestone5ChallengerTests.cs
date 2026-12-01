@@ -91,6 +91,15 @@ public class AdversarialMilestone5ChallengerTests
             IsActive = true
         };
 
+        var examinationOfficer = new User
+        {
+            Id = Guid.NewGuid(),
+            Email = $"examofficer.{Guid.NewGuid():N}@fpt.edu.vn",
+            FullName = "Cán Bộ Khảo Thí M5",
+            Role = UserRole.ExaminationOfficer,
+            IsActive = true
+        };
+
         var semester = new Semester
         {
             Id = Guid.NewGuid(),
@@ -180,7 +189,7 @@ public class AdversarialMilestone5ChallengerTests
             GradingStatus = "audited"
         };
 
-        context.Users.AddRange(student, deptHead, admin);
+        context.Users.AddRange(student, deptHead, admin, examinationOfficer);
         context.Semesters.Add(semester);
         context.Courses.Add(course);
         context.Rubrics.Add(rubric);

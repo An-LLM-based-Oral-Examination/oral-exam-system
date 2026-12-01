@@ -206,6 +206,11 @@ public class LecturerClassStudentEnrollmentTests
 
         result.IsSuccess.Should().BeTrue();
         result.Value.StudentId.Should().Be(student1.Id);
+        var enrollments = await context.ClassEnrollments
+            .Where(e => e.ClassId == testClass.Id && e.StudentId == student1.Id)
+            .ToListAsync();
+        enrollments.Should().ContainSingle();
+        enrollments[0].Status.Should().Be("enrolled");
     }
 
     [Fact(DisplayName = "3. Giảng viên sở hữu lớp thêm sinh viên thành công bằng StudentId (Guid)")]
@@ -225,6 +230,9 @@ public class LecturerClassStudentEnrollmentTests
 
         result.IsSuccess.Should().BeTrue();
         result.Value.StudentId.Should().Be(student1.Id);
+        var enrollment = await context.ClassEnrollments
+            .SingleAsync(e => e.ClassId == testClass.Id && e.StudentId == student1.Id);
+        enrollment.Status.Should().Be("enrolled");
     }
 
     [Fact(DisplayName = "4. Giảng viên sở hữu lớp thêm sinh viên thành công bằng Identifier tự do")]
@@ -339,6 +347,25 @@ public class LecturerClassStudentEnrollmentTests
 
         result.IsSuccess.Should().BeFalse();
         result.Error.Should().StartWith("NOT_FOUND:");
+        (await context.ClassEnrollments.CountAsync()).Should().Be(0);
+    }
+
+    [Fact(DisplayName = "9b. StudentId không tồn tại trả về NOT_FOUND và không tạo enrollment")]
+    public async Task AddStudent_WhenStudentIdNotFound_Returns404AndDoesNotCreateEnrollment()
+    {
+        await using var context = CreateDbContext();
+        var (_, _, testClass, owner, _, _, _, _, _, _, _) = SeedTestData(context);
+
+        var handler = new AddClassStudentCommandHandler(context);
+        var result = await handler.Handle(new AddClassStudentCommand(
+            ClassId: testClass.Id,
+            ActorUserId: owner.Id,
+            ActorRole: UserRole.Lecturer,
+            StudentId: Guid.NewGuid()), CancellationToken.None);
+
+        result.IsSuccess.Should().BeFalse();
+        result.Error.Should().StartWith("NOT_FOUND:");
+        (await context.ClassEnrollments.CountAsync()).Should().Be(0);
     }
 
     [Fact(DisplayName = "10. Thêm người dùng không phải vai trò sinh viên trả về VALIDATION (400)")]
@@ -407,6 +434,8 @@ public class LecturerClassStudentEnrollmentTests
 
         result.IsSuccess.Should().BeFalse();
         result.Error.Should().StartWith("CONFLICT:");
+        (await context.ClassEnrollments.CountAsync(e => e.ClassId == testClass.Id && e.StudentId == student1.Id))
+            .Should().Be(1);
     }
 
     [Fact(DisplayName = "13. Sinh viên từng bị dropped được kích hoạt lại trạng thái enrolled")]
@@ -441,6 +470,8 @@ public class LecturerClassStudentEnrollmentTests
         var enrollment = await context.ClassEnrollments.FirstOrDefaultAsync(e => e.ClassId == testClass.Id && e.StudentId == student1.Id);
         enrollment.Should().NotBeNull();
         enrollment!.Status.Should().Be("enrolled");
+        (await context.ClassEnrollments.CountAsync(e => e.ClassId == testClass.Id && e.StudentId == student1.Id))
+            .Should().Be(1);
     }
 
     [Fact(DisplayName = "14. Lớp học đã đạt sĩ số tối đa MaxStudents trả về CONFLICT (409)")]
@@ -472,6 +503,9 @@ public class LecturerClassStudentEnrollmentTests
 
         result.IsSuccess.Should().BeFalse();
         result.Error.Should().StartWith("CONFLICT:");
+        (await context.ClassEnrollments.CountAsync(e => e.ClassId == testClass.Id)).Should().Be(1);
+        (await context.ClassEnrollments.AnyAsync(e => e.ClassId == testClass.Id && e.StudentId == student2.Id))
+            .Should().BeFalse();
     }
 
     [Fact(DisplayName = "15. Giảng viên sở hữu lớp xóa sinh viên khỏi lớp thành công bằng StudentId (Guid)")]
