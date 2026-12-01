@@ -26,7 +26,7 @@ public sealed class PauseAndResumeMockExamSessionTests
     }
 
     [Fact]
-    public async Task Pause_WrongOwner_ReturnsFailureWithoutMutation()
+    public async Task Pause_WrongOwner_ReturnsForbiddenWithoutMutation()
     {
         await using var context = CreateDbContext();
         var session = SeedSession(context, "completed", expiresAt: DateTime.UtcNow.AddMinutes(10));
@@ -36,7 +36,22 @@ public sealed class PauseAndResumeMockExamSessionTests
             .Handle(new PauseMockExamSessionCommand(session.Id, Guid.NewGuid()), CancellationToken.None);
 
         result.IsSuccess.Should().BeFalse();
-        result.Error.Should().Contain("không có quyền");
+        result.Error.Should().StartWith("FORBIDDEN:");
+        session.PausedAt.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task Pause_FinishedOwnedSession_ReturnsConflictWithoutMutation()
+    {
+        await using var context = CreateDbContext();
+        var session = SeedSession(context, "completed", expiresAt: DateTime.UtcNow.AddMinutes(10));
+        await context.SaveChangesAsync();
+
+        var result = await new PauseMockExamSessionCommandHandler(context)
+            .Handle(new PauseMockExamSessionCommand(session.Id, session.StudentId), CancellationToken.None);
+
+        result.IsSuccess.Should().BeFalse();
+        result.Error.Should().StartWith("CONFLICT:");
         session.PausedAt.Should().BeNull();
     }
 
