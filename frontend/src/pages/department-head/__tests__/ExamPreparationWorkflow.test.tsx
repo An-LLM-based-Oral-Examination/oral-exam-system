@@ -1440,4 +1440,29 @@ describe('Chuẩn bị đề thi trưởng bộ môn', () => {
     ).toBeTruthy()
     expect(service.createSamplePaper).not.toHaveBeenCalled()
   })
+
+  it('replaces the footer button DOM node when switching ExamBlueprintDialog to edit mode without auto-submitting', async () => {
+    const onSavedAndAssign = vi.fn()
+    render(
+      <ExamBlueprintDialog
+        sessionId="session"
+        current={blueprint}
+        clos={clos}
+        locked={false}
+        hasActivePapers
+        onClose={vi.fn()}
+        onSaved={vi.fn()}
+        onSavedAndAssign={onSavedAndAssign}
+      />,
+    )
+
+    const startEditButton = screen.getByRole('button', { name: 'Tạo phiên bản mới' })
+    fireEvent.click(startEditButton)
+
+    const saveButton = await screen.findByRole('button', { name: 'Lưu cấu trúc' })
+    expect(saveButton).not.toBe(startEditButton)
+    expect(saveButton.getAttribute('type')).toBe('submit')
+    expect(service.configure).not.toHaveBeenCalled()
+    expect(onSavedAndAssign).not.toHaveBeenCalled()
+  })
 })

@@ -258,8 +258,9 @@ export function ExamBlueprintDialog({
         footer={
           editing && !locked ? (
             onSavedAndAssign ? (
-              <DialogFooter>
+              <DialogFooter key="blueprint-edit-assign-footer">
                 <button
+                  key="blueprint-cancel"
                   type="button"
                   className={ds.outlineButton}
                   disabled={busy}
@@ -268,6 +269,7 @@ export function ExamBlueprintDialog({
                   Hủy
                 </button>
                 <button
+                  key="blueprint-save"
                   type="submit"
                   form="exam-blueprint"
                   className={ds.outlineButton}
@@ -280,6 +282,7 @@ export function ExamBlueprintDialog({
                   {busy ? 'Đang lưu…' : 'Lưu cấu trúc'}
                 </button>
                 <button
+                  key="blueprint-save-assign"
                   type="submit"
                   form="exam-blueprint"
                   className={ds.primaryButton}
@@ -294,6 +297,7 @@ export function ExamBlueprintDialog({
               </DialogFooter>
             ) : (
               <SubmitDialogFooter
+                key="blueprint-edit-footer"
                 form="exam-blueprint"
                 label="Lưu cấu trúc"
                 busyLabel="Đang lưu…"
@@ -303,24 +307,35 @@ export function ExamBlueprintDialog({
               />
             )
           ) : (
-            <DialogFooter>
-              <button type="button" className={ds.outlineButton} disabled={busy} onClick={onClose}>
+            <DialogFooter key="blueprint-view-footer">
+              <button
+                key="blueprint-close"
+                type="button"
+                className={ds.outlineButton}
+                disabled={busy}
+                onClick={onClose}
+              >
                 Đóng
               </button>
               {!locked && (
                 <button
+                  key="blueprint-start-edit"
                   type="button"
                   className={
                     reusePercent !== initialReusePercent ? ds.outlineButton : ds.primaryButton
                   }
                   disabled={busy}
-                  onClick={() => setEditing(true)}
+                  onClick={(event) => {
+                    event.preventDefault()
+                    setEditing(true)
+                  }}
                 >
                   {hasActivePapers ? 'Tạo phiên bản mới' : 'Chỉnh sửa cấu trúc'}
                 </button>
               )}
               {!locked && current && reusePercent !== initialReusePercent && (
                 <button
+                  key="blueprint-save-reuse"
                   type="button"
                   className={ds.primaryButton}
                   disabled={busy}

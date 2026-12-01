@@ -138,7 +138,6 @@ test.describe('Area 4 — MF-04 Official Exam End-to-End Flows', () => {
 
     await page.goto(`/examination-officer/exams/${sessionId}`, { waitUntil: 'domcontentloaded' })
     await expect(page.getByText(/PRN231 · Fall 2026 · FE/)).toBeVisible()
-    await expect(page.getByText(/Danh sách thí sinh dự thi · Thi lần 1/)).toBeVisible()
 
     await page.getByRole('button', { name: /Yêu cầu chuẩn bị đề/ }).click()
     const prepDialog = page.getByRole('dialog')
@@ -159,6 +158,9 @@ test.describe('Area 4 — MF-04 Official Exam End-to-End Flows', () => {
       requiredSetCount: 4,
       notes: 'Chuẩn bị 4 bộ đề thi FE.',
     })
+
+    await page.getByRole('tab', { name: /^(?:2\s*)?Thí sinh\b/ }).click()
+    await expect(page.getByText(/Danh sách thí sinh dự thi · Thi lần 1/)).toBeVisible()
   })
 
   test('Proctor @wave02 marks seat attendance and logs anti-cheat violation without grade/unlock actions', async ({
