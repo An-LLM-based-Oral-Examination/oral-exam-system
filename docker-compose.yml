@@ -84,7 +84,7 @@ services:
       Gemini__FallbackApiKey: ${Gemini__FallbackApiKey:-}
       Gemini__ApiKeys: ${Gemini__ApiKeys:-}
       Gemini__ApiUrl: ${Gemini__ApiUrl:-}
-      Gemini__Model: ${GEMINI_MODEL:-gemini-flash-lite-latest}
+      Gemini__Model: ${GEMINI_MODEL:-gemini-2.5-flash}
       Gemini__FastModel: ${GEMINI_FAST_MODEL:-gemini-2.5-flash}
       Resilience__Gemini__RetryCount: ${RESILIENCE_GEMINI_RETRY_COUNT:-3}
       Resilience__Gemini__RetryDelayMilliseconds: ${RESILIENCE_GEMINI_RETRY_DELAY_MS:-2000}
