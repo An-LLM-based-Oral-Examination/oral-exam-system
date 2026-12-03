@@ -394,7 +394,7 @@ test.describe('Area 1 — Auth & Dual Login (WAVE-01)', () => {
   }) => {
     await page.goto('/login', { waitUntil: 'domcontentloaded' })
     await page.getByRole('button', { name: 'Đăng nhập', exact: true }).click()
-    await expect(page.getByText('Vui lòng nhập username.')).toBeVisible()
+    await expect(page.getByText('Vui lòng nhập tên đăng nhập.')).toBeVisible()
     await expect(page.getByText('Vui lòng nhập mật khẩu.')).toBeVisible()
 
     if (!isLiveApiMode()) {
