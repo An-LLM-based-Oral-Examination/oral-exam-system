@@ -1,10 +1,337 @@
 using System.Data;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
+using Npgsql;
+using NpgsqlTypes;
+using OralExamination.Application.Common.Interfaces;
+using OralExamination.Domain.Entities;
+using OralExamination.Domain.Enums;
+using OralExamination.Domain.Exceptions;
 
 namespace OralExamination.Infrastructure.Persistence;
 
 public partial class OralExamDbContext
 {
+    private const string LoadShiftAndQuestionValidSql = """
+        SELECT
+            s.id,
+            s.status,
+            s.is_locked,
+            s.end_time,
+            s.exam_duration_minutes,
+            s.has_follow_up,
+            s.max_follow_up_questions,
+            s.updated_at,
+            COALESCE(c.id IS NOT NULL AND c.is_active AND co.id IS NOT NULL AND co.is_active AND (off.id IS NULL OR off.is_enabled), FALSE),
+            COALESCE(c.id IS NOT NULL AND EXISTS (
+                SELECT 1
+                FROM practice_questions q
+                WHERE q.id = @question_id
+                  AND q.course_id = c.course_id
+                  AND q.approval_status = 'APPROVED'
+                  AND q.is_active
+                  AND NOT q.is_deleted
+            ), FALSE)
+        FROM in_class_exam_shifts s
+        LEFT JOIN classes c ON c.id = s.class_id
+        LEFT JOIN courses co ON co.id = c.course_id
+        LEFT JOIN course_offerings off ON off.id = c.course_offering_id
+        WHERE s.id = @shift_id
+        LIMIT 1;
+        """;
+
+    private const string LoadParticipantSql = """
+        SELECT id, status, joined_at, finished_at, assigned_question_id, assigned_question_ids::text
+        FROM in_class_shift_participants
+        WHERE shift_id = @shift_id AND student_id = @student_id
+        LIMIT 1;
+        """;
+
+    private const string LoadExistingSubmissionSql = """
+        SELECT id, status, submitted_at, is_follow_up, parent_submission_id, follow_up_index, transcript
+        FROM in_class_exam_submissions
+        WHERE shift_id = @shift_id
+          AND student_id = @student_id
+          AND question_id = @question_id
+          AND follow_up_index = @follow_up_index
+        LIMIT 1;
+        """;
+
+    private const string InsertSubmissionGuardedSql = """
+        INSERT INTO in_class_exam_submissions (
+            id, shift_id, student_id, question_id, is_follow_up,
+            parent_submission_id, follow_up_index, transcript, status, submitted_at
+        )
+        SELECT @id, @shift_id, @student_id, @question_id, @is_follow_up,
+               @parent_submission_id, @follow_up_index, @transcript, @status, @submitted_at
+        FROM in_class_exam_shifts s
+        INNER JOIN in_class_shift_participants p ON p.shift_id = s.id
+        WHERE s.id = @shift_id
+          AND p.id = @participant_id
+          AND p.student_id = @student_id
+          AND NOT s.is_locked
+          AND s.status <> 'FINALIZED'
+          AND p.finished_at IS NULL
+          AND p.status NOT IN ('GRADED', 'FINALIZED', 'COMPLETED', 'ABSENT')
+        FOR SHARE OF s;
+        """;
+
+    private const string UpdateParticipantStatusGuardedSql = """
+        UPDATE in_class_shift_participants p
+        SET status = @participant_status
+        FROM in_class_exam_shifts s
+        WHERE p.id = @participant_id
+          AND p.student_id = @student_id
+          AND s.id = p.shift_id
+          AND s.id = @shift_id
+          AND NOT s.is_locked
+          AND s.status <> 'FINALIZED';
+        """;
+
+    public async Task<InClassSubmissionSnapshot?> LoadInClassSubmissionSnapshotAsync(
+        Guid shiftId,
+        Guid studentId,
+        Guid questionId,
+        int followUpIndex,
+        CancellationToken cancellationToken = default)
+    {
+        if (Database.IsRelational() && Database.GetDbConnection() is NpgsqlConnection npgsqlConnection)
+        {
+            var openedHere = npgsqlConnection.State != ConnectionState.Open;
+            if (openedHere)
+            {
+                await npgsqlConnection.OpenAsync(cancellationToken);
+            }
+
+            try
+            {
+                var currentTx = Database.CurrentTransaction?.GetDbTransaction() as NpgsqlTransaction;
+                await using var batch = new NpgsqlBatch(npgsqlConnection, currentTx);
+
+                var shiftCmd = new NpgsqlBatchCommand(LoadShiftAndQuestionValidSql);
+                shiftCmd.Parameters.Add(new NpgsqlParameter<Guid>("shift_id", NpgsqlDbType.Uuid) { TypedValue = shiftId });
+                shiftCmd.Parameters.Add(new NpgsqlParameter<Guid>("question_id", NpgsqlDbType.Uuid) { TypedValue = questionId });
+                batch.BatchCommands.Add(shiftCmd);
+
+                var partCmd = new NpgsqlBatchCommand(LoadParticipantSql);
+                partCmd.Parameters.Add(new NpgsqlParameter<Guid>("shift_id", NpgsqlDbType.Uuid) { TypedValue = shiftId });
+                partCmd.Parameters.Add(new NpgsqlParameter<Guid>("student_id", NpgsqlDbType.Uuid) { TypedValue = studentId });
+                batch.BatchCommands.Add(partCmd);
+
+                var subCmd = new NpgsqlBatchCommand(LoadExistingSubmissionSql);
+                subCmd.Parameters.Add(new NpgsqlParameter<Guid>("shift_id", NpgsqlDbType.Uuid) { TypedValue = shiftId });
+                subCmd.Parameters.Add(new NpgsqlParameter<Guid>("student_id", NpgsqlDbType.Uuid) { TypedValue = studentId });
+                subCmd.Parameters.Add(new NpgsqlParameter<Guid>("question_id", NpgsqlDbType.Uuid) { TypedValue = questionId });
+                subCmd.Parameters.Add(new NpgsqlParameter<int>("follow_up_index", NpgsqlDbType.Integer) { TypedValue = followUpIndex });
+                batch.BatchCommands.Add(subCmd);
+
+                await using var reader = await batch.ExecuteReaderAsync(cancellationToken);
+                if (!await reader.ReadAsync(cancellationToken))
+                {
+                    return null;
+                }
+
+                var loadedShiftId = reader.GetGuid(0);
+                var status = reader.GetString(1);
+                var isLocked = reader.GetBoolean(2);
+                var endTime = reader.GetDateTime(3);
+                var examDurationMinutes = reader.IsDBNull(4) ? (int?)null : reader.GetInt32(4);
+                var hasFollowUp = reader.GetBoolean(5);
+                var maxFollowUpQuestions = reader.GetInt32(6);
+                var updatedAt = reader.IsDBNull(7) ? (DateTime?)null : reader.GetDateTime(7);
+                var classIsOperational = reader.GetBoolean(8);
+                var isValidQuestion = reader.GetBoolean(9);
+
+                InClassShiftParticipant? participant = null;
+                if (await reader.NextResultAsync(cancellationToken) && await reader.ReadAsync(cancellationToken))
+                {
+                    participant = new InClassShiftParticipant
+                    {
+                        Id = reader.GetGuid(0),
+                        ShiftId = loadedShiftId,
+                        StudentId = studentId,
+                        Status = reader.GetString(1),
+                        JoinedAt = reader.GetDateTime(2),
+                        FinishedAt = reader.IsDBNull(3) ? null : reader.GetDateTime(3),
+                        AssignedQuestionId = reader.IsDBNull(4) ? null : reader.GetGuid(4),
+                        AssignedQuestionIdsJson = reader.IsDBNull(5) ? "[]" : reader.GetString(5)
+                    };
+                }
+
+                InClassExistingSubmissionSnapshot? existingSubmission = null;
+                if (await reader.NextResultAsync(cancellationToken) && await reader.ReadAsync(cancellationToken))
+                {
+                    existingSubmission = new InClassExistingSubmissionSnapshot
+                    {
+                        Id = reader.GetGuid(0),
+                        ShiftId = loadedShiftId,
+                        StudentId = studentId,
+                        QuestionId = questionId,
+                        Status = reader.GetString(1),
+                        SubmittedAt = reader.GetDateTime(2),
+                        IsFollowUp = reader.GetBoolean(3),
+                        ParentSubmissionId = reader.IsDBNull(4) ? null : reader.GetGuid(4),
+                        FollowUpIndex = reader.GetInt32(5),
+                        Transcript = reader.GetString(6)
+                    };
+                }
+
+                return new InClassSubmissionSnapshot
+                {
+                    ShiftId = loadedShiftId,
+                    Status = status,
+                    IsLocked = isLocked,
+                    EndTime = endTime,
+                    ExamDurationMinutes = examDurationMinutes,
+                    HasFollowUp = hasFollowUp,
+                    MaxFollowUpQuestions = maxFollowUpQuestions,
+                    UpdatedAt = updatedAt,
+                    ClassIsOperational = classIsOperational,
+                    Participant = participant,
+                    ExistingSubmission = existingSubmission,
+                    IsValidQuestion = isValidQuestion
+                };
+            }
+            finally
+            {
+                if (openedHere)
+                {
+                    await npgsqlConnection.CloseAsync();
+                }
+            }
+        }
+
+        return await InClassExamShifts
+            .Where(s => s.Id == shiftId)
+            .Select(s => new InClassSubmissionSnapshot
+            {
+                ShiftId = s.Id,
+                Status = s.Status,
+                IsLocked = s.IsLocked,
+                EndTime = s.EndTime,
+                ExamDurationMinutes = s.ExamDurationMinutes,
+                HasFollowUp = s.HasFollowUp,
+                MaxFollowUpQuestions = s.MaxFollowUpQuestions,
+                UpdatedAt = s.UpdatedAt,
+                ClassIsOperational = s.Class != null
+                    && s.Class.IsActive
+                    && s.Class.Course != null
+                    && s.Class.Course.IsActive
+                    && (s.Class.CourseOffering == null || s.Class.CourseOffering.IsEnabled),
+                Participant = InClassShiftParticipants
+                    .FirstOrDefault(p => p.ShiftId == s.Id && p.StudentId == studentId),
+                ExistingSubmission = InClassExamSubmissions
+                    .Where(sub => sub.ShiftId == s.Id
+                        && sub.StudentId == studentId
+                        && sub.QuestionId == questionId
+                        && sub.FollowUpIndex == followUpIndex)
+                    .Select(sub => new InClassExistingSubmissionSnapshot
+                    {
+                        Id = sub.Id,
+                        ShiftId = sub.ShiftId,
+                        StudentId = sub.StudentId,
+                        QuestionId = sub.QuestionId,
+                        Status = sub.Status,
+                        SubmittedAt = sub.SubmittedAt,
+                        IsFollowUp = sub.IsFollowUp,
+                        ParentSubmissionId = sub.ParentSubmissionId,
+                        FollowUpIndex = sub.FollowUpIndex,
+                        Transcript = sub.Transcript
+                    })
+                    .FirstOrDefault(),
+                IsValidQuestion = s.Class != null && PracticeQuestions.Any(q =>
+                    q.Id == questionId
+                    && q.CourseId == s.Class.CourseId
+                    && q.ApprovalStatus == ApprovalStatus.Approved
+                    && q.IsActive
+                    && !q.IsDeleted)
+            })
+            .FirstOrDefaultAsync(cancellationToken);
+    }
+
+    public async Task PersistInClassSubmissionAtomicAsync(
+        InClassExamSubmission submission,
+        InClassShiftParticipant participant,
+        string? updatedParticipantStatus,
+        CancellationToken cancellationToken = default)
+    {
+        if (Database.IsRelational()
+            && Database.GetDbConnection() is NpgsqlConnection npgsqlConnection
+            && Database.CurrentTransaction?.GetDbTransaction() is NpgsqlTransaction currentTx)
+        {
+            await using var batch = new NpgsqlBatch(npgsqlConnection, currentTx);
+
+            var insertCmd = new NpgsqlBatchCommand(InsertSubmissionGuardedSql);
+            insertCmd.Parameters.Add(new NpgsqlParameter<Guid>("id", NpgsqlDbType.Uuid) { TypedValue = submission.Id });
+            insertCmd.Parameters.Add(new NpgsqlParameter<Guid>("shift_id", NpgsqlDbType.Uuid) { TypedValue = submission.ShiftId });
+            insertCmd.Parameters.Add(new NpgsqlParameter<Guid>("student_id", NpgsqlDbType.Uuid) { TypedValue = submission.StudentId });
+            insertCmd.Parameters.Add(new NpgsqlParameter<Guid>("question_id", NpgsqlDbType.Uuid) { TypedValue = submission.QuestionId });
+            insertCmd.Parameters.Add(new NpgsqlParameter<bool>("is_follow_up", NpgsqlDbType.Boolean) { TypedValue = submission.IsFollowUp });
+            insertCmd.Parameters.Add(new NpgsqlParameter("parent_submission_id", NpgsqlDbType.Uuid)
+            {
+                Value = submission.ParentSubmissionId.HasValue ? submission.ParentSubmissionId.Value : DBNull.Value
+            });
+            insertCmd.Parameters.Add(new NpgsqlParameter<int>("follow_up_index", NpgsqlDbType.Integer) { TypedValue = submission.FollowUpIndex });
+            insertCmd.Parameters.Add(new NpgsqlParameter<string>("transcript", NpgsqlDbType.Text) { TypedValue = submission.Transcript });
+            insertCmd.Parameters.Add(new NpgsqlParameter<string>("status", NpgsqlDbType.Varchar) { TypedValue = submission.Status });
+            var submittedAtUtc = submission.SubmittedAt.Kind switch
+            {
+                DateTimeKind.Utc => submission.SubmittedAt,
+                DateTimeKind.Local => submission.SubmittedAt.ToUniversalTime(),
+                _ => DateTime.SpecifyKind(submission.SubmittedAt, DateTimeKind.Utc)
+            };
+            insertCmd.Parameters.Add(new NpgsqlParameter<DateTime>("submitted_at", NpgsqlDbType.TimestampTz) { TypedValue = submittedAtUtc });
+            insertCmd.Parameters.Add(new NpgsqlParameter<Guid>("participant_id", NpgsqlDbType.Uuid) { TypedValue = participant.Id });
+            batch.BatchCommands.Add(insertCmd);
+
+            NpgsqlBatchCommand? updateCmd = null;
+            if (updatedParticipantStatus is not null)
+            {
+                updateCmd = new NpgsqlBatchCommand(UpdateParticipantStatusGuardedSql);
+                updateCmd.Parameters.Add(new NpgsqlParameter<string>("participant_status", NpgsqlDbType.Varchar) { TypedValue = updatedParticipantStatus });
+                updateCmd.Parameters.Add(new NpgsqlParameter<Guid>("participant_id", NpgsqlDbType.Uuid) { TypedValue = participant.Id });
+                updateCmd.Parameters.Add(new NpgsqlParameter<Guid>("student_id", NpgsqlDbType.Uuid) { TypedValue = submission.StudentId });
+                updateCmd.Parameters.Add(new NpgsqlParameter<Guid>("shift_id", NpgsqlDbType.Uuid) { TypedValue = submission.ShiftId });
+                batch.BatchCommands.Add(updateCmd);
+            }
+
+            await batch.ExecuteNonQueryAsync(cancellationToken);
+            if (insertCmd.RecordsAffected != 1 || (updateCmd is not null && updateCmd.RecordsAffected != 1))
+            {
+                throw new OneWayLockException("Không thể sửa hoặc xóa in-class exam grade aggregate vì điểm thi đã được khóa một chiều.");
+            }
+
+            if (updatedParticipantStatus is not null)
+            {
+                participant.Status = updatedParticipantStatus;
+            }
+
+            return;
+        }
+
+        InClassExamSubmissions.Add(submission);
+        if (updatedParticipantStatus is not null)
+        {
+            var trackedParticipant = ChangeTracker.Entries<InClassShiftParticipant>()
+                .FirstOrDefault(e => e.Entity.Id == participant.Id)?.Entity;
+            if (trackedParticipant is not null)
+            {
+                trackedParticipant.Status = updatedParticipantStatus;
+            }
+            else
+            {
+                if (Entry(participant).State == EntityState.Detached)
+                {
+                    Attach(participant);
+                }
+
+                participant.Status = updatedParticipantStatus;
+            }
+        }
+
+        await SaveChangesAsync(cancellationToken);
+    }
+
     public Task<T> ExecuteClassEnrollmentAsync<T>(Guid classId, Func<CancellationToken, Task<T>> enrollment,
         CancellationToken cancellationToken = default) =>
         ExecuteTransactionLockAsync($"oes:class:enrollment:{classId:N}", enrollment, cancellationToken);
@@ -48,8 +375,10 @@ public partial class OralExamDbContext
 
             // Transaction-scoped locks cannot survive a lost connection. The execution strategy retries the
             // complete transaction and reacquires the lock before rerunning any database mutation.
-            await Database.ExecuteSqlInterpolatedAsync(
-                $"SELECT pg_advisory_xact_lock(hashtextextended({key}, 0))", cancellationToken);
+            await Database.ExecuteSqlRawAsync(
+                "SELECT pg_advisory_xact_lock(hashtextextended({0}, 0))",
+                [key],
+                cancellationToken);
 
             if (joiningShiftId.HasValue)
                 await LockShiftRowAsync(joiningShiftId.Value, false, cancellationToken);

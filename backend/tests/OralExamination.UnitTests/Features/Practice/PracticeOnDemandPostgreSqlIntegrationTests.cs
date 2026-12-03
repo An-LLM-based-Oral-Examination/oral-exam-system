@@ -45,6 +45,7 @@ public class PracticeOnDemandPostgreSqlIntegrationTests : IAsyncLifetime
     private readonly List<Guid> _createdRubricIds = new();
     private readonly List<Guid> _createdRubricCriterionIds = new();
     private readonly List<Guid> _createdPracticeQuestionIds = new();
+    private readonly List<Guid> _createdCourseQuestionTypeIds = new();
     private readonly List<Guid> _createdExamQuestionIds = new();
     private readonly List<Guid> _createdPracticeSessionIds = new();
     private readonly List<Guid> _createdPracticeAnswerIds = new();
@@ -151,6 +152,19 @@ public class PracticeOnDemandPostgreSqlIntegrationTests : IAsyncLifetime
                     }
                 }
 
+                // 5b. Dọn dẹp CourseQuestionTypes
+                if (_createdCourseQuestionTypeIds.Count > 0)
+                {
+                    var qtList = await _context.CourseQuestionTypes
+                        .Where(qt => _createdCourseQuestionTypeIds.Contains(qt.Id))
+                        .ToListAsync();
+                    if (qtList.Count > 0)
+                    {
+                        _context.CourseQuestionTypes.RemoveRange(qtList);
+                        await _context.SaveChangesAsync();
+                    }
+                }
+
                 // 6. Dọn dẹp PracticeQuestions
                 if (_createdPracticeQuestionIds.Count > 0)
                 {
@@ -251,6 +265,10 @@ public class PracticeOnDemandPostgreSqlIntegrationTests : IAsyncLifetime
                 var remainingExamQuestions = await cleanupVerifyContext.ExamQuestions
                     .CountAsync(q => _createdExamQuestionIds.Contains(q.Id));
                 remainingExamQuestions.Should().Be(0, "Post-cleanup assertion: Toàn bộ ExamQuestions tạo trong test phải được dọn dẹp sạch sẽ.");
+
+                var remainingCourseQuestionTypes = await cleanupVerifyContext.CourseQuestionTypes
+                    .CountAsync(qt => _createdCourseQuestionTypeIds.Contains(qt.Id));
+                remainingCourseQuestionTypes.Should().Be(0, "Post-cleanup assertion: Toàn bộ CourseQuestionTypes tạo trong test phải được dọn dẹp sạch sẽ.");
 
                 var remainingPracticeQuestions = await cleanupVerifyContext.PracticeQuestions
                     .CountAsync(q => _createdPracticeQuestionIds.Contains(q.Id));
@@ -451,11 +469,27 @@ public class PracticeOnDemandPostgreSqlIntegrationTests : IAsyncLifetime
         _createdPracticeQuestionIds.Add(draftQuestion.Id);
         _context!.PracticeQuestions.Add(draftQuestion);
 
+        // Tạo loại câu hỏi hợp lệ theo khóa ngoại phức hợp fk_exam_questions_question_type_course (MF-04 v3/v4.1)
+        var examQuestionType = new CourseQuestionType
+        {
+            Id = Guid.NewGuid(),
+            CourseId = course.Id,
+            Name = "Vấn đáp chuẩn",
+            DisplayOrder = 1,
+            IsActive = true,
+            CreatedBy = studentA.Id,
+            CreatedAt = DateTime.UtcNow,
+            UpdatedAt = DateTime.UtcNow
+        };
+        _createdCourseQuestionTypeIds.Add(examQuestionType.Id);
+        _context.CourseQuestionTypes.Add(examQuestionType);
+
         // Tạo câu hỏi trong exam_questions (kho thi thật)
         var examQuestion = new ExamQuestion
         {
             Id = Guid.NewGuid(),
             CourseId = course.Id,
+            QuestionTypeId = examQuestionType.Id,
             RubricId = approvedQuestion.RubricId,
             Title = "Câu hỏi thi thật tuyệt mật",
             Content = "Câu hỏi thi thật tuyệt mật",

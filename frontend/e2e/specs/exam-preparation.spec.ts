@@ -152,6 +152,69 @@ for (const viewport of [
         ])
       if (path === '/api/v1/official-exams/exam-sets') return json(papers)
       if (path.startsWith('/api/v1/exam-structures/')) return json(blue)
+      if (
+        path === `/api/v1/courses/${E2E_IDS.course}/official-blueprint/versions/${blue.id}` &&
+        method === 'GET'
+      ) {
+        return json({
+          id: blue.id,
+          courseId: E2E_IDS.course,
+          courseCode: 'PRN231',
+          name: blue.name,
+          structureKind: 'OFFICIAL',
+          version: 1,
+          parentStructureId: null,
+          totalQuestions: blue.totalQuestions,
+          easyCount: blue.easyCount,
+          mediumCount: blue.mediumCount,
+          hardCount: blue.hardCount,
+          durationMinutes: blue.durationMinutes,
+          requiredSetCount: prep.requiredSetCount,
+          isActive: true,
+          isReferenced: true,
+          createdBy: E2E_IDS.users.DepartmentHead,
+          createdAt: '2026-11-20T08:00:00Z',
+          sections: [
+            {
+              id: makeUuid('fe09', 1),
+              orderIndex: 1,
+              title: 'Phần 1 · Vấn đáp kiến trúc',
+              description: 'Kiểm tra nguyên lý và tình huống thực tế.',
+              durationMinutes: blue.durationMinutes,
+              hasStrictSlotTimers: false,
+              allowSlotCarryOver: false,
+              slots: [1, 2, 3].map((idx) => ({
+                id: makeUuid('fe10', idx),
+                sectionId: makeUuid('fe09', 1),
+                slotOrderInSection: idx,
+                globalOrderIndex: idx,
+                questionTypeId: makeUuid('fe11', 1),
+                questionTypeName: 'Vấn đáp chuẩn',
+                archetypeCode: 'ORAL_STANDARD',
+                cloId: E2E_IDS.clo1,
+                cloCode: 'CLO1',
+                difficulty: idx === 1 ? 'easy' : idx === 2 ? 'medium' : 'hard',
+                bloomLevel: 'Apply',
+                maxPoints: idx === 3 ? 4 : 3,
+                inputMode: 'VoiceWithTranscriptEdit',
+                transcriptBufferSeconds: 60,
+                hasFollowUp: false,
+                maxFollowUpQuestions: 0,
+                durationSeconds: null,
+                prepSeconds: null,
+                minSubItems: 0,
+                maxSubItems: 0,
+                contextSourceSlotId: null,
+                contextSourceGlobalOrderIndex: null,
+                gradingMode: 'TRANSCRIPT_RUBRIC',
+                maxAudioPlays: null,
+                allowNotepad: false,
+                keepStimulusVisible: true,
+              })),
+            },
+          ],
+        })
+      }
       if (method === 'GET' && path.endsWith('/similarity')) {
         const current = papers.find((p) => p.id === path.split('/').at(-2))!
         const comparedPaper = {
@@ -246,23 +309,19 @@ for (const viewport of [
     expect(decisions).toEqual([paperId])
     expect(page.url()).toBe(url)
     await drawer.getByRole('button', { name: 'Đóng bộ đề', exact: true }).click()
-    await page.getByRole('button', { name: 'Xem cấu trúc', exact: true }).click()
-    const dialog = page.getByRole('dialog', { name: 'Cấu trúc đề thi', exact: true })
-    await dialog.getByRole('button', { name: 'Tạo phiên bản mới', exact: true }).click()
-    const editing = page.getByRole('dialog', { name: 'Cấu hình đề thi', exact: true })
-    await editing.getByLabel('Tên cấu trúc', { exact: true }).fill('a'.repeat(200))
-    await expect.poll(() => editing.evaluate((e) => e.scrollWidth <= e.clientWidth + 2)).toBe(true)
-    await editing.getByRole('button', { name: 'Chọn CLO', exact: true }).click()
-    await expect(page.getByRole('dialog', { name: 'Chọn CLO', exact: true })).toBeVisible()
-    await page
-      .getByRole('dialog', { name: 'Chọn CLO', exact: true })
-      .getByRole('button', { name: 'Hủy', exact: true })
-      .click()
-    await expect(page.getByRole('dialog', { name: 'Cấu hình đề thi', exact: true })).toBeVisible()
-    await page
-      .getByRole('dialog', { name: 'Cấu hình đề thi', exact: true })
-      .getByRole('button', { name: 'Hủy', exact: true })
-      .click()
+    await page.getByRole('button', { name: 'Xem khung đề', exact: true }).click()
+    const dialog = page.getByRole('dialog', {
+      name: `Khung đề v1: ${blue.name}`,
+      exact: true,
+    })
+    await expect(dialog).toBeVisible()
+    await expect(dialog.getByText('Phần 1 · Vấn đáp kiến trúc')).toBeVisible()
+    await expect(
+      dialog.getByRole('link', { name: 'Chỉnh sửa tại Khung đề thi thật', exact: true }),
+    ).toHaveAttribute('href', `/department-head/courses/${E2E_IDS.course}?tab=blueprint`)
+    await expect.poll(() => dialog.evaluate((e) => e.scrollWidth <= e.clientWidth + 2)).toBe(true)
+    await dialog.getByRole('button', { name: 'Đóng', exact: true }).last().click()
+    await expect(dialog).toHaveCount(0)
     await expect
       .poll(() =>
         page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 2),

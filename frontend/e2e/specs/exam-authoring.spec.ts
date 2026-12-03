@@ -228,6 +228,26 @@ for (const viewport of [
         return json({ submittedCount: submitted.length })
       }
       if (path.endsWith('/history')) return json([])
+      if (path === `/api/v1/courses/${E2E_IDS.course}/authoring-assignments` && method === 'GET') {
+        return json([])
+      }
+      if (
+        path === `/api/v1/courses/${E2E_IDS.course}/official-blueprint/versions/${blueprint.id}` &&
+        method === 'GET'
+      ) {
+        return route.fulfill({
+          status: 404,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            status: 404,
+            title: 'Not Found',
+            detail: 'Cấu trúc phẳng chưa có phiên bản khung đề nhiều phần.',
+          }),
+        })
+      }
+      if (path === `/api/v1/courses/${E2E_IDS.course}/question-types` && method === 'GET') {
+        return json([])
+      }
       return route.fallback()
     })
     await page.goto(root)

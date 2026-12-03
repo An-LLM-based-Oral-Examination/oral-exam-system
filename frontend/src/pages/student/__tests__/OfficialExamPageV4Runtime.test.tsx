@@ -33,6 +33,24 @@ vi.mock('@/hooks/useAudioRecorder', () => ({
   useAudioRecorder: vi.fn(),
 }))
 
+function createMockAudioResponse(
+  content: string,
+  status = 200,
+  contentType = 'audio/mpeg',
+): Response {
+  const bytes = new TextEncoder().encode(content)
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    statusText: status === 200 ? 'OK' : '',
+    headers: new Headers({ 'content-type': contentType }),
+    blob: async () => new Blob([bytes], { type: contentType }),
+    arrayBuffer: async () =>
+      bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
+    text: async () => content,
+  } as unknown as Response
+}
+
 interface MockRecorderHandle {
   isRecording: boolean
   error: string | null
@@ -860,7 +878,7 @@ describe('OfficialExamPage MF-04 v4.1 Multi-Domain Kiosk Runtime', () => {
     const fetchSpy = vi
       .spyOn(globalThis, 'fetch')
       .mockResolvedValueOnce(
-        new Response(new Blob(['fake-mp3-bytes'], { type: 'audio/mpeg' }), { status: 200 }),
+        createMockAudioResponse('fake-mp3-bytes'),
       )
 
     const consumeDeferred = createDeferred<ConsumeSlotAudioPlayResponse>()
@@ -952,10 +970,8 @@ describe('OfficialExamPage MF-04 v4.1 Multi-Domain Kiosk Runtime', () => {
     vi.spyOn(kioskExamService, 'getTicketState').mockResolvedValue(makeTicketState(ticket))
 
     vi.spyOn(globalThis, 'fetch')
-      .mockResolvedValueOnce(new Response(null, { status: 403 }))
-      .mockResolvedValueOnce(
-        new Response(new Blob(['refreshed-mp3-bytes'], { type: 'audio/mpeg' }), { status: 200 }),
-      )
+      .mockResolvedValueOnce(createMockAudioResponse('', 403))
+      .mockResolvedValueOnce(createMockAudioResponse('refreshed-mp3-bytes'))
 
     const refreshMediaSpy = vi
       .spyOn(kioskExamService, 'refreshMediaUrls')
@@ -1002,7 +1018,7 @@ describe('OfficialExamPage MF-04 v4.1 Multi-Domain Kiosk Runtime', () => {
     vi.spyOn(kioskExamService, 'getCurrentTicket').mockResolvedValue(ticket)
     vi.spyOn(kioskExamService, 'getTicketState').mockResolvedValue(makeTicketState(ticket))
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(
-      new Response(new Blob(['mp3'], { type: 'audio/mpeg' }), { status: 200 }),
+      createMockAudioResponse('mp3'),
     )
 
     vi.mocked(transcribeSpeech)
@@ -1280,7 +1296,7 @@ describe('OfficialExamPage MF-04 v4.1 Multi-Domain Kiosk Runtime', () => {
     vi.spyOn(kioskExamService, 'getCurrentTicket').mockResolvedValue(ticket)
     vi.spyOn(kioskExamService, 'getTicketState').mockResolvedValue(makeTicketState(ticket))
     vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
-      new Response(new Blob(['brief-audio'], { type: 'audio/mpeg' }), { status: 200 }),
+      createMockAudioResponse('brief-audio'),
     )
 
     const authorizeSpy = vi.spyOn(kioskExamService, 'authorizeQuestionAudioUpload')
@@ -1422,12 +1438,8 @@ describe('OfficialExamPage MF-04 v4.1 Multi-Domain Kiosk Runtime', () => {
 
     const fetchSpy = vi
       .spyOn(globalThis, 'fetch')
-      .mockResolvedValueOnce(
-        new Response(new Blob(['old-corrupt-audio'], { type: 'audio/mpeg' }), { status: 200 }),
-      )
-      .mockResolvedValueOnce(
-        new Response(new Blob(['fresh-valid-audio'], { type: 'audio/mpeg' }), { status: 200 }),
-      )
+      .mockResolvedValueOnce(createMockAudioResponse('old-corrupt-audio'))
+      .mockResolvedValueOnce(createMockAudioResponse('fresh-valid-audio'))
 
     const refreshMediaSpy = vi
       .spyOn(kioskExamService, 'refreshMediaUrls')
@@ -1478,7 +1490,7 @@ describe('OfficialExamPage MF-04 v4.1 Multi-Domain Kiosk Runtime', () => {
     vi.spyOn(kioskExamService, 'getCurrentTicket').mockResolvedValueOnce(ticket)
     vi.spyOn(kioskExamService, 'getTicketState').mockResolvedValueOnce(makeTicketState(ticket))
     vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
-      new Response(new Blob(['mp3-bytes'], { type: 'audio/mpeg' }), { status: 200 }),
+      createMockAudioResponse('mp3-bytes'),
     )
     vi.spyOn(kioskExamService, 'consumeAudioPlay').mockRejectedValueOnce({
       response: {
@@ -1518,7 +1530,7 @@ describe('OfficialExamPage MF-04 v4.1 Multi-Domain Kiosk Runtime', () => {
       makeTicketState(ticketWithEmptySlotStates),
     )
     vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
-      new Response(new Blob(['mp3-bytes'], { type: 'audio/mpeg' }), { status: 200 }),
+      createMockAudioResponse('mp3-bytes'),
     )
     vi.spyOn(kioskExamService, 'consumeAudioPlay')
       .mockResolvedValueOnce({
@@ -1681,7 +1693,7 @@ describe('OfficialExamPage MF-04 v4.1 Multi-Domain Kiosk Runtime', () => {
       submittedQuestionItemIds: ['item-1'],
     })
     vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
-      new Response(new Blob(['mp3-bytes'], { type: 'audio/mpeg' }), { status: 200 }),
+      createMockAudioResponse('mp3-bytes'),
     )
 
     render(<OfficialExamPage />)
@@ -1832,7 +1844,7 @@ describe('OfficialExamPage MF-04 v4.1 Multi-Domain Kiosk Runtime', () => {
     vi.spyOn(kioskExamService, 'getCurrentTicket').mockResolvedValueOnce(ticket)
     vi.spyOn(kioskExamService, 'getTicketState').mockResolvedValueOnce(makeTicketState(ticket))
     vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
-      new Response(new Blob(['mp3-bytes'], { type: 'audio/mpeg' }), { status: 200 }),
+      createMockAudioResponse('mp3-bytes'),
     )
 
     const consumeSpy = vi.spyOn(kioskExamService, 'consumeAudioPlay').mockResolvedValueOnce({
@@ -2034,12 +2046,8 @@ describe('OfficialExamPage MF-04 v4.1 Multi-Domain Kiosk Runtime', () => {
     vi.spyOn(kioskExamService, 'getCurrentTicket').mockResolvedValueOnce(ticket)
     vi.spyOn(kioskExamService, 'getTicketState').mockResolvedValueOnce(makeTicketState(ticket))
     vi.spyOn(globalThis, 'fetch')
-      .mockResolvedValueOnce(
-        new Response(new Blob(['initial-audio'], { type: 'audio/mpeg' }), { status: 200 }),
-      )
-      .mockResolvedValueOnce(
-        new Response(new Blob(['refreshed-audio'], { type: 'audio/mpeg' }), { status: 200 }),
-      )
+      .mockResolvedValueOnce(createMockAudioResponse('initial-audio'))
+      .mockResolvedValueOnce(createMockAudioResponse('refreshed-audio'))
 
     const pauseSpy = vi
       .spyOn(HTMLMediaElement.prototype, 'pause')

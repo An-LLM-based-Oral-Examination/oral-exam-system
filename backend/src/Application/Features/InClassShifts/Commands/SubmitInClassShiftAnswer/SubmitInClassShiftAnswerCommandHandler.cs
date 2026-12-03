@@ -71,50 +71,60 @@ public sealed class SubmitInClassShiftAnswerCommandHandler(
         SubmitInClassShiftAnswerCommand request,
         CancellationToken cancellationToken)
     {
-        var shift = await context.InClassExamShifts
-            .Include(s => s.Class)
-                .ThenInclude(c => c.Course)
-            .Include(s => s.Class)
-                .ThenInclude(c => c.CourseOffering)
-            .FirstOrDefaultAsync(s => s.Id == request.ShiftId, cancellationToken);
+        var effectiveFollowUpIndex = request.IsFollowUp ? request.FollowUpIndex : 0;
 
-        if (shift is null)
+        // Gộp 4 lượt đọc (Shift+Class/Course/Offering, Participant, ExistingSubmission, PracticeQuestion)
+        // vào 1 NpgsqlBatch round-trip duy nhất (không track EF ChangeTracker trên PostgreSQL).
+        var snapshot = await context.LoadInClassSubmissionSnapshotAsync(
+            request.ShiftId,
+            request.StudentId,
+            request.QuestionId,
+            effectiveFollowUpIndex,
+            cancellationToken);
+
+        if (snapshot is null)
         {
             return Failure(InClassShiftErrors.ShiftNotFound);
         }
 
-        if (!InClassShiftAcademicContext.IsOperational(shift.Class))
+        if (!snapshot.ClassIsOperational)
         {
             return Failure(InClassShiftErrors.ClassNotFound);
         }
 
         var utcNow = DateTime.UtcNow;
-        if (InClassShiftLifecycle.TryCloseIfDue(shift, utcNow))
+        var shiftStatus = snapshot.Status;
+        var shiftUpdatedAt = snapshot.UpdatedAt;
+        if (!snapshot.IsLocked && InClassShiftLifecycle.IsClosable(shiftStatus) && utcNow >= snapshot.EndTime)
         {
-            await context.SaveChangesAsync(cancellationToken);
+            var trackedShift = await context.InClassExamShifts
+                .FirstOrDefaultAsync(s => s.Id == snapshot.ShiftId, cancellationToken);
+            if (trackedShift is not null && InClassShiftLifecycle.TryCloseIfDue(trackedShift, utcNow))
+            {
+                await context.SaveChangesAsync(cancellationToken);
+                shiftStatus = trackedShift.Status;
+                shiftUpdatedAt = trackedShift.UpdatedAt;
+            }
         }
 
-        var closed = shift.Status is "CLOSED" or "ENDED";
-        if (shift.IsLocked || shift.Status == "FINALIZED")
+        var closed = shiftStatus is "CLOSED" or "ENDED";
+        if (snapshot.IsLocked || shiftStatus == "FINALIZED")
         {
             return Failure(InClassShiftErrors.ShiftLocked);
         }
 
-        if (closed && !InClassShiftLifecycle.CanAcceptLateAnswer(shift, utcNow))
+        var canAcceptLateAnswer = closed && (utcNow - (shiftUpdatedAt ?? snapshot.EndTime) <= InClassShiftLifecycle.ClosedAnswerGrace);
+        if (closed && !canAcceptLateAnswer)
         {
             return Failure(InClassShiftErrors.ShiftClosed);
         }
 
-        if (!closed && shift.Status != "IN_PROGRESS")
+        if (!closed && shiftStatus != "IN_PROGRESS")
         {
             return Failure(InClassShiftErrors.ShiftNotOpen);
         }
 
-        var participant = await context.InClassShiftParticipants
-            .FirstOrDefaultAsync(
-                p => p.ShiftId == shift.Id && p.StudentId == request.StudentId,
-                cancellationToken);
-
+        var participant = snapshot.Participant;
         if (participant is null)
         {
             return Failure(InClassShiftErrors.ParticipantNotFound);
@@ -131,7 +141,11 @@ public sealed class SubmitInClassShiftAnswerCommandHandler(
         }
 
         // Kẹp hạn chót cá nhân theo Min(JoinedAt + ExamDurationMinutes, shift.EndTime) + ClosedAnswerGrace (2 phút).
-        if (InClassShiftLifecycle.IsPersonalExamAnswerWindowExpired(participant, shift, utcNow))
+        var personalEndsAt = InClassShiftLifecycle.GetPersonalExamEndsAt(
+            participant.JoinedAt,
+            snapshot.ExamDurationMinutes,
+            snapshot.EndTime);
+        if (utcNow > personalEndsAt.Add(InClassShiftLifecycle.ClosedAnswerGrace))
         {
             return new SubmissionMutationOutcome(
                 Result<SubmitInClassAnswerResponse>.Failure(InClassShiftErrors.ExamTimeExpired),
@@ -143,18 +157,17 @@ public sealed class SubmitInClassShiftAnswerCommandHandler(
             return Failure(InClassShiftErrors.InvalidFollowUpRequest);
         }
 
-        if (request.IsFollowUp && (!shift.HasFollowUp || shift.MaxFollowUpQuestions <= 0))
+        if (request.IsFollowUp && (!snapshot.HasFollowUp || snapshot.MaxFollowUpQuestions <= 0))
         {
             return Failure(InClassShiftErrors.FollowUpDisabled);
         }
 
         if (request.IsFollowUp &&
-            (request.FollowUpIndex < 1 || request.FollowUpIndex > shift.MaxFollowUpQuestions))
+            (request.FollowUpIndex < 1 || request.FollowUpIndex > snapshot.MaxFollowUpQuestions))
         {
             return Failure(InClassShiftErrors.InvalidFollowUpIndex);
         }
 
-        InClassExamSubmission? followUpParent = null;
         if (request.IsFollowUp)
         {
             if (!request.ParentSubmissionId.HasValue)
@@ -162,11 +175,11 @@ public sealed class SubmitInClassShiftAnswerCommandHandler(
                 return Failure(InClassShiftErrors.InvalidFollowUpParent);
             }
 
-            followUpParent = await context.InClassExamSubmissions
+            var followUpParent = await context.InClassExamSubmissions
                 .AsNoTracking()
                 .FirstOrDefaultAsync(s =>
                     s.Id == request.ParentSubmissionId.Value &&
-                    s.ShiftId == shift.Id &&
+                    s.ShiftId == snapshot.ShiftId &&
                     s.StudentId == request.StudentId &&
                     s.QuestionId == request.QuestionId,
                     cancellationToken);
@@ -179,17 +192,8 @@ public sealed class SubmitInClassShiftAnswerCommandHandler(
             }
         }
 
-        int effectiveFollowUpIndex = request.IsFollowUp ? request.FollowUpIndex : 0;
-
         // 1. Chặn nộp trùng lặp cùng 1 câu hỏi / lượt follow-up trong cùng 1 ca thi
-        var existingSubmission = await context.InClassExamSubmissions
-            .FirstOrDefaultAsync(
-                s => s.ShiftId == shift.Id &&
-                     s.StudentId == request.StudentId &&
-                     s.QuestionId == request.QuestionId &&
-                     s.FollowUpIndex == effectiveFollowUpIndex,
-                cancellationToken);
-
+        var existingSubmission = snapshot.ExistingSubmission;
         var normalizedTranscript = request.TranscriptText.Trim();
         if (existingSubmission is not null)
         {
@@ -234,16 +238,7 @@ public sealed class SubmitInClassShiftAnswerCommandHandler(
         }
 
         // 3. Kiểm tra câu hỏi nộp lên bắt buộc phải tồn tại, đã được duyệt (APPROVED) trong PracticeQuestions của môn học (cô lập R8)
-        var isValidQuestion = await context.PracticeQuestions
-            .AsNoTracking()
-            .AnyAsync(q => q.Id == request.QuestionId &&
-                           q.CourseId == shift.Class.CourseId &&
-                           q.ApprovalStatus == ApprovalStatus.Approved &&
-                           q.IsActive &&
-                           !q.IsDeleted,
-                cancellationToken);
-
-        if (!isValidQuestion)
+        if (!snapshot.IsValidQuestion)
         {
             return Failure(InClassShiftErrors.InvalidCourseQuestion);
         }
@@ -252,7 +247,7 @@ public sealed class SubmitInClassShiftAnswerCommandHandler(
         var submission = new InClassExamSubmission
         {
             Id = Guid.NewGuid(),
-            ShiftId = shift.Id,
+            ShiftId = snapshot.ShiftId,
             StudentId = request.StudentId,
             QuestionId = request.QuestionId,
             IsFollowUp = request.IsFollowUp,
@@ -263,20 +258,19 @@ public sealed class SubmitInClassShiftAnswerCommandHandler(
             SubmittedAt = utcNow
         };
 
-        context.InClassExamSubmissions.Add(submission);
-
-        var followUpEnabled = shift.HasFollowUp && shift.MaxFollowUpQuestions > 0;
-        var currentTurnRequiresFollowUp = followUpEnabled && effectiveFollowUpIndex < shift.MaxFollowUpQuestions;
+        var followUpEnabled = snapshot.HasFollowUp && snapshot.MaxFollowUpQuestions > 0;
+        var currentTurnRequiresFollowUp = followUpEnabled && effectiveFollowUpIndex < snapshot.MaxFollowUpQuestions;
+        string nextParticipantStatus;
 
         if (assignedQuestionIds.Count <= 1)
         {
-            participant.Status = currentTurnRequiresFollowUp ? "IN_PROGRESS" : "SUBMITTED";
+            nextParticipantStatus = currentTurnRequiresFollowUp ? "IN_PROGRESS" : "SUBMITTED";
         }
         else
         {
             var existingStudentSubs = await context.InClassExamSubmissions
                 .AsNoTracking()
-                .Where(s => s.ShiftId == shift.Id && s.StudentId == request.StudentId)
+                .Where(s => s.ShiftId == snapshot.ShiftId && s.StudentId == request.StudentId)
                 .Select(s => new
                 {
                     s.QuestionId,
@@ -318,7 +312,7 @@ public sealed class SubmitInClassShiftAnswerCommandHandler(
                     }
 
                     var latestTurn = qTurns.OrderByDescending(t => t.FollowUpIndex).First();
-                    if (latestTurn.FollowUpIndex >= shift.MaxFollowUpQuestions)
+                    if (latestTurn.FollowUpIndex >= snapshot.MaxFollowUpQuestions)
                     {
                         continue;
                     }
@@ -334,24 +328,27 @@ public sealed class SubmitInClassShiftAnswerCommandHandler(
                 }
             }
 
-            if (allMainSubmitted && !currentTurnRequiresFollowUp && !anyQuestionHasPendingFollowUpWork)
-            {
-                participant.Status = "SUBMITTED";
-            }
-            else
-            {
-                participant.Status = "IN_PROGRESS";
-            }
+            nextParticipantStatus = (allMainSubmitted && !currentTurnRequiresFollowUp && !anyQuestionHasPendingFollowUpWork)
+                ? "SUBMITTED"
+                : "IN_PROGRESS";
         }
 
-        await context.SaveChangesAsync(cancellationToken);
+        var updatedParticipantStatus = string.Equals(participant.Status, nextParticipantStatus, StringComparison.Ordinal)
+            ? null
+            : nextParticipantStatus;
+
+        await context.PersistInClassSubmissionAtomicAsync(
+            submission,
+            participant,
+            updatedParticipantStatus,
+            cancellationToken);
 
 
         // Đẩy vào hàng đợi BoundedChannel (1,000 slots RAM) để GradingQueueWorker chấm ngầm bất đồng bộ
         var gradingTask = new GradingTask
         {
             AnswerId = submission.Id,
-            SessionId = shift.Id,
+            SessionId = snapshot.ShiftId,
             StudentId = request.StudentId,
             QuestionId = request.QuestionId,
             AnswerText = submission.Transcript,
@@ -363,7 +360,7 @@ public sealed class SubmitInClassShiftAnswerCommandHandler(
 
         var response = new SubmitInClassAnswerResponse(
             submission.Id,
-            shift.Id,
+            snapshot.ShiftId,
             request.StudentId,
             request.QuestionId,
             submission.Status,
