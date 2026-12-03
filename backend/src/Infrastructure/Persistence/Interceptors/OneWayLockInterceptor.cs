@@ -1,13 +1,16 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
 using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.EntityFrameworkCore.Metadata;
 using OralExamination.Domain.Common;
 using OralExamination.Domain.Entities;
 using OralExamination.Domain.Enums;
 using OralExamination.Domain.Exceptions;
+using OralExamination.Infrastructure.Persistence;
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -15,6 +18,32 @@ namespace OralExamination.Infrastructure.Persistence.Interceptors;
 
 public class OneWayLockInterceptor : SaveChangesInterceptor
 {
+    private static readonly ConditionalWeakTable<IModel, Func<OralExamDbContext, Guid, Guid, CancellationToken, Task<bool>>>
+        HasLockedInClassShiftAsyncByModel = new();
+
+    private static readonly ConditionalWeakTable<IModel, Func<OralExamDbContext, Guid, Guid, bool>>
+        HasLockedInClassShiftSyncByModel = new();
+
+    private static Func<OralExamDbContext, Guid, Guid, CancellationToken, Task<bool>> GetHasLockedInClassShiftAsync(OralExamDbContext context) =>
+        HasLockedInClassShiftAsyncByModel.GetValue(
+            context.Model,
+            static _ => EF.CompileAsyncQuery(
+                (OralExamDbContext ctx, Guid shiftId, Guid participantId, CancellationToken ct) =>
+                    ctx.InClassExamShifts.AsNoTracking().Any(shift =>
+                        shift.IsLocked && (
+                            shift.Id == shiftId
+                            || ctx.InClassShiftParticipants.Any(part => part.Id == participantId && part.ShiftId == shift.Id)))));
+
+    private static Func<OralExamDbContext, Guid, Guid, bool> GetHasLockedInClassShiftSync(OralExamDbContext context) =>
+        HasLockedInClassShiftSyncByModel.GetValue(
+            context.Model,
+            static _ => EF.CompileQuery(
+                (OralExamDbContext ctx, Guid shiftId, Guid participantId) =>
+                    ctx.InClassExamShifts.AsNoTracking().Any(shift =>
+                        shift.IsLocked && (
+                            shift.Id == shiftId
+                            || ctx.InClassShiftParticipants.Any(part => part.Id == participantId && part.ShiftId == shift.Id)))));
+
     public override InterceptionResult<int> SavingChanges(DbContextEventData eventData, InterceptionResult<int> result)
     {
         EnforceLock(eventData.Context);
@@ -37,9 +66,29 @@ public class OneWayLockInterceptor : SaveChangesInterceptor
             return;
         }
 
-        ValidateLockableEntities(context);
-        var plan = BuildAggregateLockPlan(context);
-        EnforceLockedAggregateChildrenSync(context, plan);
+        // EF Core gọi SavingChanges TRƯỚC DetectChanges(): chạy đúng 1 lần rồi tắt tạm để các vòng quét Entries() không chạy lại 17 lần.
+        var autoDetectChanges = context.ChangeTracker.AutoDetectChangesEnabled;
+        context.ChangeTracker.AutoDetectChangesEnabled = false;
+        try
+        {
+            if (autoDetectChanges)
+            {
+                context.ChangeTracker.DetectChanges();
+            }
+
+            if (TryEnforceFastPathSync(context))
+            {
+                return;
+            }
+
+            ValidateLockableEntities(context);
+            var plan = BuildAggregateLockPlan(context);
+            EnforceLockedAggregateChildrenSync(context, plan);
+        }
+        finally
+        {
+            context.ChangeTracker.AutoDetectChangesEnabled = autoDetectChanges;
+        }
     }
 
     private static async Task EnforceLockAsync(DbContext? context, CancellationToken cancellationToken)
@@ -49,9 +98,305 @@ public class OneWayLockInterceptor : SaveChangesInterceptor
             return;
         }
 
-        ValidateLockableEntities(context);
-        var plan = BuildAggregateLockPlan(context);
-        await EnforceLockedAggregateChildrenAsync(context, plan, cancellationToken);
+        // EF Core gọi SavingChangesAsync TRƯỚC DetectChanges(): chạy đúng 1 lần rồi tắt tạm để các vòng quét Entries() không chạy lại 17 lần.
+        var autoDetectChanges = context.ChangeTracker.AutoDetectChangesEnabled;
+        context.ChangeTracker.AutoDetectChangesEnabled = false;
+        try
+        {
+            if (autoDetectChanges)
+            {
+                context.ChangeTracker.DetectChanges();
+            }
+
+            if (await TryEnforceFastPathAsync(context, cancellationToken))
+            {
+                return;
+            }
+
+            ValidateLockableEntities(context);
+            var plan = BuildAggregateLockPlan(context);
+            await EnforceLockedAggregateChildrenAsync(context, plan, cancellationToken);
+        }
+        finally
+        {
+            context.ChangeTracker.AutoDetectChangesEnabled = autoDetectChanges;
+        }
+    }
+
+    private static bool TryExtractInClassChildOnlyScope(
+        DbContext context,
+        out bool hasAnyDirtyEntries,
+        out Guid singleShiftId,
+        out Guid singleParticipantId,
+        out bool isSingleShiftSingleParticipant,
+        out HashSet<Guid>? shiftIds,
+        out HashSet<Guid>? subIds,
+        out HashSet<Guid>? partIds)
+    {
+        hasAnyDirtyEntries = false;
+        singleShiftId = Guid.Empty;
+        singleParticipantId = Guid.Empty;
+        isSingleShiftSingleParticipant = false;
+        shiftIds = null;
+        subIds = null;
+        partIds = null;
+
+        var hasSingleShift = false;
+        var hasSinglePart = false;
+        var hasMultipleOrComplex = false;
+
+        foreach (var entry in context.ChangeTracker.Entries())
+        {
+            if (entry.State is not (EntityState.Added or EntityState.Modified or EntityState.Deleted))
+            {
+                continue;
+            }
+
+            hasAnyDirtyEntries = true;
+
+            if (entry.Entity is InClassExamSubmission sub)
+            {
+                if (!hasSingleShift)
+                {
+                    singleShiftId = sub.ShiftId;
+                    hasSingleShift = true;
+                }
+                else if (singleShiftId != sub.ShiftId)
+                {
+                    hasMultipleOrComplex = true;
+                }
+
+                if (entry.State is EntityState.Modified or EntityState.Deleted)
+                {
+                    hasMultipleOrComplex = true;
+                    shiftIds ??= new HashSet<Guid> { singleShiftId };
+                    shiftIds.Add(sub.ShiftId);
+                    if (entry.Property(nameof(InClassExamSubmission.ShiftId)).OriginalValue is Guid originalShiftId)
+                    {
+                        shiftIds.Add(originalShiftId);
+                    }
+
+                    if (sub.Id != Guid.Empty)
+                    {
+                        subIds ??= new HashSet<Guid>();
+                        subIds.Add(sub.Id);
+                    }
+                }
+                else if (hasMultipleOrComplex)
+                {
+                    shiftIds ??= new HashSet<Guid> { singleShiftId };
+                    shiftIds.Add(sub.ShiftId);
+                }
+
+                continue;
+            }
+
+            if (entry.Entity is InClassShiftParticipant part)
+            {
+                if (!hasSingleShift)
+                {
+                    singleShiftId = part.ShiftId;
+                    hasSingleShift = true;
+                }
+                else if (singleShiftId != part.ShiftId)
+                {
+                    hasMultipleOrComplex = true;
+                }
+
+                if (entry.State is EntityState.Modified or EntityState.Deleted)
+                {
+                    var originalShiftId = entry.Property(nameof(InClassShiftParticipant.ShiftId)).OriginalValue is Guid orig
+                        ? orig
+                        : part.ShiftId;
+                    if (originalShiftId != singleShiftId)
+                    {
+                        hasMultipleOrComplex = true;
+                    }
+
+                    if (part.Id != Guid.Empty)
+                    {
+                        if (!hasSinglePart)
+                        {
+                            singleParticipantId = part.Id;
+                            hasSinglePart = true;
+                        }
+                        else if (singleParticipantId != part.Id)
+                        {
+                            hasMultipleOrComplex = true;
+                        }
+                    }
+
+                    if (hasMultipleOrComplex)
+                    {
+                        shiftIds ??= new HashSet<Guid> { singleShiftId };
+                        shiftIds.Add(part.ShiftId);
+                        shiftIds.Add(originalShiftId);
+                        if (hasSinglePart)
+                        {
+                            partIds ??= new HashSet<Guid> { singleParticipantId };
+                        }
+                        if (part.Id != Guid.Empty)
+                        {
+                            partIds ??= new HashSet<Guid>();
+                            partIds.Add(part.Id);
+                        }
+                    }
+                }
+                else if (hasMultipleOrComplex)
+                {
+                    shiftIds ??= new HashSet<Guid> { singleShiftId };
+                    shiftIds.Add(part.ShiftId);
+                }
+
+                continue;
+            }
+
+            return false;
+        }
+
+        if (!hasAnyDirtyEntries)
+        {
+            return true;
+        }
+
+        if (!hasMultipleOrComplex && hasSingleShift && hasSinglePart)
+        {
+            isSingleShiftSingleParticipant = true;
+            return true;
+        }
+
+        if (hasSingleShift)
+        {
+            shiftIds ??= new HashSet<Guid> { singleShiftId };
+        }
+        if (hasSinglePart)
+        {
+            partIds ??= new HashSet<Guid> { singleParticipantId };
+        }
+
+        return true;
+    }
+
+    private static bool TryEnforceFastPathSync(DbContext context)
+    {
+        if (!TryExtractInClassChildOnlyScope(
+            context,
+            out var hasAnyDirtyEntries,
+            out var singleShiftId,
+            out var singleParticipantId,
+            out var isSingleShiftSingleParticipant,
+            out var shiftIdsSet,
+            out var subIdsSet,
+            out var partIdsSet))
+        {
+            return false;
+        }
+
+        if (!hasAnyDirtyEntries)
+        {
+            return true;
+        }
+
+        if (isSingleShiftSingleParticipant)
+        {
+            var hasLockedSingle = context is OralExamDbContext oralCtx && oralCtx.Database.IsRelational()
+                ? GetHasLockedInClassShiftSync(oralCtx)(oralCtx, singleShiftId, singleParticipantId)
+                : context.Set<InClassExamShift>()
+                    .AsNoTracking()
+                    .Any(shift => shift.IsLocked && (
+                        shift.Id == singleShiftId
+                        || context.Set<InClassShiftParticipant>().Any(part => part.Id == singleParticipantId && part.ShiftId == shift.Id)));
+
+            if (hasLockedSingle)
+            {
+                throw CreateLockException("in-class exam grade aggregate");
+            }
+
+            return true;
+        }
+
+        var hasShiftCheck = shiftIdsSet is { Count: > 0 };
+        var hasSubCheck = subIdsSet is { Count: > 0 };
+        var hasPartCheck = partIdsSet is { Count: > 0 };
+        var shiftIds = hasShiftCheck ? shiftIdsSet!.ToList() : new List<Guid>();
+        var subIds = hasSubCheck ? subIdsSet!.ToList() : new List<Guid>();
+        var partIds = hasPartCheck ? partIdsSet!.ToList() : new List<Guid>();
+
+        var hasLocked = context.Set<InClassExamShift>()
+            .AsNoTracking()
+            .Any(shift => shift.IsLocked && (
+                (hasShiftCheck && shiftIds.Contains(shift.Id))
+                || (hasSubCheck && context.Set<InClassExamSubmission>().Any(sub => subIds.Contains(sub.Id) && sub.ShiftId == shift.Id))
+                || (hasPartCheck && context.Set<InClassShiftParticipant>().Any(part => partIds.Contains(part.Id) && part.ShiftId == shift.Id))));
+
+        if (hasLocked)
+        {
+            throw CreateLockException("in-class exam grade aggregate");
+        }
+
+        return true;
+    }
+
+    private static async Task<bool> TryEnforceFastPathAsync(DbContext context, CancellationToken cancellationToken)
+    {
+        if (!TryExtractInClassChildOnlyScope(
+            context,
+            out var hasAnyDirtyEntries,
+            out var singleShiftId,
+            out var singleParticipantId,
+            out var isSingleShiftSingleParticipant,
+            out var shiftIdsSet,
+            out var subIdsSet,
+            out var partIdsSet))
+        {
+            return false;
+        }
+
+        if (!hasAnyDirtyEntries)
+        {
+            return true;
+        }
+
+        if (isSingleShiftSingleParticipant)
+        {
+            var hasLockedSingle = context is OralExamDbContext oralCtx && oralCtx.Database.IsRelational()
+                ? await GetHasLockedInClassShiftAsync(oralCtx)(oralCtx, singleShiftId, singleParticipantId, cancellationToken)
+                : await context.Set<InClassExamShift>()
+                    .AsNoTracking()
+                    .AnyAsync(shift => shift.IsLocked && (
+                        shift.Id == singleShiftId
+                        || context.Set<InClassShiftParticipant>().Any(part => part.Id == singleParticipantId && part.ShiftId == shift.Id)),
+                        cancellationToken);
+
+            if (hasLockedSingle)
+            {
+                throw CreateLockException("in-class exam grade aggregate");
+            }
+
+            return true;
+        }
+
+        var hasShiftCheck = shiftIdsSet is { Count: > 0 };
+        var hasSubCheck = subIdsSet is { Count: > 0 };
+        var hasPartCheck = partIdsSet is { Count: > 0 };
+        var shiftIds = hasShiftCheck ? shiftIdsSet!.ToList() : new List<Guid>();
+        var subIds = hasSubCheck ? subIdsSet!.ToList() : new List<Guid>();
+        var partIds = hasPartCheck ? partIdsSet!.ToList() : new List<Guid>();
+
+        var hasLocked = await context.Set<InClassExamShift>()
+            .AsNoTracking()
+            .AnyAsync(shift => shift.IsLocked && (
+                (hasShiftCheck && shiftIds.Contains(shift.Id))
+                || (hasSubCheck && context.Set<InClassExamSubmission>().Any(sub => subIds.Contains(sub.Id) && sub.ShiftId == shift.Id))
+                || (hasPartCheck && context.Set<InClassShiftParticipant>().Any(part => partIds.Contains(part.Id) && part.ShiftId == shift.Id))),
+                cancellationToken);
+
+        if (hasLocked)
+        {
+            throw CreateLockException("in-class exam grade aggregate");
+        }
+
+        return true;
     }
 
     private static void ValidateLockableEntities(DbContext context)
@@ -954,34 +1299,21 @@ public class OneWayLockInterceptor : SaveChangesInterceptor
             plan.CandidateInClassSubmissionIds.UnionWith(plan.MutatedInClassSubmissionIds);
         }
 
-        if (plan.CandidateInClassSubmissionIds.Count > 0)
+        var hasInClassShiftCheck = plan.CandidateInClassShiftIds.Count > 0;
+        var hasInClassSubCheck = plan.CandidateInClassSubmissionIds.Count > 0;
+        var hasInClassPartCheck = plan.MutatedInClassParticipantIds.Count > 0;
+        if (hasInClassShiftCheck || hasInClassSubCheck || hasInClassPartCheck)
         {
-            var persistedSubIds = plan.CandidateInClassSubmissionIds.ToList();
-            var persistedSubShiftIds = context.Set<InClassExamSubmission>()
-                .AsNoTracking()
-                .Where(sub => persistedSubIds.Contains(sub.Id))
-                .Select(sub => sub.ShiftId)
-                .ToList();
-            plan.CandidateInClassShiftIds.UnionWith(persistedSubShiftIds);
-        }
+            var shiftIds = hasInClassShiftCheck ? plan.CandidateInClassShiftIds.ToList() : new List<Guid>();
+            var subIds = hasInClassSubCheck ? plan.CandidateInClassSubmissionIds.ToList() : new List<Guid>();
+            var partIds = hasInClassPartCheck ? plan.MutatedInClassParticipantIds.ToList() : new List<Guid>();
 
-        if (plan.MutatedInClassParticipantIds.Count > 0)
-        {
-            var persistedPartIds = plan.MutatedInClassParticipantIds.ToList();
-            var persistedPartShiftIds = context.Set<InClassShiftParticipant>()
-                .AsNoTracking()
-                .Where(part => persistedPartIds.Contains(part.Id))
-                .Select(part => part.ShiftId)
-                .ToList();
-            plan.CandidateInClassShiftIds.UnionWith(persistedPartShiftIds);
-        }
-
-        if (plan.CandidateInClassShiftIds.Count > 0)
-        {
-            var shiftIds = plan.CandidateInClassShiftIds.ToList();
             var hasLockedInClassShift = context.Set<InClassExamShift>()
                 .AsNoTracking()
-                .Any(shift => shiftIds.Contains(shift.Id) && shift.IsLocked);
+                .Any(shift => shift.IsLocked && (
+                    (hasInClassShiftCheck && shiftIds.Contains(shift.Id))
+                    || (hasInClassSubCheck && context.Set<InClassExamSubmission>().Any(sub => subIds.Contains(sub.Id) && sub.ShiftId == shift.Id))
+                    || (hasInClassPartCheck && context.Set<InClassShiftParticipant>().Any(part => partIds.Contains(part.Id) && part.ShiftId == shift.Id))));
 
             if (hasLockedInClassShift)
             {
@@ -1360,34 +1692,22 @@ public class OneWayLockInterceptor : SaveChangesInterceptor
             plan.CandidateInClassSubmissionIds.UnionWith(plan.MutatedInClassSubmissionIds);
         }
 
-        if (plan.CandidateInClassSubmissionIds.Count > 0)
+        var hasInClassShiftCheck = plan.CandidateInClassShiftIds.Count > 0;
+        var hasInClassSubCheck = plan.CandidateInClassSubmissionIds.Count > 0;
+        var hasInClassPartCheck = plan.MutatedInClassParticipantIds.Count > 0;
+        if (hasInClassShiftCheck || hasInClassSubCheck || hasInClassPartCheck)
         {
-            var persistedSubIds = plan.CandidateInClassSubmissionIds.ToList();
-            var persistedSubShiftIds = await context.Set<InClassExamSubmission>()
-                .AsNoTracking()
-                .Where(sub => persistedSubIds.Contains(sub.Id))
-                .Select(sub => sub.ShiftId)
-                .ToListAsync(cancellationToken);
-            plan.CandidateInClassShiftIds.UnionWith(persistedSubShiftIds);
-        }
+            var shiftIds = hasInClassShiftCheck ? plan.CandidateInClassShiftIds.ToList() : new List<Guid>();
+            var subIds = hasInClassSubCheck ? plan.CandidateInClassSubmissionIds.ToList() : new List<Guid>();
+            var partIds = hasInClassPartCheck ? plan.MutatedInClassParticipantIds.ToList() : new List<Guid>();
 
-        if (plan.MutatedInClassParticipantIds.Count > 0)
-        {
-            var persistedPartIds = plan.MutatedInClassParticipantIds.ToList();
-            var persistedPartShiftIds = await context.Set<InClassShiftParticipant>()
-                .AsNoTracking()
-                .Where(part => persistedPartIds.Contains(part.Id))
-                .Select(part => part.ShiftId)
-                .ToListAsync(cancellationToken);
-            plan.CandidateInClassShiftIds.UnionWith(persistedPartShiftIds);
-        }
-
-        if (plan.CandidateInClassShiftIds.Count > 0)
-        {
-            var shiftIds = plan.CandidateInClassShiftIds.ToList();
             var hasLockedInClassShift = await context.Set<InClassExamShift>()
                 .AsNoTracking()
-                .AnyAsync(shift => shiftIds.Contains(shift.Id) && shift.IsLocked, cancellationToken);
+                .AnyAsync(shift => shift.IsLocked && (
+                    (hasInClassShiftCheck && shiftIds.Contains(shift.Id))
+                    || (hasInClassSubCheck && context.Set<InClassExamSubmission>().Any(sub => subIds.Contains(sub.Id) && sub.ShiftId == shift.Id))
+                    || (hasInClassPartCheck && context.Set<InClassShiftParticipant>().Any(part => partIds.Contains(part.Id) && part.ShiftId == shift.Id))),
+                    cancellationToken);
 
             if (hasLockedInClassShift)
             {

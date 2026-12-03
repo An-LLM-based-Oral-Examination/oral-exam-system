@@ -43,7 +43,7 @@ public static class DependencyInjection
             connectionString = EnsureHighConcurrencyPostgresPool(connectionString);
         }
 
-        services.AddScoped<OralExamination.Infrastructure.Persistence.Interceptors.OneWayLockInterceptor>();
+        services.AddSingleton<OralExamination.Infrastructure.Persistence.Interceptors.OneWayLockInterceptor>();
 
         services.AddDbContext<OralExamDbContext>((sp, options) =>
         {

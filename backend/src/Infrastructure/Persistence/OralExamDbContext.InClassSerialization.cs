@@ -1,10 +1,130 @@
 using System.Data;
+using System.Runtime.CompilerServices;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata;
+using OralExamination.Application.Common.Interfaces;
+using OralExamination.Domain.Enums;
 
 namespace OralExamination.Infrastructure.Persistence;
 
 public partial class OralExamDbContext
 {
+    private static readonly ConditionalWeakTable<IModel, Func<OralExamDbContext, Guid, Guid, Guid, int, CancellationToken, Task<InClassSubmissionSnapshot?>>>
+        LoadInClassSubmissionSnapshotByModel = new();
+
+    private static Func<OralExamDbContext, Guid, Guid, Guid, int, CancellationToken, Task<InClassSubmissionSnapshot?>> GetLoadInClassSubmissionSnapshotCompiledAsync(
+        OralExamDbContext context) =>
+        LoadInClassSubmissionSnapshotByModel.GetValue(
+            context.Model,
+            static _ => EF.CompileAsyncQuery(
+                (OralExamDbContext ctx, Guid shiftId, Guid studentId, Guid questionId, int followUpIndex, CancellationToken ct) =>
+                    ctx.InClassExamShifts
+                        .Where(s => s.Id == shiftId)
+                        .Select(s => new InClassSubmissionSnapshot
+                        {
+                            ShiftId = s.Id,
+                            Status = s.Status,
+                            IsLocked = s.IsLocked,
+                            EndTime = s.EndTime,
+                            ExamDurationMinutes = s.ExamDurationMinutes,
+                            HasFollowUp = s.HasFollowUp,
+                            MaxFollowUpQuestions = s.MaxFollowUpQuestions,
+                            UpdatedAt = s.UpdatedAt,
+                            ClassIsOperational = s.Class != null
+                                && s.Class.IsActive
+                                && s.Class.Course != null
+                                && s.Class.Course.IsActive
+                                && (s.Class.CourseOffering == null || s.Class.CourseOffering.IsEnabled),
+                            Participant = ctx.InClassShiftParticipants
+                                .FirstOrDefault(p => p.ShiftId == s.Id && p.StudentId == studentId),
+                            ExistingSubmission = ctx.InClassExamSubmissions
+                                .Where(sub => sub.ShiftId == s.Id
+                                    && sub.StudentId == studentId
+                                    && sub.QuestionId == questionId
+                                    && sub.FollowUpIndex == followUpIndex)
+                                .Select(sub => new InClassExistingSubmissionSnapshot
+                                {
+                                    Id = sub.Id,
+                                    ShiftId = sub.ShiftId,
+                                    StudentId = sub.StudentId,
+                                    QuestionId = sub.QuestionId,
+                                    Status = sub.Status,
+                                    SubmittedAt = sub.SubmittedAt,
+                                    IsFollowUp = sub.IsFollowUp,
+                                    ParentSubmissionId = sub.ParentSubmissionId,
+                                    FollowUpIndex = sub.FollowUpIndex,
+                                    Transcript = sub.Transcript
+                                })
+                                .FirstOrDefault(),
+                            IsValidQuestion = s.Class != null && ctx.PracticeQuestions.Any(q =>
+                                q.Id == questionId
+                                && q.CourseId == s.Class.CourseId
+                                && q.ApprovalStatus == ApprovalStatus.Approved
+                                && q.IsActive
+                                && !q.IsDeleted)
+                        })
+                        .FirstOrDefault()));
+
+    public Task<InClassSubmissionSnapshot?> LoadInClassSubmissionSnapshotAsync(
+        Guid shiftId,
+        Guid studentId,
+        Guid questionId,
+        int followUpIndex,
+        CancellationToken cancellationToken = default)
+    {
+        if (Database.IsRelational())
+        {
+            return GetLoadInClassSubmissionSnapshotCompiledAsync(this)(this, shiftId, studentId, questionId, followUpIndex, cancellationToken);
+        }
+
+        return InClassExamShifts
+            .Where(s => s.Id == shiftId)
+            .Select(s => new InClassSubmissionSnapshot
+            {
+                ShiftId = s.Id,
+                Status = s.Status,
+                IsLocked = s.IsLocked,
+                EndTime = s.EndTime,
+                ExamDurationMinutes = s.ExamDurationMinutes,
+                HasFollowUp = s.HasFollowUp,
+                MaxFollowUpQuestions = s.MaxFollowUpQuestions,
+                UpdatedAt = s.UpdatedAt,
+                ClassIsOperational = s.Class != null
+                    && s.Class.IsActive
+                    && s.Class.Course != null
+                    && s.Class.Course.IsActive
+                    && (s.Class.CourseOffering == null || s.Class.CourseOffering.IsEnabled),
+                Participant = InClassShiftParticipants
+                    .FirstOrDefault(p => p.ShiftId == s.Id && p.StudentId == studentId),
+                ExistingSubmission = InClassExamSubmissions
+                    .Where(sub => sub.ShiftId == s.Id
+                        && sub.StudentId == studentId
+                        && sub.QuestionId == questionId
+                        && sub.FollowUpIndex == followUpIndex)
+                    .Select(sub => new InClassExistingSubmissionSnapshot
+                    {
+                        Id = sub.Id,
+                        ShiftId = sub.ShiftId,
+                        StudentId = sub.StudentId,
+                        QuestionId = sub.QuestionId,
+                        Status = sub.Status,
+                        SubmittedAt = sub.SubmittedAt,
+                        IsFollowUp = sub.IsFollowUp,
+                        ParentSubmissionId = sub.ParentSubmissionId,
+                        FollowUpIndex = sub.FollowUpIndex,
+                        Transcript = sub.Transcript
+                    })
+                    .FirstOrDefault(),
+                IsValidQuestion = s.Class != null && PracticeQuestions.Any(q =>
+                    q.Id == questionId
+                    && q.CourseId == s.Class.CourseId
+                    && q.ApprovalStatus == ApprovalStatus.Approved
+                    && q.IsActive
+                    && !q.IsDeleted)
+            })
+            .FirstOrDefaultAsync(cancellationToken);
+    }
+
     public Task<T> ExecuteClassEnrollmentAsync<T>(Guid classId, Func<CancellationToken, Task<T>> enrollment,
         CancellationToken cancellationToken = default) =>
         ExecuteTransactionLockAsync($"oes:class:enrollment:{classId:N}", enrollment, cancellationToken);
