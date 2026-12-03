@@ -68,6 +68,15 @@ public class AdversarialMilestone3ChallengerTests
             IsActive = true
         };
 
+        var examinationOfficer = new User
+        {
+            Id = Guid.NewGuid(),
+            Email = $"examofficer.{Guid.NewGuid():N}@fpt.edu.vn",
+            FullName = "Cán Bộ Khảo Thí Đối Kháng",
+            Role = UserRole.ExaminationOfficer,
+            IsActive = true
+        };
+
         var semester = new Semester
         {
             Id = Guid.NewGuid(),
@@ -157,7 +166,7 @@ public class AdversarialMilestone3ChallengerTests
             GradingStatus = "audited"
         };
 
-        context.Users.AddRange(student, deptHead, admin);
+        context.Users.AddRange(student, deptHead, admin, examinationOfficer);
         context.Semesters.Add(semester);
         context.Courses.Add(course);
         context.Rubrics.Add(rubric);
@@ -534,7 +543,7 @@ public class AdversarialMilestone3ChallengerTests
 
     #endregion
 
-    #region 4. Rà soát logic handler: chặn trùng đơn & gán department_head tự động
+    #region 4. Rà soát logic handler: chặn trùng đơn & gán Examination Officer
 
     [Fact(DisplayName = "ADV-22: Handler để AssignedTo = null ở bước 1 và gửi thông báo tới Trưởng Bộ Môn (department_head) active")]
     public async Task Handler_Must_Auto_Assign_Active_DepartmentHead()

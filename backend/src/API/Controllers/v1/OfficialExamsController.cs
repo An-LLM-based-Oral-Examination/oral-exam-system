@@ -1752,6 +1752,8 @@ public class OfficialExamsController : ControllerBase
     {
         var (statusCode, detail) = error switch
         {
+            _ when error.StartsWith("UPGRADE_REQUIRED:", StringComparison.OrdinalIgnoreCase) =>
+                (StatusCodes.Status426UpgradeRequired, error["UPGRADE_REQUIRED:".Length..].Trim()),
             _ when error.StartsWith("LOCKED:", StringComparison.OrdinalIgnoreCase) =>
                 (StatusCodes.Status403Forbidden, error["LOCKED:".Length..].Trim()),
             _ when error.StartsWith("FORBIDDEN:", StringComparison.OrdinalIgnoreCase) =>
@@ -1831,6 +1833,7 @@ public class OfficialExamsController : ControllerBase
             Status = statusCode,
             Title = statusCode switch
             {
+                StatusCodes.Status426UpgradeRequired => "Ứng dụng Kiosk cần được cập nhật.",
                 StatusCodes.Status403Forbidden => "Thao tác bị từ chối.",
                 StatusCodes.Status404NotFound => "Không tìm thấy tài nguyên.",
                 StatusCodes.Status409Conflict => "Xung đột dữ liệu hoặc trạng thái tài nguyên.",

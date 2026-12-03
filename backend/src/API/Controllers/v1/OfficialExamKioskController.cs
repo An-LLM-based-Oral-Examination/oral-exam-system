@@ -300,6 +300,8 @@ public sealed class OfficialExamKioskController(ISender sender) : ControllerBase
     {
         var (statusCode, rawDetail) = error switch
         {
+            _ when error.StartsWith("UPGRADE_REQUIRED:", StringComparison.OrdinalIgnoreCase) =>
+                (StatusCodes.Status426UpgradeRequired, error["UPGRADE_REQUIRED:".Length..].Trim()),
             _ when error.StartsWith("FORBIDDEN:", StringComparison.OrdinalIgnoreCase) =>
                 (StatusCodes.Status403Forbidden, error["FORBIDDEN:".Length..].Trim()),
             OfficialExamErrors.Forbidden or OfficialExamErrors.WrongWorkstation =>
@@ -357,6 +359,7 @@ public sealed class OfficialExamKioskController(ISender sender) : ControllerBase
             Status = statusCode,
             Title = statusCode switch
             {
+                StatusCodes.Status426UpgradeRequired => "Ứng dụng Kiosk cần được cập nhật.",
                 StatusCodes.Status403Forbidden => "Không được phép.",
                 StatusCodes.Status404NotFound => "Không tìm thấy.",
                 StatusCodes.Status409Conflict => "Xung đột trạng thái phiên thi Kiosk.",
@@ -368,6 +371,9 @@ public sealed class OfficialExamKioskController(ISender sender) : ControllerBase
         };
 
         OfficialExamProblemHelper.ApplyExtensions(problem, machineCode, currentDraftVersion);
+
+        if (statusCode == StatusCodes.Status426UpgradeRequired)
+            problem.Extensions["errorCode"] = "KIOSK_UPGRADE_REQUIRED";
 
         return StatusCode(statusCode, problem);
     }

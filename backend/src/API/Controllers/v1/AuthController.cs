@@ -37,10 +37,12 @@ public class AuthController : ControllerBase
         "^[A-Za-z0-9._+-]{2,64}$",
         RegexOptions.Compiled | RegexOptions.CultureInvariant);
     private readonly ISender _sender;
+    private readonly KioskSecurityOptions _kioskSecurityOptions;
 
-    public AuthController(ISender sender)
+    public AuthController(ISender sender, KioskSecurityOptions? kioskSecurityOptions = null)
     {
         _sender = sender;
+        _kioskSecurityOptions = kioskSecurityOptions ?? new KioskSecurityOptions();
     }
 
     /// <summary>
@@ -488,6 +490,19 @@ public class AuthController : ControllerBase
                 "Thiếu phiên bản ứng dụng Kiosk.",
                 "Header X-Kiosk-Version bắt buộc phải hợp lệ (2–64 ký tự [A-Za-z0-9._+-]).",
                 "INVALID_KIOSK_VERSION");
+        }
+
+        if (_kioskSecurityOptions.EnforceMinimumVersion
+            && !KioskVersionPolicy.IsSupported(rawVersion, _kioskSecurityOptions.MinimumSupportedVersion))
+        {
+            var problem = CreateKioskAuthProblem(
+                StatusCodes.Status426UpgradeRequired,
+                "Ứng dụng Kiosk cần được cập nhật.",
+                KioskVersionPolicy.UpgradeRequiredError(_kioskSecurityOptions.MinimumSupportedVersion),
+                "KIOSK_UPGRADE_REQUIRED");
+            if (problem is ObjectResult objectResult && objectResult.Value is ProblemDetails details)
+                details.Extensions["minimumSupportedVersion"] = _kioskSecurityOptions.MinimumSupportedVersion;
+            return problem;
         }
 
         return null;

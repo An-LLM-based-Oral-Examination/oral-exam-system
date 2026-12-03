@@ -18,15 +18,18 @@ public sealed class CheckInExamTicketCommandHandler : IRequestHandler<CheckInExa
     private readonly IApplicationDbContext _context;
     private readonly IValidator<CheckInExamTicketCommand> _validator;
     private readonly IStorageService? _storageService;
+    private readonly KioskSecurityOptions _kioskSecurityOptions;
 
     public CheckInExamTicketCommandHandler(
         IApplicationDbContext context,
         IValidator<CheckInExamTicketCommand> validator,
-        IStorageService? storageService = null)
+        IStorageService? storageService = null,
+        KioskSecurityOptions? kioskSecurityOptions = null)
     {
         _context = context;
         _validator = validator;
         _storageService = storageService;
+        _kioskSecurityOptions = kioskSecurityOptions ?? new KioskSecurityOptions();
     }
 
     public async Task<Result<ExamTicketResponse>> Handle(CheckInExamTicketCommand request, CancellationToken cancellationToken)
@@ -35,6 +38,13 @@ public sealed class CheckInExamTicketCommandHandler : IRequestHandler<CheckInExa
         if (!validation.IsValid)
         {
             return Result<ExamTicketResponse>.Failure(validation.Errors[0].ErrorMessage);
+        }
+
+        if (_kioskSecurityOptions.EnforceMinimumVersion
+            && !KioskVersionPolicy.IsSupported(request.KioskVersion, _kioskSecurityOptions.MinimumSupportedVersion))
+        {
+            return Result<ExamTicketResponse>.Failure(
+                KioskVersionPolicy.UpgradeRequiredError(_kioskSecurityOptions.MinimumSupportedVersion));
         }
 
         var actor = await _context.Users.AsNoTracking().FirstOrDefaultAsync(user => user.Id == request.ActorUserId, cancellationToken);

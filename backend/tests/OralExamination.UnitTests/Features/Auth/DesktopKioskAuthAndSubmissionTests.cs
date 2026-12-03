@@ -143,6 +143,31 @@ public sealed class DesktopKioskAuthAndSubmissionTests
     }
 
     [Fact]
+    public async Task KioskPasswordLogin_UnsupportedVersion_Returns426WithoutCallingMediator()
+    {
+        var sender = new Mock<ISender>(MockBehavior.Strict);
+        var controller = CreateAuthController(
+            sender.Object,
+            ValidDeviceId,
+            "1.1.9",
+            kioskSecurityOptions: new KioskSecurityOptions
+            {
+                EnforceMinimumVersion = true,
+                MinimumSupportedVersion = "1.2.0"
+            });
+
+        var actionResult = await controller.KioskPasswordLogin(
+            new PasswordLoginRequest("sv01", "PassWord#123"),
+            CancellationToken.None);
+
+        var objectResult = actionResult.Should().BeOfType<ObjectResult>().Subject;
+        objectResult.StatusCode.Should().Be(StatusCodes.Status426UpgradeRequired);
+        var problem = objectResult.Value.Should().BeOfType<ProblemDetails>().Subject;
+        problem.Extensions["errorCode"].Should().Be("KIOSK_UPGRADE_REQUIRED");
+        problem.Extensions["minimumSupportedVersion"].Should().Be("1.2.0");
+    }
+
+    [Fact]
     public async Task KioskRefreshToken_DoesNotReadBrowserCookie_PreventsCookieToJsonDowngrade()
     {
         var sender = new Mock<ISender>(MockBehavior.Strict);
@@ -516,7 +541,8 @@ public sealed class DesktopKioskAuthAndSubmissionTests
         string? kioskVersion,
         string? cookieHeader = null,
         Guid? authenticatedUserId = null,
-        string? role = null)
+        string? role = null,
+        KioskSecurityOptions? kioskSecurityOptions = null)
     {
         var httpContext = new DefaultHttpContext();
         if (deviceId is not null)
@@ -543,7 +569,7 @@ public sealed class DesktopKioskAuthAndSubmissionTests
             ], "test"));
         }
 
-        return new AuthController(sender)
+        return new AuthController(sender, kioskSecurityOptions)
         {
             ControllerContext = new ControllerContext { HttpContext = httpContext }
         };

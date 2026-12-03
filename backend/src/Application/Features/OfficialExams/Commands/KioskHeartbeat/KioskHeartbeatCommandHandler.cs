@@ -18,10 +18,12 @@ namespace OralExamination.Application.Features.OfficialExams.Commands.KioskHeart
 public sealed class KioskHeartbeatCommandHandler(
     IApplicationDbContext context,
     TimeProvider? clock = null,
-    ILogger<KioskHeartbeatCommandHandler>? logger = null)
+    ILogger<KioskHeartbeatCommandHandler>? logger = null,
+    KioskSecurityOptions? kioskSecurityOptions = null)
     : IRequestHandler<KioskHeartbeatCommand, Result<KioskHeartbeatResponse>>
 {
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
+    private readonly KioskSecurityOptions _kioskSecurityOptions = kioskSecurityOptions ?? new KioskSecurityOptions();
 
     public async Task<Result<KioskHeartbeatResponse>> Handle(
         KioskHeartbeatCommand request,
@@ -30,6 +32,13 @@ public sealed class KioskHeartbeatCommandHandler(
         if (request.ActorUserId == Guid.Empty)
         {
             return Result<KioskHeartbeatResponse>.Failure(OfficialExamErrors.Forbidden);
+        }
+
+        if (_kioskSecurityOptions.EnforceMinimumVersion
+            && !KioskVersionPolicy.IsSupported(request.KioskVersion, _kioskSecurityOptions.MinimumSupportedVersion))
+        {
+            return Result<KioskHeartbeatResponse>.Failure(
+                KioskVersionPolicy.UpgradeRequiredError(_kioskSecurityOptions.MinimumSupportedVersion));
         }
 
         if (request.AudioLevelDb is < 0 or > 150)
