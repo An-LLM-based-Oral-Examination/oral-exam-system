@@ -33,7 +33,8 @@ export const googleAuthManager = {
    */
   initialize(clientId: string, callback: GoogleCredentialCallback, nonce: string): boolean {
     if (!nonce || nonce.length < 32 || nonce.length > 128) throw new Error('Thiếu phiên đăng nhập Google hợp lệ.')
-    if (typeof window === 'undefined' || !window.google?.accounts?.id) {
+    const googleId = typeof window !== 'undefined' ? window.google?.accounts?.id : undefined
+    if (!googleId || typeof googleId.initialize !== 'function') {
       return false
     }
 
@@ -45,15 +46,19 @@ export const googleAuthManager = {
       return true
     }
 
-    window.google.accounts.id.initialize({
-      client_id: clientId,
-      callback: (response) => {
-        if (currentNonce === nonce && currentClientId === clientId) activeCallback?.(response)
-      },
-      auto_select: false,
-      itp_support: true,
-      nonce,
-    })
+    try {
+      googleId.initialize({
+        client_id: clientId,
+        callback: (response) => {
+          if (currentNonce === nonce && currentClientId === clientId) activeCallback?.(response)
+        },
+        auto_select: false,
+        itp_support: true,
+        nonce,
+      })
+    } catch {
+      return false
+    }
 
     isInitialized = true
     currentClientId = clientId
@@ -64,24 +69,35 @@ export const googleAuthManager = {
   /**
    * Render nút đăng nhập Google vào phần tử HTML chỉ định.
    */
-  renderButton(element: HTMLElement, options?: Record<string, string | number>): void {
-    if (typeof window === 'undefined' || !window.google?.accounts?.id) return
+  renderButton(element: HTMLElement, options?: Record<string, string | number>): boolean {
+    const googleId = typeof window !== 'undefined' ? window.google?.accounts?.id : undefined
+    if (!googleId || typeof googleId.renderButton !== 'function') return false
     element.replaceChildren()
-    window.google.accounts.id.renderButton(element, {
-      theme: 'outline',
-      size: 'large',
-      width: '360',
-      text: 'signin_with',
-      shape: 'rectangular',
-      ...options,
-    })
+    try {
+      googleId.renderButton(element, {
+        theme: 'outline',
+        size: 'large',
+        width: '320',
+        text: 'signin_with',
+        shape: 'rectangular',
+        ...options,
+      })
+      return true
+    } catch {
+      return false
+    }
   },
 
   /**
    * Kiểm tra SDK Google Identity đã nạp và sẵn sàng chưa.
    */
   isLoaded(): boolean {
-    return Boolean(typeof window !== 'undefined' && window.google?.accounts?.id)
+    const googleId = typeof window !== 'undefined' ? window.google?.accounts?.id : undefined
+    return Boolean(
+      googleId &&
+        typeof googleId.initialize === 'function' &&
+        typeof googleId.renderButton === 'function',
+    )
   },
 
   /**
@@ -89,6 +105,19 @@ export const googleAuthManager = {
    */
   isInitialized(): boolean {
     return isInitialized
+  },
+
+  /**
+   * Hủy phiên prompt Google Identity đang mở (nếu có) khi rời trang đăng nhập.
+   */
+  cancel(): void {
+    const googleId = typeof window !== 'undefined' ? window.google?.accounts?.id : undefined
+    if (!googleId || typeof googleId.cancel !== 'function') return
+    try {
+      googleId.cancel()
+    } catch {
+      // Bỏ qua lỗi khi SDK bên ngoài chưa sẵn sàng hoặc đã bị chặn.
+    }
   },
 
   /**

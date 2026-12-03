@@ -55,6 +55,16 @@ public sealed class CreateAudioUploadAuthorizationCommandHandler(
             return Result<OfficialExamAudioUploadAuthorizationResponse>.Failure(OfficialExamErrors.ShiftNotOpen);
         }
 
+        if (ticket.ExamDeadlineUtc.HasValue)
+        {
+            var effectiveExamDeadline = TicketSectionClockHelper.ResolveEffectiveExamDeadline(ticket, ticket.Shift)
+                ?? TicketSectionClockHelper.AsUtc(ticket.ExamDeadlineUtc.Value);
+            if (TicketSectionClockHelper.AsUtc(request.AtUtc) > effectiveExamDeadline.AddSeconds(OfficialExamRules.SectionSubmissionGraceSeconds))
+            {
+                return Result<OfficialExamAudioUploadAuthorizationResponse>.Failure(OfficialExamErrors.SectionLocked);
+            }
+        }
+
         if (ticket.AudioVerifiedAt.HasValue)
         {
             return Result<OfficialExamAudioUploadAuthorizationResponse>.Failure(OfficialExamErrors.AudioAlreadySealed);

@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import { ArrowRight, CalendarDays, FileBarChart2, RefreshCw, Users } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { ArrowRight, CalendarDays, FileBarChart2, LoaderCircle, RefreshCw, Users } from 'lucide-react'
 import { Link, useNavigate } from 'react-router-dom'
 import { officialExamService } from '@/services/officialExam.service'
 import type { ExamShift, OfficialExamSession } from '@/types/officialExam.types'
@@ -8,6 +8,7 @@ import { ds } from '@/design/system'
 import { shouldIgnoreRowClick } from '@/lib/interactiveRow'
 import { cn } from '@/lib/utils'
 import { EmptyState } from '@/components/common/EmptyState'
+import { ListPagination } from '@/components/common/ListPagination'
 import { SearchField } from '@/components/common/SearchField'
 import {
   formatEoTimeRange,
@@ -15,39 +16,57 @@ import {
 } from '@/components/examination-officer/eoFormatters'
 import { userMessage } from '@/lib/userMessage'
 
+const SELECTOR_PAGE_SIZE = 12
+
 export function ExaminationOfficerGradeSelectorPage() {
   const navigate = useNavigate()
   const [shifts, setShifts] = useState<ExamShift[]>([])
   const [sessions, setSessions] = useState<OfficialExamSession[]>([])
   const [search, setSearch] = useState('')
   const [statusFilter, setStatusFilter] = useState('ALL')
+  const [pageNumber, setPageNumber] = useState(1)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const [sessionsWarning, setSessionsWarning] = useState('')
+  const [referenceNowMs, setReferenceNowMs] = useState(() => Date.now())
+  const loadEpochRef = useRef(0)
 
   const load = useCallback(async () => {
+    const epoch = ++loadEpochRef.current
     setLoading(true)
     setError('')
-    try {
-      const [loadedShifts, loadedSessions] = await Promise.all([
-        officialExamService.getShifts(),
-        officialExamService.getSessions().catch(() => [] as OfficialExamSession[]),
-      ])
-      setShifts(loadedShifts)
-      setSessions(loadedSessions)
-    } catch (loadError) {
-      setError(userMessage(loadError, 'Không tải được danh sách ca thi.'))
-    } finally {
-      setLoading(false)
+    setSessionsWarning('')
+    const [shiftsResult, sessionsResult] = await Promise.allSettled([
+      officialExamService.getShifts(),
+      officialExamService.getSessions(),
+    ])
+    if (epoch !== loadEpochRef.current) return
+
+    setReferenceNowMs(Date.now())
+
+    if (shiftsResult.status === 'fulfilled') {
+      setShifts(shiftsResult.value)
+    } else {
+      setError(userMessage(shiftsResult.reason, 'Không tải được danh sách ca thi.'))
     }
+
+    if (sessionsResult.status === 'fulfilled') {
+      setSessions(sessionsResult.value)
+    } else if (shiftsResult.status === 'fulfilled') {
+      setSessionsWarning(
+        'Chưa tải được tên đợt thi kèm theo. Danh sách ca thi vẫn hiển thị đầy đủ.',
+      )
+    }
+    setLoading(false)
   }, [])
 
   useEffect(() => {
-    let active = true
-    void Promise.resolve().then(() => {
-      if (active) void load()
-    })
+    const timer = window.setTimeout(() => {
+      void load()
+    }, 0)
     return () => {
-      active = false
+      window.clearTimeout(timer)
+      loadEpochRef.current += 1
     }
   }, [load])
 
@@ -60,14 +79,20 @@ export function ExaminationOfficerGradeSelectorPage() {
     const term = search.trim().toLowerCase()
     return shifts.filter((shift) => {
       const sessionTitle = sessionsById.get(shift.sessionId)?.title ?? ''
+      const normalizedStatus = shift.status.toLowerCase()
+      const endMs = Date.parse(shift.endTime)
+      const isReadyUnpublished =
+        !shift.isGradesPublished &&
+        (normalizedStatus === 'completed' ||
+          (normalizedStatus === 'in_progress' && Number.isFinite(endMs) && endMs <= referenceNowMs))
       const matchesStatus =
         statusFilter === 'ALL'
           ? true
           : statusFilter === 'published'
             ? Boolean(shift.isGradesPublished)
             : statusFilter === 'unpublished'
-              ? !shift.isGradesPublished && shift.status.toLowerCase() === 'completed'
-              : shift.status.toLowerCase() === statusFilter
+              ? isReadyUnpublished
+              : normalizedStatus === statusFilter
       const matchesSearch =
         !term ||
         [shift.shiftName, shift.roomLab, sessionTitle]
@@ -77,7 +102,18 @@ export function ExaminationOfficerGradeSelectorPage() {
           .includes(term)
       return matchesStatus && matchesSearch
     })
-  }, [search, sessionsById, shifts, statusFilter])
+  }, [referenceNowMs, search, sessionsById, shifts, statusFilter])
+
+  const pageCount = Math.max(1, Math.ceil(filteredShifts.length / SELECTOR_PAGE_SIZE))
+  const safePageNumber = Math.min(pageNumber, pageCount)
+  const pagedShifts = useMemo(
+    () =>
+      filteredShifts.slice(
+        (safePageNumber - 1) * SELECTOR_PAGE_SIZE,
+        safePageNumber * SELECTOR_PAGE_SIZE,
+      ),
+    [filteredShifts, safePageNumber],
+  )
 
   return (
     <div className={ds.page}>
@@ -92,7 +128,7 @@ export function ExaminationOfficerGradeSelectorPage() {
           icon={CalendarDays}
           title="Danh sách ca thi"
           badge={filteredShifts.length}
-          hint="Chọn ca đã kết thúc để kiểm tra và công bố điểm"
+          hint="Chọn ca đã kết thúc hoặc đã quá giờ thi để kiểm tra và công bố điểm"
           action={
             <button
               type="button"
@@ -109,7 +145,10 @@ export function ExaminationOfficerGradeSelectorPage() {
           <div className="min-w-[220px] flex-1">
             <SearchField
               value={search}
-              onChange={(event) => setSearch(event.target.value)}
+              onChange={(event) => {
+                setSearch(event.target.value)
+                setPageNumber(1)
+              }}
               placeholder="Tìm theo tên ca, phòng thi hoặc kỳ thi…"
             />
           </div>
@@ -117,18 +156,36 @@ export function ExaminationOfficerGradeSelectorPage() {
             aria-label="Lọc trạng thái công bố điểm"
             className={cn(ds.field, 'w-auto min-w-[190px]')}
             value={statusFilter}
-            onChange={(event) => setStatusFilter(event.target.value)}
+            onChange={(event) => {
+              setStatusFilter(event.target.value)
+              setPageNumber(1)
+            }}
           >
             <option value="ALL">Tất cả ca thi</option>
-            <option value="unpublished">Đã kết thúc · Chờ công bố</option>
+            <option value="unpublished">Sẵn sàng · Chờ công bố</option>
             <option value="published">Đã công bố điểm</option>
             <option value="in_progress">Đang diễn ra</option>
             <option value="scheduled">Đã lên lịch</option>
           </select>
         </div>
 
+        {sessionsWarning ? (
+          <div
+            role="status"
+            className="mx-5 mt-4 rounded-xl border border-[#f2d091] bg-[#fff9eb] px-4 py-2.5 text-xs font-semibold text-[#8c5a00]"
+          >
+            {sessionsWarning}
+          </div>
+        ) : null}
+
         <div className="grid gap-3 p-5 md:grid-cols-2 xl:grid-cols-3">
-          {filteredShifts.map((shift) => {
+          {loading && shifts.length === 0 ? (
+            <div className="col-span-full flex items-center justify-center gap-2 py-10 text-sm font-semibold text-[#1E3A5F]">
+              <LoaderCircle className="size-5 animate-spin text-[#1C4D8D]" aria-hidden="true" />
+              Đang tải danh sách ca thi…
+            </div>
+          ) : null}
+          {pagedShifts.map((shift) => {
             const statusMeta = getShiftStatusMeta(shift.status)
             const sessionTitle = sessionsById.get(shift.sessionId)?.title
             return (
@@ -174,7 +231,7 @@ export function ExaminationOfficerGradeSelectorPage() {
               </article>
             )
           })}
-          {!loading && filteredShifts.length === 0 ? (
+          {!loading && !error && filteredShifts.length === 0 ? (
             <div className="col-span-full">
               <EmptyState
                 compact
@@ -191,12 +248,23 @@ export function ExaminationOfficerGradeSelectorPage() {
           {error ? (
             <div
               role="alert"
-              className="col-span-full rounded-xl border border-[#f3c2c8] bg-[#fdecec] p-4 text-sm font-semibold text-[#a43d4b]"
+              className="col-span-full flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#f3c2c8] bg-[#fdecec] p-4 text-sm font-semibold text-[#a43d4b]"
             >
-              {error}
+              <span>{error}</span>
+              <button type="button" onClick={() => void load()} className={ds.outlineButton}>
+                <RefreshCw className="size-4" /> Thử lại
+              </button>
             </div>
           ) : null}
         </div>
+        {pageCount > 1 ? (
+          <ListPagination
+            label="Phân trang danh sách ca công bố điểm"
+            page={safePageNumber}
+            pageCount={pageCount}
+            onPageChange={setPageNumber}
+          />
+        ) : null}
       </section>
     </div>
   )

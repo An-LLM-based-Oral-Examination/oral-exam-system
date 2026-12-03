@@ -40,7 +40,7 @@ export function useExamPreparationDetail(
     async function load(): Promise<DetailData> {
       const [preparations, sessions, courses, offerings] = await Promise.all([
         service.list(sessionId, controller.signal),
-        officialExamService.getSessions(),
+        officialExamService.getSessions({}, controller.signal),
         audience === 'head'
           ? courseCloService.getManagedCourses()
           : courseService.getLecturerCourses(),
@@ -48,6 +48,7 @@ export function useExamPreparationDetail(
           ? lecturerAssignmentService.offerings(controller.signal)
           : Promise.resolve([]),
       ])
+      if (controller.signal.aborted) return { papers: [], clos: [] }
       const preparation = preparations.find((p) => p.sessionId === sessionId)
       const session = sessions.find((s) => s.id === sessionId)
       if (!preparation) return { preparation, session, papers: [], clos: [] }

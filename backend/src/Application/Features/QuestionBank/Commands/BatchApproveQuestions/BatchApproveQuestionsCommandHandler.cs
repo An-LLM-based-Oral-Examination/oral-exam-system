@@ -87,12 +87,27 @@ public sealed class BatchApproveQuestionsCommandHandler
                 .ToHashSet()
             : new HashSet<Guid>();
 
+        var activeQuestionTypes = await _context.CourseQuestionTypes
+            .AsNoTracking()
+            .Where(qt => qt.CourseId == request.CourseId && qt.IsActive)
+            .OrderBy(qt => qt.DisplayOrder)
+            .ThenBy(qt => qt.CreatedAt)
+            .Select(qt => new { qt.Id, qt.ArchetypeCode })
+            .ToListAsync(cancellationToken);
+        var validQuestionTypeIds = activeQuestionTypes.Select(qt => qt.Id).ToHashSet();
+        var defaultQuestionTypeId = activeQuestionTypes
+            .FirstOrDefault(qt => string.Equals(qt.ArchetypeCode, QuestionArchetype.OralStandard, StringComparison.Ordinal))?.Id
+            ?? (activeQuestionTypes.Count > 0 ? activeQuestionTypes[0].Id : (Guid?)null);
+        var resolvedQuestionTypeIds = new Guid?[request.Questions.Count];
+
         var canonicalTitles = new string[request.Questions.Count];
         var canonicalContents = new string[request.Questions.Count];
         var canonicalDifficulties = new string[request.Questions.Count];
         var canonicalSources = new string[request.Questions.Count];
         var canonicalQuestionBlooms = new string[request.Questions.Count];
         var canonicalCriterionBlooms = new string?[request.Questions.Count][];
+        var canonicalAudioKeys = new string?[request.Questions.Count];
+        var canonicalAuthoringConfigs = new string?[request.Questions.Count];
 
         for (int i = 0; i < request.Questions.Count; i++)
         {
@@ -176,6 +191,29 @@ public sealed class BatchApproveQuestionsCommandHandler
                     $"INVARIANT: Câu hỏi '{trimmedTitle}' có phạm vi sử dụng '{item.UsageScope}' không hợp lệ. Chỉ chấp nhận 'practice' hoặc 'exam' tách biệt.");
             }
 
+            if (normalizedItemScope is "exam" or "official_exam")
+            {
+                if (item.QuestionTypeId.HasValue && item.QuestionTypeId.Value != Guid.Empty)
+                {
+                    if (!validQuestionTypeIds.Contains(item.QuestionTypeId.Value))
+                    {
+                        return Result<BatchApproveQuestionsResponseDto>.Failure(
+                            $"INVARIANT: Câu hỏi tại vị trí index [{i}] ('{trimmedTitle}') tham chiếu Loại câu hỏi không tồn tại, đã ngừng hoạt động hoặc không thuộc môn học này.");
+                    }
+
+                    resolvedQuestionTypeIds[i] = item.QuestionTypeId.Value;
+                }
+                else if (defaultQuestionTypeId.HasValue)
+                {
+                    resolvedQuestionTypeIds[i] = defaultQuestionTypeId.Value;
+                }
+                else
+                {
+                    return Result<BatchApproveQuestionsResponseDto>.Failure(
+                        $"INVARIANT: QUESTION_TYPE_REQUIRED: Câu hỏi thi thật tại vị trí index [{i}] ('{trimmedTitle}') yêu cầu môn học phải có ít nhất một Loại câu hỏi đang hoạt động.");
+                }
+            }
+
             var canonicalDifficulty = string.IsNullOrWhiteSpace(item.Difficulty)
                 ? QuestionDifficulty.Medium
                 : item.Difficulty.Trim().ToLowerInvariant();
@@ -244,6 +282,30 @@ public sealed class BatchApproveQuestionsCommandHandler
                 critBlooms[cIdx] = matchedCritBloom;
             }
 
+            if (normalizedItemScope is "exam" or "official_exam")
+            {
+                var (audioKey, audioErrCode, audioErrMsg) = QuestionAuthoringV4Validator.ValidateAudioObjectKey(item.AudioObjectKey, request.CourseId);
+                if (audioErrCode is not null)
+                {
+                    return Result<BatchApproveQuestionsResponseDto>.Failure($"INVARIANT: {audioErrCode}: {audioErrMsg}");
+                }
+
+                var (configJson, configErrCode, configErrMsg) = QuestionAuthoringV4Validator.ValidateAuthoringConfigJson(item.AuthoringConfigJson);
+                if (configErrCode is not null)
+                {
+                    return Result<BatchApproveQuestionsResponseDto>.Failure($"INVARIANT: {configErrCode}: {configErrMsg}");
+                }
+
+                var (_, itemsErrCode, itemsErrMsg) = QuestionAuthoringV4Validator.ValidateAndBuildItems(Guid.Empty, request.CourseId, item.Items);
+                if (itemsErrCode is not null)
+                {
+                    return Result<BatchApproveQuestionsResponseDto>.Failure($"INVARIANT: {itemsErrCode}: {itemsErrMsg}");
+                }
+
+                canonicalAudioKeys[i] = audioKey;
+                canonicalAuthoringConfigs[i] = configJson;
+            }
+
             canonicalTitles[i] = trimmedTitle;
             canonicalContents[i] = trimmedContent;
             canonicalDifficulties[i] = canonicalDifficulty;
@@ -309,11 +371,13 @@ public sealed class BatchApproveQuestionsCommandHandler
 
             if (shouldSaveToExam)
             {
+                var (builtItems, _, _) = QuestionAuthoringV4Validator.ValidateAndBuildItems(questionId, request.CourseId, item.Items);
                 var eq = new ExamQuestion
                 {
                     Id = questionId,
                     CourseId = request.CourseId,
                     CloId = item.CloId,
+                    QuestionTypeId = resolvedQuestionTypeIds[i]!.Value,
                     StructureId = item.StructureId,
                     RubricId = rubric.Id,
                     Rubric = rubric,
@@ -330,6 +394,9 @@ public sealed class BatchApproveQuestionsCommandHandler
                     SubmittedBy = request.ApproverUserId,
                     ImageUrl = imageUrl,
                     ImageDescription = imageDescription,
+                    AudioObjectKey = canonicalAudioKeys[i],
+                    AuthoringConfigJson = canonicalAuthoringConfigs[i],
+                    Items = builtItems,
                     BankCurationStatus = item.IsPaperPrivate
                         ? BankCurationStatus.PendingCuration
                         : BankCurationStatus.BankReady,

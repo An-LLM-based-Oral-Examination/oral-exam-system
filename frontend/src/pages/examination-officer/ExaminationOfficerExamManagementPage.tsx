@@ -11,7 +11,7 @@ import {
 } from 'lucide-react'
 import { Link, useNavigate } from 'react-router-dom'
 import { classService } from '@/services/class.service'
-import { courseService, type ShiftStaffCandidate } from '@/services/course.service'
+import type { ShiftStaffCandidate } from '@/services/course.service'
 import { officialExamService } from '@/services/officialExam.service'
 import { examPreparationService } from '@/services/examPreparation.service'
 import type { SemesterCourseOffering, SemesterOption } from '@/types/class.types'
@@ -45,7 +45,7 @@ import {
   formatAttemptTypeLabel,
   formatEoDate,
   formatPreparationStatusLabel,
-  getShiftStatusMeta,
+  getSessionStatusMeta,
 } from '@/components/examination-officer/eoFormatters'
 import {
   createInitialShiftForm,
@@ -108,6 +108,7 @@ export function ExaminationOfficerExamManagementPage() {
   const [referenceTimestamp, setReferenceTimestamp] = useState(() => Date.now())
   const [createdShiftNotice, setCreatedShiftNotice] = useState<CreatedShiftNotice | null>(null)
   const [error, setError] = useState('')
+  const [preparationsLoadError, setPreparationsLoadError] = useState('')
   const [offeringsError, setOfferingsError] = useState('')
   const [lecturersError, setLecturersError] = useState('')
   const [candidateFile, setCandidateFile] = useState<File | null>(null)
@@ -124,6 +125,8 @@ export function ExaminationOfficerExamManagementPage() {
   const createShiftButtonRef = useRef<HTMLButtonElement>(null)
   const createdShiftIdByRoomIdRef = useRef<Map<string, string>>(new Map())
   const committedCandidateKeyRef = useRef<string | null>(null)
+  const resolveSessionInFlightRef = useRef<Map<string, Promise<OfficialExamSession>>>(new Map())
+  const submitShiftPendingRef = useRef(false)
 
   const selectedSemester = useMemo(
     () => semesters.find((semester) => semester.id === shiftForm.semesterId),
@@ -147,6 +150,11 @@ export function ExaminationOfficerExamManagementPage() {
     [sessions, shiftForm.courseId, shiftForm.semesterId],
   )
 
+  const activeShifts = useMemo(
+    () => shifts.filter((shift) => shift.status.trim().toLowerCase() !== 'cancelled'),
+    [shifts],
+  )
+
   const shiftsBySessionId = useMemo(() => {
     const map = new Map<string, ExamShift[]>()
     for (const shift of shifts) {
@@ -157,6 +165,24 @@ export function ExaminationOfficerExamManagementPage() {
     return map
   }, [shifts])
 
+  const activeShiftsBySessionId = useMemo(() => {
+    const map = new Map<string, ExamShift[]>()
+    for (const shift of activeShifts) {
+      const list = map.get(shift.sessionId)
+      if (list) list.push(shift)
+      else map.set(shift.sessionId, [shift])
+    }
+    return map
+  }, [activeShifts])
+
+  const activeShiftCountBySessionId = useMemo(() => {
+    const record: Record<string, number> = {}
+    for (const [sessionId, list] of activeShiftsBySessionId.entries()) {
+      record[sessionId] = list.length
+    }
+    return record
+  }, [activeShiftsBySessionId])
+
   const preparationBySessionId = useMemo(() => {
     const map = new Map<string, ExamPreparation>()
     for (const item of preparations) {
@@ -164,6 +190,36 @@ export function ExaminationOfficerExamManagementPage() {
     }
     return map
   }, [preparations])
+
+  const selectedAttemptSession = useMemo(
+    () =>
+      selectedCourseSessions.find(
+        (session) =>
+          session.status.trim().toLowerCase() === 'scheduled' &&
+          (session.examAttemptType ?? 'FE') === shiftForm.examAttemptType,
+      ) ?? null,
+    [selectedCourseSessions, shiftForm.examAttemptType],
+  )
+
+  const selectedAttemptActiveShiftCount = useMemo(() => {
+    if (!selectedAttemptSession) return 0
+    const loadedActiveCount = (activeShiftsBySessionId.get(selectedAttemptSession.id) ?? []).length
+    if (loadedActiveCount > 0) return loadedActiveCount
+    return typeof selectedAttemptSession.activeShiftCount === 'number'
+      ? selectedAttemptSession.activeShiftCount
+      : 0
+  }, [activeShiftsBySessionId, selectedAttemptSession])
+
+  const selectedAttemptPreparation = useMemo(() => {
+    const matching = selectedCourseSessions.filter(
+      (session) => (session.examAttemptType ?? 'FE') === shiftForm.examAttemptType,
+    )
+    for (const session of matching) {
+      const prep = preparationBySessionId.get(session.id)
+      if (prep) return prep
+    }
+    return null
+  }, [preparationBySessionId, selectedCourseSessions, shiftForm.examAttemptType])
 
   const visibleSessions = useMemo(() => {
     const normalizedSearch = sessionSearch.trim().toLowerCase()
@@ -190,16 +246,16 @@ export function ExaminationOfficerExamManagementPage() {
   const examSummary = useMemo(() => {
     return {
       totalSessions: sessions.length,
-      totalRooms: shifts.length,
-      upcoming: shifts.filter((shift) => {
+      totalRooms: activeShifts.length,
+      upcoming: activeShifts.filter((shift) => {
         const timestamp = new Date(shift.startTime).getTime()
         return Number.isFinite(timestamp) && timestamp > referenceTimestamp
       }).length,
-      published: shifts.filter(
+      published: activeShifts.filter(
         (shift) => shift.isExamPublished || shift.status.toUpperCase() === 'PUBLISHED',
       ).length,
     }
-  }, [referenceTimestamp, sessions.length, shifts])
+  }, [activeShifts, referenceTimestamp, sessions.length])
 
   const loadOfferings = useCallback(async (semesterId: string) => {
     const epoch = ++offeringsEpochRef.current
@@ -311,20 +367,38 @@ export function ExaminationOfficerExamManagementPage() {
     const epoch = ++pageEpochRef.current
     setIsLoading(true)
     setError('')
+    setPreparationsLoadError('')
     try {
-      const [semesterResult, sessionResult, shiftResult, prepResult] = await Promise.all([
+      const prepPromise: Promise<{ ok: boolean; items: ExamPreparation[]; message: string }> =
+        typeof examPreparationService.list === 'function'
+          ? Promise.resolve(examPreparationService.list())
+              .then((items) => ({ ok: true, items, message: '' }))
+              .catch((prepErr) => ({
+                ok: false,
+                items: [] as ExamPreparation[],
+                message: userMessage(
+                  prepErr,
+                  'Không tải được trạng thái yêu cầu đề thi. Bấm Làm mới để đồng bộ lại.',
+                ),
+              }))
+          : Promise.resolve({ ok: true, items: [] as ExamPreparation[], message: '' })
+
+      const [semesterResult, sessionResult, shiftResult, prepOutcome] = await Promise.all([
         classService.listSemesters(),
         officialExamService.getSessions(),
         officialExamService.getShifts(),
-        typeof examPreparationService.list === 'function'
-          ? Promise.resolve(examPreparationService.list()).catch(() => [] as ExamPreparation[])
-          : Promise.resolve([] as ExamPreparation[]),
+        prepPromise,
       ])
       if (epoch !== pageEpochRef.current) return
       setSemesters(semesterResult)
       setSessions(sessionResult)
       setShifts(shiftResult)
-      setPreparations(prepResult)
+      if (prepOutcome.ok) {
+        setPreparations(prepOutcome.items)
+      } else {
+        setPreparations([])
+        setPreparationsLoadError(prepOutcome.message)
+      }
       setReferenceTimestamp(Date.now())
 
       const today = getLocalTodayDate()
@@ -447,46 +521,68 @@ export function ExaminationOfficerExamManagementPage() {
       throw new Error('Vui lòng chọn học kỳ, môn thi và thời gian bắt đầu.')
     }
     const examDate = referenceStartTime.slice(0, 10)
-    const matchingAttemptSessions = selectedCourseSessions.filter(
-      (session) =>
-        session.status.toLowerCase() === 'scheduled' &&
-        (session.examAttemptType ?? 'FE') === shiftForm.examAttemptType,
-    )
-    const exactDateMatches = matchingAttemptSessions.filter(
-      (session) => getSessionDate(session) === examDate,
-    )
-    if (exactDateMatches.length === 1) return exactDateMatches[0]
-    if (exactDateMatches.length > 1) {
-      throw new Error(
-        'Môn này đang có nhiều đợt tổ chức trùng ngày. Vui lòng liên hệ quản trị viên.',
-      )
-    }
-    if (matchingAttemptSessions.length === 1) return matchingAttemptSessions[0]
+    const inflightKey = `${selectedSemester.id}|${selectedCourse.courseId}|${shiftForm.examAttemptType}|${examDate}`
+    const inflight = resolveSessionInFlightRef.current.get(inflightKey)
+    if (inflight) return inflight
 
-    const [configuration, structures] = await Promise.all([
-      courseService.getConfiguration(selectedCourse.courseId),
-      officialExamService.getExamStructures({
+    const task = (async () => {
+      const matchingAttemptSessions = selectedCourseSessions.filter(
+        (session) =>
+          session.status.toLowerCase() === 'scheduled' &&
+          (session.examAttemptType ?? 'FE') === shiftForm.examAttemptType,
+      )
+      const exactDateMatches = matchingAttemptSessions.filter(
+        (session) => getSessionDate(session) === examDate,
+      )
+      if (exactDateMatches.length === 1) return exactDateMatches[0]
+      if (exactDateMatches.length > 1) {
+        throw new Error(
+          'Môn này đang có nhiều đợt tổ chức trùng ngày. Vui lòng liên hệ quản trị viên.',
+        )
+      }
+      if (matchingAttemptSessions.length === 1) return matchingAttemptSessions[0]
+
+      const structures = await officialExamService.getExamStructures({
         courseId: selectedCourse.courseId,
         isActive: true,
         mockOnly: false,
-      }),
-    ])
-    const payload: CreateOfficialExamSessionRequest = {
-      courseId: selectedCourse.courseId,
-      semesterId: selectedSemester.id,
-      examAttemptType: shiftForm.examAttemptType,
-      examStructureId: structures[0]?.id ?? null,
-      title: `${selectedCourse.courseCode} · ${selectedSemester.code} · Thi thật ${examDate}`,
-      examDate,
-      hasFollowUp: false,
-      maxFollowUpQuestions: 2,
-      examInputMode: configuration.examInputMode,
-      transcriptBufferSeconds: configuration.transcriptBufferSeconds,
+      })
+      const payload: CreateOfficialExamSessionRequest = {
+        courseId: selectedCourse.courseId,
+        semesterId: selectedSemester.id,
+        examAttemptType: shiftForm.examAttemptType,
+        examStructureId: structures[0]?.id ?? null,
+        title: `${selectedCourse.courseCode} · ${selectedSemester.code} · Thi thật ${examDate}`,
+        examDate,
+      }
+      const createdSession = await officialExamService.createSession(payload)
+      setSessions((current) =>
+        current.some((item) => item.id === createdSession.id)
+          ? current
+          : [...current, createdSession],
+      )
+      return createdSession
+    })()
+
+    resolveSessionInFlightRef.current.set(inflightKey, task)
+    try {
+      return await task
+    } finally {
+      if (resolveSessionInFlightRef.current.get(inflightKey) === task) {
+        resolveSessionInFlightRef.current.delete(inflightKey)
+      }
     }
-    const createdSession = await officialExamService.createSession(payload)
-    setSessions((current) => [...current, createdSession])
-    return createdSession
   }
+
+  const resolveCandidateImportMode = useCallback(
+    (targetSessionId: string): 'REPLACE' | 'APPEND' => {
+      const hasAllocatedTickets = shifts.some(
+        (item) => item.sessionId === targetSessionId && (item.assignedTicketsCount ?? 0) > 0,
+      )
+      return hasAllocatedTickets ? 'APPEND' : 'REPLACE'
+    },
+    [shifts],
+  )
 
   const handleSelectCandidateFile = async (file: File | null) => {
     const epoch = ++candidatePreviewEpochRef.current
@@ -514,7 +610,12 @@ export function ExaminationOfficerExamManagementPage() {
       const session = await resolveSession(refStart)
       if (epoch !== candidatePreviewEpochRef.current) return
       setCandidateSessionId(session.id)
-      const preview = await officialExamService.previewCandidateImport(session.id, file, 'REPLACE')
+      const importMode = resolveCandidateImportMode(session.id)
+      const preview = await officialExamService.previewCandidateImport(
+        session.id,
+        file,
+        importMode,
+      )
       if (epoch !== candidatePreviewEpochRef.current) return
       setCandidatePreview(preview)
     } catch (previewError) {
@@ -532,8 +633,63 @@ export function ExaminationOfficerExamManagementPage() {
     }
   }
 
+  const handleInlineRequestPreparation = async (input: {
+    requiredSetCount: number
+    deadline: string
+    notes: string | null
+  }) => {
+    if (!selectedSemester || !selectedCourse) {
+      throw new Error('Vui lòng chọn học kỳ và môn thi trước khi gửi yêu cầu chuẩn bị đề.')
+    }
+    if (!selectedAttemptSession || selectedAttemptActiveShiftCount <= 0) {
+      throw new Error(
+        'Hãy tạo ít nhất 1 ca thi trước, sau đó gửi yêu cầu chuẩn bị đề tại Bước 3 của trang Chi tiết kỳ thi.',
+      )
+    }
+    const session = selectedAttemptSession
+    const created = await examPreparationService.request(session.id, input)
+    let refreshedFromServer = false
+    if (typeof examPreparationService.list === 'function') {
+      try {
+        const refreshed = await examPreparationService.list()
+        setPreparations(refreshed)
+        refreshedFromServer = true
+      } catch {
+        refreshedFromServer = false
+      }
+    }
+    if (!refreshedFromServer) {
+      setPreparations((current) => [
+        ...current.filter((item) => item.sessionId !== session.id),
+        {
+          id: created.id,
+          sessionId: created.sessionId,
+          title: session.title,
+          courseId: selectedCourse.courseId,
+          courseCode: selectedCourse.courseCode,
+          semesterId: selectedSemester.id,
+          semesterCode: selectedSemester.code,
+          examStructureId: session.examStructureId || null,
+          status: 'REQUESTED',
+          requiredSetCount: created.requiredSetCount,
+          suggestedRequiredSetCount: created.suggestedRequiredSetCount,
+          activeShiftCount: selectedAttemptActiveShiftCount,
+          approvedSetCount: 0,
+          handedOverSetCount: 0,
+          deadline: created.deadline,
+          notes: input.notes,
+          requestedAt: new Date().toISOString(),
+          handedOverAt: null,
+          assignments: [],
+        },
+      ])
+    }
+    toast.success('Đã gửi yêu cầu chuẩn bị đề cho Trưởng Bộ môn.')
+  }
+
   const submitShift = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
+    if (busy || submitShiftPendingRef.current) return
     if (!selectedSemester || !selectedCourse) {
       const selectionError = 'Vui lòng chọn học kỳ và môn thi trước khi tạo ca.'
       setError(selectionError)
@@ -730,6 +886,7 @@ export function ExaminationOfficerExamManagementPage() {
       }
     }
 
+    submitShiftPendingRef.current = true
     setBusy(true)
     setError('')
     let currentProcessingGroupId: string | null = null
@@ -741,9 +898,13 @@ export function ExaminationOfficerExamManagementPage() {
         : await resolveSession(validatedShifts[0].startTimeLocal)
 
       if (candidateFile && candidatePreview?.canCommit) {
-        const candidateKey = `${session.id}:${candidateFile.name}:${candidateFile.size}:${candidateFile.lastModified}`
+        const importMode: 'REPLACE' | 'APPEND' =
+          candidatePreview.mode === 'APPEND'
+            ? 'APPEND'
+            : resolveCandidateImportMode(session.id)
+        const candidateKey = `${session.id}:${importMode}:${candidateFile.name}:${candidateFile.size}:${candidateFile.lastModified}`
         if (committedCandidateKeyRef.current !== candidateKey) {
-          await officialExamService.commitCandidateImport(session.id, candidateFile, 'REPLACE')
+          await officialExamService.commitCandidateImport(session.id, candidateFile, importMode)
           committedCandidateKeyRef.current = candidateKey
         }
       }
@@ -933,6 +1094,7 @@ export function ExaminationOfficerExamManagementPage() {
       setError(message)
       toast.error(message)
     } finally {
+      submitShiftPendingRef.current = false
       setBusy(false)
     }
   }
@@ -945,6 +1107,18 @@ export function ExaminationOfficerExamManagementPage() {
           className="flex items-center justify-between gap-3 rounded-xl border border-[#f3c2c8] bg-[#fdecec] px-4 py-3 text-sm font-semibold text-[#a43d4b]"
         >
           <span>{error}</span>
+          <button type="button" onClick={() => void loadPage()} className={ds.outlineButton}>
+            <RefreshCw className="size-4" /> Thử lại
+          </button>
+        </div>
+      ) : null}
+
+      {preparationsLoadError && !isCreateShiftOpen ? (
+        <div
+          role="status"
+          className="flex items-center justify-between gap-3 rounded-xl border border-[#f2d091] bg-[#fff9eb] px-4 py-3 text-xs font-semibold text-[#8c5a00]"
+        >
+          <span>{preparationsLoadError}</span>
           <button type="button" onClick={() => void loadPage()} className={ds.outlineButton}>
             <RefreshCw className="size-4" /> Thử lại
           </button>
@@ -1077,7 +1251,7 @@ export function ExaminationOfficerExamManagementPage() {
               title={sessions.length === 0 ? 'Chưa có đợt tổ chức' : 'Không tìm thấy đợt thi phù hợp'}
               description={
                 sessions.length === 0
-                  ? 'Nhấn “Yêu cầu đề theo kỳ” để gửi yêu cầu Trưởng BM làm đề, hoặc “Tạo ca thi” để mở phòng thi đầu tiên.'
+                  ? 'Nhấn “Tạo ca thi” để mở đợt thi và phòng thi đầu tiên, sau đó gửi yêu cầu Trưởng BM chuẩn bị đề.'
                   : 'Thử thay đổi từ khóa hoặc bộ lọc đợt thi.'
               }
             />
@@ -1086,9 +1260,9 @@ export function ExaminationOfficerExamManagementPage() {
               {visibleSessions.map((session) => {
                 const attemptType = session.examAttemptType === 'RE' ? 'RE' : 'FE'
                 const attemptLabel = formatAttemptTypeLabel(attemptType)
-                const sessionShifts = shiftsBySessionId.get(session.id) ?? []
+                const sessionShifts = activeShiftsBySessionId.get(session.id) ?? []
                 const prep = preparationBySessionId.get(session.id)
-                const statusMeta = getShiftStatusMeta(session.status)
+                const statusMeta = getSessionStatusMeta(session.status)
                 const labList = Array.from(
                   new Set(sessionShifts.map((item) => item.roomLab).filter(Boolean)),
                 )
@@ -1137,6 +1311,8 @@ export function ExaminationOfficerExamManagementPage() {
                             <span className={prep.status === 'HANDED_OVER' ? ds.successChip : ds.infoChip}>
                               Đề: {formatPreparationStatusLabel(prep.status)}
                             </span>
+                          ) : preparationsLoadError ? (
+                            <span className={ds.infoChip}>Chưa tải trạng thái đề</span>
                           ) : (
                             <span className="rounded-full border border-[#e7c58c] bg-[#fff8ea] px-2 py-0.5 text-[11px] font-bold text-[#8a5300]">
                               Chưa yêu cầu đề
@@ -1170,6 +1346,7 @@ export function ExaminationOfficerExamManagementPage() {
         semesters={semesters}
         defaultSemesterId={shiftForm.semesterId || semesters[0]?.id}
         sessions={sessions}
+        activeShiftCountBySessionId={activeShiftCountBySessionId}
         preparations={preparations}
         onClose={() => setIsSemesterPrepOpen(false)}
         onCompleted={loadPage}
@@ -1187,6 +1364,8 @@ export function ExaminationOfficerExamManagementPage() {
         selectedCourse={selectedCourse}
         selectedEligibleCourse={selectedEligibleCourse}
         selectedCourseSessions={selectedCourseSessions}
+        existingAttemptActiveShiftCount={selectedAttemptActiveShiftCount}
+        existingPreparation={selectedAttemptPreparation}
         proctorOptions={proctorOptions}
         examinerOptions={examinerOptions}
         shiftForm={shiftForm}
@@ -1198,6 +1377,7 @@ export function ExaminationOfficerExamManagementPage() {
         candidateImportBusy={candidateImportBusy}
         candidateImportError={candidateImportError}
         onSelectCandidateFile={(file) => void handleSelectCandidateFile(file)}
+        onRequestPreparation={handleInlineRequestPreparation}
         onClose={closeCreateShift}
         onSubmit={submitShift}
         onSemesterChange={(semesterId) => void handleSemesterChange(semesterId)}
@@ -1205,6 +1385,7 @@ export function ExaminationOfficerExamManagementPage() {
         onChangeField={(key, value) => {
           if (key === 'examAttemptType' && value !== shiftForm.examAttemptType) {
             resetCandidateImport()
+            resetCreationProgress()
           }
           setShiftForm((current) => ({ ...current, [key]: value }))
         }}

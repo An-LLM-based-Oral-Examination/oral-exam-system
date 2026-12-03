@@ -1,5 +1,5 @@
 using System;
-using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
 using FluentAssertions;
@@ -9,17 +9,19 @@ using Xunit;
 namespace OralExamination.UnitTests.Persistence;
 
 /// <summary>
-/// Unit test suite kiểm chứng tính toàn diện (Coverage & Completeness) của PostgresSchemaReconciler
-/// đảm bảo tự phục hồi 100% cho toàn bộ 41 thực thể / 38 bảng CSDL PostgreSQL:
-/// - Toàn bộ 41 bảng vật lý đều có lệnh CREATE TABLE IF NOT EXISTS đầy đủ.
-/// - Các cột trọng yếu (crucial columns) được bổ sung cả trong CREATE TABLE lẫn ALTER TABLE ... ADD COLUMN IF NOT EXISTS.
-/// - Các check constraints trọng yếu (ck_ai_evaluations_type, ck_ai_evaluations_xor) đã bao gồm giá trị 'in_class'.
-/// - Check constraint ck_users_role bao gồm đầy đủ 6 roles RBAC.
-/// - Cơ chế subtransaction PL/pgSQL bảo vệ 100% foreign key và constraint khỏi lỗi abort giao dịch.
+/// Unit test suite kiểm chứng tính toàn diện (Coverage & Completeness) của clean-slate baseline
+/// 20261201144056_InitialCleanBaseline (50 bảng 3NF) và PostgresSchemaReconciler v3:
+/// - Toàn bộ 50 bảng vật lý 3NF đều được khởi tạo và rollback đầy đủ trong InitialCleanBaseline.
+/// - Các cột trọng yếu (crucial columns) và ràng buộc CHECK (ck_users_role 6 roles, ck_ai_evaluations_type,
+///   ck_ai_evaluations_xor, MF-04 v3 blueprint/session-set/section-state) được định nghĩa nguyên bản.
+/// - PostgresSchemaReconciler v3 giữ đúng các khối DO $reconcile_pre$ & DO $reconcile_post$ idempotent.
 /// </summary>
 public class PostgresSchemaReconcilerCoverageTests
 {
-    private static readonly string[] ExpectedAll41Tables =
+    private const string BaselineMigrationId = "20261201144056_InitialCleanBaseline";
+    private const string Mf04V4MigrationId = "20261202060757_AddMf04V4MultiArchetypeAndSlotTimers";
+
+    private static readonly string[] ExpectedAll50Tables =
     [
         "academic_programs",
         "ai_evaluation_details",
@@ -31,13 +33,17 @@ public class PostgresSchemaReconcilerCoverageTests
         "course_clos",
         "course_lecturers",
         "course_offerings",
+        "course_question_types",
         "courses",
         "dead_letter_queues",
         "exam_anti_cheat_logs",
+        "exam_authoring_assignments",
         "exam_question_submissions",
         "exam_questions",
         "exam_set_questions",
         "exam_sets",
+        "exam_structure_sections",
+        "exam_structure_slots",
         "exam_structures",
         "grading_jobs",
         "in_class_exam_shifts",
@@ -51,10 +57,13 @@ public class PostgresSchemaReconcilerCoverageTests
         "mock_exam_sessions",
         "notifications",
         "official_exam_candidates",
+        "official_exam_session_sets",
         "official_exam_sessions",
         "practice_answers",
         "practice_questions",
         "practice_sessions",
+        "question_review_request_items",
+        "question_review_requests",
         "real_exam_session_shifts",
         "refresh_tokens",
         "rubric_criteria",
@@ -62,215 +71,263 @@ public class PostgresSchemaReconcilerCoverageTests
         "semesters",
         "student_exam_tickets",
         "system_configs",
+        "ticket_section_states",
         "users"
     ];
 
-    [Fact(DisplayName = "PostgresSchemaReconciler: GetPostMigrationSql chứa CREATE TABLE IF NOT EXISTS cho toàn bộ 41 bảng CSDL")]
-    public void GetPostMigrationSql_Should_Contain_CreateTableIfNotExists_ForAll41Entities()
+    private static string LoadMigrationSource(string migrationId)
     {
-        var sql = PostgresSchemaReconciler.GetPostMigrationSql();
-        sql.Should().NotBeNullOrWhiteSpace();
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null)
+        {
+            var candidate = Path.Combine(
+                dir.FullName,
+                "src",
+                "Infrastructure",
+                "Migrations",
+                $"{migrationId}.cs");
+            if (File.Exists(candidate))
+            {
+                return File.ReadAllText(candidate);
+            }
 
-        var createdTables = Regex.Matches(sql, @"CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS\s+([a-z0-9_]+)", RegexOptions.IgnoreCase)
+            dir = dir.Parent;
+        }
+
+        throw new FileNotFoundException($"Could not locate {migrationId}.cs from {AppContext.BaseDirectory}.");
+    }
+
+    private static string LoadBaselineMigrationSource() => LoadMigrationSource(BaselineMigrationId);
+
+    private static string ExtractCreateTableBlock(string migrationSource, string tableName)
+    {
+        var marker = $"migrationBuilder.CreateTable(\r\n                name: \"{tableName}\"";
+        var startIndex = migrationSource.IndexOf(marker, StringComparison.Ordinal);
+        if (startIndex < 0)
+        {
+            marker = $"migrationBuilder.CreateTable(\n                name: \"{tableName}\"";
+            startIndex = migrationSource.IndexOf(marker, StringComparison.Ordinal);
+        }
+
+        startIndex.Should().BeGreaterOrEqualTo(0, because: $"InitialCleanBaseline phải tạo bảng '{tableName}'");
+        var nextIndex = migrationSource.IndexOf("migrationBuilder.", startIndex + marker.Length, StringComparison.Ordinal);
+        return nextIndex > startIndex
+            ? migrationSource[startIndex..nextIndex]
+            : migrationSource[startIndex..];
+    }
+
+    [Fact(DisplayName = "InitialCleanBaseline: Tạo và rollback đầy đủ toàn bộ 50 bảng CSDL 3NF")]
+    public void InitialCleanBaseline_Should_Create_And_Drop_All50Tables()
+    {
+        var baselineSource = LoadBaselineMigrationSource();
+        baselineSource.Should().NotBeNullOrWhiteSpace();
+
+        var createdTables = Regex.Matches(baselineSource, @"migrationBuilder\.CreateTable\(\s*name:\s*""([a-z0-9_]+)""", RegexOptions.IgnoreCase)
             .Select(m => m.Groups[1].Value.ToLowerInvariant())
             .Distinct()
             .ToHashSet();
 
-        createdTables.Should().HaveCountGreaterOrEqualTo(41);
+        var droppedTables = Regex.Matches(baselineSource, @"migrationBuilder\.DropTable\(\s*name:\s*""([a-z0-9_]+)""", RegexOptions.IgnoreCase)
+            .Select(m => m.Groups[1].Value.ToLowerInvariant())
+            .Distinct()
+            .ToHashSet();
 
-        foreach (var expectedTable in ExpectedAll41Tables)
+        ExpectedAll50Tables.Should().HaveCount(50);
+        createdTables.Should().HaveCount(50);
+        droppedTables.Should().HaveCount(50);
+
+        foreach (var expectedTable in ExpectedAll50Tables)
         {
             createdTables.Should().Contain(
                 expectedTable,
-                because: $"Bảng '{expectedTable}' bắt buộc phải được khởi tạo an toàn bằng CREATE TABLE IF NOT EXISTS trong Reconciler");
+                because: $"Bảng '{expectedTable}' bắt buộc phải được khởi tạo trong InitialCleanBaseline");
+            droppedTables.Should().Contain(
+                expectedTable,
+                because: $"Bảng '{expectedTable}' bắt buộc phải được xóa trong Down() của InitialCleanBaseline");
         }
     }
 
-    [Fact(DisplayName = "PostgresSchemaReconciler: Bảng ai_evaluations có đầy đủ student_id, in_class_submission_id, follow_up_prompt")]
-    public void GetPostMigrationSql_Should_Contain_CrucialColumns_For_AiEvaluations()
+    [Fact(DisplayName = "InitialCleanBaseline: Bảng ai_evaluations có đầy đủ student_id, in_class_submission_id, follow_up_prompt")]
+    public void InitialCleanBaseline_Should_Contain_CrucialColumns_For_AiEvaluations()
     {
-        var sql = PostgresSchemaReconciler.GetPostMigrationSql();
+        var baselineSource = LoadBaselineMigrationSource();
+        var block = ExtractCreateTableBlock(baselineSource, "ai_evaluations");
 
-        // 1. Kiểm tra trong CREATE TABLE ai_evaluations
-        var createTableMatch = Regex.Match(
-            sql,
-            @"CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS\s+ai_evaluations\s*\((.*?)\);",
-            RegexOptions.IgnoreCase | RegexOptions.Singleline);
-
-        createTableMatch.Success.Should().BeTrue("Khối CREATE TABLE ai_evaluations phải tồn tại");
-        var ddlContent = createTableMatch.Groups[1].Value;
-
-        ddlContent.Should().Contain("student_id", "ai_evaluations phải có cột student_id");
-        ddlContent.Should().Contain("in_class_submission_id", "ai_evaluations phải có cột in_class_submission_id cho MF-05");
-        ddlContent.Should().Contain("follow_up_prompt", "ai_evaluations phải có cột follow_up_prompt");
-
-        // 2. Kiểm tra trong ALTER TABLE ai_evaluations ADD COLUMN IF NOT EXISTS (tự bù đắp cho DB đã tồn tại)
-        sql.Should().MatchRegex(
-            @"ALTER\s+TABLE\s+ai_evaluations\s+ADD\s+COLUMN\s+IF\s+NOT\s+EXISTS\s+student_id\s+uuid",
-            "Phải có lệnh bù đắp cột student_id trên bảng ai_evaluations cũ");
-
-        sql.Should().MatchRegex(
-            @"ALTER\s+TABLE\s+ai_evaluations\s+ADD\s+COLUMN\s+IF\s+NOT\s+EXISTS\s+in_class_submission_id\s+uuid",
-            "Phải có lệnh bù đắp cột in_class_submission_id trên bảng ai_evaluations cũ");
-
-        sql.Should().MatchRegex(
-            @"ALTER\s+TABLE\s+ai_evaluations\s+ADD\s+COLUMN\s+IF\s+NOT\s+EXISTS\s+follow_up_prompt\s+text",
-            "Phải có lệnh bù đắp cột follow_up_prompt trên bảng ai_evaluations cũ");
+        block.Should().Contain("student_id = table.Column<Guid>");
+        block.Should().Contain("in_class_submission_id = table.Column<Guid>");
+        block.Should().Contain("practice_answer_id = table.Column<Guid>");
+        block.Should().Contain("mock_exam_answer_id = table.Column<Guid>");
+        block.Should().Contain("exam_submission_id = table.Column<Guid>");
+        block.Should().Contain("follow_up_prompt = table.Column<string>");
     }
 
-    [Fact(DisplayName = "PostgresSchemaReconciler: Bảng practice_sessions & practice_answers có đầy đủ selected_question_ids, total_score, order_index, prompt_text")]
-    public void GetPostMigrationSql_Should_Contain_CrucialColumns_For_PracticeSessionsAndAnswers()
+    [Fact(DisplayName = "InitialCleanBaseline: Bảng practice_sessions & practice_answers có đầy đủ selected_question_ids, total_score, order_index, prompt_text")]
+    public void InitialCleanBaseline_Should_Contain_CrucialColumns_For_PracticeSessionsAndAnswers()
     {
-        var sql = PostgresSchemaReconciler.GetPostMigrationSql();
+        var baselineSource = LoadBaselineMigrationSource();
+        var sessionsBlock = ExtractCreateTableBlock(baselineSource, "practice_sessions");
+        var answersBlock = ExtractCreateTableBlock(baselineSource, "practice_answers");
 
-        // practice_sessions: selected_question_ids (jsonb NOT NULL DEFAULT '[]'::jsonb), total_score
-        sql.Should().MatchRegex(
-            @"ALTER\s+TABLE\s+practice_sessions\s+ADD\s+COLUMN\s+IF\s+NOT\s+EXISTS\s+selected_question_ids\s+jsonb",
-            "Phải bù cột selected_question_ids cho practice_sessions");
-        sql.Should().MatchRegex(
-            @"ALTER\s+TABLE\s+practice_sessions\s+ADD\s+COLUMN\s+IF\s+NOT\s+EXISTS\s+total_score",
-            "Phải bù cột total_score cho practice_sessions");
+        sessionsBlock.Should().Contain("selected_question_ids = table.Column<string>(type: \"jsonb\"");
+        sessionsBlock.Should().Contain("selected_difficulties = table.Column<string>(type: \"jsonb\"");
+        sessionsBlock.Should().Contain("total_score = table.Column<decimal>");
 
-        // practice_answers: order_index, prompt_text
-        sql.Should().MatchRegex(
-            @"ALTER\s+TABLE\s+practice_answers\s+ADD\s+COLUMN\s+IF\s+NOT\s+EXISTS\s+order_index\s+integer",
-            "Phải bù cột order_index cho practice_answers");
-        sql.Should().MatchRegex(
-            @"ALTER\s+TABLE\s+practice_answers\s+ADD\s+COLUMN\s+IF\s+NOT\s+EXISTS\s+prompt_text\s+text",
-            "Phải bù cột prompt_text cho practice_answers");
+        answersBlock.Should().Contain("order_index = table.Column<int>");
+        answersBlock.Should().Contain("prompt_text = table.Column<string>");
+        answersBlock.Should().Contain("processing_started_at = table.Column<DateTime>");
     }
 
-    [Fact(DisplayName = "PostgresSchemaReconciler: Bảng mock_exam_answers có đầy đủ initial_voice_transcript, is_follow_up, parent_answer_id, order_index")]
-    public void GetPostMigrationSql_Should_Contain_CrucialColumns_For_MockExamAnswers()
+    [Fact(DisplayName = "InitialCleanBaseline: Bảng mock_exam_answers có đầy đủ initial_voice_transcript, is_follow_up, parent_answer_id, order_index")]
+    public void InitialCleanBaseline_Should_Contain_CrucialColumns_For_MockExamAnswers()
     {
-        var sql = PostgresSchemaReconciler.GetPostMigrationSql();
+        var baselineSource = LoadBaselineMigrationSource();
+        var block = ExtractCreateTableBlock(baselineSource, "mock_exam_answers");
 
-        sql.Should().MatchRegex(
-            @"ALTER\s+TABLE\s+mock_exam_answers\s+ADD\s+COLUMN\s+IF\s+NOT\s+EXISTS\s+initial_voice_transcript\s+text",
-            "Phải bù cột initial_voice_transcript cho mock_exam_answers");
-
-        sql.Should().MatchRegex(
-            @"ALTER\s+TABLE\s+mock_exam_answers\s+ADD\s+COLUMN\s+IF\s+NOT\s+EXISTS\s+is_follow_up\s+boolean",
-            "Phải bù cột is_follow_up cho mock_exam_answers");
-
-        sql.Should().MatchRegex(
-            @"ALTER\s+TABLE\s+mock_exam_answers\s+ADD\s+COLUMN\s+IF\s+NOT\s+EXISTS\s+parent_answer_id\s+uuid",
-            "Phải bù cột parent_answer_id cho mock_exam_answers");
-
-        sql.Should().MatchRegex(
-            @"ALTER\s+TABLE\s+mock_exam_answers\s+ADD\s+COLUMN\s+IF\s+NOT\s+EXISTS\s+prompt_text\s+text",
-            "Phải bù cột prompt_text cho mock_exam_answers");
-
-        sql.Should().MatchRegex(
-            @"ALTER\s+TABLE\s+mock_exam_answers\s+ADD\s+COLUMN\s+IF\s+NOT\s+EXISTS\s+order_index\s+integer",
-            "Phải bù cột order_index cho mock_exam_answers");
+        block.Should().Contain("initial_voice_transcript = table.Column<string>");
+        block.Should().Contain("is_follow_up = table.Column<bool>");
+        block.Should().Contain("parent_answer_id = table.Column<Guid>");
+        block.Should().Contain("prompt_text = table.Column<string>");
+        block.Should().Contain("order_index = table.Column<int>");
     }
 
-    [Fact(DisplayName = "PostgresSchemaReconciler: Bảng exam_sets, exam_structures và lecturer_audit_details có đủ các cột R1-R8")]
-    public void GetPostMigrationSql_Should_Contain_CrucialColumns_For_ExamSetsAndStructures()
+    [Fact(DisplayName = "InitialCleanBaseline: Bảng exam_sets, official_exam_session_sets, exam_structures, exam_structure_slots và lecturer_audit_details có đủ các cột v3")]
+    public void InitialCleanBaseline_Should_Contain_CrucialColumns_For_ExamSetsAndStructures()
     {
-        var sql = PostgresSchemaReconciler.GetPostMigrationSql();
+        var baselineSource = LoadBaselineMigrationSource();
+        var examSetsBlock = ExtractCreateTableBlock(baselineSource, "exam_sets");
+        var sessionSetsBlock = ExtractCreateTableBlock(baselineSource, "official_exam_session_sets");
+        var structuresBlock = ExtractCreateTableBlock(baselineSource, "exam_structures");
+        var slotsBlock = ExtractCreateTableBlock(baselineSource, "exam_structure_slots");
+        var auditDetailsBlock = ExtractCreateTableBlock(baselineSource, "lecturer_audit_details");
 
         // exam_sets
-        sql.Should().MatchRegex(@"ALTER\s+TABLE\s+exam_sets\s+ADD\s+COLUMN\s+IF\s+NOT\s+EXISTS\s+session_id\s+uuid");
-        sql.Should().MatchRegex(@"ALTER\s+TABLE\s+exam_sets\s+ADD\s+COLUMN\s+IF\s+NOT\s+EXISTS\s+created_by\s+uuid");
-        sql.Should().MatchRegex(@"ALTER\s+TABLE\s+exam_sets\s+ADD\s+COLUMN\s+IF\s+NOT\s+EXISTS\s+handed_over_at");
-        sql.Should().MatchRegex(@"ALTER\s+TABLE\s+exam_sets\s+ADD\s+COLUMN\s+IF\s+NOT\s+EXISTS\s+approved_at");
-        sql.Should().MatchRegex(@"ALTER\s+TABLE\s+exam_sets\s+ADD\s+COLUMN\s+IF\s+NOT\s+EXISTS\s+approved_by\s+uuid");
-        sql.Should().MatchRegex(@"ALTER\s+TABLE\s+exam_sets\s+ADD\s+COLUMN\s+IF\s+NOT\s+EXISTS\s+submitted_at");
-        sql.Should().MatchRegex(@"ALTER\s+TABLE\s+exam_sets\s+ADD\s+COLUMN\s+IF\s+NOT\s+EXISTS\s+status");
-        sql.Should().MatchRegex(@"ALTER\s+TABLE\s+exam_sets\s+ADD\s+COLUMN\s+IF\s+NOT\s+EXISTS\s+review_notes");
-        sql.Should().MatchRegex(@"ALTER\s+TABLE\s+exam_sets\s+ADD\s+COLUMN\s+IF\s+NOT\s+EXISTS\s+is_sample_set\s+boolean");
+        examSetsBlock.Should().Contain("assignment_id = table.Column<Guid>");
+        examSetsBlock.Should().Contain("created_by = table.Column<Guid>");
+        examSetsBlock.Should().Contain("approved_at = table.Column<DateTime>");
+        examSetsBlock.Should().Contain("approved_by = table.Column<Guid>");
+        examSetsBlock.Should().Contain("submitted_at = table.Column<DateTime>");
+        examSetsBlock.Should().Contain("status = table.Column<string>");
+        examSetsBlock.Should().Contain("review_notes = table.Column<string>");
+        examSetsBlock.Should().Contain("is_sample_set = table.Column<bool>");
 
-        // exam_structures
-        sql.Should().MatchRegex(@"ALTER\s+TABLE\s+exam_structures\s+ADD\s+COLUMN\s+IF\s+NOT\s+EXISTS\s+slot_definitions\s+jsonb");
-        sql.Should().MatchRegex(@"ALTER\s+TABLE\s+exam_structures\s+ADD\s+COLUMN\s+IF\s+NOT\s+EXISTS\s+required_set_count\s+integer");
+        // official_exam_session_sets (v3 handover junction)
+        sessionSetsBlock.Should().Contain("session_id = table.Column<Guid>");
+        sessionSetsBlock.Should().Contain("exam_set_id = table.Column<Guid>");
+        sessionSetsBlock.Should().Contain("handed_over_at = table.Column<DateTime>");
+        sessionSetsBlock.Should().Contain("handed_over_by = table.Column<Guid>");
+        sessionSetsBlock.Should().Contain("revoked_at = table.Column<DateTime>");
+
+        // exam_structures & 3NF exam_structure_slots
+        structuresBlock.Should().Contain("structure_kind = table.Column<string>");
+        structuresBlock.Should().Contain("version = table.Column<int>");
+        structuresBlock.Should().Contain("parent_structure_id = table.Column<Guid>");
+        structuresBlock.Should().Contain("required_set_count = table.Column<int>");
+        slotsBlock.Should().Contain("section_id = table.Column<Guid>");
+        slotsBlock.Should().Contain("question_type_id = table.Column<Guid>");
+        slotsBlock.Should().Contain("max_points = table.Column<decimal>");
 
         // lecturer_audit_details
-        sql.Should().MatchRegex(@"ALTER\s+TABLE\s+lecturer_audit_details\s+ADD\s+COLUMN\s+IF\s+NOT\s+EXISTS\s+submission_id\s+uuid");
+        auditDetailsBlock.Should().Contain("submission_id = table.Column<Guid>");
     }
 
-    [Fact(DisplayName = "PostgresSchemaReconciler: Bảng classes có đầy đủ join_password_hash, join_code và không còn join_password_plain")]
-    public void GetPostMigrationSql_Should_Contain_CrucialColumns_For_Classes()
+    [Fact(DisplayName = "InitialCleanBaseline: Bảng classes có đầy đủ join_password_hash, join_code và không còn join_password_plain")]
+    public void InitialCleanBaseline_Should_Contain_CrucialColumns_For_Classes()
     {
-        var sql = PostgresSchemaReconciler.GetPostMigrationSql();
+        var baselineSource = LoadBaselineMigrationSource();
+        var classesBlock = ExtractCreateTableBlock(baselineSource, "classes");
 
-        sql.Should().NotContain("join_password_plain");
-        sql.Should().MatchRegex(@"ALTER\s+TABLE\s+classes\s+ADD\s+COLUMN\s+IF\s+NOT\s+EXISTS\s+join_password_hash\s+character\s+varying");
-        sql.Should().MatchRegex(@"ALTER\s+TABLE\s+classes\s+ADD\s+COLUMN\s+IF\s+NOT\s+EXISTS\s+join_code\s+character\s+varying");
+        baselineSource.Should().NotContain("join_password_plain");
+        classesBlock.Should().Contain("join_password_hash = table.Column<string>");
+        classesBlock.Should().Contain("join_code = table.Column<string>");
     }
 
-    [Fact(DisplayName = "PostgresSchemaReconciler: Bảng practice_answers, in_class_exam_submissions, appeal_requests và ai_evaluations đồng bộ AZ-B07/AZ-B10")]
-    public void GetPostMigrationSql_Should_Contain_ProcessingStartedAt_AppealVarchar40_And_AiEvalPartialUniqueIndexes()
+    [Fact(DisplayName = "InitialCleanBaseline: Bảng practice_answers, in_class_exam_submissions, appeal_requests và ai_evaluations đồng bộ AZ-B07/AZ-B10")]
+    public void InitialCleanBaseline_Should_Contain_ProcessingStartedAt_AppealVarchar40_And_AiEvalPartialUniqueIndexes()
     {
-        var sql = PostgresSchemaReconciler.GetPostMigrationSql();
+        var baselineSource = LoadBaselineMigrationSource();
+        var practiceAnswersBlock = ExtractCreateTableBlock(baselineSource, "practice_answers");
+        var inClassSubmissionsBlock = ExtractCreateTableBlock(baselineSource, "in_class_exam_submissions");
+        var appealBlock = ExtractCreateTableBlock(baselineSource, "appeal_requests");
 
-        sql.Should().MatchRegex(@"ALTER\s+TABLE\s+practice_answers\s+ADD\s+COLUMN\s+IF\s+NOT\s+EXISTS\s+processing_started_at\s+timestamp\s+with\s+time\s+zone");
-        sql.Should().MatchRegex(@"ALTER\s+TABLE\s+in_class_exam_submissions\s+ADD\s+COLUMN\s+IF\s+NOT\s+EXISTS\s+processing_started_at\s+timestamp\s+with\s+time\s+zone");
-        sql.Should().Contain("status character varying(40) NOT NULL");
-        sql.Should().Contain("decision_notes text NULL");
-        sql.Should().MatchRegex(@"ALTER\s+TABLE\s+appeal_requests\s+ADD\s+COLUMN\s+IF\s+NOT\s+EXISTS\s+decision_notes\s+text\s+NULL");
-        sql.Should().MatchRegex(@"ALTER\s+TABLE\s+appeal_requests\s+ALTER\s+COLUMN\s+assigned_to\s+DROP\s+NOT\s+NULL");
-        sql.Should().Contain("uq_ai_evaluations_practice_answer");
-        sql.Should().Contain("uq_ai_evaluations_mock_exam_answer");
-        sql.Should().Contain("uq_ai_evaluations_in_class_submission");
+        practiceAnswersBlock.Should().Contain("processing_started_at = table.Column<DateTime>");
+        inClassSubmissionsBlock.Should().Contain("processing_started_at = table.Column<DateTime>");
+        appealBlock.Should().Contain("status = table.Column<string>(type: \"character varying(40)\", maxLength: 40, nullable: false, defaultValue: \"SUBMITTED_TO_EXAM_OFFICE\")");
+        appealBlock.Should().Contain("decision_notes = table.Column<string>(type: \"text\", nullable: true)");
+        appealBlock.Should().Contain("assigned_to = table.Column<Guid>(type: \"uuid\", nullable: true)");
+
+        baselineSource.Should().Contain("name: \"uq_ai_evaluations_practice_answer\"");
+        baselineSource.Should().Contain("name: \"uq_ai_evaluations_mock_exam_answer\"");
+        baselineSource.Should().Contain("name: \"uq_ai_evaluations_in_class_submission\"");
+        baselineSource.Should().Contain("name: \"uq_ai_evaluations_exam_submission\"");
     }
 
-    [Fact(DisplayName = "PostgresSchemaReconciler: Ràng buộc ck_ai_evaluations_type bao gồm giá trị 'in_class' cho MF-05")]
-    public void GetPostMigrationSql_Should_Contain_CheckConstraint_AiEvaluationsType_With_InClass()
+    [Fact(DisplayName = "InitialCleanBaseline: Ràng buộc ck_ai_evaluations_type bao gồm giá trị 'in_class' cho MF-05")]
+    public void InitialCleanBaseline_Should_Contain_CheckConstraint_AiEvaluationsType_With_InClass()
     {
-        var sql = PostgresSchemaReconciler.GetPostMigrationSql();
+        var baselineSource = LoadBaselineMigrationSource();
+        var block = ExtractCreateTableBlock(baselineSource, "ai_evaluations");
 
-        sql.Should().Contain("ck_ai_evaluations_type", "Ràng buộc ck_ai_evaluations_type phải được khai báo");
-        sql.Should().MatchRegex(
-            @"CHECK\s*\(\s*answer_type\s+IN\s*\(\s*'practice'\s*,\s*'mock_exam'\s*,\s*'exam'\s*,\s*'in_class'\s*\)\s*\)",
-            "ck_ai_evaluations_type phải chấp nhận 'practice', 'mock_exam', 'exam', và 'in_class'");
+        block.Should().Contain("ck_ai_evaluations_type");
+        block.Should().Contain("answer_type IN ('practice', 'mock_exam', 'exam', 'in_class')");
     }
 
-    [Fact(DisplayName = "PostgresSchemaReconciler: Ràng buộc ck_ai_evaluations_xor xử lý đúng XOR cho 'in_class' và in_class_submission_id")]
-    public void GetPostMigrationSql_Should_Contain_CheckConstraint_AiEvaluationsXor_With_InClass()
+    [Fact(DisplayName = "InitialCleanBaseline: Ràng buộc ck_ai_evaluations_xor xử lý đúng XOR cho 'in_class' và in_class_submission_id")]
+    public void InitialCleanBaseline_Should_Contain_CheckConstraint_AiEvaluationsXor_With_InClass()
     {
-        var sql = PostgresSchemaReconciler.GetPostMigrationSql();
+        var baselineSource = LoadBaselineMigrationSource();
+        var block = ExtractCreateTableBlock(baselineSource, "ai_evaluations");
 
-        sql.Should().Contain("ck_ai_evaluations_xor", "Ràng buộc ck_ai_evaluations_xor phải được khai báo");
-        sql.Should().Contain("in_class_submission_id IS NOT NULL", "ck_ai_evaluations_xor phải yêu cầu in_class_submission_id khi answer_type = 'in_class'");
-        sql.Should().Contain("answer_type = 'in_class'", "ck_ai_evaluations_xor phải có nhánh cho in_class");
+        block.Should().Contain("ck_ai_evaluations_xor");
+        block.Should().Contain("in_class_submission_id IS NOT NULL");
+        block.Should().Contain("answer_type = 'in_class'");
     }
 
-    [Fact(DisplayName = "PostgresSchemaReconciler: Ràng buộc ck_users_role chứa đầy đủ 6 roles RBAC")]
-    public void GetPostMigrationSql_Should_Contain_CheckConstraint_UsersRole_With_AllSixRoles()
+    [Fact(DisplayName = "InitialCleanBaseline: Ràng buộc ck_users_role chứa đầy đủ 6 roles RBAC")]
+    public void InitialCleanBaseline_Should_Contain_CheckConstraint_UsersRole_With_AllSixRoles()
     {
-        var sql = PostgresSchemaReconciler.GetPostMigrationSql();
+        var baselineSource = LoadBaselineMigrationSource();
+        var usersBlock = ExtractCreateTableBlock(baselineSource, "users");
 
         var expectedRoles = new[] { "admin", "department_head", "examination_officer", "lecturer", "proctor", "student" };
-        sql.Should().Contain("ck_users_role");
+        usersBlock.Should().Contain("ck_users_role");
 
         foreach (var role in expectedRoles)
         {
-            sql.Should().Contain($"'{role}'", because: $"Role '{role}' bắt buộc phải nằm trong check constraint ck_users_role");
+            usersBlock.Should().Contain($"'{role}'", because: $"Role '{role}' bắt buộc phải nằm trong check constraint ck_users_role");
         }
     }
 
-    [Fact(DisplayName = "PostgresSchemaReconciler: PreMigrationSql được bọc an toàn trong DO $reconcile_pre$ và subtransactions")]
-    public void GetPreMigrationSql_Should_BeIdempotent_And_ProtectConstraintsWithSubtransactions()
+    [Fact(DisplayName = "PostgresSchemaReconciler: PreMigrationSql được bọc an toàn trong DO $reconcile_pre$ và subtransaction pg_trgm")]
+    public void GetPreMigrationSql_Should_BeIdempotent_And_ProtectTrgmWithSubtransaction()
     {
         var sql = PostgresSchemaReconciler.GetPreMigrationSql();
 
         sql.Should().StartWith("DO $reconcile_pre$");
-        sql.Should().Contain("IF NOT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'users')");
-        sql.Should().Contain("BEGIN", "Các khối Foreign Key phải được bọc trong subtransaction");
-        sql.Should().Contain("EXCEPTION WHEN OTHERS THEN NULL;", "Lỗi constraint trên bảng mồ côi phải được swallow an toàn");
+        sql.Should().Contain("CREATE EXTENSION IF NOT EXISTS pgcrypto;");
+        sql.Should().Contain("BEGIN");
+        sql.Should().Contain("CREATE EXTENSION IF NOT EXISTS pg_trgm;");
+        sql.Should().Contain("EXCEPTION WHEN OTHERS THEN NULL;");
+
+        var dollarTags = Regex.Matches(sql, @"\$reconcile_pre\$");
+        dollarTags.Should().HaveCount(2, "Khối DO $reconcile_pre$ chỉ được có đúng 1 thẻ mở và 1 thẻ đóng");
     }
 
-    [Fact(DisplayName = "PostgresSchemaReconciler: PostMigrationSql đồng bộ bảng __EFMigrationsHistory với ON CONFLICT DO NOTHING")]
-    public void GetPostMigrationSql_Should_Sync_EfMigrationsHistory_WithAllKnownMigrations()
+    [Fact(DisplayName = "PostgresSchemaReconciler: PostMigrationSql tạo functional & trigram index idempotent với to_regclass và nối backfill ON CONFLICT DO NOTHING")]
+    public void GetPostMigrationSql_Should_BeIdempotent_WithToRegclassGuards_AndBackfill()
     {
         var sql = PostgresSchemaReconciler.GetPostMigrationSql();
 
-        sql.Should().Contain("INSERT INTO \"__EFMigrationsHistory\"");
-        sql.Should().Contain("ON CONFLICT (\"MigrationId\") DO NOTHING");
-        sql.Should().Contain("20261022125559_InitialDB");
-        sql.Should().Contain("20261108141117_UpdateDB");
+        sql.Should().StartWith("DO $reconcile_post$");
+        sql.Should().Contain("IF to_regclass('public.users') IS NOT NULL THEN");
+        sql.Should().Contain("CREATE UNIQUE INDEX IF NOT EXISTS ix_users_email_lower");
+        sql.Should().Contain("CREATE UNIQUE INDEX IF NOT EXISTS ix_users_username_lower");
+        sql.Should().Contain("CREATE UNIQUE INDEX IF NOT EXISTS ix_users_student_code_lower");
+        sql.Should().Contain("IF to_regclass('public.course_question_types') IS NOT NULL THEN");
+        sql.Should().Contain("CREATE UNIQUE INDEX IF NOT EXISTS uq_course_question_types_course_name_ci");
+        sql.Should().Contain("IF to_regclass('public.exam_questions') IS NOT NULL AND EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'pg_trgm') THEN");
+        sql.Should().Contain("CREATE INDEX IF NOT EXISTS ix_exam_questions_content_trgm");
+        sql.Should().Contain("CREATE INDEX IF NOT EXISTS ix_exam_questions_title_trgm");
+        sql.Should().Contain("ON CONFLICT DO NOTHING;");
     }
 
     [Fact(DisplayName = "PostgresSchemaReconciler: GetPostMigrationSql phải có đúng 2 thẻ $reconcile_post$ và không lặp END")]
@@ -284,83 +341,145 @@ public class PostgresSchemaReconcilerCoverageTests
         duplicateEndMatch.Success.Should().BeFalse("Không được xuất hiện duplicate 'END $reconcile_post$;'");
     }
 
-    [Fact(DisplayName = "PostgresSchemaReconciler: Phải chuẩn hóa ai_evaluations trước khi tạo ràng buộc ck_ai_evaluations_xor")]
-    public void GetPostMigrationSql_Should_SanitizeAiEvaluationsBeforeAddingXorConstraint()
+    [Fact(DisplayName = "InitialCleanBaseline: Phủ đầy đủ MF-04 v3 Blueprint, CourseQuestionTypes, OfficialExamSessionSets và TicketSectionStates")]
+    public void InitialCleanBaseline_Should_Cover_Mf04V3_BlueprintAndSectionStateInvariants()
     {
-        var sql = PostgresSchemaReconciler.GetPostMigrationSql();
-        sql.Should().Contain("UPDATE ai_evaluations SET answer_type = ''mock_exam''");
+        var baselineSource = LoadBaselineMigrationSource();
 
-        var updateIndex = sql.IndexOf("UPDATE ai_evaluations SET answer_type = ''mock_exam''", StringComparison.Ordinal);
-        var alterIndex = sql.IndexOf("ADD CONSTRAINT ck_ai_evaluations_xor", StringComparison.Ordinal);
-        updateIndex.Should().BeLessThan(alterIndex, "Câu lệnh chuẩn hóa UPDATE phải nằm TRƯỚC câu lệnh ADD CONSTRAINT ck_ai_evaluations_xor");
+        // Tables
+        baselineSource.Should().Contain("name: \"course_question_types\"");
+        baselineSource.Should().Contain("name: \"exam_structure_sections\"");
+        baselineSource.Should().Contain("name: \"exam_structure_slots\"");
+        baselineSource.Should().Contain("name: \"official_exam_session_sets\"");
+        baselineSource.Should().Contain("name: \"ticket_section_states\"");
+
+        // CHECK constraints verified by PostgresSchemaReconciler.VerifyOfficialExamSchemaInvariantsAsync
+        baselineSource.Should().Contain("ck_exam_struct_kind");
+        baselineSource.Should().Contain("ck_exam_struct_version_chain");
+        baselineSource.Should().Contain("ck_exam_structure_slots_points");
+        baselineSource.Should().Contain("ck_exam_structure_slots_buffer");
+        baselineSource.Should().Contain("ck_exam_structure_slots_followup");
+        baselineSource.Should().Contain("ck_session_sets_revoke_audit");
+        baselineSource.Should().Contain("ck_ticket_section_states_machine");
+        baselineSource.Should().Contain("ck_exam_sets_status");
+
+        // Unique / Covering indexes verified by VerifyOfficialExamSchemaInvariantsAsync
+        baselineSource.Should().Contain("uq_course_question_types_course_name_ci");
+        baselineSource.Should().Contain("uq_exam_structures_active_official_course");
+        baselineSource.Should().Contain("uq_exam_structures_official_course_version");
+        baselineSource.Should().Contain("uq_exam_structures_parent_linear");
+        baselineSource.Should().Contain("uq_exam_set_questions_cover");
+        baselineSource.Should().Contain("uq_session_sets_semester_exam_set_active");
+        baselineSource.Should().Contain("uq_tickets_candidate");
+        baselineSource.Should().Contain("uq_tickets_shift_session_set");
+        baselineSource.Should().Contain("uq_ticket_section_states_active_cover");
+        baselineSource.Should().Contain("uq_exam_sets_active_course_set_code");
+        baselineSource.Should().Contain("uq_exam_sets_active_sample_structure");
     }
 
-    [Fact(DisplayName = "PostgresSchemaReconciler: Phủ đầy đủ M1 + M2 MF-04 (official_exam_candidates, FE/RE, BYOD device binding, Follow-up 3NF, PAdES certificate, client_event_id)")]
-    public void GetPostMigrationSql_Should_Contain_OfficialExamWave2_M1AndM2_SchemaInvariants()
+    [Fact(DisplayName = "InitialCleanBaseline: Phủ đầy đủ M1 + M2 + M3 MF-04 (official_exam_candidates, FE/RE, BYOD device binding, Follow-up 3NF, PAdES certificate, curation)")]
+    public void InitialCleanBaseline_Should_Contain_OfficialExamWave2_M1M2M3_SchemaInvariants()
     {
-        var sql = PostgresSchemaReconciler.GetPostMigrationSql();
+        var baselineSource = LoadBaselineMigrationSource();
 
         // M1: official_exam_candidates & official_exam_sessions.exam_attempt_type
-        sql.Should().Contain("CREATE TABLE IF NOT EXISTS official_exam_candidates");
-        sql.Should().Contain("uq_official_exam_candidates_session_student");
-        sql.Should().MatchRegex(@"ALTER\s+TABLE\s+official_exam_sessions\s+ADD\s+COLUMN\s+IF\s+NOT\s+EXISTS\s+exam_attempt_type\s+character\s+varying\(10\)\s+NOT\s+NULL\s+DEFAULT\s+'FE'");
-        sql.Should().Contain("ck_official_sessions_attempt_type");
-        sql.Should().Contain("uq_official_exam_sessions_semester_course_attempt");
-        sql.Should().Contain("ck_shifts_distinct_proctor_examiner");
+        var sessionsBlock = ExtractCreateTableBlock(baselineSource, "official_exam_sessions");
+        var shiftsBlock = ExtractCreateTableBlock(baselineSource, "real_exam_session_shifts");
+        var ticketsBlock = ExtractCreateTableBlock(baselineSource, "student_exam_tickets");
+        var antiCheatBlock = ExtractCreateTableBlock(baselineSource, "exam_anti_cheat_logs");
+        var submissionsBlock = ExtractCreateTableBlock(baselineSource, "exam_question_submissions");
+        var practiceQuestionsBlock = ExtractCreateTableBlock(baselineSource, "practice_questions");
+        var examQuestionsBlock = ExtractCreateTableBlock(baselineSource, "exam_questions");
+
+        baselineSource.Should().Contain("name: \"official_exam_candidates\"");
+        baselineSource.Should().Contain("name: \"uq_official_exam_candidates_session_student\"");
+        sessionsBlock.Should().Contain("exam_attempt_type = table.Column<string>(type: \"character varying(10)\", maxLength: 10, nullable: false, defaultValue: \"FE\")");
+        sessionsBlock.Should().Contain("ck_official_sessions_attempt_type");
+        baselineSource.Should().Contain("name: \"uq_official_exam_sessions_semester_course_attempt\"");
+        shiftsBlock.Should().Contain("ck_shifts_distinct_proctor_examiner");
 
         // M2: PAdES certificate columns on real_exam_session_shifts
-        sql.Should().MatchRegex(@"ALTER\s+TABLE\s+real_exam_session_shifts\s+ADD\s+COLUMN\s+IF\s+NOT\s+EXISTS\s+certificate_hash\s+character\s+varying\(64\)");
-        sql.Should().MatchRegex(@"ALTER\s+TABLE\s+real_exam_session_shifts\s+ADD\s+COLUMN\s+IF\s+NOT\s+EXISTS\s+certificate_thumbprint\s+character\s+varying\(64\)");
-        sql.Should().MatchRegex(@"ALTER\s+TABLE\s+real_exam_session_shifts\s+ADD\s+COLUMN\s+IF\s+NOT\s+EXISTS\s+certificate_signed_at");
-        sql.Should().Contain("ck_shifts_certificate_hash_len");
-        sql.Should().Contain("ix_real_exam_shifts_certificate_hash");
+        shiftsBlock.Should().Contain("certificate_hash = table.Column<string>(type: \"character varying(64)\"");
+        shiftsBlock.Should().Contain("certificate_thumbprint = table.Column<string>(type: \"character varying(64)\"");
+        shiftsBlock.Should().Contain("certificate_signed_at = table.Column<DateTime>");
+        shiftsBlock.Should().Contain("ck_shifts_certificate_hash_len");
+        baselineSource.Should().Contain("name: \"ix_real_exam_shifts_certificate_hash\"");
 
-        // M2: BYOD device binding on student_exam_tickets (hashed token, full-shift partial unique)
-        sql.Should().MatchRegex(@"ALTER\s+TABLE\s+student_exam_tickets\s+ADD\s+COLUMN\s+IF\s+NOT\s+EXISTS\s+device_id\s+character\s+varying\(128\)");
-        sql.Should().MatchRegex(@"ALTER\s+TABLE\s+student_exam_tickets\s+ADD\s+COLUMN\s+IF\s+NOT\s+EXISTS\s+device_session_token_hash\s+character\s+varying\(128\)");
-        sql.Should().MatchRegex(@"ALTER\s+TABLE\s+student_exam_tickets\s+ADD\s+COLUMN\s+IF\s+NOT\s+EXISTS\s+device_unlock_count\s+integer\s+NOT\s+NULL\s+DEFAULT\s+0");
-        sql.Should().Contain("uq_tickets_shift_device");
-        sql.Should().Contain("ck_tickets_device_binding_consistency");
-        sql.Should().Contain("ck_tickets_device_unlock_count");
+        // M2: BYOD device binding on student_exam_tickets
+        ticketsBlock.Should().Contain("device_id = table.Column<string>(type: \"character varying(128)\"");
+        ticketsBlock.Should().Contain("device_session_token_hash = table.Column<string>(type: \"character varying(128)\"");
+        ticketsBlock.Should().Contain("device_unlock_count = table.Column<int>(type: \"integer\", nullable: false, defaultValue: 0)");
+        ticketsBlock.Should().Contain("ck_tickets_device_binding_consistency");
+        ticketsBlock.Should().Contain("ck_tickets_device_unlock_count");
+        baselineSource.Should().Contain("name: \"uq_tickets_shift_device\"");
 
         // M2: Offline anti-cheat client_event_id
-        sql.Should().MatchRegex(@"ALTER\s+TABLE\s+exam_anti_cheat_logs\s+ADD\s+COLUMN\s+IF\s+NOT\s+EXISTS\s+client_event_id\s+character\s+varying\(128\)");
-        sql.Should().Contain("uq_exam_anti_cheat_logs_ticket_client_event");
+        antiCheatBlock.Should().Contain("client_event_id = table.Column<string>(type: \"character varying(128)\"");
+        baselineSource.Should().Contain("name: \"uq_exam_anti_cheat_logs_ticket_client_event\"");
 
         // M2: Follow-up 3NF & edit cap on exam_question_submissions
-        sql.Should().MatchRegex(@"ALTER\s+TABLE\s+exam_question_submissions\s+ADD\s+COLUMN\s+IF\s+NOT\s+EXISTS\s+is_follow_up\s+boolean\s+NOT\s+NULL\s+DEFAULT\s+FALSE");
-        sql.Should().MatchRegex(@"ALTER\s+TABLE\s+exam_question_submissions\s+ADD\s+COLUMN\s+IF\s+NOT\s+EXISTS\s+follow_up_index\s+integer\s+NOT\s+NULL\s+DEFAULT\s+0");
-        sql.Should().MatchRegex(@"ALTER\s+TABLE\s+exam_question_submissions\s+ADD\s+COLUMN\s+IF\s+NOT\s+EXISTS\s+initial_voice_transcript\s+text");
-        sql.Should().MatchRegex(@"ALTER\s+TABLE\s+exam_question_submissions\s+ADD\s+COLUMN\s+IF\s+NOT\s+EXISTS\s+transcript_edit_ratio\s+numeric\(5,4\)");
-        sql.Should().MatchRegex(@"ALTER\s+TABLE\s+exam_question_submissions\s+ADD\s+COLUMN\s+IF\s+NOT\s+EXISTS\s+audio_object_key\s+character\s+varying\(512\)");
-        sql.Should().MatchRegex(@"ALTER\s+TABLE\s+exam_question_submissions\s+ADD\s+COLUMN\s+IF\s+NOT\s+EXISTS\s+generated_follow_up_prompt\s+text");
-        sql.Should().Contain("DROP INDEX IF EXISTS uq_ticket_question");
-        sql.Should().Contain("uq_exam_submissions_ticket_question_turn");
-        sql.Should().Contain("uq_exam_submissions_ticket_parent");
-        sql.Should().Contain("ck_exam_question_submissions_follow_up_consistency");
-        sql.Should().Contain("ck_exam_question_submissions_transcript_edit_ratio");
+        submissionsBlock.Should().Contain("is_follow_up = table.Column<bool>(type: \"boolean\", nullable: false, defaultValue: false)");
+        submissionsBlock.Should().Contain("follow_up_index = table.Column<int>(type: \"integer\", nullable: false, defaultValue: 0)");
+        submissionsBlock.Should().Contain("initial_voice_transcript = table.Column<string>");
+        submissionsBlock.Should().Contain("transcript_edit_ratio = table.Column<decimal>(type: \"numeric(5,4)\"");
+        submissionsBlock.Should().Contain("audio_object_key = table.Column<string>(type: \"character varying(512)\"");
+        submissionsBlock.Should().Contain("generated_follow_up_prompt = table.Column<string>");
+        submissionsBlock.Should().Contain("ck_exam_question_submissions_follow_up_consistency");
+        submissionsBlock.Should().Contain("ck_exam_question_submissions_transcript_edit_ratio");
+        baselineSource.Should().Contain("name: \"uq_exam_submissions_ticket_question_turn\"");
+        baselineSource.Should().Contain("name: \"uq_exam_submissions_ticket_parent\"");
 
         // practice_questions: approved_at & is_deleted
-        var createPracticeQuestionsMatch = Regex.Match(
-            sql,
-            @"CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS\s+practice_questions\s*\((.*?)\);",
-            RegexOptions.IgnoreCase | RegexOptions.Singleline);
-        createPracticeQuestionsMatch.Success.Should().BeTrue();
-        createPracticeQuestionsMatch.Groups[1].Value.Should().Contain("is_deleted boolean NOT NULL DEFAULT FALSE");
-        createPracticeQuestionsMatch.Groups[1].Value.Should().Contain("approved_at timestamp with time zone NULL");
-        sql.Should().MatchRegex(@"ALTER\s+TABLE\s+practice_questions\s+ADD\s+COLUMN\s+IF\s+NOT\s+EXISTS\s+is_deleted\s+boolean\s+NOT\s+NULL\s+DEFAULT\s+FALSE");
-        sql.Should().MatchRegex(@"ALTER\s+TABLE\s+practice_questions\s+ADD\s+COLUMN\s+IF\s+NOT\s+EXISTS\s+approved_at\s+timestamp\s+with\s+time\s+zone");
+        practiceQuestionsBlock.Should().Contain("is_deleted = table.Column<bool>(type: \"boolean\", nullable: false, defaultValue: false)");
+        practiceQuestionsBlock.Should().Contain("approved_at = table.Column<DateTime>(type: \"timestamp with time zone\", nullable: true)");
 
-        // M3: MF-03 ExamQuestion bank curation & pg_trgm partial GIN indexes + exam_sets ESR index
-        sql.Should().Contain("CREATE EXTENSION IF NOT EXISTS pg_trgm");
-        sql.Should().MatchRegex(@"ALTER\s+TABLE\s+exam_questions\s+ADD\s+COLUMN\s+IF\s+NOT\s+EXISTS\s+bank_curation_status\s+character\s+varying\(30\)\s+NOT\s+NULL\s+DEFAULT\s+'BANK_READY'");
-        sql.Should().MatchRegex(@"ALTER\s+TABLE\s+exam_questions\s+ADD\s+COLUMN\s+IF\s+NOT\s+EXISTS\s+curated_by\s+uuid");
-        sql.Should().MatchRegex(@"ALTER\s+TABLE\s+exam_questions\s+ADD\s+COLUMN\s+IF\s+NOT\s+EXISTS\s+curated_at");
-        sql.Should().Contain("ck_exam_questions_bank_curation_status");
-        sql.Should().Contain("FK_exam_questions_users_curated_by");
-        sql.Should().Contain("ix_exam_questions_course_curation_pool");
-        sql.Should().Contain("ix_exam_questions_content_trgm");
-        sql.Should().Contain("ix_exam_questions_title_trgm");
-        sql.Should().Contain("ix_exam_sets_structure_status_active");
+        // M3: MF-03 ExamQuestion bank curation & pg_trgm GIN indexes + exam_sets ESR index
+        baselineSource.Should().Contain("CREATE EXTENSION IF NOT EXISTS pg_trgm");
+        examQuestionsBlock.Should().Contain("bank_curation_status = table.Column<string>(type: \"character varying(30)\", maxLength: 30, nullable: false, defaultValue: \"BANK_READY\")");
+        examQuestionsBlock.Should().Contain("curated_by = table.Column<Guid>(type: \"uuid\", nullable: true)");
+        examQuestionsBlock.Should().Contain("curated_at = table.Column<DateTime>(type: \"timestamp with time zone\", nullable: true)");
+        examQuestionsBlock.Should().Contain("ck_exam_questions_bank_curation_status");
+        examQuestionsBlock.Should().Contain("FK_exam_questions_users_curated_by");
+        baselineSource.Should().Contain("name: \"ix_exam_questions_course_curation_pool\"");
+        baselineSource.Should().Contain("ix_exam_questions_content_trgm");
+        baselineSource.Should().Contain("ix_exam_questions_title_trgm");
+        baselineSource.Should().Contain("name: \"ix_exam_sets_structure_status_active\"");
+    }
+
+    [Fact(DisplayName = "MF-04 v4.1 Migration: Thuần additive 50 -> 52 bảng 3NF, 3 Composite FK mới, PG 16 NULLS NOT DISTINCT, fillfactor=80 và 0 audio_url")]
+    public void Mf04V4Migration_Should_BePurelyAdditive_AndEnforceAllV4Invariants()
+    {
+        var v4Source = LoadMigrationSource(Mf04V4MigrationId);
+        var upEnd = v4Source.IndexOf("protected override void Down(", StringComparison.Ordinal);
+        upEnd.Should().BeGreaterThan(0);
+        var upBody = v4Source[..upEnd];
+
+        // 0 destructive DropTable / DropColumn in Up()
+        upBody.Should().NotContain("migrationBuilder.DropTable(");
+        upBody.Should().NotContain("migrationBuilder.DropColumn(");
+
+        // No public audio_url column on exam_questions
+        v4Source.Should().NotContain("audio_url");
+
+        // 2 new tables
+        upBody.Should().Contain("name: \"exam_question_items\"");
+        upBody.Should().Contain("name: \"ticket_slot_states\"");
+
+        // 3 new composite FKs (#10, #11, #12)
+        upBody.Should().Contain("name: \"fk_exam_submissions_question_item_question\"");
+        upBody.Should().Contain("name: \"fk_exam_structure_slots_context_source_structure\"");
+        upBody.Should().Contain("name: \"fk_ticket_slot_states_section_state_ticket\"");
+
+        // PG 16 NULLS NOT DISTINCT + Covering Index + Fast Index
+        upBody.Should().Contain("name: \"uq_exam_submissions_ticket_question_item_followup\"");
+        upBody.Should().Contain(".Annotation(\"Npgsql:NullsDistinct\", false)");
+        upBody.Should().Contain("name: \"uq_ticket_slot_states_active_cover\"");
+        upBody.Should().Contain("name: \"ix_exam_question_items_question\"");
+
+        // 2-branch State-Machine CHECK & fillfactor=80
+        upBody.Should().Contain("ck_ticket_slot_states_machine");
+        upBody.Should().Contain(".Annotation(\"Npgsql:StorageParameter:fillfactor\", 80)");
+        upBody.Should().Contain("ck_submissions_grading_status");
+        upBody.Should().Contain("'draft'");
     }
 }

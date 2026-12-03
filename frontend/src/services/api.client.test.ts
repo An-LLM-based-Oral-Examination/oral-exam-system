@@ -138,4 +138,39 @@ describe('ProblemDetails consumer', () => {
       window.removeEventListener('auth:must-change-password', listener)
     }
   })
+
+  it('does not refresh token or retry duplicate 401 when wrong TOTP is submitted to in-class shift enter', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    sessionStorage.setItem('access_token', 'valid-student-jwt')
+    const calledUrls: string[] = []
+
+    const adapter: AxiosAdapter = async (config) => {
+      calledUrls.push(config.url ?? '')
+      throw new AxiosError('Unauthorized', 'ERR_BAD_REQUEST', config, null, {
+        data: {
+          status: 401,
+          title: 'Sai mã vào phòng thi',
+          detail: 'Mã vào phòng thi (TOTP) không chính xác hoặc đã hết hạn.',
+          errorCode: 'INVALID_SHIFT_PASSWORD',
+        },
+        status: 401,
+        statusText: 'Unauthorized',
+        config,
+        headers: new AxiosHeaders(),
+      })
+    }
+
+    await expect(
+      apiClient.post(
+        '/student/in-class-shifts/11111111-1111-1111-1111-111111111111/enter',
+        { password: '000000' },
+        { adapter },
+      ),
+    ).rejects.toMatchObject({
+      status: 401,
+      errorCode: 'INVALID_SHIFT_PASSWORD',
+    })
+
+    expect(calledUrls).toEqual(['/student/in-class-shifts/11111111-1111-1111-1111-111111111111/enter'])
+  })
 })

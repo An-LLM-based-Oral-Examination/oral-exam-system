@@ -43,7 +43,7 @@ function useOverlayChrome({
 
   useEffect(() => {
     const container = containerRef.current
-    if (container && !container.contains(document.activeElement)) {
+    if (container && isTopmostOverlayModal(container) && !container.contains(document.activeElement)) {
       const focusables = getFocusableElements(container)
       if (focusables.length > 0) {
         focusables[0].focus()
@@ -448,6 +448,7 @@ function SideDrawerContent({
       <aside
         ref={drawerRef}
         tabIndex={-1}
+        onClick={(event) => event.stopPropagation()}
         className={cn(overlay.drawer, overlay.z.modal, width, 'focus:outline-none')}
         role="dialog"
         aria-modal="true"

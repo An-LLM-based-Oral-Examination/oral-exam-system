@@ -45,7 +45,17 @@ public sealed class CreateOfficialExamSessionCommandHandler : IRequestHandler<Cr
 
         var course = await _context.Courses.AsNoTracking()
             .Where(item => item.Id == request.CourseId && item.IsActive)
-            .Select(item => new { item.Id, item.Code, item.Name, item.SemesterId, item.HasFollowUp, item.MaxFollowUpQuestions })
+            .Select(item => new
+            {
+                item.Id,
+                item.Code,
+                item.Name,
+                item.SemesterId,
+                item.HasFollowUp,
+                item.MaxFollowUpQuestions,
+                item.ExamInputMode,
+                item.TranscriptBufferSeconds
+            })
             .FirstOrDefaultAsync(cancellationToken);
         if (course is null)
         {
@@ -127,6 +137,7 @@ public sealed class CreateOfficialExamSessionCommandHandler : IRequestHandler<Cr
             var structureMatchesCourse = await _context.ExamStructures.AnyAsync(
                 structure => structure.Id == request.ExamStructureId.Value
                     && structure.CourseId == request.CourseId
+                    && structure.StructureKind == ExamStructureKind.Official
                     && structure.IsActive,
                 cancellationToken);
             if (!structureMatchesCourse)
@@ -143,13 +154,6 @@ public sealed class CreateOfficialExamSessionCommandHandler : IRequestHandler<Cr
             ExamStructureId = request.ExamStructureId,
             Title = request.Title!.Trim(),
             ExamDate = request.ExamDate,
-            HasFollowUp = course.HasFollowUp,
-            MaxFollowUpQuestions = Math.Clamp(
-                course.MaxFollowUpQuestions,
-                OfficialExamRules.MinFollowUpQuestions,
-                OfficialExamRules.MaxFollowUpQuestions),
-            ExamInputMode = request.ExamInputMode!,
-            TranscriptBufferSeconds = request.TranscriptBufferSeconds,
             Status = "scheduled",
             CreatedBy = actor.Id,
             CreatedAt = DateTime.UtcNow
@@ -165,16 +169,25 @@ public sealed class CreateOfficialExamSessionCommandHandler : IRequestHandler<Cr
                 $"CONFLICT: Môn học {course.Code} đã có đợt thi {normalizedAttemptType} trong học kỳ đã chọn.");
         }
 
+        var resolvedInputMode = string.IsNullOrWhiteSpace(course.ExamInputMode)
+            ? ExamInputMode.VoiceWithTranscriptEdit
+            : course.ExamInputMode.Trim();
+        var resolvedBuffer = course.TranscriptBufferSeconds > 0 ? course.TranscriptBufferSeconds : 60;
+        var resolvedMaxFollowUp = Math.Clamp(
+            course.MaxFollowUpQuestions,
+            OfficialExamRules.MinFollowUpQuestions,
+            OfficialExamRules.MaxFollowUpQuestions);
+
         return Result<OfficialExamSessionResponse>.Success(new OfficialExamSessionResponse(
             session.Id,
             session.CourseId,
             session.ExamStructureId,
             session.Title,
             session.ExamDate,
-            session.HasFollowUp,
-            session.MaxFollowUpQuestions,
-            session.ExamInputMode,
-            session.TranscriptBufferSeconds,
+            course.HasFollowUp,
+            resolvedMaxFollowUp,
+            resolvedInputMode,
+            resolvedBuffer,
             session.Status,
             session.SemesterId,
             session.ExamAttemptType,

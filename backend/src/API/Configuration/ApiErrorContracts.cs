@@ -169,8 +169,9 @@ internal sealed class SuppressUploadImageConsumesConvention : IActionModelConven
 {
     public void Apply(ActionModel action)
     {
-        if (action.Controller.ControllerType != typeof(global::API.Controllers.v1.QuestionsController) ||
-            !string.Equals(action.ActionName, nameof(global::API.Controllers.v1.QuestionsController.UploadQuestionImage), StringComparison.Ordinal))
+        if (action.Controller.ControllerType != typeof(global::API.Controllers.v1.QuestionsController)
+            || (!string.Equals(action.ActionName, nameof(global::API.Controllers.v1.QuestionsController.UploadQuestionImage), StringComparison.Ordinal)
+                && !string.Equals(action.ActionName, nameof(global::API.Controllers.v1.QuestionsController.UploadQuestionAudio), StringComparison.Ordinal)))
         {
             return;
         }

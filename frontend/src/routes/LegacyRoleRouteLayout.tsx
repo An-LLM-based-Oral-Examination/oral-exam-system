@@ -1,4 +1,4 @@
-import { Navigate } from 'react-router-dom'
+import { Navigate, useLocation } from 'react-router-dom'
 import { AppLayout } from '@/components/layout/AppLayout'
 import { useAuth } from '@/hooks/useAuth'
 import type { UserRole } from '@/types/auth.types'
@@ -10,12 +10,13 @@ interface LegacyRoleRouteLayoutProps {
 }
 
 export function LegacyRoleRouteLayout({ redirects, allowedRoles }: LegacyRoleRouteLayoutProps) {
+  const location = useLocation()
   const { user, hasRole } = useAuth()
   const normalizedRole = user ? canonicalRole(user.role) : null
   const redirectPath = normalizedRole ? redirects[normalizedRole] : undefined
 
   if (redirectPath) {
-    return <Navigate to={redirectPath} replace />
+    return <Navigate to={redirectPath} replace state={location.state} />
   }
 
   if (!normalizedRole || !allowedRoles || !hasRole(allowedRoles)) {

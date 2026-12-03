@@ -63,17 +63,18 @@ public sealed class SubmitPracticeBatchCommandHandler : IRequestHandler<SubmitPr
             return Result<List<GradingTask>>.Failure("FORBIDDEN: Phiên luyện tập không thuộc về sinh viên này.");
         }
 
-        if (session.Status != "in_progress")
-        {
-            return Result<List<GradingTask>>.Failure("CONFLICT: Phiên luyện tập đã kết thúc.");
-        }
-
         // Lazy Inactivity Timeout Check (đọc từ system_configs, mặc định 5 phút)
         int timeoutMinutes = await PracticeSessionTimeoutHelper.GetTimeoutMinutesAsync(_context, cancellationToken);
-        if (await PracticeSessionTimeoutHelper.TryAutoCloseIfTimedOutAsync(_context, session, timeoutMinutes, cancellationToken))
+        if (await PracticeSessionTimeoutHelper.TryAutoCloseIfTimedOutAsync(_context, session, timeoutMinutes, cancellationToken) ||
+            PracticeSessionTimeoutHelper.WasClosedByInactivityTimeout(session, timeoutMinutes))
         {
             return Result<List<GradingTask>>.Failure(
                 $"SESSION_TIMEOUT_410: Phiên luyện tập đã kết thúc tự động do không có tương tác trong hơn {timeoutMinutes} phút. Điểm các câu đã nộp trước đó được bảo toàn.");
+        }
+
+        if (session.Status != "in_progress")
+        {
+            return Result<List<GradingTask>>.Failure("CONFLICT: Phiên luyện tập đã kết thúc.");
         }
 
         if (session.PracticeMode != "full_session")

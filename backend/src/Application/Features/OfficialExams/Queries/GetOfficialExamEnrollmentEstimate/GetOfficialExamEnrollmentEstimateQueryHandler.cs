@@ -128,22 +128,10 @@ public sealed class GetOfficialExamEnrollmentEstimateQueryHandler(IApplicationDb
             currentAvailableSeats += Math.Min(Math.Max(0, effectiveRoomCap - occupiedCount), freeStandardSeats);
         }
 
-        var handedOverExamSetsQuery = context.ExamSets
+        var handedOverExamSetCount = await OfficialExamHandedOverSetResolver
+            .QueryActiveSessionSets(context, session.Id)
             .AsNoTracking()
-            .Where(set =>
-                set.IsActive
-                && !set.IsSampleSet
-                && set.Status == ExamSetStatus.HandedOver
-                && set.CourseId == session.CourseId
-                && (set.SessionId == session.Id || !set.SessionId.HasValue && !context.ExamPreparations.Any(p => p.SessionId == session.Id)));
-
-        if (session.ExamStructureId.HasValue && session.ExamStructureId.Value != Guid.Empty)
-        {
-            handedOverExamSetsQuery = handedOverExamSetsQuery.Where(
-                set => set.StructureId == session.ExamStructureId.Value);
-        }
-
-        var handedOverExamSetCount = await handedOverExamSetsQuery.CountAsync(cancellationToken);
+            .CountAsync(cancellationToken);
 
         var missingSeatsForAdditionalRooms = Math.Max(0, unallocatedStudentCount - currentAvailableSeats);
 

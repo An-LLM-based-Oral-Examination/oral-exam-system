@@ -59,13 +59,13 @@ function ProfileField({
   value: string
 }) {
   return (
-    <div className="flex min-w-0 items-center gap-3 rounded-xl border border-[#9EB7D2] bg-[#F8FBFD] px-4 py-3">
-      <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-[#E7F3FB] text-[#1C4D8D]">
+    <div className="flex min-w-0 items-start gap-3 rounded-xl border border-[#9EB7D2] bg-[#F8FBFD] px-3.5 py-3">
+      <span className="mt-0.5 grid size-9 shrink-0 place-items-center rounded-lg bg-[#E7F3FB] text-[#1C4D8D]">
         <Icon className="size-4" aria-hidden="true" />
       </span>
-      <div className="min-w-0">
+      <div className="min-w-0 flex-1">
         <p className="text-[10px] font-bold tracking-[0.08em] text-[#1E3A5F] uppercase">{label}</p>
-        <p className="mt-0.5 truncate text-sm font-bold text-[#0F2854]" title={value}>{value}</p>
+        <p className="mt-0.5 break-words [overflow-wrap:anywhere] text-sm leading-snug font-bold text-[#0F2854]" title={value}>{value}</p>
       </div>
     </div>
   )
@@ -185,9 +185,9 @@ export function ProfilePage() {
                 <span className="grid size-20 shrink-0 place-items-center rounded-2xl bg-[#0F2854] text-2xl font-black text-white shadow-[0_10px_24px_rgba(15,40,84,0.24)]">
                   {getInitials(fullName) || 'ND'}
                 </span>
-                <div className="min-w-0">
-                  <h2 className="truncate text-xl font-black text-[#0F2854]">{fullName}</h2>
-                  <p className="mt-1 truncate text-sm text-[#1E3A5F]">{user?.email || 'Chưa cập nhật email'}</p>
+                <div className="min-w-0 flex-1">
+                  <h2 className="break-words text-xl leading-snug font-black text-[#0F2854]">{fullName}</h2>
+                  <p className="mt-1 break-all text-sm text-[#1E3A5F]">{user?.email || 'Chưa cập nhật email'}</p>
                   <span className="mt-2 inline-flex items-center gap-1.5 rounded-full border border-[#9EB7D2] bg-white px-2.5 py-1 text-xs font-bold text-[#1C4D8D]">
                     <UsersRound className="size-3.5" aria-hidden="true" />
                     {roleLabel}

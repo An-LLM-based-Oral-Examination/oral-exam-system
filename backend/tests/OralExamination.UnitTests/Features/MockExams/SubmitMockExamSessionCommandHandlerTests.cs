@@ -105,7 +105,6 @@ public class SubmitMockExamSessionCommandHandlerTests
             Id = Guid.NewGuid(),
             StudentId = studentId,
             CourseId = course.Id,
-            ExamSetId = Guid.NewGuid(),
             StartedAt = DateTime.UtcNow.AddMinutes(-20),
             ExpiresAt = DateTime.UtcNow.AddMinutes(10), // Còn hạn 10 phút
             Status = "in_progress"
@@ -200,7 +199,6 @@ public class SubmitMockExamSessionCommandHandlerTests
             Id = Guid.NewGuid(),
             StudentId = studentId,
             CourseId = course.Id,
-            ExamSetId = Guid.NewGuid(),
             StartedAt = DateTime.UtcNow.AddMinutes(-40),
             ExpiresAt = DateTime.UtcNow.AddMinutes(-5), // Quá hạn 5 phút (> 10s grace)
             Status = "in_progress"
@@ -272,7 +270,6 @@ public class SubmitMockExamSessionCommandHandlerTests
             Id = Guid.NewGuid(),
             StudentId = studentId,
             CourseId = course.Id,
-            ExamSetId = Guid.NewGuid(),
             StartedAt = DateTime.UtcNow.AddMinutes(-30),
             ExpiresAt = DateTime.UtcNow.AddMinutes(0),
             Status = "graded"
@@ -301,7 +298,6 @@ public class SubmitMockExamSessionCommandHandlerTests
             Id = Guid.NewGuid(),
             StudentId = ownerId,
             CourseId = course.Id,
-            ExamSetId = Guid.NewGuid(),
             Status = "in_progress"
         };
         context.MockExamSessions.Add(session);
@@ -347,7 +343,6 @@ public class SubmitMockExamSessionCommandHandlerTests
             Id = Guid.NewGuid(),
             StudentId = studentId,
             CourseId = course.Id,
-            ExamSetId = Guid.NewGuid(),
             StartedAt = DateTime.UtcNow.AddMinutes(-15),
             ExpiresAt = DateTime.UtcNow.AddMinutes(15),
             Status = "in_progress"
@@ -593,7 +588,6 @@ public class SubmitMockExamSessionCommandHandlerTests
             Id = Guid.NewGuid(),
             StudentId = studentId,
             CourseId = course.Id,
-            ExamSetId = Guid.NewGuid(),
             StartedAt = DateTime.UtcNow.AddMinutes(-15),
             ExpiresAt = DateTime.UtcNow.AddMinutes(15),
             Status = "in_progress"

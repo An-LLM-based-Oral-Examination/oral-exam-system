@@ -9,6 +9,7 @@ public static class WorkflowNotificationTypes
 {
     public const string ExamPreparationRequested = "EXAM_PREPARATION_REQUESTED";
     public const string ExamAuthoringAssigned = "EXAM_AUTHORING_ASSIGNED";
+    public const string ExamAuthoringAssignmentRemoved = "EXAM_AUTHORING_ASSIGNMENT_REMOVED";
     public const string ExamSetSubmitted = "EXAM_SET_SUBMITTED";
     public const string ExamSetApproved = "EXAM_SET_APPROVED";
     public const string ExamSetNeedsRevision = "EXAM_SET_NEEDS_REVISION";

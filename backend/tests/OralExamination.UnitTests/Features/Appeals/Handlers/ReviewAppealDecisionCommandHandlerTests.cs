@@ -78,6 +78,7 @@ public class ReviewAppealDecisionCommandHandlerTests
         {
             Id = Guid.NewGuid(),
             CourseId = course.Id,
+            SemesterId = semester.Id,
             ExamStructureId = Guid.NewGuid(),
             Title = "Ca thi Lab PRN231",
             ExamDate = new DateOnly(2026, 10, 10),
@@ -430,8 +431,14 @@ public class ReviewAppealDecisionCommandHandlerTests
             CancellationToken.None);
         reviewResult.IsSuccess.Should().BeTrue();
 
+        var createdAudit = await activeContext.LecturerAudits.SingleOrDefaultAsync(a => a.TicketId == reviewResult.Value.TicketId);
+        createdAudit.Should().NotBeNull();
+        createdAudit!.AuditedScore.Should().Be(8.75m);
+        createdAudit.IsLocked.Should().BeTrue();
+
+        // Whole-ticket appeal updates ticket-level LecturerAudit.AuditedScore without overwriting child submissions
         var updatedSubmission = await activeContext.ExamQuestionSubmissions.FindAsync(submissionId);
-        updatedSubmission!.FinalScore.Should().Be(8.75m);
+        updatedSubmission!.FinalScore.Should().Be(5.0m);
     }
 
     [Fact(DisplayName = "R3: Chấm lại đơn phúc khảo 1 câu đơn lẻ và Khảo thí duyệt sẽ tính lại trung bình cộng cho LecturerAudit.AuditedScore")]

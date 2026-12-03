@@ -148,8 +148,9 @@ export function ExamAssignmentRows({
   return (
     <DividedList as="div" className="px-4 sm:px-5">
       {assignments.map((a) => {
+        const completedCount = Math.max(a.approved, a.handedOver)
         const linkedPaperCount =
-          a.draft + a.pending + a.needsRevision + a.approved + a.handedOver + a.rejected
+          a.draft + a.pending + a.needsRevision + completedCount + a.rejected
         const canDelete = linkedPaperCount === 0
         const isOutdatedStructure = Boolean(structureId && a.structureId !== structureId)
         return (
@@ -188,7 +189,7 @@ export function ExamAssignmentRows({
               <p
                 className={cn(
                   'mt-1 text-sm font-semibold',
-                  a.approved + a.handedOver < a.setCount && Date.parse(a.deadline) < now
+                  completedCount < a.setCount && Date.parse(a.deadline) < now
                     ? 'text-[#9f1239]'
                     : 'text-[#0F2854]',
                 )}
@@ -198,12 +199,13 @@ export function ExamAssignmentRows({
             </div>
             <div>
               <ProgressBar
-                value={a.approved + a.handedOver}
-                max={a.setCount}
+                value={completedCount}
+                max={Math.max(1, a.setCount)}
                 aria-label={`Tiến độ ${a.lecturerName}`}
               />
               <p className="mt-2 text-xs font-semibold text-[#1E3A5F]">
-                {a.approved + a.handedOver}/{a.setCount} đã duyệt · {a.pending} chờ duyệt
+                {completedCount}/{a.setCount} đã duyệt · {a.pending} chờ duyệt
+                {a.handedOver > 0 ? ` · ${a.handedOver} đã bàn giao` : ''}
               </p>
               <p className="mt-1 text-xs text-[#1E3A5F]">
                 {a.draft} nháp · {a.needsRevision} cần sửa · {a.rejected} từ chối

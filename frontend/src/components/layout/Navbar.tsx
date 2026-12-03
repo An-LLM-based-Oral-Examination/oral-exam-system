@@ -78,7 +78,7 @@ const PAGE_META: Record<string, { label: string; icon: LucideIcon }> = {
   [ROUTE_PATHS.admin.notifications]: { label: 'Thông báo hệ thống', icon: Bell },
   [ROUTE_PATHS.admin.auditLogs]: { label: 'Nhật ký kiểm toán', icon: FileText },
   [ROUTE_PATHS.admin.dlq]: { label: 'Bài chấm cần xử lý', icon: AlertTriangle },
-  '/profile': { label: 'Hồ sơ cá nhân', icon: UserRound },
+  '/profile': { label: 'Hồ sơ & Đổi mật khẩu', icon: UserRound },
 }
 
 function getInitials(fullName: string) {
@@ -87,13 +87,6 @@ function getInitials(fullName: string) {
     .slice(-2)
     .map((word) => word.charAt(0).toLocaleUpperCase('vi-VN'))
     .join('')
-}
-
-function getSemesterLabel() {
-  const now = new Date()
-  const month = now.getMonth() + 1
-  const semester = month <= 4 ? 'Spring' : month <= 8 ? 'Summer' : 'Fall'
-  return `${semester} ${now.getFullYear()}`
 }
 
 export function Navbar({ onOpenSidebar }: NavbarProps) {
@@ -107,7 +100,17 @@ export function Navbar({ onOpenSidebar }: NavbarProps) {
   const notifications = useStudentNotifications(hasNotifications && isNotificationOpen, hasNotifications)
   const page =
     PAGE_META[location.pathname] ??
-    (location.pathname.startsWith('/lecturer/exam-authoring/') ? PAGE_META['/lecturer/exam-authoring'] : undefined) ??
+    (location.pathname.startsWith('/lecturer/exam-authoring/')
+      ? PAGE_META['/lecturer/exam-authoring']
+      : undefined) ??
+    (location.pathname.startsWith('/lecturer/appeals/')
+      ? PAGE_META[ROUTE_PATHS.lecturer.appeals]
+      : undefined) ??
+    ((location.pathname.startsWith('/lecturer/classes/') ||
+      location.pathname.startsWith('/in-class-shifts/')) &&
+    location.pathname.endsWith('/results')
+      ? { label: 'Kết quả ca kiểm tra', icon: BarChart3 }
+      : undefined) ??
     (normalizedRole === 'DepartmentHead'
       ? Object.entries(PAGE_META)
         .filter(([path]) => path.startsWith('/department-head/') && location.pathname.startsWith(`${path}/`))
@@ -129,7 +132,6 @@ export function Navbar({ onOpenSidebar }: NavbarProps) {
               ? { label: 'Cổng Giám thị', icon: ClipboardCheck }
               : { label: 'Cổng giảng viên', icon: LayoutDashboard })
   const PageIcon = page.icon
-  const semesterLabel = getSemesterLabel()
   const roleLabel =
     normalizedRole === 'Student' ? 'Sinh viên' : normalizedRole === 'Admin'
       ? 'Quản trị viên'
@@ -161,8 +163,7 @@ export function Navbar({ onOpenSidebar }: NavbarProps) {
     try {
       await notifications.markRead(notification)
     } catch {
-      toast.error('Không thể cập nhật trạng thái thông báo.')
-      return
+      toast.warning('Không thể đánh dấu thông báo đã đọc, hệ thống vẫn chuyển tới mục liên quan.')
     }
 
     setIsNotificationOpen(false)
@@ -196,7 +197,7 @@ export function Navbar({ onOpenSidebar }: NavbarProps) {
       </div>
     )}>
 
-        <div className="flex min-w-0 items-center gap-3">
+        <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-3">
           <button
             type="button"
             onClick={onOpenSidebar}
@@ -206,26 +207,26 @@ export function Navbar({ onOpenSidebar }: NavbarProps) {
             <Menu className="size-5" strokeWidth={1.9} aria-hidden="true" />
           </button>
 
-          <span className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-[#1C4D8D] text-white shadow-[0_8px_16px_rgba(28,77,141,0.28)]">
+          <span className="hidden size-11 shrink-0 items-center justify-center rounded-xl bg-[#1C4D8D] text-white shadow-[0_8px_16px_rgba(28,77,141,0.28)] sm:flex">
             <PageIcon className="size-5" aria-hidden="true" />
           </span>
 
-          <div className="min-w-0">
-            <p className="text-xs font-bold tracking-[0.12em] text-[#1C4D8D] uppercase">
-              {isStudent ? '' : `${roleLabel} · `}Học kỳ {semesterLabel}
+          <div className="min-w-0 flex-1">
+            <p className="hidden truncate text-xs font-bold tracking-[0.12em] text-[#1C4D8D] uppercase sm:block">
+              {isStudent ? 'Cổng sinh viên' : `Cổng ${roleLabel}`}
             </p>
-            <h1 className="truncate text-lg leading-tight font-bold tracking-[-0.03em] text-[#0F2854]">
+            <h1 className="truncate text-sm leading-tight font-bold tracking-[-0.02em] text-[#0F2854] sm:text-lg sm:tracking-[-0.03em]">
               {page.label}
             </h1>
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
           {hasNotifications && (
           <button
             type="button"
             onClick={() => setIsNotificationOpen(true)}
-            className="relative flex size-11 items-center justify-center rounded-xl border border-[#4988C4] bg-white text-[#1C4D8D] transition-colors duration-150 hover:bg-[#F4FBFD] focus-visible:outline-2 focus-visible:outline-[#1C4D8D] motion-reduce:transition-none"
+            className="relative flex size-11 shrink-0 items-center justify-center rounded-xl border border-[#4988C4] bg-white text-[#1C4D8D] transition-colors duration-150 hover:bg-[#F4FBFD] focus-visible:outline-2 focus-visible:outline-[#1C4D8D] motion-reduce:transition-none"
             aria-label="Thông báo"
             aria-expanded={isNotificationOpen}
             aria-controls="student-notification-drawer"
@@ -238,37 +239,30 @@ export function Navbar({ onOpenSidebar }: NavbarProps) {
             ) : null}
           </button>
           )}
-          {isStudent ? <Link
+          <Link
             to="/profile"
-            className="flex min-h-11 items-center gap-2 rounded-full border border-[#4988C4] bg-white py-1 pr-1 pl-3 text-left transition-colors duration-150 hover:bg-[#F4FBFD] focus-visible:outline-2 focus-visible:outline-[#1C4D8D] motion-reduce:transition-none"
-            aria-label="Mở hồ sơ cá nhân"
+            className="flex size-11 shrink-0 items-center justify-center gap-2 rounded-full border border-[#4988C4] bg-white p-0.5 text-left transition-colors duration-150 hover:bg-[#F4FBFD] focus-visible:outline-2 focus-visible:outline-[#1C4D8D] motion-reduce:transition-none sm:size-auto sm:min-h-11 sm:py-1 sm:pr-1 sm:pl-3"
+            aria-label="Hồ sơ & Đổi mật khẩu"
+            title="Hồ sơ & Đổi mật khẩu"
           >
             <div className="hidden text-right sm:block">
               <p className="max-w-[180px] truncate text-xs font-bold text-[#0F2854]">
                 {user?.fullName ?? roleLabel}
               </p>
               <p className="max-w-[180px] truncate text-xs font-medium text-[#1C4D8D]">
-                {isStudent ? user?.studentCode || 'Xem hồ sơ' : user?.email ?? roleLabel}
+                {isStudent ? user?.studentCode || 'Hồ sơ & Đổi mật khẩu' : user?.email ?? roleLabel}
               </p>
             </div>
-            <div
-              className="flex size-9 items-center justify-center rounded-full bg-[#0F2854] text-xs font-bold text-white"
-            >
+            <div className="flex size-9 shrink-0 items-center justify-center rounded-full bg-[#0F2854] text-xs font-bold text-white">
               {getInitials(user?.fullName ?? roleLabel) || roleInitialsFallback}
             </div>
-          </Link> : <div className="flex items-center gap-2 rounded-full border border-[#4988C4] bg-white py-1 pr-1 pl-3 text-left">
-            <div className="hidden text-right sm:block">
-              <p className="max-w-[180px] truncate text-xs font-bold text-[#0F2854]">{user?.fullName ?? roleLabel}</p>
-              <p className="max-w-[180px] truncate text-xs font-medium text-[#1C4D8D]">{user?.email ?? roleLabel}</p>
-            </div>
-            <div className="flex size-9 items-center justify-center rounded-full bg-[#0F2854] text-xs font-bold text-white">{getInitials(user?.fullName ?? roleLabel) || 'GV'}</div>
-          </div>}
+          </Link>
 
 
           <button
             type="button"
             onClick={handleLogout}
-            className="flex size-11 items-center justify-center rounded-xl border border-rose-600 bg-[#fdecec] text-[#9f1239] transition-colors duration-150 hover:border-rose-700 hover:bg-[#f8d5d8] focus-visible:outline-2 focus-visible:outline-[#9f1239] motion-reduce:transition-none"
+            className="flex size-11 shrink-0 items-center justify-center rounded-xl border border-rose-600 bg-[#fdecec] text-[#9f1239] transition-colors duration-150 hover:border-rose-700 hover:bg-[#f8d5d8] focus-visible:outline-2 focus-visible:outline-[#9f1239] motion-reduce:transition-none"
             aria-label="Đăng xuất"
           >
             <LogOut className="size-4" strokeWidth={1.9} aria-hidden="true" />

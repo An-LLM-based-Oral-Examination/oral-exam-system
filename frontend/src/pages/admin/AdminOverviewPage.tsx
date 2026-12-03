@@ -17,6 +17,7 @@ import {
 } from 'lucide-react'
 import { ds } from '@/design/system'
 import { extractProblemDetails, type NormalizedProblem } from '@/lib/problemDetails'
+import { pickCurrentSemester } from '@/lib/semester'
 import { cn } from '@/lib/utils'
 import { ROUTE_PATHS } from '@/routes/routePaths'
 import {
@@ -156,7 +157,7 @@ export function AdminOverviewPage() {
         : 'default'
 
   const activeSemesterList = semesters ? semesters.filter((item) => item.isActive) : []
-  const currentSemester = activeSemesterList[0] ?? null
+  const currentSemester = pickCurrentSemester(activeSemesterList, true) ?? null
 
   const unassignedActiveCourses = courses
     ? courses.filter(

@@ -252,15 +252,29 @@ public class R2AudioUploadSecurityTests
 
         var student = new User { Id = Guid.NewGuid(), Email = "sv.qgrace@fe.edu.vn", FullName = "Sinh viên QGrace", StudentCode = "SE170556", Role = UserRole.Student, IsActive = true };
         var courseId = Guid.NewGuid();
+        var semesterId = Guid.NewGuid();
         var structureId = Guid.NewGuid();
+        var sessionId = Guid.NewGuid();
         var examSet = new ExamSet
         {
             Id = Guid.NewGuid(),
             CourseId = courseId,
             StructureId = structureId,
             SetCode = "SET-GRACE-01",
-            Status = ExamSetStatus.HandedOver,
+            Status = ExamSetStatus.Official,
             IsActive = true
+        };
+        var sessionSet = new OfficialExamSessionSet
+        {
+            Id = Guid.NewGuid(),
+            SessionId = sessionId,
+            SemesterId = semesterId,
+            CourseId = courseId,
+            ExamSetId = examSet.Id,
+            StructureId = structureId,
+            SourceType = SessionSetSourceType.FromBank,
+            HandedOverBy = Guid.NewGuid(),
+            HandedOverAt = DateTime.UtcNow
         };
         var questionId = Guid.NewGuid();
         var examSetQuestion = new ExamSetQuestion
@@ -273,13 +287,20 @@ public class R2AudioUploadSecurityTests
         var shift = new RealExamSessionShift
         {
             Id = Guid.NewGuid(),
-            SessionId = Guid.NewGuid(),
+            SessionId = sessionId,
             ShiftName = "Ca Question Grace",
             RoomLab = "AL-L203",
             StartTime = new DateTime(2026, 11, 20, 8, 0, 0, DateTimeKind.Utc),
             EndTime = new DateTime(2026, 11, 20, 9, 0, 0, DateTimeKind.Utc),
             Status = ExamShiftWindow.InProgress,
             ProctorUserId = Guid.NewGuid()
+        };
+        var candidate = new OfficialExamCandidate
+        {
+            Id = Guid.NewGuid(),
+            SessionId = sessionId,
+            StudentId = student.Id,
+            ImportedAt = DateTime.UtcNow
         };
         const string boundDeviceId = "BYOD-R2-QGRACE-TEST-0001";
         const string sessionToken = "r2-qgrace-session-token-0001";
@@ -288,7 +309,8 @@ public class R2AudioUploadSecurityTests
             Id = Guid.NewGuid(),
             ShiftId = shift.Id,
             StudentId = student.Id,
-            ExamSetId = examSet.Id,
+            CandidateId = candidate.Id,
+            SessionSetId = sessionSet.Id,
             SeatNumber = 4,
             IpAddress = "192.168.1.52",
             Status = ExamTicketStatus.InProgress,
@@ -299,8 +321,10 @@ public class R2AudioUploadSecurityTests
 
         context.Users.Add(student);
         context.ExamSets.Add(examSet);
+        context.OfficialExamSessionSets.Add(sessionSet);
         context.ExamSetQuestions.Add(examSetQuestion);
         context.RealExamSessionShifts.Add(shift);
+        context.OfficialExamCandidates.Add(candidate);
         context.StudentExamTickets.Add(ticket);
         await context.SaveChangesAsync();
 

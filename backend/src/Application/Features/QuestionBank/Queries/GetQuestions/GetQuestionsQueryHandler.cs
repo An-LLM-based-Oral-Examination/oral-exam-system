@@ -121,6 +121,12 @@ public sealed class GetQuestionsQueryHandler
             practiceQuery = practiceQuery.Where(q => q.CloId == request.CloId.Value);
         }
 
+        if (request.QuestionTypeId.HasValue && request.QuestionTypeId.Value != Guid.Empty)
+        {
+            examQuery = examQuery.Where(q => q.QuestionTypeId == request.QuestionTypeId.Value);
+            practiceQuery = practiceQuery.Where(_ => false);
+        }
+
         if (request.BankReadyOnly == true)
         {
             examQuery = examQuery.Where(q =>
@@ -158,32 +164,41 @@ public sealed class GetQuestionsQueryHandler
 
         if (!string.IsNullOrWhiteSpace(request.ApprovalStatus))
         {
-            examQuery = examQuery.Where(q => q.ApprovalStatus == request.ApprovalStatus);
-            practiceQuery = practiceQuery.Where(q => q.ApprovalStatus == request.ApprovalStatus);
+            var normalizedApprovalStatus = request.ApprovalStatus.Trim().ToUpperInvariant();
+            examQuery = examQuery.Where(q => q.ApprovalStatus != null && q.ApprovalStatus.ToUpper() == normalizedApprovalStatus);
+            practiceQuery = practiceQuery.Where(q => q.ApprovalStatus != null && q.ApprovalStatus.ToUpper() == normalizedApprovalStatus);
         }
 
         if (!string.IsNullOrWhiteSpace(request.Difficulty))
         {
-            examQuery = examQuery.Where(q => q.Difficulty == request.Difficulty);
-            practiceQuery = practiceQuery.Where(q => q.Difficulty == request.Difficulty);
+            var normalizedDifficulty = request.Difficulty.Trim().ToLowerInvariant();
+            examQuery = examQuery.Where(q => q.Difficulty != null && q.Difficulty.ToLower() == normalizedDifficulty);
+            practiceQuery = practiceQuery.Where(q => q.Difficulty != null && q.Difficulty.ToLower() == normalizedDifficulty);
         }
 
         if (!string.IsNullOrWhiteSpace(request.BloomLevel))
         {
-            examQuery = examQuery.Where(q => q.BloomLevel == request.BloomLevel);
-            practiceQuery = practiceQuery.Where(q => q.BloomLevel == request.BloomLevel);
+            var normalizedBloomLevel = request.BloomLevel.Trim().ToLowerInvariant();
+            examQuery = examQuery.Where(q => q.BloomLevel != null && q.BloomLevel.ToLower() == normalizedBloomLevel);
+            practiceQuery = practiceQuery.Where(q => q.BloomLevel != null && q.BloomLevel.ToLower() == normalizedBloomLevel);
         }
 
         if (!string.IsNullOrWhiteSpace(request.Source))
         {
-            examQuery = examQuery.Where(q => q.Source == request.Source);
-            practiceQuery = practiceQuery.Where(q => q.Source == request.Source);
+            var normalizedSource = request.Source.Trim().ToLowerInvariant();
+            examQuery = examQuery.Where(q => q.Source != null && q.Source.ToLower() == normalizedSource);
+            practiceQuery = practiceQuery.Where(q => q.Source != null && q.Source.ToLower() == normalizedSource);
         }
 
         if (!string.IsNullOrWhiteSpace(request.Search))
         {
-            examQuery = examQuery.Where(q => q.Title.Contains(request.Search) || q.Content.Contains(request.Search));
-            practiceQuery = practiceQuery.Where(q => q.Title.Contains(request.Search) || q.Content.Contains(request.Search));
+            var term = request.Search.Trim().ToLowerInvariant();
+            examQuery = examQuery.Where(q =>
+                (q.Title != null && q.Title.ToLower().Contains(term))
+                || (q.Content != null && q.Content.ToLower().Contains(term)));
+            practiceQuery = practiceQuery.Where(q =>
+                (q.Title != null && q.Title.ToLower().Contains(term))
+                || (q.Content != null && q.Content.ToLower().Contains(term)));
         }
 
         if (request.SubmittedBy.HasValue && request.SubmittedBy.Value != Guid.Empty)
@@ -240,7 +255,12 @@ public sealed class GetQuestionsQueryHandler
                     q.IsActive,
                     q.Clo != null ? q.Clo.CloCode : null,
                     null,
-                    q.ReviewNotes
+                    q.ReviewNotes,
+                    null,
+                    null,
+                    QuestionArchetype.OralStandard,
+                    false,
+                    0
                 ))
                 .ToListAsync(cancellationToken);
 
@@ -279,9 +299,16 @@ public sealed class GetQuestionsQueryHandler
                     q.IsActive,
                     q.Clo != null ? q.Clo.CloCode : null,
                     q.BankCurationStatus,
-                    q.ReviewNotes
+                    q.ReviewNotes,
+                    q.QuestionTypeId,
+                    null,
+                    QuestionArchetype.OralStandard,
+                    q.AudioObjectKey != null && q.AudioObjectKey.Trim() != "",
+                    q.Items.Count()
                 ))
                 .ToListAsync(cancellationToken);
+
+            examPageItems = await HydrateQuestionTypeMetaAsync(examPageItems, cancellationToken);
 
             var examPages = (int)Math.Ceiling(examCount / (double)pageSize);
             return Result<PagedResult<QuestionSummaryDto>>.Success(
@@ -325,9 +352,16 @@ public sealed class GetQuestionsQueryHandler
                 q.IsActive,
                 q.Clo != null ? q.Clo.CloCode : null,
                 q.BankCurationStatus,
-                q.ReviewNotes
+                q.ReviewNotes,
+                q.QuestionTypeId,
+                null,
+                QuestionArchetype.OralStandard,
+                q.AudioObjectKey != null && q.AudioObjectKey.Trim() != "",
+                q.Items.Count()
             ))
             .ToListAsync(cancellationToken);
+
+        examItems = await HydrateQuestionTypeMetaAsync(examItems, cancellationToken);
 
         var practiceOnlyItems = await practiceQuery
             .OrderByDescending(q => request.ApprovedBy.HasValue ? (q.ApprovedAt ?? DateTime.MinValue) : q.CreatedAt)
@@ -355,7 +389,12 @@ public sealed class GetQuestionsQueryHandler
                 q.IsActive,
                 q.Clo != null ? q.Clo.CloCode : null,
                 null,
-                q.ReviewNotes
+                q.ReviewNotes,
+                null,
+                null,
+                QuestionArchetype.OralStandard,
+                false,
+                0
             ))
             .ToListAsync(cancellationToken);
 
@@ -371,5 +410,35 @@ public sealed class GetQuestionsQueryHandler
         var result = new PagedResult<QuestionSummaryDto>(items, totalCount, pageNumber, pageSize, totalPages);
 
         return Result<PagedResult<QuestionSummaryDto>>.Success(result);
+    }
+
+    private async Task<List<QuestionSummaryDto>> HydrateQuestionTypeMetaAsync(
+        List<QuestionSummaryDto> items,
+        CancellationToken cancellationToken)
+    {
+        var typeIds = items
+            .Where(i => i.QuestionTypeId.HasValue && i.QuestionTypeId.Value != Guid.Empty)
+            .Select(i => i.QuestionTypeId!.Value)
+            .Distinct()
+            .ToList();
+        if (typeIds.Count == 0)
+        {
+            return items;
+        }
+
+        var typeMeta = await _context.CourseQuestionTypes
+            .AsNoTracking()
+            .Where(qt => typeIds.Contains(qt.Id))
+            .ToDictionaryAsync(qt => qt.Id, qt => new { qt.Name, qt.ArchetypeCode }, cancellationToken);
+        if (typeMeta.Count == 0)
+        {
+            return items;
+        }
+
+        return items
+            .Select(item => item.QuestionTypeId.HasValue && typeMeta.TryGetValue(item.QuestionTypeId.Value, out var meta)
+                ? item with { QuestionTypeName = meta.Name, ArchetypeCode = meta.ArchetypeCode }
+                : item)
+            .ToList();
     }
 }

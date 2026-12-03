@@ -231,4 +231,105 @@ describe('useAudioRecorder (M2 R4 regression guards)', () => {
     expect(await q2Blob.text()).toBe('CleanQ2')
     expect(onSegment).not.toHaveBeenCalled()
   })
+
+  it('preserveFullTurnAudio: returns complete full-turn audio across 20s segment rotations while exposing tail blob for STT', async () => {
+    const onSegment = vi.fn()
+    const { result } = renderHook(() =>
+      useAudioRecorder({ segmentDurationMs: 20_000, onSegment, preserveFullTurnAudio: true }),
+    )
+
+    await act(async () => {
+      await result.current.startRecording()
+    })
+    // instances[0] = segment recorder #1, instances[1] = continuous full-turn recorder
+    expect(instances).toHaveLength(2)
+    const segRecorder1 = instances[0]
+    const fullTurnRecorder = instances[1]
+
+    segRecorder1.ondataavailable?.({ data: new Blob(['Seg0'], { type: 'audio/webm' }) })
+    fullTurnRecorder.ondataavailable?.({ data: new Blob(['Full0-'], { type: 'audio/webm' }) })
+
+    act(() => {
+      vi.advanceTimersByTime(20_000)
+    })
+
+    // instances[2] = segment recorder #2
+    expect(instances).toHaveLength(3)
+    expect(onSegment).toHaveBeenCalledTimes(1)
+    const segRecorder2 = instances[2]
+    segRecorder2.ondataavailable?.({ data: new Blob(['Tail1'], { type: 'audio/webm' }) })
+    fullTurnRecorder.ondataavailable?.({ data: new Blob(['Full1'], { type: 'audio/webm' }) })
+
+    let finalBlob!: Blob
+    await act(async () => {
+      finalBlob = await result.current.stopRecording()
+    })
+
+    expect(await finalBlob.text()).toBe('Full0-Full1')
+    expect(await result.current.getLastTailBlob()?.text()).toBe('Tail1')
+    expect(result.current.isRecording).toBe(false)
+  })
+
+  it('falls back to non-empty fallbackSegment instead of resolving a 0-byte blob when stopped right after segment cut', async () => {
+    const onSegment = vi.fn()
+    const { result } = renderHook(() =>
+      useAudioRecorder({ segmentDurationMs: 20_000, onSegment }),
+    )
+
+    await act(async () => {
+      await result.current.startRecording()
+    })
+    instances[0].ondataavailable?.({ data: new Blob(['ValidSeg0'], { type: 'audio/webm' }) })
+
+    act(() => {
+      vi.advanceTimersByTime(20_000)
+    })
+    expect(onSegment).toHaveBeenCalledTimes(1)
+
+    // Stop immediately with zero chunks emitted on recorder #2
+    let finalBlob!: Blob
+    await act(async () => {
+      finalBlob = await result.current.stopRecording()
+    })
+
+    expect(finalBlob.size).toBeGreaterThan(0)
+    expect(await finalBlob.text()).toBe('ValidSeg0')
+  })
+
+  it('closes AudioContext cleanly if MediaRecorder creation fails inside startRecording', async () => {
+    const closeSpy = vi.fn().mockResolvedValue(undefined)
+    class FakeAudioContext {
+      state = 'running'
+      resume = vi.fn().mockResolvedValue(undefined)
+      close = closeSpy
+      createMediaStreamDestination = () => ({
+        stream: { getTracks: () => [{ stop: vi.fn(), onended: null }] },
+      })
+      createAnalyser = () => ({
+        fftSize: 1024,
+        smoothingTimeConstant: 0.2,
+        getFloatTimeDomainData: vi.fn(),
+      })
+      createMediaStreamSource = () => ({ connect: vi.fn(), disconnect: vi.fn() })
+    }
+    ;(window as unknown as { AudioContext?: unknown }).AudioContext = FakeAudioContext
+
+    class FailingMediaRecorder {
+      static isTypeSupported = vi.fn(() => true)
+      constructor() {
+        throw new Error('MediaRecorder init failed')
+      }
+    }
+    globalThis.MediaRecorder = FailingMediaRecorder as unknown as typeof MediaRecorder
+
+    const { result } = renderHook(() => useAudioRecorder())
+    await expect(
+      act(async () => {
+        await result.current.startRecording()
+      }),
+    ).rejects.toThrow('MediaRecorder init failed')
+
+    expect(closeSpy).toHaveBeenCalledTimes(1)
+    expect(mockTracks[0].stop).toHaveBeenCalled()
+  })
 })

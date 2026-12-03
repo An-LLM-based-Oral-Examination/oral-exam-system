@@ -54,11 +54,13 @@ public sealed class BatchSubmitQuestionsForReviewCommandHandler
         if (distinctIds.Count == 0)
             return Result<BatchSubmitQuestionsForReviewResponseDto>.Failure("VALIDATION: Phải chọn ít nhất một câu hỏi để gửi thẩm định.");
 
-        // 2. Tìm danh sách câu hỏi trong cả ExamQuestions và PracticeQuestions kèm Rubric và Criteria
+        // 2. Tìm danh sách câu hỏi trong cả ExamQuestions và PracticeQuestions kèm Rubric, Criteria và Items (v4.1)
         var examQuestions = await _context.ExamQuestions
             .Include(q => q.Clo)
+            .Include(q => q.Items)
             .Include(q => q.Rubric)
                 .ThenInclude(r => r.Criteria)
+            .AsSplitQuery()
             .Where(q => distinctIds.Contains(q.Id) && q.CourseId == request.CourseId && !q.IsDeleted && !q.IsPaperCopy)
             .ToListAsync(cancellationToken);
 

@@ -82,35 +82,6 @@ public sealed class UpdateExamStructureCommandHandler(IApplicationDbContext cont
                 $"VALIDATION: Số lượng bộ đề cần soạn (RequiredSetCount) phải nằm trong khoảng từ {ExamStructureBounds.MinRequiredSetCount} đến {ExamStructureBounds.MaxRequiredSetCount}.");
         }
 
-        string? validatedSlotDefinitions = null;
-        if (request.SlotDefinitions is not null)
-        {
-            if (string.IsNullOrWhiteSpace(request.SlotDefinitions))
-            {
-                validatedSlotDefinitions = "[]";
-            }
-            else
-            {
-                var trimmedSlots = request.SlotDefinitions.Trim();
-                try
-                {
-                    using var slotsDoc = JsonDocument.Parse(trimmedSlots);
-                    if (slotsDoc.RootElement.ValueKind != JsonValueKind.Array)
-                    {
-                        return Result<ExamStructureDto>.Failure(
-                            "VALIDATION: Danh sách cấu hình vị trí câu hỏi (SlotDefinitions) phải là chuỗi JSON Array hợp lệ.");
-                    }
-                }
-                catch (JsonException)
-                {
-                    return Result<ExamStructureDto>.Failure(
-                        "VALIDATION: Danh sách cấu hình vị trí câu hỏi (SlotDefinitions) phải là chuỗi JSON Array hợp lệ.");
-                }
-
-                validatedSlotDefinitions = trimmedSlots;
-            }
-        }
-
         var effectiveBloomDistribution = !string.IsNullOrWhiteSpace(request.BloomDistribution)
             ? request.BloomDistribution.Trim()
             : (structure.BloomDistribution ?? "{}").Trim();
@@ -174,9 +145,9 @@ public sealed class UpdateExamStructureCommandHandler(IApplicationDbContext cont
             parsedEffectiveBloom = bloomMap;
         }
 
-        if (await _context.ExamAuthoringAssignments.AsNoTracking().AnyAsync(x => x.StructureId == structure.Id, cancellationToken) ||
-            await _context.ExamStructureClos.AsNoTracking().AnyAsync(x => x.StructureId == structure.Id, cancellationToken))
-            return Result<ExamStructureDto>.Failure("CONFLICT: Cấu trúc theo kỳ thi là phiên bản cố định. Hãy tạo phiên bản mới trong hồ sơ chuẩn bị đề.");
+        if (structure.StructureKind == ExamStructureKind.Official ||
+            await _context.ExamAuthoringAssignments.AsNoTracking().AnyAsync(x => x.StructureId == structure.Id, cancellationToken))
+            return Result<ExamStructureDto>.Failure("CONFLICT: Khung đề thi thật (OFFICIAL) phải cập nhật qua API Official Blueprint để quản lý phiên bản v1 -> v2.");
 
         var isChangingTotalQuestions = request.TotalQuestions != structure.TotalQuestions;
         var isChangingBloomDistribution = !AreBloomDistributionsEquivalent(
@@ -191,13 +162,13 @@ public sealed class UpdateExamStructureCommandHandler(IApplicationDbContext cont
                 .AnyAsync(es =>
                     es.StructureId == structure.Id
                     && es.IsActive
-                    && (es.Status == ExamSetStatus.Official || es.Status == ExamSetStatus.HandedOver),
+                    && es.Status == ExamSetStatus.Official,
                     cancellationToken);
 
             if (hasLockedExamSet)
             {
                 return Result<ExamStructureDto>.Failure(
-                    "CONFLICT: Không thể thay đổi tổng số câu hỏi (TotalQuestions) hoặc phân bổ Bloom (BloomDistribution) vì cấu trúc đề đã có bộ đề chính thức (OFFICIAL) hoặc đã bàn giao (HANDED_OVER) đang hoạt động.");
+                    "CONFLICT: Không thể thay đổi tổng số câu hỏi (TotalQuestions) hoặc phân bổ Bloom (BloomDistribution) vì cấu trúc đề đã có bộ đề chính thức (OFFICIAL) đang hoạt động.");
             }
         }
 
@@ -238,14 +209,6 @@ public sealed class UpdateExamStructureCommandHandler(IApplicationDbContext cont
             structure.BloomDistribution = "{}";
         }
         structure.RequiredSetCount = request.RequiredSetCount;
-        if (validatedSlotDefinitions is not null)
-        {
-            structure.SlotDefinitions = validatedSlotDefinitions;
-        }
-        else if (string.IsNullOrWhiteSpace(structure.SlotDefinitions))
-        {
-            structure.SlotDefinitions = "[]";
-        }
         structure.IsActive = request.IsActive;
 
         _context.AuditLogs.Add(new AuditLog
@@ -274,7 +237,11 @@ public sealed class UpdateExamStructureCommandHandler(IApplicationDbContext cont
             structure.IsActive,
             structure.CreatedAt,
             structure.RequiredSetCount,
-            structure.SlotDefinitions));
+            "[]")
+        {
+            StructureKind = structure.StructureKind,
+            Version = structure.Version
+        });
     }
 
     private static bool AreBloomDistributionsEquivalent(

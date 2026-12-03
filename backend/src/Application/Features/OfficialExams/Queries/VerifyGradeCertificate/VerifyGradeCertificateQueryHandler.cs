@@ -31,13 +31,13 @@ public sealed class VerifyGradeCertificateQueryHandler(IApplicationDbContext con
     {
         if (string.IsNullOrWhiteSpace(request.CertificateHash))
         {
-            return Result<GradeCertificateVerificationDto>.Failure("Mã chứng thư số không hợp lệ hoặc để trống.");
+            return Result<GradeCertificateVerificationDto>.Failure("VALIDATION: Mã chứng thư số không hợp lệ hoặc để trống.");
         }
 
         var normalizedTargetHash = request.CertificateHash.Trim().ToLowerInvariant();
         if (normalizedTargetHash.Length != 64 || !normalizedTargetHash.All(Uri.IsHexDigit))
         {
-            return Result<GradeCertificateVerificationDto>.Failure("Mã chứng thư số SHA-256 không đúng định dạng 64 ký tự thập lục phân.");
+            return Result<GradeCertificateVerificationDto>.Failure("VALIDATION: Mã chứng thư số SHA-256 không đúng định dạng 64 ký tự thập lục phân.");
         }
 
         // Step 1: O(1) Index Seek on ix_real_exam_shifts_certificate_hash
@@ -53,8 +53,8 @@ public sealed class VerifyGradeCertificateQueryHandler(IApplicationDbContext con
             if (!AreHashesEqualConstantTime(recomputedHash, normalizedTargetHash))
             {
                 // Tamper detected: stored certificate_hash matched, but live DB scores no longer match!
-                return Result<GradeCertificateVerificationDto>.Failure(
-                    "Không tìm thấy chứng thư bảng điểm hợp lệ — phát hiện dữ liệu điểm đã bị thay đổi (TAMPERED) so với chữ ký số gốc.");
+                return Result<GradeCertificateVerificationDto>.Success(
+                    BuildDto(indexedShift, rows, normalizedTargetHash, isTampered: true));
             }
 
             return Result<GradeCertificateVerificationDto>.Success(BuildDto(indexedShift, rows, recomputedHash, isTampered: false));
@@ -94,10 +94,26 @@ public sealed class VerifyGradeCertificateQueryHandler(IApplicationDbContext con
             .Include(s => s.StudentExamTickets)
                 .ThenInclude(t => t.Student)
             .Include(s => s.StudentExamTickets)
+                .ThenInclude(t => t.SessionSet)
+                    .ThenInclude(ss => ss!.ExamSet)
+                        .ThenInclude(es => es.ExamSetQuestions)
+                            .ThenInclude(esq => esq.StructureSlot)
+            .Include(s => s.StudentExamTickets)
+                .ThenInclude(t => t.SessionSet)
+                    .ThenInclude(ss => ss!.ExamSet)
+                        .ThenInclude(es => es.ExamSetQuestions)
+                            .ThenInclude(esq => esq.ExamQuestion)
+                                .ThenInclude(q => q.Items)
+            .Include(s => s.StudentExamTickets)
                 .ThenInclude(t => t.LecturerAudit)
             .Include(s => s.StudentExamTickets)
                 .ThenInclude(t => t.Submissions)
-                    .ThenInclude(sub => sub.AiEvaluations);
+                    .ThenInclude(sub => sub.QuestionItem)
+            .Include(s => s.StudentExamTickets)
+                .ThenInclude(t => t.Submissions)
+                    .ThenInclude(sub => sub.AiEvaluations)
+                        .ThenInclude(e => e.Details)
+                            .ThenInclude(d => d.Criterion);
 
     private static bool AreHashesEqualConstantTime(string left, string right)
     {

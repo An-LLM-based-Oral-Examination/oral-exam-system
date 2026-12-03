@@ -124,9 +124,31 @@ export function AdminAuditLogsPage() {
     setActorsLoading(true)
     setActorsError(false)
     try {
-      const res = await adminService.getUsers({ page: 1, pageSize: 100 })
+      const firstPage = await adminService.getUsers({ page: 1, pageSize: 100 })
       if (requestId !== actorsRequestRef.current) return
-      setActors(res.items ?? [])
+
+      const collected: AdminUserItem[] = [...(firstPage.items ?? [])]
+      const extraPageCap = Math.min(Math.max(1, firstPage.totalPages ?? 1), 10)
+      if (extraPageCap > 1) {
+        const extraPromises = Array.from({ length: extraPageCap - 1 }, (_, index) =>
+          adminService.getUsers({ page: index + 2, pageSize: 100 }),
+        )
+        const extraResults = await Promise.allSettled(extraPromises)
+        if (requestId !== actorsRequestRef.current) return
+        for (const result of extraResults) {
+          if (result.status === 'fulfilled' && Array.isArray(result.value.items)) {
+            collected.push(...result.value.items)
+          }
+        }
+      }
+
+      const dedupedById = new Map<string, AdminUserItem>()
+      for (const actor of collected) {
+        if (!dedupedById.has(actor.id)) {
+          dedupedById.set(actor.id, actor)
+        }
+      }
+      setActors(Array.from(dedupedById.values()))
     } catch {
       if (requestId !== actorsRequestRef.current) return
       setActors([])
@@ -335,7 +357,7 @@ export function AdminAuditLogsPage() {
             className="flex flex-col gap-2 sm:flex-row sm:items-center"
           >
             <input
-              aria-label="Nhập chính xác entity_name"
+              aria-label="Nhập chính xác mã thực thể"
               type="text"
               value={customEntity}
               onChange={(event) => setCustomEntity(event.target.value)}
@@ -347,7 +369,7 @@ export function AdminAuditLogsPage() {
               )}
             />
             <input
-              aria-label="Nhập chính xác action"
+              aria-label="Nhập chính xác mã hành động"
               type="text"
               value={customAction}
               onChange={(event) => setCustomAction(event.target.value)}
@@ -414,15 +436,15 @@ export function AdminAuditLogsPage() {
           <>
             {/* Desktop Table */}
             <div className="hidden overflow-x-auto md:block">
-              <table className={cn(adminUi.table, 'min-w-[860px]')}>
+              <table className={adminUi.table}>
                 <thead className={adminUi.thead}>
                   <tr>
-                    <th className="px-5 py-3.5">Thời điểm</th>
-                    <th className="px-4 py-3.5">Người thực hiện</th>
-                    <th className="px-4 py-3.5">Hành động</th>
-                    <th className="px-4 py-3.5">Thực thể</th>
-                    <th className="px-4 py-3.5">Tóm tắt thay đổi</th>
-                    <th className="px-5 py-3.5 text-right">Chi tiết</th>
+                    <th className="px-3 py-3 whitespace-nowrap">Thời điểm</th>
+                    <th className="px-2.5 py-3">Người thực hiện</th>
+                    <th className="px-2.5 py-3 whitespace-nowrap">Hành động</th>
+                    <th className="px-2.5 py-3 whitespace-nowrap">Thực thể</th>
+                    <th className="px-2.5 py-3">Tóm tắt thay đổi</th>
+                    <th className="px-3 py-3 text-right whitespace-nowrap">Chi tiết</th>
                   </tr>
                 </thead>
                 <tbody className={adminUi.tbody}>
@@ -436,36 +458,38 @@ export function AdminAuditLogsPage() {
                       }}
                       className={cn(adminUi.tr, 'cursor-pointer')}
                     >
-                      <td className="px-5 py-3.5 text-[13px] font-medium whitespace-nowrap text-[#1E3A5F] tabular-nums">
+                      <td className="px-3 py-3 text-xs font-medium whitespace-nowrap text-[#1E3A5F] tabular-nums">
                         {formatDateTime(log.createdAt)}
                       </td>
-                      <td className="px-4 py-3.5">
-                        <p className="text-sm font-semibold text-[#0F2854]">
+                      <td className="max-w-[185px] px-2.5 py-3">
+                        <p className="text-sm leading-snug font-semibold text-[#0F2854]">
                           {log.userFullName || 'Hệ thống'}
                         </p>
-                        <p className="mt-0.5 text-[13px] text-[#1E3A5F]">
+                        <p className="mt-0.5 break-all text-xs text-[#1E3A5F]">
                           {log.userEmail || log.ipAddress || '—'}
                         </p>
                       </td>
-                      <td className="px-4 py-3.5">
-                        <span className={cn(getActionBadgeClass(log.action), 'font-mono')}>
+                      <td className="px-2.5 py-3">
+                        <span className={cn(getActionBadgeClass(log.action), 'font-mono text-[11px]')}>
                           {log.action}
                         </span>
                       </td>
-                      <td className="px-4 py-3.5">
-                        <p className="font-mono text-[13px] font-semibold text-[#0F2854]">
+                      <td className="max-w-[130px] px-2.5 py-3">
+                        <p className="truncate font-mono text-xs font-semibold text-[#0F2854]">
                           {log.entityName}
                         </p>
                         {log.entityId ? (
-                          <p className="mt-0.5 max-w-[140px] truncate font-mono text-xs text-[#1E3A5F]">
+                          <p className="mt-0.5 truncate font-mono text-[11px] text-[#1E3A5F]">
                             {log.entityId}
                           </p>
                         ) : null}
                       </td>
-                      <td className="max-w-xs px-4 py-3.5 text-[13px] text-[#1E3A5F]">
-                        <p className="truncate">{summarizeAuditDiff(log.oldValues, log.newValues)}</p>
+                      <td className="max-w-[175px] px-2.5 py-3 text-xs text-[#1E3A5F]">
+                        <p className="truncate" title={summarizeAuditDiff(log.oldValues, log.newValues)}>
+                          {summarizeAuditDiff(log.oldValues, log.newValues)}
+                        </p>
                       </td>
-                      <td className="px-5 py-3.5 text-right">
+                      <td className="px-3 py-3 text-right whitespace-nowrap">
                         <button
                           type="button"
                           aria-label={`Xem chi tiết ${log.action} ${log.entityName}`}
@@ -473,7 +497,7 @@ export function AdminAuditLogsPage() {
                             setSelectedLog(log)
                             setShowRawPayload(false)
                           }}
-                          className={adminUi.btnRowPrimary}
+                          className={cn(adminUi.btnRowPrimary, 'min-h-8 px-2.5 text-xs whitespace-nowrap')}
                         >
                           <Eye className="size-3.5" strokeWidth={1.9} aria-hidden="true" />
                           Xem chi tiết

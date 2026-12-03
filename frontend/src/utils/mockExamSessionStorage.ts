@@ -10,6 +10,135 @@ const LEGACY_STORAGE_KEY = 'mf02_mock_exam_session'
 const LAST_ACTIVE_KEY = 'mf02_mock_exam_last_active'
 const QUEUED_FOLLOW_UP_KEY = 'mf02_mock_exam_queued_follow_ups'
 
+const MANAGED_KEY_PREFIXES = [
+  STORAGE_KEY,
+  LEGACY_STORAGE_KEY,
+  LAST_ACTIVE_KEY,
+  QUEUED_FOLLOW_UP_KEY,
+] as const
+
+const LEGACY_DEV_USER_IDS: Record<string, string> = {
+  'usr-stu-01': '00000000-0000-0000-0000-000000000005',
+  '44444444-4444-4444-4444-444444444444': '00000000-0000-0000-0000-000000000005',
+  'usr-ins-01': '22222222-2222-2222-2222-222222222222',
+  'usr-adm-01': '11111111-1111-1111-1111-111111111111',
+}
+
+function safeGetItem(storage: Storage | undefined, key: string): string | null {
+  if (!storage) return null
+  try {
+    return storage.getItem(key)
+  } catch {
+    return null
+  }
+}
+
+function safeSetItem(storage: Storage | undefined, key: string, value: string): void {
+  if (!storage) return
+  try {
+    storage.setItem(key, value)
+  } catch {
+    // Bỏ qua QuotaExceededError / SecurityError để không làm sập phiên thi thử.
+  }
+}
+
+function safeRemoveItem(storage: Storage | undefined, key: string): void {
+  if (!storage) return
+  try {
+    storage.removeItem(key)
+  } catch {
+    // Bỏ qua lỗi truy cập storage.
+  }
+}
+
+function safeListKeys(storage: Storage | undefined): string[] {
+  if (!storage) return []
+  try {
+    const keys: string[] = []
+    for (let index = 0; index < storage.length; index += 1) {
+      const key = storage.key(index)
+      if (key !== null) keys.push(key)
+    }
+    return keys
+  } catch {
+    return []
+  }
+}
+
+function getSessionStorage(): Storage | undefined {
+  return typeof sessionStorage !== 'undefined' ? sessionStorage : undefined
+}
+
+function getLocalStorage(): Storage | undefined {
+  return typeof localStorage !== 'undefined' ? localStorage : undefined
+}
+
+function normalizeUserId(rawId: string): string {
+  const trimmed = rawId.trim()
+  if (!trimmed) return ''
+  return import.meta.env.DEV ? (LEGACY_DEV_USER_IDS[trimmed] ?? trimmed) : trimmed
+}
+
+function decodeJwtSubject(token: string | null): string | null {
+  if (!token) return null
+  const parts = token.split('.')
+  if (parts.length !== 3 || !parts[1]) return null
+  try {
+    const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/')
+    const padded = base64.padEnd(base64.length + ((4 - (base64.length % 4)) % 4), '=')
+    const binary = atob(padded)
+    const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0))
+    const decoded = new TextDecoder().decode(bytes)
+    const parsed = safeJsonParse<unknown>(decoded, null)
+    if (!isRecord(parsed)) return null
+    const rawSub =
+      parsed.sub ??
+      parsed.nameid ??
+      parsed['http://schemas.xmlsoap.org/ws/2005/05/identity/claims/nameidentifier']
+    if (typeof rawSub !== 'string') return null
+    const normalized = normalizeUserId(rawSub)
+    return normalized || null
+  } catch {
+    return null
+  }
+}
+
+function resolveCurrentUserId(): string | null {
+  const store = getSessionStorage()
+  const rawProfile = safeGetItem(store, 'user_profile')
+  if (rawProfile) {
+    const parsed = safeJsonParse<{ id?: unknown } | null>(rawProfile, null)
+    if (typeof parsed?.id === 'string') {
+      const normalized = normalizeUserId(parsed.id)
+      if (normalized) return normalized
+    }
+  }
+
+  const jwtSub = decodeJwtSubject(safeGetItem(store, 'access_token'))
+  if (jwtSub) return jwtSub
+
+  return null
+}
+
+function scopedKey(baseKey: string): string {
+  return `${baseKey}:${resolveCurrentUserId() ?? 'anonymous'}`
+}
+
+function purgeLegacyUnscopedKeys(): void {
+  const sess = getSessionStorage()
+  const loc = getLocalStorage()
+  for (const key of MANAGED_KEY_PREFIXES) {
+    safeRemoveItem(sess, key)
+    safeRemoveItem(loc, key)
+  }
+  // Xóa mọi khóa scoped cũ trong localStorage (nếu tồn tại) để không bao giờ rò rỉ sang SV khác trên máy dùng chung.
+  for (const key of safeListKeys(loc)) {
+    if (MANAGED_KEY_PREFIXES.some((prefix) => key === prefix || key.startsWith(`${prefix}:`))) {
+      safeRemoveItem(loc, key)
+    }
+  }
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
@@ -46,10 +175,9 @@ function isQueuedFollowUp(value: unknown): value is MockExamActiveFollowUp {
 }
 
 function readQueuedFollowUpMap(): Record<string, MockExamActiveFollowUp> {
+  purgeLegacyUnscopedKeys()
   try {
-    const raw =
-      sessionStorage.getItem(QUEUED_FOLLOW_UP_KEY) ??
-      localStorage.getItem(QUEUED_FOLLOW_UP_KEY)
+    const raw = safeGetItem(getSessionStorage(), scopedKey(QUEUED_FOLLOW_UP_KEY))
     if (!raw) return {}
     const parsed = safeJsonParse<unknown>(raw, null)
     if (!isRecord(parsed)) return {}
@@ -64,13 +192,8 @@ function readQueuedFollowUpMap(): Record<string, MockExamActiveFollowUp> {
 }
 
 function writeQueuedFollowUpMap(map: Record<string, MockExamActiveFollowUp>) {
-  const serialized = JSON.stringify(map)
-  sessionStorage.setItem(QUEUED_FOLLOW_UP_KEY, serialized)
-  try {
-    localStorage.setItem(QUEUED_FOLLOW_UP_KEY, serialized)
-  } catch {
-    // Ignore localStorage quota errors
-  }
+  purgeLegacyUnscopedKeys()
+  safeSetItem(getSessionStorage(), scopedKey(QUEUED_FOLLOW_UP_KEY), JSON.stringify(map))
 }
 
 export function readMockExamQueuedFollowUp(sessionId: string): MockExamActiveFollowUp | null {
@@ -93,88 +216,101 @@ export function saveMockExamQueuedFollowUp(
 }
 
 function readSessionMap(): Record<string, StoredMockExamSession> {
+  purgeLegacyUnscopedKeys()
   try {
-    const raw =
-      sessionStorage.getItem(STORAGE_KEY) ??
-      localStorage.getItem(STORAGE_KEY)
-    if (raw) {
-      const parsed = safeJsonParse<unknown>(raw, null)
-      if (!isRecord(parsed)) return {}
-      const next: Record<string, StoredMockExamSession> = {}
-      for (const [key, value] of Object.entries(parsed)) {
-        if (isStoredSession(value)) next[key] = value
-      }
-      return next
+    const raw = safeGetItem(getSessionStorage(), scopedKey(STORAGE_KEY))
+    if (!raw) return {}
+    const parsed = safeJsonParse<unknown>(raw, null)
+    if (!isRecord(parsed)) return {}
+    const next: Record<string, StoredMockExamSession> = {}
+    for (const [key, value] of Object.entries(parsed)) {
+      if (isStoredSession(value)) next[key] = value
     }
-
-    // Migrate legacy single-session key once.
-    const legacyRaw =
-      sessionStorage.getItem(LEGACY_STORAGE_KEY) ??
-      localStorage.getItem(LEGACY_STORAGE_KEY)
-    if (!legacyRaw) return {}
-    const legacyParsed = safeJsonParse<unknown>(legacyRaw, null)
-    if (!isStoredSession(legacyParsed)) {
-      sessionStorage.removeItem(LEGACY_STORAGE_KEY)
-      localStorage.removeItem(LEGACY_STORAGE_KEY)
-      return {}
-    }
-    const migrated = { [legacyParsed.sessionId]: legacyParsed }
-    const serialized = JSON.stringify(migrated)
-    sessionStorage.setItem(STORAGE_KEY, serialized)
-    sessionStorage.setItem(LAST_ACTIVE_KEY, legacyParsed.sessionId)
-    sessionStorage.removeItem(LEGACY_STORAGE_KEY)
-    try {
-      localStorage.setItem(STORAGE_KEY, serialized)
-      localStorage.setItem(LAST_ACTIVE_KEY, legacyParsed.sessionId)
-      localStorage.removeItem(LEGACY_STORAGE_KEY)
-    } catch {
-      // Ignore localStorage errors
-    }
-    return migrated
+    return next
   } catch {
     return {}
   }
 }
 
 function writeSessionMap(map: Record<string, StoredMockExamSession>) {
-  const serialized = JSON.stringify(map)
-  sessionStorage.setItem(STORAGE_KEY, serialized)
-  try {
-    localStorage.setItem(STORAGE_KEY, serialized)
-  } catch {
-    // Ignore localStorage quota errors
-  }
+  purgeLegacyUnscopedKeys()
+  safeSetItem(getSessionStorage(), scopedKey(STORAGE_KEY), JSON.stringify(map))
 }
 
 function setLastActiveId(sessionId: string | null) {
+  const key = scopedKey(LAST_ACTIVE_KEY)
   if (sessionId) {
-    sessionStorage.setItem(LAST_ACTIVE_KEY, sessionId)
-    try {
-      localStorage.setItem(LAST_ACTIVE_KEY, sessionId)
-    } catch {
-      // Ignore
-    }
+    safeSetItem(getSessionStorage(), key, sessionId)
   } else {
-    sessionStorage.removeItem(LAST_ACTIVE_KEY)
-    try {
-      localStorage.removeItem(LAST_ACTIVE_KEY)
-    } catch {
-      // Ignore
-    }
+    safeRemoveItem(getSessionStorage(), key)
   }
 }
 
 function getLastActiveId(): string | null {
-  return (
-    sessionStorage.getItem(LAST_ACTIVE_KEY) ??
-    localStorage.getItem(LAST_ACTIVE_KEY)
-  )
+  purgeLegacyUnscopedKeys()
+  return safeGetItem(getSessionStorage(), scopedKey(LAST_ACTIVE_KEY))
 }
 
-export function secondsUntilExpiry(expiresAt: string) {
+export function getMockExamMonotonicNowMs(): number {
+  if (typeof performance !== 'undefined' && typeof performance.now === 'function') {
+    return performance.now()
+  }
+  return Date.now()
+}
+
+export function secondsUntilExpiry(expiresAt: string, serverNowUtc?: string | null) {
   const expiresAtMs = Date.parse(expiresAt)
   if (Number.isNaN(expiresAtMs)) return 0
-  return Math.max(0, Math.floor((expiresAtMs - Date.now()) / 1000))
+  const referenceNowMs =
+    serverNowUtc && Number.isFinite(Date.parse(serverNowUtc))
+      ? Date.parse(serverNowUtc)
+      : Date.now()
+  return Math.max(0, Math.floor((expiresAtMs - referenceNowMs) / 1000))
+}
+
+export function resolveInitialMockExamSeconds(session: StoredMockExamSession): number {
+  const record = session as unknown as Record<string, unknown>
+  const explicitRemaining = record.remainingSeconds
+  if (
+    typeof explicitRemaining === 'number' &&
+    Number.isFinite(explicitRemaining) &&
+    explicitRemaining >= 0
+  ) {
+    return Math.floor(explicitRemaining)
+  }
+
+  const serverNowUtc =
+    typeof record.serverNowUtc === 'string' && record.serverNowUtc.trim()
+      ? record.serverNowUtc.trim()
+      : null
+  if (serverNowUtc && Number.isFinite(Date.parse(serverNowUtc))) {
+    return secondsUntilExpiry(session.expiresAt, serverNowUtc)
+  }
+
+  const maxPossibleSeconds = Math.max(60, Math.round((session.durationMinutes || 30) * 60))
+  const expiresAtMs = Date.parse(session.expiresAt)
+  const startedAtMs = Date.parse(session.startedAt)
+  const wallRemaining = Number.isFinite(expiresAtMs)
+    ? Math.floor((expiresAtMs - Date.now()) / 1000)
+    : Number.NaN
+
+  // Nếu máy chủ vừa trả về phiên đang mở nhưng đồng hồ client lệch nhanh (<= 0) hoặc chậm (> max + 60s),
+  // neo lại theo pausedRemainingSeconds / thời lượng cấu hình để tránh tự nộp bài 0đ oan khi vừa mở phòng.
+  if (!Number.isFinite(wallRemaining) || wallRemaining <= 0 || wallRemaining > maxPossibleSeconds + 60) {
+    if (
+      typeof session.pausedRemainingSeconds === 'number' &&
+      Number.isFinite(session.pausedRemainingSeconds) &&
+      session.pausedRemainingSeconds > 0
+    ) {
+      return Math.min(maxPossibleSeconds, Math.floor(session.pausedRemainingSeconds))
+    }
+    if (Number.isFinite(expiresAtMs) && Number.isFinite(startedAtMs) && expiresAtMs > startedAtMs) {
+      return Math.min(maxPossibleSeconds, Math.max(60, Math.floor((expiresAtMs - startedAtMs) / 1000)))
+    }
+    return maxPossibleSeconds
+  }
+
+  return Math.min(maxPossibleSeconds, wallRemaining)
 }
 
 /** Last focused in-progress session (for lobby banner). */
@@ -272,16 +408,11 @@ export function clearMockExamSession(sessionId?: string) {
     removeMockExamSession(sessionId)
     return
   }
-  sessionStorage.removeItem(STORAGE_KEY)
-  sessionStorage.removeItem(LEGACY_STORAGE_KEY)
-  sessionStorage.removeItem(LAST_ACTIVE_KEY)
-  sessionStorage.removeItem(QUEUED_FOLLOW_UP_KEY)
-  try {
-    localStorage.removeItem(STORAGE_KEY)
-    localStorage.removeItem(LEGACY_STORAGE_KEY)
-    localStorage.removeItem(LAST_ACTIVE_KEY)
-    localStorage.removeItem(QUEUED_FOLLOW_UP_KEY)
-  } catch {
-    // Ignore
+  const sess = getSessionStorage()
+  for (const key of safeListKeys(sess)) {
+    if (MANAGED_KEY_PREFIXES.some((prefix) => key === prefix || key.startsWith(`${prefix}:`))) {
+      safeRemoveItem(sess, key)
+    }
   }
+  purgeLegacyUnscopedKeys()
 }

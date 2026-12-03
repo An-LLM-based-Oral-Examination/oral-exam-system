@@ -43,6 +43,10 @@ const filters = [
   { value: 'READY_FOR_HANDOVER', label: 'Đủ đề bàn giao', dotClass: 'bg-[#16836a]' },
   { value: 'HANDED_OVER', label: 'Đã bàn giao', dotClass: 'bg-[#16836a]' },
 ]
+const examViews = [
+  { id: 'preparations', label: 'Chuẩn bị đề thi', icon: FileCheck2 },
+  { id: 'curation', label: 'Lọc kho kỳ sau', icon: Database },
+] as const
 interface PageData {
   preparations: ExamPreparation[]
   sessions: OfficialExamSession[]
@@ -77,7 +81,7 @@ export function ExamPreparationPage() {
     const controller = new AbortController()
     void Promise.all([
       examPreparationService.list(undefined, controller.signal),
-      officialExamService.getSessions(),
+      officialExamService.getSessions({}, controller.signal),
       classService.listSemesters(),
       courseCloService.getManagedCourses(),
     ])
@@ -93,7 +97,13 @@ export function ExamPreparationPage() {
   if (!allowed) return <ExamLoadError message="Bạn không có quyền quản lý chuẩn bị đề thi." />
   const loading = result?.revision !== revision
   const data = result?.data
-  const semesterId = params.get('semester') ?? pickCurrentSemester(data?.semesters ?? [])?.id ?? ''
+  const requestedSemester = params.get('semester')
+  const hasRequestedSemester = Boolean(
+    requestedSemester && data?.semesters.some((s) => s.id === requestedSemester),
+  )
+  const semesterId = hasRequestedSemester
+    ? (requestedSemester ?? '')
+    : (pickCurrentSemester(data?.semesters ?? [])?.id ?? '')
   const courseId = params.get('course') ?? ''
   const status = params.get('status') ?? ''
   const termRows = (data?.preparations ?? []).filter((p) => p.semesterId === semesterId)
@@ -106,7 +116,7 @@ export function ExamPreparationPage() {
   )
   const rows = courseRows.filter((p) => preparationMatches(p, status))
   const pageCount = Math.max(1, Math.ceil(rows.length / 8))
-  const page = Math.min(Math.max(1, Number(params.get('page')) || 1), pageCount)
+  const page = Math.min(Math.max(1, Math.trunc(Number(params.get('page')) || 1)), pageCount)
   const courseOptions = (data?.courses ?? [])
     .filter((c) => termRows.some((p) => p.courseId === c.id))
     .map((c) => ({ value: c.id, label: `${c.code} · ${c.name}` }))
@@ -117,20 +127,29 @@ export function ExamPreparationPage() {
         aria-label="Không gian quản lý đề thi Trưởng bộ môn"
         className="grid grid-cols-2 gap-1 rounded-[18px] border border-[#9EB7D2] bg-white p-1 shadow-[0_6px_14px_rgba(15,40,84,0.08)] sm:inline-grid sm:w-auto"
       >
-        {(
-          [
-            { id: 'preparations', label: 'Chuẩn bị đề thi', icon: FileCheck2 },
-            { id: 'curation', label: 'Lọc kho kỳ sau', icon: Database },
-          ] as const
-        ).map((tabItem) => (
+        {examViews.map((tabItem, tabIndex) => (
           <button
             key={tabItem.id}
             type="button"
             id={`dh-exam-tab-${tabItem.id}`}
             role="tab"
+            tabIndex={activeView === tabItem.id ? 0 : -1}
             aria-selected={activeView === tabItem.id}
             aria-controls={`dh-exam-panel-${tabItem.id}`}
             onClick={() => switchView(tabItem.id)}
+            onKeyDown={(event) => {
+              let nextIndex: number | null = null
+              if (event.key === 'ArrowRight') nextIndex = (tabIndex + 1) % examViews.length
+              else if (event.key === 'ArrowLeft')
+                nextIndex = (tabIndex - 1 + examViews.length) % examViews.length
+              else if (event.key === 'Home') nextIndex = 0
+              else if (event.key === 'End') nextIndex = examViews.length - 1
+              if (nextIndex === null) return
+              event.preventDefault()
+              const nextView = examViews[nextIndex].id
+              switchView(nextView)
+              document.getElementById(`dh-exam-tab-${nextView}`)?.focus()
+            }}
             className={cn(
               'flex min-h-10 min-w-0 items-center justify-center gap-1.5 rounded-[14px] px-2.5 py-2 text-xs font-bold transition sm:gap-2 sm:px-4 sm:text-sm',
               activeView === tabItem.id
@@ -177,7 +196,7 @@ export function ExamPreparationPage() {
                 next.delete('page')
                 setParams(next, { replace: true })
               }}
-              className={ds.filterSemester}
+              className="w-44 max-w-full shrink-0"
               menuMinWidth={0}
               disabled={loading}
             />
@@ -186,15 +205,15 @@ export function ExamPreparationPage() {
               value={courseId}
               options={[{ value: '', label: 'Tất cả môn' }, ...courseOptions]}
               onChange={(v) => change('course', v)}
-              className={ds.filterCourse}
+              className="w-56 max-w-full shrink-0"
               menuMinWidth={0}
               wrapOptions
               disabled={loading}
             />
-            <div className={cn('relative', ds.searchControl)}>
+            <div className="relative w-60 max-w-full shrink-0">
               <SearchField
                 aria-label="Tìm kỳ thi"
-                placeholder="Tên kỳ thi, tên hoặc mã môn"
+                placeholder="Tìm kỳ thi, tên hoặc mã môn"
                 value={search.draft}
                 onChange={(e) => search.change(e.target.value)}
                 onKeyDown={search.onKeyDown}

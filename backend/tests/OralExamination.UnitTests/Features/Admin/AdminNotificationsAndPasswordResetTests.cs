@@ -7,10 +7,12 @@ using API.Controllers.v1;
 using FluentAssertions;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.EntityFrameworkCore;
+using OralExamination.Application.Common.Auth;
 using OralExamination.Application.Features.AcademicHierarchy.Commands.AssignDepartmentHead;
 using OralExamination.Application.Features.Admin.Commands.CreateAdminNotification;
 using OralExamination.Application.Features.Admin.Commands.DeleteAdminNotification;
 using OralExamination.Application.Features.Admin.Commands.ResetUserPassword;
+using OralExamination.Application.Features.Admin.Commands.UpdateUserStatus;
 using OralExamination.Application.Features.Admin.Queries.GetAdminNotifications;
 using OralExamination.Application.Features.Courses.Commands.CreateCourse;
 using OralExamination.Application.Features.Courses.Commands.UpdateCourse;
@@ -123,6 +125,74 @@ public sealed class AdminNotificationsAndPasswordResetTests
 
         result.IsSuccess.Should().BeFalse();
         result.Error.Should().StartWith("VALIDATION:");
+    }
+
+    [Fact]
+    public async Task AdminPasswordResetAndStatusUnlock_ClearTemporaryLoginLockout()
+    {
+        using var db = CreateDbContext();
+        var hasher = new Pbkdf2PasswordHasher();
+        var adminId = Guid.NewGuid();
+        var studentId = Guid.NewGuid();
+
+        db.Users.Add(new User
+        {
+            Id = studentId,
+            Email = "locked.login@fpt.edu.vn",
+            FullName = "Locked Login Student",
+            PasswordHash = hasher.Hash("InitialPass#1"),
+            Role = "student",
+            StudentCode = "SE180999",
+            IsActive = true,
+            MustChangePassword = false,
+            AuthVersion = 1
+        });
+        await db.SaveChangesAsync();
+
+        var guard = new LoginAttemptGuard(new LoginProtectionOptions { FailedAttemptLimit = 2, LockoutSeconds = 900 });
+
+        // 1. ResetUserPassword xóa lockout tạm thời trên LoginAttemptGuard
+        guard.RecordFailure(studentId);
+        guard.RecordFailure(studentId).Should().BeTrue();
+        guard.RemainingLockout(studentId).Should().BeGreaterThan(TimeSpan.Zero);
+
+        var resetHandler = new ResetUserPasswordCommandHandler(db, hasher, guard);
+        var resetResult = await resetHandler.Handle(
+            new ResetUserPasswordCommand(adminId, studentId, "TempPass#2026", "Mo khoa tam thoi"),
+            CancellationToken.None);
+        resetResult.IsSuccess.Should().BeTrue();
+        guard.RemainingLockout(studentId).Should().Be(TimeSpan.Zero);
+
+        // 2. UpdateUserStatus(IsActive: false) KHÔNG xóa lockout, nhưng UpdateUserStatus(IsActive: true) xóa lockout
+        guard.RecordFailure(studentId);
+        guard.RecordFailure(studentId).Should().BeTrue();
+        guard.RemainingLockout(studentId).Should().BeGreaterThan(TimeSpan.Zero);
+
+        var statusHandler = new UpdateUserStatusCommandHandler(db, guard);
+        var lockResult = await statusHandler.Handle(
+            new UpdateUserStatusCommand(adminId, studentId, false, "Tam khoa"),
+            CancellationToken.None);
+        lockResult.IsSuccess.Should().BeTrue();
+        guard.RemainingLockout(studentId).Should().BeGreaterThan(TimeSpan.Zero);
+
+        var unlockResult = await statusHandler.Handle(
+            new UpdateUserStatusCommand(adminId, studentId, true, "Mo khoa tai khoan"),
+            CancellationToken.None);
+        unlockResult.IsSuccess.Should().BeTrue();
+        guard.RemainingLockout(studentId).Should().Be(TimeSpan.Zero);
+
+        // 3. Gọi UpdateUserStatus(IsActive: true) khi tài khoản vốn đã active vẫn xóa lockout mà không tăng AuthVersion
+        var authVersionBefore = (await db.Users.AsNoTracking().SingleAsync(u => u.Id == studentId)).AuthVersion;
+        guard.RecordFailure(studentId);
+        guard.RecordFailure(studentId).Should().BeTrue();
+        guard.RemainingLockout(studentId).Should().BeGreaterThan(TimeSpan.Zero);
+
+        var idempotentUnlock = await statusHandler.Handle(
+            new UpdateUserStatusCommand(adminId, studentId, true, "Xoa lockout tam"),
+            CancellationToken.None);
+        idempotentUnlock.IsSuccess.Should().BeTrue();
+        guard.RemainingLockout(studentId).Should().Be(TimeSpan.Zero);
+        (await db.Users.AsNoTracking().SingleAsync(u => u.Id == studentId)).AuthVersion.Should().Be(authVersionBefore);
     }
 
     [Fact]

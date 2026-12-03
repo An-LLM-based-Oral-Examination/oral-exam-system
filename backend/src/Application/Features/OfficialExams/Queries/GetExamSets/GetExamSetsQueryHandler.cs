@@ -10,6 +10,7 @@ using OralExamination.Application.Common.Models;
 using OralExamination.Application.Features.OfficialExams.Commands;
 using OralExamination.Application.Features.OfficialExams.Common;
 using OralExamination.Application.Features.OfficialExams.DTOs;
+using OralExamination.Application.Features.QuestionBank.DTOs;
 using OralExamination.Domain.Enums;
 
 namespace OralExamination.Application.Features.OfficialExams.Queries.GetExamSets;
@@ -129,15 +130,20 @@ public sealed class GetExamSetsQueryHandler(IApplicationDbContext context)
             query = query.Where(es => es.IsActive);
         }
 
+        var normalizedStatus = string.IsNullOrWhiteSpace(request.Status)
+            ? null
+            : request.Status.Trim().ToUpperInvariant();
+
         if (isExamOfficer)
         {
-            if (!string.IsNullOrWhiteSpace(request.Status)
-                && !string.Equals(request.Status.Trim(), ExamSetStatus.HandedOver, StringComparison.OrdinalIgnoreCase))
+            if (normalizedStatus is not null
+                && !string.Equals(normalizedStatus, ExamSetStatus.HandedOver, StringComparison.OrdinalIgnoreCase)
+                && !string.Equals(normalizedStatus, ExamSetStatus.Official, StringComparison.OrdinalIgnoreCase))
             {
                 return Result<List<ExamSetDto>>.Failure(OfficialExamErrors.Forbidden);
             }
 
-            query = query.Where(es => es.Status == ExamSetStatus.HandedOver && !es.IsSampleSet);
+            query = query.Where(es => !es.IsSampleSet && es.SessionSets.Any(ss => ss.RevokedAt == null));
         }
         else if (isLecturer)
         {
@@ -150,50 +156,62 @@ public sealed class GetExamSetsQueryHandler(IApplicationDbContext context)
         {
             query = query.Where(es =>
                 (es.IsSampleSet && es.IsActive && es.Status != ExamSetStatus.Rejected)
-                || (!es.IsSampleSet && es.Status != ExamSetStatus.Draft));
+                || (!es.IsSampleSet && (es.Status != ExamSetStatus.Draft || es.CreatedBy == actor.Id)));
         }
 
-        if (request.SessionId.HasValue)
+        var hasSessionId = request.SessionId.HasValue && request.SessionId.Value != Guid.Empty;
+        Guid? effectiveSessionIdFilter = hasSessionId ? request.SessionId!.Value : null;
+        if (effectiveSessionIdFilter.HasValue)
         {
-            if (hasStructureId)
+            var sid = effectiveSessionIdFilter.Value;
+            if (isExamOfficer)
             {
-                query = query.Where(es =>
-                    es.SessionId == request.SessionId.Value
-                    || (es.IsSampleSet && es.SessionId == null));
+                query = query.Where(es => es.SessionSets.Any(ss => ss.SessionId == sid && ss.RevokedAt == null));
             }
             else
             {
-                var sessionStructureId = await context.OfficialExamSessions
-                    .AsNoTracking()
-                    .Where(s => s.Id == request.SessionId.Value)
-                    .Select(s => s.ExamStructureId)
-                    .FirstOrDefaultAsync(cancellationToken);
-
                 query = query.Where(es =>
-                    es.SessionId == request.SessionId.Value
-                    || (es.IsSampleSet
-                        && es.SessionId == null
-                        && sessionStructureId.HasValue
-                        && es.StructureId == sessionStructureId.Value));
+                    es.SessionSets.Any(ss => ss.SessionId == sid && ss.RevokedAt == null)
+                    || (es.Assignment != null && es.Assignment.SessionId == sid)
+                    || es.IsSampleSet);
             }
         }
 
-        if (!string.IsNullOrWhiteSpace(request.Status))
+        if (normalizedStatus is not null)
         {
-            var normalizedStatus = request.Status.Trim().ToUpperInvariant();
-            query = query.Where(es => es.Status == normalizedStatus);
+            if (string.Equals(normalizedStatus, ExamSetStatus.HandedOver, StringComparison.OrdinalIgnoreCase))
+            {
+                query = effectiveSessionIdFilter.HasValue
+                    ? query.Where(es => es.SessionSets.Any(ss => ss.SessionId == effectiveSessionIdFilter.Value && ss.RevokedAt == null))
+                    : query.Where(es => es.SessionSets.Any(ss => ss.RevokedAt == null));
+            }
+            else
+            {
+                query = query.Where(es => es.Status == normalizedStatus);
+            }
         }
 
         var examSets = await query
+            .AsSplitQuery()
             .OrderBy(es => es.SetCode)
             .Select(es => new ExamSetDto
             {
                 Id = es.Id,
                 AssignmentId = es.AssignmentId,
                 StructureId = es.StructureId,
+                StructureVersion = es.Structure.Version,
                 CourseId = es.CourseId,
                 CourseCode = es.Course.Code,
-                SessionId = es.SessionId,
+                SessionId = es.IsSampleSet
+                    ? (Guid?)null
+                    : (effectiveSessionIdFilter
+                        ?? (es.Assignment != null && es.Assignment.SessionId.HasValue
+                            ? es.Assignment.SessionId
+                            : es.SessionSets
+                                .Where(ss => ss.RevokedAt == null)
+                                .OrderByDescending(ss => ss.HandedOverAt)
+                                .Select(ss => (Guid?)ss.SessionId)
+                                .FirstOrDefault())),
                 CreatedBy = es.CreatedBy,
                 SetCode = es.SetCode,
                 Status = es.Status,
@@ -201,7 +219,11 @@ public sealed class GetExamSetsQueryHandler(IApplicationDbContext context)
                 ReviewNotes = es.ReviewNotes,
                 SubmittedAt = es.SubmittedAt,
                 ApprovedAt = es.ApprovedAt,
-                HandedOverAt = es.HandedOverAt,
+                HandedOverAt = es.SessionSets
+                    .Where(ss => ss.RevokedAt == null && (effectiveSessionIdFilter == null || ss.SessionId == effectiveSessionIdFilter))
+                    .OrderByDescending(ss => ss.HandedOverAt)
+                    .Select(ss => (DateTime?)ss.HandedOverAt)
+                    .FirstOrDefault(),
                 GeneratedAt = es.GeneratedAt,
                 IsSampleSet = es.IsSampleSet,
                 IsActive = es.IsActive,
@@ -213,6 +235,15 @@ public sealed class GetExamSetsQueryHandler(IApplicationDbContext context)
                     {
                         QuestionId = esq.ExamQuestionId,
                         SourceQuestionId = esq.SourceQuestionId ?? esq.ExamQuestion.OriginQuestionId,
+                        StructureSlotId = esq.StructureSlotId,
+                        SectionId = esq.StructureSlot != null ? esq.StructureSlot.SectionId : null,
+                        SectionOrderIndex = esq.StructureSlot != null ? esq.StructureSlot.Section.OrderIndex : null,
+                        SectionTitle = esq.StructureSlot != null ? esq.StructureSlot.Section.Title : null,
+                        SlotOrderInSection = esq.StructureSlot != null ? esq.StructureSlot.SlotOrderInSection : null,
+                        QuestionTypeId = esq.ExamQuestion.QuestionTypeId,
+                        QuestionTypeName = null,
+                        ArchetypeCode = QuestionArchetype.OralStandard,
+                        MaxPoints = esq.StructureSlot != null ? esq.StructureSlot.MaxPoints : null,
                         Source = esq.ExamQuestion.Source,
                         IsBankQuestion = esq.IsBankQuestion,
                         KeyPoints = esq.ExamQuestion.KeyPoints,
@@ -225,6 +256,21 @@ public sealed class GetExamSetsQueryHandler(IApplicationDbContext context)
                         SampleAnswer = esq.ExamQuestion.SampleAnswer,
                         ImageUrl = esq.ExamQuestion.ImageUrl,
                         ImageDescription = esq.ExamQuestion.ImageDescription,
+                        AudioObjectKey = esq.ExamQuestion.AudioObjectKey,
+                        HasAudio = esq.ExamQuestion.AudioObjectKey != null && esq.ExamQuestion.AudioObjectKey.Trim() != "",
+                        AuthoringConfigJson = esq.ExamQuestion.AuthoringConfigJson,
+                        ItemCount = esq.ExamQuestion.Items.Count(),
+                        Items = esq.ExamQuestion.Items
+                            .OrderBy(i => i.OrderIndex)
+                            .Select(i => new ExamQuestionItemDto(
+                                i.Id,
+                                i.OrderIndex,
+                                i.PromptText,
+                                i.ExpectedAnswer,
+                                i.ScoringNotes,
+                                i.InternalWeight,
+                                i.PromptTtsAudioKey))
+                            .ToList(),
                         RubricDescription = esq.ExamQuestion.Rubric.Description,
                         RubricName = esq.ExamQuestion.Rubric.Name,
                         TotalMaxScore = esq.ExamQuestion.Rubric.TotalMaxScore,
@@ -238,6 +284,57 @@ public sealed class GetExamSetsQueryHandler(IApplicationDbContext context)
                     .ToList()
             })
             .ToListAsync(cancellationToken);
+
+        var examSetTypeIds = examSets
+            .SelectMany(es => es.Questions)
+            .Where(q => q.QuestionTypeId.HasValue && q.QuestionTypeId.Value != Guid.Empty)
+            .Select(q => q.QuestionTypeId!.Value)
+            .Distinct()
+            .ToList();
+        if (examSetTypeIds.Count > 0)
+        {
+            var typeMeta = await context.CourseQuestionTypes
+                .AsNoTracking()
+                .Where(qt => examSetTypeIds.Contains(qt.Id))
+                .ToDictionaryAsync(qt => qt.Id, qt => (qt.Name, qt.ArchetypeCode), cancellationToken);
+            foreach (var es in examSets)
+            {
+                foreach (var q in es.Questions)
+                {
+                    if (q.QuestionTypeId.HasValue && typeMeta.TryGetValue(q.QuestionTypeId.Value, out var meta))
+                    {
+                        q.QuestionTypeName = meta.Name;
+                        q.ArchetypeCode = meta.ArchetypeCode;
+                    }
+                }
+            }
+        }
+
+        var sourceQuestionIds = examSets
+            .SelectMany(es => es.Questions)
+            .Where(q => q.SourceQuestionId.HasValue && q.SourceQuestionId.Value != Guid.Empty && q.SourceQuestionId.Value != q.QuestionId)
+            .Select(q => q.SourceQuestionId!.Value)
+            .Distinct()
+            .ToList();
+        if (sourceQuestionIds.Count > 0)
+        {
+            var sourceCurationById = await context.ExamQuestions
+                .AsNoTracking()
+                .Where(q => sourceQuestionIds.Contains(q.Id))
+                .ToDictionaryAsync(q => q.Id, q => q.BankCurationStatus, cancellationToken);
+            foreach (var es in examSets)
+            {
+                foreach (var q in es.Questions)
+                {
+                    if (q.SourceQuestionId.HasValue
+                        && q.SourceQuestionId.Value != q.QuestionId
+                        && sourceCurationById.TryGetValue(q.SourceQuestionId.Value, out var srcCuration))
+                    {
+                        q.BankCurationStatus = srcCuration;
+                    }
+                }
+            }
+        }
 
         await ExamSetOverlapEnricher.EnrichAsync(
             context,

@@ -55,7 +55,66 @@ public sealed class OfficialExamFollowUpAndScoreAggregationTests
 
         var semester = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = new DateOnly(2026, 12, 31), IsActive = true };
         var course = new Course { Id = Guid.NewGuid(), Code = "SWD392", Name = "Software Architecture", Credits = 3, SemesterId = semester.Id, IsActive = true };
-        var structure = new ExamStructure { Id = Guid.NewGuid(), CourseId = course.Id, CreatedBy = officer.Id, Name = "Struct", IsActive = true };
+        var questionType = new CourseQuestionType
+        {
+            Id = Guid.NewGuid(),
+            CourseId = course.Id,
+            Code = "CONCEPT",
+            Name = "Lý thuyết trọng tâm",
+            DisplayOrder = 1,
+            IsActive = true,
+            CreatedBy = officer.Id
+        };
+        var structure = new ExamStructure
+        {
+            Id = Guid.NewGuid(),
+            CourseId = course.Id,
+            CreatedBy = officer.Id,
+            Name = "Struct",
+            StructureKind = ExamStructureKind.Official,
+            TotalQuestions = 2,
+            MediumCount = 2,
+            DurationMinutes = 30,
+            IsActive = true
+        };
+        var section = new ExamStructureSection
+        {
+            Id = Guid.NewGuid(),
+            StructureId = structure.Id,
+            OrderIndex = 1,
+            Title = "Phần 1",
+            DurationMinutes = 30
+        };
+        var slot1 = new ExamStructureSlot
+        {
+            Id = Guid.NewGuid(),
+            SectionId = section.Id,
+            StructureId = structure.Id,
+            SlotOrderInSection = 1,
+            GlobalOrderIndex = 1,
+            QuestionTypeId = questionType.Id,
+            Difficulty = "medium",
+            MaxPoints = 5.00m,
+            InputMode = ExamInputMode.VoiceWithTranscriptEdit,
+            TranscriptBufferSeconds = 60,
+            HasFollowUp = true,
+            MaxFollowUpQuestions = 2
+        };
+        var slot2 = new ExamStructureSlot
+        {
+            Id = Guid.NewGuid(),
+            SectionId = section.Id,
+            StructureId = structure.Id,
+            SlotOrderInSection = 2,
+            GlobalOrderIndex = 2,
+            QuestionTypeId = questionType.Id,
+            Difficulty = "medium",
+            MaxPoints = 5.00m,
+            InputMode = ExamInputMode.VoiceWithTranscriptEdit,
+            TranscriptBufferSeconds = 60,
+            HasFollowUp = true,
+            MaxFollowUpQuestions = 2
+        };
         var session = new OfficialExamSession
         {
             Id = Guid.NewGuid(),
@@ -64,9 +123,6 @@ public sealed class OfficialExamFollowUpAndScoreAggregationTests
             ExamStructureId = structure.Id,
             Title = "FE SWD392",
             ExamDate = new DateOnly(2026, 11, 20),
-            ExamInputMode = ExamInputMode.VoiceWithTranscriptEdit,
-            HasFollowUp = true,
-            MaxFollowUpQuestions = 2,
             CreatedBy = officer.Id
         };
         var shift = new RealExamSessionShift
@@ -83,15 +139,35 @@ public sealed class OfficialExamFollowUpAndScoreAggregationTests
         };
         var rubric = new Rubric { Id = Guid.NewGuid(), CourseId = course.Id, Name = "R", TotalMaxScore = 10m };
         var c1 = new RubricCriterion { Id = Guid.NewGuid(), RubricId = rubric.Id, CriterionName = "Depth", MaxScore = 10m, Weight = 1m, OrderIndex = 1 };
-        var q1 = new ExamQuestion { Id = Guid.NewGuid(), CourseId = course.Id, RubricId = rubric.Id, Title = "Q1", Content = "Explain CQRS", SampleAnswer = new string('s', 60), ApprovalStatus = "APPROVED", IsActive = true };
-        var q2 = new ExamQuestion { Id = Guid.NewGuid(), CourseId = course.Id, RubricId = rubric.Id, Title = "Q2", Content = "Explain Event Sourcing", SampleAnswer = new string('s', 60), ApprovalStatus = "APPROVED", IsActive = true };
-        var examSet = new ExamSet { Id = Guid.NewGuid(), CourseId = course.Id, StructureId = structure.Id, SetCode = "SET-FU-01", Status = ExamSetStatus.HandedOver, IsActive = true };
+        var q1 = new ExamQuestion { Id = Guid.NewGuid(), CourseId = course.Id, QuestionTypeId = questionType.Id, RubricId = rubric.Id, Title = "Q1", Content = "Explain CQRS", SampleAnswer = new string('s', 60), ApprovalStatus = "APPROVED", IsActive = true };
+        var q2 = new ExamQuestion { Id = Guid.NewGuid(), CourseId = course.Id, QuestionTypeId = questionType.Id, RubricId = rubric.Id, Title = "Q2", Content = "Explain Event Sourcing", SampleAnswer = new string('s', 60), ApprovalStatus = "APPROVED", IsActive = true };
+        var examSet = new ExamSet { Id = Guid.NewGuid(), CourseId = course.Id, StructureId = structure.Id, SetCode = "SET-FU-01", Status = ExamSetStatus.Official, IsActive = true };
+        var sessionSet = new OfficialExamSessionSet
+        {
+            Id = Guid.NewGuid(),
+            SessionId = session.Id,
+            SemesterId = semester.Id,
+            CourseId = course.Id,
+            ExamSetId = examSet.Id,
+            StructureId = structure.Id,
+            SourceType = SessionSetSourceType.FromBank,
+            HandedOverBy = officer.Id,
+            HandedOverAt = DateTime.UtcNow.AddMinutes(-30)
+        };
+        var candidate = new OfficialExamCandidate
+        {
+            Id = Guid.NewGuid(),
+            SessionId = session.Id,
+            StudentId = student.Id,
+            ImportedBy = officer.Id
+        };
         var ticket = new StudentExamTicket
         {
             Id = Guid.NewGuid(),
             ShiftId = shift.Id,
             StudentId = student.Id,
-            ExamSetId = examSet.Id,
+            CandidateId = candidate.Id,
+            SessionSetId = sessionSet.Id,
             SeatNumber = 7,
             Status = ExamTicketStatus.InProgress,
             DeviceId = DeviceId,
@@ -102,16 +178,21 @@ public sealed class OfficialExamFollowUpAndScoreAggregationTests
         context.Users.AddRange(officer, examiner, student);
         context.Semesters.Add(semester);
         context.Courses.Add(course);
+        context.CourseQuestionTypes.Add(questionType);
         context.ExamStructures.Add(structure);
+        context.ExamStructureSections.Add(section);
+        context.ExamStructureSlots.AddRange(slot1, slot2);
         context.OfficialExamSessions.Add(session);
+        context.OfficialExamSessionSets.Add(sessionSet);
+        context.OfficialExamCandidates.Add(candidate);
         context.RealExamSessionShifts.Add(shift);
         context.Rubrics.Add(rubric);
         context.RubricCriteria.Add(c1);
         context.ExamQuestions.AddRange(q1, q2);
         context.ExamSets.Add(examSet);
         context.ExamSetQuestions.AddRange(
-            new ExamSetQuestion { Id = Guid.NewGuid(), ExamSetId = examSet.Id, ExamQuestionId = q1.Id, OrderIndex = 1 },
-            new ExamSetQuestion { Id = Guid.NewGuid(), ExamSetId = examSet.Id, ExamQuestionId = q2.Id, OrderIndex = 2 });
+            new ExamSetQuestion { Id = Guid.NewGuid(), ExamSetId = examSet.Id, StructureSlotId = slot1.Id, ExamQuestionId = q1.Id, OrderIndex = 1 },
+            new ExamSetQuestion { Id = Guid.NewGuid(), ExamSetId = examSet.Id, StructureSlotId = slot2.Id, ExamQuestionId = q2.Id, OrderIndex = 2 });
         context.StudentExamTickets.Add(ticket);
         await context.SaveChangesAsync();
 

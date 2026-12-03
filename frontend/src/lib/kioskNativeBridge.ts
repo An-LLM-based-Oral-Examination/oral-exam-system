@@ -175,3 +175,96 @@ export function getActiveKioskBridge(): IKioskNativeBridge {
   }
   return webKioskBridge
 }
+
+interface KioskTabSyncMessage {
+  type: 'HELLO' | 'ACTIVE_ACK'
+  tabId: string
+  openedAt: number
+}
+
+function createKioskTabInstanceId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID()
+  }
+  return `tab-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+}
+
+/**
+ * Phát hiện Duplicate Tab trên cùng trình duyệt (khi Chrome/Edge nhân bản sessionStorage
+ * chứa chung deviceId + kioskSessionToken sang tab thứ 2) bằng BroadcastChannel.
+ */
+export function watchKioskDuplicateTab(
+  ticketId: string,
+  onDuplicateDetected: () => void,
+): () => void {
+  const normalizedTicketId = ticketId.trim()
+  if (!normalizedTicketId || typeof BroadcastChannel === 'undefined') {
+    return () => undefined
+  }
+
+  let channel: BroadcastChannel | null = null
+  const tabId = createKioskTabInstanceId()
+  const openedAt = Date.now()
+  let notified = false
+
+  const triggerDuplicate = () => {
+    if (notified) return
+    notified = true
+    onDuplicateDetected()
+  }
+
+  try {
+    channel = new BroadcastChannel(`oes-kiosk-ticket-${normalizedTicketId}`)
+    channel.onmessage = (event: MessageEvent<unknown>) => {
+      const data = event.data as Partial<KioskTabSyncMessage> | null
+      if (
+        !data ||
+        (data.type !== 'HELLO' && data.type !== 'ACTIVE_ACK') ||
+        typeof data.tabId !== 'string' ||
+        data.tabId === tabId
+      ) {
+        return
+      }
+      const peerOpenedAt = typeof data.openedAt === 'number' ? data.openedAt : 0
+      if (data.type === 'HELLO') {
+        const isSelfPrimary =
+          openedAt < peerOpenedAt || (openedAt === peerOpenedAt && tabId < data.tabId)
+        if (isSelfPrimary && !notified) {
+          try {
+            channel?.postMessage({
+              type: 'ACTIVE_ACK',
+              tabId,
+              openedAt,
+            } satisfies KioskTabSyncMessage)
+          } catch {
+            // Bỏ qua nếu kênh đã đóng.
+          }
+        } else {
+          triggerDuplicate()
+        }
+        return
+      }
+
+      if (data.type === 'ACTIVE_ACK') {
+        triggerDuplicate()
+      }
+    }
+
+    channel.postMessage({
+      type: 'HELLO',
+      tabId,
+      openedAt,
+    } satisfies KioskTabSyncMessage)
+  } catch {
+    channel = null
+  }
+
+  return () => {
+    if (!channel) return
+    try {
+      channel.close()
+    } catch {
+      // Bỏ qua lỗi khi đóng BroadcastChannel.
+    }
+  }
+}

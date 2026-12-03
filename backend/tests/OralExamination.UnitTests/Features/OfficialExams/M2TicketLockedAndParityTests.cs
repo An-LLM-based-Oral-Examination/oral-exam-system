@@ -69,14 +69,32 @@ public sealed class M2TicketLockedAndParityTests
     private static async Task<(User Student, RealExamSessionShift Shift, StudentExamTicket Ticket, ExamQuestion Question, ExamQuestionSubmission Submission, string RawToken, string QuestionAudioKey, string TicketAudioKey)> SeedTicketAsync(
         OralExamDbContext db,
         string ticketStatus,
-        bool isLocked)
+        bool isLocked,
+        string inputMode = ExamInputMode.VoiceWithTranscriptEdit)
     {
         var now = DateTime.UtcNow;
         var officer = new User { Id = Guid.NewGuid(), Email = "eo-m2@fpt.edu.vn", FullName = "EO M2", Role = UserRole.ExaminationOfficer, IsActive = true };
         var student = new User { Id = Guid.NewGuid(), Email = "sv-m2@fpt.edu.vn", FullName = "SV M2", StudentCode = "SE189001", Role = UserRole.Student, IsActive = true };
         var semester = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = new DateOnly(2026, 12, 31), IsActive = true };
         var course = new Course { Id = Guid.NewGuid(), Code = "PRN231", Name = "Web API", Credits = 3, SemesterId = semester.Id, IsActive = true };
-        var structure = new ExamStructure { Id = Guid.NewGuid(), CourseId = course.Id, CreatedBy = officer.Id, Name = "Struct", IsActive = true };
+        var questionType = new CourseQuestionType { Id = Guid.NewGuid(), CourseId = course.Id, Code = "ORAL", Name = "Vấn đáp", IsActive = true, CreatedBy = officer.Id };
+        var structure = new ExamStructure { Id = Guid.NewGuid(), CourseId = course.Id, CreatedBy = officer.Id, Name = "Struct", StructureKind = ExamStructureKind.Official, DurationMinutes = 30, TotalQuestions = 1, IsActive = true };
+        var section = new ExamStructureSection { Id = Guid.NewGuid(), StructureId = structure.Id, OrderIndex = 1, Title = "Phần 1", DurationMinutes = 30 };
+        var slot = new ExamStructureSlot
+        {
+            Id = Guid.NewGuid(),
+            SectionId = section.Id,
+            StructureId = structure.Id,
+            SlotOrderInSection = 1,
+            GlobalOrderIndex = 1,
+            QuestionTypeId = questionType.Id,
+            Difficulty = QuestionDifficulty.Medium,
+            MaxPoints = 10.00m,
+            InputMode = inputMode,
+            TranscriptBufferSeconds = inputMode == ExamInputMode.VoiceOnly ? null : 60,
+            HasFollowUp = true,
+            MaxFollowUpQuestions = 2
+        };
         var session = new OfficialExamSession
         {
             Id = Guid.NewGuid(),
@@ -86,9 +104,6 @@ public sealed class M2TicketLockedAndParityTests
             ExamAttemptType = OfficialExamAttemptType.FinalExam,
             Title = "FE M2",
             ExamDate = DateOnly.FromDateTime(now),
-            ExamInputMode = ExamInputMode.VoiceWithTranscriptEdit,
-            HasFollowUp = true,
-            MaxFollowUpQuestions = 2,
             Status = "scheduled",
             CreatedBy = officer.Id
         };
@@ -110,6 +125,7 @@ public sealed class M2TicketLockedAndParityTests
         {
             Id = Guid.NewGuid(),
             CourseId = course.Id,
+            QuestionTypeId = questionType.Id,
             RubricId = rubric.Id,
             Title = "Clean Architecture",
             Content = "Explain Clean Architecture layers",
@@ -122,9 +138,8 @@ public sealed class M2TicketLockedAndParityTests
             Id = Guid.NewGuid(),
             CourseId = course.Id,
             StructureId = structure.Id,
-            SessionId = session.Id,
             SetCode = "SET-M2-01",
-            Status = ExamSetStatus.HandedOver,
+            Status = ExamSetStatus.Official,
             IsActive = true
         };
         var examSetQuestion = new ExamSetQuestion
@@ -132,7 +147,28 @@ public sealed class M2TicketLockedAndParityTests
             Id = Guid.NewGuid(),
             ExamSetId = examSet.Id,
             ExamQuestionId = question.Id,
+            StructureSlotId = slot.Id,
             OrderIndex = 1
+        };
+        var sessionSet = new OfficialExamSessionSet
+        {
+            Id = Guid.NewGuid(),
+            SessionId = session.Id,
+            SemesterId = semester.Id,
+            CourseId = course.Id,
+            ExamSetId = examSet.Id,
+            StructureId = structure.Id,
+            SourceType = SessionSetSourceType.FromBank,
+            HandedOverBy = officer.Id,
+            HandedOverAt = now.AddDays(-1)
+        };
+        var candidate = new OfficialExamCandidate
+        {
+            Id = Guid.NewGuid(),
+            SessionId = session.Id,
+            StudentId = student.Id,
+            ImportedBy = officer.Id,
+            ImportedAt = now.AddDays(-1)
         };
 
         var rawToken = OfficialExamDeviceGuard.GenerateSessionToken();
@@ -141,7 +177,8 @@ public sealed class M2TicketLockedAndParityTests
             Id = Guid.NewGuid(),
             ShiftId = shift.Id,
             StudentId = student.Id,
-            ExamSetId = examSet.Id,
+            CandidateId = candidate.Id,
+            SessionSetId = sessionSet.Id,
             SeatNumber = 1,
             Status = ticketStatus,
             IsLocked = isLocked,
@@ -172,13 +209,18 @@ public sealed class M2TicketLockedAndParityTests
         db.Users.AddRange(officer, student);
         db.Semesters.Add(semester);
         db.Courses.Add(course);
+        db.CourseQuestionTypes.Add(questionType);
         db.ExamStructures.Add(structure);
+        db.ExamStructureSections.Add(section);
+        db.ExamStructureSlots.Add(slot);
         db.OfficialExamSessions.Add(session);
         db.RealExamSessionShifts.Add(shift);
         db.Rubrics.Add(rubric);
         db.ExamQuestions.Add(question);
         db.ExamSets.Add(examSet);
         db.ExamSetQuestions.Add(examSetQuestion);
+        db.OfficialExamSessionSets.Add(sessionSet);
+        db.OfficialExamCandidates.Add(candidate);
         db.StudentExamTickets.Add(ticket);
         db.ExamQuestionSubmissions.Add(submission);
         await db.SaveChangesAsync();
@@ -583,10 +625,8 @@ public sealed class M2TicketLockedAndParityTests
     {
         await using var db = CreateDbContext();
         var (student, _, ticket, question, submission, rawToken, questionAudioKey, _) =
-            await SeedTicketAsync(db, ExamTicketStatus.InProgress, isLocked: false);
+            await SeedTicketAsync(db, ExamTicketStatus.InProgress, isLocked: false, inputMode: ExamInputMode.VoiceOnly);
 
-        var session = await db.OfficialExamSessions.SingleAsync();
-        session.ExamInputMode = ExamInputMode.VoiceOnly;
         submission.TranscriptWhisper = string.Empty;
         submission.GradingStatus = "pending";
         var deferredAt = DateTime.UtcNow.AddSeconds(120);

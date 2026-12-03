@@ -44,7 +44,13 @@ describe('OverlayBackdropDismiss', () => {
 
     expect(overlay.scrimDrawer).not.toContain('lg:pointer-events-none')
     const scrim = screen.getByRole('button', { name: 'Đóng bảng chi tiết' })
+    const drawer = screen.getByRole('dialog', { name: 'Chi tiết câu hỏi' })
     expect(scrim).not.toHaveClass('lg:pointer-events-none')
+    expect(scrim).toHaveClass('z-[55]')
+    expect(drawer).toHaveClass('z-[60]')
+
+    fireEvent.click(drawer)
+    expect(onClose).not.toHaveBeenCalled()
 
     fireEvent.click(scrim)
     expect(onClose).toHaveBeenCalledTimes(1)

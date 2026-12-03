@@ -265,7 +265,6 @@ public sealed class OfficialExamShiftStaffTests
             SemesterId = semester.Id,
             Title = "SWD392 FE",
             ExamDate = new DateOnly(2026, 11, 28),
-            ExamInputMode = ExamInputMode.VoiceWithTranscriptEdit,
             Status = "scheduled",
             CreatedBy = officer.Id
         };

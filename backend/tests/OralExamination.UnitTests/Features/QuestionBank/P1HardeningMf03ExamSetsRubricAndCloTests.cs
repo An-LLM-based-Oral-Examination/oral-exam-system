@@ -121,7 +121,7 @@ public sealed class P1HardeningMf03ExamSetsRubricAndCloTests
         var lec1 = new User { Id = Guid.NewGuid(), Email = "lec1-p101a@fpt.edu.vn", FullName = "GV 1", Role = UserRole.Lecturer, IsActive = true };
         var lec2 = new User { Id = Guid.NewGuid(), Email = "lec2-p101a@fpt.edu.vn", FullName = "GV 2", Role = UserRole.Lecturer, IsActive = true };
         var course = new Course { Id = Guid.NewGuid(), Code = "SWD392", Name = "Architecture", DepartmentHeadUserId = head.Id, IsActive = true };
-        var structure = new ExamStructure { Id = Guid.NewGuid(), CourseId = course.Id, CreatedBy = head.Id, Name = "Struct 2Q", TotalQuestions = 2, RequiredSetCount = 3, IsActive = true };
+        var structure = new ExamStructure { Id = Guid.NewGuid(), CourseId = course.Id, CreatedBy = head.Id, Name = "Struct 2Q", StructureKind = ExamStructureKind.Official, TotalQuestions = 2, MediumCount = 2, RequiredSetCount = 3, IsActive = true };
         var rubric = BuildRubricEntity(course.Id);
 
         var qSample = new ExamQuestion { Id = Guid.NewGuid(), CourseId = course.Id, RubricId = rubric.Id, Title = "Q Sample", Content = "S", SampleAnswer = ValidSampleAnswer, ApprovalStatus = ApprovalStatus.Approved, BankCurationStatus = BankCurationStatus.BankReady, IsActive = true };
@@ -147,7 +147,15 @@ public sealed class P1HardeningMf03ExamSetsRubricAndCloTests
 
         var ticketBoundDraft = new ExamSet { Id = Guid.NewGuid(), StructureId = structure.Id, CourseId = course.Id, CreatedBy = lec1.Id, SetCode = "SET-TICKET", Status = ExamSetStatus.Draft, IsActive = true };
         ticketBoundDraft.ExamSetQuestions.Add(new ExamSetQuestion { Id = Guid.NewGuid(), ExamSetId = ticketBoundDraft.Id, ExamQuestionId = q6.Id, OrderIndex = 1 });
-        db.StudentExamTickets.Add(new StudentExamTicket { Id = Guid.NewGuid(), ShiftId = Guid.NewGuid(), StudentId = Guid.NewGuid(), ExamSetId = ticketBoundDraft.Id, SeatNumber = 1, Status = ExamTicketStatus.Scheduled });
+        var boundSemesterId = Guid.NewGuid();
+        var boundSession = new OfficialExamSession { Id = Guid.NewGuid(), CourseId = course.Id, SemesterId = boundSemesterId, ExamStructureId = structure.Id, Title = "Bound Session", ExamDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(5)), Status = "scheduled" };
+        var boundSessionSet = new OfficialExamSessionSet { Id = Guid.NewGuid(), SessionId = boundSession.Id, SemesterId = boundSemesterId, CourseId = course.Id, ExamSetId = ticketBoundDraft.Id, StructureId = structure.Id, SourceType = SessionSetSourceType.FromBank, HandedOverBy = head.Id, HandedOverAt = DateTime.UtcNow };
+        var boundStudentId = Guid.NewGuid();
+        var boundCandidate = new OfficialExamCandidate { Id = Guid.NewGuid(), SessionId = boundSession.Id, StudentId = boundStudentId, ImportedBy = head.Id, ImportedAt = DateTime.UtcNow };
+        db.OfficialExamSessions.Add(boundSession);
+        db.OfficialExamSessionSets.Add(boundSessionSet);
+        db.OfficialExamCandidates.Add(boundCandidate);
+        db.StudentExamTickets.Add(new StudentExamTicket { Id = Guid.NewGuid(), ShiftId = Guid.NewGuid(), StudentId = boundStudentId, CandidateId = boundCandidate.Id, SessionSetId = boundSessionSet.Id, SeatNumber = 1, Status = ExamTicketStatus.Scheduled });
 
         db.Users.AddRange(head, lec1, lec2);
         db.Courses.Add(course);
@@ -166,35 +174,42 @@ public sealed class P1HardeningMf03ExamSetsRubricAndCloTests
         (await updateHandler.Handle(new UpdateExamSetCommand(rejectedSet.Id, "SET-HACK", [q1.Id, q3.Id], lec2.Id, UserRole.Lecturer), CancellationToken.None))
             .Error.Should().Be(OfficialExamErrors.Forbidden);
 
-        // 2. Chặn sửa bộ đề OFFICIAL hoặc đã gán StudentExamTickets -> CONFLICT
+        // 2. Chặn sửa bộ đề OFFICIAL hoặc đã bàn giao/gán StudentExamTickets -> CONFLICT
         (await updateHandler.Handle(new UpdateExamSetCommand(officialSet.Id, "OFFICIAL-MOD", [q1.Id, q2.Id], head.Id, UserRole.DepartmentHead), CancellationToken.None))
             .Error.Should().StartWith("CONFLICT:");
         (await updateHandler.Handle(new UpdateExamSetCommand(ticketBoundDraft.Id, "SET-TICKET-2", [q1.Id, q3.Id], lec1.Id, UserRole.Lecturer), CancellationToken.None))
             .Error.Should().StartWith("CONFLICT:");
 
-        // 3. Chặn lệch TotalQuestions (structure.TotalQuestions = 2, gửi 1 câu) -> UNPROCESSABLE
-        (await updateHandler.Handle(new UpdateExamSetCommand(rejectedSet.Id, null, [q1.Id], lec1.Id, UserRole.Lecturer), CancellationToken.None))
-            .Error.Should().StartWith("UNPROCESSABLE:");
+        // 3. v3 cho phép lưu nháp thiếu câu nhưng chặn nộp duyệt khi lệch TotalQuestions (structure.TotalQuestions = 2, gửi 1 câu) -> UNPROCESSABLE
+        var partialDraft = await updateHandler.Handle(new UpdateExamSetCommand(rejectedSet.Id, null, [q1.Id], lec1.Id, UserRole.Lecturer), CancellationToken.None);
+        partialDraft.IsSuccess.Should().BeTrue(because: partialDraft.Error);
+        var submitIncomplete = await new SubmitExamSetForReviewCommandHandler(db).Handle(
+            new SubmitExamSetForReviewCommand(rejectedSet.Id, lec1.Id, UserRole.Lecturer), CancellationToken.None);
+        submitIncomplete.IsSuccess.Should().BeFalse();
+        submitIncomplete.Error.Should().StartWith("UNPROCESSABLE:");
 
-        // 4. Chặn chọn câu Đề mẫu, câu thuộc bộ đề OFFICIAL cùng đợt, câu thuộc bộ đề khác của chính GV, và trùng SetCode active
+        // Đưa lại về REJECTED để tiếp tục kiểm chứng các guard sửa bộ đề REJECTED -> DRAFT
+        rejectedSet.Status = ExamSetStatus.Rejected;
+        rejectedSet.ReviewNotes = "Thay câu bị trùng";
+        await db.SaveChangesAsync();
+
+        // 4. Chặn chọn câu Đề mẫu, trùng câu trong cùng đề, và trùng SetCode active
         (await updateHandler.Handle(new UpdateExamSetCommand(rejectedSet.Id, null, [q1.Id, qSample.Id], lec1.Id, UserRole.Lecturer), CancellationToken.None))
-            .Error.Should().StartWith("UNPROCESSABLE:");
-        (await updateHandler.Handle(new UpdateExamSetCommand(rejectedSet.Id, null, [q1.Id, q4.Id], lec1.Id, UserRole.Lecturer), CancellationToken.None))
-            .Error.Should().StartWith("UNPROCESSABLE:");
-        (await updateHandler.Handle(new UpdateExamSetCommand(rejectedSet.Id, null, [q1.Id, q5.Id], lec1.Id, UserRole.Lecturer), CancellationToken.None))
-            .Error.Should().StartWith("UNPROCESSABLE:");
+            .Error.Should().StartWith("VALIDATION:");
+        (await updateHandler.Handle(new UpdateExamSetCommand(rejectedSet.Id, null, [q1.Id, q1.Id], lec1.Id, UserRole.Lecturer), CancellationToken.None))
+            .Error.Should().StartWith("VALIDATION:");
         (await updateHandler.Handle(new UpdateExamSetCommand(rejectedSet.Id, "OWN-OTHER", [q1.Id, q3.Id], lec1.Id, UserRole.Lecturer), CancellationToken.None))
             .Error.Should().StartWith("CONFLICT:");
 
-        // 5. Sửa hợp lệ bộ đề REJECTED (giữ lại q1 của chính nó + thay q2 bằng q3, đổi SetCode) -> Status về DRAFT và nộp duyệt lại thành công
+        // 5. Sửa hợp lệ bộ đề REJECTED (giữ lại q1 + thay q2 bằng q3, đổi SetCode) -> Status về DRAFT và nộp duyệt lại thành công
         var updated = await updateHandler.Handle(new UpdateExamSetCommand(
             rejectedSet.Id, "SET-REJ-FIXED", [q1.Id, q3.Id], lec1.Id, UserRole.Lecturer), CancellationToken.None);
         updated.IsSuccess.Should().BeTrue(because: updated.Error);
         updated.Value.SetCode.Should().Be("SET-REJ-FIXED");
         updated.Value.Status.Should().Be(ExamSetStatus.Draft);
-        updated.Value.Questions.Select(q => q.QuestionId).Should().ContainInOrder(q1.Id, q3.Id);
+        updated.Value.Questions.Select(q => q.SourceQuestionId).Should().ContainInOrder(q1.Id, q3.Id);
 
-        db.AuditLogs.Any(a => a.Action == "UPDATE_EXAM_SET" && a.EntityId == rejectedSet.Id).Should().BeTrue();
+        db.AuditLogs.Any(a => a.Action == "EXAM_SET_UPDATED" && a.EntityId == rejectedSet.Id).Should().BeTrue();
 
         var resubmit = await new SubmitExamSetForReviewCommandHandler(db).Handle(
             new SubmitExamSetForReviewCommand(rejectedSet.Id, lec1.Id, UserRole.Lecturer), CancellationToken.None);
@@ -210,7 +225,7 @@ public sealed class P1HardeningMf03ExamSetsRubricAndCloTests
         var lec1 = new User { Id = Guid.NewGuid(), Email = "lec1-p101b@fpt.edu.vn", FullName = "GV 1", Role = UserRole.Lecturer, IsActive = true };
         var lec2 = new User { Id = Guid.NewGuid(), Email = "lec2-p101b@fpt.edu.vn", FullName = "GV 2", Role = UserRole.Lecturer, IsActive = true };
         var course = new Course { Id = Guid.NewGuid(), Code = "PRN231", Name = "PRN", DepartmentHeadUserId = head.Id, IsActive = true };
-        var structure = new ExamStructure { Id = Guid.NewGuid(), CourseId = course.Id, CreatedBy = head.Id, Name = "Struct Del", TotalQuestions = 1, IsActive = true };
+        var structure = new ExamStructure { Id = Guid.NewGuid(), CourseId = course.Id, CreatedBy = head.Id, Name = "Struct Del", StructureKind = ExamStructureKind.Official, TotalQuestions = 1, MediumCount = 1, IsActive = true };
         var rubric = BuildRubricEntity(course.Id);
         var q1 = new ExamQuestion { Id = Guid.NewGuid(), CourseId = course.Id, RubricId = rubric.Id, Title = "Q1", Content = "C1", SampleAnswer = ValidSampleAnswer, ApprovalStatus = ApprovalStatus.Approved, BankCurationStatus = BankCurationStatus.BankReady, IsActive = true };
 
@@ -320,13 +335,15 @@ public sealed class P1HardeningMf03ExamSetsRubricAndCloTests
         var lec = new User { Id = Guid.NewGuid(), Email = "lec-p101d@fpt.edu.vn", FullName = "GV", Role = UserRole.Lecturer, IsActive = true };
         var course = new Course { Id = Guid.NewGuid(), Code = "SWR302", Name = "Req", DepartmentHeadUserId = head.Id, IsActive = true };
         var clo = new CourseClo { Id = Guid.NewGuid(), CourseId = course.Id, CloCode = "CLO1", Description = "Req CLO", BloomLevel = BloomLevel.Analyze, OrderIndex = 1, IsActive = true };
-        var structure = new ExamStructure { Id = Guid.NewGuid(), CourseId = course.Id, CreatedBy = head.Id, Name = "Struct Inline Rev", TotalQuestions = 2, IsActive = true };
+        var qType = new CourseQuestionType { Id = Guid.NewGuid(), CourseId = course.Id, Code = "THEORY", Name = "Lý thuyết", DisplayOrder = 1, IsActive = true, CreatedBy = head.Id };
+        var structure = new ExamStructure { Id = Guid.NewGuid(), CourseId = course.Id, CreatedBy = head.Id, Name = "Struct Inline Rev", StructureKind = ExamStructureKind.Official, TotalQuestions = 2, MediumCount = 2, IsActive = true };
         var rubric = BuildRubricEntity(course.Id);
-        var bankQ = new ExamQuestion { Id = Guid.NewGuid(), CourseId = course.Id, CloId = clo.Id, RubricId = rubric.Id, Title = "Bank Q", Content = "Bank", SampleAnswer = ValidSampleAnswer, ApprovalStatus = ApprovalStatus.Approved, BankCurationStatus = BankCurationStatus.BankReady, IsActive = true };
+        var bankQ = new ExamQuestion { Id = Guid.NewGuid(), CourseId = course.Id, CloId = clo.Id, QuestionTypeId = qType.Id, RubricId = rubric.Id, Title = "Bank Q", Content = "Bank", SampleAnswer = ValidSampleAnswer, ApprovalStatus = ApprovalStatus.Approved, BankCurationStatus = BankCurationStatus.BankReady, IsActive = true };
 
         db.Users.AddRange(head, lec);
         db.Courses.Add(course);
         db.CourseClos.Add(clo);
+        db.CourseQuestionTypes.Add(qType);
         db.CourseLecturers.Add(new CourseLecturer { Id = Guid.NewGuid(), CourseId = course.Id, LecturerUserId = lec.Id, AssignedByUserId = head.Id, IsActive = true });
         db.ExamStructures.Add(structure);
         db.Rubrics.Add(rubric);
@@ -344,11 +361,12 @@ public sealed class P1HardeningMf03ExamSetsRubricAndCloTests
                     Difficulty = QuestionDifficulty.Medium,
                     BloomLevel = BloomLevel.Analyze,
                     CloId = clo.Id,
+                    QuestionTypeId = qType.Id,
                     Rubric = new RubricDraftDto("Rubric Inline", null, 10.00m, ValidCriteria())
                 }
             ]), CancellationToken.None);
         created.IsSuccess.Should().BeTrue(because: created.Error);
-        var inlineQId = created.Value.Questions.Single(q => q.QuestionId != bankQ.Id).QuestionId;
+        var inlineQId = created.Value.Questions.Single(q => q.SourceQuestionId != bankQ.Id).QuestionId;
 
         (await new SubmitExamSetForReviewCommandHandler(db).Handle(
             new SubmitExamSetForReviewCommand(created.Value.Id, lec.Id, UserRole.Lecturer), CancellationToken.None))
@@ -380,13 +398,15 @@ public sealed class P1HardeningMf03ExamSetsRubricAndCloTests
         var head = new User { Id = Guid.NewGuid(), Email = "head-p102a@fpt.edu.vn", FullName = "Head New", Role = UserRole.DepartmentHead, IsActive = true };
         var lec = new User { Id = Guid.NewGuid(), Email = "lec-p102a@fpt.edu.vn", FullName = "GV", Role = UserRole.Lecturer, IsActive = true };
         var course = new Course { Id = Guid.NewGuid(), Code = "PRN222", Name = "PRN222", DepartmentHeadUserId = head.Id, IsActive = true };
-        var structure = new ExamStructure { Id = Guid.NewGuid(), CourseId = course.Id, CreatedBy = head.Id, Name = "Struct P102", TotalQuestions = 2, IsActive = true };
+        var qType = new CourseQuestionType { Id = Guid.NewGuid(), CourseId = course.Id, Code = "THEORY", Name = "Lý thuyết", DisplayOrder = 1, IsActive = true, CreatedBy = head.Id };
+        var structure = new ExamStructure { Id = Guid.NewGuid(), CourseId = course.Id, CreatedBy = head.Id, Name = "Struct P102", StructureKind = ExamStructureKind.Official, TotalQuestions = 2, MediumCount = 2, IsActive = true };
         var rubric = BuildRubricEntity(course.Id);
 
         var qAlreadyApproved = new ExamQuestion
         {
             Id = Guid.NewGuid(),
             CourseId = course.Id,
+            QuestionTypeId = qType.Id,
             RubricId = rubric.Id,
             Title = "Câu đã duyệt trước đó",
             Content = "Nội dung cũ",
@@ -394,19 +414,22 @@ public sealed class P1HardeningMf03ExamSetsRubricAndCloTests
             ApprovalStatus = ApprovalStatus.Approved,
             ApprovedBy = originalHeadId,
             ApprovedAt = originalApprovedAt,
+            IsPaperCopy = true,
             IsActive = true
         };
         var qPending = new ExamQuestion
         {
             Id = Guid.NewGuid(),
             CourseId = course.Id,
+            QuestionTypeId = qType.Id,
             RubricId = rubric.Id,
             Title = "Câu đang chờ duyệt",
             Content = "Nội dung mới",
             SampleAnswer = ValidSampleAnswer,
             ApprovalStatus = ApprovalStatus.SubmittedForReview,
             SubmittedBy = lec.Id,
-            IsActive = false
+            IsPaperCopy = true,
+            IsActive = true
         };
 
         var reviewRequest = new QuestionReviewRequest
@@ -443,6 +466,7 @@ public sealed class P1HardeningMf03ExamSetsRubricAndCloTests
 
         db.Users.AddRange(head, lec);
         db.Courses.Add(course);
+        db.CourseQuestionTypes.Add(qType);
         db.ExamStructures.Add(structure);
         db.Rubrics.Add(rubric);
         db.ExamQuestions.AddRange(qAlreadyApproved, qPending);
@@ -472,7 +496,7 @@ public sealed class P1HardeningMf03ExamSetsRubricAndCloTests
         closedItem.Request.Version.Should().Be(1);
     }
 
-    [Fact(DisplayName = "P1-02B: ApproveExamSet chặn tự duyệt câu lẻ (FORBIDDEN) và chặn câu chưa duyệt vi phạm Invariant #7 (UNPROCESSABLE)")]
+    [Fact(DisplayName = "P1-02B: ApproveExamSet chặn tự duyệt câu lẻ (FORBIDDEN) và chặn câu chưa duyệt vi phạm Invariant #7 (VALIDATION)")]
     public async Task P1_02_ApproveExamSet_BlocksSelfApprovalOfIndividualQuestion_AndEnforcesInvariant7()
     {
         await using var db = CreateDbContext();
@@ -480,7 +504,8 @@ public sealed class P1HardeningMf03ExamSetsRubricAndCloTests
         var head = new User { Id = Guid.NewGuid(), Email = "head-p102b@fpt.edu.vn", FullName = "Head", Role = UserRole.DepartmentHead, IsActive = true };
         var lec = new User { Id = Guid.NewGuid(), Email = "lec-p102b@fpt.edu.vn", FullName = "GV", Role = UserRole.Lecturer, IsActive = true };
         var course = new Course { Id = Guid.NewGuid(), Code = "SWT301", Name = "Testing", DepartmentHeadUserId = head.Id, IsActive = true };
-        var structure = new ExamStructure { Id = Guid.NewGuid(), CourseId = course.Id, CreatedBy = head.Id, Name = "Struct Guard", TotalQuestions = 1, IsActive = true };
+        var qType = new CourseQuestionType { Id = Guid.NewGuid(), CourseId = course.Id, Code = "THEORY", Name = "Lý thuyết", DisplayOrder = 1, IsActive = true, CreatedBy = head.Id };
+        var structure = new ExamStructure { Id = Guid.NewGuid(), CourseId = course.Id, CreatedBy = head.Id, Name = "Struct Guard", StructureKind = ExamStructureKind.Official, TotalQuestions = 1, MediumCount = 1, IsActive = true };
 
         var validRubric = BuildRubricEntity(course.Id);
         var threeDecimalRubric = new Rubric
@@ -499,10 +524,10 @@ public sealed class P1HardeningMf03ExamSetsRubricAndCloTests
         };
         var wrongSumRubric = BuildRubricEntity(course.Id, 4.00m, 4.00m);
 
-        var qSelfAuthored = new ExamQuestion { Id = Guid.NewGuid(), CourseId = course.Id, RubricId = validRubric.Id, Title = "Self Q", Content = "C", SampleAnswer = ValidSampleAnswer, ApprovalStatus = ApprovalStatus.SubmittedForReview, SubmittedBy = head.Id, IsActive = false };
-        var qShortAnswer = new ExamQuestion { Id = Guid.NewGuid(), CourseId = course.Id, RubricId = validRubric.Id, Title = "Short Q", Content = "C", SampleAnswer = "Quá ngắn", ApprovalStatus = ApprovalStatus.SubmittedForReview, SubmittedBy = lec.Id, IsActive = false };
-        var qThreeDecimals = new ExamQuestion { Id = Guid.NewGuid(), CourseId = course.Id, RubricId = threeDecimalRubric.Id, Title = "3Dec Q", Content = "C", SampleAnswer = ValidSampleAnswer, ApprovalStatus = ApprovalStatus.SubmittedForReview, SubmittedBy = lec.Id, IsActive = false };
-        var qWrongSum = new ExamQuestion { Id = Guid.NewGuid(), CourseId = course.Id, RubricId = wrongSumRubric.Id, Title = "WrongSum Q", Content = "C", SampleAnswer = ValidSampleAnswer, ApprovalStatus = ApprovalStatus.SubmittedForReview, SubmittedBy = lec.Id, IsActive = false };
+        var qSelfAuthored = new ExamQuestion { Id = Guid.NewGuid(), CourseId = course.Id, QuestionTypeId = qType.Id, RubricId = validRubric.Id, Title = "Self Q", Content = "C", SampleAnswer = ValidSampleAnswer, ApprovalStatus = ApprovalStatus.SubmittedForReview, SubmittedBy = head.Id, IsPaperCopy = true, IsActive = true };
+        var qShortAnswer = new ExamQuestion { Id = Guid.NewGuid(), CourseId = course.Id, QuestionTypeId = qType.Id, RubricId = validRubric.Id, Title = "Short Q", Content = "C", SampleAnswer = "Quá ngắn", ApprovalStatus = ApprovalStatus.SubmittedForReview, SubmittedBy = lec.Id, IsPaperCopy = true, IsActive = true };
+        var qThreeDecimals = new ExamQuestion { Id = Guid.NewGuid(), CourseId = course.Id, QuestionTypeId = qType.Id, RubricId = threeDecimalRubric.Id, Title = "3Dec Q", Content = "C", SampleAnswer = ValidSampleAnswer, ApprovalStatus = ApprovalStatus.SubmittedForReview, SubmittedBy = lec.Id, IsPaperCopy = true, IsActive = true };
+        var qWrongSum = new ExamQuestion { Id = Guid.NewGuid(), CourseId = course.Id, QuestionTypeId = qType.Id, RubricId = wrongSumRubric.Id, Title = "WrongSum Q", Content = "C", SampleAnswer = ValidSampleAnswer, ApprovalStatus = ApprovalStatus.SubmittedForReview, SubmittedBy = lec.Id, IsPaperCopy = true, IsActive = true };
 
         ExamSet MakeSet(string code, ExamQuestion q)
         {
@@ -518,6 +543,7 @@ public sealed class P1HardeningMf03ExamSetsRubricAndCloTests
 
         db.Users.AddRange(head, lec);
         db.Courses.Add(course);
+        db.CourseQuestionTypes.Add(qType);
         db.ExamStructures.Add(structure);
         db.Rubrics.AddRange(validRubric, threeDecimalRubric, wrongSumRubric);
         db.ExamQuestions.AddRange(qSelfAuthored, qShortAnswer, qThreeDecimals, qWrongSum);
@@ -529,11 +555,11 @@ public sealed class P1HardeningMf03ExamSetsRubricAndCloTests
         (await handler.Handle(new ApproveExamSetCommand(setSelfQ.Id, null, head.Id, UserRole.DepartmentHead), CancellationToken.None))
             .Error.Should().StartWith("FORBIDDEN:");
         (await handler.Handle(new ApproveExamSetCommand(setShort.Id, null, head.Id, UserRole.DepartmentHead), CancellationToken.None))
-            .Error.Should().StartWith("UNPROCESSABLE:");
+            .Error.Should().StartWith("VALIDATION:").And.Contain("50 ký tự");
         (await handler.Handle(new ApproveExamSetCommand(set3Dec.Id, null, head.Id, UserRole.DepartmentHead), CancellationToken.None))
-            .Error.Should().StartWith("UNPROCESSABLE:");
+            .Error.Should().StartWith("VALIDATION:").And.Contain("rubric");
         (await handler.Handle(new ApproveExamSetCommand(setWrong.Id, null, head.Id, UserRole.DepartmentHead), CancellationToken.None))
-            .Error.Should().StartWith("UNPROCESSABLE:");
+            .Error.Should().StartWith("VALIDATION:").And.Contain("rubric");
 
         (await db.ExamSets.AsNoTracking().CountAsync(es => es.Status == ExamSetStatus.Official)).Should().Be(0);
     }
@@ -547,9 +573,11 @@ public sealed class P1HardeningMf03ExamSetsRubricAndCloTests
         var lec = new User { Id = Guid.NewGuid(), Email = "lec-p103a@fpt.edu.vn", FullName = "GV", Role = UserRole.Lecturer, IsActive = true };
         var course = new Course { Id = Guid.NewGuid(), Code = "PRN231", Name = "PRN", DepartmentHeadUserId = head.Id, IsActive = true };
         var clo = new CourseClo { Id = Guid.NewGuid(), CourseId = course.Id, CloCode = "CLO1", Description = "CLO 1", BloomLevel = BloomLevel.Apply, OrderIndex = 1, IsActive = true };
+        var qType = new CourseQuestionType { Id = Guid.NewGuid(), CourseId = course.Id, Code = "THEORY", Name = "Lý thuyết", DisplayOrder = 1, IsActive = true, CreatedBy = head.Id };
         db.Users.AddRange(head, lec);
         db.Courses.Add(course);
         db.CourseClos.Add(clo);
+        db.CourseQuestionTypes.Add(qType);
         db.CourseLecturers.Add(new CourseLecturer { Id = Guid.NewGuid(), CourseId = course.Id, LecturerUserId = lec.Id, AssignedByUserId = head.Id, IsActive = true });
         await db.SaveChangesAsync();
 
@@ -628,14 +656,16 @@ public sealed class P1HardeningMf03ExamSetsRubricAndCloTests
         var activeCloA = new CourseClo { Id = Guid.NewGuid(), CourseId = courseA.Id, CloCode = "CLO1", Description = "A1", BloomLevel = BloomLevel.Apply, IsActive = true };
         var inactiveCloA = new CourseClo { Id = Guid.NewGuid(), CourseId = courseA.Id, CloCode = "CLO2", Description = "A2", BloomLevel = BloomLevel.Apply, IsActive = false };
         var foreignCloB = new CourseClo { Id = Guid.NewGuid(), CourseId = courseB.Id, CloCode = "CLO1", Description = "B1", BloomLevel = BloomLevel.Apply, IsActive = true };
+        var activeTypeA = new CourseQuestionType { Id = Guid.NewGuid(), CourseId = courseA.Id, Code = "THEORY", Name = "Lý thuyết", DisplayOrder = 1, IsActive = true, CreatedBy = head.Id };
 
-        var activeStructA = new ExamStructure { Id = Guid.NewGuid(), CourseId = courseA.Id, CreatedBy = head.Id, Name = "SA", IsActive = true };
-        var inactiveStructA = new ExamStructure { Id = Guid.NewGuid(), CourseId = courseA.Id, CreatedBy = head.Id, Name = "SA-Off", IsActive = false };
-        var foreignStructB = new ExamStructure { Id = Guid.NewGuid(), CourseId = courseB.Id, CreatedBy = head.Id, Name = "SB", IsActive = true };
+        var activeStructA = new ExamStructure { Id = Guid.NewGuid(), CourseId = courseA.Id, CreatedBy = head.Id, Name = "SA", StructureKind = ExamStructureKind.Official, IsActive = true };
+        var inactiveStructA = new ExamStructure { Id = Guid.NewGuid(), CourseId = courseA.Id, CreatedBy = head.Id, Name = "SA-Off", StructureKind = ExamStructureKind.Official, IsActive = false };
+        var foreignStructB = new ExamStructure { Id = Guid.NewGuid(), CourseId = courseB.Id, CreatedBy = head.Id, Name = "SB", StructureKind = ExamStructureKind.Official, IsActive = true };
 
         db.Users.Add(head);
         db.Courses.AddRange(courseA, courseB);
         db.CourseClos.AddRange(activeCloA, inactiveCloA, foreignCloB);
+        db.CourseQuestionTypes.Add(activeTypeA);
         db.ExamStructures.AddRange(activeStructA, inactiveStructA, foreignStructB);
         await db.SaveChangesAsync();
 
@@ -998,9 +1028,10 @@ public sealed class P1HardeningMf03ExamSetsRubricAndCloTests
         var lec = new User { Id = Guid.NewGuid(), Email = "lec-p101e@fpt.edu.vn", FullName = "GV", Role = UserRole.Lecturer, IsActive = true };
         var course = new Course { Id = Guid.NewGuid(), Code = "PRN231", Name = "PRN", DepartmentHeadUserId = head.Id, IsActive = true };
         var clo = new CourseClo { Id = Guid.NewGuid(), CourseId = course.Id, CloCode = "CLO1", Description = "CLO 1", BloomLevel = BloomLevel.Analyze, OrderIndex = 1, IsActive = true };
-        var structure = new ExamStructure { Id = Guid.NewGuid(), CourseId = course.Id, CreatedBy = head.Id, Name = "Struct 1Q", TotalQuestions = 1, IsActive = true };
+        var qType = new CourseQuestionType { Id = Guid.NewGuid(), CourseId = course.Id, Code = "THEORY", Name = "Lý thuyết", DisplayOrder = 1, IsActive = true, CreatedBy = head.Id };
+        var structure = new ExamStructure { Id = Guid.NewGuid(), CourseId = course.Id, CreatedBy = head.Id, Name = "Struct 1Q", StructureKind = ExamStructureKind.Official, TotalQuestions = 1, HardCount = 1, IsActive = true };
         var rubric = BuildRubricEntity(course.Id);
-        var qOld = new ExamQuestion { Id = Guid.NewGuid(), CourseId = course.Id, CloId = clo.Id, RubricId = rubric.Id, Title = "Q Old", Content = "Old", SampleAnswer = ValidSampleAnswer, ApprovalStatus = ApprovalStatus.Approved, BankCurationStatus = BankCurationStatus.BankReady, IsActive = true };
+        var qOld = new ExamQuestion { Id = Guid.NewGuid(), CourseId = course.Id, CloId = clo.Id, QuestionTypeId = qType.Id, RubricId = rubric.Id, Title = "Q Old", Content = "Old", SampleAnswer = ValidSampleAnswer, ApprovalStatus = ApprovalStatus.Approved, BankCurationStatus = BankCurationStatus.BankReady, IsActive = true };
 
         var draftSet = new ExamSet { Id = Guid.NewGuid(), StructureId = structure.Id, CourseId = course.Id, CreatedBy = lec.Id, SetCode = "SET-INLINE-UP", Status = ExamSetStatus.Draft, IsActive = true };
         draftSet.ExamSetQuestions.Add(new ExamSetQuestion { Id = Guid.NewGuid(), ExamSetId = draftSet.Id, ExamQuestionId = qOld.Id, OrderIndex = 1 });
@@ -1008,6 +1039,7 @@ public sealed class P1HardeningMf03ExamSetsRubricAndCloTests
         db.Users.AddRange(head, lec);
         db.Courses.Add(course);
         db.CourseClos.Add(clo);
+        db.CourseQuestionTypes.Add(qType);
         db.CourseLecturers.Add(new CourseLecturer { Id = Guid.NewGuid(), CourseId = course.Id, LecturerUserId = lec.Id, AssignedByUserId = head.Id, IsActive = true });
         db.ExamStructures.Add(structure);
         db.Rubrics.Add(rubric);
@@ -1030,6 +1062,7 @@ public sealed class P1HardeningMf03ExamSetsRubricAndCloTests
                     Difficulty = QuestionDifficulty.Hard,
                     BloomLevel = BloomLevel.Analyze,
                     CloId = clo.Id,
+                    QuestionTypeId = qType.Id,
                     Rubric = new RubricDraftDto("Rubric Inline Clamp", null, 10.00m,
                     [
                         new("Ý chính", 9.50m, 0.999m, BloomLevel.Analyze, "D1", 1),
@@ -1041,16 +1074,18 @@ public sealed class P1HardeningMf03ExamSetsRubricAndCloTests
         updateRes.IsSuccess.Should().BeTrue(because: updateRes.Error);
         updateRes.Value.SetCode.Should().Be("SET-INLINE-UP-V2");
         updateRes.Value.Questions.Should().ContainSingle();
-        var newInlineId = updateRes.Value.Questions[0].QuestionId;
-        newInlineId.Should().NotBe(qOld.Id);
+        var newPaperCopyId = updateRes.Value.Questions[0].QuestionId;
+        var sourceInlineId = updateRes.Value.Questions[0].SourceQuestionId!.Value;
+        newPaperCopyId.Should().NotBe(qOld.Id);
+        sourceInlineId.Should().NotBe(qOld.Id);
 
-        var storedInline = await db.ExamQuestions.Include(q => q.Rubric).ThenInclude(r => r.Criteria).SingleAsync(q => q.Id == newInlineId);
+        var storedInline = await db.ExamQuestions.Include(q => q.Rubric).ThenInclude(r => r.Criteria).SingleAsync(q => q.Id == sourceInlineId);
         storedInline.BankCurationStatus.Should().Be(BankCurationStatus.PendingCuration);
         storedInline.Rubric.Criteria.Should().OnlyContain(c => c.Weight >= 0.01m && c.Weight <= 1.00m);
 
         // Câu cũ qOld đã được gỡ khỏi bộ đề và quay lại available pool của lec
         (await db.ExamSetQuestions.AsNoTracking().Where(l => l.ExamSetId == draftSet.Id).Select(l => l.ExamQuestionId).ToListAsync())
-            .Should().ContainSingle().Which.Should().Be(newInlineId);
+            .Should().ContainSingle().Which.Should().Be(newPaperCopyId);
         var available = await new GetAvailableExamSetQuestionsQueryHandler(db).Handle(
             new GetAvailableExamSetQuestionsQuery(structure.Id, lec.Id, UserRole.Lecturer), CancellationToken.None);
         available.IsSuccess.Should().BeTrue();
@@ -1065,15 +1100,17 @@ public sealed class P1HardeningMf03ExamSetsRubricAndCloTests
         var head = new User { Id = Guid.NewGuid(), Email = "head-p101f@fpt.edu.vn", FullName = "Head", Role = UserRole.DepartmentHead, IsActive = true };
         var lec = new User { Id = Guid.NewGuid(), Email = "lec-p101f@fpt.edu.vn", FullName = "GV", Role = UserRole.Lecturer, IsActive = true };
         var course = new Course { Id = Guid.NewGuid(), Code = "PRN231", Name = "PRN", DepartmentHeadUserId = head.Id, IsActive = true };
-        var structure = new ExamStructure { Id = Guid.NewGuid(), CourseId = course.Id, CreatedBy = head.Id, Name = "Struct SoftDel", TotalQuestions = 1, IsActive = true };
+        var qType = new CourseQuestionType { Id = Guid.NewGuid(), CourseId = course.Id, Code = "THEORY", Name = "Lý thuyết", DisplayOrder = 1, IsActive = true, CreatedBy = head.Id };
+        var structure = new ExamStructure { Id = Guid.NewGuid(), CourseId = course.Id, CreatedBy = head.Id, Name = "Struct SoftDel", StructureKind = ExamStructureKind.Official, TotalQuestions = 1, MediumCount = 1, IsActive = true };
         var rubric = BuildRubricEntity(course.Id);
-        var q = new ExamQuestion { Id = Guid.NewGuid(), CourseId = course.Id, RubricId = rubric.Id, Title = "Q", Content = "C", SampleAnswer = ValidSampleAnswer, ApprovalStatus = ApprovalStatus.Approved, BankCurationStatus = BankCurationStatus.BankReady, IsActive = true };
+        var q = new ExamQuestion { Id = Guid.NewGuid(), CourseId = course.Id, QuestionTypeId = qType.Id, RubricId = rubric.Id, Title = "Q", Content = "C", SampleAnswer = ValidSampleAnswer, ApprovalStatus = ApprovalStatus.Approved, BankCurationStatus = BankCurationStatus.BankReady, IsActive = true };
 
         var deletedSet = new ExamSet { Id = Guid.NewGuid(), StructureId = structure.Id, CourseId = course.Id, CreatedBy = lec.Id, SetCode = "SET-DEL", Status = ExamSetStatus.Draft, IsActive = false };
         deletedSet.ExamSetQuestions.Add(new ExamSetQuestion { Id = Guid.NewGuid(), ExamSetId = deletedSet.Id, ExamQuestionId = q.Id, OrderIndex = 1 });
 
         db.Users.AddRange(head, lec);
         db.Courses.Add(course);
+        db.CourseQuestionTypes.Add(qType);
         db.CourseLecturers.Add(new CourseLecturer { Id = Guid.NewGuid(), CourseId = course.Id, LecturerUserId = lec.Id, AssignedByUserId = head.Id, IsActive = true });
         db.ExamStructures.Add(structure);
         db.Rubrics.Add(rubric);
@@ -1096,14 +1133,16 @@ public sealed class P1HardeningMf03ExamSetsRubricAndCloTests
         var lec = new User { Id = Guid.NewGuid(), Email = "lec-a4@fpt.edu.vn", FullName = "GV A4", Role = UserRole.Lecturer, IsActive = true };
         var course = new Course { Id = Guid.NewGuid(), Code = "SWD392", Name = "Architecture", DepartmentHeadUserId = head.Id, IsActive = true };
         var clo = new CourseClo { Id = Guid.NewGuid(), CourseId = course.Id, CloCode = "CLO1", Description = "Arch CLO", BloomLevel = BloomLevel.Analyze, OrderIndex = 1, IsActive = true };
-        var structure = new ExamStructure { Id = Guid.NewGuid(), CourseId = course.Id, CreatedBy = head.Id, Name = "Struct A4", TotalQuestions = 2, IsActive = true };
+        var qType = new CourseQuestionType { Id = Guid.NewGuid(), CourseId = course.Id, Code = "THEORY", Name = "Lý thuyết", DisplayOrder = 1, IsActive = true, CreatedBy = head.Id };
+        var structure = new ExamStructure { Id = Guid.NewGuid(), CourseId = course.Id, CreatedBy = head.Id, Name = "Struct A4", StructureKind = ExamStructureKind.Official, TotalQuestions = 2, MediumCount = 2, IsActive = true };
         var rubric = BuildRubricEntity(course.Id);
-        var bankQ1 = new ExamQuestion { Id = Guid.NewGuid(), CourseId = course.Id, CloId = clo.Id, RubricId = rubric.Id, Title = "Bank Q1", Content = "Content 1", SampleAnswer = ValidSampleAnswer, ApprovalStatus = ApprovalStatus.Approved, BankCurationStatus = BankCurationStatus.BankReady, IsActive = true };
-        var bankQ2 = new ExamQuestion { Id = Guid.NewGuid(), CourseId = course.Id, CloId = clo.Id, RubricId = rubric.Id, Title = "Bank Q2", Content = "Content 2", SampleAnswer = ValidSampleAnswer, ApprovalStatus = ApprovalStatus.Approved, BankCurationStatus = BankCurationStatus.BankReady, IsActive = true };
+        var bankQ1 = new ExamQuestion { Id = Guid.NewGuid(), CourseId = course.Id, CloId = clo.Id, QuestionTypeId = qType.Id, RubricId = rubric.Id, Title = "Bank Q1", Content = "Content 1", SampleAnswer = ValidSampleAnswer, ApprovalStatus = ApprovalStatus.Approved, BankCurationStatus = BankCurationStatus.BankReady, IsActive = true };
+        var bankQ2 = new ExamQuestion { Id = Guid.NewGuid(), CourseId = course.Id, CloId = clo.Id, QuestionTypeId = qType.Id, RubricId = rubric.Id, Title = "Bank Q2", Content = "Content 2", SampleAnswer = ValidSampleAnswer, ApprovalStatus = ApprovalStatus.Approved, BankCurationStatus = BankCurationStatus.BankReady, IsActive = true };
 
         db.Users.AddRange(head, lec);
         db.Courses.Add(course);
         db.CourseClos.Add(clo);
+        db.CourseQuestionTypes.Add(qType);
         db.CourseLecturers.Add(new CourseLecturer { Id = Guid.NewGuid(), CourseId = course.Id, LecturerUserId = lec.Id, AssignedByUserId = head.Id, IsActive = true });
         db.ExamStructures.Add(structure);
         db.Rubrics.Add(rubric);
@@ -1122,12 +1161,15 @@ public sealed class P1HardeningMf03ExamSetsRubricAndCloTests
                     Difficulty = QuestionDifficulty.Medium,
                     BloomLevel = BloomLevel.Analyze,
                     CloId = clo.Id,
+                    QuestionTypeId = qType.Id,
                     Rubric = new RubricDraftDto("Rubric Inline A4", null, 10.00m, ValidCriteria())
                 }
             ]), CancellationToken.None);
         created.IsSuccess.Should().BeTrue(because: created.Error);
         var examSetId = created.Value.Id;
-        var inlineQuestionId = created.Value.Questions.Single(q => q.QuestionId != bankQ1.Id).QuestionId;
+        var inlineItem = created.Value.Questions.Single(q => q.SourceQuestionId != bankQ1.Id);
+        var inlineQuestionId = inlineItem.QuestionId;
+        var inlineSourceId = inlineItem.SourceQuestionId!.Value;
 
         (await new SubmitExamSetForReviewCommandHandler(db).Handle(
             new SubmitExamSetForReviewCommand(examSetId, lec.Id, UserRole.Lecturer), CancellationToken.None))
@@ -1165,10 +1207,10 @@ public sealed class P1HardeningMf03ExamSetsRubricAndCloTests
         currentLinks[0].Id.Should().Be(originalInlineLinkId, "Link ExamSetQuestion của câu giữ lại phải được cập nhật in-place thay vì xóa-thêm lại");
         currentLinks[0].ExamQuestionId.Should().Be(inlineQuestionId);
         currentLinks[0].OrderIndex.Should().Be(1);
-        currentLinks[1].ExamQuestionId.Should().Be(bankQ2.Id);
+        currentLinks[1].SourceQuestionId.Should().Be(bankQ2.Id);
         currentLinks[1].OrderIndex.Should().Be(2);
 
-        // 3. MutateQuestion(Update) chặn criterion.BloomLevel sai, sau đó cập nhật thành công câu inline NEEDS_REVISION (không bị 409)
+        // 3. MutateQuestion(Update) trên câu gốc nguồn chặn criterion.BloomLevel sai, sau đó cập nhật thành công câu inline NEEDS_REVISION (không bị 409)
         var mutateHandler = new MutateQuestionCommandHandler(db);
         var invalidBloomDraft = new UpdateQuestionDraftDto(
             "Inline A4 sửa sai Bloom",
@@ -1182,9 +1224,10 @@ public sealed class P1HardeningMf03ExamSetsRubricAndCloTests
                 new("Tiêu chí 1", 5.00m, 0.50m, "InvalidBloomLevel", "D1", 1),
                 new("Tiêu chí 2", 5.00m, 0.50m, BloomLevel.Apply, "D2", 2)
             ]),
-            clo.Id);
+            clo.Id,
+            QuestionTypeId: qType.Id);
         var badBloomRes = await mutateHandler.Handle(
-            new MutateQuestionCommand(inlineQuestionId, lec.Id, UserRole.Lecturer, QuestionMutationKind.Update, invalidBloomDraft),
+            new MutateQuestionCommand(inlineSourceId, lec.Id, UserRole.Lecturer, QuestionMutationKind.Update, invalidBloomDraft),
             CancellationToken.None);
         badBloomRes.IsSuccess.Should().BeFalse();
         badBloomRes.Error.Should().StartWith("VALIDATION:");
@@ -1194,16 +1237,17 @@ public sealed class P1HardeningMf03ExamSetsRubricAndCloTests
             "Phân tích chi tiết Saga Pattern và Outbox Pattern trong hệ thống phân tán.",
             ValidSampleAnswer,
             ["Saga", "Outbox"],
-            QuestionDifficulty.Hard,
+            QuestionDifficulty.Medium,
             BloomLevel.Analyze,
             new RubricDraftDto("Rubric Inline A4 mới", null, 10.00m,
             [
                 new("Phân tích Saga", 6.67m, 0.6666m, "analyze", "Đúng bản chất", 1),
                 new("Phân tích Outbox", 3.33m, 0.3334m, "APPLY", "Đưa ví dụ rõ", 2)
             ]),
-            clo.Id);
+            clo.Id,
+            QuestionTypeId: qType.Id);
         var mutateOk = await mutateHandler.Handle(
-            new MutateQuestionCommand(inlineQuestionId, lec.Id, UserRole.Lecturer, QuestionMutationKind.Update, validDraft),
+            new MutateQuestionCommand(inlineSourceId, lec.Id, UserRole.Lecturer, QuestionMutationKind.Update, validDraft),
             CancellationToken.None);
         mutateOk.IsSuccess.Should().BeTrue(because: mutateOk.Error);
 
@@ -1211,7 +1255,7 @@ public sealed class P1HardeningMf03ExamSetsRubricAndCloTests
             .AsNoTracking()
             .Include(q => q.Rubric)
                 .ThenInclude(r => r.Criteria)
-            .SingleAsync(q => q.Id == inlineQuestionId);
+            .SingleAsync(q => q.Id == inlineSourceId);
         updatedInline.ApprovalStatus.Should().Be(ApprovalStatus.Draft);
         var orderedCriteria = updatedInline.Rubric.Criteria.OrderBy(c => c.OrderIndex).ToList();
         orderedCriteria[0].BloomLevel.Should().Be(BloomLevel.Analyze);
@@ -1221,7 +1265,7 @@ public sealed class P1HardeningMf03ExamSetsRubricAndCloTests
 
         // 4. SoftDelete vẫn phải bị chặn (CONFLICT) vì câu vẫn đang gắn với ExamSet active (bảo toàn FK)
         var softDeleteRes = await mutateHandler.Handle(
-            new MutateQuestionCommand(inlineQuestionId, lec.Id, UserRole.Lecturer, QuestionMutationKind.SoftDelete),
+            new MutateQuestionCommand(inlineSourceId, lec.Id, UserRole.Lecturer, QuestionMutationKind.SoftDelete),
             CancellationToken.None);
         softDeleteRes.IsSuccess.Should().BeFalse();
         softDeleteRes.Error.Should().StartWith("CONFLICT:");
@@ -1248,13 +1292,15 @@ public sealed class P1HardeningMf03ExamSetsRubricAndCloTests
         var head = new User { Id = Guid.NewGuid(), Email = "head-a4b@fpt.edu.vn", FullName = "Head A4B", Role = UserRole.DepartmentHead, IsActive = true };
         var lec = new User { Id = Guid.NewGuid(), Email = "lec-a4b@fpt.edu.vn", FullName = "GV A4B", Role = UserRole.Lecturer, IsActive = true };
         var course = new Course { Id = Guid.NewGuid(), Code = "PRN231", Name = "PRN", DepartmentHeadUserId = head.Id, IsActive = true };
-        var structure = new ExamStructure { Id = Guid.NewGuid(), CourseId = course.Id, CreatedBy = head.Id, Name = "Struct A4B", TotalQuestions = 1, IsActive = true };
+        var qType = new CourseQuestionType { Id = Guid.NewGuid(), CourseId = course.Id, Code = "THEORY", Name = "Lý thuyết", DisplayOrder = 1, IsActive = true, CreatedBy = head.Id };
+        var structure = new ExamStructure { Id = Guid.NewGuid(), CourseId = course.Id, CreatedBy = head.Id, Name = "Struct A4B", StructureKind = ExamStructureKind.Official, TotalQuestions = 1, MediumCount = 1, IsActive = true };
         var rubric = BuildRubricEntity(course.Id);
 
         var inactiveApprovedQ = new ExamQuestion
         {
             Id = Guid.NewGuid(),
             CourseId = course.Id,
+            QuestionTypeId = qType.Id,
             RubricId = rubric.Id,
             Title = "Câu đã duyệt nhưng bị tạm tắt",
             Content = "Nội dung câu hỏi",
@@ -1266,11 +1312,13 @@ public sealed class P1HardeningMf03ExamSetsRubricAndCloTests
         {
             Id = Guid.NewGuid(),
             CourseId = course.Id,
+            QuestionTypeId = qType.Id,
             RubricId = rubric.Id,
             Title = "Câu đã duyệt đang hoạt động",
             Content = "Nội dung hợp lệ",
             SampleAnswer = ValidSampleAnswer,
             ApprovalStatus = ApprovalStatus.Approved,
+            IsPaperCopy = true,
             IsActive = true
         };
 
@@ -1282,6 +1330,7 @@ public sealed class P1HardeningMf03ExamSetsRubricAndCloTests
 
         db.Users.AddRange(head, lec);
         db.Courses.Add(course);
+        db.CourseQuestionTypes.Add(qType);
         db.ExamStructures.Add(structure);
         db.Rubrics.Add(rubric);
         db.ExamQuestions.AddRange(inactiveApprovedQ, activeApprovedQ);

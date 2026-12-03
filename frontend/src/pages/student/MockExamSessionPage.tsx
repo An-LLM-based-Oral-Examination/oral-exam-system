@@ -57,13 +57,14 @@ import type {
 } from '@/types/mockExam.types'
 import {
   clearMockExamSession,
+  getMockExamMonotonicNowMs,
   readMockExamQueuedFollowUp,
   readMockExamSessionById,
   saveMockExamQueuedFollowUp,
   removeMockExamAnswer,
+  resolveInitialMockExamSeconds,
   saveMockExamAnswer,
   saveMockExamSession,
-  secondsUntilExpiry,
 } from '@/utils/mockExamSessionStorage'
 import { readDevicePreferences, updateDevicePreferences } from '@/utils/devicePreferences'
 
@@ -118,17 +119,14 @@ function difficultyLabel(difficulty: string) {
 
 /** Không ép lang:en để Gemini 3.5 Transcribe & Whisper nhận diện song ngữ Việt - Anh cho mọi môn học (kể cả ENT và SE). */
 function buildVocabularyHint(
-  question: { title: string; content?: string },
+  _question?: { title?: string; content?: string } | null,
   courseCode?: string | null,
-  courseName?: string | null,
+  _courseName?: string | null,
 ): string | undefined {
-  const parts = [
-    courseCode?.trim(),
-    courseName?.trim(),
-    question.title?.trim(),
-    question.content?.trim(),
-  ].filter((part): part is string => Boolean(part))
-  return parts.length > 0 ? parts.join(' - ').slice(0, 320) : undefined
+  void _question
+  void _courseName
+  const code = courseCode?.trim()
+  return code ? code.slice(0, 64) : undefined
 }
 
 function initialQuestionIndex(session: StoredMockExamSession) {
@@ -187,16 +185,41 @@ export function MockExamSessionPage() {
       .resumeSession(sessionId)
       .then((resumed) => {
         if (cancelled) return
+        const existingLocal = readMockExamSessionById(sessionId)
+        const existingByAnswerId = new Map(
+          (existingLocal?.answers ?? []).map((item) => [item.answerId, item]),
+        )
+        const existingMainByQuestionId = new Map(
+          (existingLocal?.answers ?? [])
+            .filter((item) => !item.isFollowUp)
+            .map((item) => [item.questionId, item]),
+        )
+        const mergedAnswers = resumed.answers.map((answer) => {
+          const prev =
+            existingByAnswerId.get(answer.answerId) ??
+            (!answer.isFollowUp ? existingMainByQuestionId.get(answer.questionId) : undefined)
+          const preservedInitial = prev?.initialTranscript?.trim()
+          return preservedInitial && !answer.initialTranscript
+            ? { ...answer, initialTranscript: preservedInitial }
+            : answer
+        })
         const stored: StoredMockExamSession = {
           ...resumed,
-          answers: resumed.answers,
+          answers: mergedAnswers,
           activeFollowUp: resumed.activeFollowUp ?? null,
+          ...(typeof existingLocal?.furthestQuestionIndex === 'number'
+            ? { furthestQuestionIndex: existingLocal.furthestQuestionIndex }
+            : {}),
         }
         saveMockExamSession(stored)
         setSession(stored)
       })
       .catch((error: unknown) => {
         if (cancelled) return
+        const errStatus = getMockExamErrorStatus(error)
+        if (errStatus === 404 || errStatus === 409 || errStatus === 410) {
+          clearMockExamSession(sessionId)
+        }
         setSession(null)
         setRestoreError(
           getMockExamErrorDetail(
@@ -294,7 +317,12 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
   const [phase, setPhase] = useState<RoomPhase>('exam')
   const [questionIndex, setQuestionIndex] = useState(() => initialQuestionIndex(session))
   const [furthestIndex, setFurthestIndex] = useState(() => initialFurthestIndex(session))
-  const [secondsLeft, setSecondsLeft] = useState(() => secondsUntilExpiry(session.expiresAt))
+  const clockAnchorRef = useRef<{ sessionKey: string; remainingSeconds: number; perfMs: number }>({
+    sessionKey: `${session.sessionId}:${session.expiresAt}`,
+    remainingSeconds: resolveInitialMockExamSeconds(session),
+    perfMs: getMockExamMonotonicNowMs(),
+  })
+  const [secondsLeft, setSecondsLeft] = useState(() => resolveInitialMockExamSeconds(session))
   const [activeFollowUp, setActiveFollowUp] = useState<MockExamActiveFollowUp | null>(
     () => session.activeFollowUp ?? null,
   )
@@ -1510,9 +1538,22 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
   }, [activeBufferDeadlineMs, flushDirtyTranscripts, phase])
 
   useEffect(() => {
+    const nextKey = `${session.sessionId}:${session.expiresAt}`
+    if (clockAnchorRef.current.sessionKey !== nextKey) {
+      clockAnchorRef.current = {
+        sessionKey: nextKey,
+        remainingSeconds: resolveInitialMockExamSeconds(session),
+        perfMs: getMockExamMonotonicNowMs(),
+      }
+    }
+  }, [session])
+
+  useEffect(() => {
     if (phase !== 'exam') return
     const tick = () => {
-      const next = secondsUntilExpiry(session.expiresAt)
+      const anchor = clockAnchorRef.current
+      const elapsedSeconds = Math.max(0, Math.floor((getMockExamMonotonicNowMs() - anchor.perfMs) / 1000))
+      const next = Math.max(0, anchor.remainingSeconds - elapsedSeconds)
       setSecondsLeft(next)
       if (next > 0 && next <= 60 && !urgentWarnedRef.current && !warningOpenRef.current) {
         urgentWarnedRef.current = true
@@ -1863,38 +1904,50 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
 
   const leaveRoom = async () => {
     if (isLeaving) return
-    const isExpiredOrErrored = secondsLeft <= 0 || Boolean(submitError) || Boolean(answerError)
+    const isExpiredOrFatal = secondsLeft <= 0 || Boolean(submitError)
     const confirmed = readDevicePreferences().confirmBeforeLeavingMockExam
       ? await askWarning({
           title: 'Rời phòng thi?',
-          message: isExpiredOrErrored
+          message: isExpiredOrFatal
             ? 'Các câu trả lời đã thu âm trên máy chủ đã được lưu an toàn để chấm bù. Bạn có muốn đóng phiên này trên trình duyệt và quay về phòng chờ không?'
-            : 'Thời gian làm bài sẽ được tạm dừng. Bạn có thể tiếp tục từ thời gian còn lại khi quay lại phòng thi.',
-          confirmLabel: 'Rời phòng',
-          cancelLabel: 'Ở lại',
+            : 'Thời gian làm bài sẽ được tạm dừng và bảo lưu. Bạn có thể tiếp tục từ thời gian còn lại khi quay lại phòng thi.',
+          confirmLabel: isExpiredOrFatal ? 'Đóng & Về phòng chờ' : 'Tạm dừng & Rời phòng',
+          cancelLabel: 'Tiếp tục thi',
           tone: 'warning',
         })
       : true
     if (!confirmed) return
 
-    if (!isExpiredOrErrored) {
+    let shouldClearLocalSession = isExpiredOrFatal
+    if (!isExpiredOrFatal) {
       setIsLeaving(true)
       try {
         const pausedRemainingSeconds = await mockExamService.pauseSession(session.sessionId)
         const latestStoredSession = readMockExamSessionById(session.sessionId) ?? session
         saveMockExamSession({ ...latestStoredSession, pausedRemainingSeconds })
       } catch (error) {
-        toast.error(
-          getMockExamErrorDetail(
-            error,
-            'Không thể tạm dừng thời gian làm bài. Vui lòng thử lại trước khi rời phòng.',
-          ),
-        )
-        setIsLeaving(false)
-        return
+        const pauseStatus = getMockExamErrorStatus(error)
+        if (pauseStatus === 404 || pauseStatus === 409 || pauseStatus === 410) {
+          shouldClearLocalSession = true
+          toast.warning(
+            getMockExamErrorDetail(
+              error,
+              'Phiên thi thử đã đạt giới hạn tạm dừng hoặc đã kết thúc — đang quay về phòng chờ.',
+            ),
+          )
+        } else {
+          toast.error(
+            getMockExamErrorDetail(
+              error,
+              'Không thể tạm dừng thời gian làm bài. Vui lòng thử lại trước khi rời phòng.',
+            ),
+          )
+          setIsLeaving(false)
+          return
+        }
       }
     }
-    if (isExpiredOrErrored) {
+    if (shouldClearLocalSession) {
       pendingFinalizeReasonRef.current = null
       clearMockExamSession(session.sessionId)
     }

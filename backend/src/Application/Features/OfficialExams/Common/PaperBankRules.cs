@@ -24,9 +24,13 @@ public static class PaperBankRules
         foreach (var q in paper.ExamSetQuestions.Where(x => !x.IsBankQuestion))
         {
             var source = q.SourceQuestionId ?? q.ExamQuestion.OriginQuestionId ?? q.ExamQuestionId;
-            // Also exclude a previously published source whose bank entry has since been disabled.
+            // Also exclude a previously published or already-curated source (including in-place curated entries later deactivated).
             if (bank.Any(x => (x.OriginQuestionId ?? x.Id) == source) || await db.ExamQuestions.AsNoTracking().AnyAsync(x =>
-                    x.OriginQuestionId == source || (x.Id == source && x.BankCurationStatus == BankCurationStatus.ExcludedFromBank), ct)) continue;
+                    x.OriginQuestionId == source
+                    || (x.Id == source && (
+                        x.BankCurationStatus == BankCurationStatus.ExcludedFromBank
+                        || x.BankCurationStatus == BankCurationStatus.CuratedIntoBank
+                        || x.CuratedAt != null)), ct)) continue;
             var grams = TrigramSimilarityCalculator.ExtractTrigrams(TrigramSimilarityCalculator.ComposeQuestionText(q.ExamQuestion.Title, q.ExamQuestion.Content));
             var match = comparisonPool
                 .Where(x => x.Row.Id != source && x.CanonicalId != source)

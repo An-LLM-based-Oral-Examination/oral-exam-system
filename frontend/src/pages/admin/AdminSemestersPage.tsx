@@ -94,6 +94,7 @@ export function AdminSemestersPage() {
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<SemesterField, string>>>({})
   const [dialogProblem, setDialogProblem] = useState<NormalizedProblem | null>(null)
   const [isSaving, setIsSaving] = useState(false)
+  const savePendingRef = useRef(false)
 
   const [offeringsSemester, setOfferingsSemester] = useState<SemesterItem | null>(null)
 
@@ -165,7 +166,7 @@ export function AdminSemestersPage() {
 
   const handleSaveSemester = async (event: FormEvent) => {
     event.preventDefault()
-    if (isSaving) return
+    if (isSaving || savePendingRef.current) return
 
     const errors: Partial<Record<SemesterField, string>> = {}
     const normalizedCode = form.code.trim().toUpperCase()
@@ -188,6 +189,7 @@ export function AdminSemestersPage() {
       return
     }
 
+    savePendingRef.current = true
     setIsSaving(true)
     setFieldErrors({})
     setDialogProblem(null)
@@ -223,6 +225,7 @@ export function AdminSemestersPage() {
       setDialogProblem(parsed)
       toast.error(parsed.detail)
     } finally {
+      savePendingRef.current = false
       setIsSaving(false)
     }
   }

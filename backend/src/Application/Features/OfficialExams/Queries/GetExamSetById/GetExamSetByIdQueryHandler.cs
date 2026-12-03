@@ -10,6 +10,7 @@ using OralExamination.Application.Common.Models;
 using OralExamination.Application.Features.OfficialExams.Commands;
 using OralExamination.Application.Features.OfficialExams.Common;
 using OralExamination.Application.Features.OfficialExams.DTOs;
+using OralExamination.Application.Features.QuestionBank.DTOs;
 using OralExamination.Domain.Enums;
 
 namespace OralExamination.Application.Features.OfficialExams.Queries.GetExamSetById;
@@ -52,15 +53,25 @@ public sealed class GetExamSetByIdQueryHandler(IApplicationDbContext context)
 
         var examSet = await context.ExamSets
             .AsNoTracking()
+            .AsSplitQuery()
             .Where(es => es.Id == request.ExamSetId)
             .Select(es => new ExamSetDto
             {
                 Id = es.Id,
                 AssignmentId = es.AssignmentId,
                 StructureId = es.StructureId,
+                StructureVersion = es.Structure.Version,
                 CourseId = es.CourseId,
                 CourseCode = es.Course.Code,
-                SessionId = es.SessionId,
+                SessionId = es.IsSampleSet
+                    ? (Guid?)null
+                    : (es.Assignment != null && es.Assignment.SessionId.HasValue
+                        ? es.Assignment.SessionId
+                        : es.SessionSets
+                            .Where(ss => ss.RevokedAt == null)
+                            .OrderByDescending(ss => ss.HandedOverAt)
+                            .Select(ss => (Guid?)ss.SessionId)
+                            .FirstOrDefault()),
                 CreatedBy = es.CreatedBy,
                 SetCode = es.SetCode,
                 Status = es.Status,
@@ -68,7 +79,11 @@ public sealed class GetExamSetByIdQueryHandler(IApplicationDbContext context)
                 ReviewNotes = es.ReviewNotes,
                 SubmittedAt = es.SubmittedAt,
                 ApprovedAt = es.ApprovedAt,
-                HandedOverAt = es.HandedOverAt,
+                HandedOverAt = es.SessionSets
+                    .Where(ss => ss.RevokedAt == null)
+                    .OrderByDescending(ss => ss.HandedOverAt)
+                    .Select(ss => (DateTime?)ss.HandedOverAt)
+                    .FirstOrDefault(),
                 GeneratedAt = es.GeneratedAt,
                 IsSampleSet = es.IsSampleSet,
                 IsActive = es.IsActive,
@@ -80,12 +95,36 @@ public sealed class GetExamSetByIdQueryHandler(IApplicationDbContext context)
                     {
                         QuestionId = esq.ExamQuestionId,
                         SourceQuestionId = esq.SourceQuestionId ?? esq.ExamQuestion.OriginQuestionId,
+                        StructureSlotId = esq.StructureSlotId,
+                        SectionId = esq.StructureSlot != null ? esq.StructureSlot.SectionId : null,
+                        SectionOrderIndex = esq.StructureSlot != null ? esq.StructureSlot.Section.OrderIndex : null,
+                        SectionTitle = esq.StructureSlot != null ? esq.StructureSlot.Section.Title : null,
+                        SlotOrderInSection = esq.StructureSlot != null ? esq.StructureSlot.SlotOrderInSection : null,
+                        QuestionTypeId = esq.ExamQuestion.QuestionTypeId,
+                        QuestionTypeName = null,
+                        ArchetypeCode = QuestionArchetype.OralStandard,
+                        MaxPoints = esq.StructureSlot != null ? esq.StructureSlot.MaxPoints : null,
                         Source = esq.ExamQuestion.Source,
                         IsBankQuestion = esq.IsBankQuestion,
                         KeyPoints = esq.ExamQuestion.KeyPoints,
                         SampleAnswer = esq.ExamQuestion.SampleAnswer,
                         ImageUrl = esq.ExamQuestion.ImageUrl,
                         ImageDescription = esq.ExamQuestion.ImageDescription,
+                        AudioObjectKey = esq.ExamQuestion.AudioObjectKey,
+                        HasAudio = esq.ExamQuestion.AudioObjectKey != null && esq.ExamQuestion.AudioObjectKey.Trim() != "",
+                        AuthoringConfigJson = esq.ExamQuestion.AuthoringConfigJson,
+                        ItemCount = esq.ExamQuestion.Items.Count(),
+                        Items = esq.ExamQuestion.Items
+                            .OrderBy(i => i.OrderIndex)
+                            .Select(i => new ExamQuestionItemDto(
+                                i.Id,
+                                i.OrderIndex,
+                                i.PromptText,
+                                i.ExpectedAnswer,
+                                i.ScoringNotes,
+                                i.InternalWeight,
+                                i.PromptTtsAudioKey))
+                            .ToList(),
                         RubricName = esq.ExamQuestion.Rubric.Name,
                         RubricDescription = esq.ExamQuestion.Rubric.Description,
                         TotalMaxScore = esq.ExamQuestion.Rubric.TotalMaxScore,
@@ -111,6 +150,49 @@ public sealed class GetExamSetByIdQueryHandler(IApplicationDbContext context)
             return Result<ExamSetDto>.Failure(OfficialExamErrors.ExamSetNotFound);
         }
 
+        var detailTypeIds = examSet.Questions
+            .Where(q => q.QuestionTypeId.HasValue && q.QuestionTypeId.Value != Guid.Empty)
+            .Select(q => q.QuestionTypeId!.Value)
+            .Distinct()
+            .ToList();
+        if (detailTypeIds.Count > 0)
+        {
+            var typeMeta = await context.CourseQuestionTypes
+                .AsNoTracking()
+                .Where(qt => detailTypeIds.Contains(qt.Id))
+                .ToDictionaryAsync(qt => qt.Id, qt => (qt.Name, qt.ArchetypeCode), cancellationToken);
+            foreach (var q in examSet.Questions)
+            {
+                if (q.QuestionTypeId.HasValue && typeMeta.TryGetValue(q.QuestionTypeId.Value, out var meta))
+                {
+                    q.QuestionTypeName = meta.Name;
+                    q.ArchetypeCode = meta.ArchetypeCode;
+                }
+            }
+        }
+
+        var sourceQuestionIds = examSet.Questions
+            .Where(q => q.SourceQuestionId.HasValue && q.SourceQuestionId.Value != Guid.Empty && q.SourceQuestionId.Value != q.QuestionId)
+            .Select(q => q.SourceQuestionId!.Value)
+            .Distinct()
+            .ToList();
+        if (sourceQuestionIds.Count > 0)
+        {
+            var sourceCurationById = await context.ExamQuestions
+                .AsNoTracking()
+                .Where(q => sourceQuestionIds.Contains(q.Id))
+                .ToDictionaryAsync(q => q.Id, q => q.BankCurationStatus, cancellationToken);
+            foreach (var q in examSet.Questions)
+            {
+                if (q.SourceQuestionId.HasValue
+                    && q.SourceQuestionId.Value != q.QuestionId
+                    && sourceCurationById.TryGetValue(q.SourceQuestionId.Value, out var srcCuration))
+                {
+                    q.BankCurationStatus = srcCuration;
+                }
+            }
+        }
+
         var canAccessCourse = await OfficialExamAuthorization.CanAccessCourseForExamSetAsync(
             context,
             examSet.CourseId,
@@ -130,7 +212,7 @@ public sealed class GetExamSetByIdQueryHandler(IApplicationDbContext context)
 
         if (isExamOfficer)
         {
-            if (examSet.Status != ExamSetStatus.HandedOver || examSet.IsSampleSet)
+            if (!examSet.HandedOverAt.HasValue || examSet.IsSampleSet)
             {
                 return Result<ExamSetDto>.Failure(OfficialExamErrors.Forbidden);
             }
@@ -142,6 +224,7 @@ public sealed class GetExamSetByIdQueryHandler(IApplicationDbContext context)
         }
         else if (isLecturer)
         {
+            // GV xem được mọi bộ đề do mình tạo (cả theo phân công lẫn chủ động assignmentId == null) + Đề mẫu đang hoạt động
             var canLecturerSee = examSet.CreatedBy == actor.Id
                 || (examSet.IsSampleSet && examSet.IsActive && examSet.Status != ExamSetStatus.Rejected);
             if (!canLecturerSee)
@@ -159,7 +242,7 @@ public sealed class GetExamSetByIdQueryHandler(IApplicationDbContext context)
             return Result<ExamSetDto>.Failure(OfficialExamErrors.ExamSetNotFound);
         }
 
-        if (isDeptHead && !examSet.IsSampleSet && examSet.Status == ExamSetStatus.Draft)
+        if (isDeptHead && !examSet.IsSampleSet && examSet.Status == ExamSetStatus.Draft && examSet.CreatedBy != actor.Id)
         {
             return Result<ExamSetDto>.Failure(OfficialExamErrors.Forbidden);
         }
@@ -172,8 +255,9 @@ public sealed class GetExamSetByIdQueryHandler(IApplicationDbContext context)
             isLecturer,
             cancellationToken);
 
-        if (isDeptHead && examSet.AssignmentId.HasValue)
+        if (isDeptHead && !examSet.IsSampleSet)
             examSet.Similarity = await ExamSimilarityRules.Report(context, examSet.Id, cancellationToken);
+
         return Result<ExamSetDto>.Success(examSet);
     }
 }

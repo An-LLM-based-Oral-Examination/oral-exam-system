@@ -80,26 +80,22 @@ public sealed class CreateExamStructureCommandHandler(IApplicationDbContext cont
                 $"VALIDATION: Số lượng bộ đề cần soạn (RequiredSetCount) phải nằm trong khoảng từ {ExamStructureBounds.MinRequiredSetCount} đến {ExamStructureBounds.MaxRequiredSetCount}.");
         }
 
-        var normalizedSlotDefinitions = "[]";
         if (!string.IsNullOrWhiteSpace(request.SlotDefinitions))
         {
-            var trimmedSlots = request.SlotDefinitions.Trim();
             try
             {
-                using var slotsDoc = JsonDocument.Parse(trimmedSlots);
-                if (slotsDoc.RootElement.ValueKind != JsonValueKind.Array)
+                using var doc = JsonDocument.Parse(request.SlotDefinitions.Trim());
+                if (doc.RootElement.ValueKind != JsonValueKind.Array)
                 {
                     return Result<ExamStructureDto>.Failure(
-                        "VALIDATION: Danh sách cấu hình vị trí câu hỏi (SlotDefinitions) phải là chuỗi JSON Array hợp lệ.");
+                        "VALIDATION: SlotDefinitions phải là mảng JSON hợp lệ.");
                 }
             }
             catch (JsonException)
             {
                 return Result<ExamStructureDto>.Failure(
-                    "VALIDATION: Danh sách cấu hình vị trí câu hỏi (SlotDefinitions) phải là chuỗi JSON Array hợp lệ.");
+                    "VALIDATION: SlotDefinitions phải là mảng JSON hợp lệ.");
             }
-
-            normalizedSlotDefinitions = trimmedSlots;
         }
 
         if (!string.IsNullOrWhiteSpace(request.BloomDistribution) &&
@@ -178,12 +174,13 @@ public sealed class CreateExamStructureCommandHandler(IApplicationDbContext cont
             CourseId = course.Id,
             CreatedBy = actor.Id,
             Name = request.Name.Trim(),
+            StructureKind = ExamStructureKind.Mock,
+            Version = 1,
             TotalQuestions = request.TotalQuestions,
             DurationMinutes = request.DurationMinutes,
             BloomDistribution = string.IsNullOrWhiteSpace(request.BloomDistribution)
                 ? "{}"
                 : request.BloomDistribution.Trim(),
-            SlotDefinitions = normalizedSlotDefinitions,
             RequiredSetCount = request.RequiredSetCount,
             IsActive = request.IsActive,
             CreatedAt = now
@@ -215,6 +212,10 @@ public sealed class CreateExamStructureCommandHandler(IApplicationDbContext cont
             structure.IsActive,
             structure.CreatedAt,
             structure.RequiredSetCount,
-            structure.SlotDefinitions));
+            "[]")
+        {
+            StructureKind = structure.StructureKind,
+            Version = structure.Version
+        });
     }
 }

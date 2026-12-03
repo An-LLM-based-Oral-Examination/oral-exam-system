@@ -45,7 +45,7 @@ public sealed class SearchAvailableClassesQueryHandler(IApplicationDbContext con
             .Include(c => c.Semester)
             .Include(c => c.Lecturer)
             .Include(c => c.CourseOffering)
-            .Where(c => c.IsActive && c.Course.IsActive && (c.CourseOffering == null || c.CourseOffering.IsEnabled))
+            .Where(c => c.IsActive && c.Course.IsActive && c.Semester.IsActive && (c.CourseOffering == null || c.CourseOffering.IsEnabled))
             .AsQueryable();
 
         if (request.CourseId.HasValue && request.CourseId.Value != Guid.Empty)

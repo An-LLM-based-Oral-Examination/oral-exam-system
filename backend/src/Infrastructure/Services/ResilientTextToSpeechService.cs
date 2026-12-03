@@ -66,6 +66,8 @@ public class ResilientTextToSpeechService : ITextToSpeechService
     private readonly bool _trackCooldown;
     private readonly TtsCacheStore _cache;
     private readonly long _maxCacheTotalBytes;
+    private readonly TimeSpan _googleTtsDefensiveTimeout;
+    private readonly TimeSpan _geminiDefensiveTimeout;
 
     [ActivatorUtilitiesConstructor]
     public ResilientTextToSpeechService(
@@ -102,6 +104,10 @@ public class ResilientTextToSpeechService : ITextToSpeechService
             ? SharedProductionCache
             : new TtsCacheStore();
         _maxCacheTotalBytes = ResolveMaxCacheTotalBytes(configuration);
+        _googleTtsDefensiveTimeout = OralExamination.Infrastructure.Resilience.ExternalDependencyResilience
+            .ResolveOuterDefensiveTimeout(configuration, OralExamination.Infrastructure.Resilience.ExternalDependency.GoogleTts);
+        _geminiDefensiveTimeout = OralExamination.Infrastructure.Resilience.ExternalDependencyResilience
+            .ResolveOuterDefensiveTimeout(configuration, OralExamination.Infrastructure.Resilience.ExternalDependency.Gemini);
     }
 
     public long CurrentCacheTotalBytes => _cache.TotalBytes;
@@ -636,33 +642,45 @@ public class ResilientTextToSpeechService : ITextToSpeechService
         var chunks = SplitIntoSentenceChunks(cleanedText, maxChunkLength: 180);
 
         using var combinedAudio = new MemoryStream();
+        using var totalTimeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        totalTimeoutCts.CancelAfter(_googleTtsDefensiveTimeout);
 
-        foreach (var chunk in chunks)
+        try
         {
-            var chunkTl = ContainsVietnameseDiacritics(chunk)
-                ? "vi"
-                : (!string.IsNullOrWhiteSpace(resolvedVoice) && resolvedVoice.StartsWith("en-", StringComparison.OrdinalIgnoreCase) ? "en" : tl);
-            var url = $"https://translate.googleapis.com/translate_tts?ie=UTF-8&tl={chunkTl}&client=tw-ob&ttsspeed={ttsSpeed}&q={Uri.EscapeDataString(chunk)}";
-            using var request = new HttpRequestMessage(HttpMethod.Get, url);
-            request.Headers.TryAddWithoutValidation(
-                "User-Agent",
-                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36");
-
-            using var response = await _httpClient.SendAsync(request, cancellationToken);
-            if (!response.IsSuccessStatusCode)
+            foreach (var chunk in chunks)
             {
-                var errorBody = await response.Content.ReadAsStringAsync(cancellationToken);
-                throw new HttpRequestException(
-                    $"Google Neural Translate TTS failed: {response.StatusCode} - {errorBody}",
-                    null,
-                    response.StatusCode);
-            }
+                var chunkTl = ContainsVietnameseDiacritics(chunk)
+                    ? "vi"
+                    : (!string.IsNullOrWhiteSpace(resolvedVoice) && resolvedVoice.StartsWith("en-", StringComparison.OrdinalIgnoreCase) ? "en" : tl);
+                var url = $"https://translate.googleapis.com/translate_tts?ie=UTF-8&tl={chunkTl}&client=tw-ob&ttsspeed={ttsSpeed}&q={Uri.EscapeDataString(chunk)}";
+                using var request = new HttpRequestMessage(HttpMethod.Get, url);
+                request.Headers.TryAddWithoutValidation(
+                    "User-Agent",
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36");
 
-            var chunkBytes = await response.Content.ReadAsByteArrayAsync(cancellationToken);
-            if (chunkBytes.Length > 0)
-            {
-                await combinedAudio.WriteAsync(chunkBytes, cancellationToken);
+                using var response = await _httpClient.SendAsync(request, totalTimeoutCts.Token);
+                if (!response.IsSuccessStatusCode)
+                {
+                    var errorBody = await response.Content.ReadAsStringAsync(totalTimeoutCts.Token);
+                    throw new HttpRequestException(
+                        $"Google Neural Translate TTS failed: {response.StatusCode} - {errorBody}",
+                        null,
+                        response.StatusCode);
+                }
+
+                var chunkBytes = await response.Content.ReadAsByteArrayAsync(totalTimeoutCts.Token);
+                if (chunkBytes.Length > 0)
+                {
+                    await combinedAudio.WriteAsync(chunkBytes, totalTimeoutCts.Token);
+                }
             }
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new HttpRequestException(
+                $"Google Neural Translate TTS exceeded its timeout budget ({(int)_googleTtsDefensiveTimeout.TotalSeconds}s).",
+                null,
+                System.Net.HttpStatusCode.RequestTimeout);
         }
 
         return combinedAudio.ToArray();
@@ -921,13 +939,37 @@ public class ResilientTextToSpeechService : ITextToSpeechService
             };
             request.Headers.TryAddWithoutValidation("x-goog-api-key", apiKey);
 
-            using var response = await _httpClient.SendAsync(request, cancellationToken);
-            var body = await response.Content.ReadAsStringAsync(cancellationToken);
-
-            if (!response.IsSuccessStatusCode)
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeoutCts.CancelAfter(_geminiDefensiveTimeout);
+            HttpResponseMessage response;
+            string body;
+            try
             {
-                lastException = new HttpRequestException($"Gemini Audio TTS failed: {response.StatusCode}", null, response.StatusCode);
-                continue;
+                response = await _httpClient.SendAsync(request, timeoutCts.Token);
+                using var ownedResponse = response;
+                body = await response.Content.ReadAsStringAsync(timeoutCts.Token);
+
+                if (!response.IsSuccessStatusCode)
+                {
+                    lastException = new HttpRequestException($"Gemini Audio TTS failed: {response.StatusCode}", null, response.StatusCode);
+                    if (response.StatusCode is System.Net.HttpStatusCode.Unauthorized
+                        or System.Net.HttpStatusCode.Forbidden
+                        || (response.StatusCode == System.Net.HttpStatusCode.BadRequest
+                            && (body.Contains("API_KEY_INVALID", StringComparison.OrdinalIgnoreCase)
+                                || body.Contains("API key not valid", StringComparison.OrdinalIgnoreCase))))
+                    {
+                        break;
+                    }
+                    continue;
+                }
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            {
+                lastException = new HttpRequestException(
+                    $"Gemini Audio TTS exceeded its timeout budget ({(int)_geminiDefensiveTimeout.TotalSeconds}s).",
+                    null,
+                    System.Net.HttpStatusCode.RequestTimeout);
+                break;
             }
 
             using var document = JsonDocument.Parse(body);

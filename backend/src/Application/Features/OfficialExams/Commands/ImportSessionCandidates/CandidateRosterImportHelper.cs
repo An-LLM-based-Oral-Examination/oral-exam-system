@@ -95,10 +95,11 @@ internal static class CandidateRosterImportEvaluator
             return Result<CandidateRosterEvaluation>.Failure($"NOT_FOUND: {OfficialExamErrors.SessionNotFound}");
         }
 
-        if (string.Equals(session.Status, "concluded", StringComparison.OrdinalIgnoreCase))
+        var normalizedSessionStatus = session.Status?.Trim().ToLowerInvariant() ?? "scheduled";
+        if (normalizedSessionStatus is "concluded" or "cancelled" or "grading" or "auditing")
         {
             return Result<CandidateRosterEvaluation>.Failure(
-                "CONFLICT: Không thể nhập hoặc thay đổi danh sách thí sinh cho kỳ thi đã kết thúc.");
+                "CONFLICT: Không thể nhập hoặc thay đổi danh sách thí sinh cho kỳ thi đã kết thúc, đã hủy hoặc đang trong giai đoạn chấm/hậu kiểm.");
         }
 
         var resolvedSemesterId = session.SemesterId;

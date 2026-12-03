@@ -153,8 +153,10 @@ public sealed class CompletePracticeSessionCommandHandler : IRequestHandler<Comp
             return Result.Success(); // Idempotent: nếu đã hoàn thành thì trả về thành công
         }
 
+        var completedAt = DateTime.UtcNow;
         session.Status = "completed";
-        session.CompletedAt = DateTime.UtcNow;
+        session.CompletedAt = completedAt;
+        session.LastActivityAt = completedAt;
         session.TotalScore = PracticeSessionTimeoutHelper.ComputeSessionTotalScore(session, session.Answers);
 
         await _context.SaveChangesAsync(cancellationToken);

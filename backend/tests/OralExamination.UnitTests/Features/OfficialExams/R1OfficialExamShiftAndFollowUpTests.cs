@@ -63,6 +63,7 @@ public class R1OfficialExamShiftAndFollowUpTests
         {
             Id = Guid.NewGuid(),
             CourseId = course.Id,
+            SemesterId = Guid.NewGuid(),
             Title = "Kỳ thi chính thức PRN231",
             ExamDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(5)),
             Status = "scheduled",
@@ -157,16 +158,20 @@ public class R1OfficialExamShiftAndFollowUpTests
         {
             Id = Guid.NewGuid(),
             CourseId = Guid.NewGuid(),
+            SemesterId = Guid.NewGuid(),
             Title = "Kỳ thi Lab",
-            ExamDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(2)),
-            HasFollowUp = false,
-            MaxFollowUpQuestions = 1
+            ExamDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(2))
         };
 
         context.Users.Add(deptHead);
         context.Courses.Add(new Course
         {
-            Id = session.CourseId, Code = "R1", Name = "Owned course", DepartmentHeadUserId = deptHead.Id
+            Id = session.CourseId,
+            Code = "R1",
+            Name = "Owned course",
+            DepartmentHeadUserId = deptHead.Id,
+            HasFollowUp = false,
+            MaxFollowUpQuestions = 1
         });
         context.OfficialExamSessions.Add(session);
         await context.SaveChangesAsync();
@@ -180,9 +185,9 @@ public class R1OfficialExamShiftAndFollowUpTests
         result.Value.HasFollowUp.Should().BeTrue();
         result.Value.MaxFollowUpQuestions.Should().Be(3);
 
-        var updated = await context.OfficialExamSessions.FindAsync(session.Id);
-        updated!.HasFollowUp.Should().BeTrue();
-        updated.MaxFollowUpQuestions.Should().Be(3);
+        var updatedCourse = await context.Courses.FindAsync(session.CourseId);
+        updatedCourse!.HasFollowUp.Should().BeTrue();
+        updatedCourse.MaxFollowUpQuestions.Should().Be(3);
     }
 
     [Fact(DisplayName = "R1-05: Cán bộ Khảo thí gọi cấu hình Follow-up bị từ chối Forbidden")]
@@ -202,6 +207,7 @@ public class R1OfficialExamShiftAndFollowUpTests
         {
             Id = Guid.NewGuid(),
             CourseId = Guid.NewGuid(),
+            SemesterId = Guid.NewGuid(),
             Title = "Kỳ thi Lab",
             ExamDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(2))
         };

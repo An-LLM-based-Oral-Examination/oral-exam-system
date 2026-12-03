@@ -1199,7 +1199,8 @@ public sealed class AdminHttpPipelineRbacTests : IDisposable
         yield return ["GET", "/api/v1/rubrics", null!];
         yield return ["GET", $"/api/v1/rubrics/{rubricId}", null!];
         yield return ["POST", "/api/v1/rubrics", "{}"];
-        yield return ["GET", $"/api/v1/flm/courses/{courseId}/syllabus", null!];
+        yield return ["POST", $"/api/v1/courses/{courseId}/question-types", "{\"name\":\"Test\"}"];
+        yield return ["PUT", $"/api/v1/courses/{courseId}/official-blueprint", "{}"];
 
         // MF-05 InClassShiftsController
         yield return ["GET", $"/api/v1/in-class-shifts/pool-stats?classId={classId}", null!];

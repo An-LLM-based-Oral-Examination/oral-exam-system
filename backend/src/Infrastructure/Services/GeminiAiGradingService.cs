@@ -445,10 +445,10 @@ BẮT BUỘC TRẢ VỀ ĐỊNH DẠNG JSON THUẦN TÚY (KHÔNG DÙNG MARKDOWN 
                 response?.Dispose();
                 response = null;
 
+                using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
                 await AiGradingBulkhead.WaitAsync(cancellationToken);
                 try
                 {
-                    using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
                     timeoutCts.CancelAfter(_geminiDefensiveTimeout);
                     using var requestMessage = new HttpRequestMessage(HttpMethod.Post, targetUrl)
                     {
@@ -485,6 +485,18 @@ BẮT BUỘC TRẢ VỀ ĐỊNH DẠNG JSON THUẦN TÚY (KHÔNG DÙNG MARKDOWN 
                 {
                     skipCurrentKey = true;
                     break;
+                }
+
+                if (response.StatusCode == System.Net.HttpStatusCode.BadRequest)
+                {
+                    var errorBody = await response.Content.ReadAsStringAsync(timeoutCts.Token);
+                    if (errorBody.Contains("API_KEY_INVALID", StringComparison.OrdinalIgnoreCase)
+                        || errorBody.Contains("API key not valid", StringComparison.OrdinalIgnoreCase))
+                    {
+                        lastError = $"Gemini API HTTP Error {response.StatusCode} (API_KEY_INVALID)";
+                        skipCurrentKey = true;
+                        break;
+                    }
                 }
             }
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)

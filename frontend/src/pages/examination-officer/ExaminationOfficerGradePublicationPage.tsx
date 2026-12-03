@@ -25,10 +25,42 @@ import { userMessage } from '@/lib/userMessage'
 import {
   formatEoTimeRange,
   getShiftStatusMeta,
+  getTicketStatusMeta,
 } from '@/components/examination-officer/eoFormatters'
 
 const REVIEWED_TICKET_STATUSES = new Set(['AUDITED', 'PUBLISHED'])
 const INCOMPLETE_TICKET_STATUSES = new Set(['SCHEDULED', 'IN_PROGRESS', 'SUBMITTED'])
+
+function isKioskAutoLockedPendingReview(item: AuditEvidenceItem): boolean {
+  return item.status.trim().toUpperCase() === 'LOCKED' && !item.isLocked
+}
+
+function getSubmissionGradingProgress(item: AuditEvidenceItem): {
+  graded: number
+  total: number
+} | null {
+  const subs = item.mainSubmissions
+  if (!subs || subs.length === 0) return null
+  const graded = subs.filter((sub) => sub.finalScore !== null || sub.aiScore !== null).length
+  return { graded, total: subs.length }
+}
+
+function hasCompleteTicketScore(item: AuditEvidenceItem): boolean {
+  const effectiveAi = item.ticketTotalAiScore ?? item.aiScore
+  const effectiveFinal = item.ticketTotalFinalScore ?? item.finalScore
+  if (item.isLocked && effectiveFinal !== null) {
+    return true
+  }
+  const progress = getSubmissionGradingProgress(item)
+  if (progress !== null) {
+    return progress.graded === progress.total
+  }
+  return effectiveAi !== null || effectiveFinal !== null
+}
+
+function formatScoreCell(value: number | null | undefined): string {
+  return typeof value === 'number' && Number.isFinite(value) ? value.toFixed(2) : '—'
+}
 
 export function ExaminationOfficerGradePublicationPage() {
   const { shiftId = '' } = useParams<{ shiftId: string }>()
@@ -43,6 +75,7 @@ export function ExaminationOfficerGradePublicationPage() {
   const [referenceNowMs, setReferenceNowMs] = useState(() => Date.now())
   const loadEpochRef = useRef(0)
   const prevShiftIdRef = useRef(shiftId)
+  const actionPendingRef = useRef(false)
 
   const load = useCallback(async () => {
     const epoch = ++loadEpochRef.current
@@ -83,6 +116,7 @@ export function ExaminationOfficerGradePublicationPage() {
         prevShiftIdRef.current = shiftId
         setPublished(null)
         setCertificateHash(null)
+        setConfirmPublishOpen(false)
         setShift(null)
         setEvidence([])
       }
@@ -95,7 +129,8 @@ export function ExaminationOfficerGradePublicationPage() {
   }, [shiftId, load])
 
   const executePublish = async () => {
-    if (busy || !shiftId) return
+    if (actionPendingRef.current || busy || !shiftId) return
+    actionPendingRef.current = true
     setBusy(true)
     setError('')
     try {
@@ -110,11 +145,14 @@ export function ExaminationOfficerGradePublicationPage() {
       toast.error(message)
       setConfirmPublishOpen(false)
     } finally {
+      actionPendingRef.current = false
       setBusy(false)
     }
   }
 
   const download = async (kind: 'excel' | 'pdf') => {
+    if (actionPendingRef.current || busy || !shiftId) return
+    actionPendingRef.current = true
     setBusy(true)
     setError('')
     try {
@@ -138,6 +176,7 @@ export function ExaminationOfficerGradePublicationPage() {
     } catch (downloadError) {
       setError(userMessage(downloadError, 'Không tải được báo cáo.'))
     } finally {
+      actionPendingRef.current = false
       setBusy(false)
     }
   }
@@ -158,15 +197,23 @@ export function ExaminationOfficerGradePublicationPage() {
     [evidence],
   )
 
-  const ungradedCount = useMemo(
+  const kioskAutoLockedPendingCount = useMemo(
+    () => evidence.filter((item) => isKioskAutoLockedPendingReview(item)).length,
+    [evidence],
+  )
+
+  const pendingAiGradingCount = useMemo(
     () =>
       evidence.filter(
         (item) =>
-          INCOMPLETE_TICKET_STATUSES.has(item.status.toUpperCase()) ||
-          (item.aiScore === null && item.finalScore === null),
+          !isKioskAutoLockedPendingReview(item) &&
+          (INCOMPLETE_TICKET_STATUSES.has(item.status.toUpperCase()) ||
+            !hasCompleteTicketScore(item)),
       ).length,
     [evidence],
   )
+
+  const ungradedCount = pendingAiGradingCount + kioskAutoLockedPendingCount
 
   const isAlreadyPublished = useMemo(() => {
     if (published) return true
@@ -191,20 +238,32 @@ export function ExaminationOfficerGradePublicationPage() {
         reasons.push('Ca thi đang diễn ra và chưa tới giờ kết thúc.')
       }
     }
-    if (ungradedCount > 0) {
-      reasons.push(`Còn ${ungradedCount} bài thi chưa hoàn tất chấm AI.`)
+    if (pendingAiGradingCount > 0) {
+      reasons.push(`Còn ${pendingAiGradingCount} bài thi chưa hoàn tất chấm AI.`)
+    }
+    if (kioskAutoLockedPendingCount > 0) {
+      reasons.push(
+        `Còn ${kioskAutoLockedPendingCount} vé bị Kiosk tự khóa do vi phạm chưa được đình chỉ hoặc hậu kiểm.`,
+      )
     }
     if (unresolvedSuspiciousCount > 0) {
       reasons.push(`Còn ${unresolvedSuspiciousCount} bài nghi ngờ chưa được Giám khảo hậu kiểm.`)
     }
     return reasons
-  }, [referenceNowMs, shift, ungradedCount, unresolvedSuspiciousCount])
+  }, [
+    kioskAutoLockedPendingCount,
+    pendingAiGradingCount,
+    referenceNowMs,
+    shift,
+    unresolvedSuspiciousCount,
+  ])
 
   const canPublish =
     !busy &&
     !loading &&
     !isAlreadyPublished &&
     evidence.length > 0 &&
+    ungradedCount === 0 &&
     publishBlockedReasons.length === 0
 
   return (
@@ -235,7 +294,12 @@ export function ExaminationOfficerGradePublicationPage() {
         <button
           type="button"
           onClick={() => void download('excel')}
-          disabled={busy}
+          disabled={busy || loading || !isAlreadyPublished}
+          title={
+            !isAlreadyPublished
+              ? 'Chỉ xuất được biên bản Excel sau khi đã công bố điểm ca thi.'
+              : undefined
+          }
           className={ds.outlineButton}
         >
           <Download className="size-4" /> Xuất Excel
@@ -243,7 +307,12 @@ export function ExaminationOfficerGradePublicationPage() {
         <button
           type="button"
           onClick={() => void download('pdf')}
-          disabled={busy}
+          disabled={busy || loading || !isAlreadyPublished}
+          title={
+            !isAlreadyPublished
+              ? 'Chỉ xuất được biên bản PDF ký số sau khi đã công bố điểm ca thi.'
+              : undefined
+          }
           className={ds.outlineButton}
         >
           <Download className="size-4" /> Xuất PDF
@@ -267,7 +336,7 @@ export function ExaminationOfficerGradePublicationPage() {
           <Link
             to={`/verify/grades/${encodeURIComponent(certificateHash)}`}
             target="_blank"
-            rel="noreferrer"
+            rel="noopener noreferrer"
             className="rounded-lg border border-emerald-600 bg-white px-3 py-1.5 text-xs font-bold text-[#146c54] hover:bg-[#f0fdf4]"
           >
             Xác thực chứng thư QR →
@@ -339,42 +408,77 @@ export function ExaminationOfficerGradePublicationPage() {
           }
         />
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[760px] text-left text-sm">
+          <table className="w-full min-w-[960px] text-left text-sm">
             <thead className="bg-[#F4FBFD] text-xs font-bold text-[#1E3A5F] uppercase">
               <tr>
                 <th className="px-5 py-3">Sinh viên</th>
+                <th className="px-5 py-3">Trạng thái</th>
                 <th className="px-5 py-3">Điểm AI</th>
                 <th className="px-5 py-3">Điểm cuối</th>
                 <th className="px-5 py-3">Khóa điểm</th>
                 <th className="px-5 py-3">Kiểm tra</th>
+                <th className="px-5 py-3">Lý do nghi ngờ</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#CBD8E6]">
-              {evidence.map((item) => (
-                <tr key={`${item.ticketId}-${item.questionId ?? 'summary'}`}>
-                  <td className="px-5 py-3 font-semibold text-[#0F2854]">
-                    {item.studentCode} · {item.fullName}
-                  </td>
-                  <td className="px-5 py-3 font-medium text-[#1E3A5F]">{item.aiScore ?? '—'}</td>
-                  <td className="px-5 py-3 font-semibold text-[#0F2854]">
-                    {item.finalScore ?? '—'}
-                  </td>
-                  <td className="px-5 py-3">
-                    {item.isLocked ? (
-                      <span className={ds.successChip}>Đã khóa</span>
-                    ) : (
-                      <span className={ds.infoChip}>Chưa khóa</span>
-                    )}
-                  </td>
-                  <td className="px-5 py-3">
-                    {item.isSuspicious ? (
-                      <span className={ds.dangerChip}>Nghi ngờ</span>
-                    ) : (
-                      <span className={ds.successChip}>Bình thường</span>
-                    )}
-                  </td>
-                </tr>
-              ))}
+              {evidence.map((item) => {
+                const isAutoLocked = isKioskAutoLockedPendingReview(item)
+                const ticketStatusMeta = getTicketStatusMeta(item.status)
+                const progress = getSubmissionGradingProgress(item)
+                const displayedAiScore = item.ticketTotalAiScore ?? item.aiScore
+                const displayedFinalScore = item.ticketTotalFinalScore ?? item.finalScore
+                return (
+                  <tr key={`${item.ticketId}-${item.questionId ?? 'summary'}`}>
+                    <td className="px-5 py-3 font-semibold text-[#0F2854]">
+                      <span>
+                        {item.studentCode} · {item.fullName}
+                      </span>
+                      {progress && progress.total > 1 ? (
+                        <span
+                          className={
+                            progress.graded < progress.total
+                              ? 'mt-0.5 block text-[11px] font-semibold text-[#8a5511]'
+                              : 'mt-0.5 block text-[11px] font-medium text-[#1E3A5F]'
+                          }
+                        >
+                          {progress.graded}/{progress.total} câu đã chấm
+                        </span>
+                      ) : null}
+                    </td>
+                    <td className="px-5 py-3 whitespace-nowrap">
+                      <span className={isAutoLocked ? ds.dangerChip : ticketStatusMeta.chipClass}>
+                        {isAutoLocked ? 'Kiosk tự khóa' : ticketStatusMeta.label}
+                      </span>
+                    </td>
+                    <td className="px-5 py-3 font-mono font-medium text-[#1E3A5F] tabular-nums">
+                      {formatScoreCell(displayedAiScore)}
+                    </td>
+                    <td className="px-5 py-3 font-mono font-semibold text-[#0F2854] tabular-nums">
+                      {formatScoreCell(displayedFinalScore)}
+                    </td>
+                    <td className="px-5 py-3 whitespace-nowrap">
+                      {item.isLocked ? (
+                        <span className={ds.successChip}>Đã khóa</span>
+                      ) : (
+                        <span className={ds.infoChip}>Chưa khóa</span>
+                      )}
+                    </td>
+                    <td className="px-5 py-3 whitespace-nowrap">
+                      {item.isSuspicious ? (
+                        <span className={ds.dangerChip}>Nghi ngờ</span>
+                      ) : (
+                        <span className={ds.successChip}>Bình thường</span>
+                      )}
+                    </td>
+                    <td
+                      className="max-w-[260px] truncate px-5 py-3 text-xs font-medium text-[#1E3A5F]"
+                      title={item.suspiciousReason ?? undefined}
+                    >
+                      {item.suspiciousReason || '—'}
+                    </td>
+                  </tr>
+                )
+              })}
             </tbody>
           </table>
         </div>

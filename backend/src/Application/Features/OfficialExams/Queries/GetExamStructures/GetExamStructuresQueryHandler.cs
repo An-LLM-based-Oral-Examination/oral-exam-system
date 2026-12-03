@@ -148,7 +148,13 @@ public sealed class GetExamStructuresQueryHandler(IApplicationDbContext context)
             .ToListAsync(cancellationToken);
 
         var structureIds = items.Select(x => x.Id).ToList();
-        var scopes = await _context.ExamStructureClos.AsNoTracking().Where(x => structureIds.Contains(x.StructureId)).ToListAsync(cancellationToken);
+        var slotClos = structureIds.Count == 0
+            ? []
+            : await _context.ExamStructureSlots.AsNoTracking()
+                .Where(x => structureIds.Contains(x.StructureId) && x.CloId.HasValue)
+                .Select(x => new { x.StructureId, CloId = x.CloId!.Value })
+                .Distinct()
+                .ToListAsync(cancellationToken);
         var dtos = items.Select(e => new ExamStructureDto(
             e.Id,
             e.CourseId,
@@ -161,9 +167,15 @@ public sealed class GetExamStructuresQueryHandler(IApplicationDbContext context)
             e.IsActive,
             e.CreatedAt,
             e.RequiredSetCount,
-            string.IsNullOrWhiteSpace(e.SlotDefinitions) ? "[]" : e.SlotDefinitions) {
-                EasyCount = e.EasyCount, MediumCount = e.MediumCount, HardCount = e.HardCount,
-                CloIds = scopes.Where(x => x.StructureId == e.Id).Select(x => x.CloId).ToList() }).ToList();
+            "[]")
+        {
+            EasyCount = e.EasyCount,
+            MediumCount = e.MediumCount,
+            HardCount = e.HardCount,
+            CloIds = slotClos.Where(x => x.StructureId == e.Id).Select(x => x.CloId).ToList(),
+            StructureKind = e.StructureKind,
+            Version = e.Version
+        }).ToList();
 
         return Result<List<ExamStructureDto>>.Success(dtos);
     }

@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'react'
-import { CalendarDays, LoaderCircle, RefreshCw, Search, UserRoundMinus, UserRoundPlus, UsersRound, X } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { CalendarDays, Check, LoaderCircle, RefreshCw, Search, UserRoundMinus, UserRoundPlus, UsersRound, X } from 'lucide-react'
 import { EmptyState } from '@/components/common/EmptyState'
 import { RosterDate } from '@/components/common/RosterDate'
 import { FilterDropMenu } from '@/components/common/FilterDropMenu'
@@ -7,6 +7,8 @@ import { FieldError } from '@/components/common/formField'
 import { fieldLabelClass } from '@/components/common/formFieldClasses'
 import { useAuth } from '@/hooks/useAuth'
 import { SEARCH_DELAY_MS } from '@/hooks/useSearchInput'
+import { pickCurrentSemester } from '@/lib/semester'
+import { classService } from '@/services/class.service'
 import { lecturerAssignmentService as service } from '@/services/lecturerAssignment.service'
 import type {
   AssignedLecturer,
@@ -19,7 +21,9 @@ import { ds } from '@/design/system'
 import { cn } from '@/lib/utils'
 import { userMessage } from '@/lib/userMessage'
 
-type PendingChange = { kind: 'add' | 'remove'; lecturer: LecturerDirectoryItem }
+type PendingChange =
+  | { kind: 'add'; lecturers: LecturerDirectoryItem[] }
+  | { kind: 'remove'; lecturer: LecturerDirectoryItem }
 
 function normalizeSearchText(value: string) {
   return value
@@ -64,35 +68,43 @@ export function DepartmentLecturerAssignmentPage({
     error: string
   } | null>(null)
   const [directoryRetry, setDirectoryRetry] = useState(0)
+  const [remoteRetry, setRemoteRetry] = useState(0)
   const [remoteSearchState, setRemoteSearchState] = useState<{
     offeringId: string
     query: string
+    retry: number
     items: LecturerDirectoryItem[]
     error: string
   } | null>(null)
-  const [selectedLecturerId, setSelectedLecturerId] = useState('')
+  const [selectedLecturers, setSelectedLecturers] = useState<Record<string, LecturerDirectoryItem>>({})
   const [pending, setPending] = useState<PendingChange | null>(null)
   const [addOpen, setAddOpen] = useState(false)
   const [loading, setLoading] = useState(true)
   const [loadingAssignments, setLoadingAssignments] = useState(true)
   const [saving, setSaving] = useState(false)
+  const savingRef = useRef(false)
   const [error, setError] = useState('')
+  const [addError, setAddError] = useState('')
   const [notice, setNotice] = useState('')
   const [reload, setReload] = useState(0)
 
   useEffect(() => {
     if (!allowed) return
     const controller = new AbortController()
-    void service
-      .offerings(controller.signal)
-      .then((rows) => {
+    void Promise.all([
+      service.offerings(controller.signal),
+      classService.listSemesters().catch(() => []),
+    ])
+      .then(([rows, semesterList]) => {
         if (controller.signal.aborted) return
         const enabled = rows.filter((row) => row.isOfferingEnabled && (!courseId || row.courseId === courseId))
         setOfferings(enabled)
+        const enabledSemesterIds = new Set(enabled.map((row) => row.semesterId))
+        const matchingSemesters = semesterList.filter((item) => enabledSemesterIds.has(item.id))
+        const preferredSemesterId =
+          pickCurrentSemester(matchingSemesters, false)?.id ?? enabled[0]?.semesterId ?? ''
         setSemesterId((current) =>
-          enabled.some((row) => row.semesterId === current)
-            ? current
-            : (enabled[0]?.semesterId ?? ''),
+          enabled.some((row) => row.semesterId === current) ? current : preferredSemesterId,
         )
       })
       .catch((failure) => {
@@ -171,6 +183,7 @@ export function DepartmentLecturerAssignmentPage({
             setRemoteSearchState({
               offeringId: effectiveOfferingId,
               query: trimmedSearch,
+              retry: remoteRetry,
               items: rows,
               error: '',
             })
@@ -181,6 +194,7 @@ export function DepartmentLecturerAssignmentPage({
             setRemoteSearchState({
               offeringId: effectiveOfferingId,
               query: trimmedSearch,
+              retry: remoteRetry,
               items: [],
               error: userMessage(failure, 'Không tìm được giảng viên.'),
             })
@@ -191,7 +205,7 @@ export function DepartmentLecturerAssignmentPage({
       window.clearTimeout(timer)
       controller.abort()
     }
-  }, [allowed, addOpen, delay, effectiveOfferingId, trimmedSearch])
+  }, [allowed, addOpen, delay, effectiveOfferingId, remoteRetry, trimmedSearch])
 
   const loadingDirectory =
     addOpen && Boolean(effectiveOfferingId) && directoryState?.key !== directoryKey
@@ -200,7 +214,8 @@ export function DepartmentLecturerAssignmentPage({
   const matchedRemote =
     trimmedSearch.length >= 2 &&
     remoteSearchState?.offeringId === effectiveOfferingId &&
-    remoteSearchState.query === trimmedSearch
+    remoteSearchState.query === trimmedSearch &&
+    remoteSearchState.retry === remoteRetry
       ? remoteSearchState
       : null
   const searching =
@@ -216,15 +231,41 @@ export function DepartmentLecturerAssignmentPage({
       ? matchedRemote.items
       : directoryItems.filter((candidate) => matchesLecturerQuery(candidate, trimmedSearch))
   const available = sourceCandidates.filter((candidate) => !activeIds.has(candidate.id))
-  const selected = available.find((row) => row.id === selectedLecturerId)
+  const selectedList = Object.values(selectedLecturers).filter((row) => !activeIds.has(row.id))
+  const selectedIds = new Set(selectedList.map((row) => row.id))
+  const allVisibleSelected = available.length > 0 && available.every((row) => selectedIds.has(row.id))
   const disabled = saving || loadingAssignments || !!error
+
+  function toggleLecturer(row: LecturerDirectoryItem) {
+    setSelectedLecturers((current) => {
+      if (Object.hasOwn(current, row.id)) {
+        const next = { ...current }
+        delete next[row.id]
+        return next
+      }
+      return { ...current, [row.id]: row }
+    })
+  }
+
+  function toggleAllVisible() {
+    setSelectedLecturers((current) => {
+      const next = { ...current }
+      if (allVisibleSelected) {
+        for (const row of available) delete next[row.id]
+      } else {
+        for (const row of available) next[row.id] = row
+      }
+      return next
+    })
+  }
 
   function closeAddDialog() {
     setAddOpen(false)
     setLookup({ search: '', delay: SEARCH_DELAY_MS })
     setDirectoryState(null)
     setRemoteSearchState(null)
-    setSelectedLecturerId('')
+    setSelectedLecturers({})
+    setAddError('')
   }
 
   function resetSelection() {
@@ -233,10 +274,11 @@ export function DepartmentLecturerAssignmentPage({
     setDirectoryState(null)
     setRemoteSearchState(null)
     setLookup({ search: '', delay: SEARCH_DELAY_MS })
-    setSelectedLecturerId('')
+    setSelectedLecturers({})
     setPending(null)
     setNotice('')
     setError('')
+    setAddError('')
   }
 
   function refresh() {
@@ -246,33 +288,42 @@ export function DepartmentLecturerAssignmentPage({
   }
 
   async function confirmChange() {
-    if (!pending || !effectiveOfferingId || saving) return
+    if (!pending || !effectiveOfferingId || saving || savingRef.current) return
     const ids = assigned.map((row) => row.lecturerId)
     const next =
       pending.kind === 'add'
-        ? [...ids, pending.lecturer.id]
+        ? [...new Set([...ids, ...pending.lecturers.map((row) => row.id)])]
         : ids.filter((id) => id !== pending.lecturer.id)
+    savingRef.current = true
     setSaving(true)
-    setError('')
+    if (pending.kind === 'add') setAddError('')
+    else setError('')
     try {
       const result = await service.sync(effectiveOfferingId, next)
       setAssigned(result.lecturers.filter((row) => row.isActive))
       onAssignmentsChanged?.()
-      setNotice(
-        `${pending.kind === 'add' ? 'Đã phân công' : 'Đã gỡ phân công'} ${pending.lecturer.fullName}.`,
-      )
+      if (pending.kind === 'add') {
+        setNotice(
+          pending.lecturers.length === 1
+            ? `Đã phân công ${pending.lecturers[0].fullName}.`
+            : `Đã phân công ${pending.lecturers.length} giảng viên.`,
+        )
+      } else {
+        setNotice(`Đã gỡ phân công ${pending.lecturer.fullName}.`)
+      }
       setPending(null)
-      setSelectedLecturerId('')
+      setSelectedLecturers({})
       if (pending.kind === 'add') closeAddDialog()
     } catch (failure) {
-      setError(
-        userMessage(
-          failure,
-          'Không lưu được phân công. Vui lòng tải lại danh sách trước khi thử lại.',
-        ),
+      const message = userMessage(
+        failure,
+        'Không lưu được phân công. Vui lòng tải lại danh sách trước khi thử lại.',
       )
+      if (pending.kind === 'add') setAddError(message)
+      else setError(message)
       setPending(null)
     } finally {
+      savingRef.current = false
       setSaving(false)
     }
   }
@@ -311,7 +362,7 @@ export function DepartmentLecturerAssignmentPage({
           <LoaderCircle className="size-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />
           Đang tải môn phụ trách…
         </p>
-      ) : offerings.length === 0 ? (
+      ) : error && offerings.length === 0 ? null : offerings.length === 0 ? (
         <EmptyState icon={CalendarDays} title={courseId ? 'Môn học chưa được mở trong học kỳ nào' : 'Chưa có môn được mở thuộc phạm vi phụ trách.'} />
       ) : (
         <>
@@ -327,21 +378,25 @@ export function DepartmentLecturerAssignmentPage({
               <button
                 type="button"
                 className={ds.primaryButton}
-                disabled={saving || loadingAssignments || !selected}
-                onClick={() => selected && setPending({ kind: 'add', lecturer: selected })}
+                disabled={saving || loadingAssignments || selectedList.length === 0}
+                onClick={() =>
+                  selectedList.length > 0 && setPending({ kind: 'add', lecturers: selectedList })
+                }
               >
                 <UserRoundPlus className="size-3.5" aria-hidden="true" />
-                Thêm giảng viên
+                {selectedList.length > 1
+                  ? `Thêm ${selectedList.length} giảng viên`
+                  : 'Thêm giảng viên'}
               </button>
             </DialogFooter>}
           >
             <div className="space-y-3">
-            {error && (
+            {addError && (
               <div
                 role="alert"
                 className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-800"
               >
-                {error}
+                {addError}
               </div>
             )}
             <label className="block">
@@ -359,7 +414,6 @@ export function DepartmentLecturerAssignmentPage({
                   setLookup({ search: nextValue, delay: SEARCH_DELAY_MS })
                   if (nextTrimmed !== trimmedSearch) {
                     setRemoteSearchState(null)
-                    setSelectedLecturerId('')
                   }
                 }}
                 onKeyDown={(event) => {
@@ -386,7 +440,6 @@ export function DepartmentLecturerAssignmentPage({
                   onClick={() => {
                     setLookup({ search: '', delay: SEARCH_DELAY_MS })
                     setRemoteSearchState(null)
-                    setSelectedLecturerId('')
                   }}
                 >
                   <X className="size-4" aria-hidden="true" />
@@ -397,7 +450,18 @@ export function DepartmentLecturerAssignmentPage({
             {searchError && (
               <div role="alert" className="space-y-2">
                 <FieldError message={searchError} />
-                {!matchedRemote && directoryError && (
+                {matchedRemote?.error ? (
+                  <button
+                    type="button"
+                    className={ds.outlineButton}
+                    onClick={() => {
+                      setRemoteSearchState(null)
+                      setRemoteRetry((n) => n + 1)
+                    }}
+                  >
+                    Thử lại
+                  </button>
+                ) : !matchedRemote && directoryError ? (
                   <button
                     type="button"
                     className={ds.outlineButton}
@@ -405,7 +469,7 @@ export function DepartmentLecturerAssignmentPage({
                   >
                     Thử lại
                   </button>
-                )}
+                ) : null}
               </div>
             )}
             {loadingDirectory ? (
@@ -413,32 +477,69 @@ export function DepartmentLecturerAssignmentPage({
                 <LoaderCircle className="size-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />
                 Đang tải danh sách giảng viên khả dụng…
               </p>
-            ) : available.length > 0 ? (
+            ) : searchError ? null : available.length > 0 ? (
               <div className="space-y-2">
-                <p className="text-xs font-semibold text-[#1E3A5F]">
-                  Chọn từ danh sách bên dưới ({available.length} giảng viên chưa phân công)
-                </p>
-                <div role="listbox" aria-label="Giảng viên phù hợp" className="max-h-56 space-y-1.5 overflow-y-auto">
-                  {available.map((row) => (
-                    <button
-                      key={row.id}
-                      type="button"
-                      role="option"
-                      aria-label={`${row.fullName} — ${row.email}`}
-                      aria-selected={selectedLecturerId === row.id}
-                      disabled={saving || loadingAssignments}
-                      onClick={() => setSelectedLecturerId(row.id)}
-                      className={cn(
-                        'w-full rounded-xl border px-3 py-2.5 text-left transition',
-                        selectedLecturerId === row.id
-                          ? 'border-[#4988C4] bg-[#E7F3FB]'
-                          : 'border-[#7290B0] bg-[#F8FBFD] hover:border-[#4988C4]',
-                      )}
-                    >
-                      <span className="block text-sm font-bold text-[#0F2854]">{row.fullName}</span>
-                      <span className="block text-xs [overflow-wrap:anywhere] text-[#1E3A5F]">{row.email}</span>
-                    </button>
-                  ))}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-xs font-semibold text-[#1E3A5F]">
+                    Chọn từ danh sách bên dưới ({available.length} giảng viên chưa phân công)
+                    {selectedList.length > 0 ? ` · Đã chọn ${selectedList.length}` : ''}
+                  </p>
+                  <button
+                    type="button"
+                    disabled={saving || loadingAssignments}
+                    onClick={toggleAllVisible}
+                    className="inline-flex items-center gap-1 rounded-lg border border-[#4988C4] bg-[#F4FBFD] px-2.5 py-1 text-xs font-bold text-[#1C4D8D] transition hover:bg-[#E7F3FB] disabled:opacity-50"
+                  >
+                    {allVisibleSelected ? (
+                      <X className="size-3.5" aria-hidden="true" />
+                    ) : (
+                      <Check className="size-3.5" aria-hidden="true" />
+                    )}
+                    {allVisibleSelected ? 'Bỏ chọn tất cả' : 'Chọn tất cả'}
+                  </button>
+                </div>
+                <div
+                  role="listbox"
+                  aria-multiselectable="true"
+                  aria-label="Giảng viên phù hợp"
+                  className="max-h-56 space-y-1.5 overflow-y-auto"
+                >
+                  {available.map((row) => {
+                    const checked = selectedIds.has(row.id)
+                    return (
+                      <button
+                        key={row.id}
+                        type="button"
+                        role="option"
+                        aria-label={`${row.fullName} — ${row.email}`}
+                        aria-selected={checked}
+                        disabled={saving || loadingAssignments}
+                        onClick={() => toggleLecturer(row)}
+                        className={cn(
+                          'flex w-full items-center gap-3 rounded-xl border px-3 py-2.5 text-left transition',
+                          checked
+                            ? 'border-[#4988C4] bg-[#E7F3FB]'
+                            : 'border-[#7290B0] bg-[#F8FBFD] hover:border-[#4988C4]',
+                        )}
+                      >
+                        <span
+                          aria-hidden="true"
+                          className={cn(
+                            'grid size-4.5 shrink-0 place-items-center rounded border transition',
+                            checked
+                              ? 'border-[#1C4D8D] bg-[#1C4D8D] text-white'
+                              : 'border-[#7290B0] bg-white text-transparent',
+                          )}
+                        >
+                          <Check className="size-3" />
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span className="block text-sm font-bold text-[#0F2854]">{row.fullName}</span>
+                          <span className="block text-xs [overflow-wrap:anywhere] text-[#1E3A5F]">{row.email}</span>
+                        </span>
+                      </button>
+                    )
+                  })}
                 </div>
               </div>
             ) : !searching && !searchError ? (
@@ -481,6 +582,7 @@ export function DepartmentLecturerAssignmentPage({
                     options={semesters.map(([value, label]) => ({ value, label }))}
                     disabled={saving}
                     onChange={(value) => {
+                      if (value === semesterId) return
                       resetSelection()
                       setSemesterId(value)
                       onSemesterChange?.(value)
@@ -498,6 +600,7 @@ export function DepartmentLecturerAssignmentPage({
                     options={visibleOfferings.map((row) => ({ value: row.courseOfferingId, label: `${row.courseCode} — ${row.courseName}` }))}
                     disabled={saving}
                     onChange={(value) => {
+                      if (value === effectiveOfferingId) return
                       resetSelection()
                       setOfferingId(value)
                     }}
@@ -515,7 +618,7 @@ export function DepartmentLecturerAssignmentPage({
             <div className={cn(ds.sectionBody, !loadingAssignments && assigned.length > 0 && 'py-0 sm:py-0')}>
             {loadingAssignments ? (
               <p role="status">Đang tải phân công…</p>
-            ) : assigned.length === 0 ? (
+            ) : error && assigned.length === 0 ? null : assigned.length === 0 ? (
               <EmptyState icon={UsersRound} title="Chưa phân công giảng viên cho môn trong học kỳ này."
                 action={<button type="button" className={ds.primaryButton} disabled={disabled} onClick={() => setAddOpen(true)}>
                   <UserRoundPlus className="size-4" aria-hidden="true" /> Thêm phân công
@@ -564,7 +667,13 @@ export function DepartmentLecturerAssignmentPage({
       {pending && (
         <ConfirmDialog
           title={pending.kind === 'add' ? 'Xác nhận phân công' : 'Xác nhận gỡ phân công'}
-          message={`${pending.lecturer.fullName} — ${offering?.courseCode}, ${offering?.semesterCode}. ${pending.kind === 'add' ? 'Giảng viên sẽ được cấp quyền trên môn trong học kỳ này.' : 'Gỡ phân công chỉ thu hồi quyền trên môn trong học kỳ này; dữ liệu lớp và bài chấm được giữ lại.'}`}
+          message={
+            pending.kind === 'add'
+              ? pending.lecturers.length === 1
+                ? `${pending.lecturers[0].fullName} — ${offering?.courseCode}, ${offering?.semesterCode}. Giảng viên sẽ được cấp quyền trên môn trong học kỳ này.`
+                : `Phân công ${pending.lecturers.length} giảng viên (${pending.lecturers.map((l) => l.fullName).join(', ')}) — ${offering?.courseCode}, ${offering?.semesterCode}. Các giảng viên sẽ được cấp quyền trên môn trong học kỳ này.`
+              : `${pending.lecturer.fullName} — ${offering?.courseCode}, ${offering?.semesterCode}. Gỡ phân công chỉ thu hồi quyền trên môn trong học kỳ này; dữ liệu lớp và bài chấm được giữ lại.`
+          }
           confirmLabel="Xác nhận"
           cancelLabel="Hủy"
           pending={saving}

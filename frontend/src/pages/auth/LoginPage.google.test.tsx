@@ -5,6 +5,8 @@ import { LoginPage } from './LoginPage'
 const mocks = vi.hoisted(() => ({
   challenge: vi.fn(),
   initialize: vi.fn(),
+  renderButton: vi.fn(),
+  isLoaded: vi.fn(),
   googleLogin: vi.fn(),
   passwordLogin: vi.fn(),
   navigate: vi.fn(),
@@ -23,8 +25,9 @@ vi.mock('@/hooks/useAuth', () => ({
 }))
 vi.mock('@/services/auth.service', () => ({ authService: { createGoogleChallenge: mocks.challenge, getCurrentUser: () => null } }))
 vi.mock('@/services/googleAuth.service', () => ({ googleAuthManager: {
-  isLoaded: () => true, initialize: mocks.initialize,
-  renderButton: (element: HTMLElement) => { element.replaceChildren(document.createElement('span')) },
+  isLoaded: () => mocks.isLoaded(),
+  initialize: mocks.initialize,
+  renderButton: (element: HTMLElement, options?: Record<string, string | number>) => mocks.renderButton(element, options),
 } }))
 vi.mock('react-router-dom', () => ({ useNavigate: () => mocks.navigate }))
 vi.mock('@/components/common/toastStore', () => ({ toast: { error: vi.fn(), info: vi.fn() } }))
@@ -32,7 +35,19 @@ vi.mock('./LoginThreeScene', () => ({ LoginThreeScene: () => null }))
 
 beforeEach(() => {
   vi.stubEnv('VITE_GOOGLE_CLIENT_ID', 'qa-client')
-  mocks.challenge.mockReset(); mocks.initialize.mockReset(); mocks.googleLogin.mockReset(); mocks.passwordLogin.mockReset(); mocks.navigate.mockReset()
+  mocks.challenge.mockReset()
+  mocks.initialize.mockReset()
+  mocks.renderButton.mockReset()
+  mocks.isLoaded.mockReset()
+  mocks.googleLogin.mockReset()
+  mocks.passwordLogin.mockReset()
+  mocks.navigate.mockReset()
+  mocks.isLoaded.mockReturnValue(true)
+  mocks.initialize.mockReturnValue(true)
+  mocks.renderButton.mockImplementation((element: HTMLElement) => {
+    element.replaceChildren(document.createElement('span'))
+    return true
+  })
   mocks.authState.isAuthenticated = false
   mocks.authState.isLoading = false
   mocks.authState.user = null
@@ -95,5 +110,29 @@ describe('Google login challenge UI', () => {
     await waitFor(() =>
       expect(mocks.navigate).toHaveBeenCalledWith('/change-password', { replace: true }),
     )
+  })
+
+  it('shows friendly Vietnamese fallback with zero console errors when GIS initialize fails offline', async () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    mocks.initialize.mockReturnValue(false)
+
+    render(<LoginPage />)
+
+    expect(
+      await screen.findByText('Đăng nhập Google hiện tạm không khả dụng trên môi trường này.'),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Đăng nhập' })).toBeEnabled()
+    expect(errorSpy).not.toHaveBeenCalled()
+    errorSpy.mockRestore()
+  })
+
+  it('falls back cleanly when GIS renderButton returns false', async () => {
+    mocks.renderButton.mockReturnValue(false)
+
+    render(<LoginPage />)
+
+    expect(
+      await screen.findByText('Đăng nhập Google hiện tạm không khả dụng trên môi trường này.'),
+    ).toBeInTheDocument()
   })
 })

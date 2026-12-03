@@ -174,6 +174,7 @@ public sealed class OfficialSubmissionTransactionTests(PostgresFixture fixture)
         await using var seed = database.CreateContext();
         var data = await TestData.OfficialAsync(seed);
         data.Ticket.Shift.IsExamPublished = true;
+        data.Ticket.Shift.Status = OralExamination.Application.Features.OfficialExams.ExamShiftWindow.InProgress;
         data.Ticket.DeviceId = boundDeviceId;
         data.Ticket.DeviceLockedAt = DateTime.UtcNow;
         data.Ticket.DeviceSessionTokenHash = OralExamination.Application.Features.OfficialExams.Common.OfficialExamDeviceGuard.HashSessionToken(sessionToken);

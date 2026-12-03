@@ -240,23 +240,6 @@ public static class DatabaseReadinessCoordinator
                     }
                 }
 
-                var reviewSeedConfig = configuration["Database:EnableTask04ReviewSeed"]
-                    ?? configuration["DATABASE_ENABLE_TASK04_REVIEW_SEED"];
-                var shouldSeedTask04Review = bool.TryParse(reviewSeedConfig, out var parsedReviewSeed) && parsedReviewSeed;
-                if (environment.IsDevelopment() && shouldSeedTask04Review)
-                {
-                    try
-                    {
-                        logger.LogInformation("Running isolated Task 04 review fixture...");
-                        await Task04ReviewDataSeeder.SeedAsync(context);
-                        logger.LogInformation("Task 04 review fixture is ready.");
-                    }
-                    catch (Exception ex)
-                    {
-                        logger.LogWarning(ex, "Task 04 review fixture could not be created; continuing API startup.");
-                    }
-                }
-
                 // Final Schema Health Check Probe
                 try
                 {

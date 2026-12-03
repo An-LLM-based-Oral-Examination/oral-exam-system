@@ -27,12 +27,18 @@ public sealed class UpdateOfficialExamSessionCommandValidator : AbstractValidato
             .Must(date => date != default)
             .WithMessage("Ngày thi không được để trống.");
 
-        RuleFor(command => command.ExamInputMode)
-            .Must(mode => ExamInputMode.All.Contains(mode ?? string.Empty))
-            .WithMessage("Phương thức làm bài chỉ được là VoiceOnly hoặc VoiceWithTranscriptEdit.");
+        When(command => !string.IsNullOrWhiteSpace(command.ExamInputMode), () =>
+        {
+            RuleFor(command => command.ExamInputMode)
+                .Must(mode => ExamInputMode.All.Contains(mode!.Trim()))
+                .WithMessage("Phương thức làm bài chỉ được là VoiceOnly hoặc VoiceWithTranscriptEdit.");
+        });
 
-        RuleFor(command => command.TranscriptBufferSeconds)
-            .InclusiveBetween(OfficialExamRules.MinTranscriptBufferSeconds, OfficialExamRules.MaxTranscriptBufferSeconds)
-            .WithMessage("Thời gian đệm phải từ 10 đến 300 giây.");
+        When(command => command.TranscriptBufferSeconds != 0, () =>
+        {
+            RuleFor(command => command.TranscriptBufferSeconds)
+                .InclusiveBetween(OfficialExamRules.MinTranscriptBufferSeconds, OfficialExamRules.MaxTranscriptBufferSeconds)
+                .WithMessage("Thời gian đệm phải từ 10 đến 300 giây.");
+        });
     }
 }

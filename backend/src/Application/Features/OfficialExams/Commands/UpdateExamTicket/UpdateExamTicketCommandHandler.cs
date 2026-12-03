@@ -168,6 +168,8 @@ public sealed class UpdateExamTicketCommandHandler : IRequestHandler<UpdateExamT
 
         var ticket = await _context.StudentExamTickets
             .Include(t => t.LecturerAudit)
+            .Include(t => t.SessionSet)
+                .ThenInclude(ss => ss!.ExamSet)
             .FirstOrDefaultAsync(t => t.Id == request.TicketId, cancellationToken);
 
         if (ticket is null)
@@ -204,10 +206,11 @@ public sealed class UpdateExamTicketCommandHandler : IRequestHandler<UpdateExamT
             return Result<ExamTicketResponse>.Failure($"NOT_FOUND: {OfficialExamErrors.SessionNotFound}");
         }
 
-        if (string.Equals(session.Status, "concluded", StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(session.Status, "concluded", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(session.Status, "cancelled", StringComparison.OrdinalIgnoreCase))
         {
             return Result<ExamTicketResponse>.Failure(
-                "CONFLICT: Đợt thi đã kết thúc, không thể đổi ghế hoặc chuyển phòng.");
+                "CONFLICT: Đợt thi đã kết thúc hoặc đã hủy, không thể đổi ghế hoặc chuyển phòng.");
         }
 
         if (sourceShift.IsExamPublished
@@ -355,16 +358,8 @@ public sealed class UpdateExamTicketCommandHandler : IRequestHandler<UpdateExamT
 
         if (!isRoomChange && resolvedSeatNumber == ticket.SeatNumber)
         {
-            var unchangedExamSetCode = ticket.ExamSetId.HasValue
-                ? await _context.ExamSets
-                    .AsNoTracking()
-                    .Where(es => es.Id == ticket.ExamSetId.Value)
-                    .Select(es => es.SetCode)
-                    .FirstOrDefaultAsync(cancellationToken)
-                : null;
-
             return Result<ExamTicketResponse>.Success(
-                AssignExamTicketCommandHandler.ToResponse(ticket, unchangedExamSetCode));
+                AssignExamTicketCommandHandler.ToResponse(ticket));
         }
 
         var oldValues = JsonSerializer.Serialize(new
@@ -372,47 +367,45 @@ public sealed class UpdateExamTicketCommandHandler : IRequestHandler<UpdateExamT
             ticket.ShiftId,
             RoomLab = sourceShift.RoomLab,
             ticket.SeatNumber,
-            ticket.ExamSetId
+            ticket.SessionSetId
         });
 
-        Guid? resolvedExamSetId = ticket.ExamSetId;
-        if (isRoomChange && ticket.ExamSetId.HasValue)
+        Guid? resolvedSessionSetId = ticket.SessionSetId;
+        Guid? resolvedExamSetId = ticket.SessionSet?.ExamSetId;
+        string? resolvedExamSetCode = ticket.SessionSet?.ExamSet?.SetCode;
+
+        if (isRoomChange && ticket.SessionSetId.HasValue)
         {
-            var examSetConflictsInTarget = await _context.StudentExamTickets
+            var sessionSetConflictsInTarget = await _context.StudentExamTickets
                 .AsNoTracking()
                 .AnyAsync(
                     t => t.ShiftId == targetShift.Id
                         && t.Id != ticket.Id
-                        && t.ExamSetId == ticket.ExamSetId.Value,
+                        && t.SessionSetId == ticket.SessionSetId.Value,
                     cancellationToken);
 
-            if (examSetConflictsInTarget)
+            if (sessionSetConflictsInTarget)
             {
-                resolvedExamSetId = await AssignExamTicketCommandHandler.TryResolveHandedOverExamSetIdAsync(
+                var replacement = await AssignExamTicketCommandHandler.TryResolveHandedOverSessionSetAsync(
                     _context,
                     targetShift,
                     cancellationToken);
+                resolvedSessionSetId = replacement?.Id;
+                resolvedExamSetId = replacement?.ExamSetId;
+                resolvedExamSetCode = replacement?.ExamSet?.SetCode;
             }
         }
 
-        var resolvedExamSetCode = resolvedExamSetId.HasValue
-            ? await _context.ExamSets
-                .AsNoTracking()
-                .Where(es => es.Id == resolvedExamSetId.Value)
-                .Select(es => es.SetCode)
-                .FirstOrDefaultAsync(cancellationToken)
-            : null;
-
         ticket.ShiftId = targetShift.Id;
         ticket.SeatNumber = resolvedSeatNumber;
-        ticket.ExamSetId = resolvedExamSetId;
+        ticket.SessionSetId = resolvedSessionSetId;
 
         var newValues = JsonSerializer.Serialize(new
         {
             ticket.ShiftId,
             RoomLab = targetShift.RoomLab,
             ticket.SeatNumber,
-            ticket.ExamSetId
+            ticket.SessionSetId
         });
 
         _context.AuditLogs.Add(new AuditLog
@@ -430,6 +423,6 @@ public sealed class UpdateExamTicketCommandHandler : IRequestHandler<UpdateExamT
         await _context.SaveChangesAsync(cancellationToken);
 
         return Result<ExamTicketResponse>.Success(
-            AssignExamTicketCommandHandler.ToResponse(ticket, resolvedExamSetCode));
+            AssignExamTicketCommandHandler.ToResponse(ticket, resolvedExamSetId, resolvedExamSetCode));
     }
 }

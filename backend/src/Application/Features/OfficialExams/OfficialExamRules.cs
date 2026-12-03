@@ -22,4 +22,9 @@ public static class OfficialExamRules
     public const int WindowBlurLockThreshold = 4;
     public const int FollowUpGradingDeferralSeconds = 60;
     public const int FollowUpInFlightLeaseExtensionSeconds = 90;
+    public const int SectionSubmissionGraceSeconds = 5;
+    public const int SlotSubmissionGraceSeconds = 5;
+    public const int FollowUpCutoffSeconds = 15;
+    public const int KioskMediaPreCacheUrlLifetimeMinutes = 5;
+    public const int MaxWrittenAnswerLength = 50_000;
 }

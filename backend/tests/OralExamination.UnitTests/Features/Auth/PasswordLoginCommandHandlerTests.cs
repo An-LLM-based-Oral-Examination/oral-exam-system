@@ -363,6 +363,86 @@ public class PasswordLoginCommandHandlerTests
         (await context.RefreshTokens.CountAsync()).Should().Be(1);
     }
 
+    [Theory]
+    [InlineData("pbkdf2-sha256.0.AAAAAAAAAAAAAAAAAAAAAA==.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=")]
+    [InlineData("pbkdf2-sha256.-10.AAAAAAAAAAAAAAAAAAAAAA==.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=")]
+    [InlineData("pbkdf2-sha256.210000.AAAAAAAAAAAAAAAAAAAAAA==.")]
+    [InlineData("pbkdf2-sha256.210000..AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=")]
+    public void Pbkdf2PasswordHasher_Verify_RejectsNonPositiveIterationsAndEmptySaltOrKey(string malformedHash)
+    {
+        _hasher.Verify("AnyPassword1!", malformedHash).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Handle_PrefersExactEmailMatchDeterministically_AndRejectsAmbiguousCrossDomainFallback()
+    {
+        await using var context = CreateDbContext();
+        var sharedFe = new User
+        {
+            Id = Guid.NewGuid(),
+            Email = "shared@fe.edu.vn",
+            Username = "shared_fe",
+            FullName = "Shared FE",
+            Role = UserRole.Lecturer,
+            PasswordHash = _hasher.Hash("SharedPass-1!"),
+            IsActive = true
+        };
+        var sharedUsername = new User
+        {
+            Id = Guid.NewGuid(),
+            Email = "shared.other@gmail.com",
+            Username = "shared",
+            FullName = "Shared Username",
+            Role = UserRole.Lecturer,
+            PasswordHash = _hasher.Hash("SharedPass-2!"),
+            IsActive = true
+        };
+        var exactEmailUser = new User
+        {
+            Id = Guid.NewGuid(),
+            Email = "exact.match@fpt.edu.vn",
+            Username = "exactuser_a",
+            FullName = "Exact Email User",
+            Role = UserRole.Lecturer,
+            PasswordHash = _hasher.Hash("ExactPass-A1!"),
+            IsActive = true
+        };
+        var collidingUsernameUser = new User
+        {
+            Id = Guid.NewGuid(),
+            Email = "other.user@fpt.edu.vn",
+            Username = "exact.match@fpt.edu.vn",
+            FullName = "Colliding Username User",
+            Role = UserRole.Lecturer,
+            PasswordHash = _hasher.Hash("ExactPass-B1!"),
+            IsActive = true
+        };
+        context.Users.AddRange(sharedFe, sharedUsername, collidingUsernameUser, exactEmailUser);
+        await context.SaveChangesAsync();
+
+        var guard = new LoginAttemptGuard(new LoginProtectionOptions { FailedAttemptLimit = 1, LockoutSeconds = 60 });
+        var handler = new PasswordLoginCommandHandler(
+            context,
+            _hasher,
+            new RecordingIssuer(),
+            new PasswordLoginCommandValidator(),
+            guard);
+
+        var ambiguousResult = await handler.Handle(
+            new PasswordLoginCommand("shared@fpt.edu.vn", "SharedPass-1!"),
+            CancellationToken.None);
+        ambiguousResult.IsSuccess.Should().BeFalse();
+        ambiguousResult.Error.Should().Be(AuthErrors.AccountNotFound);
+        guard.RemainingLockout(sharedFe.Id).Should().Be(TimeSpan.Zero);
+        guard.RemainingLockout(sharedUsername.Id).Should().Be(TimeSpan.Zero);
+
+        var exactResult = await handler.Handle(
+            new PasswordLoginCommand("exact.match@fpt.edu.vn", "ExactPass-A1!"),
+            CancellationToken.None);
+        exactResult.IsSuccess.Should().BeTrue();
+        exactResult.Value.User.Id.Should().Be(exactEmailUser.Id);
+    }
+
     private sealed class LoginTestClock : TimeProvider
     {
         public DateTimeOffset Now { get; set; } = DateTimeOffset.UtcNow;

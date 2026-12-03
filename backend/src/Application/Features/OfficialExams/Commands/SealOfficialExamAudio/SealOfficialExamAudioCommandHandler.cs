@@ -51,15 +51,26 @@ public sealed class SealOfficialExamAudioCommandHandler(
             return Result<OfficialExamAudioSealResponse>.Failure(OfficialExamErrors.TicketNotInProgress);
         }
 
+        var preNowUtc = DateTime.UtcNow;
         var preShift = await context.RealExamSessionShifts
             .AsNoTracking()
             .FirstOrDefaultAsync(s => s.Id == preTicket.ShiftId, cancellationToken);
         if (preShift is not null)
         {
-            var preShiftWindowError = ExamShiftWindow.ValidateActiveSubmissionWindow(preShift, DateTime.UtcNow);
+            var preShiftWindowError = ExamShiftWindow.ValidateActiveSubmissionWindow(preShift, preNowUtc);
             if (preShiftWindowError is not null)
             {
                 return Result<OfficialExamAudioSealResponse>.Failure(preShiftWindowError);
+            }
+        }
+
+        if (!preTicket.AudioVerifiedAt.HasValue && preTicket.ExamDeadlineUtc.HasValue)
+        {
+            var preEffectiveExamDeadline = TicketSectionClockHelper.ResolveEffectiveExamDeadline(preTicket, preShift)
+                ?? TicketSectionClockHelper.AsUtc(preTicket.ExamDeadlineUtc.Value);
+            if (preNowUtc > preEffectiveExamDeadline.AddSeconds(OfficialExamRules.SectionSubmissionGraceSeconds))
+            {
+                return Result<OfficialExamAudioSealResponse>.Failure(OfficialExamErrors.SectionLocked);
             }
         }
 
@@ -154,15 +165,26 @@ public sealed class SealOfficialExamAudioCommandHandler(
                     return Result<OfficialExamAudioSealResponse>.Failure(OfficialExamErrors.TicketNotInProgress);
                 }
 
+                var nowUtc = DateTime.UtcNow;
                 var shift = await context.RealExamSessionShifts
                     .AsNoTracking()
                     .FirstOrDefaultAsync(s => s.Id == ticket.ShiftId, ct);
                 if (shift is not null)
                 {
-                    var shiftWindowError = ExamShiftWindow.ValidateActiveSubmissionWindow(shift, DateTime.UtcNow);
+                    var shiftWindowError = ExamShiftWindow.ValidateActiveSubmissionWindow(shift, nowUtc);
                     if (shiftWindowError is not null)
                     {
                         return Result<OfficialExamAudioSealResponse>.Failure(shiftWindowError);
+                    }
+                }
+
+                if (!ticket.AudioVerifiedAt.HasValue && ticket.ExamDeadlineUtc.HasValue)
+                {
+                    var effectiveExamDeadline = TicketSectionClockHelper.ResolveEffectiveExamDeadline(ticket, shift)
+                        ?? TicketSectionClockHelper.AsUtc(ticket.ExamDeadlineUtc.Value);
+                    if (nowUtc > effectiveExamDeadline.AddSeconds(OfficialExamRules.SectionSubmissionGraceSeconds))
+                    {
+                        return Result<OfficialExamAudioSealResponse>.Failure(OfficialExamErrors.SectionLocked);
                     }
                 }
 

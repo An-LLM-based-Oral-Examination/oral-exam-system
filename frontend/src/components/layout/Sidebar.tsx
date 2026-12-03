@@ -1,5 +1,5 @@
 import { PortalSidebar, PortalSidebarBrand, PortalSidebarFooter } from '@/components/layout/PortalChrome'
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { NavLink, useLocation } from 'react-router-dom'
 import {
   AlertTriangle,
@@ -19,6 +19,7 @@ import {
   LayoutDashboard,
   PanelLeftClose,
   PanelLeftOpen,
+  ShieldCheck,
   SlidersHorizontal,
   UsersRound,
   X,
@@ -69,6 +70,11 @@ const PORTAL_NAVIGATION: Record<CanonicalRole, InstructorNavigationItem[]> = {
     icon: TimerReset,
   },
   {
+    label: 'Phòng thi thật',
+    path: '/exam',
+    icon: ShieldCheck,
+  },
+  {
     label: 'Kết quả',
     path: '/results',
     icon: BarChart3,
@@ -77,7 +83,7 @@ const PORTAL_NAVIGATION: Record<CanonicalRole, InstructorNavigationItem[]> = {
   Instructor: [
     { label: 'Tổng quan', path: ROUTE_PATHS.lecturer.dashboard, icon: LayoutDashboard, end: true },
     { label: 'Quản lý lớp học', path: ROUTE_PATHS.lecturer.classes, icon: UsersRound },
-    { label: 'Câu hỏi luyện tập', path: ROUTE_PATHS.lecturer.questionBank, icon: BookOpenCheck, end: true },
+    { label: 'Ngân hàng câu hỏi', path: ROUTE_PATHS.lecturer.questionBank, icon: BookOpenCheck, end: true },
     { label: 'Soạn đề thi', path: '/lecturer/exam-authoring', icon: FilePenLine },
     { label: 'Hậu kiểm thi thật', path: ROUTE_PATHS.lecturer.audit, icon: FileCheck2 },
     { label: 'Chấm phúc khảo', path: ROUTE_PATHS.lecturer.appeals, icon: ClipboardCheck },
@@ -85,6 +91,7 @@ const PORTAL_NAVIGATION: Record<CanonicalRole, InstructorNavigationItem[]> = {
   DepartmentHead: [
     { label: 'Tổng quan', path: ROUTE_PATHS.departmentHead.dashboard, icon: LayoutDashboard, end: true },
     { label: 'Quản lý môn học', path: ROUTE_PATHS.departmentHead.courses, icon: BookOpen },
+    { label: 'Phân công GV', path: '/department-head/lecturer-assignments', icon: UsersRound },
     { label: 'Quản lý câu hỏi', path: ROUTE_PATHS.departmentHead.questionReview, icon: BookOpenCheck },
     { label: 'Chuẩn bị đề thi', path: '/department-head/exam-structures', icon: ClipboardList },
   ],
@@ -136,6 +143,11 @@ const ADMIN_NAV_GROUPS: readonly AdminNavGroup[] = [
 export function Sidebar({ collapsed, mobileOpen, onCollapse, onMobileClose }: SidebarProps) {
   const location = useLocation()
   const { user } = useAuth()
+  const [isDesktop, setIsDesktop] = useState(() =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(min-width: 768px)').matches
+      : true,
+  )
   const portalRole = user ? canonicalRole(user.role) : null
   const visibleNavigation = portalRole ? PORTAL_NAVIGATION[portalRole] : []
   const portalTitle =
@@ -148,6 +160,21 @@ export function Sidebar({ collapsed, mobileOpen, onCollapse, onMobileClose }: Si
           : portalRole === 'ExaminationOfficer'
             ? 'Cổng Khảo thí'
             : 'Cổng giảng viên'
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const mediaQuery =
+      typeof window.matchMedia === 'function' ? window.matchMedia('(min-width: 768px)') : null
+    const syncMatches = () => setIsDesktop(mediaQuery ? mediaQuery.matches : window.innerWidth >= 768)
+    syncMatches()
+    mediaQuery?.addEventListener('change', syncMatches)
+    window.addEventListener('resize', syncMatches)
+    return () => {
+      mediaQuery?.removeEventListener('change', syncMatches)
+      window.removeEventListener('resize', syncMatches)
+    }
+  }, [])
+
   useEffect(() => {
     if (!mobileOpen) return
 
@@ -164,11 +191,16 @@ export function Sidebar({ collapsed, mobileOpen, onCollapse, onMobileClose }: Si
     }
   }, [mobileOpen, onMobileClose])
 
+  const isSidebarHidden = !isDesktop && !mobileOpen
+
   return (
     <>
       <button
         type="button"
         aria-label="Đóng menu điều hướng"
+        aria-hidden={!mobileOpen}
+        tabIndex={mobileOpen ? 0 : -1}
+        disabled={!mobileOpen}
         className={cn(
           'fixed inset-0 z-40 bg-[#0F2854]/55 backdrop-blur-[2px] transition-opacity motion-reduce:transition-none md:hidden',
           mobileOpen ? 'pointer-events-auto opacity-100' : 'pointer-events-none opacity-0',
@@ -178,9 +210,11 @@ export function Sidebar({ collapsed, mobileOpen, onCollapse, onMobileClose }: Si
 
       <PortalSidebar
         aria-label="Điều hướng portal"
+        aria-hidden={isSidebarHidden || undefined}
+        inert={isSidebarHidden || undefined}
         className={cn(
           collapsed ? 'md:w-20' : 'md:w-[220px] xl:w-[240px]',
-          mobileOpen ? 'translate-x-0' : '-translate-x-full',
+          mobileOpen ? 'translate-x-0 transition-transform duration-200 ease-out' : '-translate-x-full',
         )}
       >
         <PortalSidebarBrand>
@@ -308,7 +342,7 @@ export function Sidebar({ collapsed, mobileOpen, onCollapse, onMobileClose }: Si
             type="button"
             onClick={onCollapse}
             className={cn(
-              'hidden min-h-10 w-full items-center justify-center gap-2 rounded-xl border border-[#4988C4] bg-[#D7F1F8] text-xs font-semibold text-[#0F2854] transition motion-reduce:transition-none hover:border-[#1C4D8D] hover:bg-[#c5e8f3] focus-visible:outline-2 focus-visible:outline-[#1C4D8D] md:flex',
+              'hidden min-h-11 w-full items-center justify-center gap-2 rounded-xl border border-[#4988C4] bg-[#D7F1F8] text-xs font-semibold text-[#0F2854] transition motion-reduce:transition-none hover:border-[#1C4D8D] hover:bg-[#c5e8f3] focus-visible:outline-2 focus-visible:outline-[#1C4D8D] md:flex',
               !collapsed && 'justify-between px-3',
             )}
             aria-label={collapsed ? 'Mở rộng thanh điều hướng' : 'Thu gọn thanh điều hướng'}

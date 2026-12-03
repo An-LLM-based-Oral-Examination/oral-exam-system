@@ -1,7 +1,8 @@
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MemoryRouter } from 'react-router-dom'
 import { StudentDashboardPage } from '../StudentDashboardPage'
+import apiClient from '@/services/api.client'
 import { studentOverviewService } from '@/services/studentOverview.service'
 import { classService } from '@/services/class.service'
 import { mockExamService } from '@/services/mockExam.service'
@@ -20,6 +21,12 @@ vi.mock('@/hooks/useAuth', () => ({
   }),
 }))
 
+vi.mock('@/services/api.client', () => ({
+  default: {
+    get: vi.fn(),
+  },
+}))
+
 vi.mock('@/services/studentOverview.service', () => ({
   studentOverviewService: {
     getCourses: vi.fn(),
@@ -32,6 +39,7 @@ vi.mock('@/services/studentOverview.service', () => ({
 vi.mock('@/services/class.service', () => ({
   classService: {
     listMyClasses: vi.fn(),
+    listSemesters: vi.fn(),
   },
 }))
 
@@ -92,16 +100,33 @@ describe('StudentDashboardPage (Shared Portal UI)', () => {
   beforeEach(() => {
     vi.mocked(studentOverviewService.getCourses).mockResolvedValue([mockCourse])
     vi.mocked(classService.listMyClasses).mockResolvedValue([mockMyClass])
+    vi.mocked(classService.listSemesters).mockResolvedValue([
+      {
+        id: 'sem-1',
+        code: 'FA26',
+        name: 'Học kỳ Thu 2026',
+        startDate: '2026-09-01',
+        endDate: '2026-12-31',
+        isActive: true,
+      },
+    ])
     vi.mocked(studentOverviewService.getPracticeHistory).mockResolvedValue(mockPracticeHistory)
-    vi.mocked(studentOverviewService.getOfficialExamTickets).mockResolvedValue([])
     vi.mocked(inClassShiftService.listStudentShifts).mockResolvedValue([])
-    vi.mocked(studentOverviewService.getMockExamQuota).mockResolvedValue({
-      courseId: 'course-1',
-      usedCount: 1,
-      remainingCount: 2,
-      maxDailyQuota: 3,
-      canStartExam: true,
-    })
+    vi.mocked(apiClient.get).mockResolvedValue({
+      data: {
+        officialExamTickets: [],
+        courseQuotas: [
+          {
+            courseId: 'course-1',
+            courseCode: 'PRN231',
+            courseName: 'Xây dựng dịch vụ Web với .NET',
+            maxMockExamsPerDay: 3,
+            usedMockExamsToday: 1,
+            remainingMockExamsToday: 2,
+          },
+        ],
+      },
+    } as never)
     vi.mocked(mockExamService.getHistory).mockResolvedValue({
       items: [],
       pageIndex: 1,
@@ -116,30 +141,71 @@ describe('StudentDashboardPage (Shared Portal UI)', () => {
     vi.resetAllMocks()
   })
 
-  it('renders student welcome banner and 3 overview KPI cards', async () => {
+  it('renders student welcome banner with active semester, 3 KPI cards, and zero N+1 quota calls', async () => {
     render(
       <MemoryRouter>
         <StudentDashboardPage />
       </MemoryRouter>,
     )
 
-    expect(await screen.findByText(/Trần Sinh Viên/)).toBeInTheDocument()
+    expect(await screen.findByText('Học kỳ Thu 2026')).toBeInTheDocument()
+    expect(screen.getByText(/Trần Sinh Viên/)).toBeInTheDocument()
     expect(screen.getByText('Lớp đã tham gia')).toBeInTheDocument()
-    expect(screen.getByText('Phiên luyện tập hoàn tất')).toBeInTheDocument()
-    expect(screen.getByText('Điểm trung bình tích lũy')).toBeInTheDocument()
+    expect(screen.getByText('Phiên đã hoàn tất')).toBeInTheDocument()
+    expect(screen.getByText('2/3 lượt thi thử còn lại hôm nay')).toBeInTheDocument()
+    expect(screen.getByText('Điểm trung bình')).toBeInTheDocument()
     expect(screen.getByText('8.5')).toBeInTheDocument()
+    expect(studentOverviewService.getMockExamQuota).not.toHaveBeenCalled()
+    expect(apiClient.get).toHaveBeenCalledWith('/student/dashboard')
   })
 
-  it('renders recent completed activities and result link', async () => {
+  it('renders recent completed activities including finalized in-class myFinalScore and result link', async () => {
+    vi.mocked(inClassShiftService.listStudentShifts).mockResolvedValue([
+      {
+        id: 'shift-finalized-1',
+        classId: 'class-1',
+        className: 'PRN231 - SE1701',
+        courseCode: 'PRN231',
+        title: 'Kiểm tra cuối chương 1',
+        description: 'Vấn đáp trên lớp',
+        status: 'FINALIZED',
+        isLocked: true,
+        startTime: '2026-11-16T08:00:00Z',
+        durationMinutes: 45,
+        examDurationMinutes: 15,
+        questionCount: 3,
+        hasFollowUp: false,
+        maxFollowUpQuestions: 0,
+        isAutoPublishGrades: false,
+        questionPoolMode: 'ALL_COURSE_BANK',
+        selectedDifficulties: ['medium'],
+        selectedCloIds: [],
+        passwordRotationSeconds: 300,
+        gracePeriodSeconds: 60,
+        joinedCount: 20,
+        submittedCount: 20,
+        createdAt: '2026-11-15T00:00:00Z',
+        myParticipationStatus: 'FINALIZED',
+        myJoinedAt: '2026-11-16T08:05:00Z',
+        myFinalScore: 8.25,
+      },
+    ])
+
     render(
       <MemoryRouter>
         <StudentDashboardPage />
       </MemoryRouter>,
     )
 
-    expect(await screen.findByText('Bài đã làm gần đây')).toBeInTheDocument()
+    expect(await screen.findByText('8.25 / 10')).toBeInTheDocument()
+    expect(screen.getByText('Bài đã làm gần đây')).toBeInTheDocument()
     expect(screen.getByText('Luyện từng câu')).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: /Xem chi tiết cho/ })).toBeInTheDocument()
+    expect(
+      screen.getByRole('link', { name: /Xem chi tiết cho Kiểm tra cuối chương 1/ }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('link', { name: /Xem chi tiết cho Xây dựng dịch vụ Web với \.NET/ }),
+    ).toBeInTheDocument()
   })
 
   it('renders active upcoming shifts with entry CTA and in-progress mock exam resume card', async () => {
@@ -225,29 +291,34 @@ describe('StudentDashboardPage (Shared Portal UI)', () => {
     expect(screen.queryByLabelText('Lịch thi chính thức')).not.toBeInTheDocument()
   })
 
-  it('renders official exam card with /exam link when student has an active official ticket', async () => {
-    vi.mocked(studentOverviewService.getOfficialExamTickets).mockResolvedValue([
-      {
-        ticketId: 'ticket-official-1',
-        courseCode: 'PRN231',
-        courseName: 'Xây dựng dịch vụ Web với .NET',
-        shiftName: 'Ca 1 · Thi cuối kỳ FE',
-        roomLab: 'AL-R301',
-        startTime: '2026-11-25T08:00:00Z',
-        seatNumber: 7,
-        status: 'SCHEDULED',
+  it('renders official exam card with /exam link and avoids duplicate Phòng prefix', async () => {
+    vi.mocked(apiClient.get).mockResolvedValue({
+      data: {
+        courseQuotas: [],
+        officialExamTickets: [
+          {
+            ticketId: 'ticket-official-1',
+            courseCode: 'PRN231',
+            courseName: 'Xây dựng dịch vụ Web với .NET',
+            shiftName: 'Ca 1 · Thi cuối kỳ FE',
+            roomLab: 'Phòng AL-R301',
+            startTime: '2026-11-25T08:00:00Z',
+            seatNumber: 7,
+            status: 'SCHEDULED',
+          },
+          {
+            ticketId: 'ticket-official-old',
+            courseCode: 'SWP391',
+            courseName: 'Software Project',
+            shiftName: 'Ca cũ đã công bố',
+            roomLab: 'AL-R102',
+            startTime: '2026-10-01T08:00:00Z',
+            seatNumber: 2,
+            status: 'PUBLISHED',
+          },
+        ],
       },
-      {
-        ticketId: 'ticket-official-old',
-        courseCode: 'SWP391',
-        courseName: 'Software Project',
-        shiftName: 'Ca cũ đã công bố',
-        roomLab: 'AL-R102',
-        startTime: '2026-10-01T08:00:00Z',
-        seatNumber: 2,
-        status: 'PUBLISHED',
-      },
-    ])
+    } as never)
 
     render(
       <MemoryRouter>
@@ -258,6 +329,7 @@ describe('StudentDashboardPage (Shared Portal UI)', () => {
     expect(await screen.findByText('Phòng thi chính thức')).toBeInTheDocument()
     expect(screen.getByText('Ca 1 · Thi cuối kỳ FE')).toBeInTheDocument()
     expect(screen.getByText(/Phòng AL-R301 · Ghế #07/)).toBeInTheDocument()
+    expect(screen.queryByText(/Phòng Phòng/)).not.toBeInTheDocument()
     expect(screen.queryByText('Ca cũ đã công bố')).not.toBeInTheDocument()
     expect(screen.getByRole('link', { name: /Vào phòng thi \(dự phòng\)/ })).toHaveAttribute(
       'href',
@@ -289,9 +361,27 @@ describe('StudentDashboardPage (Shared Portal UI)', () => {
     )
 
     expect(await screen.findByText('Tiếp tục học')).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: /Tiếp tục/ })).toHaveAttribute(
+    expect(await screen.findByRole('link', { name: /Tiếp tục/ })).toHaveAttribute(
       'href',
       '/practice/session?session=prac-live-1',
     )
+  })
+
+  it('renders inline error banner with retry button instead of silent 00 when overview fails', async () => {
+    vi.mocked(studentOverviewService.getCourses).mockRejectedValueOnce(new Error('500 Server Error'))
+
+    render(
+      <MemoryRouter>
+        <StudentDashboardPage />
+      </MemoryRouter>,
+    )
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toBeInTheDocument()
+    const retryBtn = screen.getByRole('button', { name: /Thử lại/i })
+    fireEvent.click(retryBtn)
+
+    expect(await screen.findByText('2/3 lượt thi thử còn lại hôm nay')).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 })

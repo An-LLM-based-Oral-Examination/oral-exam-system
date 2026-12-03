@@ -99,7 +99,7 @@ function StudentClassCard({ item, onJoin, shifts }: {
         <div className={ds.softCardAccentLine} />
       </div>
       <div className="relative flex h-full flex-1 flex-col p-3.5">
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-1.5">
           <div className="flex min-w-0 flex-wrap items-center gap-1.5">
             <span className={cn('inline-flex h-6 items-center rounded-md px-2 text-xs font-bold tracking-[0.04em]', courseCodeTone(item.courseCode))}>
               {item.courseCode}
@@ -109,9 +109,9 @@ function StudentClassCard({ item, onJoin, shifts }: {
               {item.semesterCode}
             </span>
           </div>
-          <span className="inline-flex h-6 max-w-[42%] shrink-0 items-center gap-1 rounded-full border border-[#b7e4cf] bg-white px-2 text-xs font-semibold text-[#14765e]">
+          <span className="inline-flex min-h-6 max-w-full items-center gap-1 rounded-full border border-[#b7e4cf] bg-white px-2 py-0.5 text-xs font-semibold text-[#14765e]">
             <UserRound className="size-3 shrink-0" />
-            <span className="truncate">{item.lecturerName || (enrolled ? 'Giảng viên' : 'Chưa phân công')}</span>
+            <span className="break-words">{item.lecturerName || (enrolled ? 'Giảng viên' : 'Chưa phân công')}</span>
           </span>
         </div>
         <h3 className="mt-3 truncate text-xl leading-snug font-bold text-[#0F2854]">{item.className}</h3>
@@ -179,8 +179,11 @@ export function StudentClassPanel({ onClassCount, renderBanner }: { onClassCount
   const [showPassword, setShowPassword] = useState(false)
   const [keyword, setKeyword] = useState('')
   const [appliedKeyword, setAppliedKeyword] = useState('')
+  const [searchRetryTick, setSearchRetryTick] = useState(0)
   const searchRef = useRef<HTMLDivElement>(null)
   const requestId = useRef(0)
+  const loadMineEpochRef = useRef(0)
+  const joiningRef = useRef(false)
   const passwordRef = useRef<HTMLInputElement>(null)
   const onClassCountRef = useRef(onClassCount)
 
@@ -189,6 +192,7 @@ export function StudentClassPanel({ onClassCount, renderBanner }: { onClassCount
   }, [onClassCount])
 
   const loadMine = useCallback(async (silent = false) => {
+    const epoch = ++loadMineEpochRef.current
     if (!silent) setLoading(true)
     setError('')
     try {
@@ -196,14 +200,16 @@ export function StudentClassPanel({ onClassCount, renderBanner }: { onClassCount
         classService.listSemesters(),
         classService.listMyClasses(),
       ])
+      if (loadMineEpochRef.current !== epoch) return
       setSemesters(semesterResult)
       setSemesterId((current) => semesterResult.some((item) => item.id === current) ? current : pickCurrentSemester(semesterResult)?.id || '')
       setMine(myResult)
       onClassCountRef.current?.(myResult.length)
     } catch (loadError) {
+      if (loadMineEpochRef.current !== epoch) return
       setError(getErrorMessage(loadError))
     } finally {
-      setLoading(false)
+      if (loadMineEpochRef.current === epoch) setLoading(false)
     }
   }, [])
 
@@ -263,7 +269,7 @@ export function StudentClassPanel({ onClassCount, renderBanner }: { onClassCount
     }, 280)
 
     return () => window.clearTimeout(timer)
-  }, [keyword, submittedKeyword, semesterId])
+  }, [keyword, submittedKeyword, semesterId, searchRetryTick])
 
   useEffect(() => {
     if (!joinTarget) return
@@ -317,13 +323,14 @@ export function StudentClassPanel({ onClassCount, renderBanner }: { onClassCount
   }
 
   const confirmJoin = async () => {
-    if (!joinTarget) return
+    if (!joinTarget || joining || joiningRef.current) return
     if (joinTarget.requiresPassword && password.trim().length === 0) {
       setPasswordError('Nhập mật khẩu lớp để tham gia.')
       passwordRef.current?.focus()
       return
     }
     setPasswordError('')
+    joiningRef.current = true
     setJoining(true)
     try {
       await classService.joinClass(joinTarget.classId, joinTarget.requiresPassword ? password : undefined)
@@ -339,8 +346,14 @@ export function StudentClassPanel({ onClassCount, renderBanner }: { onClassCount
       }
       await loadMine(true)
     } catch (joinFailure) {
-      toast.error(getErrorMessage(joinFailure))
+      const message = getErrorMessage(joinFailure)
+      if (joinTarget.requiresPassword) {
+        setPasswordError(message)
+        passwordRef.current?.focus()
+      }
+      toast.error(message)
     } finally {
+      joiningRef.current = false
       setJoining(false)
     }
   }
@@ -398,7 +411,16 @@ export function StudentClassPanel({ onClassCount, renderBanner }: { onClassCount
                 {searching ? (
                   <p className="flex items-center gap-2 px-2 py-3 text-sm text-[#1E3A5F]"><LoaderCircle className="size-4 animate-spin text-[#1C4D8D]" /> Đang tìm lớp...</p>
                 ) : searchFailed ? (
-                  <p className="px-2 py-3 text-sm text-[#1E3A5F]">Không thể tải kết quả tìm kiếm. Vui lòng thử lại.</p>
+                  <div className="flex items-center justify-between gap-2 px-2 py-2.5 text-sm text-[#a43c47]">
+                    <span>Không thể tải kết quả tìm kiếm.</span>
+                    <button
+                      type="button"
+                      onClick={() => setSearchRetryTick((tick) => tick + 1)}
+                      className={cn(ds.outlineButton, 'h-7 min-h-7 shrink-0 px-2.5 text-xs')}
+                    >
+                      Thử lại
+                    </button>
+                  </div>
                 ) : openClasses.length === 0 ? (
                   <EmptyState compact icon={Search} title="Không tìm thấy lớp phù hợp" description="Thử tên lớp hoặc mã môn khác." />
                 ) : (
@@ -506,9 +528,21 @@ export function StudentClassPanel({ onClassCount, renderBanner }: { onClassCount
                     <LoaderCircle className="size-5 animate-spin text-[#1C4D8D]" /> Đang tìm lớp...
                   </div>
                 ) : searchFailed ? (
-                  <p className="rounded-xl border border-[#f0c5c9] bg-[#fff5f6] px-4 py-4 text-sm text-[#a43c47]">
-                    Không thể tải kết quả tìm kiếm. Vui lòng thử lại.
-                  </p>
+                  <div
+                    role="alert"
+                    className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#f0c5c9] bg-[#fff5f6] px-4 py-3 text-sm text-[#a43c47]"
+                  >
+                    <p className="min-w-0 flex-1 font-medium">
+                      Không thể tải kết quả tìm kiếm. Vui lòng thử lại.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setSearchRetryTick((tick) => tick + 1)}
+                      className={cn(ds.outlineButton, 'h-8 min-h-8 shrink-0 px-3 text-xs')}
+                    >
+                      Thử lại
+                    </button>
+                  </div>
                 ) : openClasses.length === 0 ? (
                   <EmptyState
                     icon={UsersRound}
@@ -526,6 +560,20 @@ export function StudentClassPanel({ onClassCount, renderBanner }: { onClassCount
             ) : loading ? (
               <div className="flex min-h-28 items-center justify-center gap-2 text-sm text-[#1E3A5F]">
                 <LoaderCircle className="size-5 animate-spin text-[#1C4D8D]" /> Đang tải lớp...
+              </div>
+            ) : error && myClasses.length === 0 ? (
+              <div
+                role="alert"
+                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#f0c5c9] bg-[#fff5f6] px-4 py-3 text-sm text-[#a43c47]"
+              >
+                <p className="min-w-0 flex-1 font-medium">{error}</p>
+                <button
+                  type="button"
+                  onClick={() => void loadMine()}
+                  className={cn(ds.outlineButton, 'h-8 min-h-8 shrink-0 px-3 text-xs')}
+                >
+                  Thử lại
+                </button>
               </div>
             ) : (
               <div className="space-y-4">
@@ -562,7 +610,7 @@ export function StudentClassPanel({ onClassCount, renderBanner }: { onClassCount
                   <button type="button" disabled={joining} onClick={() => setJoinTarget(null)} className={ds.outlineButton}>
                     Hủy
                   </button>
-                  <button type="submit" form="join-class-form" disabled={joining} className={ds.outlineButton}>
+                  <button type="submit" form="join-class-form" disabled={joining} className={ds.primaryButton}>
                     {joining ? <LoaderCircle className="size-4 animate-spin" /> : <KeyRound className="size-4" />}
                     Tham gia
                   </button>

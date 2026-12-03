@@ -85,6 +85,8 @@ describe('ExaminationOfficerGradePublicationPage', () => {
 
     expect(await screen.findByText('SE170001 · Nguyen Van A')).toBeInTheDocument()
     expect(screen.getByText('CHƯA CÔNG BỐ')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Xuất Excel' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Xuất PDF' })).toBeDisabled()
 
     getAuditEvidence.mockResolvedValue([{ ...auditedItem, status: 'PUBLISHED', isLocked: true }])
     getShifts.mockResolvedValue([
@@ -103,6 +105,8 @@ describe('ExaminationOfficerGradePublicationPage', () => {
     await waitFor(() => expect(publishGrades).toHaveBeenCalledWith('shift-grade-1'))
     expect(await screen.findByText('ĐÃ CÔNG BỐ')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Đã công bố' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Xuất Excel' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Xuất PDF' })).toBeEnabled()
 
     firstRender.unmount()
 
@@ -126,7 +130,7 @@ describe('ExaminationOfficerGradePublicationPage', () => {
     expect(screen.getByRole('button', { name: 'Công bố điểm' })).toBeDisabled()
   })
 
-  it('keeps CHƯA CÔNG BỐ and allows publishing when a ticket is anti-cheat auto-locked (status LOCKED, isLocked false)', async () => {
+  it('blocks publishing when a ticket is Kiosk anti-cheat auto-locked (status LOCKED, isLocked false) and allows officially suspended tickets (status LOCKED, isLocked true)', async () => {
     getAuditEvidence.mockResolvedValue([
       {
         ...auditedItem,
@@ -138,10 +142,31 @@ describe('ExaminationOfficerGradePublicationPage', () => {
       },
     ])
 
-    renderGradePage()
+    const { unmount } = renderGradePage()
 
     expect(await screen.findByText('SE170001 · Nguyen Van A')).toBeInTheDocument()
     expect(screen.getByText('CHƯA CÔNG BỐ')).toBeInTheDocument()
+    expect(
+      screen.getByText(
+        'Còn 1 vé bị Kiosk tự khóa do vi phạm chưa được đình chỉ hoặc hậu kiểm.',
+      ),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Công bố điểm' })).toBeDisabled()
+    unmount()
+
+    getAuditEvidence.mockResolvedValue([
+      {
+        ...auditedItem,
+        status: 'LOCKED',
+        isLocked: true,
+        aiScore: 0,
+        finalScore: 0,
+        isSuspicious: false,
+      },
+    ])
+
+    renderGradePage()
+    expect(await screen.findByText('SE170001 · Nguyen Van A')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Công bố điểm' })).toBeEnabled()
   })
 

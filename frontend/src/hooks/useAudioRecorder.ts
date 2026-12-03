@@ -104,6 +104,8 @@ function computeRmsEnergy(analyser: AnalyserNode, buffer: Float32Array<ArrayBuff
 interface PendingStop {
   resolve: (audio: Blob) => void
   reject: (reason: Error) => void
+  onSegmentStopped?: (audio: Blob) => void
+  onFullTurnStopped?: (audio: Blob) => void
 }
 
 export interface UseAudioRecorderOptions {
@@ -111,6 +113,8 @@ export interface UseAudioRecorderOptions {
   segmentDurationMs?: number
   /** Callback nhận từng phân đoạn WebM hoàn chỉnh ngay trong lúc sinh viên đang nói */
   onSegment?: (segment: Blob, segmentIndex: number) => void
+  /** Giữ thêm 1 MediaRecorder liên tục trên cùng MediaStream để stopRecording() luôn trả trọn audio cả lượt (MF-04 R2 evidence). */
+  preserveFullTurnAudio?: boolean
 }
 
 function createMediaRecorder(stream: MediaStream, mimeType: string): MediaRecorder {
@@ -135,6 +139,8 @@ export function useAudioRecorder(options?: UseAudioRecorderOptions) {
   const [activeDeviceLabel, setActiveDeviceLabel] = useState('')
 
   const recorderRef = useRef<MediaRecorder | null>(null)
+  const fullTurnRecorderRef = useRef<MediaRecorder | null>(null)
+  const fullTurnChunksRef = useRef<BlobPart[]>([])
   const activeRecordersRef = useRef(new Set<MediaRecorder>())
   const recordingSessionIdRef = useRef(0)
   const hardwareStreamRef = useRef<MediaStream | null>(null)
@@ -154,9 +160,11 @@ export function useAudioRecorder(options?: UseAudioRecorderOptions) {
   const mimeTypeRef = useRef('')
   const segmentIndexRef = useRef<number>(0)
   const lastEmittedSegmentRef = useRef<Blob | null>(null)
+  const lastTailBlobRef = useRef<Blob | null>(null)
   const onSegmentRef = useRef(options?.onSegment)
   const bindRecorderOnStreamRef = useRef<((stream: MediaStream) => MediaRecorder) | null>(null)
   const segmentDurationMs = options?.segmentDurationMs ?? 0
+  const preserveFullTurnAudio = Boolean(options?.preserveFullTurnAudio)
 
   useEffect(() => {
     onSegmentRef.current = options?.onSegment
@@ -212,6 +220,8 @@ export function useAudioRecorder(options?: UseAudioRecorderOptions) {
     hardwareStreamRef.current = null
     recordingStreamRef.current = null
     recorderRef.current = null
+    fullTurnRecorderRef.current = null
+    fullTurnChunksRef.current = []
     bindRecorderOnStreamRef.current = null
     preservedChunksRef.current = []
     setIsRecording(false)
@@ -321,12 +331,27 @@ export function useAudioRecorder(options?: UseAudioRecorderOptions) {
             chunksRef.current = []
           }
 
+          const fullRecorder = fullTurnRecorderRef.current
+          if (
+            fullRecorder &&
+            fullRecorder.state === 'recording' &&
+            typeof fullRecorder.pause === 'function'
+          ) {
+            try {
+              fullRecorder.requestData()
+              fullRecorder.pause()
+            } catch {
+              // Giữ full-turn recorder tiếp tục nếu trình duyệt không hỗ trợ pause
+            }
+          }
+
           updateConnectionState('disconnected')
         }
       }
 
       if (isReconnect) {
         const activeRecorder = recorderRef.current
+        const fullRecorder = fullTurnRecorderRef.current
         if (graph?.destination) {
           if (
             activeRecorder &&
@@ -337,6 +362,17 @@ export function useAudioRecorder(options?: UseAudioRecorderOptions) {
               activeRecorder.resume()
             } catch {
               // Giữ recorder tiếp tục nếu đã ở trạng thái recording
+            }
+          }
+          if (
+            fullRecorder &&
+            fullRecorder.state === 'paused' &&
+            typeof fullRecorder.resume === 'function'
+          ) {
+            try {
+              fullRecorder.resume()
+            } catch {
+              // Giữ full-turn recorder tiếp tục nếu đã ở trạng thái recording
             }
           }
         } else if (
@@ -402,6 +438,10 @@ export function useAudioRecorder(options?: UseAudioRecorderOptions) {
 
     navigator.mediaDevices.addEventListener('devicechange', handleDeviceChange)
     return () => {
+      if (reconnectDebounceRef.current !== null) {
+        window.clearTimeout(reconnectDebounceRef.current)
+        reconnectDebounceRef.current = null
+      }
       navigator.mediaDevices.removeEventListener('devicechange', handleDeviceChange)
     }
   }, [isRecording, reconnectMicrophone])
@@ -449,6 +489,9 @@ export function useAudioRecorder(options?: UseAudioRecorderOptions) {
       mimeTypeRef.current = mimeType
       segmentIndexRef.current = 0
       lastEmittedSegmentRef.current = null
+      lastTailBlobRef.current = null
+      fullTurnRecorderRef.current = null
+      fullTurnChunksRef.current = []
       preservedChunksRef.current = []
       isSessionActiveRef.current = true
 
@@ -541,16 +584,30 @@ export function useAudioRecorder(options?: UseAudioRecorderOptions) {
           }
 
           const pendingStop = pendingStopRef.current
+          if (!pendingStop) {
+            releaseRecorder()
+            return
+          }
+          if (pendingStop.onSegmentStopped) {
+            pendingStop.onSegmentStopped(audio)
+            return
+          }
           pendingStopRef.current = null
           const fallbackSegment = lastEmittedSegmentRef.current
+          lastTailBlobRef.current = audio.size > 0 ? audio : fallbackSegment
           releaseRecorder()
 
-          if (!pendingStop) return
-          if (audio.size === 0 && !fallbackSegment) {
+          const resolvedAudio =
+            audio.size > 0
+              ? audio
+              : fallbackSegment && fallbackSegment.size > 0
+                ? fallbackSegment
+                : null
+          if (!resolvedAudio) {
             pendingStop.reject(new Error('Bản ghi âm đang trống. Vui lòng ghi âm lại câu trả lời.'))
             return
           }
-          pendingStop.resolve(audio)
+          pendingStop.resolve(resolvedAudio)
         }
 
         recorder.start(250)
@@ -559,6 +616,44 @@ export function useAudioRecorder(options?: UseAudioRecorderOptions) {
 
       bindRecorderOnStreamRef.current = bindAndStartRecorder
       bindAndStartRecorder(recordingStream)
+
+      if (preserveFullTurnAudio && segmentDurationMs >= 5_000 && onSegmentRef.current) {
+        const fullChunks: BlobPart[] = []
+        fullTurnChunksRef.current = fullChunks
+        const fullRecorder = createMediaRecorder(recordingStream, mimeType)
+        activeRecordersRef.current.add(fullRecorder)
+        fullTurnRecorderRef.current = fullRecorder
+
+        fullRecorder.ondataavailable = (event) => {
+          if (sessionId !== recordingSessionIdRef.current) return
+          if (event.data.size > 0) fullChunks.push(event.data)
+        }
+
+        fullRecorder.onerror = () => {
+          activeRecordersRef.current.delete(fullRecorder)
+          detachRecorderHandlers(fullRecorder)
+          if (fullTurnRecorderRef.current === fullRecorder) {
+            fullTurnRecorderRef.current = null
+          }
+          if (sessionId === recordingSessionIdRef.current && pendingStopRef.current?.onFullTurnStopped) {
+            pendingStopRef.current.onFullTurnStopped(
+              new Blob(fullChunks, { type: fullRecorder.mimeType || mimeType || 'audio/webm' }),
+            )
+          }
+        }
+
+        fullRecorder.onstop = () => {
+          activeRecordersRef.current.delete(fullRecorder)
+          detachRecorderHandlers(fullRecorder)
+          if (sessionId !== recordingSessionIdRef.current) return
+          const fullBlob = new Blob(fullChunks, {
+            type: fullRecorder.mimeType || mimeType || 'audio/webm',
+          })
+          pendingStopRef.current?.onFullTurnStopped?.(fullBlob)
+        }
+
+        fullRecorder.start(250)
+      }
 
       if (segmentTimerRef.current !== null) {
         window.clearInterval(segmentTimerRef.current)
@@ -642,7 +737,7 @@ export function useAudioRecorder(options?: UseAudioRecorderOptions) {
       setIsRecording(true)
     } catch (recordingError) {
       stopMediaStream(stream)
-      isSessionActiveRef.current = false
+      releaseRecorder()
       const issue = classifyMicrophoneError(recordingError)
       const message =
         recordingError instanceof Error && recordingError.message
@@ -652,7 +747,7 @@ export function useAudioRecorder(options?: UseAudioRecorderOptions) {
       setError(message)
       throw recordingError
     }
-  }, [releaseRecorder, segmentDurationMs, updateConnectionState])
+  }, [preserveFullTurnAudio, releaseRecorder, segmentDurationMs, updateConnectionState])
 
   const stopRecording = useCallback(async () => {
     if (segmentTimerRef.current !== null) {
@@ -661,36 +756,120 @@ export function useAudioRecorder(options?: UseAudioRecorderOptions) {
     }
 
     const recorder = recorderRef.current
+    const fullRecorder = fullTurnRecorderRef.current
     if (!recorder || recorder.state === 'inactive') {
-      if (isSessionActiveRef.current && preservedChunksRef.current.length > 0) {
-        const salvaged = new Blob(preservedChunksRef.current, {
+      const salvagedChunks =
+        preserveFullTurnAudio && fullTurnChunksRef.current.length > 0
+          ? fullTurnChunksRef.current
+          : preservedChunksRef.current
+      if (isSessionActiveRef.current && salvagedChunks.length > 0) {
+        const salvaged = new Blob(salvagedChunks, {
           type: mimeTypeRef.current || 'audio/webm',
         })
+        lastTailBlobRef.current = salvaged
         releaseRecorder()
         return salvaged
+      }
+      if (
+        isSessionActiveRef.current &&
+        lastEmittedSegmentRef.current &&
+        lastEmittedSegmentRef.current.size > 0
+      ) {
+        const fallback = lastEmittedSegmentRef.current
+        lastTailBlobRef.current = fallback
+        releaseRecorder()
+        return fallback
       }
       releaseRecorder()
       throw new Error('Chưa có bản ghi âm đang hoạt động.')
     }
 
+    const hasActiveFullRecorder = Boolean(fullRecorder && fullRecorder.state !== 'inactive')
     return new Promise<Blob>((resolve, reject) => {
-      pendingStopRef.current = { resolve, reject }
+      let segmentAudio: Blob | null = null
+      let fullAudio: Blob | null = null
+      let segmentDone = false
+      let fullDone = !hasActiveFullRecorder
+
+      const finalizeStop = () => {
+        if (!segmentDone || !fullDone) return
+        const pending = pendingStopRef.current
+        pendingStopRef.current = null
+        const fallbackSegment = lastEmittedSegmentRef.current
+        lastTailBlobRef.current =
+          segmentAudio && segmentAudio.size > 0 ? segmentAudio : fallbackSegment
+        releaseRecorder()
+
+        if (!pending) return
+        const chosen = preserveFullTurnAudio
+          ? fullAudio && fullAudio.size > 0
+            ? fullAudio
+            : segmentAudio && segmentAudio.size > 0
+              ? segmentAudio
+              : fallbackSegment && fallbackSegment.size > 0
+                ? fallbackSegment
+                : null
+          : segmentAudio && segmentAudio.size > 0
+            ? segmentAudio
+            : fallbackSegment && fallbackSegment.size > 0
+              ? fallbackSegment
+              : null
+
+        if (!chosen) {
+          pending.reject(new Error('Bản ghi âm đang trống. Vui lòng ghi âm lại câu trả lời.'))
+          return
+        }
+        pending.resolve(chosen)
+      }
+
+      pendingStopRef.current = {
+        resolve,
+        reject,
+        onSegmentStopped: (audio) => {
+          segmentAudio = audio
+          segmentDone = true
+          finalizeStop()
+        },
+        onFullTurnStopped: (audio) => {
+          fullAudio = audio
+          fullDone = true
+          finalizeStop()
+        },
+      }
+
       try {
         recorder.requestData()
       } catch {
         // Bỏ qua nếu recorder đang ở trạng thái không cho gọi requestData
       }
       recorder.stop()
+
+      if (hasActiveFullRecorder && fullRecorder) {
+        try {
+          fullRecorder.requestData()
+        } catch {
+          // Bỏ qua nếu full-turn recorder đang ở trạng thái không cho gọi requestData
+        }
+        try {
+          fullRecorder.stop()
+        } catch {
+          fullDone = true
+          finalizeStop()
+        }
+      }
     })
-  }, [releaseRecorder])
+  }, [preserveFullTurnAudio, releaseRecorder])
 
   const cancelRecording = useCallback(() => {
     const recorder = recorderRef.current
+    const fullRecorder = fullTurnRecorderRef.current
     pendingStopRef.current?.reject(new Error('Đã hủy bản ghi âm.'))
     pendingStopRef.current = null
     chunksRef.current = []
+    fullTurnChunksRef.current = []
     preservedChunksRef.current = []
     lastEmittedSegmentRef.current = null
+    lastTailBlobRef.current = null
 
     if (recorder && recorder.state !== 'inactive') {
       recorder.ondataavailable = null
@@ -702,6 +881,16 @@ export function useAudioRecorder(options?: UseAudioRecorderOptions) {
         // Ignore
       }
     }
+    if (fullRecorder && fullRecorder.state !== 'inactive') {
+      fullRecorder.ondataavailable = null
+      fullRecorder.onstop = null
+      fullRecorder.onerror = null
+      try {
+        fullRecorder.stop()
+      } catch {
+        // Ignore
+      }
+    }
     releaseRecorder()
   }, [releaseRecorder])
 
@@ -709,6 +898,8 @@ export function useAudioRecorder(options?: UseAudioRecorderOptions) {
     setError(null)
     setMicIssue(null)
   }, [])
+
+  const getLastTailBlob = useCallback(() => lastTailBlobRef.current, [])
 
   useEffect(() => cancelRecording, [cancelRecording])
 
@@ -723,5 +914,6 @@ export function useAudioRecorder(options?: UseAudioRecorderOptions) {
     cancelRecording,
     reconnectMicrophone,
     clearError,
+    getLastTailBlob,
   }
 }

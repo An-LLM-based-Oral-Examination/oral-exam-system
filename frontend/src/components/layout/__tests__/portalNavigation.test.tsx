@@ -60,6 +60,7 @@ describe('portal navigation boundaries', () => {
       [
         '/department-head/dashboard',
         '/department-head/courses',
+        '/department-head/lecturer-assignments',
         '/department-head/question-review',
         '/department-head/exam-structures',
       ],
@@ -93,7 +94,7 @@ describe('portal navigation boundaries', () => {
 
     const links = screen.getAllByRole('link').map((link) => link.getAttribute('href'))
     expect(links).toEqual(
-      expect.arrayContaining(['/student/overview', '/classes', '/practice', '/mock-exam', '/results']),
+      expect.arrayContaining(['/student/overview', '/classes', '/practice', '/mock-exam', '/exam', '/results']),
     )
     expect(links.some((path) => path?.startsWith('/lecturer/'))).toBe(false)
     expect(links.some((path) => path?.startsWith('/admin/'))).toBe(false)

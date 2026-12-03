@@ -176,6 +176,7 @@ export function AdminUsersPage() {
   >({})
   const [resetDialogProblem, setResetDialogProblem] = useState<NormalizedProblem | null>(null)
   const [isResettingPwd, setIsResettingPwd] = useState(false)
+  const mutationPendingRef = useRef(false)
 
   const loadUsers = useCallback(async (options?: { silent?: boolean }) => {
     const requestId = ++requestIdRef.current
@@ -235,10 +236,11 @@ export function AdminUsersPage() {
 
   const handleCreateUser = async (event: FormEvent) => {
     event.preventDefault()
-    if (isCreatingUser) return
+    if (isCreatingUser || mutationPendingRef.current) return
 
     const normalizedEmail = createForm.email.trim().toLowerCase()
     const normalizedFullName = createForm.fullName.trim()
+    const normalizedPassword = createForm.password.trim()
     const isStudent = createForm.role === 'student'
     const normalizedStudentCode = createForm.studentCode?.trim().toUpperCase() ?? ''
     const normalizedUsername = createForm.username?.trim().toLowerCase() ?? ''
@@ -253,9 +255,11 @@ export function AdminUsersPage() {
     }
     if (normalizedFullName.length < 2 || normalizedFullName.length > 150) {
       errors.fullName = 'Họ và tên phải từ 2 đến 150 ký tự.'
+    } else if (isStudent && normalizedFullName.split(/\s+/).filter(Boolean).length < 2) {
+      errors.fullName = 'Họ và tên sinh viên phải có ít nhất 2 từ (Họ và Tên).'
     }
-    if (createForm.password.length < 8) {
-      errors.password = 'Mật khẩu tạm thời phải có tối thiểu 8 ký tự.'
+    if (normalizedPassword.length < 8 || normalizedPassword.length > 128) {
+      errors.password = 'Mật khẩu tạm thời phải từ 8 đến 128 ký tự.'
     }
     if (isStudent) {
       if (!normalizedStudentCode) {
@@ -277,6 +281,7 @@ export function AdminUsersPage() {
       return
     }
 
+    mutationPendingRef.current = true
     setIsCreatingUser(true)
     setCreateFieldErrors({})
     setCreateDialogProblem(null)
@@ -284,7 +289,7 @@ export function AdminUsersPage() {
       const payload: CreateUserPayload = {
         email: normalizedEmail,
         fullName: normalizedFullName,
-        password: createForm.password,
+        password: normalizedPassword,
         role: createForm.role,
         ...(isStudent
           ? { studentCode: normalizedStudentCode }
@@ -317,6 +322,7 @@ export function AdminUsersPage() {
       setCreateDialogProblem(parsed)
       toast.error(parsed.detail)
     } finally {
+      mutationPendingRef.current = false
       setIsCreatingUser(false)
     }
   }
@@ -335,7 +341,7 @@ export function AdminUsersPage() {
 
   const handleUpdateProfile = async (event: FormEvent) => {
     event.preventDefault()
-    if (isUpdatingProfile || !editProfileUser) return
+    if (isUpdatingProfile || mutationPendingRef.current || !editProfileUser) return
 
     const normalizedEmail = editProfileForm.email.trim().toLowerCase()
     const normalizedFullName = editProfileForm.fullName.trim()
@@ -374,6 +380,7 @@ export function AdminUsersPage() {
       return
     }
 
+    mutationPendingRef.current = true
     setIsUpdatingProfile(true)
     setEditProfileFieldErrors({})
     setEditProfileProblem(null)
@@ -413,6 +420,7 @@ export function AdminUsersPage() {
       setEditProfileProblem(parsed)
       toast.error(parsed.detail)
     } finally {
+      mutationPendingRef.current = false
       setIsUpdatingProfile(false)
     }
   }
@@ -435,7 +443,7 @@ export function AdminUsersPage() {
 
   const handleUpdateRole = async (event: FormEvent) => {
     event.preventDefault()
-    if (isUpdatingRole || !editRoleUser || !nextRole) return
+    if (isUpdatingRole || mutationPendingRef.current || !editRoleUser || !nextRole) return
 
     const normalizedStudentCode = nextRoleStudentCode.trim().toUpperCase()
     if (nextRole === 'student') {
@@ -449,6 +457,7 @@ export function AdminUsersPage() {
       }
     }
 
+    mutationPendingRef.current = true
     setIsUpdatingRole(true)
     setRoleDialogProblem(null)
     setNextRoleStudentCodeError('')
@@ -477,14 +486,16 @@ export function AdminUsersPage() {
       setRoleDialogProblem(parsed)
       toast.error(parsed.detail)
     } finally {
+      mutationPendingRef.current = false
       setIsUpdatingRole(false)
     }
   }
 
   const handleConfirmToggleStatus = async () => {
-    if (isUpdatingStatus || !statusUser) return
+    if (isUpdatingStatus || mutationPendingRef.current || !statusUser) return
     const targetActive = !statusUser.isActive
 
+    mutationPendingRef.current = true
     setIsUpdatingStatus(true)
     setStatusDialogProblem(null)
     try {
@@ -505,13 +516,14 @@ export function AdminUsersPage() {
       setStatusDialogProblem(parsed)
       toast.error(parsed.detail)
     } finally {
+      mutationPendingRef.current = false
       setIsUpdatingStatus(false)
     }
   }
 
   const handleResetPassword = async (event: FormEvent) => {
     event.preventDefault()
-    if (isResettingPwd || !resetPwdUser) return
+    if (isResettingPwd || mutationPendingRef.current || !resetPwdUser) return
 
     const errors: Partial<Record<ResetPasswordField, string>> = {}
     if (tempPassword.trim().length < 8 || tempPassword.trim().length > 128) {
@@ -526,12 +538,13 @@ export function AdminUsersPage() {
       return
     }
 
+    mutationPendingRef.current = true
     setIsResettingPwd(true)
     setResetFieldErrors({})
     setResetDialogProblem(null)
     try {
       await adminService.resetUserPassword(resetPwdUser.id, {
-        temporaryPassword: tempPassword,
+        temporaryPassword: tempPassword.trim(),
         reason: resetReason.trim() || undefined,
       })
       const successMsg = `Đã cấp lại mật khẩu tạm thời cho ${resetPwdUser.email} (buộc đổi mật khẩu khi đăng nhập).`
@@ -548,6 +561,7 @@ export function AdminUsersPage() {
       setResetDialogProblem(parsed)
       toast.error(parsed.detail)
     } finally {
+      mutationPendingRef.current = false
       setIsResettingPwd(false)
     }
   }
@@ -700,15 +714,15 @@ export function AdminUsersPage() {
           <>
             {/* Desktop Table */}
             <div className="hidden overflow-x-auto md:block">
-              <table className={cn(adminUi.table, 'min-w-[860px]')}>
+              <table className={adminUi.table}>
                 <thead className={adminUi.thead}>
                   <tr>
-                    <th className="px-5 py-3.5">Người dùng</th>
-                    <th className="px-4 py-3.5">Mã định danh</th>
-                    <th className="px-4 py-3.5">Vai trò</th>
-                    <th className="px-4 py-3.5">Trạng thái</th>
-                    <th className="px-4 py-3.5">Ngày tạo</th>
-                    <th className="px-5 py-3.5 text-right">Thao tác</th>
+                    <th className="px-3 py-3">Người dùng</th>
+                    <th className="px-2.5 py-3 whitespace-nowrap">Mã định danh</th>
+                    <th className="px-2.5 py-3 whitespace-nowrap">Vai trò</th>
+                    <th className="px-2.5 py-3 whitespace-nowrap">Trạng thái</th>
+                    <th className="px-2.5 py-3 whitespace-nowrap">Ngày tạo</th>
+                    <th className="px-3 py-3 text-right whitespace-nowrap">Thao tác</th>
                   </tr>
                 </thead>
                 <tbody className={adminUi.tbody}>
@@ -727,25 +741,25 @@ export function AdminUsersPage() {
                           !item.isActive && 'bg-rose-50 hover:bg-rose-100',
                         )}
                       >
-                        <td className="px-5 py-3.5">
+                        <td className="max-w-[215px] px-3 py-3">
                           <div className="min-w-0">
-                            <p className="text-sm font-semibold text-[#0F2854]">
+                            <p className="text-sm leading-snug font-semibold text-[#0F2854]">
                               {item.fullName}
                               {isSelf ? (
-                                <span className="ml-2 inline-flex items-center gap-1 rounded-full border border-[#0F2854] bg-[#0F2854] px-2.5 py-0.5 text-xs font-semibold text-white">
+                                <span className="ml-1.5 inline-flex items-center gap-1 rounded-full border border-[#0F2854] bg-[#0F2854] px-2 py-0.5 text-[11px] font-semibold text-white">
                                   Tài khoản hiện tại
                                 </span>
                               ) : null}
                             </p>
-                            <p className="mt-0.5 text-[13px] text-[#1E3A5F]">{item.email}</p>
+                            <p className="mt-0.5 break-all text-xs text-[#1E3A5F]">{item.email}</p>
                           </div>
                         </td>
-                        <td className="px-4 py-3.5 font-mono text-[13px] font-medium text-[#0F2854]">
+                        <td className="px-2.5 py-3 font-mono text-xs font-medium text-[#0F2854]">
                           {item.studentCode ? (
                             <div>
                               <span className="font-semibold text-[#0F2854]">{item.studentCode}</span>
                               {item.username ? (
-                                <p className="mt-0.5 text-xs text-[#1E3A5F]">@{item.username}</p>
+                                <p className="mt-0.5 text-[11px] text-[#1E3A5F]">@{item.username}</p>
                               ) : null}
                             </div>
                           ) : item.username ? (
@@ -754,15 +768,18 @@ export function AdminUsersPage() {
                             '—'
                           )}
                         </td>
-                        <td className="px-4 py-3.5">
-                          <span className={getAdminRoleBadgeClass(item.role)}>
+                        <td className="px-2.5 py-3 whitespace-nowrap">
+                          <span className={cn(getAdminRoleBadgeClass(item.role), 'whitespace-nowrap')}>
                             {getAdminRoleShortLabel(item.role)}
                           </span>
                         </td>
-                        <td className="px-4 py-3.5">
-                          <div className="flex flex-wrap items-center gap-1.5">
+                        <td className="px-2.5 py-3">
+                          <div className="flex flex-wrap items-center gap-1">
                             <span
-                              className={item.isActive ? adminUi.badgeSuccess : adminUi.badgeDanger}
+                              className={cn(
+                                item.isActive ? adminUi.badgeSuccess : adminUi.badgeDanger,
+                                'whitespace-nowrap',
+                              )}
                             >
                               {item.isActive ? (
                                 <UserCheck className="size-3.5" strokeWidth={1.85} aria-hidden="true" />
@@ -772,22 +789,22 @@ export function AdminUsersPage() {
                               {item.isActive ? 'Hoạt động' : 'Đã khóa'}
                             </span>
                             {item.mustChangePassword ? (
-                              <span className={adminUi.badgeWarning}>Đổi MK lần đầu</span>
+                              <span className={cn(adminUi.badgeWarning, 'whitespace-nowrap')}>Đổi MK lần đầu</span>
                             ) : null}
                           </div>
                         </td>
-                        <td className="px-4 py-3.5 text-[13px] font-medium text-[#1E3A5F] tabular-nums">
+                        <td className="px-2.5 py-3 text-xs font-medium whitespace-nowrap text-[#1E3A5F] tabular-nums">
                           {formatDate(item.createdAt)}
                         </td>
-                        <td className="px-5 py-3.5">
+                        <td className="px-3 py-3">
                           <div
                             data-row-click-ignore="true"
-                            className="flex flex-wrap justify-end gap-1.5"
+                            className="flex flex-wrap justify-end gap-1"
                           >
                             <button
                               type="button"
                               onClick={() => handleOpenEditProfile(item)}
-                              className={adminUi.btnRowPrimary}
+                              className={cn(adminUi.btnRowPrimary, 'min-h-8 px-2 text-xs whitespace-nowrap')}
                             >
                               <Pencil className="size-3.5" strokeWidth={1.85} aria-hidden="true" />
                               Sửa
@@ -795,7 +812,7 @@ export function AdminUsersPage() {
                             <button
                               type="button"
                               onClick={() => handleOpenEditRole(item)}
-                              className={adminUi.btnRowNeutral}
+                              className={cn(adminUi.btnRowNeutral, 'min-h-8 px-2 text-xs whitespace-nowrap')}
                             >
                               Đổi vai trò
                             </button>
@@ -806,9 +823,10 @@ export function AdminUsersPage() {
                                 setStatusReason('')
                                 setStatusDialogProblem(null)
                               }}
-                              className={
-                                item.isActive ? adminUi.btnRowDanger : adminUi.btnRowSuccess
-                              }
+                              className={cn(
+                                item.isActive ? adminUi.btnRowDanger : adminUi.btnRowSuccess,
+                                'min-h-8 px-2 text-xs whitespace-nowrap',
+                              )}
                             >
                               {item.isActive ? (
                                 <>
@@ -832,7 +850,7 @@ export function AdminUsersPage() {
                                 setResetFieldErrors({})
                                 setResetDialogProblem(null)
                               }}
-                              className={adminUi.btnRowNeutral}
+                              className={cn(adminUi.btnRowNeutral, 'min-h-8 px-2 text-xs whitespace-nowrap')}
                             >
                               <KeyRound className="size-3.5" strokeWidth={1.85} aria-hidden="true" />
                               Cấp lại MK
@@ -1090,6 +1108,7 @@ export function AdminUsersPage() {
                 <input
                   id="create-user-password"
                   type={showCreatePassword ? 'text' : 'password'}
+                  maxLength={128}
                   value={createForm.password}
                   onChange={(event) => {
                     setCreateForm((prev) => ({ ...prev, password: event.target.value }))
@@ -1522,6 +1541,7 @@ export function AdminUsersPage() {
                 <input
                   id="reset-temp-pwd"
                   type={showResetPassword ? 'text' : 'password'}
+                  maxLength={128}
                   value={tempPassword}
                   onChange={(event) => {
                     setTempPassword(event.target.value)

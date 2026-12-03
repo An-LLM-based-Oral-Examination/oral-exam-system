@@ -1,0 +1,1112 @@
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { CourseExamSetBankPanel } from '@/components/official-exams/CourseExamSetBankPanel'
+import { CourseQuestionTypesPanel } from '@/components/official-exams/CourseQuestionTypesPanel'
+import { ExamBankDeliverySelector } from '@/components/official-exams/ExamBankDeliverySelector'
+import { OfficialBlueprintEditorPanel } from '@/components/official-exams/OfficialBlueprintEditorPanel'
+import { ExamPreparationDetailPage } from '@/pages/department-head/ExamPreparationDetailPage'
+import { classService } from '@/services/class.service'
+import { courseCloService } from '@/services/courseClo.service'
+import { courseQuestionTypeService } from '@/services/courseQuestionType.service'
+import { examPreparationService } from '@/services/examPreparation.service'
+import { examSetBankService } from '@/services/examSetBank.service'
+import { lecturerAssignmentService } from '@/services/lecturerAssignment.service'
+import { officialBlueprintService } from '@/services/officialBlueprint.service'
+import { officialExamService } from '@/services/officialExam.service'
+import type { ExamPaper, ExamPreparation } from '@/types/examPreparation.types'
+import type {
+  CourseQuestionTypeDto,
+  ExamSetBankItemDto,
+  OfficialBlueprintDto,
+  OfficialBlueprintSlotDto,
+} from '@/types/mf04V3.types'
+
+vi.mock('@/hooks/useAuth', () => ({
+  useAuth: () => ({
+    user: { id: 'head-1', role: 'DepartmentHead', fullName: 'Trưởng BM', email: 'head@fpt.edu.vn' },
+    isAuthenticated: true,
+  }),
+}))
+
+vi.mock('@/services/courseQuestionType.service', () => ({
+  courseQuestionTypeService: {
+    list: vi.fn(),
+    create: vi.fn(),
+    update: vi.fn(),
+    remove: vi.fn(),
+  },
+}))
+
+vi.mock('@/services/officialBlueprint.service', () => ({
+  officialBlueprintService: {
+    getActive: vi.fn(),
+    save: vi.fn(),
+    listVersions: vi.fn(),
+    getVersion: vi.fn(),
+  },
+}))
+
+vi.mock('@/services/courseClo.service', () => ({
+  courseCloService: {
+    getManagedCourses: vi.fn(),
+    list: vi.fn(),
+  },
+}))
+
+vi.mock('@/services/examSetBank.service', () => ({
+  examSetBankService: {
+    list: vi.fn(),
+    listAuthoringAssignments: vi.fn(),
+    createAuthoringAssignments: vi.fn(),
+    revokeHandedOverSet: vi.fn(),
+  },
+}))
+
+vi.mock('@/services/examPreparation.service', () => ({
+  examPreparationService: {
+    list: vi.fn(),
+    papers: vi.fn(),
+    paperById: vi.fn(),
+    blueprint: vi.fn(),
+    similarity: vi.fn(),
+    history: vi.fn(),
+    decide: vi.fn(),
+    handOver: vi.fn(),
+    updateAssignment: vi.fn(),
+    deleteAssignment: vi.fn(),
+  },
+}))
+
+vi.mock('@/services/officialExam.service', () => ({
+  officialExamService: {
+    getSessions: vi.fn(),
+  },
+}))
+
+vi.mock('@/services/class.service', () => ({
+  classService: {
+    listSemesters: vi.fn(),
+  },
+}))
+
+vi.mock('@/services/lecturerAssignment.service', () => ({
+  lecturerAssignmentService: {
+    offerings: vi.fn(),
+    assignments: vi.fn(),
+  },
+}))
+
+const sampleQuestionType: CourseQuestionTypeDto = {
+  id: 'qt-1',
+  courseId: 'course-1',
+  code: 'THEORY',
+  name: 'Lý thuyết nền tảng',
+  description: null,
+  displayOrder: 1,
+  isActive: true,
+  usageCount: 3,
+  createdBy: 'head-1',
+  createdAt: '2026-12-01T00:00:00Z',
+  updatedAt: '2026-12-01T00:00:00Z',
+}
+
+function makeBlueprintSlot(
+  index: number,
+  overrides: Partial<OfficialBlueprintSlotDto> = {},
+): OfficialBlueprintSlotDto {
+  return {
+    id: `slot-${index}`,
+    sectionId: 'sec-1',
+    slotOrderInSection: index,
+    globalOrderIndex: index,
+    questionTypeId: 'qt-1',
+    questionTypeName: 'Lý thuyết nền tảng',
+    cloId: 'clo-1',
+    cloCode: 'CLO1',
+    difficulty: 'medium',
+    bloomLevel: 'Apply',
+    maxPoints: 5,
+    inputMode: 'VoiceOnly',
+    transcriptBufferSeconds: null,
+    hasFollowUp: false,
+    maxFollowUpQuestions: 0,
+    ...overrides,
+  }
+}
+
+function makeBlueprint(overrides: Partial<OfficialBlueprintDto> = {}): OfficialBlueprintDto {
+  return {
+    id: 'bp-v1',
+    courseId: 'course-1',
+    courseCode: 'SWP391',
+    name: 'Khung đề SWP391',
+    structureKind: 'OFFICIAL',
+    version: 1,
+    parentStructureId: null,
+    totalQuestions: 2,
+    easyCount: 1,
+    mediumCount: 1,
+    hardCount: 0,
+    durationMinutes: 20,
+    requiredSetCount: 5,
+    isActive: true,
+    isReferenced: false,
+    createdBy: 'head-1',
+    createdAt: '2026-12-01T00:00:00Z',
+    sections: [
+      {
+        id: 'sec-1',
+        orderIndex: 1,
+        title: 'Phần 1: Nền tảng',
+        description: null,
+        durationMinutes: 20,
+        slots: [
+          makeBlueprintSlot(1, { difficulty: 'easy', bloomLevel: 'Understand', maxPoints: 5 }),
+          makeBlueprintSlot(2, { difficulty: 'medium', bloomLevel: 'Apply', maxPoints: 5 }),
+        ],
+      },
+    ],
+    ...overrides,
+  }
+}
+
+function makeBankItem(
+  id: string,
+  overrides: Partial<ExamSetBankItemDto> = {},
+): ExamSetBankItemDto {
+  return {
+    id,
+    courseId: 'course-1',
+    structureId: 'bp-v1',
+    structureVersion: 1,
+    assignmentId: null,
+    setCode: `SET-${id}`,
+    status: 'OFFICIAL',
+    isSampleSet: false,
+    isActive: true,
+    createdBy: 'lec-1',
+    createdByName: 'GV Nguyễn A',
+    approvedBy: 'head-1',
+    approvedAt: '2026-12-01T00:00:00Z',
+    questionCount: 2,
+    usedInCurrentSemester: false,
+    currentSemesterSessionTitle: null,
+    pastUsageCount: 0,
+    pastSemesterCodes: [],
+    handedOverToCurrentSession: false,
+    sessionSetId: null,
+    canRevokeFromCurrentSession: false,
+    ...overrides,
+  }
+}
+
+function makePreparation(overrides: Partial<ExamPreparation> = {}): ExamPreparation {
+  return {
+    id: 'prep-1',
+    sessionId: 'session-1',
+    title: 'Kỳ thi SWP391 FE',
+    courseId: 'course-1',
+    courseCode: 'SWP391',
+    semesterId: 'sem-1',
+    semesterCode: 'FA26',
+    examStructureId: 'bp-v1',
+    status: 'IN_PROGRESS',
+    requiredSetCount: 2,
+    approvedSetCount: 2,
+    handedOverSetCount: 0,
+    handedOverSets: [],
+    deadline: '2099-12-31T10:00:00Z',
+    notes: null,
+    requestedAt: '2026-12-01T00:00:00Z',
+    handedOverAt: null,
+    assignments: [],
+    ...overrides,
+  }
+}
+
+function makePaper(id: string, overrides: Partial<ExamPaper> = {}): ExamPaper {
+  return {
+    id,
+    assignmentId: null,
+    structureId: 'bp-v1',
+    courseId: 'course-1',
+    sessionId: 'session-1',
+    createdBy: 'lec-1',
+    setCode: `SWP391-${id}`,
+    status: 'OFFICIAL',
+    reviewNotes: null,
+    submittedAt: '2026-12-01T08:00:00Z',
+    approvedAt: '2026-12-01T09:00:00Z',
+    handedOverAt: null,
+    generatedAt: '2026-12-01T07:00:00Z',
+    isSampleSet: false,
+    isActive: true,
+    questions: [
+      {
+        questionId: `${id}-q1`,
+        sourceQuestionId: null,
+        sectionOrderIndex: 1,
+        sectionTitle: 'Lý thuyết nền tảng',
+        questionTypeId: 'qt-1',
+        questionTypeName: 'Lý thuyết nền tảng',
+        maxPoints: 5,
+        orderIndex: 1,
+        title: 'Trình bày Clean Architecture',
+        content: 'Nêu nguyên tắc phụ thuộc trong Clean Architecture.',
+        bloomLevel: 'Understand',
+        difficulty: 'easy',
+        cloId: null,
+        sampleAnswer: 'Phụ thuộc chỉ hướng vào tầng Domain lõi của hệ thống.',
+        imageUrl: null,
+        imageDescription: null,
+        rubricName: 'Rubric chuẩn',
+        totalMaxScore: 10,
+        criteria: [
+          {
+            name: 'Giải thích đúng nguyên tắc',
+            description: 'Nêu đủ quy tắc phụ thuộc',
+            maxScore: 10,
+            weight: 1,
+            bloomLevel: 'Understand',
+            orderIndex: 1,
+          },
+        ],
+      },
+    ],
+    ...overrides,
+  }
+}
+
+describe('MF-04 Redesign v3 — Department Head (Trưởng Bộ Môn) Wave 3 Verification', () => {
+  beforeEach(() => {
+    vi.resetAllMocks()
+    vi.mocked(courseCloService.list).mockResolvedValue([
+      {
+        id: 'clo-1',
+        courseId: 'course-1',
+        cloCode: 'CLO1',
+        description: 'Hiểu kiến trúc phần mềm',
+        bloomLevel: 'Understand',
+        orderIndex: 1,
+        isActive: true,
+        createdAt: '2026-12-01T00:00:00Z',
+      },
+    ])
+    vi.mocked(courseCloService.getManagedCourses).mockResolvedValue([
+      { id: 'course-1', code: 'SWP391', name: 'Software Development Project' },
+    ])
+    vi.mocked(classService.listSemesters).mockResolvedValue([
+      {
+        id: 'sem-1',
+        code: 'FA26',
+        name: 'Fall 2026',
+        startDate: '2026-09-01',
+        endDate: '2026-12-31',
+        isActive: true,
+      },
+    ])
+    vi.mocked(lecturerAssignmentService.offerings).mockResolvedValue([])
+    vi.mocked(lecturerAssignmentService.assignments).mockResolvedValue([])
+    vi.mocked(examSetBankService.listAuthoringAssignments).mockResolvedValue([])
+    vi.mocked(examPreparationService.history).mockResolvedValue([])
+    vi.mocked(examPreparationService.similarity).mockResolvedValue({
+      examSetId: 'any',
+      similarityPercent: 0,
+      comparedPaper: null,
+      questions: [],
+    })
+  })
+
+  afterEach(() => {
+    cleanup()
+  })
+
+  it('CourseQuestionTypesPanel handles code=null on toggle/edit without TypeError, enforces maxLength=40, and uses clean Vietnamese on 409', async () => {
+    const nullCodeItem: CourseQuestionTypeDto = {
+      ...sampleQuestionType,
+      id: 'qt-null',
+      code: null,
+      name: 'Phân tích tình huống mở',
+    }
+    vi.mocked(courseQuestionTypeService.list).mockResolvedValue([nullCodeItem])
+    vi.mocked(courseQuestionTypeService.update).mockResolvedValue({
+      ...nullCodeItem,
+      isActive: false,
+    })
+    vi.mocked(courseQuestionTypeService.remove).mockRejectedValue({
+      response: { status: 409, data: { detail: 'QUESTION_TYPE_IN_USE: Đang được sử dụng' } },
+    })
+
+    render(<CourseQuestionTypesPanel courseId="course-1" courseCode="SWP391" />)
+    expect(await screen.findByText('Phân tích tình huống mở')).toBeInTheDocument()
+
+    // Toggle active on code: null item does not throw TypeError and preserves code: null
+    fireEvent.click(screen.getByRole('button', { name: 'Tắt' }))
+    await waitFor(() =>
+      expect(courseQuestionTypeService.update).toHaveBeenCalledWith(
+        'course-1',
+        'qt-null',
+        expect.objectContaining({
+          code: null,
+          name: 'Phân tích tình huống mở',
+          isActive: false,
+        }),
+      ),
+    )
+
+    // Edit modal renders empty code string with maxLength=40 and rejects > 40 chars
+    fireEvent.click(screen.getByRole('button', { name: 'Sửa' }))
+    const editDialog = await screen.findByRole('dialog', { name: 'Cập nhật loại câu hỏi' })
+    const codeInput = within(editDialog).getByLabelText(/Mã loại câu hỏi/i) as HTMLInputElement
+    expect(codeInput.value).toBe('')
+    expect(codeInput.maxLength).toBe(40)
+    fireEvent.change(codeInput, { target: { value: 'A'.repeat(41) } })
+    fireEvent.submit(editDialog.querySelector('form')!)
+    expect(await within(editDialog).findByText(/tối đa 40 ký tự/i)).toBeInTheDocument()
+    fireEvent.click(within(editDialog).getByRole('button', { name: 'Hủy' }))
+
+    // 409 QUESTION_TYPE_IN_USE offers Vietnamese deactivate CTA without exposing "(isActive = false)"
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Xóa loại câu hỏi Phân tích tình huống mở' }),
+    )
+    const deleteDialog = await screen.findByRole('alertdialog')
+    fireEvent.click(within(deleteDialog).getByRole('button', { name: 'Xóa loại câu hỏi' }))
+    const deactivateBtn = await within(deleteDialog).findByRole('button', {
+      name: 'Chuyển sang Ngừng hoạt động',
+    })
+    expect(deactivateBtn.textContent).not.toContain('isActive = false')
+    expect(within(deleteDialog).queryByText(/isActive = false/i)).toBeNull()
+  })
+
+  it('OfficialBlueprintEditorPanel enforces BE bounds (requiredSetCount<=20, section title<=150, totalSlots<=20, totalDuration<=180)', async () => {
+    vi.mocked(courseQuestionTypeService.list).mockResolvedValue([sampleQuestionType])
+    vi.mocked(officialBlueprintService.listVersions).mockResolvedValue([])
+    vi.mocked(officialBlueprintService.getActive).mockResolvedValue({
+      hasBlueprint: true,
+      blueprint: makeBlueprint({
+        sections: [
+          {
+            id: 'sec-1',
+            orderIndex: 1,
+            title: 'Phần 1',
+            description: null,
+            durationMinutes: 100,
+            slots: [makeBlueprintSlot(1, { maxPoints: 5 })],
+          },
+          {
+            id: 'sec-2',
+            orderIndex: 2,
+            title: 'Phần 2',
+            description: null,
+            durationMinutes: 90,
+            slots: [makeBlueprintSlot(2, { sectionId: 'sec-2', maxPoints: 5 })],
+          },
+        ],
+      }),
+    })
+
+    const { unmount } = render(
+      <OfficialBlueprintEditorPanel courseId="course-1" courseCode="SWP391" />,
+    )
+    expect(await screen.findByText(/Tổng trọng số: 10\.00 \/ 10\.00 đ/)).toBeInTheDocument()
+
+    const saveBtn = screen.getByRole('button', { name: /Lưu Khung đề thi thật/i })
+
+    // 1. requiredSetCount > 20
+    const requiredSetsInput = screen.getByLabelText(/Số bộ đề mục tiêu/i) as HTMLInputElement
+    expect(requiredSetsInput.max).toBe('20')
+    fireEvent.change(requiredSetsInput, { target: { value: '21' } })
+    fireEvent.click(saveBtn)
+    expect(
+      await screen.findByText('Số bộ đề mục tiêu phải là số nguyên từ 1 đến 20.'),
+    ).toBeInTheDocument()
+    expect(officialBlueprintService.save).not.toHaveBeenCalled()
+
+    // Restore valid requiredSetCount -> 2. section.title > 150
+    fireEvent.change(requiredSetsInput, { target: { value: '10' } })
+    const sec1Title = screen.getByLabelText(/Tiêu đề Phần 1/i) as HTMLInputElement
+    expect(sec1Title.maxLength).toBe(150)
+    fireEvent.change(sec1Title, { target: { value: 'P'.repeat(151) } })
+    fireEvent.click(saveBtn)
+    expect(
+      await screen.findByText('Phần 1: Vui lòng nhập tiêu đề Phần (tối đa 150 ký tự).'),
+    ).toBeInTheDocument()
+    expect(officialBlueprintService.save).not.toHaveBeenCalled()
+
+    // Restore valid title -> 3. sum of section durations = 190 > 180
+    fireEvent.change(sec1Title, { target: { value: 'Phần 1 hợp lệ' } })
+    fireEvent.click(saveBtn)
+    expect(
+      await screen.findByText(
+        'Tổng thời lượng tất cả các Phần phải từ 1 đến 180 phút (hiện tại: 190 phút).',
+      ),
+    ).toBeInTheDocument()
+    expect(officialBlueprintService.save).not.toHaveBeenCalled()
+    unmount()
+
+    // 4. totalSlots = 21 > 20 (with exact 10.00 points sum: 19 * 0.50 + 2 * 0.25 = 10.00)
+    const twentyOneSlots: OfficialBlueprintSlotDto[] = Array.from({ length: 21 }, (_, idx) =>
+      makeBlueprintSlot(idx + 1, { maxPoints: idx < 19 ? 0.5 : 0.25 }),
+    )
+    vi.mocked(officialBlueprintService.getActive).mockResolvedValue({
+      hasBlueprint: true,
+      blueprint: makeBlueprint({
+        totalQuestions: 21,
+        sections: [
+          {
+            id: 'sec-many',
+            orderIndex: 1,
+            title: 'Phần nhiều câu',
+            description: null,
+            durationMinutes: 60,
+            slots: twentyOneSlots,
+          },
+        ],
+      }),
+    })
+
+    render(<OfficialBlueprintEditorPanel courseId="course-1" courseCode="SWP391" />)
+    expect(await screen.findByText(/21\/20 câu/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /Lưu Khung đề thi thật/i }))
+    expect(
+      await screen.findByText(
+        'Tổng số câu hỏi toàn Khung đề phải từ 1 đến 20 câu (hiện tại: 21 câu).',
+      ),
+    ).toBeInTheDocument()
+    expect(officialBlueprintService.save).not.toHaveBeenCalled()
+  })
+
+  it('OfficialBlueprintEditorPanel keeps version history accessible with 0 question types and handles bloomLevel=null without React warnings', async () => {
+    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const consoleWarnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+
+    // Part A: 0 active question types -> Lịch sử phiên bản still opens cleanly
+    vi.mocked(courseQuestionTypeService.list).mockResolvedValue([])
+    vi.mocked(officialBlueprintService.getActive).mockResolvedValue({
+      hasBlueprint: false,
+      blueprint: null,
+    })
+    vi.mocked(officialBlueprintService.listVersions).mockResolvedValue([
+      {
+        id: 'bp-old',
+        courseId: 'course-1',
+        name: 'Khung đề kỳ trước',
+        version: 1,
+        parentStructureId: null,
+        totalQuestions: 2,
+        durationMinutes: 20,
+        sectionCount: 1,
+        requiredSetCount: 5,
+        isActive: false,
+        isReferenced: true,
+        createdAt: '2026-09-01T00:00:00Z',
+      },
+    ])
+    vi.mocked(officialBlueprintService.getVersion).mockResolvedValue(
+      makeBlueprint({
+        id: 'bp-old',
+        name: 'Khung đề kỳ trước',
+        sections: [
+          {
+            id: 'sec-old',
+            orderIndex: 1,
+            title: 'Phần cũ',
+            description: 'Ghi chú phần cũ',
+            durationMinutes: 20,
+            slots: [makeBlueprintSlot(1, { bloomLevel: null, cloId: null, cloCode: null, maxPoints: 10 })],
+          },
+        ],
+      }),
+    )
+
+    const { unmount } = render(
+      <OfficialBlueprintEditorPanel courseId="course-1" courseCode="SWP391" />,
+    )
+    expect(
+      await screen.findByText('Cần tạo Loại câu hỏi trước khi thiết lập Khung đề thi thật'),
+    ).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: /Lịch sử phiên bản \(1\)/ }))
+    expect(await screen.findByText(/v1 · Khung đề kỳ trước/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /Xem chi tiết/ }))
+    const previewDialog = await screen.findByRole('dialog', {
+      name: /Khung đề v1: Khung đề kỳ trước/,
+    })
+    expect(within(previewDialog).getByText(/Mức Bloom linh hoạt/)).toBeInTheDocument()
+    expect(within(previewDialog).getByText(/Bất kỳ CLO/)).toBeInTheDocument()
+    expect(within(previewDialog).getByText('Chỉ ghi âm')).toBeInTheDocument()
+    unmount()
+
+    // Part B: bloomLevel: null in active blueprint selects "" ("Không cố định") & saves as null
+    vi.mocked(courseQuestionTypeService.list).mockResolvedValue([sampleQuestionType])
+    vi.mocked(officialBlueprintService.getActive).mockResolvedValue({
+      hasBlueprint: true,
+      blueprint: makeBlueprint({
+        sections: [
+          {
+            id: 'sec-1',
+            orderIndex: 1,
+            title: 'Phần 1',
+            description: null,
+            durationMinutes: 20,
+            slots: [
+              makeBlueprintSlot(1, { bloomLevel: null, maxPoints: 5 }),
+              makeBlueprintSlot(2, { bloomLevel: 'Analyze', maxPoints: 5 }),
+            ],
+          },
+        ],
+      }),
+    })
+    vi.mocked(officialBlueprintService.save).mockResolvedValue({
+      blueprint: makeBlueprint(),
+      createdNewVersion: false,
+      previousStructureId: null,
+    })
+
+    render(<OfficialBlueprintEditorPanel courseId="course-1" courseCode="SWP391" />)
+    expect(await screen.findByText(/Tổng trọng số: 10\.00 \/ 10\.00 đ/)).toBeInTheDocument()
+
+    const bloomSelects = screen.getAllByLabelText('Mức Bloom') as HTMLSelectElement[]
+    expect(bloomSelects[0].value).toBe('')
+    expect(bloomSelects[1].value).toBe('Analyze')
+
+    fireEvent.click(screen.getByRole('button', { name: /Lưu Khung đề thi thật/i }))
+    await waitFor(() =>
+      expect(officialBlueprintService.save).toHaveBeenCalledWith(
+        'course-1',
+        expect.objectContaining({
+          sections: [
+            expect.objectContaining({
+              slots: expect.arrayContaining([
+                expect.objectContaining({ slotOrderInSection: 1, bloomLevel: null }),
+                expect.objectContaining({ slotOrderInSection: 2, bloomLevel: 'Analyze' }),
+              ]),
+            }),
+          ],
+        }),
+      ),
+    )
+
+    expect(consoleErrorSpy).not.toHaveBeenCalled()
+    expect(consoleWarnSpy).not.toHaveBeenCalled()
+    consoleErrorSpy.mockRestore()
+    consoleWarnSpy.mockRestore()
+  })
+
+  it('ExamBankDeliverySelector excludes sample sets, prunes newly-locked selectedIds on refresh, and clamps pageNumber > totalPages', async () => {
+    vi.mocked(examSetBankService.list)
+      // Initial page 1 (totalPages=2): includes a sample set and a selectable official set
+      .mockResolvedValueOnce({
+        items: [
+          makeBankItem('sample-1', { setCode: 'MAU-SWP391', isSampleSet: true }),
+          makeBankItem('set-1', { setCode: 'SWP391-01', usedInCurrentSemester: false }),
+        ],
+        totalCount: 14,
+        pageNumber: 1,
+        pageSize: 12,
+        totalPages: 2,
+      })
+      // Refresh on page 1: set-1 just became usedInCurrentSemester: true -> must prune from selectedIds
+      .mockResolvedValueOnce({
+        items: [
+          makeBankItem('set-1', {
+            setCode: 'SWP391-01',
+            usedInCurrentSemester: true,
+            currentSemesterSessionTitle: 'SWP391 FE',
+          }),
+        ],
+        totalCount: 14,
+        pageNumber: 1,
+        pageSize: 12,
+        totalPages: 2,
+      })
+      // Navigate to page 2 -> BE returns totalPages=1 -> selector must clamp back to page 1
+      .mockResolvedValueOnce({
+        items: [],
+        totalCount: 1,
+        pageNumber: 2,
+        pageSize: 12,
+        totalPages: 1,
+      })
+      // Automatic clamped reload at page 1
+      .mockResolvedValueOnce({
+        items: [makeBankItem('set-2', { setCode: 'SWP391-02' })],
+        totalCount: 1,
+        pageNumber: 1,
+        pageSize: 12,
+        totalPages: 1,
+      })
+
+    render(
+      <ExamBankDeliverySelector
+        preparation={makePreparation()}
+        onClose={vi.fn()}
+        onDelivered={vi.fn()}
+      />,
+    )
+
+    const set1Checkbox = await screen.findByRole('checkbox', {
+      name: /Chọn bàn giao bộ đề SWP391-01/,
+    })
+    // Sample set is excluded from selectable bank list
+    expect(screen.queryByText('MAU-SWP391')).toBeNull()
+    expect(screen.queryByRole('checkbox', { name: /MAU-SWP391/ })).toBeNull()
+
+    // Select set-1 -> count becomes 1
+    fireEvent.click(set1Checkbox)
+    expect(screen.getByRole('button', { name: 'Bàn giao 1 bộ đề đã chọn' })).not.toBeDisabled()
+
+    // Click refresh -> set-1 is now locked in current semester -> selectedIds auto-pruned to 0
+    fireEvent.click(screen.getByRole('button', { name: /Làm mới/i }))
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Bàn giao 0 bộ đề đã chọn' })).toBeDisabled(),
+    )
+    expect(
+      screen.getByRole('checkbox', { name: /Chọn bàn giao bộ đề SWP391-01/ }),
+    ).toBeDisabled()
+
+    // Go to page 2 when totalPages shrinks to 1 -> auto-clamps and reloads page 1
+    fireEvent.click(screen.getByRole('button', { name: 'Trang 2' }))
+    expect(await screen.findByText('SWP391-02')).toBeInTheDocument()
+    expect(examSetBankService.list).toHaveBeenLastCalledWith(
+      'course-1',
+      expect.objectContaining({ pageNumber: 1 }),
+      expect.any(AbortSignal),
+    )
+  })
+
+  it('ExamPreparationDetailPage counts v3 OFFICIAL sets in handedOverSets under "Đã bàn giao" and skips /similarity when viewing a Sample Set', async () => {
+    const bankHandedOverPaper = makePaper('bank-01', {
+      setCode: 'SWP391-BANK-01',
+      status: 'OFFICIAL',
+      assignmentId: null,
+      handedOverAt: null,
+    })
+    const remainingOfficialPaper = makePaper('official-02', {
+      setCode: 'SWP391-NEW-02',
+      status: 'OFFICIAL',
+      assignmentId: 'assign-1',
+    })
+    const prep = makePreparation({
+      requiredSetCount: 2,
+      approvedSetCount: 2,
+      handedOverSetCount: 1,
+      handedOverAt: '2026-12-01T10:00:00Z',
+      handedOverSets: [
+        {
+          sessionSetId: 'ss-1',
+          examSetId: 'bank-01',
+          setCode: 'SWP391-BANK-01',
+          structureId: 'bp-v1',
+          structureVersion: 1,
+          sourceType: 'FROM_BANK',
+          handedOverAt: '2026-12-01T10:00:00Z',
+          ticketCount: 0,
+          canRevoke: true,
+        },
+      ],
+      assignments: [
+        {
+          id: 'assign-1',
+          lecturerId: 'lec-2',
+          lecturerName: 'Trần Giảng Viên',
+          structureId: 'bp-v1',
+          setCount: 1,
+          deadline: '2099-12-30T10:00:00Z',
+          notes: null,
+          assignedAt: '2026-12-01T00:00:00Z',
+          blueprint: {
+            name: 'Khung đề SWP391',
+            totalQuestions: 2,
+            durationMinutes: 20,
+            easyCount: 1,
+            mediumCount: 1,
+            hardCount: 0,
+            cloIds: [],
+          },
+          draft: 0,
+          pending: 0,
+          needsRevision: 0,
+          rejected: 0,
+          approved: 1,
+          handedOver: 0,
+        },
+      ],
+    })
+
+    vi.mocked(examPreparationService.list).mockResolvedValue([prep])
+    vi.mocked(examPreparationService.papers).mockResolvedValue([
+      bankHandedOverPaper,
+      remainingOfficialPaper,
+    ])
+    vi.mocked(examPreparationService.blueprint).mockResolvedValue({
+      id: 'bp-v1',
+      name: 'Khung đề SWP391',
+      totalQuestions: 2,
+      durationMinutes: 20,
+      easyCount: 1,
+      mediumCount: 1,
+      hardCount: 0,
+      cloIds: [],
+    })
+    vi.mocked(officialBlueprintService.getVersion).mockResolvedValue(makeBlueprint())
+    vi.mocked(officialExamService.getSessions).mockResolvedValue([
+      {
+        id: 'session-1',
+        courseId: 'course-1',
+        semesterId: 'sem-1',
+        title: 'Kỳ thi SWP391 FE',
+        examDate: '2099-12-31',
+        examAttemptType: 'FE',
+        hasFollowUp: false,
+        maxFollowUpQuestions: 0,
+        examInputMode: 'VoiceOnly',
+        transcriptBufferSeconds: 0,
+        status: 'scheduled',
+      },
+    ])
+
+    const { unmount } = render(
+      <MemoryRouter initialEntries={['/department-head/exam-structures/session-1']}>
+        <Routes>
+          <Route
+            path="/department-head/exam-structures/:sessionId"
+            element={<ExamPreparationDetailPage />}
+          />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    expect(await screen.findByRole('button', { name: 'Xem bộ đề SWP391-BANK-01' })).toBeTruthy()
+    // Bank handed-over set must NOT display false "Chưa gắn phân công" chip
+    expect(screen.queryByText('Chưa gắn phân công')).toBeNull()
+    expect(screen.getByText('Bộ đề từ Ngân hàng môn')).toBeInTheDocument()
+
+    // Status tab "Đã bàn giao" counts the v3 OFFICIAL set in handedOverSets (= 1)
+    const handedOverTab = screen.getByRole('tab', { name: /^Đã bàn giao/ })
+    expect(within(handedOverTab).getByText('1')).toBeInTheDocument()
+    const approvedTab = screen.getByRole('tab', { name: /^Đã duyệt/ })
+    expect(within(approvedTab).getByText('1')).toBeInTheDocument()
+
+    // Delivery CTA accounts for 1 already handed over -> needs 1 more (1/1)
+    expect(screen.getByRole('button', { name: 'Bàn giao (1/1)' })).not.toBeDisabled()
+
+    // Switching to "Đã bàn giao" tab shows SWP391-BANK-01 and hides SWP391-NEW-02
+    fireEvent.click(handedOverTab)
+    expect(screen.getByRole('button', { name: 'Xem bộ đề SWP391-BANK-01' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Xem bộ đề SWP391-NEW-02' })).toBeNull()
+    unmount()
+
+    // Opening a Sample Set from CourseExamSetBankPanel MUST NOT call /similarity
+    const samplePaper = makePaper('sample-99', {
+      setCode: 'MAU-SWP391-99',
+      status: 'SUBMITTED_FOR_REVIEW',
+      isSampleSet: true,
+    })
+    vi.mocked(officialBlueprintService.listVersions).mockResolvedValue([
+      {
+        id: 'bp-v1',
+        courseId: 'course-1',
+        name: 'Khung đề SWP391',
+        version: 1,
+        parentStructureId: null,
+        totalQuestions: 2,
+        durationMinutes: 20,
+        sectionCount: 1,
+        requiredSetCount: 5,
+        isActive: true,
+        isReferenced: true,
+        createdAt: '2026-12-01T00:00:00Z',
+      },
+    ])
+    vi.mocked(examSetBankService.list).mockResolvedValue({
+      items: [
+        makeBankItem('sample-99', {
+          setCode: 'MAU-SWP391-99',
+          status: 'SUBMITTED_FOR_REVIEW',
+          isSampleSet: true,
+        }),
+      ],
+      totalCount: 1,
+      pageNumber: 1,
+      pageSize: 12,
+      totalPages: 1,
+    })
+    vi.mocked(examPreparationService.paperById).mockResolvedValue(samplePaper)
+
+    render(<CourseExamSetBankPanel courseId="course-1" courseCode="SWP391" />)
+    expect(await screen.findByText('MAU-SWP391-99')).toBeInTheDocument()
+    // Sample set chip should not also display "Soạn chủ động"
+    expect(screen.queryByText('Soạn chủ động')).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: /Xem/i }))
+    const drawer = await screen.findByRole('dialog', { name: 'Xem bộ đề' })
+    expect(within(drawer).getByText(/Phần 1: Lý thuyết nền tảng/)).toBeInTheDocument()
+    expect(within(drawer).getByText('Trọng số 5.00 đ')).toBeInTheDocument()
+    expect(within(drawer).getByText('Bất kỳ CLO')).toBeInTheDocument()
+    expect(within(drawer).queryByRole('button', { name: 'Duyệt bộ đề' })).toBeNull()
+    expect(examPreparationService.similarity).not.toHaveBeenCalled()
+  })
+
+  it('Wave 2A: CourseExamSetBankPanel lists/edits/deletes proactive bank assignments, supports filtered empty state reset, and skips /similarity on DRAFT', async () => {
+    vi.mocked(officialBlueprintService.listVersions).mockResolvedValue([
+      {
+        id: 'bp-v1',
+        courseId: 'course-1',
+        name: 'Khung đề SWP391',
+        version: 1,
+        parentStructureId: null,
+        totalQuestions: 2,
+        durationMinutes: 20,
+        sectionCount: 1,
+        requiredSetCount: 5,
+        isActive: true,
+        isReferenced: false,
+        createdAt: '2026-12-01T00:00:00Z',
+      },
+    ])
+    vi.mocked(examSetBankService.listAuthoringAssignments).mockResolvedValue([
+      {
+        id: 'bank-assign-1',
+        courseId: 'course-1',
+        sessionId: null,
+        sessionTitle: null,
+        isBankAssignment: true,
+        structureId: 'bp-v1',
+        structureName: 'Khung đề SWP391',
+        structureVersion: 1,
+        lecturerId: 'lec-1',
+        lecturerName: 'GV Nguyễn Văn Kho',
+        assignedBy: 'head-1',
+        setCount: 3,
+        deadline: '2099-12-20T10:00:00Z',
+        notes: 'Soạn bổ sung đầu kỳ',
+        assignedAt: '2026-12-01T00:00:00Z',
+        draft: 0,
+        pending: 0,
+        needsRevision: 0,
+        rejected: 0,
+        approved: 0,
+      },
+    ])
+    vi.mocked(examSetBankService.list).mockImplementation(async (_courseId, params) => {
+      if (params?.search === 'KHONG-TON-TAI') {
+        return { items: [], totalCount: 0, pageNumber: 1, pageSize: 10, totalPages: 1 }
+      }
+      return {
+        items: [
+          makeBankItem('draft-01', {
+            setCode: 'SWP391-DRAFT-01',
+            status: 'DRAFT',
+          }),
+        ],
+        totalCount: 1,
+        pageNumber: 1,
+        pageSize: 10,
+        totalPages: 1,
+      }
+    })
+    vi.mocked(examPreparationService.paperById).mockResolvedValue(
+      makePaper('draft-01', { setCode: 'SWP391-DRAFT-01', status: 'DRAFT' }),
+    )
+    vi.mocked(examPreparationService.updateAssignment).mockResolvedValue({ id: 'bank-assign-1' })
+    vi.mocked(examPreparationService.deleteAssignment).mockResolvedValue(undefined)
+
+    render(<CourseExamSetBankPanel courseId="course-1" courseCode="SWP391" />)
+
+    // Proactive bank assignments section is rendered with Edit & Delete
+    expect(await screen.findByText('GV Nguyễn Văn Kho')).toBeInTheDocument()
+    expect(screen.getByText('Phân công soạn kho chủ động')).toBeInTheDocument()
+
+    // Edit proactive assignment
+    fireEvent.click(screen.getByRole('button', { name: 'Sửa phân công kho GV Nguyễn Văn Kho' }))
+    const editDialog = await screen.findByRole('dialog', { name: 'Chỉnh sửa phân công soạn kho' })
+    fireEvent.change(within(editDialog).getByLabelText(/Số bộ đề được giao/i), {
+      target: { value: '5' },
+    })
+    fireEvent.click(within(editDialog).getByRole('button', { name: 'Lưu thay đổi' }))
+    await waitFor(() =>
+      expect(examPreparationService.updateAssignment).toHaveBeenCalledWith(
+        'bank-assign-1',
+        expect.objectContaining({ setCount: 5 }),
+      ),
+    )
+
+    // Delete unused proactive assignment
+    fireEvent.click(screen.getByRole('button', { name: 'Gỡ phân công kho GV Nguyễn Văn Kho' }))
+    const deleteDialog = await screen.findByRole('alertdialog')
+    fireEvent.click(within(deleteDialog).getByRole('button', { name: 'Gỡ phân công' }))
+    await waitFor(() =>
+      expect(examPreparationService.deleteAssignment).toHaveBeenCalledWith('bank-assign-1'),
+    )
+
+    // Opening a DRAFT paper does NOT call /similarity
+    fireEvent.click(screen.getByRole('button', { name: /Xem đề/ }))
+    await screen.findByRole('dialog', { name: 'Xem bộ đề' })
+    expect(examPreparationService.similarity).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Đóng bộ đề' }))
+
+    // Filtered empty state shows distinct message + "Xóa bộ lọc" button
+    const searchInput = screen.getByLabelText('Tìm mã bộ đề trong ngân hàng')
+    fireEvent.change(searchInput, { target: { value: 'KHONG-TON-TAI' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Lọc' }))
+    expect(await screen.findByText('Không tìm thấy bộ đề phù hợp bộ lọc')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Xóa bộ lọc' }))
+    expect(await screen.findByText('SWP391-DRAFT-01')).toBeInTheDocument()
+  })
+
+  it('Wave 2A: ExamPreparationDetailPage unlocks OFFICIAL sample paper edit, syncs READY_FOR_HANDOVER with bank selector, and avoids duplicate Phần prefix', async () => {
+    const samplePaper = makePaper('sample-official', {
+      setCode: 'MAU-SWP391',
+      status: 'OFFICIAL',
+      isSampleSet: true,
+    })
+    const prep = makePreparation({
+      status: 'READY_FOR_HANDOVER',
+      requiredSetCount: 2,
+      approvedSetCount: 2,
+      handedOverSetCount: 0,
+      handedOverSets: [],
+    })
+    vi.mocked(examPreparationService.list).mockResolvedValue([prep])
+    vi.mocked(examPreparationService.papers).mockResolvedValue([samplePaper])
+    vi.mocked(examPreparationService.blueprint).mockResolvedValue({
+      id: 'bp-v1',
+      name: 'Khung đề SWP391',
+      totalQuestions: 2,
+      durationMinutes: 20,
+      easyCount: 1,
+      mediumCount: 1,
+      hardCount: 0,
+      cloIds: [],
+    })
+    vi.mocked(officialBlueprintService.getVersion).mockResolvedValue(
+      makeBlueprint({
+        sections: [
+          {
+            id: 'sec-1',
+            orderIndex: 1,
+            title: 'Phần 1: Nền tảng',
+            description: null,
+            durationMinutes: 20,
+            slots: [makeBlueprintSlot(1, { maxPoints: 10 })],
+          },
+        ],
+      }),
+    )
+    vi.mocked(officialExamService.getSessions).mockResolvedValue([
+      {
+        id: 'session-1',
+        courseId: 'course-1',
+        semesterId: 'sem-1',
+        title: 'Kỳ thi SWP391 FE',
+        examDate: '2099-12-31T00:00:00Z',
+        examAttemptType: 'FE',
+        hasFollowUp: false,
+        maxFollowUpQuestions: 0,
+        examInputMode: 'VoiceOnly',
+        transcriptBufferSeconds: 0,
+        status: 'scheduled',
+      },
+    ])
+    vi.mocked(examSetBankService.list).mockResolvedValue({
+      items: [makeBankItem('bank-01', { setCode: 'SWP391-BANK-01' })],
+      totalCount: 1,
+      pageNumber: 1,
+      pageSize: 12,
+      totalPages: 1,
+    })
+
+    render(
+      <MemoryRouter initialEntries={['/department-head/exam-structures/session-1']}>
+        <Routes>
+          <Route
+            path="/department-head/exam-structures/:sessionId"
+            element={<ExamPreparationDetailPage />}
+          />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    // Primary "Bàn giao" button is NOT disabled when status is READY_FOR_HANDOVER via bank sets
+    const deliverBtn = await screen.findByRole('button', { name: 'Bàn giao (2/2)' })
+    expect(deliverBtn).not.toBeDisabled()
+    fireEvent.click(deliverBtn)
+    const bankDialog = await screen.findByRole('dialog', {
+      name: 'Chọn bàn giao từ Ngân hàng Bộ Đề',
+    })
+    fireEvent.click(within(bankDialog).getAllByRole('button', { name: 'Đóng' })[0])
+
+    // Sample paper with status=OFFICIAL exposes "Chỉnh sửa đề mẫu"
+    fireEvent.click(screen.getByRole('button', { name: 'Xem đề mẫu' }))
+    const sampleDialog = await screen.findByRole('dialog', { name: 'Đề mẫu: MAU-SWP391' })
+    expect(within(sampleDialog).getByRole('button', { name: 'Chỉnh sửa đề mẫu' })).toBeEnabled()
+    fireEvent.click(within(sampleDialog).getAllByRole('button', { name: 'Đóng' })[0])
+
+    // Blueprint dialog avoids "Phần 1: Phần 1: Nền tảng"
+    fireEvent.click(screen.getByRole('button', { name: 'Xem khung đề' }))
+    const bpDialog = await screen.findByRole('dialog', { name: /Khung đề v1: Khung đề SWP391/ })
+    expect(within(bpDialog).getByText('Phần 1: Nền tảng')).toBeInTheDocument()
+    expect(within(bpDialog).queryByText(/Phần 1:\s*Phần 1:/)).toBeNull()
+  })
+
+  it('Wave 2A: CourseQuestionTypesPanel disables delete on canDelete=false; OfficialBlueprintEditorPanel shows legacy notice, caps add at 20, and explains !=10.00 near Save', async () => {
+    const blockedQt: CourseQuestionTypeDto = { ...sampleQuestionType, canDelete: false }
+    vi.mocked(courseQuestionTypeService.list).mockResolvedValue([blockedQt])
+
+    const { unmount } = render(
+      <CourseQuestionTypesPanel courseId="course-1" courseCode="SWP391" />,
+    )
+    const deleteBtn = await screen.findByRole('button', {
+      name: 'Xóa loại câu hỏi Lý thuyết nền tảng',
+    })
+    expect(deleteBtn).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Tắt' })).toBeEnabled()
+    unmount()
+
+    // Legacy blueprint with sections: [] shows upgrade banner and helper next to Save when sum != 10.00
+    vi.mocked(courseQuestionTypeService.list).mockResolvedValue([sampleQuestionType])
+    vi.mocked(officialBlueprintService.listVersions).mockResolvedValue([])
+    vi.mocked(officialBlueprintService.getActive).mockResolvedValue({
+      hasBlueprint: true,
+      blueprint: makeBlueprint({ sections: [] }),
+    })
+
+    const { unmount: unmount2 } = render(
+      <OfficialBlueprintEditorPanel courseId="course-1" courseCode="SWP391" />,
+    )
+    expect(
+      await screen.findByText(/Khung đề cũ chưa có cấu trúc Phần\/Slot v3/i),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText(/Cần tổng trọng số bằng đúng 10\.00 đ để lưu/i),
+    ).toBeInTheDocument()
+    unmount2()
+
+    // 20 slots disables Add Slot and Add Section buttons
+    const twentySlots: OfficialBlueprintSlotDto[] = Array.from({ length: 20 }, (_, idx) =>
+      makeBlueprintSlot(idx + 1, { maxPoints: 0.5 }),
+    )
+    vi.mocked(officialBlueprintService.getActive).mockResolvedValue({
+      hasBlueprint: true,
+      blueprint: makeBlueprint({
+        totalQuestions: 20,
+        sections: [
+          {
+            id: 'sec-20',
+            orderIndex: 1,
+            title: 'Tổng hợp',
+            description: null,
+            durationMinutes: 60,
+            slots: twentySlots,
+          },
+        ],
+      }),
+    })
+    render(<OfficialBlueprintEditorPanel courseId="course-1" courseCode="SWP391" />)
+    expect(await screen.findByText(/20\/20 câu/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Thêm Slot vào Phần 1/i })).toBeDisabled()
+    expect(screen.getByRole('button', { name: /Thêm Phần thi mới/i })).toBeDisabled()
+  })
+})

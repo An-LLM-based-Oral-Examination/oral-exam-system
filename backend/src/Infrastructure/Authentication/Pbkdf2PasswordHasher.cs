@@ -36,7 +36,10 @@ public sealed class Pbkdf2PasswordHasher : IPasswordHasher
         }
 
         var parts = passwordHash.Split('.');
-        if (parts.Length != 4 || parts[0] != Prefix || !int.TryParse(parts[1], out var iterations))
+        if (parts.Length != 4
+            || parts[0] != Prefix
+            || !int.TryParse(parts[1], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var iterations)
+            || iterations <= 0)
         {
             return false;
         }
@@ -49,6 +52,11 @@ public sealed class Pbkdf2PasswordHasher : IPasswordHasher
             expected = Convert.FromBase64String(parts[3]);
         }
         catch (FormatException)
+        {
+            return false;
+        }
+
+        if (salt.Length == 0 || expected.Length == 0)
         {
             return false;
         }

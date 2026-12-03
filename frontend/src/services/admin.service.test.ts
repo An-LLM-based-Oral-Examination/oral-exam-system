@@ -137,4 +137,37 @@ describe('adminService M2 contracts', () => {
       studentCode: null,
     })
   })
+
+  it('Wave 1A: uses 120s timeout for bulk user imports, encodes config keys, and forwards AbortSignal', async () => {
+    const file = new File(['email,fullName,role\na@fpt.edu.vn,A,student'], 'users.csv', {
+      type: 'text/csv',
+    })
+    const signal = new AbortController().signal
+    const post = vi.spyOn(apiClient, 'post').mockResolvedValue({ data: {} } as never)
+    const put = vi.spyOn(apiClient, 'put').mockResolvedValue({ data: { key: 'a/b', value: '5' } } as never)
+    const get = vi.spyOn(apiClient, 'get').mockResolvedValue({ data: { items: [], totalCount: 0, page: 1, pageSize: 20, totalPages: 1 } } as never)
+
+    await adminService.previewUsersImport(file)
+    await adminService.commitUsersImport(file)
+    await adminService.updateSystemConfig('practice/max', { value: '5' })
+    await adminService.getUsers({ page: 1, pageSize: 20 }, signal)
+
+    expect(post).toHaveBeenNthCalledWith(
+      1,
+      '/admin/users/import/preview',
+      expect.any(FormData),
+      expect.objectContaining({ timeout: 120_000 }),
+    )
+    expect(post).toHaveBeenNthCalledWith(
+      2,
+      '/admin/users/import/commit',
+      expect.any(FormData),
+      expect.objectContaining({ timeout: 120_000 }),
+    )
+    expect(put).toHaveBeenCalledWith('/admin/system-configs/practice%2Fmax', { value: '5' })
+    expect(get).toHaveBeenCalledWith('/admin/users', {
+      params: { page: 1, pageSize: 20 },
+      signal,
+    })
+  })
 })

@@ -31,9 +31,25 @@ public sealed class DeleteOfficialExamSessionCommandHandler(IApplicationDbContex
             return Result.Failure($"NOT_FOUND: {OfficialExamErrors.SessionNotFound}");
         }
 
-        return await context.ExecuteOfficialSessionCandidatesAsync(
-            request.SessionId,
-            ct => HandleLockedAsync(request, ct),
+        var sessionMeta = await context.OfficialExamSessions
+            .AsNoTracking()
+            .Where(s => s.Id == request.SessionId)
+            .Select(s => new { s.CourseId, s.SemesterId })
+            .FirstOrDefaultAsync(cancellationToken);
+        if (sessionMeta is null)
+        {
+            return Result.Failure($"NOT_FOUND: {OfficialExamErrors.SessionNotFound}");
+        }
+
+        // Tuần tự hóa tuyệt đối với HandOver/Revoke (course-semester-handover) + Assign (course-blueprint)
+        // và Import/Allocate (official-session-candidates + official_exam_sessions FOR UPDATE) trong cùng 1 transaction.
+        return await context.ExecuteCourseSemesterHandoverLockAsync(
+            sessionMeta.CourseId,
+            sessionMeta.SemesterId,
+            handoverCt => context.ExecuteOfficialSessionCandidatesAsync(
+                request.SessionId,
+                ct => HandleLockedAsync(request, ct),
+                handoverCt),
             cancellationToken);
     }
 
@@ -74,13 +90,16 @@ public sealed class DeleteOfficialExamSessionCommandHandler(IApplicationDbContex
             return Result.Failure("CONFLICT: Kỳ thi đã có đơn phúc khảo liên quan, không thể xóa.");
         }
 
-        if (await context.ExamSets.AsNoTracking().AnyAsync(
-                es => es.SessionId == session.Id
-                    && es.IsActive
-                    && (es.Status == ExamSetStatus.Official || es.Status == ExamSetStatus.HandedOver),
+        if (await context.ExamAuthoringAssignments.AsNoTracking().AnyAsync(a => a.SessionId == session.Id, cancellationToken))
+        {
+            return Result.Failure("CONFLICT: Kỳ thi đã có phân công soạn đề, không thể xóa.");
+        }
+
+        if (await context.OfficialExamSessionSets.AsNoTracking().AnyAsync(
+                ss => ss.SessionId == session.Id && ss.RevokedAt == null,
                 cancellationToken))
         {
-            return Result.Failure("CONFLICT: Kỳ thi đang gắn bộ đề chính thức hoặc đã bàn giao, không thể xóa.");
+            return Result.Failure("CONFLICT: Kỳ thi đang có bộ đề đã bàn giao, không thể xóa.");
         }
 
         var oldValues = JsonSerializer.Serialize(new
@@ -93,6 +112,14 @@ public sealed class DeleteOfficialExamSessionCommandHandler(IApplicationDbContex
             session.ExamDate,
             session.Status
         });
+
+        var revokedSessionSets = await context.OfficialExamSessionSets
+            .Where(ss => ss.SessionId == session.Id && ss.RevokedAt != null)
+            .ToListAsync(cancellationToken);
+        if (revokedSessionSets.Count > 0)
+        {
+            context.OfficialExamSessionSets.RemoveRange(revokedSessionSets);
+        }
 
         context.OfficialExamSessions.Remove(session);
         context.AuditLogs.Add(new AuditLog

@@ -153,7 +153,7 @@ public sealed record ActiveShiftPasswordResponse(
     int RemainingSeconds,
     DateTime ValidFrom,
     DateTime ValidTo,
-    int GracePeriodSeconds = 45
+    int GracePeriodSeconds = OralExamination.Application.Common.Security.TotpPasswordHelper.DefaultGracePeriodSeconds
 );
 
 public sealed record JoinInClassShiftResponse(

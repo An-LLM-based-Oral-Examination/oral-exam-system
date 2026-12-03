@@ -35,6 +35,15 @@ public sealed class UpdateTicketAttendanceCommandHandler
         UpdateTicketAttendanceCommand request,
         CancellationToken cancellationToken)
     {
+        var isActiveProctor = request.ActorUserId != Guid.Empty && await _context.Users
+            .AsNoTracking()
+            .AnyAsync(u => u.Id == request.ActorUserId && u.IsActive && u.Role == UserRole.Proctor, cancellationToken);
+
+        if (!isActiveProctor)
+        {
+            return Result<TicketProctorActionResponseDto>.Failure(ProctorAuthorization.Forbidden);
+        }
+
         var shiftId = await _context.StudentExamTickets.AsNoTracking()
             .Where(ticket => ticket.Id == request.TicketId)
             .Select(ticket => (Guid?)ticket.ShiftId)
@@ -44,6 +53,12 @@ public sealed class UpdateTicketAttendanceCommandHandler
         {
             return Result<TicketProctorActionResponseDto>.Failure(
                 "NOT_FOUND: Không tìm thấy vé thi trong hệ thống.");
+        }
+
+        if ((request.ExpectedShiftId.HasValue && request.ExpectedShiftId.Value != shiftId.Value)
+            || !await ProctorAuthorization.CanAccessShiftAsync(_context, request.ActorUserId, shiftId.Value, false, cancellationToken))
+        {
+            return Result<TicketProctorActionResponseDto>.Failure(ProctorAuthorization.Forbidden);
         }
 
         return await _context.ExecuteShiftMutationAsync(shiftId.Value, true,
@@ -65,6 +80,12 @@ public sealed class UpdateTicketAttendanceCommandHandler
         if ((request.ExpectedShiftId.HasValue && request.ExpectedShiftId != ticket.ShiftId)
             || !await ProctorAuthorization.CanAccessShiftAsync(_context, request.ActorUserId, ticket.ShiftId, false, cancellationToken))
             return Result<TicketProctorActionResponseDto>.Failure(ProctorAuthorization.Forbidden);
+
+        if (!ExamShiftWindow.IsOpenStatus(ticket.Shift.Status))
+        {
+            return Result<TicketProctorActionResponseDto>.Failure(
+                "CONFLICT: Ca thi đã kết thúc hoặc bị hủy, không thể cập nhật điểm danh hoặc đổi ghế.");
+        }
 
         if (ticket.IsLocked || ticket.Status is ExamTicketStatus.Published or ExamTicketStatus.Locked)
         {
@@ -93,6 +114,22 @@ public sealed class UpdateTicketAttendanceCommandHandler
                     $"VALIDATION: Số ghế phải nằm trong khoảng {OfficialExamRules.MinSeat} đến {ticket.Shift.MaxSeats} của ca thi.");
             }
 
+            if (request.SeatNumber.Value != ticket.SeatNumber)
+            {
+                var hasSubmissions = await _context.ExamQuestionSubmissions
+                    .AsNoTracking()
+                    .AnyAsync(s => s.TicketId == ticket.Id, cancellationToken);
+
+                if (!string.Equals(ticket.Status, ExamTicketStatus.Scheduled, StringComparison.Ordinal)
+                    || !string.IsNullOrWhiteSpace(ticket.DeviceId)
+                    || !string.IsNullOrWhiteSpace(ticket.AudioObjectKey)
+                    || hasSubmissions)
+                {
+                    return Result<TicketProctorActionResponseDto>.Failure(
+                        "CONFLICT: Không thể thay đổi số ghế sau khi thí sinh đã vào thi, đã gắn thiết bị BYOD hoặc đã phát sinh dữ liệu bài thi/audio.");
+                }
+            }
+
             var isSeatTaken = await _context.StudentExamTickets.AsNoTracking().AnyAsync(t => t.ShiftId == ticket.ShiftId && t.Id != ticket.Id && t.SeatNumber == request.SeatNumber.Value, cancellationToken);
             if (isSeatTaken)
             {
@@ -108,7 +145,7 @@ public sealed class UpdateTicketAttendanceCommandHandler
                     "CONFLICT: Ca thi chưa được phòng Khảo thí xuất bản đề thi (is_exam_published = false), không thể điểm danh vào thi.");
             }
 
-            if (!ticket.ExamSetId.HasValue)
+            if (!ticket.SessionSetId.HasValue)
             {
                 return Result<TicketProctorActionResponseDto>.Failure(
                     "CONFLICT: Vé thi chưa được gán bộ đề thi (ExamSet), không thể điểm danh vào thi.");

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -7,6 +8,7 @@ using MediatR;
 using Microsoft.EntityFrameworkCore;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
+using OralExamination.Application.Features.Notifications;
 using OralExamination.Application.Features.OfficialExams.DTOs;
 using OralExamination.Domain.Entities;
 using OralExamination.Domain.Enums;
@@ -17,6 +19,20 @@ public sealed class ReturnExamSetForRevisionCommandHandler(IApplicationDbContext
     : IRequestHandler<ReturnExamSetForRevisionCommand, Result<ReturnExamSetForRevisionResultDto>>
 {
     public async Task<Result<ReturnExamSetForRevisionResultDto>> Handle(
+        ReturnExamSetForRevisionCommand request,
+        CancellationToken cancellationToken)
+    {
+        var courseId = await context.ExamSets.AsNoTracking()
+            .Where(es => es.Id == request.ExamSetId)
+            .Select(es => (Guid?)es.CourseId)
+            .FirstOrDefaultAsync(cancellationToken);
+
+        return courseId.HasValue
+            ? await context.ExecuteCourseBlueprintLockAsync(courseId.Value, ct => ReturnAsync(request, ct), cancellationToken)
+            : await ReturnAsync(request, cancellationToken);
+    }
+
+    private async Task<Result<ReturnExamSetForRevisionResultDto>> ReturnAsync(
         ReturnExamSetForRevisionCommand request,
         CancellationToken cancellationToken)
     {
@@ -34,6 +50,9 @@ public sealed class ReturnExamSetForRevisionCommandHandler(IApplicationDbContext
         }
 
         var examSet = await context.ExamSets
+            .Include(es => es.Course)
+            .Include(es => es.Assignment)
+            .Include(es => es.SessionSets)
             .Include(es => es.ExamSetQuestions)
                 .ThenInclude(esq => esq.ExamQuestion)
             .FirstOrDefaultAsync(es => es.Id == request.ExamSetId, cancellationToken);
@@ -77,6 +96,7 @@ public sealed class ReturnExamSetForRevisionCommandHandler(IApplicationDbContext
         examSet.ReviewNotes = trimmedNotes;
 
         var returnedInlineCount = 0;
+        var privateSourceIds = new HashSet<Guid>();
         if (examSet.CreatedBy.HasValue)
         {
             foreach (var esq in examSet.ExamSetQuestions)
@@ -84,14 +104,39 @@ public sealed class ReturnExamSetForRevisionCommandHandler(IApplicationDbContext
                 var q = esq.ExamQuestion;
                 if (q is not null
                     && !q.IsDeleted
-                    && q.BankCurationStatus == BankCurationStatus.PendingCuration
+                    && !esq.IsBankQuestion
                     && q.SubmittedBy == examSet.CreatedBy
-                    && q.ApprovalStatus == ApprovalStatus.SubmittedForReview)
+                    && q.ApprovalStatus == ApprovalStatus.SubmittedForReview
+                    && (q.BankCurationStatus == BankCurationStatus.PendingCuration || q.IsPaperCopy))
                 {
                     q.ApprovalStatus = ApprovalStatus.NeedsRevision;
                     q.ReviewNotes = trimmedNotes;
                     q.IsActive = false;
                     returnedInlineCount++;
+                    if (esq.SourceQuestionId.HasValue && esq.SourceQuestionId.Value != q.Id)
+                    {
+                        privateSourceIds.Add(esq.SourceQuestionId.Value);
+                    }
+                }
+            }
+
+            if (privateSourceIds.Count > 0)
+            {
+                var privateSources = await context.ExamQuestions
+                    .Where(q => privateSourceIds.Contains(q.Id)
+                        && q.CourseId == examSet.CourseId
+                        && !q.IsPaperCopy
+                        && !q.IsDeleted
+                        && q.BankCurationStatus == BankCurationStatus.PendingCuration
+                        && q.SubmittedBy == examSet.CreatedBy
+                        && q.ApprovalStatus == ApprovalStatus.SubmittedForReview)
+                    .ToListAsync(cancellationToken);
+
+                foreach (var src in privateSources)
+                {
+                    src.ApprovalStatus = ApprovalStatus.NeedsRevision;
+                    src.ReviewNotes = trimmedNotes;
+                    src.IsActive = false;
                 }
             }
         }
@@ -107,30 +152,39 @@ public sealed class ReturnExamSetForRevisionCommandHandler(IApplicationDbContext
             NewValues = $"status={examSet.Status};reviewNotes={trimmedNotes};returnedInlineQuestions={returnedInlineCount}",
             CreatedAt = now
         });
+        await ExamPaperRules.Record(context, examSet, request.ActorUserId, "RETURNED_FOR_REVISION", trimmedNotes, cancellationToken);
 
         if (examSet.CreatedBy.HasValue && examSet.CreatedBy.Value != Guid.Empty)
         {
-            context.Notifications.Add(new Notification
+            var resolvedSessionId = examSet.Assignment?.SessionId
+                ?? examSet.SessionSets
+                    .Where(ss => ss.RevokedAt == null)
+                    .OrderByDescending(ss => ss.HandedOverAt)
+                    .Select(ss => (Guid?)ss.SessionId)
+                    .FirstOrDefault();
+
+            var metadata = new Dictionary<string, string?>
             {
-                Id = Guid.NewGuid(),
-                UserId = examSet.CreatedBy.Value,
-                Title = $"Bộ đề {examSet.SetCode} cần chỉnh sửa",
-                Message = $"Bộ đề {examSet.SetCode} đã bị trả về chỉnh sửa. Lý do: {trimmedNotes}",
-                Type = "EXAM_SET_RETURNED_FOR_REVISION",
-                IsRead = false,
-                CreatedAt = now,
-                RelatedEntityName = "exam_sets",
-                RelatedEntityId = examSet.Id,
-                MetadataJson = JsonSerializer.Serialize(new Dictionary<string, string?>
-                {
-                    ["entityName"] = "exam_sets",
-                    ["entityId"] = examSet.Id.ToString(),
-                    ["examSetId"] = examSet.Id.ToString(),
-                    ["setCode"] = examSet.SetCode,
-                    ["courseId"] = examSet.CourseId.ToString(),
-                    ["reviewNotes"] = trimmedNotes
-                })
-            });
+                ["entityName"] = "exam_sets",
+                ["entityId"] = examSet.Id.ToString(),
+                ["examSetId"] = examSet.Id.ToString(),
+                ["setCode"] = examSet.SetCode,
+                ["courseId"] = examSet.CourseId.ToString(),
+                ["courseCode"] = examSet.Course?.Code,
+                ["sessionId"] = resolvedSessionId?.ToString(),
+                ["assignmentId"] = examSet.AssignmentId?.ToString(),
+                ["reviewNotes"] = trimmedNotes
+            };
+
+            context.Notifications.Add(WorkflowNotificationFactory.Create(
+                examSet.CreatedBy.Value,
+                WorkflowNotificationTypes.ExamSetNeedsRevision,
+                $"Bộ đề {examSet.SetCode} cần chỉnh sửa",
+                $"Bộ đề {examSet.SetCode} đã bị trả về chỉnh sửa. Lý do: {trimmedNotes}",
+                "exam_sets",
+                examSet.Id,
+                metadata,
+                now));
         }
 
         await context.SaveChangesAsync(cancellationToken);

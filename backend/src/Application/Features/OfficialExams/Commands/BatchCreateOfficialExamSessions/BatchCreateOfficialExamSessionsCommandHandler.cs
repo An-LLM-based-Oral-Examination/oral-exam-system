@@ -117,13 +117,12 @@ public sealed class BatchCreateOfficialExamSessionsCommandHandler(IApplicationDb
 
         return await context.ExecuteOfficialSemesterBatchAsync(
             request.SemesterId,
-            ct => ExecuteLockedAsync(request, normalizedInputMode, distinctCourseItems, ct),
+            ct => ExecuteLockedAsync(request, distinctCourseItems, ct),
             cancellationToken);
     }
 
     private async Task<Result<BatchCreateOfficialExamSessionsResponse>> ExecuteLockedAsync(
         BatchCreateOfficialExamSessionsCommand request,
-        string normalizedInputMode,
         IReadOnlyList<(Guid CourseId, string AttemptType, string? Title)> courseItems,
         CancellationToken cancellationToken)
     {
@@ -202,9 +201,11 @@ public sealed class BatchCreateOfficialExamSessionsCommandHandler(IApplicationDb
 
         var activeStructures = await context.ExamStructures
             .AsNoTracking()
-            .Where(structure => requestedCourseIds.Contains(structure.CourseId) && structure.IsActive)
-            .OrderByDescending(structure => structure.CreatedAt)
-            .ThenBy(structure => structure.Id)
+            .Where(structure => requestedCourseIds.Contains(structure.CourseId)
+                && structure.StructureKind == ExamStructureKind.Official
+                && structure.IsActive)
+            .OrderByDescending(structure => structure.Version)
+            .ThenByDescending(structure => structure.CreatedAt)
             .Select(structure => new { structure.Id, structure.CourseId })
             .ToListAsync(cancellationToken);
 
@@ -230,11 +231,6 @@ public sealed class BatchCreateOfficialExamSessionsCommandHandler(IApplicationDb
                 ? $"Kỳ thi Vấn đáp {attemptLabel} {semester.Code} - {course.Code}"
                 : item.Title.Trim();
 
-            var clampedMaxFollowUp = Math.Clamp(
-                course.MaxFollowUpQuestions,
-                OfficialExamRules.MinFollowUpQuestions,
-                OfficialExamRules.MaxFollowUpQuestions);
-
             var session = new OfficialExamSession
             {
                 Id = Guid.NewGuid(),
@@ -246,10 +242,6 @@ public sealed class BatchCreateOfficialExamSessionsCommandHandler(IApplicationDb
                     : null,
                 Title = resolvedTitle,
                 ExamDate = request.ExamDate,
-                HasFollowUp = course.HasFollowUp,
-                MaxFollowUpQuestions = clampedMaxFollowUp,
-                ExamInputMode = normalizedInputMode,
-                TranscriptBufferSeconds = request.TranscriptBufferSeconds,
                 Status = "scheduled",
                 CreatedBy = request.ActorUserId,
                 CreatedAt = nowUtc
@@ -285,16 +277,27 @@ public sealed class BatchCreateOfficialExamSessionsCommandHandler(IApplicationDb
             .Select(session =>
             {
                 var course = eligibleCourseMap[session.CourseId];
+                var courseEntity = existingCourses[session.CourseId];
+                var resolvedInputMode = string.IsNullOrWhiteSpace(courseEntity.ExamInputMode)
+                    ? ExamInputMode.VoiceWithTranscriptEdit
+                    : courseEntity.ExamInputMode.Trim();
+                var resolvedBuffer = courseEntity.TranscriptBufferSeconds > 0
+                    ? courseEntity.TranscriptBufferSeconds
+                    : 60;
+                var clampedMaxFollowUp = Math.Clamp(
+                    course.MaxFollowUpQuestions,
+                    OfficialExamRules.MinFollowUpQuestions,
+                    OfficialExamRules.MaxFollowUpQuestions);
                 return new OfficialExamSessionResponse(
                     session.Id,
                     session.CourseId,
                     session.ExamStructureId,
                     session.Title,
                     session.ExamDate,
-                    session.HasFollowUp,
-                    session.MaxFollowUpQuestions,
-                    session.ExamInputMode,
-                    session.TranscriptBufferSeconds,
+                    course.HasFollowUp,
+                    clampedMaxFollowUp,
+                    resolvedInputMode,
+                    resolvedBuffer,
                     session.Status,
                     session.SemesterId,
                     session.ExamAttemptType,

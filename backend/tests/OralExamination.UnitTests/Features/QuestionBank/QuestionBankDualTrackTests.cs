@@ -67,6 +67,8 @@ public sealed class QuestionBankDualTrackTests
         return new OralExamDbContext(options);
     }
 
+    private static readonly Guid DefaultQuestionTypeId = Guid.Parse("11111111-1111-1111-1111-111111111111");
+
     private static async Task<(User Lecturer, Course Course, CourseClo Clo, ExamStructure Structure)> SeedEntitiesAsync(
         OralExamDbContext context,
         string role = UserRole.Lecturer)
@@ -115,16 +117,27 @@ public sealed class QuestionBankDualTrackTests
             CreatedAt = DateTime.UtcNow
         };
 
+        var questionType = new CourseQuestionType
+        {
+            Id = DefaultQuestionTypeId,
+            CourseId = course.Id,
+            Code = "ORAL_STD",
+            Name = "Vấn đáp chuẩn",
+            DisplayOrder = 1,
+            CreatedBy = lecturer.Id,
+            IsActive = true
+        };
+
         var structure = new ExamStructure
         {
             Id = Guid.NewGuid(),
             CourseId = course.Id,
             CreatedBy = lecturer.Id,
             Name = "Ma Trận Đề Thi Thật Cuối Kỳ PRN231",
+            StructureKind = ExamStructureKind.Official,
             TotalQuestions = 5,
             DurationMinutes = 30,
             BloomDistribution = "{\"understand\": 2, \"analyze\": 3}",
-            SlotDefinitions = "[]",
             RequiredSetCount = 2,
             IsActive = true,
             CreatedAt = DateTime.UtcNow
@@ -134,6 +147,7 @@ public sealed class QuestionBankDualTrackTests
         context.Semesters.Add(semester);
         context.Courses.Add(course);
         context.CourseClos.Add(clo);
+        context.CourseQuestionTypes.Add(questionType);
         context.ExamStructures.Add(structure);
         if (role == UserRole.Lecturer)
             context.CourseLecturers.Add(new CourseLecturer
@@ -153,7 +167,8 @@ public sealed class QuestionBankDualTrackTests
         Guid? structureId = null,
         string? sampleAnswer = "Đây là câu trả lời mẫu đạt chuẩn tối thiểu 50 ký tự cho câu hỏi thi vấn đáp phần mềm.",
         decimal totalRubricScore = 10.00m,
-        int criteriaCount = 2)
+        int criteriaCount = 2,
+        Guid? questionTypeId = null)
     {
         var criteria = new List<RubricCriterionDraftDto>();
         decimal scorePerCriteria = totalRubricScore / criteriaCount;
@@ -177,6 +192,9 @@ public sealed class QuestionBankDualTrackTests
             Criteria: criteria
         );
 
+        var resolvedQuestionTypeId = questionTypeId
+            ?? (string.Equals(usageScope, "practice", StringComparison.OrdinalIgnoreCase) ? null : DefaultQuestionTypeId);
+
         return new CreateDraftQuestionCommand(
             CourseId: courseId,
             LecturerId: lecturerId,
@@ -192,7 +210,8 @@ public sealed class QuestionBankDualTrackTests
             FollowUpPrompt: "Tại sao Domain không được phụ thuộc trực tiếp vào EF Core?",
             Rubric: rubric,
             CloId: cloId,
-            StructureId: structureId
+            StructureId: structureId,
+            QuestionTypeId: resolvedQuestionTypeId
         );
     }
 
@@ -448,7 +467,6 @@ public sealed class QuestionBankDualTrackTests
             Id = Guid.NewGuid(),
             StudentId = studentId,
             CourseId = course.Id,
-            ExamSetId = Guid.NewGuid(),
             StartedAt = DateTime.UtcNow.AddMinutes(-20),
             ExpiresAt = DateTime.UtcNow.AddMinutes(10),
             Status = "in_progress"

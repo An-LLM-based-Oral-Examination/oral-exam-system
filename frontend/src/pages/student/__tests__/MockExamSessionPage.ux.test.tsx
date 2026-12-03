@@ -255,7 +255,11 @@ describe('MockExamSessionPage UX hardening (M3)', () => {
     // Leaving room must still pauseSession (answerError was NOT polluted)
     fireEvent.click(screen.getByRole('button', { name: /Rời phòng thi/i }))
     expect(await screen.findByText(/Thời gian làm bài sẽ được tạm dừng/i)).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: /^Rời phòng$/i }))
+    const leaveDialog = screen.getByRole('alertdialog', { name: /Rời phòng thi\?/i })
+    expect(leaveDialog.parentElement?.parentElement).toBe(document.body)
+    expect(leaveDialog.parentElement).toHaveClass('z-[200]')
+    expect(screen.getByRole('button', { name: /^Tiếp tục thi$/i })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /^Tạm dừng & Rời phòng$/i }))
 
     await waitFor(() => {
       expect(mockExamService.pauseSession).toHaveBeenCalledWith('mock-sess-1')
@@ -374,5 +378,72 @@ describe('MockExamSessionPage UX hardening (M3)', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /^Câu hỏi phụ$/i }))
     expect(await screen.findByText('Câu hỏi phụ 1/3')).toBeInTheDocument()
+  })
+
+  it('uses monotonic clock resistant to wall-clock jumps and passes short courseCode vocabularyHint to STT', async () => {
+    const base = buildSession()
+    const anchoredSession: StoredMockExamSession = {
+      ...base,
+      remainingSeconds: 600,
+    }
+    saveMockExamSession(anchoredSession)
+    vi.mocked(mockExamService.resumeSession).mockResolvedValue({
+      ...anchoredSession,
+      answers: [],
+      activeFollowUp: null,
+    })
+    vi.mocked(transcribeSpeech).mockResolvedValueOnce({
+      transcript: 'Boundary values test edge conditions of equivalence classes.',
+    })
+
+    const dateNowSpy = vi.spyOn(Date, 'now')
+    const baseWallMs = Date.now()
+    dateNowSpy.mockReturnValue(baseWallMs)
+
+    const router = createMemoryRouter(
+      [
+        { path: '/mock-exam/session', element: <MockExamSessionPage /> },
+        { path: '/mock-exam', element: <div>Phòng chờ thi thử</div> },
+      ],
+      { initialEntries: ['/mock-exam/session?session=mock-sess-1'] },
+    )
+    render(<RouterProvider router={router} />)
+    await screen.findByText(/Giải thích kỹ thuật Boundary Value Analysis/i)
+
+    // Giả lập đồng hồ máy tính nhảy vọt +20 phút — đồng hồ monotonic vẫn không tự nộp bài sớm!
+    dateNowSpy.mockReturnValue(baseWallMs + 20 * 60_000)
+
+    fireEvent.click(screen.getByRole('button', { name: /Bắt đầu ghi âm/i }))
+    await waitFor(() => expect(mockRecorderState.startRecording).toHaveBeenCalledTimes(1))
+    fireEvent.click(screen.getByRole('button', { name: /Dừng ghi âm/i }))
+
+    await waitFor(() => {
+      expect(transcribeSpeech).toHaveBeenCalledWith(
+        expect.any(Blob),
+        expect.objectContaining({
+          vocabularyHint: 'SWT301',
+        }),
+      )
+    })
+    expect(mockExamService.submitSession).not.toHaveBeenCalled()
+    dateNowSpy.mockRestore()
+  })
+
+  it('exits cleanly to /mock-exam and clears local storage when pauseSession returns 409 or 410', async () => {
+    const warnSpy = vi.spyOn(toast, 'warning').mockImplementation(() => '')
+    renderMockExam()
+    await screen.findByText(/Giải thích kỹ thuật Boundary Value Analysis/i)
+
+    vi.mocked(mockExamService.pauseSession).mockRejectedValueOnce({
+      status: 410,
+      detail: 'Phiên thi thử đã hết hạn trên máy chủ.',
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: /Rời phòng thi/i }))
+    expect(await screen.findByText(/Thời gian làm bài sẽ được tạm dừng/i)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /^Tạm dừng & Rời phòng$/i }))
+
+    expect(await screen.findByText(/Phòng chờ thi thử/i)).toBeInTheDocument()
+    expect(warnSpy).toHaveBeenCalledTimes(1)
   })
 })

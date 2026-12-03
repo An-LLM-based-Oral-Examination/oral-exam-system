@@ -5,7 +5,7 @@ namespace OralExamination.Application.Common.Interfaces;
 
 /// <summary>
 /// Abstraction interface cho DbContext phục vụ nguyên lý Dependency Inversion trong Clean Architecture.
-/// Định nghĩa đủ 33 DbSets và SaveChangesAsync cho tầng Application.
+/// Định nghĩa đủ 52 DbSets và SaveChangesAsync cho tầng Application.
 /// </summary>
 public interface IApplicationDbContext
 {
@@ -25,17 +25,21 @@ public interface IApplicationDbContext
     DbSet<RubricCriterion> RubricCriteria { get; }
     DbSet<PracticeQuestion> PracticeQuestions { get; }
     DbSet<ExamQuestion> ExamQuestions { get; }
+    DbSet<ExamQuestionItem> ExamQuestionItems { get; }
     DbSet<PracticeSession> PracticeSessions { get; }
     DbSet<PracticeAnswer> PracticeAnswers { get; }
     DbSet<AiEvaluation> AiEvaluations { get; }
     DbSet<AiEvaluationDetail> AiEvaluationDetails { get; }
     DbSet<ExamStructure> ExamStructures { get; }
-    DbSet<ExamPreparation> ExamPreparations { get; }
+    DbSet<CourseQuestionType> CourseQuestionTypes { get; }
+    DbSet<ExamStructureSection> ExamStructureSections { get; }
+    DbSet<ExamStructureSlot> ExamStructureSlots { get; }
     DbSet<ExamAuthoringAssignment> ExamAuthoringAssignments { get; }
-    DbSet<ExamStructureClo> ExamStructureClos { get; }
-    DbSet<ExamSetRevision> ExamSetRevisions { get; }
     DbSet<ExamSet> ExamSets { get; }
     DbSet<ExamSetQuestion> ExamSetQuestions { get; }
+    DbSet<OfficialExamSessionSet> OfficialExamSessionSets { get; }
+    DbSet<TicketSectionState> TicketSectionStates { get; }
+    DbSet<TicketSlotState> TicketSlotStates { get; }
     DbSet<MockExamQuota> MockExamQuotas { get; }
     DbSet<MockExamSession> MockExamSessions { get; }
     DbSet<MockExamAnswer> MockExamAnswers { get; }
@@ -93,6 +97,10 @@ public interface IApplicationDbContext
     Task<T> ExecuteBulkExamTicketImportAsync<T>(Guid shiftId, Func<CancellationToken, Task<T>> import, CancellationToken cancellationToken = default);
     /// <summary>Serialize batch creation of official exam sessions within a semester.</summary>
     Task<T> ExecuteOfficialSemesterBatchAsync<T>(Guid semesterId, Func<CancellationToken, Task<T>> action, CancellationToken cancellationToken = default);
+    /// <summary>Sharded lock per course for Blueprint versioning, Question Types, ExamSet authoring/approval (FPT-Scale).</summary>
+    Task<T> ExecuteCourseBlueprintLockAsync<T>(Guid courseId, Func<CancellationToken, Task<T>> action, CancellationToken cancellationToken = default);
+    /// <summary>Sharded lock per (course, semester) for multi-semester ExamSet handover/revocation (FPT-Scale).</summary>
+    Task<T> ExecuteCourseSemesterHandoverLockAsync<T>(Guid courseId, Guid semesterId, Func<CancellationToken, Task<T>> action, CancellationToken cancellationToken = default);
     /// <summary>Serialize batch creation of official exam shifts to prevent room/proctor/examiner time-overlap races.</summary>
     Task<T> ExecuteOfficialShiftScheduleBatchAsync<T>(Func<CancellationToken, Task<T>> action, CancellationToken cancellationToken = default);
     /// <summary>Serialize candidate roster import/removal for one official exam session.</summary>

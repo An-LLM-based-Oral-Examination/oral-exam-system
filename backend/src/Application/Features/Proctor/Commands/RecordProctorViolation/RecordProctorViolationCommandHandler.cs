@@ -4,9 +4,11 @@ using System.Threading;
 using System.Threading.Tasks;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
 using OralExamination.Application.Features.OfficialExams;
+using OralExamination.Application.Features.OfficialExams.Common;
 using OralExamination.Application.Features.OfficialExams.DTOs;
 using OralExamination.Domain.Entities;
 using OralExamination.Domain.Enums;
@@ -15,7 +17,8 @@ namespace OralExamination.Application.Features.Proctor.Commands.RecordProctorVio
 
 public sealed class RecordProctorViolationCommandHandler(
     IApplicationDbContext context,
-    IAntiCheatNotifier? notifier = null)
+    IAntiCheatNotifier? notifier = null,
+    ILogger<RecordProctorViolationCommandHandler>? logger = null)
     : IRequestHandler<RecordProctorViolationCommand, Result<ExamAntiCheatLogDto>>
 {
     public async Task<Result<ExamAntiCheatLogDto>> Handle(
@@ -114,30 +117,44 @@ public sealed class RecordProctorViolationCommandHandler(
 
                     if (existing is not null)
                     {
-                        var existingBlurCount = await context.ExamAntiCheatLogs
-                            .AsNoTracking()
-                            .CountAsync(
-                                l => l.TicketId == ticket.Id && l.EventType == AntiCheatEventType.WindowBlur,
-                                ct);
+                        var existingBlurCount = await OfficialExamAntiCheatHelper.CountActiveWindowBlursAsync(
+                            context,
+                            ticket.Id,
+                            ticket.LastDeviceUnlockedAt,
+                            ct);
 
                         return (Result<ExamAntiCheatLogDto>.Success(ToDto(existing, ticket, existingBlurCount)), false);
                     }
                 }
 
-                var previousCount = await context.ExamAntiCheatLogs
-                    .CountAsync(l => l.TicketId == ticket.Id && l.EventType == normalizedEventType, ct);
+                var isWindowBlur = string.Equals(
+                    normalizedEventType,
+                    AntiCheatEventType.WindowBlur,
+                    StringComparison.Ordinal);
+
+                var previousCount = isWindowBlur
+                    ? await OfficialExamAntiCheatHelper.CountActiveWindowBlursAsync(
+                        context,
+                        ticket.Id,
+                        ticket.LastDeviceUnlockedAt,
+                        ct)
+                    : await context.ExamAntiCheatLogs
+                        .CountAsync(l => l.TicketId == ticket.Id && l.EventType == normalizedEventType, ct);
 
                 var violationCount = previousCount + 1;
 
                 var effectiveSeverity = normalizedSeverity;
 
-                if (violationCount >= 3)
+                if (violationCount >= OfficialExamRules.MaxAllowedWindowBlurs)
                 {
                     effectiveSeverity = AntiCheatSeverity.Critical;
                 }
 
                 var logId = Guid.NewGuid();
                 var resolvedClientEventId = normalizedClientEventId ?? logId.ToString("D");
+                var occurredAtUtc = OfficialExamAntiCheatHelper.NormalizePostUnlockOccurredAtUtc(
+                    DateTime.UtcNow,
+                    ticket.LastDeviceUnlockedAt);
 
                 var log = new ExamAntiCheatLog
                 {
@@ -150,7 +167,7 @@ public sealed class RecordProctorViolationCommandHandler(
                     Details = request.Details?.Trim() ?? string.Empty,
                     ClientEventId = resolvedClientEventId,
                     ViolationCount = violationCount,
-                    OccurredAt = DateTime.UtcNow
+                    OccurredAt = occurredAtUtc
                 };
 
                 context.ExamAntiCheatLogs.Add(log);
@@ -163,18 +180,16 @@ public sealed class RecordProctorViolationCommandHandler(
                     EntityName = "exam_anti_cheat_logs",
                     EntityId = log.Id,
                     NewValues = $"shiftId={request.ShiftId};ticketId={ticket.Id};eventType={log.EventType};severity={log.Severity};details={log.Details}",
-                    CreatedAt = DateTime.UtcNow
+                    CreatedAt = occurredAtUtc
                 });
 
                 await context.SaveChangesAsync(ct);
 
-                var blurCount = string.Equals(normalizedEventType, AntiCheatEventType.WindowBlur, StringComparison.Ordinal)
-                    ? violationCount
-                    : await context.ExamAntiCheatLogs
-                        .AsNoTracking()
-                        .CountAsync(
-                            l => l.TicketId == ticket.Id && l.EventType == AntiCheatEventType.WindowBlur,
-                            ct);
+                var blurCount = await OfficialExamAntiCheatHelper.CountActiveWindowBlursAsync(
+                    context,
+                    ticket.Id,
+                    ticket.LastDeviceUnlockedAt,
+                    ct);
 
                 return (Result<ExamAntiCheatLogDto>.Success(ToDto(log, ticket, blurCount)), true);
             },
@@ -186,9 +201,15 @@ public sealed class RecordProctorViolationCommandHandler(
             {
                 await notifier.NotifyAntiCheatEventAsync(outcome.Value, cancellationToken);
             }
-            catch
+            catch (Exception ex)
             {
                 // Thông báo realtime thất bại không làm hỏng lưu vết DB
+                logger?.LogWarning(
+                    ex,
+                    "Không thể phát thông báo realtime vi phạm Giám thị cho ShiftId={ShiftId}, TicketId={TicketId}, EventType={EventType}.",
+                    request.ShiftId,
+                    resolvedTicketId.Value,
+                    normalizedEventType);
             }
         }
 

@@ -348,7 +348,18 @@ public sealed class GetStudentDashboardQueryHandler(
                 .Include(t => t.Shift)
                     .ThenInclude(s => s.Session)
                         .ThenInclude(ss => ss.Course)
+                .Include(t => t.SessionSet)
+                    .ThenInclude(ss => ss!.ExamSet)
+                        .ThenInclude(es => es.ExamSetQuestions)
+                            .ThenInclude(esq => esq.StructureSlot)
+                .Include(t => t.SessionSet)
+                    .ThenInclude(ss => ss!.ExamSet)
+                        .ThenInclude(es => es.ExamSetQuestions)
+                            .ThenInclude(esq => esq.ExamQuestion)
+                                .ThenInclude(q => q.Items)
                 .Include(t => t.LecturerAudit)
+                .Include(t => t.Submissions)
+                    .ThenInclude(s => s.QuestionItem)
                 .Include(t => t.Submissions)
                     .ThenInclude(s => s.AiEvaluations)
                         .ThenInclude(e => e.Details)
@@ -371,10 +382,13 @@ public sealed class GetStudentDashboardQueryHandler(
             decimal? visibleScore = null;
             if (isGradeVisible)
             {
+                var hasNoSubmissions = t.Submissions is null
+                    || !t.Submissions.Any(s => !string.Equals(s.GradingStatus, "draft", StringComparison.OrdinalIgnoreCase));
                 visibleScore = t.LecturerAudit?.AuditedScore
-                    ?? (t.Submissions != null && t.Submissions.Count > 0
-                        ? OralExamination.Application.Features.OfficialExams.Common.OfficialExamScoreAggregator.ComputeTicketFinalScore(t.Submissions)
-                        : null);
+                    ?? OralExamination.Application.Features.OfficialExams.Common.OfficialExamScoreAggregator.ComputeWeightedTicketFinalScore(
+                        t.Submissions,
+                        t.SessionSet?.ExamSet?.ExamSetQuestions?.ToList(),
+                        treatEmptyAsZero: hasNoSubmissions);
             }
 
             return new StudentOfficialExamSummaryDto

@@ -101,11 +101,66 @@ export const apiClient = axios.create({
   ],
 })
 
+function safeSessionGet(key: string): string | null {
+  if (typeof sessionStorage === 'undefined') return null
+  try {
+    return sessionStorage.getItem(key)
+  } catch {
+    return null
+  }
+}
+
+function safeSessionSet(key: string, value: string): boolean {
+  if (typeof sessionStorage === 'undefined') return false
+  try {
+    sessionStorage.setItem(key, value)
+    return true
+  } catch {
+    return false
+  }
+}
+
+function safeSessionRemove(key: string): void {
+  if (typeof sessionStorage === 'undefined') return
+  try {
+    sessionStorage.removeItem(key)
+  } catch {
+    // Bỏ qua lỗi truy cập storage.
+  }
+}
+
+let fallbackSessionEpoch = `mem-${Date.now()}`
+
+function safeGetSessionEpoch(): string {
+  try {
+    return getSessionEpoch()
+  } catch {
+    return fallbackSessionEpoch
+  }
+}
+
+function safeIsSessionEpochCurrent(expected: string): boolean {
+  try {
+    return isSessionEpochCurrent(expected)
+  } catch {
+    return expected === fallbackSessionEpoch
+  }
+}
+
+function safeRotateSessionEpoch(): string {
+  try {
+    return rotateSessionEpoch()
+  } catch {
+    fallbackSessionEpoch = `mem-${Date.now()}-${Math.random().toString(36).slice(2)}`
+    return fallbackSessionEpoch
+  }
+}
+
 apiClient.interceptors.request.use(
   (config: InternalAxiosRequestConfig) => {
     const retryConfig = config as RetryConfig
-    retryConfig._sessionEpoch = getSessionEpoch()
-    const token = sessionStorage.getItem('access_token')
+    retryConfig._sessionEpoch = safeGetSessionEpoch()
+    const token = safeSessionGet('access_token')
     if (token && config.headers) config.headers.Authorization = `Bearer ${token}`
     // Default Content-Type là application/json — FormData phải để browser gắn multipart + boundary.
     if (typeof FormData !== 'undefined' && config.data instanceof FormData && config.headers) {
@@ -149,7 +204,7 @@ function readMustChangeFromToken(token: string): boolean | undefined {
 }
 
 async function refreshAccessToken(): Promise<string> {
-  const epoch = getSessionEpoch()
+  const epoch = safeGetSessionEpoch()
   const response = await browserAuthSession.withRefreshLock(() =>
     apiClient.post<{ accessToken: string }>(
       '/auth/refresh-token',
@@ -162,18 +217,18 @@ async function refreshAccessToken(): Promise<string> {
   }
 
   // A response from an old session must never resurrect logout or replace a new login.
-  if (!isSessionEpochCurrent(epoch)) {
+  if (!safeIsSessionEpochCurrent(epoch)) {
     throw new Error('Phiên đăng nhập đã thay đổi trong khi làm mới token')
   }
 
-  sessionStorage.setItem('access_token', response.data.accessToken)
-  sessionStorage.removeItem('refresh_token')
+  safeSessionSet('access_token', response.data.accessToken)
+  safeSessionRemove('refresh_token')
   const mustChange = readMustChangeFromToken(response.data.accessToken)
-  const rawProfile = sessionStorage.getItem('user_profile')
+  const rawProfile = safeSessionGet('user_profile')
   if (rawProfile && mustChange !== undefined) {
     const parsedProfile = safeJsonParse<unknown>(rawProfile, null)
     if (isRecord(parsedProfile)) {
-      sessionStorage.setItem(
+      safeSessionSet(
         'user_profile',
         JSON.stringify({ ...parsedProfile, mustChangePassword: mustChange }),
       )
@@ -186,8 +241,8 @@ async function refreshAccessToken(): Promise<string> {
 }
 
 async function runSingleFlightRefresh(): Promise<string> {
-  const originalAccessToken = sessionStorage.getItem('access_token')
-  const originalEpoch = getSessionEpoch()
+  const originalAccessToken = safeSessionGet('access_token')
+  const originalEpoch = safeGetSessionEpoch()
   try {
     if (!refreshInFlight || refreshInFlight.epoch !== originalEpoch) {
       const entry = { epoch: originalEpoch, promise: Promise.resolve('') }
@@ -197,21 +252,22 @@ async function runSingleFlightRefresh(): Promise<string> {
       refreshInFlight = entry
     }
     const token = await refreshInFlight.promise
-    if (sessionStorage.getItem('access_token') !== token) {
+    const storedToken = safeSessionGet('access_token')
+    if (!safeIsSessionEpochCurrent(originalEpoch) || (storedToken !== null && storedToken !== token)) {
       throw new Error('Phiên đăng nhập đã thay đổi')
     }
     return token
   } catch (refreshError) {
     const failureStatus = isRecord(refreshError) ? refreshError.status : undefined
     if (
-      isSessionEpochCurrent(originalEpoch) &&
-      sessionStorage.getItem('access_token') === originalAccessToken &&
+      safeIsSessionEpochCurrent(originalEpoch) &&
+      safeSessionGet('access_token') === originalAccessToken &&
       (failureStatus === 401 || failureStatus === 403)
     ) {
-      rotateSessionEpoch()
-      sessionStorage.removeItem('access_token')
-      sessionStorage.removeItem('refresh_token')
-      sessionStorage.removeItem('user_profile')
+      safeRotateSessionEpoch()
+      safeSessionRemove('access_token')
+      safeSessionRemove('refresh_token')
+      safeSessionRemove('user_profile')
       window.dispatchEvent(new Event('auth:session-expired'))
     }
     throw refreshError
@@ -219,7 +275,7 @@ async function runSingleFlightRefresh(): Promise<string> {
 }
 
 export async function ensureFreshAccessToken(minValiditySeconds = 90): Promise<string> {
-  const currentToken = sessionStorage.getItem('access_token')
+  const currentToken = safeSessionGet('access_token')
   if (!currentToken) return ''
 
   const expMs = getJwtExpiryMs(currentToken)
@@ -232,7 +288,7 @@ export async function ensureFreshAccessToken(minValiditySeconds = 90): Promise<s
   try {
     return await runSingleFlightRefresh()
   } catch {
-    const latestToken = sessionStorage.getItem('access_token')
+    const latestToken = safeSessionGet('access_token')
     if (!latestToken) return ''
     const latestExpMs = getJwtExpiryMs(latestToken)
     if (latestExpMs === null || latestExpMs > Date.now()) {
@@ -245,6 +301,15 @@ export async function ensureFreshAccessToken(minValiditySeconds = 90): Promise<s
 apiClient.interceptors.response.use(
   (response) => response,
   async (error: AxiosError<unknown>) => {
+    if (
+      axios.isCancel(error) ||
+      error.code === 'ERR_CANCELED' ||
+      error.name === 'CanceledError' ||
+      error.name === 'AbortError'
+    ) {
+      return Promise.reject(error)
+    }
+
     const config = error.config as RetryConfig | undefined
     const status = error.response?.status
     const url = config?.url ?? ''
@@ -261,39 +326,57 @@ apiClient.interceptors.response.use(
         : config?.headers?.Authorization
     const hadAuthHeader = typeof sentAuthHeader === 'string' && sentAuthHeader.trim().length > 0
 
+    const responseStatus = error.response?.status ?? 500
+    const responseData = error.response?.data
+    const payload = await extractErrorPayload(responseData)
+
+    const payloadErrorCode = readString(payload, 'errorCode', 'ErrorCode', 'code', 'Code') ?? ''
+    const payloadDetail =
+      readString(payload, 'detail', 'Detail', 'error', 'Error', 'message', 'Message') ?? ''
+    const isShiftTotpEndpoint = /\/in-class-shifts\/[^/]+\/(enter|join)(?:[/?#]|$)/i.test(url)
+    const isJwtBearerChallenge = /access token|bearer|token.*(hết hạn|không hợp lệ)|phiên đăng nhập/i.test(
+      payloadDetail,
+    )
+    const isBusinessCredential401 =
+      status === 401 &&
+      (/(?:TOTP|OTP|SHIFT_PASSWORD|INVALID_PASSWORD|WRONG_PASSWORD)/i.test(payloadErrorCode) ||
+        (isShiftTotpEndpoint &&
+          Boolean(payloadErrorCode || (payloadDetail && !isJwtBearerChallenge))))
+
     if (
       status === 401 &&
       config &&
       !config._retry &&
       !config._skipAuthRefresh &&
       !isAuthEndpoint &&
+      !isBusinessCredential401 &&
       hadAuthHeader &&
       typeof config._sessionEpoch === 'string' &&
-      isSessionEpochCurrent(config._sessionEpoch)
+      safeIsSessionEpochCurrent(config._sessionEpoch)
     ) {
       config._retry = true
       try {
-        const currentStoredToken = sessionStorage.getItem('access_token')
+        const currentStoredToken = safeSessionGet('access_token')
         const token =
           currentStoredToken && sentAuthHeader !== `Bearer ${currentStoredToken}`
             ? currentStoredToken
             : await runSingleFlightRefresh()
+        if (config.signal?.aborted) {
+          return Promise.reject(error)
+        }
         if (config.headers) config.headers.Authorization = `Bearer ${token}`
         return apiClient.request(config)
       } catch {
+        if (config.signal?.aborted) {
+          return Promise.reject(error)
+        }
         // Phản hồi lỗi gốc 401 hoặc xử lý hết phiên đã được runSingleFlightRefresh thực hiện.
       }
     }
 
-    const responseStatus = error.response?.status ?? 500
-    const responseData = error.response?.data
-    const payload = await extractErrorPayload(responseData)
     // Transport status is authoritative, including during mixed-version rollout.
     const normalizedStatus = responseStatus
-    const detail =
-      readString(payload, 'detail', 'Detail', 'error', 'Error', 'message', 'Message') ??
-      error.message ??
-      'Không thể kết nối đến máy chủ.'
+    const detail = payloadDetail || error.message || 'Không thể kết nối đến máy chủ.'
     const title =
       readString(payload, 'title', 'Title') ??
       (error.response ? 'Không thể xử lý yêu cầu' : 'Lỗi kết nối hoặc máy chủ')
@@ -308,11 +391,11 @@ apiClient.interceptors.response.use(
         detail.includes('Bạn phải đổi mật khẩu'))
 
     if (isMustChangePasswordError) {
-      const rawProfile = sessionStorage.getItem('user_profile')
+      const rawProfile = safeSessionGet('user_profile')
       if (rawProfile) {
         const parsedProfile = safeJsonParse<unknown>(rawProfile, null)
         if (isRecord(parsedProfile)) {
-          sessionStorage.setItem(
+          safeSessionSet(
             'user_profile',
             JSON.stringify({ ...parsedProfile, mustChangePassword: true }),
           )

@@ -66,9 +66,46 @@ public class GradingQueueWorker : BackgroundService
                 MaxRetryAttempts = 3,
                 BackoffType = DelayBackoffType.Exponential,
                 Delay = TimeSpan.FromMilliseconds(retryDelayMs),
-                ShouldHandle = new PredicateBuilder().Handle<Exception>()
+                ShouldHandle = new PredicateBuilder().Handle<Exception>(ShouldRetryGradingException)
             })
             .Build();
+    }
+
+    private sealed class PermanentGradingConfigurationException(string message) : InvalidOperationException(message);
+
+    private static bool ShouldRetryGradingException(Exception exception)
+    {
+        if (exception is AggregateException aggregateException)
+        {
+            foreach (var inner in aggregateException.InnerExceptions)
+            {
+                if (!ShouldRetryGradingException(inner))
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        Exception? current = exception;
+        while (current is not null)
+        {
+            if (current is OneWayLockException or PermanentGradingConfigurationException)
+            {
+                return false;
+            }
+
+            if (current.Message.Contains("không tìm thấy câu hỏi", StringComparison.OrdinalIgnoreCase)
+                || current.Message.Contains("barem rubric", StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            current = current.InnerException;
+        }
+
+        return true;
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -403,7 +440,7 @@ public class GradingQueueWorker : BackgroundService
 
         if (question == null || question.Rubric == null || !question.Rubric.Criteria.Any())
         {
-            throw new Exception("Không tìm thấy câu hỏi hoặc barem rubric.");
+            throw new PermanentGradingConfigurationException("Không tìm thấy câu hỏi hoặc barem rubric.");
         }
 
         // Tải lịch sử các câu trả lời trước đó của cùng câu hỏi này trong phiên luyện tập
@@ -1211,7 +1248,7 @@ public class GradingQueueWorker : BackgroundService
 
         if (practiceQ == null || practiceQ.Rubric == null || practiceQ.Rubric.Criteria == null || practiceQ.Rubric.Criteria.Count == 0)
         {
-            throw new InvalidOperationException($"Không tìm thấy câu hỏi luyện tập hoặc barem rubric hợp lệ cho InClassExamSubmission {submissionId} (QuestionId={questionId}).");
+            throw new PermanentGradingConfigurationException($"Không tìm thấy câu hỏi luyện tập hoặc barem rubric hợp lệ cho InClassExamSubmission {submissionId} (QuestionId={questionId}).");
         }
 
         string questionContent = practiceQ.Content;
@@ -1291,16 +1328,66 @@ public class GradingQueueWorker : BackgroundService
         var rawDetails = gradingResult.Details ?? new System.Collections.Generic.List<GradingDetailDto>();
         if (orderedCriteria.Count > 0)
         {
+            var matchedByCriterionIndex = new GradingDetailDto?[orderedCriteria.Count];
+            var usedRawIndices = new System.Collections.Generic.HashSet<int>();
+
+            for (int i = 0; i < orderedCriteria.Count; i++)
+            {
+                var criterion = orderedCriteria[i];
+                int matchedIdx = -1;
+
+                for (int rIdx = 0; rIdx < rawDetails.Count; rIdx++)
+                {
+                    if (usedRawIndices.Contains(rIdx))
+                    {
+                        continue;
+                    }
+
+                    var candidateId = rawDetails[rIdx].CriterionId?.Trim();
+                    if (string.Equals(candidateId, criterion.Id.ToString(), StringComparison.OrdinalIgnoreCase))
+                    {
+                        matchedIdx = rIdx;
+                        break;
+                    }
+                }
+
+                if (matchedIdx < 0 && !string.IsNullOrWhiteSpace(criterion.CriterionName))
+                {
+                    for (int rIdx = 0; rIdx < rawDetails.Count; rIdx++)
+                    {
+                        if (usedRawIndices.Contains(rIdx))
+                        {
+                            continue;
+                        }
+
+                        var candidateId = rawDetails[rIdx].CriterionId?.Trim();
+                        if (string.Equals(candidateId, criterion.CriterionName.Trim(), StringComparison.OrdinalIgnoreCase))
+                        {
+                            matchedIdx = rIdx;
+                            break;
+                        }
+                    }
+                }
+
+                if (matchedIdx >= 0)
+                {
+                    usedRawIndices.Add(matchedIdx);
+                    matchedByCriterionIndex[i] = rawDetails[matchedIdx];
+                }
+            }
+
             var totalCriteriaMax = orderedCriteria.Sum(c => c.MaxScore);
             decimal runningAllocated = 0.0m;
 
             for (int i = 0; i < orderedCriteria.Count; i++)
             {
                 var criterion = orderedCriteria[i];
-                var matchedDetail = rawDetails.FirstOrDefault(r =>
-                        string.Equals(r.CriterionId?.Trim(), criterion.Id.ToString(), StringComparison.OrdinalIgnoreCase) ||
-                        string.Equals(r.CriterionId?.Trim(), criterion.CriterionName?.Trim(), StringComparison.OrdinalIgnoreCase))
-                    ?? (i < rawDetails.Count ? rawDetails[i] : null);
+                var matchedDetail = matchedByCriterionIndex[i];
+                if (matchedDetail == null && i < rawDetails.Count && !usedRawIndices.Contains(i))
+                {
+                    usedRawIndices.Add(i);
+                    matchedDetail = rawDetails[i];
+                }
 
                 decimal detailScore;
                 if (matchedDetail != null)

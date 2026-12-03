@@ -12,7 +12,7 @@ namespace OralExamination.Application.Common.Security;
 public static class TotpPasswordHelper
 {
     public const int DefaultStepSeconds = 300; // 5 phút
-    public const int DefaultGracePeriodSeconds = 60; // 60 giây gia hạn
+    public const int DefaultGracePeriodSeconds = 45; // 45 giây gia hạn đồng bộ toàn MF-05
     public const int DefaultDigits = 6; // 6 chữ số
 
     /// <summary>

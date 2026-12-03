@@ -77,6 +77,7 @@ public sealed class AntiCheatHubAuthorizationTests
         {
             Id = Guid.NewGuid(),
             CourseId = course.Id,
+            SemesterId = Guid.NewGuid(),
             Title = "Hub Exam",
             ExamDate = DateOnly.FromDateTime(DateTime.UtcNow),
             Status = "in_progress"

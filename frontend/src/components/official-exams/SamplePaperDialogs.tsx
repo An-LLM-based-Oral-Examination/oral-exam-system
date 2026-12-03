@@ -20,6 +20,7 @@ import { fieldInvalidClass, fieldLabelClass } from '@/components/common/formFiel
 import { TextareaField } from '@/components/common/TextareaField'
 import { QuestionDetailContent } from '@/components/question/QuestionDetailContent'
 import { toast } from '@/components/common/toastStore'
+import { courseQuestionTypeService } from '@/services/courseQuestionType.service'
 import { questionService } from '@/services/question.service'
 import { examPreparationService as service } from '@/services/examPreparation.service'
 import {
@@ -34,6 +35,7 @@ import type {
   InlineExamQuestionInput,
   PaperQuestion,
 } from '@/types/examPreparation.types'
+import type { CourseQuestionTypeDto } from '@/types/mf04V3.types'
 import type { QuestionSummary } from '@/types/rubric.types'
 import { ExamLoadError } from './ExamPreparationShared'
 import { QuestionDifficultyBadge } from './QuestionDifficultyBadge'
@@ -102,13 +104,26 @@ function toDetailContentQuestion(q: PaperQuestion) {
   }
 }
 
+interface SelectableSampleQuestion {
+  id: string
+  title: string
+  difficulty: string
+  cloId?: string | null
+  bloomLevel?: string | null
+  questionTypeId?: string | null
+  questionTypeName?: string | null
+  isExistingInSample?: boolean
+}
+
 export function SamplePaperCreateDialog({
   courseId,
   courseCode,
   structureId,
   sessionId,
   clos,
+  questionTypes,
   excludedQuestionIds = [],
+  initialPaper,
   onClose,
   onSaved,
 }: {
@@ -117,28 +132,49 @@ export function SamplePaperCreateDialog({
   structureId: string
   sessionId: string
   clos: CourseClo[]
+  questionTypes?: CourseQuestionTypeDto[]
   excludedQuestionIds?: readonly string[]
+  initialPaper?: ExamPaper
   onClose: () => void
   onSaved: () => void
 }) {
-  const excludedSet = useMemo(() => new Set(excludedQuestionIds), [excludedQuestionIds])
+  const isEditing = Boolean(initialPaper)
+  const initialQuestionIds = useMemo(
+    () => new Set(initialPaper?.questions.map((q) => q.questionId) ?? []),
+    [initialPaper],
+  )
+  const excludedSet = useMemo(
+    () => new Set(excludedQuestionIds.filter((id) => !initialQuestionIds.has(id))),
+    [excludedQuestionIds, initialQuestionIds],
+  )
   const activeClos = useMemo(() => clos.filter((c) => c.isActive), [clos])
   const [mode, setMode] = useState<'bank' | 'manual'>('bank')
-  const [setCode, setSetCode] = useState(`MAU-${courseCode}`)
+  const [setCode, setSetCode] = useState(() => initialPaper?.setCode ?? `MAU-${courseCode}`)
   const [difficulty, setDifficulty] = useState('')
   const [cloId, setCloId] = useState('')
+  const [questionTypeFilter, setQuestionTypeFilter] = useState('')
   const [searchText, setSearchText] = useState('')
   const [questionsState, setQuestionsState] = useState<{
     key: string
     items?: QuestionSummary[]
     error?: string
   }>()
-  const [selectedIds, setSelectedIds] = useState<string[]>([])
+  const [selectedIds, setSelectedIds] = useState<string[]>(
+    () =>
+      initialPaper
+        ? [...initialPaper.questions]
+            .sort((a, b) => a.orderIndex - b.orderIndex)
+            .map((q) => q.questionId)
+        : [],
+  )
   const [manualQuestions, setManualQuestions] = useState<InlineExamQuestionInput[]>([])
   const [draftTitle, setDraftTitle] = useState('')
   const [draftContent, setDraftContent] = useState('')
   const [draftDifficulty, setDraftDifficulty] = useState<'easy' | 'medium' | 'hard'>('medium')
   const [draftCloId, setDraftCloId] = useState(() => clos.find((c) => c.isActive)?.id ?? '')
+  const [draftQuestionTypeId, setDraftQuestionTypeId] = useState(
+    () => questionTypes?.find((qt) => qt.isActive)?.id ?? '',
+  )
   const [draftBloom, setDraftBloom] = useState<CloBloomLevel>(
     () => clos.find((c) => c.isActive)?.bloomLevel ?? 'Understand',
   )
@@ -148,40 +184,73 @@ export function SamplePaperCreateDialog({
   )
   const [manualErrors, setManualErrors] = useState<Record<string, string>>({})
   const [retryCount, setRetryCount] = useState(0)
+  const [qtRetryCount, setQtRetryCount] = useState(0)
+  const [questionTypesState, setQuestionTypesState] = useState<{
+    key: string
+    items?: CourseQuestionTypeDto[]
+    error?: string
+  }>()
   const [busy, setBusy] = useState(false)
   const [submitError, setSubmitError] = useState('')
   const pending = useRef(false)
   const nextCriterionId = useRef(3)
   const requestKey = `${courseId}:${retryCount}`
+  const qtRequestKey = `${courseId}:${qtRetryCount}`
   const loading = questionsState?.key !== requestKey
   const loadError = questionsState?.key === requestKey ? (questionsState.error ?? '') : ''
 
   useEffect(() => {
-    let active = true
-    async function loadBank() {
-      const first = await questionService.getQuestions({
-        courseId,
-        usageScope: 'exam',
-        approvalStatus: 'APPROVED',
-        bankReadyOnly: true,
-        excludeRealExamSets: true,
-        pageNumber: 1,
-        pageSize: 100,
+    if (questionTypes) return
+    const controller = new AbortController()
+    void courseQuestionTypeService
+      .list(courseId, false, controller.signal)
+      .then((rows) => {
+        if (!controller.signal.aborted) {
+          setQuestionTypesState({ key: qtRequestKey, items: rows })
+        }
       })
+      .catch((failure) => {
+        if (!controller.signal.aborted) {
+          setQuestionTypesState({ key: qtRequestKey, error: preparationError(failure) })
+        }
+      })
+    return () => {
+      controller.abort()
+    }
+  }, [courseId, qtRequestKey, questionTypes])
+
+  useEffect(() => {
+    const controller = new AbortController()
+    async function loadBank() {
+      const first = await questionService.getQuestions(
+        {
+          courseId,
+          usageScope: 'exam',
+          approvalStatus: 'APPROVED',
+          bankReadyOnly: true,
+          excludeRealExamSets: true,
+          pageNumber: 1,
+          pageSize: 100,
+        },
+        controller.signal,
+      )
       const rows = [...first.items]
       for (let next = 2; next <= first.totalPages; next += 4) {
-        if (!active) return rows
+        if (controller.signal.aborted) return rows
         const pages = await Promise.all(
           Array.from({ length: Math.min(4, first.totalPages - next + 1) }, (_, offset) =>
-            questionService.getQuestions({
-              courseId,
-              usageScope: 'exam',
-              approvalStatus: 'APPROVED',
-              bankReadyOnly: true,
-              excludeRealExamSets: true,
-              pageNumber: next + offset,
-              pageSize: 100,
-            }),
+            questionService.getQuestions(
+              {
+                courseId,
+                usageScope: 'exam',
+                approvalStatus: 'APPROVED',
+                bankReadyOnly: true,
+                excludeRealExamSets: true,
+                pageNumber: next + offset,
+                pageSize: 100,
+              },
+              controller.signal,
+            ),
           ),
         )
         for (const page of pages) rows.push(...page.items)
@@ -190,31 +259,60 @@ export function SamplePaperCreateDialog({
     }
     void loadBank()
       .then((rows) => {
-        if (active) setQuestionsState({ key: requestKey, items: rows })
+        if (!controller.signal.aborted) setQuestionsState({ key: requestKey, items: rows })
       })
       .catch((failure) => {
-        if (active) setQuestionsState({ key: requestKey, error: preparationError(failure) })
+        if (!controller.signal.aborted) {
+          setQuestionsState({ key: requestKey, error: preparationError(failure) })
+        }
       })
     return () => {
-      active = false
+      controller.abort()
     }
   }, [courseId, requestKey])
 
-  const bankEligibleQuestions = useMemo(() => {
+  const bankEligibleQuestions = useMemo<SelectableSampleQuestion[]>(() => {
     const questions = questionsState?.items ?? []
-    return questions.filter((q) => {
-      if (q.isActive === false) return false
-      if (excludedSet.has(q.id)) return false
-      if (
-        q.bankCurationStatus &&
-        q.bankCurationStatus !== 'BANK_READY' &&
-        q.bankCurationStatus !== 'CURATED_INTO_BANK'
-      ) {
-        return false
-      }
-      return true
-    })
-  }, [questionsState?.items, excludedSet])
+    const existingRows: SelectableSampleQuestion[] = initialPaper
+      ? [...initialPaper.questions]
+          .sort((a, b) => a.orderIndex - b.orderIndex)
+          .map((q) => ({
+            id: q.questionId,
+            title: q.title,
+            difficulty: q.difficulty,
+            cloId: q.cloId ?? null,
+            bloomLevel: q.bloomLevel ?? null,
+            questionTypeId: q.questionTypeId ?? null,
+            questionTypeName: q.questionTypeName ?? null,
+            isExistingInSample: true,
+          }))
+      : []
+    const seenIds = new Set(existingRows.map((item) => item.id))
+    const filteredBank: SelectableSampleQuestion[] = questions
+      .filter((q) => {
+        if (seenIds.has(q.id)) return false
+        if (q.isActive === false) return false
+        if (excludedSet.has(q.id)) return false
+        if (
+          q.bankCurationStatus &&
+          q.bankCurationStatus !== 'BANK_READY' &&
+          q.bankCurationStatus !== 'CURATED_INTO_BANK'
+        ) {
+          return false
+        }
+        return true
+      })
+      .map((q) => ({
+        id: q.id,
+        title: q.title,
+        difficulty: q.difficulty,
+        cloId: q.cloId ?? null,
+        bloomLevel: q.bloomLevel ?? null,
+        questionTypeId: q.questionTypeId ?? null,
+        questionTypeName: q.questionTypeName ?? null,
+      }))
+    return [...existingRows, ...filteredBank]
+  }, [questionsState?.items, excludedSet, initialPaper])
 
   const totalAvailableCount = bankEligibleQuestions.length
 
@@ -223,13 +321,31 @@ export function SamplePaperCreateDialog({
     return bankEligibleQuestions.filter((q) => {
       if (difficulty && normalizeDifficulty(q.difficulty) !== difficulty) return false
       if (cloId && q.cloId !== cloId) return false
+      if (questionTypeFilter && q.questionTypeId !== questionTypeFilter) return false
       if (!query) return true
       const matchedClo = clos.find((item) => item.id === q.cloId)?.cloCode ?? ''
-      return `${q.title} ${q.bloomLevel} ${matchedClo}`
+      return `${q.title} ${q.bloomLevel} ${matchedClo} ${q.questionTypeName ?? ''}`
         .toLocaleLowerCase('vi-VN')
         .includes(query)
     })
-  }, [bankEligibleQuestions, difficulty, cloId, searchText, clos])
+  }, [bankEligibleQuestions, difficulty, cloId, questionTypeFilter, searchText, clos])
+
+  const activeQuestionTypes = useMemo(() => {
+    const source =
+      questionTypes ??
+      (questionTypesState?.key === qtRequestKey ? (questionTypesState.items ?? []) : [])
+    return source.filter((item) => item.isActive)
+  }, [questionTypes, questionTypesState, qtRequestKey])
+  const questionTypesLoading = !questionTypes && questionTypesState?.key !== qtRequestKey
+  const questionTypesError =
+    !questionTypes && questionTypesState?.key === qtRequestKey
+      ? (questionTypesState.error ?? '')
+      : ''
+  const effectiveDraftQuestionTypeId = activeQuestionTypes.some(
+    (qt) => qt.id === draftQuestionTypeId,
+  )
+    ? draftQuestionTypeId
+    : (activeQuestionTypes[0]?.id ?? '')
 
   const effectiveDraftCloId = activeClos.some((c) => c.id === draftCloId)
     ? draftCloId
@@ -275,6 +391,11 @@ export function SamplePaperCreateDialog({
     if (!effectiveDraftCloId) {
       next.cloId = 'Môn học cần có ít nhất một CLO đang hoạt động.'
     }
+    if (!effectiveDraftQuestionTypeId) {
+      next.questionTypeId = questionTypesLoading
+        ? 'Đang tải danh sách loại câu hỏi của môn học.'
+        : 'Môn học cần có ít nhất một Loại câu hỏi đang hoạt động.'
+    }
     if (trimmedAnswer.length < 50) {
       next.sampleAnswer = 'Đáp án mẫu cần tối thiểu 50 ký tự.'
     }
@@ -303,6 +424,7 @@ export function SamplePaperCreateDialog({
       difficulty: draftDifficulty,
       bloomLevel: draftBloom,
       cloId: effectiveDraftCloId,
+      questionTypeId: effectiveDraftQuestionTypeId,
       rubric: {
         name: `Rubric - ${trimmedTitle}`.slice(0, 200),
         description: null,
@@ -356,15 +478,24 @@ export function SamplePaperCreateDialog({
     setBusy(true)
     setSubmitError('')
     try {
-      await service.createSamplePaper({
-        structureId,
-        courseId,
-        sessionId,
-        setCode: trimmedCode,
-        questionIds: selectedIds,
-        ...(manualQuestions.length > 0 ? { inlineManualQuestions: manualQuestions } : {}),
-      })
-      toast.success(`Đã tạo đề mẫu ${trimmedCode}.`)
+      if (initialPaper) {
+        await service.updateSamplePaper(initialPaper.id, {
+          setCode: trimmedCode,
+          questionIds: selectedIds,
+          ...(manualQuestions.length > 0 ? { inlineManualQuestions: manualQuestions } : {}),
+        })
+        toast.success(`Đã cập nhật đề mẫu ${trimmedCode}.`)
+      } else {
+        await service.createSamplePaper({
+          structureId,
+          courseId,
+          sessionId,
+          setCode: trimmedCode,
+          questionIds: selectedIds,
+          ...(manualQuestions.length > 0 ? { inlineManualQuestions: manualQuestions } : {}),
+        })
+        toast.success(`Đã tạo đề mẫu ${trimmedCode}.`)
+      }
       onSaved()
       onClose()
     } catch (failure) {
@@ -379,10 +510,25 @@ export function SamplePaperCreateDialog({
     { value: '', label: 'Tất cả CLO' },
     ...clos.map((c) => ({ value: c.id, label: c.cloCode })),
   ]
+  const questionTypeFilterOptions = useMemo(() => {
+    const entries = new Map<string, string>()
+    for (const qt of activeQuestionTypes) {
+      entries.set(qt.id, qt.code ? `${qt.name} (${qt.code})` : qt.name)
+    }
+    for (const q of bankEligibleQuestions) {
+      if (q.questionTypeId && !entries.has(q.questionTypeId)) {
+        entries.set(q.questionTypeId, q.questionTypeName ?? 'Loại câu hỏi')
+      }
+    }
+    return [
+      { value: '', label: 'Tất cả loại câu hỏi' },
+      ...Array.from(entries, ([value, label]) => ({ value, label })),
+    ]
+  }, [activeQuestionTypes, bankEligibleQuestions])
 
   return (
     <FormDialog
-      title="Tạo đề mẫu tham khảo"
+      title={isEditing ? 'Chỉnh sửa đề mẫu tham khảo' : 'Tạo đề mẫu tham khảo'}
       eyebrow={courseCode}
       icon={FileCheck2}
       size="lg"
@@ -409,14 +555,14 @@ export function SamplePaperCreateDialog({
             className={ds.primaryButton}
             disabled={
               busy ||
-              (loading && manualQuestions.length === 0 && !hasUnsavedManualDraft) ||
+              (loading && !isEditing && manualQuestions.length === 0 && !hasUnsavedManualDraft) ||
               !setCode.trim() ||
               (totalSelectedCount === 0 && !hasUnsavedManualDraft)
             }
             onClick={() => void save()}
           >
             <Check className="size-4" aria-hidden="true" />
-            {busy ? 'Đang lưu…' : 'Lưu đề mẫu'}
+            {busy ? 'Đang lưu…' : isEditing ? 'Lưu thay đổi' : 'Lưu đề mẫu'}
           </button>
         </DialogFooter>
       }
@@ -465,36 +611,52 @@ export function SamplePaperCreateDialog({
             aria-label="Nguồn câu hỏi đề mẫu"
             className="mt-3.5 grid grid-cols-2 gap-1 rounded-[16px] border border-[#82aedb]/55 bg-[#F4FBFD] p-1"
           >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={mode === 'bank'}
-              onClick={() => setMode('bank')}
-              className={cn(
-                'flex min-h-10 items-center justify-center gap-2 rounded-[12px] px-3 py-2 text-sm font-bold transition',
-                mode === 'bank'
-                  ? 'bg-[#1C4D8D] text-white shadow-[0_6px_14px_rgba(28,77,141,0.24)]'
-                  : 'text-[#1E3A5F] hover:bg-white hover:text-[#0F2854]',
-              )}
-            >
-              <BookOpenCheck className="size-4 shrink-0" aria-hidden="true" />
-              <span>Chọn từ ngân hàng ({loading ? '…' : totalAvailableCount})</span>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={mode === 'manual'}
-              onClick={() => setMode('manual')}
-              className={cn(
-                'flex min-h-10 items-center justify-center gap-2 rounded-[12px] px-3 py-2 text-sm font-bold transition',
-                mode === 'manual'
-                  ? 'bg-[#1C4D8D] text-white shadow-[0_6px_14px_rgba(28,77,141,0.24)]'
-                  : 'text-[#1E3A5F] hover:bg-white hover:text-[#0F2854]',
-              )}
-            >
-              <PenSquare className="size-4 shrink-0" aria-hidden="true" />
-              <span>Soạn câu mẫu trực tiếp ({manualQuestions.length})</span>
-            </button>
+            {(
+              [
+                {
+                  id: 'bank' as const,
+                  label: `Chọn từ ngân hàng (${loading ? '…' : totalAvailableCount})`,
+                  icon: BookOpenCheck,
+                },
+                {
+                  id: 'manual' as const,
+                  label: `Soạn câu mẫu trực tiếp (${manualQuestions.length})`,
+                  icon: PenSquare,
+                },
+              ] as const
+            ).map((tabItem, tabIndex, tabList) => (
+              <button
+                key={tabItem.id}
+                id={`sample-mode-tab-${tabItem.id}`}
+                type="button"
+                role="tab"
+                tabIndex={mode === tabItem.id ? 0 : -1}
+                aria-selected={mode === tabItem.id}
+                onClick={() => setMode(tabItem.id)}
+                onKeyDown={(event) => {
+                  let nextIndex: number | null = null
+                  if (event.key === 'ArrowRight') nextIndex = (tabIndex + 1) % tabList.length
+                  else if (event.key === 'ArrowLeft')
+                    nextIndex = (tabIndex - 1 + tabList.length) % tabList.length
+                  else if (event.key === 'Home') nextIndex = 0
+                  else if (event.key === 'End') nextIndex = tabList.length - 1
+                  if (nextIndex === null) return
+                  event.preventDefault()
+                  const nextId = tabList[nextIndex].id
+                  setMode(nextId)
+                  document.getElementById(`sample-mode-tab-${nextId}`)?.focus()
+                }}
+                className={cn(
+                  'flex min-h-10 items-center justify-center gap-2 rounded-[12px] px-3 py-2 text-sm font-bold transition',
+                  mode === tabItem.id
+                    ? 'bg-[#1C4D8D] text-white shadow-[0_6px_14px_rgba(28,77,141,0.24)]'
+                    : 'text-[#1E3A5F] hover:bg-white hover:text-[#0F2854]',
+                )}
+              >
+                <tabItem.icon className="size-4 shrink-0" aria-hidden="true" />
+                <span>{tabItem.label}</span>
+              </button>
+            ))}
           </div>
         </section>
 
@@ -505,9 +667,9 @@ export function SamplePaperCreateDialog({
               ds.panelShadow,
             )}
           >
-            {loading ? (
+            {loading && !isEditing ? (
               <LoadingState label="Đang tải câu hỏi đã duyệt trong ngân hàng…" />
-            ) : loadError ? (
+            ) : loadError && totalAvailableCount === 0 ? (
               <ExamLoadError
                 message={loadError}
                 onRetry={() => setRetryCount((current) => current + 1)}
@@ -531,6 +693,12 @@ export function SamplePaperCreateDialog({
               />
             ) : (
               <>
+                {loadError && (
+                  <ExamLoadError
+                    message={loadError}
+                    onRetry={() => setRetryCount((current) => current + 1)}
+                  />
+                )}
                 <div className="flex flex-wrap items-center gap-2">
                   <div className="min-w-52 flex-1">
                     <SearchField
@@ -557,6 +725,17 @@ export function SamplePaperCreateDialog({
                     wrapOptions
                     menuMinWidth={0}
                   />
+                  {questionTypeFilterOptions.length > 1 && (
+                    <FilterDropMenu
+                      label="Tất cả loại câu hỏi"
+                      value={questionTypeFilter}
+                      options={questionTypeFilterOptions}
+                      onChange={setQuestionTypeFilter}
+                      className={ds.filterRole}
+                      wrapOptions
+                      menuMinWidth={0}
+                    />
+                  )}
                 </div>
 
                 {filteredQuestions.length === 0 ? (
@@ -593,6 +772,12 @@ export function SamplePaperCreateDialog({
                             </p>
                             <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
                               <QuestionDifficultyBadge difficulty={q.difficulty} />
+                              {q.isExistingInSample && (
+                                <span className={ds.successChip}>Đang trong đề mẫu</span>
+                              )}
+                              {q.questionTypeName && (
+                                <span className={ds.mutedChip}>{q.questionTypeName}</span>
+                              )}
                               {questionClo && (
                                 <span className={ds.infoChip}>{questionClo.cloCode}</span>
                               )}
@@ -625,6 +810,7 @@ export function SamplePaperCreateDialog({
                 <ul className="divide-y divide-[#CBD8E6] rounded-xl border border-[#CBD8E6]">
                   {manualQuestions.map((item, idx) => {
                     const matchedClo = clos.find((c) => c.id === item.cloId)
+                    const matchedQt = activeQuestionTypes.find((qt) => qt.id === item.questionTypeId)
                     return (
                       <li
                         key={`${item.title}-${idx}`}
@@ -636,6 +822,9 @@ export function SamplePaperCreateDialog({
                           </p>
                           <div className="mt-1 flex flex-wrap items-center gap-1.5">
                             <QuestionDifficultyBadge difficulty={item.difficulty} />
+                            {matchedQt && (
+                              <span className={ds.mutedChip}>{matchedQt.name}</span>
+                            )}
                             {matchedClo && (
                               <span className={ds.infoChip}>{matchedClo.cloCode}</span>
                             )}
@@ -679,7 +868,55 @@ export function SamplePaperCreateDialog({
                 </span>
               </div>
 
-              <div className="grid gap-3 sm:grid-cols-3">
+              {questionTypesError && (
+                <ExamLoadError
+                  message={questionTypesError}
+                  onRetry={() => setQtRetryCount((current) => current + 1)}
+                />
+              )}
+
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                <div>
+                  <label
+                    htmlFor="manual-sample-question-type"
+                    className={fieldLabelClass(Boolean(manualErrors.questionTypeId))}
+                  >
+                    Loại câu hỏi
+                  </label>
+                  <div className="relative">
+                    <select
+                      id="manual-sample-question-type"
+                      disabled={busy || questionTypesLoading || activeQuestionTypes.length === 0}
+                      value={effectiveDraftQuestionTypeId}
+                      onChange={(e) => {
+                        setDraftQuestionTypeId(e.target.value)
+                        setManualErrors((old) => ({ ...old, questionTypeId: '' }))
+                      }}
+                      className={cn(
+                        selectClass,
+                        manualErrors.questionTypeId && fieldInvalidClass,
+                      )}
+                    >
+                      {questionTypesLoading ? (
+                        <option value="">Đang tải loại câu hỏi…</option>
+                      ) : activeQuestionTypes.length === 0 ? (
+                        <option value="">Chưa có loại câu hỏi hoạt động</option>
+                      ) : (
+                        activeQuestionTypes.map((qt) => (
+                          <option key={qt.id} value={qt.id}>
+                            {qt.code ? `${qt.name} (${qt.code})` : qt.name}
+                          </option>
+                        ))
+                      )}
+                    </select>
+                    <ChevronDown
+                      className="pointer-events-none absolute top-1/2 right-3 size-4 -translate-y-1/2 text-[#1C4D8D]"
+                      aria-hidden="true"
+                    />
+                  </div>
+                  <FieldError message={manualErrors.questionTypeId} />
+                </div>
+
                 <div>
                   <label htmlFor="manual-sample-difficulty" className={fieldLabelClass()}>
                     Độ khó
@@ -904,7 +1141,7 @@ export function SamplePaperCreateDialog({
                             aria-label={`Điểm tiêu chí ${index + 1}`}
                             min={0.25}
                             max={10}
-                            step={0.5}
+                            step={0.25}
                             disabled={busy}
                             value={criterion.maxScore}
                             onChange={(e) =>
@@ -984,13 +1221,17 @@ export function SamplePaperCreateDialog({
 export function SamplePaperViewerDialog({
   paper,
   clos,
+  canEdit = false,
   canDelete = false,
+  onEdit,
   onClose,
   onDeleted,
 }: {
   paper: ExamPaper
   clos: CourseClo[]
+  canEdit?: boolean
   canDelete?: boolean
+  onEdit?: () => void
   onClose: () => void
   onDeleted?: () => void
 }) {
@@ -1086,6 +1327,12 @@ export function SamplePaperViewerDialog({
           <button type="button" className={ds.outlineButton} disabled={busy} onClick={onClose}>
             Đóng
           </button>
+          {canEdit && onEdit && !confirmingDelete && (
+            <button type="button" className={ds.primaryButton} disabled={busy} onClick={onEdit}>
+              <PenSquare className="size-4" aria-hidden="true" />
+              Chỉnh sửa đề mẫu
+            </button>
+          )}
         </DialogFooter>
       }
     >
@@ -1115,10 +1362,25 @@ export function SamplePaperViewerDialog({
                 {orderedQuestions.map((question, idx) => (
                   <button
                     key={question.questionId}
+                    id={`sample-viewer-tab-${idx}`}
                     type="button"
                     role="tab"
+                    tabIndex={activeIndex === idx ? 0 : -1}
                     aria-selected={activeIndex === idx}
                     onClick={() => setActiveIndex(idx)}
+                    onKeyDown={(event) => {
+                      let nextIndex: number | null = null
+                      if (event.key === 'ArrowRight')
+                        nextIndex = (idx + 1) % orderedQuestions.length
+                      else if (event.key === 'ArrowLeft')
+                        nextIndex = (idx - 1 + orderedQuestions.length) % orderedQuestions.length
+                      else if (event.key === 'Home') nextIndex = 0
+                      else if (event.key === 'End') nextIndex = orderedQuestions.length - 1
+                      if (nextIndex === null) return
+                      event.preventDefault()
+                      setActiveIndex(nextIndex)
+                      document.getElementById(`sample-viewer-tab-${nextIndex}`)?.focus()
+                    }}
                     className={cn(
                       'inline-flex h-9 items-center gap-1.5 rounded-xl border px-3 text-xs font-bold transition',
                       activeIndex === idx
@@ -1144,6 +1406,9 @@ export function SamplePaperViewerDialog({
                     Câu {activeIndex + 1}: {currentQuestion.title}
                   </span>
                   <QuestionDifficultyBadge difficulty={currentQuestion.difficulty} />
+                  {currentQuestion.questionTypeName && (
+                    <span className={ds.mutedChip}>{currentQuestion.questionTypeName}</span>
+                  )}
                   {currentClo && <span className={ds.infoChip}>{currentClo.cloCode}</span>}
                   {currentQuestion.bloomLevel && (
                     <span className={ds.infoChip}>{currentQuestion.bloomLevel}</span>

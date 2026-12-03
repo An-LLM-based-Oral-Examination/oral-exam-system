@@ -55,7 +55,6 @@ public class SubmitMockExamAnswerCommandHandlerTests
             Id = Guid.NewGuid(),
             StudentId = studentId,
             CourseId = courseId,
-            ExamSetId = Guid.NewGuid(),
             StartedAt = DateTime.UtcNow.AddMinutes(-5),
             ExpiresAt = DateTime.UtcNow.AddMinutes(25),
             Status = "in_progress"
@@ -122,7 +121,6 @@ public class SubmitMockExamAnswerCommandHandlerTests
             Id = Guid.NewGuid(),
             StudentId = studentId,
             CourseId = courseId,
-            ExamSetId = Guid.NewGuid(),
             StartedAt = DateTime.UtcNow.AddMinutes(-10),
             ExpiresAt = DateTime.UtcNow.AddMinutes(20),
             Status = "in_progress"
@@ -177,7 +175,6 @@ public class SubmitMockExamAnswerCommandHandlerTests
             Id = Guid.NewGuid(),
             StudentId = studentId,
             CourseId = Guid.NewGuid(),
-            ExamSetId = Guid.NewGuid(),
             StartedAt = DateTime.UtcNow.AddMinutes(-40),
             ExpiresAt = DateTime.UtcNow.AddMinutes(-5), // Đã hết giờ 5 phút trước
             Status = "in_progress"
@@ -216,7 +213,6 @@ public class SubmitMockExamAnswerCommandHandlerTests
             Id = Guid.NewGuid(),
             StudentId = studentId,
             CourseId = Guid.NewGuid(),
-            ExamSetId = Guid.NewGuid(),
             StartedAt = DateTime.UtcNow.AddMinutes(-20),
             ExpiresAt = DateTime.UtcNow.AddMinutes(10),
             Status = "graded"
@@ -255,7 +251,6 @@ public class SubmitMockExamAnswerCommandHandlerTests
             Id = Guid.NewGuid(),
             StudentId = studentId,
             CourseId = Guid.NewGuid(),
-            ExamSetId = Guid.NewGuid(),
             StartedAt = DateTime.UtcNow.AddMinutes(-10),
             ExpiresAt = DateTime.UtcNow.AddMinutes(20),
             Status = "in_progress"
@@ -322,7 +317,6 @@ public class SubmitMockExamAnswerCommandHandlerTests
             Id = Guid.NewGuid(),
             StudentId = studentId,
             CourseId = courseId,
-            ExamSetId = Guid.NewGuid(),
             StartedAt = DateTime.UtcNow.AddMinutes(-5),
             ExpiresAt = DateTime.UtcNow.AddMinutes(25),
             Status = "in_progress"
@@ -393,7 +387,6 @@ public class SubmitMockExamAnswerCommandHandlerTests
             Id = Guid.NewGuid(),
             StudentId = studentId,
             CourseId = courseId,
-            ExamSetId = Guid.NewGuid(),
             StartedAt = DateTime.UtcNow.AddMinutes(-5),
             ExpiresAt = DateTime.UtcNow.AddMinutes(25),
             Status = "in_progress"
@@ -463,7 +456,6 @@ public class SubmitMockExamAnswerCommandHandlerTests
             Id = Guid.NewGuid(),
             StudentId = studentId,
             CourseId = courseId,
-            ExamSetId = Guid.NewGuid(),
             StartedAt = DateTime.UtcNow.AddMinutes(-5),
             ExpiresAt = DateTime.UtcNow.AddMinutes(25),
             Status = "in_progress"
@@ -539,7 +531,6 @@ public class SubmitMockExamAnswerCommandHandlerTests
             Id = Guid.NewGuid(),
             StudentId = studentId,
             CourseId = courseId,
-            ExamSetId = Guid.NewGuid(),
             StartedAt = DateTime.UtcNow.AddMinutes(-5),
             ExpiresAt = DateTime.UtcNow.AddMinutes(25),
             Status = "in_progress"
@@ -607,7 +598,6 @@ public class SubmitMockExamAnswerCommandHandlerTests
             Id = Guid.NewGuid(),
             StudentId = studentId,
             CourseId = courseId,
-            ExamSetId = Guid.NewGuid(),
             StartedAt = DateTime.UtcNow.AddMinutes(-5),
             ExpiresAt = DateTime.UtcNow.AddMinutes(25),
             Status = "in_progress"
@@ -686,7 +676,6 @@ public class SubmitMockExamAnswerCommandHandlerTests
             Id = Guid.NewGuid(),
             StudentId = studentId,
             CourseId = courseId,
-            ExamSetId = Guid.NewGuid(),
             StartedAt = DateTime.UtcNow.AddMinutes(-5),
             ExpiresAt = DateTime.UtcNow.AddMinutes(25),
             Status = "in_progress"
@@ -775,7 +764,6 @@ public class SubmitMockExamAnswerCommandHandlerTests
             Id = Guid.NewGuid(),
             StudentId = studentId,
             CourseId = courseId,
-            ExamSetId = Guid.NewGuid(),
             StartedAt = DateTime.UtcNow.AddMinutes(-5),
             ExpiresAt = DateTime.UtcNow.AddMinutes(25),
             Status = "in_progress"
@@ -871,7 +859,6 @@ public class SubmitMockExamAnswerCommandHandlerTests
             Id = Guid.NewGuid(),
             StudentId = studentId,
             CourseId = courseId,
-            ExamSetId = Guid.NewGuid(),
             StartedAt = DateTime.UtcNow.AddMinutes(-5),
             ExpiresAt = DateTime.UtcNow.AddMinutes(25),
             Status = "in_progress"

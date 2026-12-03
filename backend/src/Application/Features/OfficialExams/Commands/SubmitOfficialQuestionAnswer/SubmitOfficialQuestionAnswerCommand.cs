@@ -11,12 +11,15 @@ public sealed record SubmitOfficialQuestionAnswerCommand(
     Guid QuestionId,
     int FollowUpIndex,
     Guid? ParentSubmissionId,
-    string AudioObjectKey,
-    string AudioHashSha256,
+    string? AudioObjectKey,
+    string? AudioHashSha256,
     string? InitialVoiceTranscript,
     string? TranscriptWhisper,
     string? TimestampsWhisper,
     int TimeSpentSeconds,
     bool IsManuallyEdited,
     string? DeviceId,
-    string? KioskSessionToken) : IRequest<Result<SubmitOfficialQuestionAnswerResponse>>;
+    string? KioskSessionToken,
+    Guid? QuestionItemId = null,
+    string? WrittenAnswerText = null,
+    int? DraftVersion = null) : IRequest<Result<SubmitOfficialQuestionAnswerResponse>>;

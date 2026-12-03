@@ -101,7 +101,12 @@ describe('officialExamService MF-04 contract', () => {
     })
 
     expect(post).toHaveBeenNthCalledWith(1, `/official-exams/shifts/${shiftId}/publish`)
-    expect(post).toHaveBeenNthCalledWith(2, `/official-exams/shifts/${shiftId}/publish-grades`, {})
+    expect(post).toHaveBeenNthCalledWith(
+      2,
+      `/official-exams/shifts/${shiftId}/publish-grades`,
+      {},
+      { timeout: 90_000 },
+    )
   })
 
   it('keeps the kiosk persist-first order: authorization, seal, then submission', async () => {
@@ -150,20 +155,30 @@ describe('officialExamService MF-04 contract', () => {
     expect(post).toHaveBeenCalledWith(
       `/official-exams/tickets/${ticketId}/audio-upload-authorizations`,
     )
-    expect(put).toHaveBeenNthCalledWith(1, `/official-exams/tickets/${ticketId}/audio`, {
-      objectKey: 'STT_SE170001.webm',
-      sha256: 'a'.repeat(64),
-    })
-    expect(put).toHaveBeenNthCalledWith(2, `/official-exams/tickets/${ticketId}/submission`, {
-      answers: [
-        {
-          examQuestionId: 'question-1',
-          transcriptWhisper: 'Answer transcript',
-          timestampsWhisper: null,
-          timeSpentSeconds: 42,
-        },
-      ],
-    })
+    expect(put).toHaveBeenNthCalledWith(
+      1,
+      `/official-exams/tickets/${ticketId}/audio`,
+      {
+        objectKey: 'STT_SE170001.webm',
+        sha256: 'a'.repeat(64),
+      },
+      { timeout: 60_000 },
+    )
+    expect(put).toHaveBeenNthCalledWith(
+      2,
+      `/official-exams/tickets/${ticketId}/submission`,
+      {
+        answers: [
+          {
+            examQuestionId: 'question-1',
+            transcriptWhisper: 'Answer transcript',
+            timestampsWhisper: null,
+            timeSpentSeconds: 42,
+          },
+        ],
+      },
+      { timeout: 60_000 },
+    )
   })
 
   it('normalizes student grade acknowledgement and keeps appeal eligibility in the response', async () => {
@@ -653,5 +668,103 @@ describe('officialExamService MF-04 contract', () => {
       sessionId: 're-session-99',
       candidateCount: 12,
     })
+  })
+
+  it('Wave 1A: preserves publishedBy: null and 7 additive weighted scorecard fields in getStudentGrade', async () => {
+    vi.spyOn(apiClient, 'get').mockResolvedValueOnce({
+      data: {
+        ticketId,
+        studentCode: 'SE170001',
+        fullName: 'Le Vu Hoang',
+        courseCode: 'PRN231',
+        status: 'PUBLISHED',
+        isLocked: true,
+        totalScore: 8.2,
+        publishedAt: '2026-11-20T12:00:00.000Z',
+        publishedBy: null,
+        studentAcknowledgementStatus: 'PENDING',
+        detailedScorecard: [
+          {
+            questionId: 'q-1',
+            score: 8.2,
+            criteriaScores: [],
+            strengths: 'Trình bày rõ ràng.',
+            weaknesses: null,
+            improvementSuggestions: null,
+            questionTitle: 'Phân tích kiến trúc Clean Architecture',
+            questionContent: 'Giải thích Dependency Rule.',
+            studentTranscript: 'Câu trả lời của sinh viên',
+            lecturerOverrideReason: null,
+            sectionOrderIndex: 1,
+            sectionTitle: 'Phần 1 · Kiến trúc',
+            slotOrder: 1,
+            questionTypeCode: 'QT-ARCH',
+            questionTypeName: 'Thiết kế hệ thống',
+            maxPoints: 6.0,
+            weightedScore: 4.92,
+          },
+        ],
+      },
+    } as never)
+
+    const grade = await officialExamService.getStudentGrade(ticketId)
+    expect(grade.publishedBy).toBeNull()
+    expect(grade.detailedScorecard).toHaveLength(1)
+    expect(grade.detailedScorecard[0]).toMatchObject({
+      sectionOrderIndex: 1,
+      sectionTitle: 'Phần 1 · Kiến trúc',
+      slotOrder: 1,
+      questionTypeCode: 'QT-ARCH',
+      questionTypeName: 'Thiết kế hệ thống',
+      maxPoints: 6.0,
+      weightedScore: 4.92,
+    })
+  })
+
+  it('Wave 1.5: falls back bulk preview counts from normalizedRows and reads X-Signature-Thumbprint on PDF export', async () => {
+    const file = new File(['studentCode,seatNumber\nSE170001,1\nSE170002,2'], 'roster.csv', {
+      type: 'text/csv',
+    })
+    vi.spyOn(apiClient, 'post').mockResolvedValueOnce({
+      data: {
+        shiftId,
+        totalRowCount: 0,
+        validRowCount: 1,
+        errorRowCount: 0,
+        availableHandedOverSetCount: 2,
+        rows: [
+          { sourceRow: 2, studentCode: 'SE170001', seatNumber: 1, isValid: true, errors: [] },
+          {
+            sourceRow: 3,
+            studentCode: 'SE170002',
+            seatNumber: 2,
+            isValid: false,
+            errors: [{ sourceRow: 3, code: 'INVALID', field: 'studentCode', message: 'Không hợp lệ' }],
+          },
+        ],
+        globalErrors: [],
+        canCommit: false,
+      },
+    } as never)
+
+    const preview = await officialExamService.previewTicketRosterImport(shiftId, file)
+    expect(preview.totalRowCount).toBe(2)
+    expect(preview.validRowCount).toBe(1)
+    expect(preview.errorRowCount).toBe(1)
+
+    const pdfBlob = new Blob(['%PDF-1.7'], { type: 'application/pdf' })
+    vi.spyOn(apiClient, 'get').mockResolvedValueOnce({
+      data: pdfBlob,
+      headers: {
+        'content-type': 'application/pdf',
+        'content-disposition': 'attachment; filename="grades.pdf"',
+        'x-certificate-hash': 'sha256-abc',
+        'x-signature-thumbprint': 'THUMBPRINT-999',
+      },
+    } as never)
+
+    const exported = await officialExamService.exportShiftPdf(shiftId)
+    expect(exported.certificateHash).toBe('sha256-abc')
+    expect(exported.signatureThumbprint).toBe('THUMBPRINT-999')
   })
 })

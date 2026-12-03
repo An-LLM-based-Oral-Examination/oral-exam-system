@@ -1016,8 +1016,8 @@ public sealed class M4ReadinessRegressionTests
         var courseA = new Course { Id = Guid.NewGuid(), Code = "PRN231", Name = "PRN231", IsActive = true };
         var courseB = new Course { Id = Guid.NewGuid(), Code = "SWD392", Name = "SWD392", IsActive = true };
 
-        var sessionA = new OfficialExamSession { Id = Guid.NewGuid(), CourseId = courseA.Id, Course = courseA, Title = "FE A", ExamDate = new DateOnly(2026, 11, 20), Status = "published" };
-        var sessionB = new OfficialExamSession { Id = Guid.NewGuid(), CourseId = courseB.Id, Course = courseB, Title = "FE B", ExamDate = new DateOnly(2026, 11, 20), Status = "published" };
+        var sessionA = new OfficialExamSession { Id = Guid.NewGuid(), CourseId = courseA.Id, Course = courseA, SemesterId = Guid.NewGuid(), Title = "FE A", ExamDate = new DateOnly(2026, 11, 20), Status = "published" };
+        var sessionB = new OfficialExamSession { Id = Guid.NewGuid(), CourseId = courseB.Id, Course = courseB, SemesterId = Guid.NewGuid(), Title = "FE B", ExamDate = new DateOnly(2026, 11, 20), Status = "published" };
         var shiftA = new RealExamSessionShift { Id = Guid.NewGuid(), SessionId = sessionA.Id, Session = sessionA, ShiftName = "Ca A", RoomLab = "Lab 1", ExaminerUserId = Guid.NewGuid(), Status = "completed" };
         var shiftB = new RealExamSessionShift { Id = Guid.NewGuid(), SessionId = sessionB.Id, Session = sessionB, ShiftName = "Ca B", RoomLab = "Lab 2", ExaminerUserId = Guid.NewGuid(), Status = "completed" };
 

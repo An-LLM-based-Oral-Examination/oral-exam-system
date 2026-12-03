@@ -13,6 +13,7 @@ export interface ProctorSeatItem {
   examSetId?: string | null
   setCode?: string | null
   status: string | null
+  isLocked?: boolean
   isCheckedIn: boolean
   isSuspended: boolean
   suspensionReason: string | null

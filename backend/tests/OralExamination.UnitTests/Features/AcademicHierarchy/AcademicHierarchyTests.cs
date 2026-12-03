@@ -1888,5 +1888,168 @@ public class AcademicHierarchyTests
         joinDisabledRes.Should().BeAssignableTo<ObjectResult>().Which.StatusCode.Should().Be(StatusCodes.Status400BadRequest);
     }
 
+    [Fact(DisplayName = "M1-F4-07: ResetClassPassword từ chối CONFLICT khi lớp học phần đã bị vô hiệu hóa (IsActive = false)")]
+    public async Task ResetClassPassword_WhenClassIsInactive_ReturnsConflictAndLeavesCredentialsUnchanged()
+    {
+        await using var context = CreateDbContext();
+        var (semester, course, _, lecturer, _) = SeedBaseData(context);
+
+        var initialHash = _passwordHasher.Hash("InitialSecret#1");
+        var inactiveClass = new Class
+        {
+            Id = Guid.NewGuid(),
+            Code = "SE1895-OFF",
+            Name = "Lớp Đã Xóa Mềm",
+            JoinCode = "OLDINACT",
+            JoinPasswordHash = initialHash,
+            CourseId = course.Id,
+            SemesterId = semester.Id,
+            LecturerId = lecturer.Id,
+            IsJoinEnabled = false,
+            IsActive = false
+        };
+        context.Classes.Add(inactiveClass);
+        await context.SaveChangesAsync();
+
+        var handler = new ResetClassPasswordCommandHandler(context, _passwordHasher);
+        var result = await handler.Handle(
+            new ResetClassPasswordCommand(
+                inactiveClass.Id,
+                lecturer.Id,
+                NewPassword: "RotatedSecret#2",
+                NewJoinCode: "NEWCODE9",
+                IsJoinEnabled: true,
+                ActorRole: UserRole.Lecturer),
+            CancellationToken.None);
+
+        result.IsSuccess.Should().BeFalse();
+        result.Error.Should().StartWith("CONFLICT:");
+
+        var persisted = await context.Classes.AsNoTracking().SingleAsync(c => c.Id == inactiveClass.Id);
+        persisted.JoinCode.Should().Be("OLDINACT");
+        persisted.JoinPasswordHash.Should().Be(initialHash);
+        persisted.IsJoinEnabled.Should().BeFalse();
+    }
+
+    [Fact(DisplayName = "M1-F4-08: Chặn học kỳ inactive trên CreateClass/JoinClass/SearchAvailableClasses và môn học inactive ở nhánh legacy CreateClass")]
+    public async Task InactiveSemesterAndLegacyInactiveCourse_AreBlockedAcrossCreateJoinAndSearch()
+    {
+        await using var context = CreateDbContext();
+        var (activeSemester, activeCourse, deptHead, lecturer, student) = SeedBaseData(context);
+
+        var inactiveSemester = new Semester
+        {
+            Id = Guid.NewGuid(),
+            Code = "FA24",
+            Name = "Fall 2024 Inactive",
+            StartDate = new DateOnly(2024, 9, 1),
+            EndDate = new DateOnly(2024, 12, 31),
+            IsActive = false
+        };
+        var inactiveCourse = new Course
+        {
+            Id = Guid.NewGuid(),
+            Code = "OLD101",
+            Name = "Inactive Legacy Course",
+            SemesterId = activeSemester.Id,
+            DepartmentHeadUserId = deptHead.Id,
+            IsActive = false
+        };
+        var offeringInInactiveSemester = new CourseOffering
+        {
+            Id = Guid.NewGuid(),
+            CourseId = activeCourse.Id,
+            SemesterId = inactiveSemester.Id,
+            IsEnabled = true
+        };
+        var classInInactiveSemester = new Class
+        {
+            Id = Guid.NewGuid(),
+            Code = "OLD-SEM-01",
+            Name = "Lớp Thuộc Học Kỳ Đã Đóng",
+            JoinCode = "OLDSEM01",
+            CourseId = activeCourse.Id,
+            SemesterId = inactiveSemester.Id,
+            LecturerId = lecturer.Id,
+            MaxStudents = 30,
+            IsActive = true,
+            IsJoinEnabled = true,
+            AllowSelfEnrollment = true
+        };
+
+        context.Semesters.Add(inactiveSemester);
+        context.Courses.Add(inactiveCourse);
+        context.CourseOfferings.Add(offeringInInactiveSemester);
+        context.CourseLecturers.Add(new CourseLecturer
+        {
+            CourseId = activeCourse.Id,
+            CourseOfferingId = offeringInInactiveSemester.Id,
+            SemesterId = inactiveSemester.Id,
+            LecturerUserId = lecturer.Id,
+            AssignedByUserId = deptHead.Id,
+            IsActive = true
+        });
+        context.Classes.Add(classInInactiveSemester);
+        await context.SaveChangesAsync();
+
+        var createHandler = new CreateClassCommandHandler(context, _passwordHasher, new CreateClassCommandValidator());
+
+        var offeringInactiveSem = await createHandler.Handle(
+            new CreateClassCommand(
+                "SE-INACT-OFF",
+                "Lớp Offering Học Kỳ Đóng",
+                activeCourse.Id,
+                inactiveSemester.Id,
+                lecturer.Id,
+                Password: "FixedPass#123",
+                ActorRole: UserRole.Lecturer,
+                CourseOfferingId: offeringInInactiveSemester.Id,
+                ActorUserId: lecturer.Id),
+            CancellationToken.None);
+        offeringInactiveSem.IsSuccess.Should().BeFalse();
+        offeringInactiveSem.Error.Should().StartWith("VALIDATION:");
+
+        var legacyInactiveCourse = await createHandler.Handle(
+            new CreateClassCommand(
+                "SE-INACT-CRS",
+                "Lớp Legacy Môn Tắt",
+                inactiveCourse.Id,
+                activeSemester.Id,
+                lecturer.Id,
+                ActorRole: UserRole.Lecturer,
+                ActorUserId: lecturer.Id),
+            CancellationToken.None);
+        legacyInactiveCourse.IsSuccess.Should().BeFalse();
+        legacyInactiveCourse.Error.Should().StartWith("VALIDATION:");
+
+        var legacyInactiveSemester = await createHandler.Handle(
+            new CreateClassCommand(
+                "SE-INACT-SEM",
+                "Lớp Legacy Học Kỳ Đóng",
+                activeCourse.Id,
+                inactiveSemester.Id,
+                lecturer.Id,
+                ActorRole: UserRole.Lecturer,
+                ActorUserId: lecturer.Id),
+            CancellationToken.None);
+        legacyInactiveSemester.IsSuccess.Should().BeFalse();
+        legacyInactiveSemester.Error.Should().StartWith("VALIDATION:");
+
+        var joinHandler = new JoinClassCommandHandler(context, _passwordHasher, new JoinClassCommandValidator());
+        var joinInactiveSem = await joinHandler.Handle(
+            new JoinClassCommand(student.Id, "OLDSEM01", null, classInInactiveSemester.Id),
+            CancellationToken.None);
+        joinInactiveSem.IsSuccess.Should().BeFalse();
+        joinInactiveSem.Error.Should().StartWith("JOIN_DISABLED:");
+        joinInactiveSem.Error.Should().Contain("đang bị vô hiệu hóa");
+
+        var searchHandler = new SearchAvailableClassesQueryHandler(context);
+        var searchResult = await searchHandler.Handle(
+            new SearchAvailableClassesQuery(CurrentStudentId: student.Id),
+            CancellationToken.None);
+        searchResult.IsSuccess.Should().BeTrue();
+        searchResult.Value.Should().NotContain(c => c.ClassId == classInInactiveSemester.Id);
+    }
+
     #endregion
 }

@@ -16,13 +16,18 @@ import { cn } from '@/lib/utils'
 import { EmptyState } from '@/components/common/EmptyState'
 import { toast } from '@/components/common/toastStore'
 import { userMessage } from '@/lib/userMessage'
-import { formatAttemptTypeLabel, formatPreparationStatusLabel } from './eoFormatters'
+import {
+  computeDefaultRequiredExamSets,
+  formatPreparationStatusLabel,
+  STANDARD_STUDENTS_PER_ROOM,
+} from './eoFormatters'
 
 interface RequestSemesterPreparationDialogProps {
   open: boolean
   semesters: SemesterOption[]
   defaultSemesterId?: string
   sessions: OfficialExamSession[]
+  activeShiftCountBySessionId?: Record<string, number>
   preparations: ExamPreparation[]
   onClose: () => void
   onCompleted: () => Promise<void> | void
@@ -34,18 +39,10 @@ interface SemesterCourseRow {
   courseName: string
   recommendedSets: number
   existingSessionId: string | null
+  activeShiftCount: number | null
+  missingShifts: boolean
+  isNonScheduled: boolean
   existingPreparation: ExamPreparation | null
-}
-
-function defaultExamDateFor(semester?: SemesterOption): string {
-  const now = new Date()
-  const plus10 = new Date(now.getTime() + 10 * 24 * 60 * 60 * 1000)
-  const pad = (n: number) => String(n).padStart(2, '0')
-  const candidate = `${plus10.getFullYear()}-${pad(plus10.getMonth() + 1)}-${pad(plus10.getDate())}`
-  if (semester?.endDate && candidate > semester.endDate.slice(0, 10)) {
-    return semester.endDate.slice(0, 10)
-  }
-  return candidate
 }
 
 function defaultDeadlineLocal(): string {
@@ -63,6 +60,7 @@ export function RequestSemesterPreparationDialog(props: RequestSemesterPreparati
       semesters={props.semesters}
       initialSemesterId={initialSemesterId}
       sessions={props.sessions}
+      activeShiftCountBySessionId={props.activeShiftCountBySessionId}
       preparations={props.preparations}
       onClose={props.onClose}
       onCompleted={props.onCompleted}
@@ -74,6 +72,7 @@ function RequestSemesterPreparationContent({
   semesters,
   initialSemesterId,
   sessions,
+  activeShiftCountBySessionId,
   preparations,
   onClose,
   onCompleted,
@@ -81,17 +80,15 @@ function RequestSemesterPreparationContent({
   semesters: SemesterOption[]
   initialSemesterId: string
   sessions: OfficialExamSession[]
+  activeShiftCountBySessionId?: Record<string, number>
   preparations: ExamPreparation[]
   onClose: () => void
   onCompleted: () => Promise<void> | void
 }) {
   const [semesterId, setSemesterId] = useState(initialSemesterId)
   const [attemptType, setAttemptType] = useState<ExamAttemptType>('FE')
-  const [examDate, setExamDate] = useState(() =>
-    defaultExamDateFor(semesters.find((s) => s.id === initialSemesterId)),
-  )
   const [deadline, setDeadline] = useState(() => defaultDeadlineLocal())
-  const [requiredSetCount, setRequiredSetCount] = useState('2')
+  const [setCountDraft, setSetCountDraft] = useState<string | null>(null)
   const [notes, setNotes] = useState('')
   const [courses, setCourses] = useState<SemesterEligibleExamCourse[]>([])
   const [loadingCourses, setLoadingCourses] = useState(Boolean(initialSemesterId))
@@ -99,6 +96,7 @@ function RequestSemesterPreparationContent({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const loadEpochRef = useRef(0)
+  const submitPendingRef = useRef(false)
 
   const loadSemesterCourses = useCallback(
     async (targetSemesterId: string) => {
@@ -173,35 +171,82 @@ function RequestSemesterPreparationContent({
 
   const rows: SemesterCourseRow[] = useMemo(() => {
     return courses.map((course) => {
-      const matchedSession = sessions.find(
-        (s) =>
-          s.courseId === course.courseId &&
-          (s.examAttemptType ?? 'FE') === attemptType &&
-          (!s.semesterId || s.semesterId === semesterId),
+      const matchedSession =
+        sessions.find(
+          (s) =>
+            s.courseId === course.courseId &&
+            (s.examAttemptType ?? 'FE') === attemptType &&
+            s.semesterId === semesterId,
+        ) ??
+        sessions.find(
+          (s) =>
+            s.courseId === course.courseId &&
+            (s.examAttemptType ?? 'FE') === attemptType &&
+            !s.semesterId,
+        )
+      const fallbackAttemptSummary = attemptType === 'RE' ? course.reSession : course.feSession
+      const sessionId = matchedSession?.id ?? fallbackAttemptSummary?.sessionId ?? null
+      const normalizedStatus = (
+        matchedSession?.status ??
+        fallbackAttemptSummary?.status ??
+        ''
       )
-      const sessionId =
-        matchedSession?.id ??
-        (attemptType === 'RE' ? course.reSession?.sessionId : course.feSession?.sessionId) ??
-        null
+        .trim()
+        .toLowerCase()
+      const isNonScheduled = Boolean(sessionId) && normalizedStatus !== 'scheduled'
+      const fallbackShiftCount =
+        sessionId && activeShiftCountBySessionId
+          ? activeShiftCountBySessionId[sessionId]
+          : undefined
+      const activeShiftCount = !sessionId
+        ? 0
+        : typeof matchedSession?.activeShiftCount === 'number'
+          ? matchedSession.activeShiftCount
+          : typeof fallbackShiftCount === 'number'
+            ? fallbackShiftCount
+            : null
+      const missingShifts = !sessionId || activeShiftCount === null || activeShiftCount <= 0
       const existingPreparation = sessionId
         ? preparations.find((p) => p.sessionId === sessionId) ?? null
         : null
-      const recommendedSets = Math.min(50, Math.max(2, course.recommendedRoomCount || 2))
+      const attemptStudentCount =
+        attemptType === 'RE' && course.reSession && course.reSession.candidateCount > 0
+          ? course.reSession.candidateCount
+          : course.eligibleStudentCount
+      const recommendedSets = computeDefaultRequiredExamSets({
+        eligibleStudentCount: attemptStudentCount,
+        maxStudentsPerRoom: course.maxStudentsPerRoom,
+        recommendedRoomCount: attemptType === 'RE' ? undefined : course.recommendedRoomCount,
+      })
       return {
         courseId: course.courseId,
         courseCode: course.courseCode,
         courseName: course.courseName,
         recommendedSets,
         existingSessionId: sessionId,
+        activeShiftCount,
+        missingShifts,
+        isNonScheduled,
         existingPreparation,
       }
     })
-  }, [attemptType, courses, preparations, semesterId, sessions])
+  }, [activeShiftCountBySessionId, attemptType, courses, preparations, semesterId, sessions])
 
   const requestableRows = useMemo(
-    () => rows.filter((row) => !row.existingPreparation),
+    () =>
+      rows.filter(
+        (row) => !row.existingPreparation && !row.missingShifts && !row.isNonScheduled,
+      ),
     [rows],
   )
+
+  const defaultRequiredSetCount = useMemo(() => {
+    const source = requestableRows.length > 0 ? requestableRows : rows
+    if (source.length === 0) return STANDARD_STUDENTS_PER_ROOM
+    return Math.max(...source.map((row) => row.recommendedSets))
+  }, [requestableRows, rows])
+
+  const requiredSetCount = setCountDraft ?? String(defaultRequiredSetCount)
 
   const selectedIds = useMemo(
     () =>
@@ -219,7 +264,7 @@ function RequestSemesterPreparationContent({
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    if (busy) return
+    if (busy || submitPendingRef.current) return
     const selectedRows = requestableRows.filter((row) => selectedIds.includes(row.courseId))
     if (selectedRows.length === 0) {
       setError('Vui lòng chọn ít nhất một môn học chưa gửi yêu cầu chuẩn bị đề.')
@@ -230,83 +275,26 @@ function RequestSemesterPreparationContent({
       setError('Số bộ đề cần chuẩn bị phải là số nguyên từ 1 đến 50.')
       return
     }
-    if (!examDate || !/^\d{4}-\d{2}-\d{2}$/.test(examDate.trim())) {
-      setError('Vui lòng chọn ngày thi dự kiến hợp lệ.')
-      return
-    }
     const parsedDeadline = new Date(deadline)
     if (!deadline || Number.isNaN(parsedDeadline.getTime()) || parsedDeadline.getTime() <= Date.now()) {
       setError('Hạn bàn giao bộ đề phải ở thời điểm tương lai.')
       return
     }
 
+    submitPendingRef.current = true
     setBusy(true)
     setError('')
     try {
-      const sessionIdByCourse = new Map<string, string>()
-      for (const row of selectedRows) {
-        if (row.existingSessionId) {
-          sessionIdByCourse.set(row.courseId, row.existingSessionId)
-        }
-      }
-
-      const missingSessionCourses = selectedRows.filter((row) => !sessionIdByCourse.has(row.courseId))
-      if (missingSessionCourses.length > 0) {
-        if (typeof officialExamService.batchCreateSessions === 'function') {
-          const batchResult = await officialExamService.batchCreateSessions(semesterId, {
-            examDate,
-            examAttemptType: attemptType,
-            examInputMode: 'VoiceWithTranscriptEdit',
-            transcriptBufferSeconds: 60,
-            skipExisting: true,
-            courses: missingSessionCourses.map((row) => ({
-              courseId: row.courseId,
-              examAttemptType: attemptType,
-            })),
-          })
-          for (const created of batchResult.sessions) {
-            sessionIdByCourse.set(created.courseId, created.id)
-          }
-          const unresolvedAfterBatch = missingSessionCourses.some(
-            (row) => !sessionIdByCourse.has(row.courseId),
-          )
-          if (unresolvedAfterBatch && typeof officialExamService.getSessions === 'function') {
-            const refreshedSessions = await officialExamService.getSessions({
-              semesterId,
-              examAttemptType: attemptType,
-            })
-            for (const s of refreshedSessions) {
-              if (!sessionIdByCourse.has(s.courseId)) {
-                sessionIdByCourse.set(s.courseId, s.id)
-              }
-            }
-          }
-        } else {
-          const semesterName = semesters.find((s) => s.id === semesterId)?.code ?? ''
-          for (const row of missingSessionCourses) {
-            const created = await officialExamService.createSession({
-              courseId: row.courseId,
-              semesterId,
-              examAttemptType: attemptType,
-              examStructureId: null,
-              title: `${row.courseCode} · ${semesterName} · ${formatAttemptTypeLabel(attemptType)}`,
-              examDate,
-              hasFollowUp: false,
-              maxFollowUpQuestions: 2,
-              examInputMode: 'VoiceWithTranscriptEdit',
-              transcriptBufferSeconds: 60,
-            })
-            sessionIdByCourse.set(row.courseId, created.id)
-          }
-        }
-      }
-
       let successCount = 0
       const failedMessages: string[] = []
       for (const row of selectedRows) {
-        const targetSessionId = sessionIdByCourse.get(row.courseId)
-        if (!targetSessionId) {
-          failedMessages.push(`${row.courseCode}: chưa khởi tạo được đợt thi.`)
+        const targetSessionId = row.existingSessionId
+        if (!targetSessionId || row.missingShifts || row.isNonScheduled) {
+          failedMessages.push(
+            row.isNonScheduled
+              ? `${row.courseCode}: đợt thi không còn ở trạng thái đã lên lịch để gửi yêu cầu chuẩn bị đề.`
+              : `${row.courseCode}: cần tạo đợt thi và ít nhất 1 ca thi (Bước 2) trước khi gửi yêu cầu chuẩn bị đề.`,
+          )
           continue
         }
         try {
@@ -317,7 +305,11 @@ function RequestSemesterPreparationContent({
           })
           successCount += 1
         } catch (reqError) {
-          failedMessages.push(`${row.courseCode}: ${userMessage(reqError, 'Không gửi được yêu cầu.')}`)
+          const detail = userMessage(reqError, 'Không gửi được yêu cầu.')
+          const formatted = /SHIFTS_REQUIRED_BEFORE_PREPARATION/i.test(detail)
+            ? 'chưa có ca thi nào — vui lòng tạo ít nhất 1 ca thi ở Bước 2 trước.'
+            : detail
+          failedMessages.push(`${row.courseCode}: ${formatted}`)
         }
       }
 
@@ -337,6 +329,7 @@ function RequestSemesterPreparationContent({
       setError(message)
       toast.error(message)
     } finally {
+      submitPendingRef.current = false
       setBusy(false)
     }
   }
@@ -371,13 +364,14 @@ function RequestSemesterPreparationContent({
     >
       <form
         id="semester-exam-prep-form"
+        noValidate
         onSubmit={(event) => void handleSubmit(event)}
         className="space-y-4"
       >
         <p className="rounded-xl border border-[#bcd6ef] bg-[#F4FBFD] px-3.5 py-2.5 text-xs font-medium text-[#1E3A5F]">
-          Chọn học kỳ và các môn cần tổ chức thi. Hệ thống sẽ tự khởi tạo đợt thi (nếu chưa có),
-          gửi yêu cầu chuẩn bị đề và <strong className="text-[#0F2854]">bắn thông báo ngay</strong>{' '}
-          đến Trưởng Bộ môn phụ trách từng môn.
+          Theo trình tự MF-04 v3 (Bước 2 → Bước 3), chỉ các môn đã mở đợt thi và có ít nhất 1 ca
+          thi mới đủ điều kiện gửi yêu cầu chuẩn bị đề tới Trưởng Bộ môn. Các môn chưa có ca thi sẽ
+          được khóa cho đến khi bạn tạo ca ở màn chi tiết đợt thi.
         </p>
 
         {error ? (
@@ -389,7 +383,7 @@ function RequestSemesterPreparationContent({
           </div>
         ) : null}
 
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid gap-3 sm:grid-cols-3">
           <label htmlFor="semester-prep-semester" className="grid gap-1 text-xs font-bold text-[#0F2854]">
             Học kỳ *
             <select
@@ -400,7 +394,7 @@ function RequestSemesterPreparationContent({
                 const nextId = event.target.value
                 setSemesterId(nextId)
                 setDeselectedIds([])
-                setExamDate(defaultExamDateFor(semesters.find((s) => s.id === nextId)))
+                setSetCountDraft(null)
               }}
               className={ds.field}
             >
@@ -421,24 +415,13 @@ function RequestSemesterPreparationContent({
               onChange={(event) => {
                 setAttemptType(event.target.value === 'RE' ? 'RE' : 'FE')
                 setDeselectedIds([])
+                setSetCountDraft(null)
               }}
               className={ds.field}
             >
               <option value="FE">Thi lần 1</option>
               <option value="RE">Thi lại</option>
             </select>
-          </label>
-
-          <label htmlFor="semester-prep-date" className="grid gap-1 text-xs font-bold text-[#0F2854]">
-            Ngày thi dự kiến *
-            <input
-              id="semester-prep-date"
-              type="date"
-              value={examDate}
-              disabled={busy}
-              onChange={(event) => setExamDate(event.target.value)}
-              className={ds.field}
-            />
           </label>
 
           <label htmlFor="semester-prep-sets" className="grid gap-1 text-xs font-bold text-[#0F2854]">
@@ -450,7 +433,7 @@ function RequestSemesterPreparationContent({
               max={50}
               value={requiredSetCount}
               disabled={busy}
-              onChange={(event) => setRequiredSetCount(event.target.value)}
+              onChange={(event) => setSetCountDraft(event.target.value)}
               className={ds.field}
             />
           </label>
@@ -522,14 +505,15 @@ function RequestSemesterPreparationContent({
             <div className="max-h-60 space-y-2 overflow-y-auto pr-1">
               {rows.map((row) => {
                 const alreadyRequested = Boolean(row.existingPreparation)
-                const checked = !alreadyRequested && selectedIds.includes(row.courseId)
+                const isDisabledRow = alreadyRequested || row.missingShifts || row.isNonScheduled
+                const checked = !isDisabledRow && selectedIds.includes(row.courseId)
                 return (
                   <label
                     key={row.courseId}
                     className={cn(
                       'flex items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 text-sm transition',
-                      alreadyRequested
-                        ? 'cursor-default border-[#CBD8E6] bg-[#F8FAFC]'
+                      isDisabledRow
+                        ? 'cursor-default border-[#CBD8E6] bg-[#F8FAFC] opacity-75'
                         : checked
                           ? 'cursor-pointer border-[#4988C4] bg-[#EDF7FC]'
                           : 'cursor-pointer border-[#CBD8E6] bg-white hover:border-[#4988C4]',
@@ -538,7 +522,7 @@ function RequestSemesterPreparationContent({
                     <div className="flex min-w-0 items-center gap-3">
                       <input
                         type="checkbox"
-                        disabled={alreadyRequested || busy}
+                        disabled={isDisabledRow || busy}
                         checked={checked}
                         onChange={() => toggleCourse(row.courseId)}
                         className="size-4 shrink-0 accent-[#1C4D8D]"
@@ -555,8 +539,20 @@ function RequestSemesterPreparationContent({
                         {formatPreparationStatusLabel(row.existingPreparation.status)} ·{' '}
                         {row.existingPreparation.requiredSetCount} đề
                       </span>
+                    ) : row.isNonScheduled ? (
+                      <span className="inline-flex items-center rounded-full border border-[#CBD8E6] bg-[#F1F5F9] px-2.5 py-0.5 text-xs font-bold text-[#475569]">
+                        Đã qua giai đoạn chuẩn bị
+                      </span>
+                    ) : row.missingShifts ? (
+                      <span className="inline-flex items-center rounded-full border border-[#efd092] bg-[#fff8eb] px-2.5 py-0.5 text-xs font-bold text-[#855209]">
+                        Cần tạo ca thi trước (Bước 2)
+                      </span>
                     ) : (
-                      <span className={ds.infoChip}>Chưa yêu cầu đề</span>
+                      <span className={ds.infoChip}>
+                        {row.activeShiftCount != null
+                          ? `${row.activeShiftCount} ca · Sẵn sàng gửi`
+                          : 'Sẵn sàng gửi'}
+                      </span>
                     )}
                   </label>
                 )

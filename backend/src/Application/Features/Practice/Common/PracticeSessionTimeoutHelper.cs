@@ -41,7 +41,8 @@ public static class PracticeSessionTimeoutHelper
         }
 
         var isFullSession = string.Equals(session.PracticeMode, "full_session", StringComparison.OrdinalIgnoreCase);
-        var isCompleted = string.Equals(session.Status, "completed", StringComparison.OrdinalIgnoreCase);
+        var isCompleted = string.Equals(session.Status, "completed", StringComparison.OrdinalIgnoreCase) ||
+                          string.Equals(session.Status, "timed_out", StringComparison.OrdinalIgnoreCase);
         var distinctMainCount = answers
             .Where(a => !a.IsFollowUp)
             .Select(a => a.QuestionId)
@@ -206,6 +207,27 @@ public static class PracticeSessionTimeoutHelper
 
         var effectiveNow = utcNow ?? DateTime.UtcNow;
         return effectiveNow - session.LastActivityAt > TimeSpan.FromMinutes(timeoutMinutes);
+    }
+
+    public static bool WasClosedByInactivityTimeout(PracticeSession session, int timeoutMinutes)
+    {
+        if (string.Equals(session.Status, "timed_out", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        if (!string.Equals(session.Status, "completed", StringComparison.OrdinalIgnoreCase) ||
+            !session.CompletedAt.HasValue)
+        {
+            return false;
+        }
+
+        // TryAutoCloseIfTimedOutAsync đóng phiên bằng cách gán CompletedAt = LastActivityAt.AddMinutes(timeoutMinutes)
+        // (giữ Status = "completed" tương thích tuyệt đối với lịch sử/dashboard & các test hiện có),
+        // trong khi hoàn tất thủ công (CompleteSession / SubmitBatch) đồng bộ CompletedAt == LastActivityAt.
+        // Cho phép sai số <= 1ms để an toàn với độ chính xác microsecond của PostgreSQL timestamptz.
+        var expectedTimeoutAt = session.LastActivityAt.AddMinutes(timeoutMinutes);
+        return Math.Abs((session.CompletedAt.Value - expectedTimeoutAt).TotalMilliseconds) <= 1.0;
     }
 
     public static async Task<bool> TryAutoCloseIfTimedOutAsync(

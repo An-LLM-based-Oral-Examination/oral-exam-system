@@ -1,7 +1,8 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { ShiftTimeRangePicker } from '../ShiftTimeRangePicker'
 import { CreateSingleShiftDialog } from '../SingleShiftDialog'
+import { computeDefaultRequiredExamSets } from '../eoFormatters'
 import {
   createInitialShiftForm,
   createShiftRoomRow,
@@ -442,5 +443,455 @@ describe('EO Shift Staff & Time UX Helpers', () => {
 
     expect(screen.getByRole('button', { name: /Áp dụng đề xuất & sang Bước 2/i })).toBeEnabled()
     expect(screen.getByRole('button', { name: 'Áp dụng' })).toBeEnabled()
+  })
+
+  it('offers inline TBM exam request inside CreateSingleShiftDialog defaulting to max students per room when exam sets are insufficient', async () => {
+    const onRequestPreparation = vi.fn().mockResolvedValue(undefined)
+    const baseForm = createInitialShiftForm()
+    baseForm.semesterId = 'sem-1'
+    baseForm.courseId = 'course-1'
+    baseForm.shifts[0].startTime = '2099-12-10T08:00'
+    baseForm.shifts[0].endTime = '2099-12-10T09:00'
+
+    render(
+      <CreateSingleShiftDialog
+        open
+        busy={false}
+        isLoading={false}
+        isLoadingOfferings={false}
+        isLoadingLecturers={false}
+        semesters={[
+          {
+            id: 'sem-1',
+            code: 'FALL-TEST',
+            name: 'Fall Test',
+            startDate: '2099-12-01',
+            endDate: '2099-12-31',
+            isActive: true,
+          },
+        ]}
+        offerings={[
+          {
+            courseOfferingId: 'off-1',
+            courseId: 'course-1',
+            courseCode: 'CSD201',
+            courseName: 'Data Structures',
+            description: null,
+            credits: 3,
+            academicProgramId: null,
+            academicProgramCode: null,
+            isCourseActive: true,
+            isSelected: true,
+          },
+        ]}
+        selectedSemester={{
+          id: 'sem-1',
+          code: 'FALL-TEST',
+          name: 'Fall Test',
+          startDate: '2099-12-01',
+          endDate: '2099-12-31',
+          isActive: true,
+        }}
+        selectedCourse={{
+          courseOfferingId: 'off-1',
+          courseId: 'course-1',
+          courseCode: 'CSD201',
+          courseName: 'Data Structures',
+          description: null,
+          credits: 3,
+          academicProgramId: null,
+          academicProgramCode: null,
+          isCourseActive: true,
+          isSelected: true,
+        }}
+        selectedEligibleCourse={{
+          courseId: 'course-1',
+          courseCode: 'CSD201',
+          courseName: 'Data Structures',
+          semesterId: 'sem-1',
+          semesterCode: 'FALL-TEST',
+          activeClassCount: 1,
+          eligibleStudentCount: 27,
+          maxStudentsPerRoom: 24,
+          recommendedRoomCount: 2,
+          activeExamStructureId: null,
+          activeExamStructureName: null,
+          handedOverExamSetCount: 0,
+          hasFollowUp: false,
+          maxFollowUpQuestions: 2,
+          existingSessionId: null,
+          existingSessionTitle: null,
+          existingSessionStatus: null,
+          feSession: null,
+          reSession: null,
+        }}
+        selectedCourseSessions={[
+          {
+            id: 'session-fe-1',
+            courseId: 'course-1',
+            semesterId: 'sem-1',
+            examAttemptType: 'FE',
+            title: 'CSD201 · FALL-TEST · Thi lần 1',
+            examDate: '2099-12-10',
+            hasFollowUp: false,
+            maxFollowUpQuestions: 2,
+            examInputMode: 'VoiceOnly',
+            transcriptBufferSeconds: 60,
+            status: 'scheduled',
+            activeShiftCount: 2,
+          },
+        ]}
+        existingAttemptActiveShiftCount={2}
+        existingPreparation={null}
+        proctorOptions={[]}
+        examinerOptions={[]}
+        shiftForm={baseForm}
+        error=""
+        offeringsError=""
+        lecturersError=""
+        onRequestPreparation={onRequestPreparation}
+        onClose={vi.fn()}
+        onSubmit={vi.fn()}
+        onSemesterChange={vi.fn()}
+        onCourseChange={vi.fn()}
+        onChangeField={vi.fn()}
+      />,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: /Yêu cầu TBM/i }))
+    const inlineDialog = await screen.findByRole('dialog', { name: 'Yêu cầu Trưởng Bộ môn làm đề' })
+    const setsInput = inlineDialog.querySelector('#inline-prep-sets') as HTMLInputElement
+    // 27 students split across 2 rooms -> max 14 students per room!
+    expect(setsInput.value).toBe('14')
+
+    fireEvent.change(inlineDialog.querySelector('#inline-prep-deadline') as HTMLInputElement, {
+      target: { value: '2099-12-08T17:00' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: /Gửi yêu cầu cho Trưởng BM/i }))
+
+    await waitFor(() =>
+      expect(onRequestPreparation).toHaveBeenCalledWith(
+        expect.objectContaining({
+          requiredSetCount: 14,
+          notes: null,
+        }),
+      ),
+    )
+  })
+
+  it('validates boundary counts/deadlines and surfaces RFC 7807 errors in inline TBM request dialog without closing it', async () => {
+    const onRequestPreparation = vi
+      .fn()
+      .mockRejectedValueOnce({ detail: 'Kỳ thi đã có yêu cầu chuẩn bị đề.' })
+    const baseForm = createInitialShiftForm()
+    baseForm.semesterId = 'sem-1'
+    baseForm.courseId = 'course-1'
+
+    render(
+      <CreateSingleShiftDialog
+        open
+        busy={false}
+        isLoading={false}
+        isLoadingOfferings={false}
+        isLoadingLecturers={false}
+        semesters={[
+          {
+            id: 'sem-1',
+            code: 'FA26',
+            name: 'Fall 2026',
+            startDate: '2099-12-01',
+            endDate: '2099-12-31',
+            isActive: true,
+          },
+        ]}
+        offerings={[
+          {
+            courseOfferingId: 'off-1',
+            courseId: 'course-1',
+            courseCode: 'CSD201',
+            courseName: 'Data Structures',
+            description: null,
+            credits: 3,
+            academicProgramId: null,
+            academicProgramCode: null,
+            isCourseActive: true,
+            isSelected: true,
+          },
+        ]}
+        selectedSemester={{
+          id: 'sem-1',
+          code: 'FA26',
+          name: 'Fall 2026',
+          startDate: '2099-12-01',
+          endDate: '2099-12-31',
+          isActive: true,
+        }}
+        selectedCourse={{
+          courseOfferingId: 'off-1',
+          courseId: 'course-1',
+          courseCode: 'CSD201',
+          courseName: 'Data Structures',
+          description: null,
+          credits: 3,
+          academicProgramId: null,
+          academicProgramCode: null,
+          isCourseActive: true,
+          isSelected: true,
+        }}
+        selectedEligibleCourse={{
+          courseId: 'course-1',
+          courseCode: 'CSD201',
+          courseName: 'Data Structures',
+          semesterId: 'sem-1',
+          semesterCode: 'FA26',
+          activeClassCount: 1,
+          eligibleStudentCount: 73,
+          maxStudentsPerRoom: 24,
+          recommendedRoomCount: 4,
+          activeExamStructureId: null,
+          activeExamStructureName: null,
+          handedOverExamSetCount: 0,
+          hasFollowUp: false,
+          maxFollowUpQuestions: 2,
+          existingSessionId: null,
+          existingSessionTitle: null,
+          existingSessionStatus: null,
+          feSession: null,
+          reSession: null,
+        }}
+        selectedCourseSessions={[
+          {
+            id: 'session-fe-1',
+            courseId: 'course-1',
+            semesterId: 'sem-1',
+            examAttemptType: 'FE',
+            title: 'CSD201 · FALL-TEST · Thi lần 1',
+            examDate: '2099-12-10',
+            hasFollowUp: false,
+            maxFollowUpQuestions: 2,
+            examInputMode: 'VoiceOnly',
+            transcriptBufferSeconds: 60,
+            status: 'scheduled',
+            activeShiftCount: 2,
+          },
+        ]}
+        existingAttemptActiveShiftCount={2}
+        existingPreparation={null}
+        proctorOptions={[]}
+        examinerOptions={[]}
+        shiftForm={baseForm}
+        error=""
+        offeringsError=""
+        lecturersError=""
+        onRequestPreparation={onRequestPreparation}
+        onClose={vi.fn()}
+        onSubmit={vi.fn()}
+        onSemesterChange={vi.fn()}
+        onCourseChange={vi.fn()}
+        onChangeField={vi.fn()}
+      />,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: /Yêu cầu TBM/i }))
+    const inlineDialog = await screen.findByRole('dialog', { name: 'Yêu cầu Trưởng Bộ môn làm đề' })
+    const setsInput = inlineDialog.querySelector('#inline-prep-sets') as HTMLInputElement
+    const deadlineInput = inlineDialog.querySelector('#inline-prep-deadline') as HTMLInputElement
+    expect(setsInput.value).toBe('24')
+
+    // Boundary 0 rejected client-side
+    fireEvent.change(setsInput, { target: { value: '0' } })
+    fireEvent.click(screen.getByRole('button', { name: /Gửi yêu cầu cho Trưởng BM/i }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(/từ 1 đến 50/)
+    expect(onRequestPreparation).not.toHaveBeenCalled()
+
+    // Past deadline rejected client-side
+    fireEvent.change(setsInput, { target: { value: '24' } })
+    fireEvent.change(deadlineInput, { target: { value: '2020-01-01T10:00' } })
+    fireEvent.click(screen.getByRole('button', { name: /Gửi yêu cầu cho Trưởng BM/i }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(/thời điểm tương lai/)
+    expect(onRequestPreparation).not.toHaveBeenCalled()
+
+    // RFC 7807 failure keeps nested dialog open with server detail
+    fireEvent.change(deadlineInput, { target: { value: '2099-12-08T17:00' } })
+    fireEvent.click(screen.getByRole('button', { name: /Gửi yêu cầu cho Trưởng BM/i }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Kỳ thi đã có yêu cầu chuẩn bị đề.')
+    expect(screen.getByRole('dialog', { name: 'Yêu cầu Trưởng Bộ môn làm đề' })).toBeInTheDocument()
+  })
+
+  it('enforces Strict Gate Q7 in CreateSingleShiftDialog by disabling inline TBM request when session has 0 active shifts', () => {
+    const onRequestPreparation = vi.fn().mockResolvedValue(undefined)
+    const baseForm = createInitialShiftForm()
+    baseForm.semesterId = 'sem-1'
+    baseForm.courseId = 'course-1'
+    baseForm.shifts[0].startTime = '2099-12-10T08:00'
+    baseForm.shifts[0].endTime = '2099-12-10T09:00'
+
+    const commonProps = {
+      open: true,
+      busy: false,
+      isLoading: false,
+      isLoadingOfferings: false,
+      isLoadingLecturers: false,
+      semesters: [
+        {
+          id: 'sem-1',
+          code: 'FA26',
+          name: 'Fall 2026',
+          startDate: '2099-12-01',
+          endDate: '2099-12-31',
+          isActive: true,
+        },
+      ],
+      offerings: [
+        {
+          courseOfferingId: 'off-1',
+          courseId: 'course-1',
+          courseCode: 'CSD201',
+          courseName: 'Data Structures',
+          description: null,
+          credits: 3,
+          academicProgramId: null,
+          academicProgramCode: null,
+          isCourseActive: true,
+          isSelected: true,
+        },
+      ],
+      selectedSemester: {
+        id: 'sem-1',
+        code: 'FA26',
+        name: 'Fall 2026',
+        startDate: '2099-12-01',
+        endDate: '2099-12-31',
+        isActive: true,
+      },
+      selectedCourse: {
+        courseOfferingId: 'off-1',
+        courseId: 'course-1',
+        courseCode: 'CSD201',
+        courseName: 'Data Structures',
+        description: null,
+        credits: 3,
+        academicProgramId: null,
+        academicProgramCode: null,
+        isCourseActive: true,
+        isSelected: true,
+      },
+      selectedEligibleCourse: {
+        courseId: 'course-1',
+        courseCode: 'CSD201',
+        courseName: 'Data Structures',
+        semesterId: 'sem-1',
+        semesterCode: 'FA26',
+        activeClassCount: 1,
+        eligibleStudentCount: 24,
+        maxStudentsPerRoom: 24,
+        recommendedRoomCount: 1,
+        activeExamStructureId: null,
+        activeExamStructureName: null,
+        handedOverExamSetCount: 0,
+        hasFollowUp: false,
+        maxFollowUpQuestions: 2,
+        existingSessionId: null,
+        existingSessionTitle: null,
+        existingSessionStatus: null,
+        feSession: null,
+        reSession: null,
+      },
+      existingPreparation: null,
+      proctorOptions: [],
+      examinerOptions: [],
+      shiftForm: baseForm,
+      error: '',
+      offeringsError: '',
+      lecturersError: '',
+      onRequestPreparation,
+      onClose: vi.fn(),
+      onSubmit: vi.fn(),
+      onSemesterChange: vi.fn(),
+      onCourseChange: vi.fn(),
+      onChangeField: vi.fn(),
+    }
+
+    const { rerender } = render(
+      <CreateSingleShiftDialog {...commonProps} selectedCourseSessions={[]} />,
+    )
+
+    const requestBtnNoSession = screen.getByRole('button', { name: /Yêu cầu TBM/i })
+    expect(requestBtnNoSession).toBeDisabled()
+    expect(screen.getByText(/Hãy tạo ít nhất 1 ca thi trước/i)).toBeInTheDocument()
+    fireEvent.click(requestBtnNoSession)
+    expect(
+      screen.queryByRole('dialog', { name: 'Yêu cầu Trưởng Bộ môn làm đề' }),
+    ).not.toBeInTheDocument()
+    expect(onRequestPreparation).not.toHaveBeenCalled()
+
+    rerender(
+      <CreateSingleShiftDialog
+        {...commonProps}
+        selectedCourseSessions={[
+          {
+            id: 'session-zero-shifts',
+            courseId: 'course-1',
+            semesterId: 'sem-1',
+            examAttemptType: 'FE',
+            title: 'CSD201 · FA26 · Thi lần 1',
+            examDate: '2099-12-10',
+            hasFollowUp: false,
+            maxFollowUpQuestions: 2,
+            examInputMode: 'VoiceOnly',
+            transcriptBufferSeconds: 60,
+            status: 'scheduled',
+            activeShiftCount: 0,
+          },
+        ]}
+        existingAttemptActiveShiftCount={0}
+      />,
+    )
+
+    const requestBtnZeroShifts = screen.getByRole('button', { name: /Yêu cầu TBM/i })
+    expect(requestBtnZeroShifts).toBeDisabled()
+    fireEvent.click(requestBtnZeroShifts)
+    expect(
+      screen.queryByRole('dialog', { name: 'Yêu cầu Trưởng Bộ môn làm đề' }),
+    ).not.toBeInTheDocument()
+    expect(onRequestPreparation).not.toHaveBeenCalled()
+  })
+
+  it('computes default required exam sets accurately across single-shift, multi-shift (>72 students), cancelled shifts, and 0-student boundaries', () => {
+    // 73 students -> 4 rooms across 2 shifts -> Shift 1 packs 24/room -> requires 24 sets (not ceil(73/4)=19!)
+    expect(
+      computeDefaultRequiredExamSets({
+        eligibleStudentCount: 73,
+        maxStudentsPerRoom: 24,
+        recommendedRoomCount: 4,
+      }),
+    ).toBe(24)
+    // 27 students -> 2 rooms in 1 shift -> balanced 14 + 13 -> requires 14 sets
+    expect(
+      computeDefaultRequiredExamSets({
+        eligibleStudentCount: 27,
+        maxStudentsPerRoom: 24,
+        recommendedRoomCount: 2,
+      }),
+    ).toBe(14)
+    // 0 students -> defaults to room capacity (24)
+    expect(
+      computeDefaultRequiredExamSets({
+        eligibleStudentCount: 0,
+        maxStudentsPerRoom: 24,
+        recommendedRoomCount: 0,
+      }),
+    ).toBe(24)
+    // Ignores cancelled shifts and takes maxSeats of active shifts
+    expect(
+      computeDefaultRequiredExamSets({
+        shifts: [
+          { maxSeats: 40, status: 'cancelled' },
+          { maxSeats: 16, status: 'scheduled' },
+          { maxSeats: 15, status: 'scheduled' },
+        ],
+        eligibleStudentCount: 31,
+      }),
+    ).toBe(16)
   })
 })

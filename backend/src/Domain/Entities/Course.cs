@@ -42,4 +42,6 @@ public partial class Course
     public virtual ICollection<MockExamSession> MockExamSessions { get; set; } = new List<MockExamSession>();
     public virtual ICollection<OfficialExamSession> OfficialExamSessions { get; set; } = new List<OfficialExamSession>();
     public virtual ICollection<CourseClo> CourseClos { get; set; } = new List<CourseClo>();
+    public virtual ICollection<CourseQuestionType> QuestionTypes { get; set; } = new List<CourseQuestionType>();
+    public virtual ICollection<ExamAuthoringAssignment> ExamAuthoringAssignments { get; set; } = new List<ExamAuthoringAssignment>();
 }

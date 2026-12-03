@@ -47,10 +47,71 @@ public class LegacyDuplicateQuestionAndExamSetTests
             AssignedByUserId = lecturerId,
             IsActive = true
         });
-        context.ExamStructures.Add(new ExamStructure { Id = structureId, CourseId = courseId, Name = "Structure 1", TotalQuestions = 2, IsActive = true });
+        var questionType = new CourseQuestionType
+        {
+            Id = Guid.NewGuid(),
+            CourseId = courseId,
+            Code = "CONCEPT",
+            Name = "Lý thuyết trọng tâm",
+            DisplayOrder = 1,
+            IsActive = true,
+            CreatedBy = lecturerId
+        };
+        context.CourseQuestionTypes.Add(questionType);
+        context.ExamStructures.Add(new ExamStructure
+        {
+            Id = structureId,
+            CourseId = courseId,
+            CreatedBy = lecturerId,
+            Name = "Structure 1",
+            StructureKind = ExamStructureKind.Official,
+            TotalQuestions = 2,
+            MediumCount = 2,
+            DurationMinutes = 30,
+            IsActive = true
+        });
 
-        var q1 = new ExamQuestion { Id = Guid.NewGuid(), CourseId = courseId, RubricId = Guid.NewGuid(), Title = "Q1", Content = "Content 1", ApprovalStatus = ApprovalStatus.Draft, IsActive = true };
-        var q2 = new ExamQuestion { Id = Guid.NewGuid(), CourseId = courseId, RubricId = Guid.NewGuid(), Title = "Q2", Content = "Content 2", ApprovalStatus = ApprovalStatus.Draft, IsActive = true };
+        var rubric = new Rubric
+        {
+            Id = Guid.NewGuid(),
+            CourseId = courseId,
+            Name = "Rubric PRN231 10đ",
+            TotalMaxScore = 10.00m,
+            IsActive = true,
+            Criteria =
+            [
+                new RubricCriterion { Id = Guid.NewGuid(), CriterionName = "Khái niệm cốt lõi", MaxScore = 6.00m, Weight = 0.60m, OrderIndex = 1 },
+                new RubricCriterion { Id = Guid.NewGuid(), CriterionName = "Ví dụ thực tế", MaxScore = 4.00m, Weight = 0.40m, OrderIndex = 2 }
+            ]
+        };
+        context.Rubrics.Add(rubric);
+
+        var q1 = new ExamQuestion
+        {
+            Id = Guid.NewGuid(),
+            CourseId = courseId,
+            QuestionTypeId = questionType.Id,
+            RubricId = rubric.Id,
+            Title = "Q1",
+            Content = "Content 1",
+            SampleAnswer = "Đáp án mẫu đầy đủ cho câu hỏi 1 giải thích chi tiết kiến trúc và ví dụ áp dụng.",
+            SubmittedBy = lecturerId,
+            ApprovalStatus = ApprovalStatus.Draft,
+            IsActive = true
+        };
+        var q2 = new ExamQuestion
+        {
+            Id = Guid.NewGuid(),
+            CourseId = courseId,
+            QuestionTypeId = questionType.Id,
+            RubricId = rubric.Id,
+            Title = "Q2",
+            Content = "Content 2",
+            SampleAnswer = "Đáp án mẫu đầy đủ cho câu hỏi 2 giải thích chi tiết cơ chế hoạt động và đánh đổi.",
+            SubmittedBy = lecturerId,
+            ApprovalStatus = ApprovalStatus.Draft,
+            IsActive = true
+        };
         context.ExamQuestions.AddRange(q1, q2);
         await context.SaveChangesAsync();
 
@@ -65,7 +126,7 @@ public class LegacyDuplicateQuestionAndExamSetTests
             lecturerId,
             UserRole.Lecturer), CancellationToken.None);
 
-        createResult.IsSuccess.Should().BeTrue();
+        createResult.IsSuccess.Should().BeTrue(createResult.Error);
         createResult.Value.Status.Should().Be(ExamSetStatus.Draft);
         createResult.Value.Questions.Should().HaveCount(2);
 
@@ -76,7 +137,7 @@ public class LegacyDuplicateQuestionAndExamSetTests
             lecturerId,
             UserRole.Lecturer), CancellationToken.None);
 
-        submitResult.IsSuccess.Should().BeTrue();
+        submitResult.IsSuccess.Should().BeTrue(submitResult.Error);
 
         var updatedSet = await context.ExamSets
             .Include(es => es.ExamSetQuestions)
@@ -100,7 +161,29 @@ public class LegacyDuplicateQuestionAndExamSetTests
 
         context.Users.Add(new User { Id = headId, Email = "head@examsets.test", FullName = "Head", Role = UserRole.DepartmentHead, IsActive = true });
         context.Courses.Add(new Course { Id = courseId, Code = "CSD201", Name = "Data Structures", IsActive = true, DepartmentHeadUserId = headId });
-        context.ExamStructures.Add(new ExamStructure { Id = structureId, CourseId = courseId, Name = "Structure 1", IsActive = true });
+        var questionType = new CourseQuestionType
+        {
+            Id = Guid.NewGuid(),
+            CourseId = courseId,
+            Code = "ALGO",
+            Name = "Thuật toán",
+            DisplayOrder = 1,
+            IsActive = true,
+            CreatedBy = headId
+        };
+        context.CourseQuestionTypes.Add(questionType);
+        context.ExamStructures.Add(new ExamStructure
+        {
+            Id = structureId,
+            CourseId = courseId,
+            CreatedBy = headId,
+            Name = "Structure 1",
+            StructureKind = ExamStructureKind.Official,
+            TotalQuestions = 2,
+            MediumCount = 2,
+            DurationMinutes = 30,
+            IsActive = true
+        });
 
         var originalApproverId = Guid.NewGuid();
         var originalApprovedAt = DateTime.UtcNow.AddDays(-1);
@@ -137,6 +220,7 @@ public class LegacyDuplicateQuestionAndExamSetTests
         {
             Id = Guid.NewGuid(),
             CourseId = courseId,
+            QuestionTypeId = questionType.Id,
             RubricId = uniqueRubric.Id,
             Title = "Câu hỏi chung AVL Tree",
             Content = "Nêu nguyên lý cân bằng cây AVL.",
@@ -150,16 +234,62 @@ public class LegacyDuplicateQuestionAndExamSetTests
         {
             Id = Guid.NewGuid(),
             CourseId = courseId,
+            QuestionTypeId = questionType.Id,
             RubricId = uniqueRubric.Id,
             Title = "Câu hỏi riêng Dijkstra",
             Content = "Thuật toán tìm đường đi ngắn nhất.",
             SampleAnswer = "Thuật toán Dijkstra sử dụng hàng đợi ưu tiên chọn đỉnh có khoảng cách tạm thời nhỏ nhất và cập nhật cạnh kề với trọng số không âm.",
             ApprovalStatus = ApprovalStatus.Draft,
+            BankCurationStatus = BankCurationStatus.PendingCuration,
             IsActive = false
         };
-        context.ExamQuestions.AddRange(sharedQuestion, uniqueQuestion);
+        var existingSharedCopy = new ExamQuestion
+        {
+            Id = Guid.NewGuid(),
+            CourseId = courseId,
+            QuestionTypeId = questionType.Id,
+            RubricId = uniqueRubric.Id,
+            Title = sharedQuestion.Title,
+            Content = sharedQuestion.Content,
+            SampleAnswer = sharedQuestion.SampleAnswer,
+            ApprovalStatus = ApprovalStatus.Approved,
+            ApprovedBy = originalApproverId,
+            ApprovedAt = originalApprovedAt,
+            IsPaperCopy = true,
+            BankCurationStatus = BankCurationStatus.ExcludedFromBank,
+            IsActive = true
+        };
+        var newSharedCopy = new ExamQuestion
+        {
+            Id = Guid.NewGuid(),
+            CourseId = courseId,
+            QuestionTypeId = questionType.Id,
+            RubricId = uniqueRubric.Id,
+            Title = sharedQuestion.Title,
+            Content = sharedQuestion.Content,
+            SampleAnswer = sharedQuestion.SampleAnswer,
+            ApprovalStatus = ApprovalStatus.SubmittedForReview,
+            IsPaperCopy = true,
+            BankCurationStatus = BankCurationStatus.ExcludedFromBank,
+            IsActive = true
+        };
+        var newUniqueCopy = new ExamQuestion
+        {
+            Id = Guid.NewGuid(),
+            CourseId = courseId,
+            QuestionTypeId = questionType.Id,
+            RubricId = uniqueRubric.Id,
+            Title = uniqueQuestion.Title,
+            Content = uniqueQuestion.Content,
+            SampleAnswer = uniqueQuestion.SampleAnswer,
+            ApprovalStatus = ApprovalStatus.SubmittedForReview,
+            IsPaperCopy = true,
+            BankCurationStatus = BankCurationStatus.ExcludedFromBank,
+            IsActive = true
+        };
+        context.ExamQuestions.AddRange(sharedQuestion, uniqueQuestion, existingSharedCopy, newSharedCopy, newUniqueCopy);
 
-        // Bộ đề cũ đã OFFICIAL chứa sharedQuestion
+        // Bộ đề cũ đã OFFICIAL chứa bản sao của sharedQuestion
         var existingSet = new ExamSet
         {
             Id = Guid.NewGuid(),
@@ -173,12 +303,14 @@ public class LegacyDuplicateQuestionAndExamSetTests
         {
             Id = Guid.NewGuid(),
             ExamSetId = existingSet.Id,
-            ExamQuestionId = sharedQuestion.Id,
+            ExamQuestionId = existingSharedCopy.Id,
+            SourceQuestionId = sharedQuestion.Id,
+            IsBankQuestion = true,
             OrderIndex = 1
         });
         context.ExamSets.Add(existingSet);
 
-        // Bộ đề mới SUBMITTED_FOR_REVIEW cũng chứa sharedQuestion
+        // Bộ đề mới SUBMITTED_FOR_REVIEW cũng chứa sharedQuestion (qua PaperCopy) và uniqueQuestion
         var newSet = new ExamSet
         {
             Id = Guid.NewGuid(),
@@ -192,14 +324,18 @@ public class LegacyDuplicateQuestionAndExamSetTests
         {
             Id = Guid.NewGuid(),
             ExamSetId = newSet.Id,
-            ExamQuestionId = sharedQuestion.Id,
+            ExamQuestionId = newSharedCopy.Id,
+            SourceQuestionId = sharedQuestion.Id,
+            IsBankQuestion = true,
             OrderIndex = 1
         });
         newSet.ExamSetQuestions.Add(new ExamSetQuestion
         {
             Id = Guid.NewGuid(),
             ExamSetId = newSet.Id,
-            ExamQuestionId = uniqueQuestion.Id,
+            ExamQuestionId = newUniqueCopy.Id,
+            SourceQuestionId = uniqueQuestion.Id,
+            IsBankQuestion = false,
             OrderIndex = 2
         });
         context.ExamSets.Add(newSet);
@@ -213,9 +349,9 @@ public class LegacyDuplicateQuestionAndExamSetTests
             headId,
             UserRole.DepartmentHead), CancellationToken.None);
 
-        approveResult.IsSuccess.Should().BeTrue();
+        approveResult.IsSuccess.Should().BeTrue(approveResult.Error);
         approveResult.Value.Status.Should().Be(ExamSetStatus.Official);
-        approveResult.Value.QuestionsCascadedCount.Should().Be(1);
+        approveResult.Value.QuestionsCascadedCount.Should().Be(2);
 
         // Phát hiện trùng lặp
         approveResult.Value.HasDuplicates.Should().BeTrue();
@@ -224,12 +360,12 @@ public class LegacyDuplicateQuestionAndExamSetTests
         approveResult.Value.DuplicateWarnings[0].Should().Contain("Câu hỏi chung AVL Tree");
         approveResult.Value.DuplicateWarnings[0].Should().Contain("CSD201-SET01");
 
-        // Câu hỏi đã APPROVED trước đó không bị ghi đè ApprovedBy/ApprovedAt
+        // Câu hỏi nguồn đã APPROVED trước đó không bị ghi đè ApprovedBy/ApprovedAt
         var reloadedShared = await context.ExamQuestions.FindAsync(sharedQuestion.Id);
         reloadedShared!.ApprovedBy.Should().Be(originalApproverId);
         reloadedShared.ApprovedAt.Should().Be(originalApprovedAt);
 
-        // Câu hỏi uniqueQuestion được cascade thành APPROVED
+        // Câu hỏi riêng tư uniqueQuestion được cascade thành APPROVED
         var reloadedUnique = await context.ExamQuestions.FindAsync(uniqueQuestion.Id);
         reloadedUnique!.ApprovalStatus.Should().Be(ApprovalStatus.Approved);
         reloadedUnique.ApprovedBy.Should().Be(headId);
@@ -237,7 +373,7 @@ public class LegacyDuplicateQuestionAndExamSetTests
         reloadedUnique.ApprovedAt.Should().Be((await context.ExamSets.FindAsync(newSet.Id))!.ApprovedAt);
     }
 
-    [Fact(DisplayName = "EXAMSET-03: Bàn giao bộ đề chính thức sang phòng Khảo thí (HANDED_OVER)")]
+    [Fact(DisplayName = "EXAMSET-03: Bàn giao bộ đề chính thức sang phòng Khảo thí (tạo OfficialExamSessionSet và giữ trạng thái OFFICIAL)")]
     public async Task HandOver_ExamSet_Should_Transition_To_HandedOver()
     {
         await using var context = CreateDbContext();
@@ -252,19 +388,23 @@ public class LegacyDuplicateQuestionAndExamSetTests
             Status = ExamSetStatus.Official,
             IsActive = true
         };
-        context.ExamSets.Add(examSet);
         context.Users.Add(new User { Id = headId, Email = "head@examsets.test", FullName = "Head", Role = UserRole.DepartmentHead, IsActive = true });
-        context.Courses.Add(new Course { Id = examSet.CourseId, Code = "PRN231", Name = "Owned course", DepartmentHeadUserId = headId });
+        context.Courses.Add(new Course { Id = examSet.CourseId, Code = "PRN231", Name = "Owned course", DepartmentHeadUserId = headId, IsActive = true });
         await context.SaveChangesAsync();
+        await ExamPreparationTestData.AttachAsync(context, examSet, persistSet: true);
 
         var handler = new HandOverExamSetCommandHandler(context);
         var result = await handler.Handle(new HandOverExamSetCommand(examSet.Id, headId, UserRole.DepartmentHead), CancellationToken.None);
 
-        result.IsSuccess.Should().BeTrue();
+        result.IsSuccess.Should().BeTrue(result.Error);
 
         var reloaded = await context.ExamSets.FindAsync(examSet.Id);
-        reloaded!.Status.Should().Be(ExamSetStatus.HandedOver);
-        reloaded.HandedOverAt.Should().NotBeNull();
+        reloaded!.Status.Should().Be(ExamSetStatus.Official);
+
+        var sessionSet = await context.OfficialExamSessionSets.SingleOrDefaultAsync(ss => ss.ExamSetId == examSet.Id && ss.RevokedAt == null);
+        sessionSet.Should().NotBeNull();
+        sessionSet!.HandedOverBy.Should().Be(headId);
+        sessionSet.HandedOverAt.Should().NotBe(default);
     }
 
     [Fact(DisplayName = "EXAMSET-04: Từ chối bàn giao bộ đề chưa đạt trạng thái OFFICIAL")]

@@ -97,64 +97,116 @@ public class ReplayDlqTaskCommandHandler : IRequestHandler<ReplayDlqTaskCommand,
                 return Result<Unit>.Failure("Dữ liệu tác vụ OfficialExamGrading sau khi giải mã không hợp lệ.");
             }
 
-            var job = await _context.GradingJobs
+            var lookupJob = await _context.GradingJobs
+                .AsNoTracking()
                 .FirstOrDefaultAsync(j => j.Id == officialTask.JobId || j.SubmissionId == officialTask.SubmissionId, cancellationToken);
 
-            if (job == null)
+            if (lookupJob == null)
             {
                 return Result<Unit>.Failure("Không tìm thấy GradingJob tương ứng với tác vụ DLQ này.");
             }
 
-            var submission = await _context.ExamQuestionSubmissions
-                .Include(s => s.Ticket)
-                .FirstOrDefaultAsync(s => s.Id == job.SubmissionId, cancellationToken)
-                ?? await _context.ExamQuestionSubmissions
-                    .FirstOrDefaultAsync(s => s.Id == job.SubmissionId, cancellationToken);
+            var ticketId = await _context.ExamQuestionSubmissions
+                .AsNoTracking()
+                .Where(s => s.Id == lookupJob.SubmissionId)
+                .Select(s => (Guid?)s.TicketId)
+                .FirstOrDefaultAsync(cancellationToken);
 
-            var isTicketLockedOrPublished = submission?.Ticket?.IsLocked == true ||
-                string.Equals(submission?.Ticket?.Status, ExamTicketStatus.Published, StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(submission?.Ticket?.Status, ExamTicketStatus.Locked, StringComparison.OrdinalIgnoreCase);
-
-            if (isTicketLockedOrPublished)
+            async Task<Result<Unit>> ReplayOfficialJobLockedAsync(CancellationToken ct)
             {
-                dlqItem.Status = "resolved";
-                dlqItem.ResolvedAt = now;
-                dlqItem.NextRetryAt = null;
-                dlqItem.LastAttemptAt = now;
-                dlqItem.ResolutionNotes = "Bỏ qua replay do vé thi đã khóa một chiều hoặc đã công bố điểm.";
-                if (wasAbandoned) dlqItem.RetryCount = 0;
-                if (request.ActorUserId.HasValue) dlqItem.ResolvedByUserId = request.ActorUserId.Value;
+                var trackedDlq = await _context.DeadLetterQueues
+                    .FirstOrDefaultAsync(q => q.Id == request.Id, ct);
+                if (trackedDlq == null)
+                {
+                    return Result<Unit>.Failure("Không tìm thấy tác vụ DLQ với Id đã cho.");
+                }
 
-                await _context.SaveChangesAsync(cancellationToken);
+                if (trackedDlq.Status == "resolved")
+                {
+                    return Result<Unit>.Failure("Tác vụ DLQ đã được giải quyết (resolved) trước đó.");
+                }
+
+                var job = await _context.GradingJobs
+                    .FirstOrDefaultAsync(j => j.Id == lookupJob.Id, ct);
+                if (job == null)
+                {
+                    return Result<Unit>.Failure("Không tìm thấy GradingJob tương ứng với tác vụ DLQ này.");
+                }
+
+                var submission = await _context.ExamQuestionSubmissions
+                    .Include(s => s.Ticket)
+                    .FirstOrDefaultAsync(s => s.Id == job.SubmissionId, ct)
+                    ?? await _context.ExamQuestionSubmissions
+                        .FirstOrDefaultAsync(s => s.Id == job.SubmissionId, ct);
+
+                var isTicketLockedOrPublished = submission?.Ticket?.IsLocked == true ||
+                    string.Equals(submission?.Ticket?.Status, ExamTicketStatus.Published, StringComparison.OrdinalIgnoreCase);
+
+                if (isTicketLockedOrPublished)
+                {
+                    trackedDlq.Status = "resolved";
+                    trackedDlq.ResolvedAt = now;
+                    trackedDlq.NextRetryAt = null;
+                    trackedDlq.LastAttemptAt = now;
+                    trackedDlq.ResolutionNotes = "Bỏ qua replay do vé thi đã khóa một chiều hoặc đã công bố điểm.";
+                    if (wasAbandoned) trackedDlq.RetryCount = 0;
+                    if (request.ActorUserId.HasValue) trackedDlq.ResolvedByUserId = request.ActorUserId.Value;
+
+                    await _context.SaveChangesAsync(ct);
+                    return Result<Unit>.Failure("SKIPPED: Bỏ qua replay do vé thi đã khóa một chiều hoặc đã công bố điểm.");
+                }
+
+                if (string.Equals(job.Status, "processing", StringComparison.OrdinalIgnoreCase)
+                    && (!job.LockedUntil.HasValue || job.LockedUntil.Value > now))
+                {
+                    return Result<Unit>.Failure(
+                        "CONFLICT: Tác vụ chấm điểm đang được worker xử lý (lease còn hiệu lực), vui lòng chờ hoàn tất trước khi thử lại.");
+                }
+
+                var isOfficialSubmissionAlreadyGraded = submission != null &&
+                    (string.Equals(submission.GradingStatus, "ai_graded", StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(submission.GradingStatus, "audited", StringComparison.OrdinalIgnoreCase));
+
+                if (!isOfficialSubmissionAlreadyGraded && job.Status != "completed")
+                {
+                    job.Status = "pending";
+                    job.NextAttemptAt = now;
+                    job.LockedUntil = null;
+                    if (wasAbandoned || job.AttemptCount >= 5)
+                    {
+                        job.AttemptCount = 0;
+                    }
+                    job.UpdatedAt = now;
+
+                    if (submission != null && string.Equals(submission.GradingStatus, "failed", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var canResumeFromTranscribed = officialTask.ResumeFromTranscribed
+                            && !submission.IsSuspicious
+                            && !string.IsNullOrWhiteSpace(submission.TranscriptWhisper);
+                        submission.GradingStatus = canResumeFromTranscribed ? "transcribed" : "pending";
+                    }
+                }
+
+                trackedDlq.Status = "resolved";
+                trackedDlq.ResolvedAt = now;
+                trackedDlq.NextRetryAt = null;
+                trackedDlq.LastAttemptAt = now;
+                if (wasAbandoned) trackedDlq.RetryCount = 0;
+                if (request.ActorUserId.HasValue) trackedDlq.ResolvedByUserId = request.ActorUserId.Value;
+
+                await _context.SaveChangesAsync(ct);
                 return Result<Unit>.Success(Unit.Value);
             }
 
-            var isOfficialSubmissionAlreadyGraded = submission != null &&
-                (string.Equals(submission.GradingStatus, "ai_graded", StringComparison.OrdinalIgnoreCase) ||
-                 string.Equals(submission.GradingStatus, "audited", StringComparison.OrdinalIgnoreCase));
-
-            if (!isOfficialSubmissionAlreadyGraded && job.Status != "completed")
+            if (ticketId.HasValue && ticketId.Value != Guid.Empty)
             {
-                job.Status = "pending";
-                job.NextAttemptAt = now;
-                job.LockedUntil = null;
-                job.UpdatedAt = now;
-
-                if (submission != null && submission.GradingStatus == "failed")
-                {
-                    submission.GradingStatus = "pending";
-                }
+                return await _context.ExecuteTicketDecisionAsync(
+                    ticketId.Value,
+                    ReplayOfficialJobLockedAsync,
+                    cancellationToken);
             }
 
-            dlqItem.Status = "resolved";
-            dlqItem.ResolvedAt = now;
-            dlqItem.NextRetryAt = null;
-            dlqItem.LastAttemptAt = now;
-            if (wasAbandoned) dlqItem.RetryCount = 0;
-            if (request.ActorUserId.HasValue) dlqItem.ResolvedByUserId = request.ActorUserId.Value;
-
-            await _context.SaveChangesAsync(cancellationToken);
-            return Result<Unit>.Success(Unit.Value);
+            return await ReplayOfficialJobLockedAsync(cancellationToken);
         }
 
         if (canonicalFlow == "MOCK_EXAM")
@@ -208,6 +260,18 @@ public class ReplayDlqTaskCommandHandler : IRequestHandler<ReplayDlqTaskCommand,
 
                 if (_aiGradingService != null)
                 {
+                    // Chuyển DLQ sang pending (và reset RetryCount nếu trước đó bị abandoned) rồi lưu sạch
+                    // trước khi kích hoạt chấm lại để SubmitMockExamSession nhận diện hasRetryableDlq hợp lệ.
+                    dlqItem.Status = "pending";
+                    dlqItem.NextRetryAt = null;
+                    dlqItem.LastAttemptAt = now;
+                    if (wasAbandoned)
+                    {
+                        dlqItem.RetryCount = 0;
+                    }
+
+                    await _context.SaveChangesAsync(cancellationToken);
+
                     try
                     {
                         var submitHandler = new SubmitMockExamSessionCommandHandler(_context, _aiGradingService);

@@ -148,6 +148,7 @@ export function AdminCoursesPage() {
 
   // CLOs modal
   const [closCourse, setClosCourse] = useState<AdminCourseItem | null>(null)
+  const mutationPendingRef = useRef(false)
 
   const loadData = useCallback(async () => {
     const requestId = ++requestIdRef.current
@@ -300,7 +301,7 @@ export function AdminCoursesPage() {
 
   const handleSaveProgram = async (event: FormEvent) => {
     event.preventDefault()
-    if (isSavingProgram) return
+    if (isSavingProgram || mutationPendingRef.current) return
 
     const errors: Partial<Record<ProgramField, string>> = {}
     const trimmedCode = programCode.trim().toUpperCase()
@@ -323,6 +324,7 @@ export function AdminCoursesPage() {
       return
     }
 
+    mutationPendingRef.current = true
     setIsSavingProgram(true)
     setProgramFieldErrors({})
     setProgramDialogProblem(null)
@@ -361,6 +363,7 @@ export function AdminCoursesPage() {
       setProgramDialogProblem(parsed)
       toast.error(parsed.detail)
     } finally {
+      mutationPendingRef.current = false
       setIsSavingProgram(false)
     }
   }
@@ -403,7 +406,7 @@ export function AdminCoursesPage() {
 
   const handleSaveCourse = async (event: FormEvent) => {
     event.preventDefault()
-    if (isSavingCourse) return
+    if (isSavingCourse || mutationPendingRef.current) return
 
     const errors: Partial<Record<CourseField, string>> = {}
     const trimmedCode = courseCode.trim().toUpperCase()
@@ -435,6 +438,7 @@ export function AdminCoursesPage() {
       return
     }
 
+    mutationPendingRef.current = true
     setIsSavingCourse(true)
     setCourseFieldErrors({})
     setCourseDialogProblem(null)
@@ -491,6 +495,7 @@ export function AdminCoursesPage() {
       setCourseDialogProblem(parsed)
       toast.error(parsed.detail)
     } finally {
+      mutationPendingRef.current = false
       setIsSavingCourse(false)
     }
   }
@@ -504,12 +509,13 @@ export function AdminCoursesPage() {
 
   const handleAssignCourseHead = async (event: FormEvent) => {
     event.preventDefault()
-    if (isAssigningHead || !assignHeadCourse) return
+    if (isAssigningHead || mutationPendingRef.current || !assignHeadCourse) return
     if (!selectedHeadUserId.trim()) {
       setAssignHeadError('Vui lòng chọn Trưởng bộ môn cần gán.')
       return
     }
 
+    mutationPendingRef.current = true
     setIsAssigningHead(true)
     setAssignHeadError('')
     setAssignHeadProblem(null)
@@ -525,6 +531,7 @@ export function AdminCoursesPage() {
       setAssignHeadProblem(parsed)
       toast.error(parsed.detail)
     } finally {
+      mutationPendingRef.current = false
       setIsAssigningHead(false)
     }
   }
@@ -538,12 +545,13 @@ export function AdminCoursesPage() {
 
   const handleAssignProgramHead = async (event: FormEvent) => {
     event.preventDefault()
-    if (isAssigningProgram || !assignProgram) return
+    if (isAssigningProgram || mutationPendingRef.current || !assignProgram) return
     if (!selectedProgramHeadId.trim()) {
       setAssignProgramError('Vui lòng chọn Trưởng bộ môn phụ trách chương trình đào tạo.')
       return
     }
 
+    mutationPendingRef.current = true
     setIsAssigningProgram(true)
     setAssignProgramError('')
     setAssignProgramProblem(null)
@@ -559,6 +567,7 @@ export function AdminCoursesPage() {
       setAssignProgramProblem(parsed)
       toast.error(parsed.detail)
     } finally {
+      mutationPendingRef.current = false
       setIsAssigningProgram(false)
     }
   }
@@ -844,16 +853,16 @@ export function AdminCoursesPage() {
           <>
             {/* Desktop Table */}
             <div className="hidden overflow-x-auto md:block">
-              <table className={cn(adminUi.table, 'min-w-[920px]')}>
+              <table className={adminUi.table}>
                 <thead className={adminUi.thead}>
                   <tr>
-                    <th className="px-5 py-3.5">Mã môn</th>
-                    <th className="px-4 py-3.5">Tên môn học</th>
-                    <th className="px-4 py-3.5">Tín chỉ</th>
-                    <th className="px-4 py-3.5">Trưởng bộ môn</th>
-                    <th className="px-4 py-3.5">Hạn ngạch thi thử</th>
-                    <th className="px-4 py-3.5">Trạng thái</th>
-                    <th className="px-5 py-3.5 text-right">Thao tác</th>
+                    <th className="px-3 py-3 whitespace-nowrap">Mã môn</th>
+                    <th className="px-3 py-3">Tên môn học</th>
+                    <th className="px-2.5 py-3 whitespace-nowrap">Tín chỉ</th>
+                    <th className="px-3 py-3 whitespace-nowrap">Trưởng bộ môn</th>
+                    <th className="px-2.5 py-3 whitespace-nowrap">Hạn ngạch</th>
+                    <th className="px-2.5 py-3 whitespace-nowrap">Trạng thái</th>
+                    <th className="px-3 py-3 text-right whitespace-nowrap">Thao tác</th>
                   </tr>
                 </thead>
                 <tbody className={adminUi.tbody}>
@@ -874,7 +883,7 @@ export function AdminCoursesPage() {
                         }}
                         className={cn(adminUi.tr, 'cursor-pointer')}
                       >
-                        <td className="px-5 py-3.5">
+                        <td className="px-3 py-3 whitespace-nowrap">
                           <span className="font-mono text-sm font-bold text-[#0F2854]">
                             {c.code}
                           </span>
@@ -889,44 +898,44 @@ export function AdminCoursesPage() {
                             ) : null}
                           </div>
                         </td>
-                        <td className="px-4 py-3.5 text-sm font-semibold text-[#0F2854]">
+                        <td className="max-w-[230px] px-3 py-3 text-sm leading-snug font-semibold text-[#0F2854]">
                           {c.name}
                         </td>
-                        <td className="px-4 py-3.5 text-[13px] font-semibold text-[#0F2854] tabular-nums">
+                        <td className="px-2.5 py-3 text-[13px] font-semibold whitespace-nowrap text-[#0F2854] tabular-nums">
                           {c.credits} TC
                         </td>
-                        <td className="px-4 py-3.5 text-[13px]">
+                        <td className="max-w-[165px] px-3 py-3 text-[13px]">
                           {c.departmentHeadName ? (
                             <span className="inline-flex items-center gap-1.5 font-semibold text-[#0F2854]">
                               <GraduationCap
-                                className="size-4 text-[#1C4D8D]"
+                                className="size-4 shrink-0 text-[#1C4D8D]"
                                 strokeWidth={1.85}
                                 aria-hidden="true"
                               />
-                              {c.departmentHeadName}
+                              <span className="break-words">{c.departmentHeadName}</span>
                             </span>
                           ) : (
-                            <span className={adminUi.badgeWarning}>Chưa phân công</span>
+                            <span className={cn(adminUi.badgeWarning, 'whitespace-nowrap')}>Chưa phân công</span>
                           )}
                         </td>
-                        <td className="px-4 py-3.5 font-mono text-[13px] font-semibold text-[#1C4D8D] tabular-nums">
+                        <td className="px-2.5 py-3 font-mono text-xs font-semibold whitespace-nowrap text-[#1C4D8D] tabular-nums">
                           {c.maxMockExamsPerDay} lượt/ngày (GMT+7)
                         </td>
-                        <td className="px-4 py-3.5">
-                          <span className={c.isActive ? adminUi.badgeSuccess : adminUi.badgeNeutral}>
+                        <td className="px-2.5 py-3 whitespace-nowrap">
+                          <span className={cn(c.isActive ? adminUi.badgeSuccess : adminUi.badgeNeutral, 'whitespace-nowrap')}>
                             {c.isActive ? 'Hoạt động' : 'Tạm khóa'}
                           </span>
                         </td>
-                        <td className="px-5 py-3.5">
+                        <td className="px-3 py-3 whitespace-nowrap">
                           <div
                             data-row-click-ignore="true"
-                            className="flex flex-wrap items-center justify-end gap-1.5"
+                            className="flex flex-wrap items-center justify-end gap-1"
                           >
                             <button
                               type="button"
                               aria-label={`Quản lý CLO ${c.code}`}
                               onClick={() => setClosCourse(c)}
-                              className={adminUi.btnRowPrimary}
+                              className={cn(adminUi.btnRowPrimary, 'px-2.5 text-xs whitespace-nowrap')}
                             >
                               <BookOpenCheck
                                 className="size-3.5"
@@ -939,7 +948,7 @@ export function AdminCoursesPage() {
                               type="button"
                               aria-label={`Gán Trưởng BM ${c.code}`}
                               onClick={() => handleOpenAssignCourseHead(c)}
-                              className={adminUi.btnRowNeutral}
+                              className={cn(adminUi.btnRowNeutral, 'px-2.5 text-xs whitespace-nowrap')}
                             >
                               Gán Trưởng BM
                             </button>
@@ -947,7 +956,7 @@ export function AdminCoursesPage() {
                               type="button"
                               aria-label={`Sửa môn học ${c.code}`}
                               onClick={() => handleOpenEditCourse(c)}
-                              className={adminUi.btnRowNeutral}
+                              className={cn(adminUi.btnRowNeutral, 'px-2.5 text-xs whitespace-nowrap')}
                             >
                               <Pencil className="size-3.5" strokeWidth={1.9} aria-hidden="true" />
                               Sửa

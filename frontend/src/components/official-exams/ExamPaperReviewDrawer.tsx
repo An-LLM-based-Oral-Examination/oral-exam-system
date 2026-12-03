@@ -21,7 +21,12 @@ import { TextareaField } from '@/components/common/TextareaField'
 import { LoadingState } from '@/components/common/LoadingState'
 import { toast } from '@/components/common/toastStore'
 import { examPreparationService as service } from '@/services/examPreparation.service'
-import { PAPER_LABELS, preparationDate, preparationError } from '@/lib/examPreparation'
+import {
+  formatSectionHeading,
+  PAPER_LABELS,
+  preparationDate,
+  preparationError,
+} from '@/lib/examPreparation'
 import type { CourseClo } from '@/types/courseClo.types'
 import type {
   PaperSimilarityReport,
@@ -36,6 +41,15 @@ import { PaperBankPromotionDialog } from './PaperBankPromotionDialog'
 import { ExamLoadError, ExamStatusBadge } from './ExamPreparationShared'
 
 const navButton = cn(ds.outlineButton, 'size-9 shrink-0 p-0 disabled:opacity-35')
+const HISTORY_ACTION_LABELS: Record<string, string> = {
+  CREATED: 'Tạo bản nháp',
+  DRAFT_SAVED: 'Lưu bản nháp',
+  UPDATED: 'Cập nhật bộ đề',
+  ARCHIVED: 'Đã xóa bản nháp',
+  DELETED: 'Đã xóa bộ đề',
+  REVOKED: 'Thu hồi bàn giao',
+  RETURNED_FOR_REVISION: 'Trả về chỉnh sửa',
+}
 export function ExamPaperReviewDrawer({
   paper,
   author,
@@ -71,26 +85,29 @@ export function ExamPaperReviewDrawer({
   const [decisionError, setDecisionError] = useState('')
   const [busy, setBusy] = useState(false)
   const pending = useRef(false)
+  const bankCandidatesControllerRef = useRef<AbortController | null>(null)
   const [historyOpen, setHistoryOpen] = useState(false)
   const [history, setHistory] = useState<PaperRevision[]>()
   const [historyError, setHistoryError] = useState('')
   const [historyRetry, setHistoryRetry] = useState(0)
   const question = questions[Number(questionIndex)]
   const clo = clos.find((item) => item.id === question?.cloId)
-  const canReview = !approved && !readOnly && paper.status === 'SUBMITTED_FOR_REVIEW'
+  const shouldCheckSimilarity = reviewer && !paper.isSampleSet && paper.status !== 'DRAFT'
+  const canReview = !approved && !readOnly && !paper.isSampleSet && paper.status === 'SUBMITTED_FOR_REVIEW'
   const allCollidingSets = Array.from(
     new Set(questions.flatMap((q) => q.duplicateInSets ?? [])),
   )
   const showOverlapBanner =
-    reviewer &&
-    !paper.isSampleSet &&
+    shouldCheckSimilarity &&
     (paper.overlapSeverity === 'RED_APPROVED' ||
       paper.overlapSeverity === 'YELLOW_PENDING' ||
       allCollidingSets.length > 0)
 
   useEffect(() => {
+    if (!shouldCheckSimilarity) return
     const controller = new AbortController()
-    void (reviewer ? service.similarity(paper.id, controller.signal) : Promise.resolve(undefined))
+    void service
+      .similarity(paper.id, controller.signal)
       .then((data) => {
         if (!controller.signal.aborted) {
           setSimilarity(data)
@@ -101,7 +118,7 @@ export function ExamPaperReviewDrawer({
         if (!controller.signal.aborted) setDuplicateError(preparationError(error))
       })
     return () => controller.abort()
-  }, [paper.id, retry, reviewer])
+  }, [paper.id, retry, shouldCheckSimilarity])
   useEffect(() => {
     if (!historyOpen) return
     const controller = new AbortController()
@@ -171,18 +188,34 @@ export function ExamPaperReviewDrawer({
       else onClose()
     }
   }
+  useEffect(() => {
+    return () => {
+      bankCandidatesControllerRef.current?.abort()
+      bankCandidatesControllerRef.current = null
+    }
+  }, [paper.id])
+
   async function openBankCandidates() {
     if (pending.current) return
+    bankCandidatesControllerRef.current?.abort()
+    const controller = new AbortController()
+    bankCandidatesControllerRef.current = controller
     pending.current = true
     setBusy(true)
     setDecisionError('')
     try {
-      const candidates = await service.bankCandidates(paper.id)
+      const candidates = await service.bankCandidates(paper.id, controller.signal)
+      if (controller.signal.aborted) return
       if (candidates.length) setPromotion(candidates)
       else toast.info('Không còn câu mới cần thêm vào ngân hàng.')
     } catch (failure) {
-      setDecisionError(preparationError(failure))
+      if (!controller.signal.aborted) {
+        setDecisionError(preparationError(failure))
+      }
     } finally {
+      if (bankCandidatesControllerRef.current === controller) {
+        bankCandidatesControllerRef.current = null
+      }
       pending.current = false
       setBusy(false)
     }
@@ -311,7 +344,7 @@ export function ExamPaperReviewDrawer({
                 {reviewer &&
                   !readOnly &&
                   !approved &&
-                  paper.assignmentId &&
+                  !paper.isSampleSet &&
                   paper.status === 'OFFICIAL' && (
                     <button
                       type="button"
@@ -331,7 +364,7 @@ export function ExamPaperReviewDrawer({
         <div className="sticky top-0 z-10 border-b border-[#9EB7D2] bg-white px-5 pt-3">
           <StatusTabs
             label="Các câu trong bộ đề"
-            className="flex-nowrap [&>button]:min-w-0 [&>button]:flex-1 [&>button]:justify-center [&>button]:gap-1 [&>button]:px-1 [&>button]:text-xs sm:[&>button]:px-2 sm:[&>button]:text-sm"
+            className="flex-wrap [&>button]:min-w-0 [&>button]:justify-center [&>button]:gap-1 [&>button]:px-2 [&>button]:text-xs sm:[&>button]:px-2.5 sm:[&>button]:text-sm"
             value={questionIndex}
             options={questions.map((q, index) => {
               const simPercent =
@@ -340,7 +373,7 @@ export function ExamPaperReviewDrawer({
               const hasYellow = q.overlapSeverity === 'YELLOW_PENDING' || simPercent >= 70
               return {
                 value: String(index),
-                label: `Câu ${index + 1}${reviewer && similarity ? ` · ${simPercent}%` : ''}`,
+                label: `Câu ${index + 1}${shouldCheckSimilarity && similarity ? ` · ${simPercent}%` : ''}`,
                 dotClass: hasRed ? 'bg-[#c2415b]' : hasYellow ? 'bg-[#d99a10]' : undefined,
               }
             })}
@@ -351,17 +384,17 @@ export function ExamPaperReviewDrawer({
           />
         </div>
         <div className="min-w-0 space-y-4 overflow-x-hidden p-5">
-          {duplicateError ? (
+          {shouldCheckSimilarity && duplicateError ? (
             <ExamLoadError
               message={`Chưa đối chiếu được bộ đề: ${duplicateError}`}
               onRetry={() => setRetry((n) => n + 1)}
             />
-          ) : reviewer && !similarity ? (
+          ) : shouldCheckSimilarity && !similarity ? (
             <p role="status" className="text-xs text-[#1E3A5F]">
               Đang đối chiếu bộ đề…
             </p>
           ) : null}
-          {reviewer && similarity && (
+          {shouldCheckSimilarity && similarity && (
             <PaperSimilarityPanel report={similarity} questionId={question?.questionId} />
           )}
           {showOverlapBanner && (
@@ -405,8 +438,21 @@ export function ExamPaperReviewDrawer({
             <>
               <div>
                 <div className="flex flex-wrap gap-2">
+                  {(question.sectionTitle || question.sectionOrderIndex != null) && (
+                    <span className={ds.infoChip}>
+                      {formatSectionHeading(question.sectionOrderIndex, question.sectionTitle)}
+                    </span>
+                  )}
+                  {question.questionTypeName && (
+                    <span className={ds.infoChip}>{question.questionTypeName}</span>
+                  )}
+                  {question.maxPoints != null && question.maxPoints > 0 && (
+                    <span className={ds.successChip}>
+                      Trọng số {Number(question.maxPoints).toFixed(2)} đ
+                    </span>
+                  )}
                   <span className={ds.infoChip}>
-                    {clo?.cloCode ?? (question.cloId ? 'CLO' : 'Chưa gắn CLO')}
+                    {clo?.cloCode ?? (question.cloId ? 'CLO' : 'Bất kỳ CLO')}
                   </span>
                   <QuestionDifficultyBadge difficulty={question.difficulty} />
                   <span className="inline-flex shrink-0 items-center rounded-lg bg-[#DCEAF5] px-2 py-1 text-xs font-bold text-[#1C4D8D]">
@@ -473,11 +519,7 @@ export function ExamPaperReviewDrawer({
                     <li key={item.id} className="py-2 text-sm">
                       <p className="font-bold text-[#0F2854]">
                         {PAPER_LABELS[item.action] ??
-                          {
-                            CREATED: 'Tạo bản nháp',
-                            DRAFT_SAVED: 'Lưu bản nháp',
-                            ARCHIVED: 'Đã xóa bản nháp',
-                          }[item.action] ??
+                          HISTORY_ACTION_LABELS[item.action] ??
                           item.action}{' '}
                         · {preparationDate(item.createdAt)}
                       </p>
