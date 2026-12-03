@@ -73,8 +73,8 @@ public sealed class SubmitInClassShiftAnswerCommandHandler(
     {
         var effectiveFollowUpIndex = request.IsFollowUp ? request.FollowUpIndex : 0;
 
-        // Gộp 4 lượt đọc tuần tự (Shift+Class/Course/Offering, Participant, ExistingSubmission, PracticeQuestion)
-        // thành 1 round-trip SQL duy nhất biên dịch sẵn (EF.CompileAsyncQuery) và chỉ track 1 entity Participant.
+        // Gộp 4 lượt đọc (Shift+Class/Course/Offering, Participant, ExistingSubmission, PracticeQuestion)
+        // vào 1 NpgsqlBatch round-trip duy nhất (không track EF ChangeTracker trên PostgreSQL).
         var snapshot = await context.LoadInClassSubmissionSnapshotAsync(
             request.ShiftId,
             request.StudentId,
@@ -258,14 +258,13 @@ public sealed class SubmitInClassShiftAnswerCommandHandler(
             SubmittedAt = utcNow
         };
 
-        context.InClassExamSubmissions.Add(submission);
-
         var followUpEnabled = snapshot.HasFollowUp && snapshot.MaxFollowUpQuestions > 0;
         var currentTurnRequiresFollowUp = followUpEnabled && effectiveFollowUpIndex < snapshot.MaxFollowUpQuestions;
+        string nextParticipantStatus;
 
         if (assignedQuestionIds.Count <= 1)
         {
-            participant.Status = currentTurnRequiresFollowUp ? "IN_PROGRESS" : "SUBMITTED";
+            nextParticipantStatus = currentTurnRequiresFollowUp ? "IN_PROGRESS" : "SUBMITTED";
         }
         else
         {
@@ -329,17 +328,20 @@ public sealed class SubmitInClassShiftAnswerCommandHandler(
                 }
             }
 
-            if (allMainSubmitted && !currentTurnRequiresFollowUp && !anyQuestionHasPendingFollowUpWork)
-            {
-                participant.Status = "SUBMITTED";
-            }
-            else
-            {
-                participant.Status = "IN_PROGRESS";
-            }
+            nextParticipantStatus = (allMainSubmitted && !currentTurnRequiresFollowUp && !anyQuestionHasPendingFollowUpWork)
+                ? "SUBMITTED"
+                : "IN_PROGRESS";
         }
 
-        await context.SaveChangesAsync(cancellationToken);
+        var updatedParticipantStatus = string.Equals(participant.Status, nextParticipantStatus, StringComparison.Ordinal)
+            ? null
+            : nextParticipantStatus;
+
+        await context.PersistInClassSubmissionAtomicAsync(
+            submission,
+            participant,
+            updatedParticipantStatus,
+            cancellationToken);
 
 
         // Đẩy vào hàng đợi BoundedChannel (1,000 slots RAM) để GradingQueueWorker chấm ngầm bất đồng bộ

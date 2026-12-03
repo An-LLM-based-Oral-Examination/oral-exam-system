@@ -197,6 +197,25 @@ public interface IApplicationDbContext
                     && !q.IsDeleted)
             })
             .FirstOrDefaultAsync(cancellationToken);
+
+    /// <summary>
+    /// Lưu nguyên tử bài nộp MF-05 kèm cập nhật trạng thái participant và kiểm soát khóa một chiều OneWayLock.
+    /// Trên PostgreSQL được override bằng NpgsqlBatch 1 round-trip tự chuẩn bị (auto-prepared); mặc định fallback về EF Core SaveChangesAsync.
+    /// </summary>
+    async Task PersistInClassSubmissionAtomicAsync(
+        InClassExamSubmission submission,
+        InClassShiftParticipant participant,
+        string? updatedParticipantStatus,
+        CancellationToken cancellationToken = default)
+    {
+        InClassExamSubmissions.Add(submission);
+        if (updatedParticipantStatus is not null)
+        {
+            participant.Status = updatedParticipantStatus;
+        }
+
+        await SaveChangesAsync(cancellationToken);
+    }
 }
 
 public sealed class InClassSubmissionSnapshot

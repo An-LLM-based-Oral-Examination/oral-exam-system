@@ -300,11 +300,16 @@ public sealed class InClass120StudentLoadTests(PostgresFixture fixture, ITestOut
 
     private static string CreatePooledConnectionString(string baseConnectionString)
     {
+        // PostgreSQL backend pool sized to host CPU capacity to avoid 80-process LWLock/context-switch collapse on 2-vCPU CI runners
+        // while still saturating higher-core production hosts.
+        var effectiveMaxPoolSize = Math.Clamp(Environment.ProcessorCount * 10, 20, 80);
         return new NpgsqlConnectionStringBuilder(baseConnectionString)
         {
             Pooling = true,
-            MinPoolSize = 5,
-            MaxPoolSize = 80,
+            MinPoolSize = Math.Min(20, effectiveMaxPoolSize),
+            MaxPoolSize = effectiveMaxPoolSize,
+            MaxAutoPrepare = 64,
+            AutoPrepareMinUsages = 2,
             ConnectionIdleLifetime = 15,
             ConnectionPruningInterval = 5
         }.ConnectionString;

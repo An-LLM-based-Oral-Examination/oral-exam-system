@@ -29,20 +29,28 @@ public class OneWayLockInterceptor : SaveChangesInterceptor
             context.Model,
             static _ => EF.CompileAsyncQuery(
                 (OralExamDbContext ctx, Guid shiftId, Guid participantId, CancellationToken ct) =>
-                    ctx.InClassExamShifts.AsNoTracking().Any(shift =>
-                        shift.IsLocked && (
-                            shift.Id == shiftId
-                            || ctx.InClassShiftParticipants.Any(part => part.Id == participantId && part.ShiftId == shift.Id)))));
+                    ctx.InClassExamShifts.AsNoTracking()
+                        .Where(shift => shift.Id == shiftId && shift.IsLocked)
+                        .Select(shift => shift.Id)
+                        .Concat(
+                            ctx.InClassShiftParticipants.AsNoTracking()
+                                .Where(part => part.Id == participantId && part.Shift != null && part.Shift.IsLocked)
+                                .Select(part => part.ShiftId))
+                        .Any()));
 
     private static Func<OralExamDbContext, Guid, Guid, bool> GetHasLockedInClassShiftSync(OralExamDbContext context) =>
         HasLockedInClassShiftSyncByModel.GetValue(
             context.Model,
             static _ => EF.CompileQuery(
                 (OralExamDbContext ctx, Guid shiftId, Guid participantId) =>
-                    ctx.InClassExamShifts.AsNoTracking().Any(shift =>
-                        shift.IsLocked && (
-                            shift.Id == shiftId
-                            || ctx.InClassShiftParticipants.Any(part => part.Id == participantId && part.ShiftId == shift.Id)))));
+                    ctx.InClassExamShifts.AsNoTracking()
+                        .Where(shift => shift.Id == shiftId && shift.IsLocked)
+                        .Select(shift => shift.Id)
+                        .Concat(
+                            ctx.InClassShiftParticipants.AsNoTracking()
+                                .Where(part => part.Id == participantId && part.Shift != null && part.Shift.IsLocked)
+                                .Select(part => part.ShiftId))
+                        .Any()));
 
     public override InterceptionResult<int> SavingChanges(DbContextEventData eventData, InterceptionResult<int> result)
     {
