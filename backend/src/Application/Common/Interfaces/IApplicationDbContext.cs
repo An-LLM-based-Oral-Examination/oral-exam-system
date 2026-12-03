@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using OralExamination.Domain.Entities;
+using OralExamination.Domain.Enums;
 
 namespace OralExamination.Application.Common.Interfaces;
 
@@ -140,6 +141,111 @@ public interface IApplicationDbContext
         await SaveChangesAsync(cancellationToken);
         return unread.Count;
     }
+
+    /// <summary>
+    /// Tải toàn bộ ngữ cảnh đọc cho hot-path nộp bài MF-05 trong 1 truy vấn duy nhất (có override EF.CompileAsyncQuery tại OralExamDbContext).
+    /// </summary>
+    Task<InClassSubmissionSnapshot?> LoadInClassSubmissionSnapshotAsync(
+        Guid shiftId,
+        Guid studentId,
+        Guid questionId,
+        int followUpIndex,
+        CancellationToken cancellationToken = default) =>
+        InClassExamShifts
+            .Where(s => s.Id == shiftId)
+            .Select(s => new InClassSubmissionSnapshot
+            {
+                ShiftId = s.Id,
+                Status = s.Status,
+                IsLocked = s.IsLocked,
+                EndTime = s.EndTime,
+                ExamDurationMinutes = s.ExamDurationMinutes,
+                HasFollowUp = s.HasFollowUp,
+                MaxFollowUpQuestions = s.MaxFollowUpQuestions,
+                UpdatedAt = s.UpdatedAt,
+                ClassIsOperational = s.Class != null
+                    && s.Class.IsActive
+                    && s.Class.Course != null
+                    && s.Class.Course.IsActive
+                    && (s.Class.CourseOffering == null || s.Class.CourseOffering.IsEnabled),
+                Participant = InClassShiftParticipants
+                    .FirstOrDefault(p => p.ShiftId == s.Id && p.StudentId == studentId),
+                ExistingSubmission = InClassExamSubmissions
+                    .Where(sub => sub.ShiftId == s.Id
+                        && sub.StudentId == studentId
+                        && sub.QuestionId == questionId
+                        && sub.FollowUpIndex == followUpIndex)
+                    .Select(sub => new InClassExistingSubmissionSnapshot
+                    {
+                        Id = sub.Id,
+                        ShiftId = sub.ShiftId,
+                        StudentId = sub.StudentId,
+                        QuestionId = sub.QuestionId,
+                        Status = sub.Status,
+                        SubmittedAt = sub.SubmittedAt,
+                        IsFollowUp = sub.IsFollowUp,
+                        ParentSubmissionId = sub.ParentSubmissionId,
+                        FollowUpIndex = sub.FollowUpIndex,
+                        Transcript = sub.Transcript
+                    })
+                    .FirstOrDefault(),
+                IsValidQuestion = s.Class != null && PracticeQuestions.Any(q =>
+                    q.Id == questionId
+                    && q.CourseId == s.Class.CourseId
+                    && q.ApprovalStatus == ApprovalStatus.Approved
+                    && q.IsActive
+                    && !q.IsDeleted)
+            })
+            .FirstOrDefaultAsync(cancellationToken);
+
+    /// <summary>
+    /// Lưu nguyên tử bài nộp MF-05 kèm cập nhật trạng thái participant và kiểm soát khóa một chiều OneWayLock.
+    /// Trên PostgreSQL được override bằng NpgsqlBatch 1 round-trip tự chuẩn bị (auto-prepared); mặc định fallback về EF Core SaveChangesAsync.
+    /// </summary>
+    async Task PersistInClassSubmissionAtomicAsync(
+        InClassExamSubmission submission,
+        InClassShiftParticipant participant,
+        string? updatedParticipantStatus,
+        CancellationToken cancellationToken = default)
+    {
+        InClassExamSubmissions.Add(submission);
+        if (updatedParticipantStatus is not null)
+        {
+            participant.Status = updatedParticipantStatus;
+        }
+
+        await SaveChangesAsync(cancellationToken);
+    }
+}
+
+public sealed class InClassSubmissionSnapshot
+{
+    public Guid ShiftId { get; init; }
+    public string Status { get; init; } = string.Empty;
+    public bool IsLocked { get; init; }
+    public DateTime EndTime { get; init; }
+    public int? ExamDurationMinutes { get; init; }
+    public bool HasFollowUp { get; init; }
+    public int MaxFollowUpQuestions { get; init; }
+    public DateTime? UpdatedAt { get; init; }
+    public bool ClassIsOperational { get; init; }
+    public InClassShiftParticipant? Participant { get; init; }
+    public InClassExistingSubmissionSnapshot? ExistingSubmission { get; init; }
+    public bool IsValidQuestion { get; init; }
+}
+
+public sealed class InClassExistingSubmissionSnapshot
+{
+    public Guid Id { get; init; }
+    public Guid ShiftId { get; init; }
+    public Guid StudentId { get; init; }
+    public Guid QuestionId { get; init; }
+    public string Status { get; init; } = string.Empty;
+    public DateTime SubmittedAt { get; init; }
+    public bool IsFollowUp { get; init; }
+    public Guid? ParentSubmissionId { get; init; }
+    public int FollowUpIndex { get; init; }
+    public string Transcript { get; init; } = string.Empty;
 }
 
 /// <summary>

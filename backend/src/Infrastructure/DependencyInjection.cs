@@ -1,4 +1,6 @@
 using System;
+using System.Data.Common;
+using System.Linq;
 using System.Net.Sockets;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
@@ -43,7 +45,7 @@ public static class DependencyInjection
             connectionString = EnsureHighConcurrencyPostgresPool(connectionString);
         }
 
-        services.AddScoped<OralExamination.Infrastructure.Persistence.Interceptors.OneWayLockInterceptor>();
+        services.AddSingleton<OralExamination.Infrastructure.Persistence.Interceptors.OneWayLockInterceptor>();
 
         services.AddDbContext<OralExamDbContext>((sp, options) =>
         {
@@ -118,6 +120,24 @@ public static class DependencyInjection
             if (builder.ConnectionIdleLifetime == 300)
             {
                 builder.ConnectionIdleLifetime = 60;
+            }
+
+            var rawKeys = new DbConnectionStringBuilder { ConnectionString = connectionString };
+            bool HasExplicitOption(string normalizedName) =>
+                rawKeys.Keys.Cast<string>().Any(key =>
+                    string.Equals(
+                        key.Replace(" ", string.Empty, StringComparison.Ordinal)
+                           .Replace("_", string.Empty, StringComparison.Ordinal),
+                        normalizedName,
+                        StringComparison.OrdinalIgnoreCase));
+
+            if (!HasExplicitOption("MaxAutoPrepare"))
+            {
+                builder.MaxAutoPrepare = 64;
+                if (!HasExplicitOption("AutoPrepareMinUsages"))
+                {
+                    builder.AutoPrepareMinUsages = 2;
+                }
             }
 
             return builder.ConnectionString;
