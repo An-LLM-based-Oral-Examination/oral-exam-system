@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { AlertTriangle, Info, LoaderCircle, type LucideIcon } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { lockBodyScroll } from './bodyScrollLock'
@@ -134,7 +135,7 @@ export function ConfirmDialog({
     }
   }, [previousFocus])
 
-  return (
+  const dialogNode = (
     <div
       className={cn(overlay.scrim, overlay.z.confirm)}
       role="presentation"
@@ -243,4 +244,6 @@ export function ConfirmDialog({
       </section>
     </div>
   )
+
+  return typeof document !== 'undefined' ? createPortal(dialogNode, document.body) : dialogNode
 }

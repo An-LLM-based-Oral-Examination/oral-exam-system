@@ -1,3 +1,5 @@
+import type { ExamQuestionItemDraft } from '@/components/official-exams/QuestionSubItemsEditor'
+import { normalizeQuestionArchetype } from '@/lib/mf04V4Archetypes'
 import {
   hasValidScorePrecision,
   isSafeQuestionImageUrl,
@@ -5,9 +7,18 @@ import {
   MAX_IMAGE_URL_LENGTH,
   MAX_QUESTION_TITLE_LENGTH,
   MAX_RUBRIC_NAME_LENGTH,
+  roundScore,
 } from '@/lib/questionValidation'
 import type { CourseClo } from '@/types/courseClo.types'
 import type { ExamBlueprint, ExamPaper, PaperQuestion } from '@/types/examPreparation.types'
+import type {
+  BlueprintInputMode,
+  ExamQuestionItemDto,
+  ExamQuestionItemInput,
+  OfficialBlueprintDto,
+  QuestionArchetype,
+  SlotGradingMode,
+} from '@/types/mf04V3.types'
 import type {
   BloomLevel,
   GeneratedQuestionDraft,
@@ -15,7 +26,18 @@ import type {
   QuestionDifficulty,
   RubricDraft,
 } from '@/types/rubric.types'
+
+export type { ExamQuestionItemDraft }
 export type DraftOrigin = 'manual' | 'ai' | 'bank'
+
+export interface SlotQuestionConstraints {
+  archetypeCode?: QuestionArchetype
+  gradingMode?: SlotGradingMode | null
+  minSubItems?: number
+  maxSubItems?: number
+  maxAudioPlays?: number | null
+}
+
 export interface PaperQuestionDraft {
   id?: string
   originId?: string
@@ -28,6 +50,13 @@ export interface PaperQuestionDraft {
   imageDescription: string
   keyPoints: string[]
   cloId: string
+  questionTypeId?: string | null
+  archetypeCode?: QuestionArchetype
+  audioObjectKey?: string | null
+  audioPreviewUrl?: string | null
+  hasAudio?: boolean
+  authoringConfigJson?: string | null
+  items?: ExamQuestionItemDraft[]
   bloomLevel: BloomLevel
   rubric: RubricDraft
 }
@@ -35,6 +64,31 @@ export interface QuestionSlot {
   difficulty: QuestionDifficulty
   question: PaperQuestionDraft
   step: 1 | 2
+  structureSlotId?: string
+  sectionId?: string
+  sectionOrderIndex?: number
+  sectionTitle?: string
+  slotOrderInSection?: number
+  questionTypeId?: string
+  questionTypeName?: string
+  archetypeCode?: QuestionArchetype
+  gradingMode?: SlotGradingMode | null
+  targetCloId?: string | null
+  targetCloCode?: string | null
+  bloomLevel?: BloomLevel | null
+  maxPoints?: number
+  inputMode?: BlueprintInputMode
+  hasFollowUp?: boolean
+  maxFollowUpQuestions?: number
+  durationSeconds?: number | null
+  prepSeconds?: number | null
+  minSubItems?: number
+  maxSubItems?: number
+  maxAudioPlays?: number | null
+  allowNotepad?: boolean
+  keepStimulusVisible?: boolean
+  contextSourceSlotId?: string | null
+  contextSourceGlobalOrderIndex?: number | null
 }
 export const difficulties: QuestionDifficulty[] = ['easy', 'medium', 'hard']
 export const bloomOptions: BloomLevel[] = [
@@ -45,6 +99,199 @@ export const bloomOptions: BloomLevel[] = [
   'Evaluate',
   'Create',
 ]
+export { formatSectionHeading } from '@/lib/formatSectionHeading'
+
+export function resolveSlotBloomLevel(bloomLevel?: BloomLevel | null): BloomLevel {
+  return bloomLevel && bloomOptions.includes(bloomLevel) ? bloomLevel : 'Apply'
+}
+export function resolveBlueprintActiveClos(
+  clos: CourseClo[],
+  blueprint: Pick<ExamBlueprint, 'cloIds'>,
+  officialBlueprint?: OfficialBlueprintDto | null,
+): CourseClo[] {
+  const activeCourseClos = clos.filter((c) => c.isActive)
+  if (officialBlueprint?.sections && officialBlueprint.sections.length > 0) {
+    const allSlots = officialBlueprint.sections.flatMap((sec) => sec.slots)
+    if (allSlots.length === 0 || allSlots.some((slot) => !slot.cloId)) {
+      return activeCourseClos
+    }
+    const pinnedCloIds = new Set(
+      allSlots.map((slot) => slot.cloId).filter((id): id is string => Boolean(id)),
+    )
+    const matched = activeCourseClos.filter((c) => pinnedCloIds.has(c.id))
+    return matched.length > 0 ? matched : activeCourseClos
+  }
+  return blueprint.cloIds.length > 0
+    ? activeCourseClos.filter((c) => blueprint.cloIds.includes(c.id))
+    : activeCourseClos
+}
+const MAX_AUTHORING_CONFIG_BYTES = 8192
+
+export function createEmptySubItems(count: number): ExamQuestionItemDraft[] {
+  const safeCount = Math.max(0, Math.min(20, Math.trunc(count)))
+  return Array.from({ length: safeCount }, (_, idx) => ({
+    localId: `seed-item-${idx + 1}`,
+    orderIndex: idx + 1,
+    promptText: '',
+    expectedAnswer: '',
+    scoringNotes: '',
+    internalWeight: 1,
+    internalWeightInput: '1',
+    promptTtsAudioKey: null,
+  }))
+}
+
+export function mapDtoItemsToDraft(
+  items?: readonly ExamQuestionItemDto[] | null,
+): ExamQuestionItemDraft[] {
+  if (!Array.isArray(items) || items.length === 0) return []
+  return [...items]
+    .sort((left, right) => left.orderIndex - right.orderIndex)
+    .map((item, idx) => ({
+      id: item.id,
+      localId: item.id || `dto-item-${idx + 1}`,
+      orderIndex: idx + 1,
+      promptText: item.promptText ?? '',
+      expectedAnswer: item.expectedAnswer ?? '',
+      scoringNotes: item.scoringNotes ?? '',
+      internalWeight:
+        typeof item.internalWeight === 'number' && Number.isFinite(item.internalWeight)
+          ? item.internalWeight
+          : 1,
+      internalWeightInput:
+        typeof item.internalWeight === 'number' && Number.isFinite(item.internalWeight)
+          ? String(item.internalWeight)
+          : '1',
+      promptTtsAudioKey: item.promptTtsAudioKey ?? null,
+    }))
+}
+
+export function serializeQuestionItems(
+  items?: readonly ExamQuestionItemDraft[] | null,
+): ExamQuestionItemInput[] {
+  if (!Array.isArray(items) || items.length === 0) return []
+  return items.map((item, idx) => ({
+    orderIndex: idx + 1,
+    promptText: item.promptText.trim(),
+    expectedAnswer: item.expectedAnswer.trim() || null,
+    scoringNotes: item.scoringNotes.trim() || null,
+    internalWeight: roundScore(item.internalWeight),
+    promptTtsAudioKey: item.promptTtsAudioKey?.trim() || null,
+  }))
+}
+
+export function validateAuthoringConfigJson(raw?: string | null): string | null {
+  if (!raw || !raw.trim()) return null
+  if (new TextEncoder().encode(raw).length > MAX_AUTHORING_CONFIG_BYTES) {
+    return 'Cấu hình authoringConfigJson không được vượt quá 8 KB.'
+  }
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    return 'Cấu hình bài viết không phải JSON hợp lệ.'
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    return 'Cấu hình bài viết phải là đối tượng JSON.'
+  }
+  const record = parsed as Record<string, unknown>
+  const rawMin = record.minWords ?? record.MinWords
+  const rawMax = record.maxWords ?? record.MaxWords
+  let minWords: number | null = null
+  let maxWords: number | null = null
+  if (rawMin !== undefined && rawMin !== null && rawMin !== '') {
+    const num = Number(rawMin)
+    if (!Number.isInteger(num) || num < 1 || num > 100_000) {
+      return 'Số từ tối thiểu phải là số nguyên dương (từ 1 trở lên).'
+    }
+    minWords = num
+  }
+  if (rawMax !== undefined && rawMax !== null && rawMax !== '') {
+    const num = Number(rawMax)
+    if (!Number.isInteger(num) || num < 1 || num > 100_000) {
+      return 'Số từ tối đa phải là số nguyên dương (từ 1 trở lên).'
+    }
+    maxWords = num
+  }
+  if (minWords !== null && maxWords !== null && minWords > maxWords) {
+    return 'Số từ tối thiểu không được lớn hơn số từ tối đa.'
+  }
+  return null
+}
+
+export function slotToConstraints(
+  slot?: Pick<
+    QuestionSlot,
+    'archetypeCode' | 'gradingMode' | 'minSubItems' | 'maxSubItems' | 'maxAudioPlays'
+  > | null,
+): SlotQuestionConstraints | undefined {
+  if (!slot) return undefined
+  if (
+    slot.archetypeCode === undefined &&
+    slot.gradingMode == null &&
+    slot.minSubItems === undefined &&
+    slot.maxSubItems === undefined &&
+    slot.maxAudioPlays == null
+  ) {
+    return undefined
+  }
+  return {
+    archetypeCode: slot.archetypeCode,
+    gradingMode: slot.gradingMode,
+    minSubItems: slot.minSubItems,
+    maxSubItems: slot.maxSubItems,
+    maxAudioPlays: slot.maxAudioPlays,
+  }
+}
+
+export function isStepOneErrorKey(key: string): boolean {
+  return (
+    [
+      'title',
+      'content',
+      'sampleAnswer',
+      'cloId',
+      'bloomLevel',
+      'imageUrl',
+      'imageDescription',
+      'audioObjectKey',
+      'authoringConfig',
+      'items',
+    ].includes(key) || key.startsWith('item-')
+  )
+}
+
+export function slotRequiresAudio(
+  slot?: Pick<QuestionSlot, 'maxAudioPlays'> | null,
+): boolean {
+  return typeof slot?.maxAudioPlays === 'number' && slot.maxAudioPlays > 0
+}
+
+export function slotHasSubItemBounds(
+  slot?: Pick<QuestionSlot, 'minSubItems' | 'maxSubItems'> | null,
+): boolean {
+  return slot?.minSubItems !== undefined || slot?.maxSubItems !== undefined
+}
+
+export function slotMatchesAudio(
+  slot: Pick<QuestionSlot, 'maxAudioPlays'>,
+  hasAudio?: boolean,
+): boolean {
+  if (!slotRequiresAudio(slot)) return true
+  return Boolean(hasAudio)
+}
+
+export function slotMatchesSubItems(
+  slot: Pick<QuestionSlot, 'minSubItems' | 'maxSubItems'>,
+  itemCount?: number,
+): boolean {
+  if (!slotHasSubItemBounds(slot)) return true
+  const count = typeof itemCount === 'number' && Number.isFinite(itemCount) ? itemCount : 0
+  const min = slot.minSubItems ?? 0
+  const max = slot.maxSubItems ?? 0
+  return count >= min && count <= max
+}
+
 export function emptyQuestion(cloId = ''): PaperQuestionDraft {
   return {
     origin: 'manual',
@@ -55,6 +302,11 @@ export function emptyQuestion(cloId = ''): PaperQuestionDraft {
     imageDescription: '',
     keyPoints: [],
     cloId,
+    audioObjectKey: null,
+    audioPreviewUrl: null,
+    hasAudio: false,
+    authoringConfigJson: null,
+    items: [],
     bloomLevel: 'Apply',
     rubric: {
       name: '',
@@ -74,24 +326,56 @@ export function emptyQuestion(cloId = ''): PaperQuestionDraft {
 export function touched(q: PaperQuestionDraft) {
   return Boolean(
     q.id ||
-    q.title ||
-    q.content ||
-    q.sampleAnswer ||
-    q.imageUrl ||
-    q.rubric.name ||
-    q.rubric.criteria.some((c) => c.criterionName || c.description),
+      q.title ||
+      q.content ||
+      q.sampleAnswer ||
+      q.imageUrl ||
+      q.audioObjectKey ||
+      q.authoringConfigJson ||
+      (q.items ?? []).some(
+        (item) =>
+          item.promptText.trim() || item.expectedAnswer.trim() || item.scoringNotes.trim(),
+      ) ||
+      q.rubric.name ||
+      q.rubric.criteria.some((c) => c.criterionName || c.description),
   )
 }
-export function questionErrors(q: PaperQuestionDraft, clos: CourseClo[]) {
+export function questionErrors(
+  q: PaperQuestionDraft,
+  clos: CourseClo[],
+  targetCloId?: string | null,
+  targetBloomLevel?: BloomLevel | null,
+  slotRules?: SlotQuestionConstraints,
+) {
   const errors: Record<string, string> = {}
+  const isReadOnlyBankQuestion = q.origin === 'bank' && Boolean(q.id || q.originId)
   const trimmedTitle = q.title.trim()
   if (!trimmedTitle || trimmedTitle.length > MAX_QUESTION_TITLE_LENGTH)
     errors.title = 'Nhập tiêu đề, tối đa 300 ký tự.'
   if (!q.content.trim()) errors.content = 'Vui lòng nhập nội dung câu hỏi.'
-  if (q.sampleAnswer.trim().length < 50) errors.sampleAnswer = 'Đáp án mẫu cần ít nhất 50 ký tự.'
-  if (!clos.some((c) => c.id === q.cloId && c.isActive))
+  if (!isReadOnlyBankQuestion && q.sampleAnswer.trim().length < 50)
+    errors.sampleAnswer = 'Đáp án mẫu cần ít nhất 50 ký tự.'
+  const trimmedCloId = q.cloId.trim()
+  if (targetCloId) {
+    if (trimmedCloId !== targetCloId) {
+      const requiredClo = clos.find((c) => c.id === targetCloId)
+      errors.cloId = requiredClo
+        ? `Vị trí này yêu cầu chọn đúng ${requiredClo.cloCode}.`
+        : 'Vị trí này yêu cầu chọn đúng CLO mục tiêu của Khung đề.'
+    } else if (!clos.some((c) => c.id === trimmedCloId && c.isActive)) {
+      errors.cloId = 'Chọn CLO đang hoạt động trong phạm vi được giao.'
+    }
+  } else if (trimmedCloId) {
+    if (!clos.some((c) => c.id === trimmedCloId && c.isActive)) {
+      errors.cloId = 'Chọn CLO đang hoạt động trong phạm vi được giao.'
+    }
+  } else if (!isReadOnlyBankQuestion) {
     errors.cloId = 'Chọn CLO đang hoạt động trong phạm vi được giao.'
+  }
   if (!bloomOptions.includes(q.bloomLevel)) errors.bloomLevel = 'Chọn bậc Bloom hợp lệ.'
+  else if (targetBloomLevel && q.bloomLevel !== targetBloomLevel) {
+    errors.bloomLevel = `Vị trí này yêu cầu bậc Bloom ${targetBloomLevel}.`
+  }
   if (q.origin === 'ai' && (q.imageUrl.trim() || q.imageDescription.trim())) {
     errors.imageUrl =
       'Câu hỏi nguồn AI không hỗ trợ đính kèm hình ảnh. Vui lòng bấm "Bỏ ảnh" trước khi tiếp tục.'
@@ -107,6 +391,44 @@ export function questionErrors(q: PaperQuestionDraft, clos: CourseClo[]) {
     if (q.imageDescription.trim().length > MAX_IMAGE_DESCRIPTION_LENGTH) {
       errors.imageDescription = 'Mô tả ảnh không được vượt quá 2000 ký tự.'
     }
+  }
+  if (slotRequiresAudio(slotRules) && !q.audioObjectKey?.trim() && !q.hasAudio) {
+    errors.audioObjectKey = 'Vị trí này yêu cầu đính kèm tệp âm thanh bài nghe (Audio R2).'
+  }
+  const items = q.items ?? []
+  const hasExplicitBounds = slotHasSubItemBounds(slotRules)
+  const minSubItems = slotRules?.minSubItems ?? 0
+  const maxSubItems = slotRules?.maxSubItems ?? (hasExplicitBounds ? 0 : 20)
+  if (hasExplicitBounds) {
+    if (maxSubItems === 0 && items.length > 0) {
+      errors.items = 'Vị trí này không hỗ trợ câu hỏi con.'
+    } else if (items.length < minSubItems || items.length > maxSubItems) {
+      errors.items = `Số câu hỏi con (${items.length}) phải nằm trong khung TBM (${minSubItems}–${maxSubItems} câu).`
+    }
+  } else if (items.length > 20) {
+    errors.items = 'Một câu hỏi chỉ được tối đa 20 câu hỏi con.'
+  }
+  if (q.origin !== 'bank' && items.length > 0) {
+    items.forEach((item, idx) => {
+      if (!item.promptText.trim()) {
+        errors[`item-${idx}-prompt`] = 'Vui lòng nhập nội dung câu hỏi con.'
+      }
+      if (!item.expectedAnswer.trim()) {
+        errors[`item-${idx}-expected`] = 'Vui lòng nhập đáp án chuẩn cho câu hỏi con.'
+      }
+      if (item.scoringNotes.trim().length > 500) {
+        errors[`item-${idx}-notes`] = 'Tiêu chí/điểm bán phần tối đa 500 ký tự.'
+      }
+      if (!Number.isFinite(item.internalWeight) || item.internalWeight <= 0) {
+        errors[`item-${idx}-weight`] = 'Điểm nội bộ phải lớn hơn 0.'
+      } else if (!hasValidScorePrecision(item.internalWeight)) {
+        errors[`item-${idx}-weight`] = 'Điểm nội bộ tối đa 2 chữ số thập phân.'
+      }
+    })
+  }
+  const configError = validateAuthoringConfigJson(q.authoringConfigJson)
+  if (configError) {
+    errors.authoringConfig = configError
   }
   const trimmedRubricName = q.rubric.name.trim()
   if (!trimmedRubricName) errors.rubricName = 'Vui lòng nhập tên rubric.'
@@ -149,6 +471,13 @@ export function savedQuestion(q: PaperQuestion): PaperQuestionDraft {
     imageDescription: q.imageDescription ?? '',
     keyPoints: keyPoints(q.keyPoints),
     cloId: q.cloId ?? '',
+    questionTypeId: q.questionTypeId ?? null,
+    archetypeCode: q.archetypeCode ? normalizeQuestionArchetype(q.archetypeCode) : undefined,
+    audioObjectKey: q.audioObjectKey ?? null,
+    audioPreviewUrl: null,
+    hasAudio: Boolean(q.hasAudio || q.audioObjectKey),
+    authoringConfigJson: q.authoringConfigJson ?? null,
+    items: mapDtoItemsToDraft(q.items),
     bloomLevel: q.bloomLevel as BloomLevel,
     rubric: {
       name: q.rubricName ?? '',
@@ -178,6 +507,13 @@ export function bankQuestion(q: QuestionDetail): PaperQuestionDraft {
     imageDescription: q.imageDescription ?? '',
     keyPoints: q.keyPoints,
     cloId: q.cloId ?? '',
+    questionTypeId: q.questionTypeId ?? null,
+    archetypeCode: q.archetypeCode ? normalizeQuestionArchetype(q.archetypeCode) : undefined,
+    audioObjectKey: q.audioObjectKey ?? null,
+    audioPreviewUrl: null,
+    hasAudio: Boolean(q.hasAudio || q.audioObjectKey),
+    authoringConfigJson: q.authoringConfigJson ?? null,
+    items: mapDtoItemsToDraft(q.items),
     bloomLevel: q.bloomLevel,
     rubric: {
       name: q.rubric.name,
@@ -220,8 +556,120 @@ export function initialSlots(
   blueprint: ExamBlueprint,
   clos: CourseClo[],
   paper?: ExamPaper,
+  officialBlueprint?: OfficialBlueprintDto | null,
 ): QuestionSlot[] {
   const pool = [...(paper?.questions ?? [])].sort((a, b) => a.orderIndex - b.orderIndex)
+  if (officialBlueprint?.sections && officialBlueprint.sections.length > 0) {
+    const orderedSections = [...officialBlueprint.sections].sort(
+      (a, b) => a.orderIndex - b.orderIndex,
+    )
+    const slotEntries = orderedSections.flatMap((section) =>
+      [...section.slots]
+        .sort((a, b) => a.slotOrderInSection - b.slotOrderInSection)
+        .map((bpSlot) => ({ section, bpSlot })),
+    )
+    const validSlotIds = new Set(slotEntries.map((entry) => entry.bpSlot.id))
+    const matchedByIndex: Array<PaperQuestion | undefined> = Array.from(
+      { length: slotEntries.length },
+      () => undefined,
+    )
+
+    // Phase 1: Match exact structureSlotId first so an empty earlier slot never steals a later slot's saved question
+    slotEntries.forEach(({ bpSlot }, entryIndex) => {
+      const exactIndex = pool.findIndex((q) => q.structureSlotId === bpSlot.id)
+      if (exactIndex >= 0) {
+        matchedByIndex[entryIndex] = pool.splice(exactIndex, 1)[0]
+      }
+    })
+
+    // Phase 2: Fallback only for legacy/unassigned questions whose structureSlotId does not belong to any blueprint slot
+    slotEntries.forEach(({ bpSlot }, entryIndex) => {
+      if (matchedByIndex[entryIndex]) return
+      const isEligibleLegacy = (q: PaperQuestion) =>
+        !q.structureSlotId || !validSlotIds.has(q.structureSlotId)
+
+      let matchIndex = pool.findIndex(
+        (q) =>
+          isEligibleLegacy(q) &&
+          q.difficulty === bpSlot.difficulty &&
+          (!q.questionTypeId || q.questionTypeId === bpSlot.questionTypeId) &&
+          (!bpSlot.cloId || !q.cloId || q.cloId === bpSlot.cloId) &&
+          (!bpSlot.bloomLevel || q.bloomLevel === bpSlot.bloomLevel),
+      )
+      if (matchIndex < 0) {
+        matchIndex = pool.findIndex(
+          (q) =>
+            isEligibleLegacy(q) &&
+            q.difficulty === bpSlot.difficulty &&
+            (!q.questionTypeId || q.questionTypeId === bpSlot.questionTypeId) &&
+            (!bpSlot.cloId || !q.cloId || q.cloId === bpSlot.cloId),
+        )
+      }
+      if (matchIndex < 0) {
+        matchIndex = pool.findIndex(
+          (q) =>
+            isEligibleLegacy(q) &&
+            q.difficulty === bpSlot.difficulty &&
+            (!q.questionTypeId || q.questionTypeId === bpSlot.questionTypeId),
+        )
+      }
+      if (matchIndex < 0) {
+        matchIndex = pool.findIndex((q) => isEligibleLegacy(q) && q.difficulty === bpSlot.difficulty)
+      }
+      if (matchIndex >= 0) {
+        matchedByIndex[entryIndex] = pool.splice(matchIndex, 1)[0]
+      }
+    })
+
+    return slotEntries.map(({ section, bpSlot }, entryIndex) => {
+      const matched = matchedByIndex[entryIndex]
+      const fallbackCloId = bpSlot.cloId ?? clos[0]?.id ?? ''
+      const slotBloomLevel = bpSlot.bloomLevel ?? null
+      const slotArchetype = bpSlot.archetypeCode
+        ? normalizeQuestionArchetype(bpSlot.archetypeCode)
+        : undefined
+      const seededItems =
+        (bpSlot.minSubItems ?? 0) > 0 ? createEmptySubItems(bpSlot.minSubItems ?? 0) : []
+      return {
+        difficulty: bpSlot.difficulty,
+        question: matched
+          ? savedQuestion(matched)
+          : {
+              ...emptyQuestion(fallbackCloId),
+              bloomLevel: resolveSlotBloomLevel(slotBloomLevel),
+              questionTypeId: bpSlot.questionTypeId,
+              archetypeCode: slotArchetype,
+              items: seededItems,
+            },
+        step: 1 as const,
+        structureSlotId: bpSlot.id,
+        sectionId: section.id,
+        sectionOrderIndex: section.orderIndex,
+        sectionTitle: section.title,
+        slotOrderInSection: bpSlot.slotOrderInSection,
+        questionTypeId: bpSlot.questionTypeId,
+        questionTypeName: bpSlot.questionTypeName,
+        archetypeCode: slotArchetype,
+        gradingMode: bpSlot.gradingMode ?? null,
+        targetCloId: bpSlot.cloId,
+        targetCloCode: bpSlot.cloCode,
+        bloomLevel: slotBloomLevel,
+        maxPoints: bpSlot.maxPoints,
+        inputMode: bpSlot.inputMode,
+        hasFollowUp: bpSlot.hasFollowUp,
+        maxFollowUpQuestions: bpSlot.maxFollowUpQuestions,
+        durationSeconds: bpSlot.durationSeconds ?? null,
+        prepSeconds: bpSlot.prepSeconds ?? null,
+        minSubItems: bpSlot.minSubItems,
+        maxSubItems: bpSlot.maxSubItems,
+        maxAudioPlays: bpSlot.maxAudioPlays ?? null,
+        allowNotepad: bpSlot.allowNotepad,
+        keepStimulusVisible: bpSlot.keepStimulusVisible,
+        contextSourceSlotId: bpSlot.contextSourceSlotId ?? null,
+        contextSourceGlobalOrderIndex: bpSlot.contextSourceGlobalOrderIndex ?? null,
+      }
+    })
+  }
   return difficulties.flatMap((d) =>
     Array.from({ length: blueprint[`${d === 'medium' ? 'medium' : d}Count`] }, () => {
       const index = pool.findIndex((q) => q.difficulty === d)
@@ -233,29 +681,261 @@ export function initialSlots(
     }),
   )
 }
-export function paperReady(paper: ExamPaper, blueprint: ExamBlueprint, clos: CourseClo[]) {
-  return (
-    paper.questions.length === blueprint.totalQuestions &&
-    new Set(paper.questions.map((q) => q.sourceQuestionId ?? q.questionId)).size ===
-      paper.questions.length &&
-    difficulties.every(
+export function paperReady(
+  paper: ExamPaper,
+  blueprint: ExamBlueprint,
+  clos: CourseClo[],
+  officialBlueprint?: OfficialBlueprintDto | null,
+) {
+  const effectiveClos = resolveBlueprintActiveClos(clos, blueprint, officialBlueprint)
+  const bpSlots =
+    officialBlueprint?.sections && officialBlueprint.sections.length > 0
+      ? officialBlueprint.sections.flatMap((sec) => sec.slots)
+      : []
+  const expectedTotal = bpSlots.length > 0 ? bpSlots.length : blueprint.totalQuestions
+  if (
+    paper.questions.length !== expectedTotal ||
+    new Set(paper.questions.map((q) => q.sourceQuestionId ?? q.questionId)).size !==
+      paper.questions.length ||
+    !difficulties.every(
       (d) => paper.questions.filter((q) => q.difficulty === d).length === blueprint[`${d}Count`],
-    ) &&
-    paper.questions.every((q) => Object.keys(questionErrors(savedQuestion(q), clos)).length === 0)
+    )
+  ) {
+    return false
+  }
+  if (bpSlots.length > 0) {
+    const slotById = new Map(bpSlots.map((slot) => [slot.id, slot]))
+    const coveredSlotIds = new Set<string>()
+    return paper.questions.every((q) => {
+      const matchedSlot = q.structureSlotId ? slotById.get(q.structureSlotId) : undefined
+      if (q.structureSlotId) {
+        if (!matchedSlot || coveredSlotIds.has(matchedSlot.id)) return false
+        coveredSlotIds.add(matchedSlot.id)
+        if (matchedSlot.difficulty !== q.difficulty) return false
+        if (q.questionTypeId && matchedSlot.questionTypeId !== q.questionTypeId) return false
+      }
+      return (
+        Object.keys(
+          questionErrors(
+            savedQuestion(q),
+            effectiveClos,
+            matchedSlot?.cloId,
+            matchedSlot?.bloomLevel,
+            slotToConstraints(matchedSlot),
+          ),
+        ).length === 0
+      )
+    })
+  }
+  return paper.questions.every(
+    (q) => Object.keys(questionErrors(savedQuestion(q), effectiveClos)).length === 0,
   )
 }
+export function slotMatchesQuestion(
+  slot: QuestionSlot,
+  difficulty: QuestionDifficulty,
+  questionTypeId?: string | null,
+  cloId?: string | null,
+  options?: {
+    requireQuestionType?: boolean
+    requireClo?: boolean
+    requireBloom?: boolean
+    requireV4Constraints?: boolean
+  },
+  bloomLevel?: BloomLevel | null,
+  v4Meta?: {
+    itemCount?: number
+    hasAudio?: boolean
+  },
+): boolean {
+  const requireQuestionType = options?.requireQuestionType ?? true
+  const requireClo = options?.requireClo ?? true
+  const requireBloom = options?.requireBloom ?? true
+  const requireV4Constraints = options?.requireV4Constraints ?? true
+  if (slot.difficulty !== difficulty) return false
+  if (requireQuestionType && slot.questionTypeId && slot.questionTypeId !== (questionTypeId ?? null)) {
+    return false
+  }
+  if (requireClo && slot.targetCloId && slot.targetCloId !== (cloId ?? null)) return false
+  if (requireBloom && slot.bloomLevel && slot.bloomLevel !== (bloomLevel ?? null)) return false
+  if (requireV4Constraints) {
+    if (!slotMatchesAudio(slot, v4Meta?.hasAudio)) return false
+    if (!slotMatchesSubItems(slot, v4Meta?.itemCount)) return false
+  }
+  return true
+}
+
+function sortCandidateSlotIndices(
+  slots: QuestionSlot[],
+  indices: number[],
+  itemCloId?: string | null,
+  itemBloomLevel?: BloomLevel | null,
+): number[] {
+  return [...indices].sort((a, b) => {
+    const slotA = slots[a]
+    const slotB = slots[b]
+    const aEmpty = !touched(slotA.question) ? 0 : 1
+    const bEmpty = !touched(slotB.question) ? 0 : 1
+    if (aEmpty !== bEmpty) return aEmpty - bEmpty
+    const aExactClo = slotA.targetCloId && slotA.targetCloId === (itemCloId ?? null) ? 0 : 1
+    const bExactClo = slotB.targetCloId && slotB.targetCloId === (itemCloId ?? null) ? 0 : 1
+    if (aExactClo !== bExactClo) return aExactClo - bExactClo
+    const aExactBloom = slotA.bloomLevel && slotA.bloomLevel === (itemBloomLevel ?? null) ? 0 : 1
+    const bExactBloom = slotB.bloomLevel && slotB.bloomLevel === (itemBloomLevel ?? null) ? 0 : 1
+    if (aExactBloom !== bExactBloom) return aExactBloom - bExactBloom
+    const aPinned = slotA.targetCloId || slotA.bloomLevel ? 0 : 1
+    const bPinned = slotB.targetCloId || slotB.bloomLevel ? 0 : 1
+    if (aPinned !== bPinned) return aPinned - bPinned
+    return a - b
+  })
+}
+
+function matchBipartite(candidateLists: number[][], slotCount: number): number[] | null {
+  const slotOwner = Array<number>(slotCount).fill(-1)
+  const itemOrder = candidateLists
+    .map((candidates, itemIndex) => ({ itemIndex, degree: candidates.length }))
+    .sort((a, b) => a.degree - b.degree || a.itemIndex - b.itemIndex)
+    .map((entry) => entry.itemIndex)
+
+  function tryAugment(itemIndex: number, visitedSlots: Set<number>): boolean {
+    for (const slotIndex of candidateLists[itemIndex]) {
+      if (visitedSlots.has(slotIndex)) continue
+      visitedSlots.add(slotIndex)
+      const currentOwner = slotOwner[slotIndex]
+      if (currentOwner === -1 || tryAugment(currentOwner, visitedSlots)) {
+        slotOwner[slotIndex] = itemIndex
+        return true
+      }
+    }
+    return false
+  }
+
+  for (const itemIndex of itemOrder) {
+    if (!tryAugment(itemIndex, new Set<number>())) {
+      return null
+    }
+  }
+
+  const assignment = Array<number>(candidateLists.length).fill(-1)
+  slotOwner.forEach((owner, slotIndex) => {
+    if (owner >= 0) assignment[owner] = slotIndex
+  })
+  return assignment
+}
+
+export function canFitBankSelection(
+  slots: QuestionSlot[],
+  items: ReadonlyArray<{
+    difficulty: QuestionDifficulty
+    questionTypeId?: string | null
+    cloId?: string | null
+    bloomLevel?: BloomLevel | null
+    itemCount?: number
+    hasAudio?: boolean
+  }>,
+): boolean {
+  if (items.length === 0) return true
+  if (items.length > slots.length) return false
+  const candidateLists = items.map((item) =>
+    sortCandidateSlotIndices(
+      slots,
+      slots
+        .map((slot, slotIndex) =>
+          slotMatchesQuestion(
+            slot,
+            item.difficulty,
+            item.questionTypeId,
+            item.cloId,
+            {
+              requireQuestionType: true,
+              requireClo: true,
+              requireBloom: true,
+              requireV4Constraints: true,
+            },
+            item.bloomLevel,
+            {
+              itemCount: item.itemCount,
+              hasAudio: item.hasAudio,
+            },
+          )
+            ? slotIndex
+            : -1,
+        )
+        .filter((slotIndex) => slotIndex >= 0),
+      item.cloId,
+      item.bloomLevel,
+    ),
+  )
+  return matchBipartite(candidateLists, slots.length) !== null
+}
+
 export function placementPlan(
   slots: QuestionSlot[],
   incoming: { difficulty: QuestionDifficulty; question: PaperQuestionDraft }[],
+  options?: { emptyOnly?: boolean },
 ) {
-  const used = new Set<number>()
-  return incoming.map((item) => {
-    const choices = slots
-      .map((slot, index) => ({ slot, index }))
-      .filter(({ slot, index }) => slot.difficulty === item.difficulty && !used.has(index))
-    const target = choices.find(({ slot }) => !touched(slot.question)) ?? choices[0]
-    if (!target) throw new Error('Số câu đã chọn vượt phân bổ độ khó của cấu trúc.')
-    used.add(target.index)
-    return { ...item, target: target.index }
-  })
+  const emptyOnly = options?.emptyOnly ?? false
+  const getCandidates = (
+    item: { difficulty: QuestionDifficulty; question: PaperQuestionDraft },
+    requireClo: boolean,
+    requireBloom: boolean,
+  ) => {
+    const isAiDraft = item.question.origin === 'ai' && !item.question.questionTypeId
+    const itemCount = item.question.items?.length ?? 0
+    const hasAudio = Boolean(item.question.hasAudio || item.question.audioObjectKey)
+    const matchingIndices = slots
+      .map((slot, index) =>
+        (!emptyOnly || !touched(slot.question)) &&
+        slotMatchesQuestion(
+          slot,
+          item.difficulty,
+          item.question.questionTypeId,
+          item.question.cloId,
+          { requireQuestionType: !isAiDraft, requireClo, requireBloom, requireV4Constraints: true },
+          item.question.bloomLevel,
+          { itemCount, hasAudio },
+        )
+          ? index
+          : -1,
+      )
+      .filter((index) => index >= 0)
+    return sortCandidateSlotIndices(
+      slots,
+      matchingIndices,
+      item.question.cloId,
+      item.question.bloomLevel,
+    )
+  }
+
+  const strictLists = incoming.map((item) => getCandidates(item, true, true))
+  let assignment = matchBipartite(strictLists, slots.length)
+
+  if (
+    !assignment &&
+    incoming.some((item) => item.question.origin === 'ai' && !item.question.questionTypeId)
+  ) {
+    const relaxedLists = incoming.map((item, idx) => {
+      const isAiDraft = item.question.origin === 'ai' && !item.question.questionTypeId
+      if (!isAiDraft) return strictLists[idx]
+      const strict = strictLists[idx]
+      const relaxBloom = getCandidates(item, true, false)
+      const relaxBoth = getCandidates(item, false, false)
+      return [
+        ...strict,
+        ...relaxBloom.filter((slotIdx) => !strict.includes(slotIdx)),
+        ...relaxBoth.filter(
+          (slotIdx) => !strict.includes(slotIdx) && !relaxBloom.includes(slotIdx),
+        ),
+      ]
+    })
+    assignment = matchBipartite(relaxedLists, slots.length)
+  }
+
+  if (!assignment || assignment.some((target) => target < 0)) {
+    throw new Error(
+      'Số câu đã chọn vượt phân bổ Loại câu hỏi / CLO / Bloom / Độ khó / Số câu con / Audio của Khung đề thi thật.',
+    )
+  }
+
+  return incoming.map((item, idx) => ({ ...item, target: assignment[idx] }))
 }

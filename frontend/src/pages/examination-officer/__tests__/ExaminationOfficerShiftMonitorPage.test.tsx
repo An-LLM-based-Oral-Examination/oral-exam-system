@@ -104,6 +104,25 @@ describe('ExaminationOfficerShiftMonitorPage M4-3 LOCKED ticket actions', () => 
           deviceUnlockCount: 0,
           violationCount: 0,
         },
+        {
+          seatNumber: 4,
+          ticketId: 'ticket-hard-locked',
+          studentId: 'stu-4',
+          studentCode: 'SE170004',
+          fullName: 'SV Đã Khóa Điểm',
+          isOccupied: true,
+          isCheckedIn: true,
+          status: 'LOCKED',
+          isSuspended: false,
+          isLocked: true,
+          suspensionReason: null,
+          ipAddress: null,
+          checkedInAt: null,
+          submittedAt: null,
+          deviceId: 'DEVICE-04',
+          deviceUnlockCount: 0,
+          violationCount: 2,
+        } as never,
       ],
     })
 
@@ -119,10 +138,11 @@ describe('ExaminationOfficerShiftMonitorPage M4-3 LOCKED ticket actions', () => 
     )
 
     expect(await screen.findByText('SE170001')).toBeInTheDocument()
+    expect(screen.getByText('SE170004')).toBeInTheDocument()
     const unlockButtons = screen.getAllByRole('button', { name: 'Mở khóa máy' })
     const suspendButtons = screen.getAllByRole('button', { name: 'Đình chỉ thi' })
 
-    // Chỉ có đúng ghế #01 (LOCKED & !isSuspended) có 2 nút này
+    // Chỉ có đúng ghế #01 (LOCKED & !isSuspended & !isLocked) có 2 nút này; ghế #04 (isLocked=true) bị chặn
     expect(unlockButtons).toHaveLength(1)
     expect(suspendButtons).toHaveLength(1)
     expect(unlockButtons[0]).toBeEnabled()

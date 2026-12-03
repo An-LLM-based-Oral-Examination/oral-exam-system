@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
   AlertTriangle,
@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   ClipboardCheck,
   FileBarChart2,
+  LoaderCircle,
   RefreshCw,
   RotateCcw,
   ScanSearch,
@@ -79,8 +80,11 @@ export function ExaminationOfficerDashboardPage() {
   const [isLoading, setIsLoading] = useState(true)
   const [isRefreshing, setIsRefreshing] = useState(false)
   const [error, setError] = useState('')
+  const [referenceNowMs, setReferenceNowMs] = useState(() => Date.now())
+  const loadEpochRef = useRef(0)
 
   const loadDashboard = useCallback(async () => {
+    const epoch = ++loadEpochRef.current
     setIsRefreshing(true)
     setError('')
     const [sessionResult, shiftResult, appealResult, dlqResult] = await Promise.allSettled([
@@ -89,6 +93,7 @@ export function ExaminationOfficerDashboardPage() {
       appealsService.list(),
       deadLetterQueueService.listForExaminationOfficer('pending'),
     ])
+    if (epoch !== loadEpochRef.current) return
     const failed = [sessionResult, shiftResult, appealResult, dlqResult].some(
       (result) => result.status === 'rejected',
     )
@@ -96,6 +101,7 @@ export function ExaminationOfficerDashboardPage() {
     if (shiftResult.status === 'fulfilled') setShifts(shiftResult.value)
     if (appealResult.status === 'fulfilled') setAppeals(appealResult.value)
     if (dlqResult.status === 'fulfilled') setDlqTasks(dlqResult.value)
+    setReferenceNowMs(Date.now())
     if (failed) {
       setError('Một số dữ liệu tổng quan chưa tải được. Bạn có thể thử làm mới.')
       toast.error('Không tải đầy đủ dữ liệu tổng quan Khảo thí.')
@@ -105,12 +111,12 @@ export function ExaminationOfficerDashboardPage() {
   }, [])
 
   useEffect(() => {
-    let active = true
-    void Promise.resolve().then(() => {
-      if (active) void loadDashboard()
-    })
+    const timer = window.setTimeout(() => {
+      void loadDashboard()
+    }, 0)
     return () => {
-      active = false
+      window.clearTimeout(timer)
+      loadEpochRef.current += 1
     }
   }, [loadDashboard])
 
@@ -345,12 +351,15 @@ export function ExaminationOfficerDashboardPage() {
                         >
                           Giám sát <ArrowRight className="size-3.5" />
                         </Link>
-                        {shift.status.toLowerCase() === 'completed' ? (
+                        {shift.status.toLowerCase() === 'completed' ||
+                        (shift.status.toLowerCase() === 'in_progress' &&
+                          Number.isFinite(Date.parse(shift.endTime)) &&
+                          Date.parse(shift.endTime) <= referenceNowMs) ? (
                           <Link
                             to={`/examination-officer/grades/${shift.id}`}
                             className={ds.primaryButton}
                           >
-                            Điểm
+                            Công bố điểm
                           </Link>
                         ) : null}
                       </div>
@@ -361,7 +370,12 @@ export function ExaminationOfficerDashboardPage() {
             </tbody>
           </table>
         </div>
-        {!isLoading && prioritizedShifts.length === 0 ? (
+        {isLoading && prioritizedShifts.length === 0 ? (
+          <div className="flex items-center justify-center gap-2 p-6 text-sm font-semibold text-[#1E3A5F]">
+            <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />
+            Đang tải danh sách ca thi…
+          </div>
+        ) : !isLoading && prioritizedShifts.length === 0 ? (
           <div className="p-5">
             <EmptyState
               compact
@@ -385,34 +399,49 @@ export function ExaminationOfficerDashboardPage() {
             <p className={ds.sectionHint}>Đơn phúc khảo đang chờ phân công hoặc phê duyệt.</p>
           </div>
           <div className="space-y-3 p-5">
-            {pendingAppeals.slice(0, 4).map((appeal) => (
-              <Link
-                key={appeal.id}
-                to={`/examination-officer/appeals/${appeal.id}`}
-                className="flex items-center justify-between gap-3 rounded-xl border border-[#7290B0] bg-[#F8FBFD] px-3 py-3 transition hover:-translate-y-0.5 hover:border-[#4988C4]"
-              >
-                <span className="min-w-0">
-                  <strong className="block truncate text-sm text-[#0F2854]">
-                    {appeal.studentCode || appeal.studentName}
-                  </strong>
-                  <span className="mt-1 block truncate text-xs font-medium text-[#1E3A5F]">
-                    {appeal.reason || 'Đơn phúc khảo'} ·{' '}
-                    {appeal.status.toUpperCase() === 'SUBMITTED_TO_EXAM_OFFICE' || !appeal.assignedTo
+            {isLoading && pendingAppeals.length === 0 ? (
+              <div className="flex items-center justify-center gap-2 py-6 text-sm font-semibold text-[#1E3A5F]">
+                <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />
+                Đang tải đơn phúc khảo…
+              </div>
+            ) : (
+              <>
+                {pendingAppeals.slice(0, 4).map((appeal) => {
+                  const statusUpper = appeal.status.toUpperCase()
+                  const appealStageLabel =
+                    statusUpper === 'SUBMITTED_TO_EXAM_OFFICE' || !appeal.assignedTo
                       ? 'Chưa phân công'
-                      : 'Đã phân công'}
-                  </span>
-                </span>
-                <ArrowRight className="size-4 shrink-0 text-[#1C4D8D]" />
-              </Link>
-            ))}
-            {pendingAppeals.length === 0 ? (
-              <EmptyState
-                compact
-                icon={ClipboardCheck}
-                title="Không có đơn tồn đọng"
-                description="Các đơn phúc khảo đang ở trạng thái ổn định."
-              />
-            ) : null}
+                      : statusUpper === 'REGRADED_BY_LECTURER'
+                        ? 'Chờ Khảo thí duyệt'
+                        : 'Đã phân công'
+                  return (
+                    <Link
+                      key={appeal.id}
+                      to={`/examination-officer/appeals/${appeal.id}`}
+                      className="flex items-center justify-between gap-3 rounded-xl border border-[#7290B0] bg-[#F8FBFD] px-3 py-3 transition hover:-translate-y-0.5 hover:border-[#4988C4]"
+                    >
+                      <span className="min-w-0">
+                        <strong className="block truncate text-sm text-[#0F2854]">
+                          {appeal.studentCode || appeal.studentName}
+                        </strong>
+                        <span className="mt-1 block truncate text-xs font-medium text-[#1E3A5F]">
+                          {appeal.reason || 'Đơn phúc khảo'} · {appealStageLabel}
+                        </span>
+                      </span>
+                      <ArrowRight className="size-4 shrink-0 text-[#1C4D8D]" />
+                    </Link>
+                  )
+                })}
+                {!isLoading && pendingAppeals.length === 0 ? (
+                  <EmptyState
+                    compact
+                    icon={ClipboardCheck}
+                    title="Không có đơn tồn đọng"
+                    description="Các đơn phúc khảo đang ở trạng thái ổn định."
+                  />
+                ) : null}
+              </>
+            )}
           </div>
         </section>
         <section className={ds.section}>
@@ -428,31 +457,40 @@ export function ExaminationOfficerDashboardPage() {
             </p>
           </div>
           <div className="space-y-3 p-5">
-            {dlqTasks.slice(0, 4).map((task) => (
-              <Link
-                key={task.id}
-                to="/examination-officer/dlq"
-                className="flex items-center justify-between gap-3 rounded-xl border border-rose-500 bg-[#fff7f7] px-3 py-3 transition hover:-translate-y-0.5"
-              >
-                <span className="min-w-0">
-                  <strong className="block truncate text-sm text-[#0F2854]">
-                    {formatDlqTaskTypeLabel(task.taskType)}
-                  </strong>
-                  <span className="mt-1 block truncate text-xs font-semibold text-[#a43d4b]">
-                    Đã thử {task.retryCount} lần · {formatDlqStatusLabel(task.status)}
-                  </span>
-                </span>
-                <ArrowRight className="size-4 shrink-0 text-[#b8344b]" />
-              </Link>
-            ))}
-            {dlqTasks.length === 0 ? (
-              <EmptyState
-                compact
-                icon={CheckCircle2}
-                title="Không có bài chấm tồn đọng"
-                description="Tất cả bài thi chính thức đang được chấm ổn định."
-              />
-            ) : null}
+            {isLoading && dlqTasks.length === 0 ? (
+              <div className="flex items-center justify-center gap-2 py-6 text-sm font-semibold text-[#1E3A5F]">
+                <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />
+                Đang tải bài chấm cần xử lý…
+              </div>
+            ) : (
+              <>
+                {dlqTasks.slice(0, 4).map((task) => (
+                  <Link
+                    key={task.id}
+                    to="/examination-officer/dlq"
+                    className="flex items-center justify-between gap-3 rounded-xl border border-rose-500 bg-[#fff7f7] px-3 py-3 transition hover:-translate-y-0.5"
+                  >
+                    <span className="min-w-0">
+                      <strong className="block truncate text-sm text-[#0F2854]">
+                        {formatDlqTaskTypeLabel(task.taskType)}
+                      </strong>
+                      <span className="mt-1 block truncate text-xs font-semibold text-[#a43d4b]">
+                        Đã thử {task.retryCount} lần · {formatDlqStatusLabel(task.status)}
+                      </span>
+                    </span>
+                    <ArrowRight className="size-4 shrink-0 text-[#b8344b]" />
+                  </Link>
+                ))}
+                {!isLoading && dlqTasks.length === 0 ? (
+                  <EmptyState
+                    compact
+                    icon={CheckCircle2}
+                    title="Không có bài chấm tồn đọng"
+                    description="Tất cả bài thi chính thức đang được chấm ổn định."
+                  />
+                ) : null}
+              </>
+            )}
           </div>
         </section>
       </section>

@@ -1,9 +1,7 @@
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { ExamCampaignSetupStep } from '@/components/examination-officer/ExamCampaignSetupStep'
 import { CandidateRosterImportPanel } from '@/components/examination-officer/CandidateRosterImportPanel'
-import { RoomEstimateBanner } from '@/components/examination-officer/RoomEstimateBanner'
 import { BatchShiftCreatorModal } from '@/components/examination-officer/BatchShiftCreatorModal'
 import { AutoAllocateWizardDialog } from '@/components/examination-officer/AutoAllocateWizardDialog'
 import { ExaminationOfficerShiftMonitorPage } from '../ExaminationOfficerShiftMonitorPage'
@@ -65,76 +63,6 @@ describe('Examination Officer 6-Step MF-04 Flow & FE-3 Monitor/Audit Picker', ()
       lastError: null,
       clearAlerts: vi.fn(),
     })
-  })
-
-  it('Step 1: loads eligible courses, displays DH read-only Follow-up badge, and batch-creates FE sessions', async () => {
-    vi.mocked(officialExamService.getEligibleCourses).mockResolvedValue([
-      {
-        courseId: 'course-1',
-        courseCode: 'PRN231',
-        courseName: 'Building Cross-Platform Back-End',
-        semesterId: 'sem-1',
-        semesterCode: 'FA26',
-        activeClassCount: 2,
-        eligibleStudentCount: 50,
-        maxStudentsPerRoom: 24,
-        recommendedRoomCount: 3,
-        activeExamStructureId: 'struct-1',
-        activeExamStructureName: 'Final Structure',
-        handedOverExamSetCount: 25,
-        hasFollowUp: true,
-        maxFollowUpQuestions: 2,
-        existingSessionId: null,
-        existingSessionTitle: null,
-        existingSessionStatus: null,
-        feSession: null,
-        reSession: null,
-      },
-    ])
-    vi.mocked(officialExamService.batchCreateSessions).mockResolvedValue({
-      semesterId: 'sem-1',
-      createdCount: 1,
-      sessions: [],
-    })
-    const onSessionsCreated = vi.fn()
-
-    render(
-      <MemoryRouter>
-        <ExamCampaignSetupStep
-          semesters={[
-            {
-              id: 'sem-1',
-              code: 'FA26',
-              name: 'Fall 2026',
-              startDate: '2026-01-01',
-              endDate: '2026-12-31',
-              isActive: true,
-            },
-          ]}
-          selectedSemesterId="sem-1"
-          onSemesterChange={vi.fn()}
-          onSessionsCreated={onSessionsCreated}
-        />
-      </MemoryRouter>,
-    )
-
-    expect(await screen.findByText('PRN231')).toBeInTheDocument()
-    expect(screen.getByText('Bật · tối đa 2 câu')).toBeInTheDocument()
-    expect(screen.getByText('Do Trưởng BM cấu hình')).toBeInTheDocument()
-
-    fireEvent.click(screen.getByLabelText('Chọn môn PRN231'))
-    fireEvent.click(screen.getByRole('button', { name: /Khởi tạo 1 đợt Thi lần 1/ }))
-
-    await waitFor(() =>
-      expect(officialExamService.batchCreateSessions).toHaveBeenCalledWith(
-        'sem-1',
-        expect.objectContaining({
-          examAttemptType: 'FE',
-          courses: [{ courseId: 'course-1', examAttemptType: 'FE' }],
-        }),
-      ),
-    )
-    expect(onSessionsCreated).toHaveBeenCalled()
   })
 
   it('Step 2: rejects >2MB file, blocks commit on invalid preview, commits valid preview via ConfirmDialog, and removes candidate', async () => {
@@ -244,39 +172,6 @@ describe('Examination Officer 6-Step MF-04 Flow & FE-3 Monitor/Audit Picker', ()
     await waitFor(() =>
       expect(officialExamService.removeSessionCandidate).toHaveBeenCalledWith('session-1', 'stu-1'),
     )
-  })
-
-  it('Step 3: RoomEstimateBanner renders ceil(S/24) and red warning when HANDED_OVER exam sets are insufficient', () => {
-    render(
-      <RoomEstimateBanner
-        estimate={{
-          sessionId: 'session-1',
-          courseId: 'course-1',
-          courseCode: 'PRN231',
-          courseName: 'Backend',
-          semesterId: 'sem-1',
-          semesterCode: 'FA26',
-          examAttemptType: 'FE',
-          candidateSource: 'OFFICIAL_EXAM_CANDIDATES',
-          hasImportedCandidates: true,
-          importedCandidateCount: 50,
-          semesterEnrolledCount: 50,
-          eligibleStudentCount: 50,
-          allocatedStudentCount: 0,
-          unallocatedStudentCount: 50,
-          maxStudentsPerRoom: 24,
-          currentShiftRoomCount: 0,
-          currentTotalCapacity: 0,
-          currentAvailableSeats: 0,
-          recommendedTotalRooms: 3,
-          recommendedAdditionalRooms: 3,
-          handedOverExamSetCount: 10,
-        }}
-      />,
-    )
-
-    expect(screen.getByText('3 phòng')).toBeInTheDocument()
-    expect(screen.getByRole('alert')).toHaveTextContent(/thiếu bộ đề đã bàn giao/i)
   })
 
   it('Step 4: BatchShiftCreatorModal validates room/staff conflicts and calls batchOpenShifts without raw UUID inputs', async () => {

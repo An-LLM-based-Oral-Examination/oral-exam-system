@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { AlertTriangle, CheckCircle2, LoaderCircle, Shuffle } from 'lucide-react'
 import { officialExamService } from '@/services/officialExam.service'
 import type {
@@ -11,6 +11,7 @@ import { DialogFooter, FormDialog } from '@/design/overlays'
 import { ds } from '@/design/system'
 import { toast } from '@/components/common/toastStore'
 import { userMessage } from '@/lib/userMessage'
+import { DEFAULT_SHIFT_CAPACITY } from '@/lib/shiftCapacity'
 
 interface AutoAllocateWizardDialogProps {
   open: boolean
@@ -45,8 +46,14 @@ export function AutoAllocateWizardDialog({
   const [committing, setCommitting] = useState(false)
   const [showCommitConfirm, setShowCommitConfirm] = useState(false)
   const [error, setError] = useState('')
+  const dryRunPendingRef = useRef(false)
+  const commitPendingRef = useRef(false)
 
   const effectiveShiftIds = selectedShiftIds
+  const selectedShifts = useMemo(
+    () => scheduledShifts.filter((shift) => effectiveShiftIds.includes(shift.id)),
+    [effectiveShiftIds, scheduledShifts],
+  )
 
   const toggleShift = (shiftId: string) => {
     setSelectedShiftIds((current) =>
@@ -56,7 +63,16 @@ export function AutoAllocateWizardDialog({
   }
 
   const runDryRun = async () => {
-    if (runningDryRun || committing || effectiveShiftIds.length === 0) return
+    if (
+      dryRunPendingRef.current ||
+      commitPendingRef.current ||
+      runningDryRun ||
+      committing ||
+      effectiveShiftIds.length === 0
+    ) {
+      return
+    }
+    dryRunPendingRef.current = true
     setRunningDryRun(true)
     setError('')
     try {
@@ -70,12 +86,14 @@ export function AutoAllocateWizardDialog({
       setDryRunResult(null)
       setError(userMessage(dryRunError, 'Không thể chạy thử phân bổ phòng thi.'))
     } finally {
+      dryRunPendingRef.current = false
       setRunningDryRun(false)
     }
   }
 
   const executeCommit = async () => {
-    if (committing || effectiveShiftIds.length === 0) return
+    if (commitPendingRef.current || committing || effectiveShiftIds.length === 0) return
+    commitPendingRef.current = true
     setCommitting(true)
     setError('')
     try {
@@ -96,16 +114,65 @@ export function AutoAllocateWizardDialog({
       setError(message)
       toast.error(message)
     } finally {
+      commitPendingRef.current = false
       setCommitting(false)
     }
   }
 
+  const requiredSetsPerRoomEstimate = useMemo(() => {
+    if (dryRunResult) {
+      const peakRoomAfter = dryRunResult.shiftGroups.reduce((maxVal, group) => {
+        for (const room of group.rooms) {
+          if (room.totalAfter > maxVal) maxVal = room.totalAfter
+        }
+        return maxVal
+      }, 0)
+      if (peakRoomAfter > 0) return peakRoomAfter
+    }
+    if (!estimate || estimate.unallocatedStudentCount <= 0) return 0
+    if (selectedShifts.length === 0) {
+      return Math.min(estimate.maxStudentsPerRoom || DEFAULT_SHIFT_CAPACITY, estimate.unallocatedStudentCount)
+    }
+    const maxSelectedRoomSeats = Math.max(
+      ...selectedShifts.map((shift) => shift.maxSeats ?? DEFAULT_SHIFT_CAPACITY),
+    )
+    const distinctStartSlots = new Set(selectedShifts.map((shift) => shift.startTime)).size
+    const existingMaxOccupancy = Math.max(
+      ...selectedShifts.map((shift) => shift.assignedTicketsCount ?? 0),
+    )
+    if (distinctStartSlots <= 1) {
+      const projectedPerRoom = Math.ceil(
+        (selectedShifts.reduce((sum, shift) => sum + (shift.assignedTicketsCount ?? 0), 0) +
+          estimate.unallocatedStudentCount) /
+          selectedShifts.length,
+      )
+      return Math.min(maxSelectedRoomSeats, Math.max(existingMaxOccupancy, projectedPerRoom))
+    }
+    return Math.min(
+      maxSelectedRoomSeats,
+      existingMaxOccupancy + estimate.unallocatedStudentCount,
+    )
+  }, [dryRunResult, estimate, selectedShifts])
+
   const insufficientSetsWarning =
     assignHandedOverExamSets &&
     estimate !== null &&
-    estimate.unallocatedStudentCount > 0 &&
-    estimate.handedOverExamSetCount <
-      Math.min(estimate.maxStudentsPerRoom || 24, estimate.unallocatedStudentCount)
+    requiredSetsPerRoomEstimate > 0 &&
+    estimate.handedOverExamSetCount < requiredSetsPerRoomEstimate
+
+  const confirmSeatRangeText = useMemo(() => {
+    const capacities = (
+      dryRunResult
+        ? dryRunResult.shiftGroups.flatMap((group) => group.rooms.map((room) => room.maxSeats))
+        : selectedShifts.map((shift) => shift.maxSeats ?? DEFAULT_SHIFT_CAPACITY)
+    ).filter((seats) => Number.isFinite(seats) && seats > 0)
+    if (capacities.length === 0) return 'theo sức chứa từng phòng'
+    const minCap = Math.min(...capacities)
+    const maxCap = Math.max(...capacities)
+    return minCap === maxCap
+      ? `từ 1 đến ${maxCap}`
+      : `từ 1 đến tối đa ${maxCap} theo sức chứa từng phòng`
+  }, [dryRunResult, selectedShifts])
 
   return (
     <>
@@ -298,7 +365,7 @@ export function AutoAllocateWizardDialog({
           tone="warning"
           eyebrow="XÁC NHẬN CHIA PHÒNG NGẪU NHIÊN"
           title={`Phân bổ ${dryRunResult.newlyAllocatedCount} thí sinh vào phòng thi?`}
-          message="Hệ thống sẽ xếp thí sinh ngẫu nhiên vào các phòng, tự đánh số ghế từ 1 đến 24 và giữ nguyên toàn bộ vé đã xếp trước đó."
+          message={`Hệ thống sẽ xếp thí sinh ngẫu nhiên vào các phòng, tự đánh số ghế ${confirmSeatRangeText} và giữ nguyên toàn bộ vé đã xếp trước đó.`}
           confirmLabel="Xác nhận chia phòng"
           cancelLabel="Quay lại"
           pending={committing}

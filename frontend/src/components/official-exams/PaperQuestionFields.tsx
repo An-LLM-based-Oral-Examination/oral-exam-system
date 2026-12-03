@@ -7,6 +7,7 @@ import {
   ChevronRight,
   FilePenLine,
   ImagePlus,
+  Lock,
   Plus,
   Trash2,
 } from 'lucide-react'
@@ -18,20 +19,45 @@ import { fieldInvalidClass, fieldLabelClass } from '@/components/common/formFiel
 import { TextareaField } from '@/components/common/TextareaField'
 import { FilterDropMenu } from '@/components/common/FilterDropMenu'
 import { QuestionImage } from '@/components/question/QuestionImage'
+import { QuestionAudioStimulusField } from './QuestionAudioStimulusField'
+import { QuestionSubItemsEditor } from './QuestionSubItemsEditor'
 import { roundWeight } from '@/lib/questionValidation'
 import { extractClipboardImageFile, useDocumentImagePaste } from '@/lib/questionImageClipboard'
+import {
+  getArchetypeMeta,
+  getGradingModeMeta,
+  normalizeQuestionArchetype,
+  parseAuthoringConfig,
+} from '@/lib/mf04V4Archetypes'
 import { questionService } from '@/services/question.service'
 import { preparationError } from '@/lib/examPreparation'
 import {
-  questionErrors,
   bloomOptions,
+  formatSectionHeading,
+  questionErrors,
+  slotRequiresAudio,
+  slotToConstraints,
   type PaperQuestionDraft,
   type QuestionSlot,
 } from '@/lib/examPaperAuthoring'
 import type { CourseClo } from '@/types/courseClo.types'
 import type { BloomLevel } from '@/types/rubric.types'
 
+const NON_NEGATIVE_INT_PATTERN = /^\d*$/
+const BLOCKED_INTEGER_KEYS = new Set(['-', '+', '.', ',', 'e', 'E'])
+
+function buildWritingConfigJson(minRaw: string, maxRaw: string): string | null {
+  const minTrim = minRaw.trim()
+  const maxTrim = maxRaw.trim()
+  if (!minTrim && !maxTrim) return null
+  const config: Record<string, number> = {}
+  if (minTrim && /^\d+$/.test(minTrim)) config.minWords = Number(minTrim)
+  if (maxTrim && /^\d+$/.test(maxTrim)) config.maxWords = Number(maxTrim)
+  return Object.keys(config).length > 0 ? JSON.stringify(config) : null
+}
+
 export function PaperQuestionFields({
+  courseId,
   slot,
   index,
   clos,
@@ -42,6 +68,7 @@ export function PaperQuestionFields({
   onUploading,
   onClear,
 }: {
+  courseId?: string
   slot: QuestionSlot
   index: number
   clos: CourseClo[]
@@ -55,8 +82,34 @@ export function PaperQuestionFields({
   const q = slot.question
   const readOnly = q.origin === 'bank'
   const canEditImage = q.origin === 'manual'
+  const slotConstraints = slotToConstraints(slot)
+  const resolvedArchetype = normalizeQuestionArchetype(slot.archetypeCode ?? q.archetypeCode)
+  const archetypeMeta = getArchetypeMeta(resolvedArchetype)
+  const requiresAudio = slotRequiresAudio(slot)
+  const showAudioField =
+    requiresAudio ||
+    resolvedArchetype === 'STIMULUS_MULTI_ORAL' ||
+    Boolean(q.audioObjectKey || q.hasAudio)
+  const slotMinItems =
+    slot.minSubItems ??
+    (resolvedArchetype === 'STIMULUS_MULTI_ORAL' || resolvedArchetype === 'AUDIO_PROMPT_ORAL'
+      ? 1
+      : 0)
+  const slotMaxItems =
+    slot.maxSubItems ??
+    (resolvedArchetype === 'STIMULUS_MULTI_ORAL' || resolvedArchetype === 'AUDIO_PROMPT_ORAL'
+      ? 20
+      : 0)
+  const showSubItemsEditor = slotMaxItems > 0 || (q.items?.length ?? 0) > 0
+  const showWritingConfig =
+    resolvedArchetype === 'TEXT_WRITING' || Boolean(q.authoringConfigJson?.trim())
+  const parsedWritingConfig = parseAuthoringConfig(q.authoringConfigJson)
+  const minWordsValue =
+    parsedWritingConfig.minWords != null ? String(parsedWritingConfig.minWords) : ''
+  const maxWordsValue =
+    parsedWritingConfig.maxWords != null ? String(parsedWritingConfig.maxWords) : ''
   const [touchedFields, setTouchedFields] = useState<Record<string, boolean>>({})
-  const validation = questionErrors(q, clos)
+  const validation = questionErrors(q, clos, slot.targetCloId, slot.bloomLevel, slotConstraints)
   const errors = {
     ...Object.fromEntries(Object.entries(validation).filter(([key]) => touchedFields[key])),
     ...submittedErrors,
@@ -67,8 +120,18 @@ export function PaperQuestionFields({
   const pasteScopeRef = useRef<HTMLElement>(null)
   const isUploadingRef = useRef(false)
   const [imageError, setImageError] = useState('')
-  const update = (patch: Partial<PaperQuestionDraft>) =>
+  const update = (patch: Partial<PaperQuestionDraft>) => {
+    if (readOnly) return
     onChange({ ...q, ...patch, persisted: false })
+  }
+  const pinnedClo = slot.targetCloId ? clos.find((c) => c.id === slot.targetCloId) : undefined
+  const requiredCloLabel = slot.targetCloCode ?? pinnedClo?.cloCode ?? null
+  const cloOptions = pinnedClo ? [pinnedClo] : clos
+  const cloLocked =
+    readOnly || busy || Boolean(slot.targetCloId && pinnedClo && q.cloId === slot.targetCloId)
+  const pinnedBloom = slot.bloomLevel ?? null
+  const availableBloomOptions = pinnedBloom ? [pinnedBloom] : bloomOptions
+  const bloomLocked = readOnly || busy || Boolean(pinnedBloom && q.bloomLevel === pinnedBloom)
   const clo = clos.find((c) => c.id === q.cloId)
   async function upload(file?: File) {
     if (!file || !canEditImage || busy || isUploadingRef.current) return
@@ -111,6 +174,60 @@ export function PaperQuestionFields({
       <div className="flex flex-wrap items-center gap-2">
         <h3 className="text-lg font-bold text-[#0F2854]">Câu {index + 1}</h3>
         <QuestionDifficultyBadge difficulty={slot.difficulty} />
+        {slot.sectionTitle && (
+          <span className={ds.infoChip}>
+            {formatSectionHeading(slot.sectionOrderIndex, slot.sectionTitle)}
+          </span>
+        )}
+        {slot.questionTypeName && (
+          <span className="inline-flex items-center rounded-full border border-[#9EB7D2] bg-[#E7F3FB] px-2.5 py-0.5 text-xs font-bold text-[#1C4D8D]">
+            {slot.questionTypeName}
+          </span>
+        )}
+        {!archetypeMeta.isSimpleStandard && (
+          <span className={ds.infoChip}>{archetypeMeta.shortLabel}</span>
+        )}
+        {slot.gradingMode && slot.gradingMode !== 'TRANSCRIPT_RUBRIC' && (
+          <span className={ds.mutedChip}>{getGradingModeMeta(slot.gradingMode).shortLabel}</span>
+        )}
+        {typeof slot.prepSeconds === 'number' && slot.prepSeconds > 0 && (
+          <span className={ds.mutedChip}>Chuẩn bị {slot.prepSeconds}s</span>
+        )}
+        {typeof slot.durationSeconds === 'number' && slot.durationSeconds > 0 && (
+          <span className={ds.mutedChip}>Thời lượng {slot.durationSeconds}s</span>
+        )}
+        {requiresAudio && (
+          <span className={ds.infoChip}>Audio tối đa {slot.maxAudioPlays} lượt</span>
+        )}
+        {slot.allowNotepad && <span className={ds.mutedChip}>Bảng nháp</span>}
+        {!archetypeMeta.isSimpleStandard && slot.keepStimulusVisible === false && (
+          <span className="inline-flex items-center rounded-full border border-[#efd092] bg-[#fff7e6] px-2.5 py-0.5 text-xs font-bold text-[#94600e]">
+            Ẩn ngữ liệu khi trả lời
+          </span>
+        )}
+        {!archetypeMeta.isSimpleStandard &&
+          ((slot.prepSeconds ?? 0) > 0 || slot.maxAudioPlays != null) &&
+          slot.keepStimulusVisible !== false && (
+            <span className={ds.mutedChip}>Giữ ngữ liệu</span>
+          )}
+        {slot.contextSourceGlobalOrderIndex != null && (
+          <span className={ds.infoChip}>
+            Đối chiếu Câu {slot.contextSourceGlobalOrderIndex}
+          </span>
+        )}
+        {slot.targetCloId && (
+          <span className="inline-flex items-center rounded-full border border-[#9EB7D2] bg-[#F4FBFD] px-2.5 py-0.5 text-xs font-bold text-[#1C4D8D]">
+            CLO bắt buộc: {requiredCloLabel ?? 'Theo Khung đề'}
+          </span>
+        )}
+        {pinnedBloom && (
+          <span className="inline-flex items-center rounded-full border border-[#9EB7D2] bg-[#F4FBFD] px-2.5 py-0.5 text-xs font-bold text-[#1C4D8D]">
+            Bloom bắt buộc: {pinnedBloom}
+          </span>
+        )}
+        {typeof slot.maxPoints === 'number' && (
+          <span className={ds.successChip}>Trọng số {slot.maxPoints.toFixed(2)} đ</span>
+        )}
         <span className={ds.infoChip}>
           {readOnly
             ? 'Từ ngân hàng · Chỉ đọc'
@@ -141,6 +258,16 @@ export function PaperQuestionFields({
         onStepChange={onStep}
       />
       <fieldset disabled={busy} className="min-w-0 space-y-3 disabled:opacity-70">
+        {readOnly && (!archetypeMeta.isSimpleStandard || showAudioField || showSubItemsEditor || showWritingConfig) && (
+          <div className="flex items-start gap-2 rounded-xl border border-[#CBD8E6] bg-[#F4FBFD] px-3 py-2 text-xs text-[#1E3A5F]">
+            <Lock className="mt-0.5 size-3.5 shrink-0 text-[#1C4D8D]" aria-hidden="true" />
+            <span>
+              <strong>Khóa cứng câu hỏi Ngân hàng:</strong> Ngữ liệu, tệp âm thanh, danh sách câu
+              hỏi con và Barem Rubric chỉ đọc. Nếu muốn chỉnh sửa, hãy xóa khỏi vị trí này để soạn
+              thủ công.
+            </span>
+          </div>
+        )}
         {slot.step === 1 ? (
           <>
             <div
@@ -150,22 +277,30 @@ export function PaperQuestionFields({
               )}
             >
               <div className="min-w-0">
-                <p className={fieldLabelClass(Boolean(errors.cloId))}>Chuẩn đầu ra (CLO)</p>
+                <p className={fieldLabelClass(Boolean(errors.cloId))}>
+                  Chuẩn đầu ra (CLO)
+                  {slot.targetCloId && requiredCloLabel ? ` · Bắt buộc ${requiredCloLabel}` : ''}
+                </p>
                 <FilterDropMenu
                   label="CLO của câu hỏi"
                   value={q.cloId}
-                  options={clos.map((c) => ({
+                  options={cloOptions.map((c) => ({
                     value: c.id,
                     label: `${c.cloCode} — ${c.description}`,
                   }))}
                   onChange={(value) => update({ cloId: value })}
-                  disabled={readOnly || busy}
+                  disabled={cloLocked}
                   className="mt-1.5 w-full"
                   wrapOptions
                   invalid={Boolean(errors.cloId)}
                   menuMinWidth={0}
                 />
                 <FieldError message={errors.cloId} />
+                {slot.targetCloId && pinnedClo && (
+                  <p className="mt-1.5 text-xs font-semibold text-[#1C4D8D]">
+                    Vị trí này được Khung đề khóa cố định theo {pinnedClo.cloCode}.
+                  </p>
+                )}
                 {clo && (
                   <p className="mt-1.5 text-xs text-[#1E3A5F]">
                     Bloom mục tiêu của CLO:{' '}
@@ -175,18 +310,26 @@ export function PaperQuestionFields({
                 )}
               </div>
               <div className="min-w-0">
-                <p className={fieldLabelClass(Boolean(errors.bloomLevel))}>Bloom của câu hỏi</p>
+                <p className={fieldLabelClass(Boolean(errors.bloomLevel))}>
+                  Bloom của câu hỏi
+                  {pinnedBloom ? ` · Bắt buộc ${pinnedBloom}` : ''}
+                </p>
                 <FilterDropMenu
                   invalid={Boolean(errors.bloomLevel)}
                   label="Bloom câu hỏi"
                   value={q.bloomLevel}
-                  options={bloomOptions.map((value) => ({ value, label: value }))}
+                  options={availableBloomOptions.map((value) => ({ value, label: value }))}
                   onChange={(value) => update({ bloomLevel: value as BloomLevel })}
-                  disabled={readOnly || busy}
+                  disabled={bloomLocked}
                   className="mt-1.5 w-full"
                   menuMinWidth={0}
                 />
                 <FieldError message={errors.bloomLevel} />
+                {pinnedBloom && (
+                  <p className="mt-1.5 text-xs font-semibold text-[#1C4D8D]">
+                    Vị trí này được Khung đề khóa cố định bậc Bloom {pinnedBloom}.
+                  </p>
+                )}
               </div>
             </div>
             <section
@@ -298,6 +441,113 @@ export function PaperQuestionFields({
                   error={errors.imageDescription}
                 />
               )}
+              {showAudioField && (
+                <QuestionAudioStimulusField
+                  courseId={courseId}
+                  questionId={q.id}
+                  audioObjectKey={q.audioObjectKey ?? null}
+                  initialPreviewUrl={q.audioPreviewUrl ?? null}
+                  required={requiresAudio}
+                  maxAudioPlays={slot.maxAudioPlays ?? null}
+                  readOnly={readOnly}
+                  disabled={busy}
+                  error={errors.audioObjectKey}
+                  onUploading={onUploading}
+                  onChange={({ audioObjectKey, previewUrl }) => {
+                    touch('audioObjectKey')
+                    update({
+                      audioObjectKey,
+                      audioPreviewUrl: previewUrl ?? null,
+                      hasAudio: Boolean(audioObjectKey),
+                    })
+                  }}
+                />
+              )}
+              {showSubItemsEditor && (
+                <QuestionSubItemsEditor
+                  items={q.items ?? []}
+                  minItems={slotMinItems}
+                  maxItems={Math.max(slotMinItems, slotMaxItems || 20)}
+                  slotMaxPoints={slot.maxPoints ?? null}
+                  readOnly={readOnly}
+                  disabled={busy}
+                  errors={errors}
+                  onChange={(nextItems) => {
+                    touch('items')
+                    update({ items: nextItems })
+                  }}
+                />
+              )}
+              {showWritingConfig && (
+                <div className="space-y-2 rounded-xl border border-[#9EB7D2] bg-[#F8FBFE] p-3">
+                  <p className={fieldLabelClass(Boolean(errors.authoringConfig))}>
+                    Giới hạn số từ bài viết (tùy chọn)
+                  </p>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <label className="block min-w-0">
+                      <span className="text-xs font-semibold text-[#1E3A5F]">
+                        Số từ tối thiểu (minWords)
+                      </span>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        pattern="[0-9]*"
+                        value={minWordsValue}
+                        readOnly={readOnly}
+                        disabled={busy || readOnly}
+                        aria-label="Số từ tối thiểu"
+                        placeholder="Ví dụ: 150"
+                        onBlur={() => touch('authoringConfig')}
+                        onKeyDown={(e) => {
+                          if (BLOCKED_INTEGER_KEYS.has(e.key)) e.preventDefault()
+                        }}
+                        onChange={(e) => {
+                          const nextRaw = e.target.value.trim()
+                          if (!NON_NEGATIVE_INT_PATTERN.test(nextRaw)) return
+                          update({
+                            authoringConfigJson: buildWritingConfigJson(nextRaw, maxWordsValue),
+                          })
+                        }}
+                        className={cn(
+                          'mt-1 min-h-9 w-full rounded-xl border border-[#4988C4] bg-white px-3 text-xs text-[#0F2854] outline-none focus:ring-2 focus:ring-[#4988C4]/30 disabled:bg-[#F4F8FC]',
+                          errors.authoringConfig && fieldInvalidClass,
+                        )}
+                      />
+                    </label>
+                    <label className="block min-w-0">
+                      <span className="text-xs font-semibold text-[#1E3A5F]">
+                        Số từ tối đa (maxWords)
+                      </span>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        pattern="[0-9]*"
+                        value={maxWordsValue}
+                        readOnly={readOnly}
+                        disabled={busy || readOnly}
+                        aria-label="Số từ tối đa"
+                        placeholder="Ví dụ: 300"
+                        onBlur={() => touch('authoringConfig')}
+                        onKeyDown={(e) => {
+                          if (BLOCKED_INTEGER_KEYS.has(e.key)) e.preventDefault()
+                        }}
+                        onChange={(e) => {
+                          const nextRaw = e.target.value.trim()
+                          if (!NON_NEGATIVE_INT_PATTERN.test(nextRaw)) return
+                          update({
+                            authoringConfigJson: buildWritingConfigJson(minWordsValue, nextRaw),
+                          })
+                        }}
+                        className={cn(
+                          'mt-1 min-h-9 w-full rounded-xl border border-[#4988C4] bg-white px-3 text-xs text-[#0F2854] outline-none focus:ring-2 focus:ring-[#4988C4]/30 disabled:bg-[#F4F8FC]',
+                          errors.authoringConfig && fieldInvalidClass,
+                        )}
+                      />
+                    </label>
+                  </div>
+                  <FieldError message={errors.authoringConfig} />
+                </div>
+              )}
               <label className="block min-w-0">
                 <span
                   className={cn(
@@ -374,6 +624,21 @@ export function PaperQuestionFields({
                   <h4 className="text-xs font-bold text-[#0F2854]">Đáp án mẫu</h4>
                   <p className="text-sm whitespace-pre-wrap text-[#0F2854]">{q.sampleAnswer}</p>
                 </div>
+                {(q.items?.length ?? 0) > 0 && (
+                  <div className="space-y-1 rounded-lg border border-[#CBD8E6] bg-[#F8FBFD] p-2.5">
+                    <h4 className="text-xs font-bold text-[#0F2854]">
+                      Câu hỏi con ({q.items?.length})
+                    </h4>
+                    <ol className="list-decimal space-y-1 pl-4 text-xs text-[#1E3A5F]">
+                      {(q.items ?? []).map((item, itemIdx) => (
+                        <li key={item.id ?? item.localId ?? itemIdx}>
+                          <strong className="text-[#0F2854]">{item.promptText}</strong> (trọng số{' '}
+                          {item.internalWeight})
+                        </li>
+                      ))}
+                    </ol>
+                  </div>
+                )}
               </div>
             </details>
             <section

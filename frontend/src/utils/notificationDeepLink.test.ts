@@ -80,6 +80,19 @@ describe('resolveNotificationRoute (multi-role)', () => {
       ),
     ).toBe(`/department-head/exam-structures/${sessionId}`)
 
+    const courseId = '00000000-0000-4000-8000-000000000050'
+    expect(
+      resolveNotificationRoute(
+        notification({
+          type: 'EXAM_SET_SUBMITTED',
+          relatedEntityName: 'course',
+          relatedEntityId: courseId,
+          metadata: { sessionId: null, courseId },
+        }),
+        'DepartmentHead',
+      ),
+    ).toBe(`/department-head/courses/${courseId}?tab=exam-bank`)
+
     expect(
       resolveNotificationRoute(
         notification({
@@ -121,6 +134,47 @@ describe('resolveNotificationRoute (multi-role)', () => {
         'Instructor',
       ),
     ).toBe('/lecturer/question-bank')
+
+    expect(
+      resolveNotificationRoute(
+        notification({
+          type: 'EXAM_SET_CHANGES_REQUESTED',
+          metadata: { sessionId, assignmentId },
+        }),
+        'Instructor',
+      ),
+    ).toBe(`/lecturer/exam-authoring/${sessionId}/${assignmentId}`)
+
+    expect(
+      resolveNotificationRoute(
+        notification({
+          type: 'EXAM_SET_RETURNED_FOR_REVISION',
+          metadata: { sessionId, assignmentId },
+        }),
+        'Instructor',
+      ),
+    ).toBe(`/lecturer/exam-authoring/${sessionId}/${assignmentId}`)
+
+    expect(
+      resolveNotificationRoute(
+        notification({
+          type: 'EXAM_AUTHORING_ASSIGNMENT_REMOVED',
+          metadata: { sessionId, assignmentId },
+        }),
+        'Instructor',
+      ),
+    ).toBe('/lecturer/exam-authoring')
+
+    expect(
+      resolveNotificationRoute(
+        notification({
+          type: 'APPEAL_ASSIGNED',
+          relatedEntityName: 'AppealRequest',
+          relatedEntityId: appealId,
+        }),
+        'Instructor',
+      ),
+    ).toBe(`/lecturer/appeals/${appealId}`)
   })
 
   it('routes ExaminationOfficer handover & appeal notifications cleanly and ignores unsafe metadata', () => {

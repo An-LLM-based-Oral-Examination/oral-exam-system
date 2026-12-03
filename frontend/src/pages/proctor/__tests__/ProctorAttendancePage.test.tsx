@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ProctorAttendancePage } from '../ProctorAttendancePage'
 import { proctorService } from '@/services/proctor.service'
 import { officialExamService } from '@/services/officialExam.service'
+import type { ProctorSeatItem } from '@/types/proctor.types'
 import { useAuth } from '@/hooks/useAuth'
 import { useAntiCheatHub } from '@/hooks/useAntiCheatHub'
 
@@ -246,7 +247,7 @@ describe('ProctorAttendancePage — Shift Dropdown, 4x6 Grid, BYOD Device & Real
     expect(getShiftAttendance).toHaveBeenCalledTimes(2)
   })
 
-  it('requires at least 10 characters for suspendReason before calling suspendTicket', async () => {
+  it('does not expose EO ticket suspension controls on ProctorAttendancePage', async () => {
     mockUseAuth.mockReturnValue({
       user: {
         id: 'eo-1',
@@ -276,16 +277,57 @@ describe('ProctorAttendancePage — Shift Dropdown, 4x6 Grid, BYOD Device & Real
     const shiftSelect = await screen.findByLabelText('Chọn ca thi')
     await screen.findByRole('option', { name: /Ca mặc định 24/ })
     fireEvent.change(shiftSelect, { target: { value: 'shift-24' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Tải sơ đồ ca thi' }))
 
     const seat1Button = await screen.findByRole('button', { name: /#01/i })
     fireEvent.click(seat1Button)
 
-    const reasonInput = screen.getByLabelText(/Lý do đình chỉ vé thi/i)
-    fireEvent.change(reasonInput, { target: { value: '123456789' } })
-    fireEvent.click(screen.getByRole('button', { name: /Đình chỉ vé/i }))
-
-    expect(await screen.findByText('Lý do đình chỉ cần ít nhất 10 ký tự.')).toBeInTheDocument()
+    expect(screen.queryByLabelText(/Lý do đình chỉ vé thi/i)).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Đình chỉ vé/i })).not.toBeInTheDocument()
     expect(proctorService.suspendTicket).not.toHaveBeenCalled()
+  })
+
+  it('shows retry alert when getShifts fails and recovers on clicking Thử lại', async () => {
+    getShifts.mockRejectedValueOnce(new Error('Network offline'))
+    render(<ProctorAttendancePage />)
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toBeInTheDocument()
+    const retryButton = screen.getByRole('button', { name: /Thử lại/i })
+    expect(retryButton).toBeEnabled()
+
+    fireEvent.click(retryButton)
+    expect(await screen.findByRole('option', { name: /Ca sáng Lab 201/ })).toBeInTheDocument()
+    expect(getShifts).toHaveBeenCalledTimes(2)
+  })
+
+  it('disables attendance and seat change controls when selected ticket is SUBMITTED', async () => {
+    const seats: ProctorSeatItem[] = createSeats(24).map((seat) =>
+      seat.seatNumber === 1 ? { ...seat, status: 'SUBMITTED', isCheckedIn: true } : seat,
+    )
+    getShiftAttendance.mockResolvedValue({
+      shiftId: 'shift-24',
+      shiftName: 'Ca mặc định 24',
+      roomLab: 'Lab 202',
+      shiftStatus: 'IN_PROGRESS',
+      startTime: '2026-11-20T10:00:00.000Z',
+      endTime: '2026-11-20T11:30:00.000Z',
+      totalSeats: 24,
+      assignedTicketsCount: 1,
+      checkedInCount: 1,
+      inProgressCount: 0,
+      submittedCount: 1,
+      suspendedCount: 0,
+      seats,
+    })
+
+    render(<ProctorAttendancePage />)
+    const shiftSelect = await screen.findByLabelText('Chọn ca thi')
+    await screen.findByRole('option', { name: /Ca mặc định 24/ })
+    fireEvent.change(shiftSelect, { target: { value: 'shift-24' } })
+
+    fireEvent.click(await screen.findByRole('button', { name: /#01/i }))
+    expect(screen.getByRole('button', { name: /Điểm danh có mặt/i })).toBeDisabled()
+    expect(screen.getByRole('button', { name: /Ghi vắng/i })).toBeDisabled()
+    expect(screen.getByRole('button', { name: /Đổi ghế/i })).toBeDisabled()
   })
 })

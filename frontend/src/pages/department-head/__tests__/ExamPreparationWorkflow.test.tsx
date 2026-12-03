@@ -12,7 +12,10 @@ import { examPreparationService as service } from '@/services/examPreparation.se
 import { officialExamService } from '@/services/officialExam.service'
 import { classService } from '@/services/class.service'
 import { courseCloService } from '@/services/courseClo.service'
+import { courseQuestionTypeService } from '@/services/courseQuestionType.service'
 import { lecturerAssignmentService } from '@/services/lecturerAssignment.service'
+import { officialBlueprintService } from '@/services/officialBlueprint.service'
+import type { CourseQuestionTypeDto, OfficialBlueprintDto } from '@/types/mf04V3.types'
 const auth = vi.hoisted(() => ({ role: 'DepartmentHead' }))
 vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ user: { id: 'head', role: auth.role } }) }))
 vi.mock('@/services/examPreparation.service', () => ({
@@ -35,6 +38,7 @@ vi.mock('@/services/examPreparation.service', () => ({
     deleteAssignment: vi.fn(),
     handOver: vi.fn(),
     createSamplePaper: vi.fn(),
+    updateSamplePaper: vi.fn(),
     deleteSamplePaper: vi.fn(),
     getBankCurationCandidates: vi.fn(),
     decideBankCuration: vi.fn(),
@@ -63,8 +67,29 @@ vi.mock('@/services/class.service', () => ({ classService: { listSemesters: vi.f
 vi.mock('@/services/courseClo.service', () => ({
   courseCloService: { getManagedCourses: vi.fn(), list: vi.fn() },
 }))
+vi.mock('@/services/courseQuestionType.service', () => ({
+  courseQuestionTypeService: {
+    list: vi.fn(),
+    create: vi.fn(),
+    update: vi.fn(),
+    remove: vi.fn(),
+  },
+}))
+vi.mock('@/services/officialBlueprint.service', () => ({
+  officialBlueprintService: {
+    getActive: vi.fn(),
+    save: vi.fn(),
+    listVersions: vi.fn(),
+    getVersion: vi.fn(),
+  },
+}))
 vi.mock('@/services/lecturerAssignment.service', () => ({
-  lecturerAssignmentService: { offerings: vi.fn(), assignments: vi.fn() },
+  lecturerAssignmentService: {
+    offerings: vi.fn(),
+    assignments: vi.fn(),
+    search: vi.fn(),
+    sync: vi.fn(),
+  },
 }))
 const base = '/department-head/exam-structures'
 const blueprint: ExamBlueprint = {
@@ -76,6 +101,124 @@ const blueprint: ExamBlueprint = {
   mediumCount: 1,
   hardCount: 1,
   cloIds: ['clo'],
+}
+const questionTypes: CourseQuestionTypeDto[] = [
+  {
+    id: 'qt-theory',
+    courseId: 'course',
+    code: 'THEORY',
+    name: 'Lý thuyết nền tảng',
+    description: null,
+    displayOrder: 1,
+    isActive: true,
+    usageCount: 3,
+    createdBy: 'head',
+    createdAt: '2026-01-01T00:00:00Z',
+    updatedAt: '2026-01-01T00:00:00Z',
+  },
+  {
+    id: 'qt-case',
+    courseId: 'course',
+    code: 'CASE',
+    name: 'Tình huống thực tế',
+    description: null,
+    displayOrder: 2,
+    isActive: true,
+    usageCount: 1,
+    createdBy: 'head',
+    createdAt: '2026-01-01T00:00:00Z',
+    updatedAt: '2026-01-01T00:00:00Z',
+  },
+]
+const officialBlueprintV3: OfficialBlueprintDto = {
+  id: 'structure',
+  courseId: 'course',
+  courseCode: 'PRN231',
+  name: 'Khung đề thi thật PRN231',
+  structureKind: 'OFFICIAL',
+  version: 2,
+  parentStructureId: null,
+  totalQuestions: 3,
+  easyCount: 1,
+  mediumCount: 1,
+  hardCount: 1,
+  durationMinutes: 30,
+  requiredSetCount: 2,
+  isActive: true,
+  isReferenced: true,
+  createdBy: 'head',
+  createdAt: '2026-11-15T08:00:00Z',
+  sections: [
+    {
+      id: 'sec-1',
+      orderIndex: 1,
+      title: 'Lý thuyết nền tảng',
+      description: 'Trình bày khái niệm cốt lõi',
+      durationMinutes: 12,
+      slots: [
+        {
+          id: 'slot-1',
+          sectionId: 'sec-1',
+          slotOrderInSection: 1,
+          globalOrderIndex: 1,
+          questionTypeId: 'qt-theory',
+          questionTypeName: 'Lý thuyết nền tảng',
+          cloId: 'clo',
+          cloCode: 'CLO1',
+          difficulty: 'easy',
+          bloomLevel: 'Understand',
+          maxPoints: 3.5,
+          inputMode: 'VoiceOnly',
+          transcriptBufferSeconds: null,
+          hasFollowUp: false,
+          maxFollowUpQuestions: 0,
+        },
+      ],
+    },
+    {
+      id: 'sec-2',
+      orderIndex: 2,
+      title: 'Phân tích tình huống',
+      description: null,
+      durationMinutes: 18,
+      slots: [
+        {
+          id: 'slot-2',
+          sectionId: 'sec-2',
+          slotOrderInSection: 1,
+          globalOrderIndex: 2,
+          questionTypeId: 'qt-case',
+          questionTypeName: 'Tình huống thực tế',
+          cloId: null,
+          cloCode: null,
+          difficulty: 'medium',
+          bloomLevel: null,
+          maxPoints: 3.0,
+          inputMode: 'VoiceWithTranscriptEdit',
+          transcriptBufferSeconds: 60,
+          hasFollowUp: true,
+          maxFollowUpQuestions: 2,
+        },
+        {
+          id: 'slot-3',
+          sectionId: 'sec-2',
+          slotOrderInSection: 2,
+          globalOrderIndex: 3,
+          questionTypeId: 'qt-case',
+          questionTypeName: 'Tình huống thực tế',
+          cloId: 'clo',
+          cloCode: 'CLO1',
+          difficulty: 'hard',
+          bloomLevel: 'Analyze',
+          maxPoints: 3.5,
+          inputMode: 'VoiceWithTranscriptEdit',
+          transcriptBufferSeconds: 90,
+          hasFollowUp: true,
+          maxFollowUpQuestions: 2,
+        },
+      ],
+    },
+  ],
 }
 const clos = [
   {
@@ -224,7 +367,13 @@ beforeEach(() => {
   vi.mocked(service.assign).mockResolvedValue({ id: 'new-assignment' })
   vi.mocked(service.updateAssignment).mockResolvedValue({ id: 'assignment' })
   vi.mocked(service.deleteAssignment).mockResolvedValue(undefined)
-  vi.mocked(service.handOver).mockResolvedValue({})
+  vi.mocked(service.handOver).mockResolvedValue({
+    sessionId: 'session-1',
+    handedOverCount: 1,
+    totalActiveHandedOverCount: 1,
+    handedOverSets: [],
+    reuseWarnings: [],
+  })
   vi.mocked(service.decide).mockImplementation(async (id, decision, notes) => {
     stored = stored.map((p) =>
       p.id === id
@@ -271,6 +420,10 @@ beforeEach(() => {
     { id: 'course', code: 'PRN231', name: 'Backend Development' },
   ])
   vi.mocked(courseCloService.list).mockResolvedValue(clos)
+  vi.mocked(courseQuestionTypeService.list).mockResolvedValue(structuredClone(questionTypes))
+  vi.mocked(officialBlueprintService.getVersion).mockResolvedValue(
+    structuredClone(officialBlueprintV3),
+  )
   vi.mocked(lecturerAssignmentService.offerings).mockResolvedValue([
     {
       courseOfferingId: 'offering',
@@ -596,17 +749,40 @@ describe('Chuẩn bị đề thi trưởng bộ môn', () => {
     await waitFor(() => expect(service.updateReuse).toHaveBeenCalledWith('session', 40))
     expect(service.configure).not.toHaveBeenCalled()
   })
-  it('does not show old feedback on a pending paper and disables editing after handover', async () => {
+  it('does not show old feedback on a pending paper and disables editing after session closes, while allowing supplemental review when session is still scheduled', async () => {
     stored[0].reviewNotes = 'Phản hồi cũ'
     vi.mocked(service.list).mockResolvedValue([
       { ...preparation, status: 'HANDED_OVER', handedOverAt: '2026-11-24T00:00:00Z' },
+    ])
+    // While session is still scheduled (MF-04 v3), TBM can still review supplemental sets
+    mount()
+    fireEvent.click(await screen.findByRole('button', { name: 'Xem bộ đề DE-01' }))
+    expect(screen.queryByText('Phản hồi cũ')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Duyệt bộ đề' })).toBeInTheDocument()
+    expect(screen.getByText(/Đã bàn giao \d{2}:\d{2}/)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /Bàn giao \(/ })).toBeNull()
+    cleanup()
+
+    // Once session is no longer scheduled (e.g. completed), review editing is locked
+    vi.mocked(officialExamService.getSessions).mockResolvedValue([
+      {
+        id: 'session',
+        courseId: 'course',
+        semesterId: 'term',
+        title: preparation.title,
+        examDate: '2099-12-31',
+        examAttemptType: 'FE',
+        hasFollowUp: false,
+        maxFollowUpQuestions: 2,
+        examInputMode: 'VoiceWithTranscriptEdit',
+        transcriptBufferSeconds: 60,
+        status: 'completed',
+      },
     ])
     mount()
     fireEvent.click(await screen.findByRole('button', { name: 'Xem bộ đề DE-01' }))
     expect(screen.queryByText('Phản hồi cũ')).toBeNull()
     expect(screen.queryByRole('button', { name: 'Duyệt bộ đề' })).toBeNull()
-    expect(screen.getByText(/Đã bàn giao \d{2}:\d{2}/)).toBeTruthy()
-    expect(screen.queryByRole('button', { name: /Bàn giao \(/ })).toBeNull()
   })
   it('counts only approved papers under the current blueprint toward delivery', async () => {
     stored[0].status = 'OFFICIAL'
@@ -797,7 +973,7 @@ describe('Chuẩn bị đề thi trưởng bộ môn', () => {
     expect(screen.getByRole('button', { name: 'Giao soạn đề' })).toBeDisabled()
   })
 
-  it('uses clean 2-tab Hai layout without overlapping header buttons and updates blueprint + follow-up in place', async () => {
+  it('uses clean 2-tab Hai layout and opens read-only Official Blueprint v3 dialog linking to course blueprint tab', async () => {
     stored = []
     vi.mocked(service.list).mockResolvedValue([
       {
@@ -805,118 +981,62 @@ describe('Chuẩn bị đề thi trưởng bộ môn', () => {
         assignments: preparation.assignments.map((a) => ({ ...a, pending: 0 })),
       },
     ])
-    vi.mocked(service.configure).mockResolvedValue({
-      structureId: 'structure',
-      updatedInPlace: true,
-    })
-    vi.mocked(officialExamService.configureFollowUp).mockResolvedValue({
-      id: 'session',
-      courseId: 'course',
-      semesterId: 'term',
-      title: preparation.title,
-      examDate: '2099-12-31',
-      examAttemptType: 'FE',
-      hasFollowUp: true,
-      maxFollowUpQuestions: 4,
-      examInputMode: 'VoiceWithTranscriptEdit',
-      transcriptBufferSeconds: 60,
-      status: 'scheduled',
-    })
     mount(`${base}/session`)
     expect(await screen.findByRole('tab', { name: 'Bộ đề' })).toHaveAttribute('aria-selected', 'true')
     expect(screen.getByRole('tab', { name: 'Phân công' })).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Giao giảng viên soạn đề' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Câu hỏi phụ' })).toBeNull()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Xem cấu trúc' }))
-    const viewDialog = await screen.findByRole('dialog', { name: 'Cấu trúc đề thi' })
-    fireEvent.click(within(viewDialog).getByRole('button', { name: 'Chỉnh sửa cấu trúc' }))
-    const dialog = await screen.findByRole('dialog', { name: 'Cấu hình đề thi' })
-    fireEvent.click(within(dialog).getByRole('switch', { name: 'Câu hỏi phụ' }))
-    fireEvent.change(within(dialog).getByLabelText('Số câu phụ tối đa'), {
-      target: { value: '4' },
+    fireEvent.click(screen.getByRole('button', { name: 'Xem khung đề' }))
+    const viewDialog = await screen.findByRole('dialog', {
+      name: /Khung đề v2: Khung đề thi thật PRN231/,
     })
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Lưu cấu trúc' }))
-    await waitFor(() =>
-      expect(officialExamService.configureFollowUp).toHaveBeenCalledWith('session', {
-        hasFollowUp: true,
-        maxFollowUpQuestions: 4,
-      }),
-    )
-    expect(service.configure).toHaveBeenCalledWith(
-      'session',
-      expect.objectContaining({
-        updateInPlace: true,
-      }),
-    )
+    expect(within(viewDialog).getByText(/Phần 1: Lý thuyết nền tảng/)).toBeTruthy()
+    expect(within(viewDialog).getByText(/Phần 2: Phân tích tình huống/)).toBeTruthy()
+    expect(within(viewDialog).getAllByText('3.50 đ')).toHaveLength(2)
+    expect(within(viewDialog).getByText('3.00 đ')).toBeTruthy()
+    expect(within(viewDialog).getByText(/Mức Bloom linh hoạt/)).toBeTruthy()
+    expect(within(viewDialog).getByText(/Bất kỳ CLO/)).toBeTruthy()
+    expect(within(viewDialog).getByText('Chỉ ghi âm')).toBeTruthy()
+    expect(within(viewDialog).getByText('Sửa nhận diện 60s')).toBeTruthy()
+    expect(within(viewDialog).queryByRole('button', { name: 'Chỉnh sửa cấu trúc' })).toBeNull()
+    expect(within(viewDialog).queryByRole('button', { name: 'Lưu cấu trúc' })).toBeNull()
+
+    const editLink = within(viewDialog).getByRole('link', {
+      name: /Chỉnh sửa tại Khung đề thi thật/,
+    })
+    expect(editLink).toHaveAttribute('href', '/department-head/courses/course?tab=blueprint')
+    expect(service.configure).not.toHaveBeenCalled()
+    expect(officialExamService.configureFollowUp).not.toHaveBeenCalled()
   })
 
-  it('respects BE updatedInPlace=false when lecturer has DRAFT and waits for new structureId before opening assignment dialog', async () => {
-    const { toast } = await import('@/components/common/toastStore')
-    const toastSpy = vi.spyOn(toast, 'success')
+  it('links directly to DepartmentCourseDetailPage blueprint tab when no structure exists and retries on v3 blueprint error', async () => {
     stored = []
-    let activeStructureId = 'structure'
-    vi.mocked(service.list).mockImplementation(async () => [
+    vi.mocked(service.list).mockResolvedValueOnce([
       {
         ...preparation,
-        examStructureId: activeStructureId,
-        assignments: [
-          {
-            ...preparation.assignments[0],
-            structureId: 'structure',
-            draft: 1,
-            pending: 0,
-          },
-        ],
+        examStructureId: null,
+        status: 'REQUESTED',
+        assignments: [],
       },
     ])
-    vi.mocked(service.blueprint).mockImplementation(async (id) => ({
-      ...blueprint,
-      id,
-    }))
-    vi.mocked(service.configure).mockImplementation(async () => {
-      activeStructureId = 'structure-v2'
-      return { structureId: 'structure-v2', updatedInPlace: false }
-    })
-    vi.mocked(lecturerAssignmentService.assignments).mockResolvedValue([
-      {
-        lecturerId: 'lecturer',
-        fullName: 'Nguyễn An',
-        email: 'an@test.local',
-        isActive: true,
-        semesterId: 'term',
-        semesterCode: 'FA26',
-        courseOfferingId: 'offering',
-      },
-    ])
-
     mount(`${base}/session`)
-    fireEvent.click(await screen.findByRole('button', { name: 'Xem cấu trúc' }))
-    const viewDialog = await screen.findByRole('dialog', { name: 'Cấu trúc đề thi' })
-    fireEvent.click(within(viewDialog).getByRole('button', { name: 'Tạo phiên bản mới' }))
-    const blueprintDialog = await screen.findByRole('dialog', { name: 'Cấu hình đề thi' })
-    expect(within(blueprintDialog).getByText(/tạo phiên bản cấu trúc mới/i)).toBeTruthy()
-    fireEvent.click(
-      within(blueprintDialog).getByRole('button', { name: 'Lưu & Giao giảng viên ngay' }),
-    )
 
-    await waitFor(() =>
-      expect(toastSpy).toHaveBeenCalledWith('Đã tạo phiên bản cấu trúc đề thi mới.'),
+    const setupLink = await screen.findByRole('link', { name: /Thiết lập Khung đề/ })
+    expect(setupLink).toHaveAttribute('href', '/department-head/courses/course?tab=blueprint')
+    cleanup()
+
+    vi.mocked(officialBlueprintService.getVersion)
+      .mockRejectedValueOnce(new Error('Không kết nối được dịch vụ khung đề'))
+      .mockResolvedValueOnce(structuredClone(officialBlueprintV3))
+    mount(`${base}/session`)
+    fireEvent.click(await screen.findByRole('button', { name: 'Xem khung đề' }))
+    const dialog = await screen.findByRole('dialog', { name: /Khung đề: Cấu trúc FE/ })
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+      'Không kết nối được dịch vụ khung đề',
     )
-    const assignDialog = await screen.findByRole('dialog', { name: 'Phân công soạn đề' })
-    fireEvent.click(await within(assignDialog).findByRole('checkbox', { name: /Nguyễn An/ }))
-    fireEvent.click(
-      within(assignDialog).getByRole('button', { name: 'Phân công 1 giảng viên · 1 bộ đề' }),
-    )
-    await waitFor(() =>
-      expect(service.assignBatch).toHaveBeenCalledWith(
-        'session',
-        expect.objectContaining({
-          structureId: 'structure-v2',
-        }),
-      ),
-    )
-    toastSpy.mockRestore()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Thử lại' }))
+    expect(await within(dialog).findByText(/Phần 1: Lý thuyết nền tảng/)).toBeTruthy()
   })
 
   it('shows strictly 2 tabs on ExamPreparationPage and falls back legacy ?view=structures to preparations', async () => {
@@ -1029,6 +1149,11 @@ describe('Chuẩn bị đề thi trưởng bộ môn', () => {
     ).toBeTruthy()
 
     fireEvent.click(within(createDialog).getByRole('tab', { name: /Soạn câu mẫu trực tiếp/ }))
+    const questionTypeSelect = within(createDialog).getByLabelText(
+      'Loại câu hỏi',
+    ) as HTMLSelectElement
+    await waitFor(() => expect(questionTypeSelect.value).toBe('qt-theory'))
+    fireEvent.change(questionTypeSelect, { target: { value: 'qt-case' } })
     fireEvent.change(within(createDialog).getByLabelText('Tiêu đề câu hỏi'), {
       target: { value: 'Phân tích Dependency Injection' },
     })
@@ -1059,6 +1184,7 @@ describe('Chuẩn bị đề thi trưởng bộ môn', () => {
             title: 'Phân tích Dependency Injection',
             difficulty: 'medium',
             cloId: 'clo',
+            questionTypeId: 'qt-case',
             bloomLevel: 'Analyze',
             rubric: expect.objectContaining({
               totalMaxScore: 10,
@@ -1346,6 +1472,7 @@ describe('Chuẩn bị đề thi trưởng bộ môn', () => {
         bankReadyOnly: true,
         excludeRealExamSets: true,
       }),
+      expect.any(AbortSignal),
     )
   })
 
@@ -1464,5 +1591,157 @@ describe('Chuẩn bị đề thi trưởng bộ môn', () => {
     expect(saveButton.getAttribute('type')).toBe('submit')
     expect(service.configure).not.toHaveBeenCalled()
     expect(onSavedAndAssign).not.toHaveBeenCalled()
+  })
+
+  it('allows assigning multiple lecturers to the course offering directly inside ExamAssignmentDialog', async () => {
+    vi.mocked(lecturerAssignmentService.assignments)
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([
+        {
+          lecturerId: 'teacher-a',
+          fullName: 'Teacher A',
+          email: 'a@test.local',
+          isActive: true,
+          semesterId: 'term',
+          semesterCode: 'FA26',
+          courseOfferingId: 'offering',
+        },
+        {
+          lecturerId: 'teacher-b',
+          fullName: 'Teacher B',
+          email: 'b@test.local',
+          isActive: true,
+          semesterId: 'term',
+          semesterCode: 'FA26',
+          courseOfferingId: 'offering',
+        },
+      ])
+    vi.mocked(lecturerAssignmentService.search).mockResolvedValue([
+      { id: 'teacher-a', fullName: 'Teacher A', email: 'a@test.local' },
+      { id: 'teacher-b', fullName: 'Teacher B', email: 'b@test.local' },
+    ])
+    vi.mocked(lecturerAssignmentService.sync).mockResolvedValue({
+      courseOfferingId: 'offering',
+      assignedCount: 2,
+      disabledCount: 0,
+      lecturers: [],
+    })
+
+    render(
+      <ExamAssignmentDialog
+        preparation={preparation}
+        offeringId="offering"
+        onClose={vi.fn()}
+        onSaved={vi.fn()}
+      />,
+    )
+
+    fireEvent.click(await screen.findByRole('button', { name: /Thêm giảng viên vào môn/i }))
+    const quickDialog = await screen.findByRole('dialog', {
+      name: 'Phân công giảng viên vào môn học',
+    })
+    fireEvent.click(within(quickDialog).getByRole('button', { name: 'Chọn tất cả' }))
+    fireEvent.click(within(quickDialog).getByRole('button', { name: 'Phân công 2 giảng viên' }))
+
+    await waitFor(() =>
+      expect(lecturerAssignmentService.sync).toHaveBeenCalledWith('offering', [
+        'teacher-a',
+        'teacher-b',
+      ]),
+    )
+    expect(await screen.findByRole('checkbox', { name: /Teacher A/ })).toBeTruthy()
+    expect(screen.getByRole('checkbox', { name: /Teacher B/ })).toBeTruthy()
+  })
+
+  it('allows DepartmentHead to edit an existing draft sample paper from SamplePaperViewerDialog', async () => {
+    const basePaper = makePaper('sample-1')
+    const samplePaper: ExamPaper = {
+      ...basePaper,
+      assignmentId: null,
+      setCode: 'MAU-PRN231',
+      status: 'DRAFT',
+      isSampleSet: true,
+      isActive: true,
+    }
+    stored = [samplePaper]
+    vi.mocked(service.updateSamplePaper).mockResolvedValue({
+      ...samplePaper,
+      setCode: 'MAU-PRN231-V2',
+    })
+    const { questionService } = await import('@/services/question.service')
+    vi.mocked(questionService.getQuestions).mockResolvedValue({
+      items: [],
+      totalCount: 0,
+      pageNumber: 1,
+      pageSize: 100,
+      totalPages: 1,
+    })
+
+    mount(`${base}/session`)
+    fireEvent.click(await screen.findByRole('button', { name: 'Xem đề mẫu' }))
+    const viewerDialog = await screen.findByRole('dialog', { name: 'Đề mẫu: MAU-PRN231' })
+    fireEvent.click(within(viewerDialog).getByRole('button', { name: 'Chỉnh sửa đề mẫu' }))
+
+    const editDialog = await screen.findByRole('dialog', { name: 'Chỉnh sửa đề mẫu tham khảo' })
+    fireEvent.change(within(editDialog).getByLabelText('Mã đề mẫu'), {
+      target: { value: 'MAU-PRN231-V2' },
+    })
+    fireEvent.click(within(editDialog).getByRole('checkbox', { name: /Tiêu đề câu 2/ }))
+    fireEvent.click(within(editDialog).getByRole('button', { name: 'Lưu thay đổi' }))
+
+    await waitFor(() =>
+      expect(service.updateSamplePaper).toHaveBeenCalledWith('sample-1', {
+        setCode: 'MAU-PRN231-V2',
+        questionIds: [basePaper.questions[0].questionId, basePaper.questions[2].questionId],
+      }),
+    )
+  })
+
+  it('hides sample edit button when preparation is locked and preserves form state on RFC 7807 sample update error', async () => {
+    const basePaper = makePaper('sample-2')
+    const samplePaper: ExamPaper = {
+      ...basePaper,
+      assignmentId: null,
+      setCode: 'MAU-LOCKED',
+      status: 'DRAFT',
+      isSampleSet: true,
+      isActive: true,
+    }
+    stored = [samplePaper]
+    vi.mocked(service.list).mockResolvedValueOnce([
+      { ...preparation, status: 'HANDED_OVER', handedOverAt: '2026-11-25T10:00:00Z' },
+    ])
+
+    const { unmount } = render(
+      <MemoryRouter initialEntries={[`${base}/session`]}>
+        <Routes>
+          <Route path={`${base}/:sessionId`} element={<ExamPreparationDetailPage />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+    fireEvent.click(await screen.findByRole('button', { name: 'Xem đề mẫu' }))
+    const lockedViewer = await screen.findByRole('dialog', { name: 'Đề mẫu: MAU-LOCKED' })
+    expect(within(lockedViewer).queryByRole('button', { name: 'Chỉnh sửa đề mẫu' })).toBeNull()
+    unmount()
+
+    vi.mocked(service.updateSamplePaper).mockRejectedValueOnce({
+      detail: 'Mã đề mẫu đã tồn tại.',
+    })
+    const { questionService } = await import('@/services/question.service')
+    vi.mocked(questionService.getQuestions).mockResolvedValue({
+      items: [],
+      totalCount: 0,
+      pageNumber: 1,
+      pageSize: 100,
+      totalPages: 1,
+    })
+
+    mount(`${base}/session`)
+    fireEvent.click(await screen.findByRole('button', { name: 'Xem đề mẫu' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Chỉnh sửa đề mẫu' }))
+    const editDialog = await screen.findByRole('dialog', { name: 'Chỉnh sửa đề mẫu tham khảo' })
+    fireEvent.click(within(editDialog).getByRole('button', { name: 'Lưu thay đổi' }))
+    expect(await within(editDialog).findByText('Mã đề mẫu đã tồn tại.')).toBeTruthy()
+    expect(screen.getByRole('dialog', { name: 'Chỉnh sửa đề mẫu tham khảo' })).toBeTruthy()
   })
 })

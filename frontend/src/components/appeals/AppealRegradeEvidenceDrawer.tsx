@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   FileAudio2,
+  FileText,
   LoaderCircle,
   MessageSquareQuote,
   RefreshCw,
@@ -9,15 +10,30 @@ import {
   X,
 } from 'lucide-react'
 import { appealsService } from '@/services/appeals.service'
-import type { AuditEvidenceItem } from '@/types/officialExam.types'
+import type {
+  AuditEvidenceItem,
+  AuditFollowUpEvidenceItem,
+  AuditMainSubmissionItem,
+} from '@/types/officialExam.types'
 import { WaveformPlayer } from '@/components/audio/WaveformPlayer'
+import { QuestionImage } from '@/components/question/QuestionImage'
 import { ds } from '@/design/system'
+import { formatSectionHeading } from '@/lib/examPaperAuthoring'
+import {
+  countWords,
+  getArchetypeMeta,
+  getGradingModeMeta,
+  resolveSubItemMaxPointsFromGroup,
+} from '@/lib/mf04V4Archetypes'
+import { cn } from '@/lib/utils'
 import { userMessage } from '@/lib/userMessage'
 
 interface AppealRegradeEvidenceDrawerProps {
   appealId: string
   studentCode?: string
   studentName?: string
+  targetSubmissionId?: string | null
+  initialEvidence?: AuditEvidenceItem | null
   open: boolean
   onClose: () => void
 }
@@ -36,26 +52,75 @@ function formatTicketStatus(status: string): string {
   return TICKET_STATUS_LABELS[status.trim().toUpperCase()] ?? status
 }
 
+function filterFollowUpsForSubmission(
+  allFollowUps: AuditFollowUpEvidenceItem[],
+  activeSub: AuditMainSubmissionItem | null,
+  mainCount: number,
+): AuditFollowUpEvidenceItem[] {
+  if (allFollowUps.length === 0) return []
+  if (!activeSub || mainCount <= 1) return allFollowUps
+  const hasLinkage = allFollowUps.some((fu) => Boolean(fu.parentSubmissionId || fu.examQuestionId))
+  if (!hasLinkage) return allFollowUps
+  return allFollowUps.filter(
+    (fu) =>
+      (fu.parentSubmissionId && fu.parentSubmissionId === activeSub.submissionId) ||
+      (!fu.parentSubmissionId && fu.examQuestionId && fu.examQuestionId === activeSub.examQuestionId),
+  )
+}
+
+function formatSubmissionTabLabel(sub: AuditMainSubmissionItem, fallbackIndex = 0): string {
+  const base = `Câu ${sub.orderIndex || fallbackIndex + 1}`
+  return sub.questionItemOrderIndex != null ? `${base} · Ý ${sub.questionItemOrderIndex}` : base
+}
+
+function isTextWritingSubmission(
+  sub: AuditMainSubmissionItem | null,
+  fallbackAudioUrl?: string | null,
+): boolean {
+  if (!sub) return false
+  return (
+    sub.archetypeCode === 'TEXT_WRITING' ||
+    sub.gradingMode === 'TEXT_RUBRIC' ||
+    (Boolean(sub.writtenAnswerText?.trim()) && !sub.audioR2Url && !fallbackAudioUrl)
+  )
+}
+
 export function AppealRegradeEvidenceDrawer({
   appealId,
   studentCode,
   studentName,
+  targetSubmissionId = null,
+  initialEvidence = null,
   open,
   onClose,
 }: AppealRegradeEvidenceDrawerProps) {
-  const [evidence, setEvidence] = useState<AuditEvidenceItem | null>(null)
+  const [loadedState, setLoadedState] = useState<{
+    appealId: string
+    item: AuditEvidenceItem | null
+  }>({ appealId: '', item: null })
+  const [selectedSubState, setSelectedSubState] = useState<{
+    appealId: string
+    submissionId: string
+  }>({ appealId: '', submissionId: '' })
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
+  const loadEpochRef = useRef(0)
+
+  const evidence =
+    loadedState.appealId === appealId ? loadedState.item : initialEvidence
 
   const loadEvidence = useCallback(async () => {
     if (!open || !appealId || typeof appealsService.getEvidence !== 'function') return
+    const epoch = ++loadEpochRef.current
     setLoading(true)
     setError('')
     try {
       const item = await appealsService.getEvidence(appealId)
-      setEvidence(item)
+      if (epoch !== loadEpochRef.current) return
+      setLoadedState({ appealId, item })
     } catch (loadError) {
-      setEvidence(null)
+      if (epoch !== loadEpochRef.current) return
+      setLoadedState({ appealId, item: null })
       setError(
         userMessage(
           loadError,
@@ -63,17 +128,31 @@ export function AppealRegradeEvidenceDrawer({
         ),
       )
     } finally {
-      setLoading(false)
+      if (epoch === loadEpochRef.current) {
+        setLoading(false)
+      }
     }
   }, [appealId, open])
 
   useEffect(() => {
-    if (!open) return
+    if (!open) {
+      loadEpochRef.current += 1
+      return
+    }
+    if (initialEvidence && loadedState.appealId !== appealId) {
+      return
+    }
+    if (loadedState.appealId === appealId && loadedState.item) {
+      return
+    }
     const timer = window.setTimeout(() => {
       void loadEvidence()
     }, 0)
-    return () => window.clearTimeout(timer)
-  }, [loadEvidence, open])
+    return () => {
+      window.clearTimeout(timer)
+      loadEpochRef.current += 1
+    }
+  }, [appealId, initialEvidence, loadEvidence, loadedState.appealId, loadedState.item, open])
 
   useEffect(() => {
     if (!open) return
@@ -86,7 +165,79 @@ export function AppealRegradeEvidenceDrawer({
 
   if (!open) return null
 
-  const followUps = evidence?.followUpItems ?? []
+  const mainSubmissions = evidence?.mainSubmissions ?? []
+  const scopedSelectedSubmissionId =
+    selectedSubState.appealId === appealId ? selectedSubState.submissionId : ''
+  const effectiveSubmissionId = scopedSelectedSubmissionId || targetSubmissionId || ''
+  const activeSub: AuditMainSubmissionItem | null =
+    mainSubmissions.length > 0
+      ? (mainSubmissions.find((sub) => sub.submissionId === effectiveSubmissionId) ??
+        mainSubmissions[0])
+      : null
+  const appealedSub = targetSubmissionId
+    ? (mainSubmissions.find((sub) => sub.submissionId === targetSubmissionId) ?? null)
+    : null
+  const appealedOrderIndex = appealedSub
+    ? appealedSub.orderIndex || mainSubmissions.indexOf(appealedSub) + 1
+    : null
+  const appealedItemLabel =
+    appealedOrderIndex != null
+      ? appealedSub?.questionItemOrderIndex != null
+        ? `Câu ${appealedOrderIndex} · Ý ${appealedSub.questionItemOrderIndex}`
+        : `Câu ${appealedOrderIndex}`
+      : null
+
+  const activeSubmissionId = activeSub ? activeSub.submissionId : (evidence?.submissionId ?? null)
+  const activeAudioUrl = activeSub ? activeSub.audioR2Url : (evidence?.audioR2Url ?? null)
+  const activeAudioHash = activeSub ? activeSub.audioHashSha256 : (evidence?.audioHashSha256 ?? null)
+  const activeQuestionTitle = activeSub ? activeSub.questionTitle : (evidence?.questionTitle ?? null)
+  const activeQuestionContent = activeSub
+    ? activeSub.questionContent
+    : (evidence?.questionContent ?? null)
+  const activeQuestionImageUrl = activeSub
+    ? activeSub.questionImageUrl
+    : (evidence?.questionImageUrl ?? null)
+  const activeQuestionImageDescription = activeSub
+    ? activeSub.questionImageDescription
+    : (evidence?.questionImageDescription ?? null)
+  const activeTranscript = activeSub
+    ? activeSub.transcriptWhisper
+    : (evidence?.transcriptWhisper ?? null)
+  const activeCotTrace = activeSub ? activeSub.cotTrace : (evidence?.cotTrace ?? null)
+  const activeSectionTitle = activeSub ? activeSub.sectionTitle : (evidence?.sectionTitle ?? null)
+  const activeSectionOrderIndex = activeSub
+    ? activeSub.sectionOrderIndex
+    : (evidence?.sectionOrderIndex ?? null)
+  const activeQuestionTypeName = activeSub
+    ? activeSub.questionTypeName
+    : (evidence?.questionTypeName ?? null)
+  const activeArchetype = activeSub?.archetypeCode ?? null
+  const activeGradingMode = activeSub?.gradingMode ?? null
+  const activeWrittenAnswerText = activeSub?.writtenAnswerText ?? null
+  const activeIsTextWriting = isTextWritingSubmission(activeSub, activeAudioUrl)
+  const activeSubLabel = activeSub
+    ? formatSubmissionTabLabel(activeSub, Math.max(0, mainSubmissions.indexOf(activeSub)))
+    : null
+  const activeMaxPoints = activeSub
+    ? resolveSubItemMaxPointsFromGroup(activeSub, mainSubmissions)
+    : (evidence?.maxPoints ?? null)
+  const activeAiScore = activeSub ? activeSub.aiScore : (evidence?.aiScore ?? null)
+  const activeFinalScore = activeSub ? activeSub.finalScore : (evidence?.finalScore ?? null)
+  const activeWeightedAi = activeSub
+    ? activeSub.weightedAiScore
+    : (evidence?.weightedAiScore ?? null)
+  const activeWeightedFinal = activeSub
+    ? activeSub.weightedFinalScore
+    : (evidence?.weightedFinalScore ?? null)
+  const activeCriterionDetails = activeSub
+    ? (activeSub.criterionDetails ?? [])
+    : (evidence?.criterionDetails ?? [])
+
+  const ticketTotalAi = evidence ? (evidence.ticketTotalAiScore ?? evidence.aiScore) : null
+  const ticketTotalFinal = evidence ? (evidence.ticketTotalFinalScore ?? evidence.finalScore) : null
+  const followUps = evidence
+    ? filterFollowUpsForSubmission(evidence.followUpItems ?? [], activeSub, mainSubmissions.length)
+    : []
 
   return (
     <div
@@ -120,6 +271,21 @@ export function AppealRegradeEvidenceDrawer({
                 {formatTicketStatus(evidence.status)}
               </p>
             ) : null}
+            <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+              <span
+                className={
+                  targetSubmissionId
+                    ? cn(ds.infoChip, 'border-[#e6c47a] bg-[#fff8e6] text-[#8d6118]')
+                    : ds.infoChip
+                }
+              >
+                {targetSubmissionId
+                  ? appealedItemLabel != null
+                    ? `Phúc khảo riêng ${appealedItemLabel} — thang 10`
+                    : 'Phúc khảo riêng 1 câu — thang 10'
+                  : 'Phúc khảo toàn bài — tổng điểm quy đổi 10.00'}
+              </span>
+            </div>
           </div>
           <div className="flex items-center gap-2">
             <button
@@ -166,15 +332,19 @@ export function AppealRegradeEvidenceDrawer({
             <>
               <div className="grid gap-3 sm:grid-cols-3">
                 <div className="rounded-xl border border-[#CBD8E6] bg-[#F8FBFD] p-3">
-                  <p className="text-[11px] font-bold text-[#1E3A5F] uppercase">Điểm AI</p>
+                  <p className="text-[11px] font-bold text-[#1E3A5F] uppercase">
+                    {mainSubmissions.length > 1 ? 'Tổng AI vé' : 'Điểm AI'}
+                  </p>
                   <strong className="mt-1 block font-mono text-xl font-black text-[#0F2854]">
-                    {evidence.aiScore === null ? '—' : evidence.aiScore.toFixed(1)}
+                    {ticketTotalAi === null ? '—' : ticketTotalAi.toFixed(1)}
                   </strong>
                 </div>
                 <div className="rounded-xl border border-[#CBD8E6] bg-[#F8FBFD] p-3">
-                  <p className="text-[11px] font-bold text-[#1E3A5F] uppercase">Điểm hiện tại</p>
+                  <p className="text-[11px] font-bold text-[#1E3A5F] uppercase">
+                    {mainSubmissions.length > 1 ? 'Tổng điểm vé' : 'Điểm hiện tại'}
+                  </p>
                   <strong className="mt-1 block font-mono text-xl font-black text-[#1C4D8D]">
-                    {evidence.finalScore === null ? '—' : evidence.finalScore.toFixed(1)}
+                    {ticketTotalFinal === null ? '—' : ticketTotalFinal.toFixed(1)}
                   </strong>
                 </div>
                 <div className="rounded-xl border border-[#CBD8E6] bg-[#F8FBFD] p-3">
@@ -187,42 +357,233 @@ export function AppealRegradeEvidenceDrawer({
                 </div>
               </div>
 
-              <WaveformPlayer
-                audioUrl={evidence.audioR2Url}
-                hashSha256={evidence.audioHashSha256}
-                studentCode={evidence.studentCode}
-                seatNumber={evidence.seatNumber}
-                ticketId={evidence.ticketId}
-              />
+              {mainSubmissions.length > 1 ? (
+                <div className="rounded-xl border border-[#9EB7D2] bg-[#F8FBFD] p-3">
+                  <p className="mb-2 text-xs font-bold text-[#1E3A5F]">
+                    Chọn câu hỏi trong bài thi ({mainSubmissions.length} câu)
+                  </p>
+                  <div
+                    role="tablist"
+                    aria-label="Danh sách câu hỏi trong hồ sơ phúc khảo"
+                    className="flex flex-wrap gap-2"
+                  >
+                    {mainSubmissions.map((sub, idx) => {
+                      const isSelected = activeSub?.submissionId === sub.submissionId
+                      const isAppealedTarget =
+                        Boolean(targetSubmissionId) && sub.submissionId === targetSubmissionId
+                      const subScore = sub.finalScore ?? sub.aiScore
+                      const subMaxPts = resolveSubItemMaxPointsFromGroup(sub, mainSubmissions)
+                      return (
+                        <button
+                          key={sub.submissionId}
+                          type="button"
+                          role="tab"
+                          aria-selected={isSelected}
+                          onClick={() =>
+                            setSelectedSubState({ appealId, submissionId: sub.submissionId })
+                          }
+                          className={cn(
+                            'inline-flex items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-bold transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D]',
+                            isSelected
+                              ? 'border-[#1C4D8D] bg-[#1C4D8D] text-white shadow-sm'
+                              : isAppealedTarget
+                                ? 'border-[#d4a017] bg-[#fff8e6] text-[#8d6118] hover:border-[#1C4D8D]'
+                                : 'border-[#9EB7D2] bg-white text-[#0F2854] hover:border-[#1C4D8D]',
+                          )}
+                        >
+                          <span>{formatSubmissionTabLabel(sub, idx)}</span>
+                          {isAppealedTarget ? (
+                            <span
+                              className={cn(
+                                'rounded-full px-1.5 py-0.5 text-[10px] font-extrabold',
+                                isSelected
+                                  ? 'bg-[#fff4df] text-[#8d6118]'
+                                  : 'bg-[#fde9b8] text-[#7a500c]',
+                              )}
+                            >
+                              Phúc khảo
+                            </span>
+                          ) : null}
+                          {typeof subMaxPts === 'number' ? (
+                            <span
+                              className={cn(
+                                'font-mono text-[11px]',
+                                isSelected ? 'text-[#BDE8F5]' : 'text-[#1E3A5F]',
+                              )}
+                            >
+                              ({subMaxPts.toFixed(2)}đ)
+                            </span>
+                          ) : null}
+                          <span
+                            className={cn(
+                              'rounded-full px-1.5 py-0.5 font-mono text-[11px]',
+                              isSelected
+                                ? 'bg-white/20 text-white'
+                                : 'bg-[#E7F3FB] text-[#1C4D8D]',
+                            )}
+                          >
+                            {subScore === null ? '—' : subScore.toFixed(1)}
+                          </span>
+                        </button>
+                      )
+                    })}
+                  </div>
+                </div>
+              ) : null}
 
-              <div className="rounded-xl border border-[#CBD8E6] bg-[#F8FBFD] p-3 text-xs text-[#1E3A5F]">
-                <p className="flex items-center gap-1.5 font-bold text-[#0F2854]">
-                  <ShieldCheck className="size-4 text-[#0f765b]" aria-hidden="true" />
-                  Mã xác thực toàn vẹn bản ghi âm
-                </p>
-                <p className="mt-1 break-all font-mono text-[11px] text-[#1C4D8D]">
-                  {evidence.audioHashSha256 || 'Chưa có mã xác thực toàn vẹn bản ghi âm.'}
-                </p>
-              </div>
+              {(activeSectionTitle ||
+                activeQuestionTypeName ||
+                activeMaxPoints != null ||
+                activeSub) && (
+                <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[#CBD8E6] bg-white p-3 text-xs">
+                  {activeSectionTitle ? (
+                    <span className={ds.infoChip}>
+                      {formatSectionHeading(activeSectionOrderIndex, activeSectionTitle)}
+                    </span>
+                  ) : null}
+                  {activeQuestionTypeName ? (
+                    <span className={ds.infoChip}>Loại câu: {activeQuestionTypeName}</span>
+                  ) : null}
+                  {activeArchetype && activeArchetype !== 'ORAL_STANDARD' ? (
+                    <span className={ds.infoChip}>
+                      {getArchetypeMeta(activeArchetype).shortLabel}
+                    </span>
+                  ) : null}
+                  {activeGradingMode && activeGradingMode !== 'TRANSCRIPT_RUBRIC' ? (
+                    <span className={ds.mutedChip}>
+                      {getGradingModeMeta(activeGradingMode).shortLabel}
+                    </span>
+                  ) : null}
+                  {typeof activeMaxPoints === 'number' ? (
+                    <span className={ds.successChip}>
+                      Trọng số: {activeMaxPoints.toFixed(2)} đ
+                    </span>
+                  ) : null}
+                  {activeSub ? (
+                    <span className="inline-flex items-center rounded-full border border-[#9EB7D2] bg-[#E7F3FB] px-2.5 py-0.5 text-xs font-bold text-[#1C4D8D] tabular-nums">
+                      {activeSubLabel}: AI{' '}
+                      {activeAiScore === null ? '—' : activeAiScore.toFixed(1)}/10 · Điểm chốt{' '}
+                      {activeFinalScore === null ? '—' : activeFinalScore.toFixed(1)}/10
+                      {typeof activeMaxPoints === 'number' &&
+                      (activeWeightedFinal != null || activeWeightedAi != null)
+                        ? ` (Quy đổi ${(activeWeightedFinal ?? activeWeightedAi ?? 0).toFixed(2)}/${activeMaxPoints.toFixed(2)} đ)`
+                        : ''}
+                    </span>
+                  ) : null}
+                </div>
+              )}
 
-              {evidence.questionContent ? (
+              {!activeIsTextWriting && (
+                <>
+                  <WaveformPlayer
+                    key={`drawer-waveform-${evidence.ticketId}:${activeSubmissionId ?? ''}:${activeSub?.questionItemId ?? ''}`}
+                    audioUrl={activeAudioUrl}
+                    hashSha256={activeAudioHash}
+                    studentCode={evidence.studentCode}
+                    seatNumber={evidence.seatNumber}
+                    ticketId={evidence.ticketId}
+                    submissionId={activeSubmissionId}
+                  />
+
+                  <div className="rounded-xl border border-[#CBD8E6] bg-[#F8FBFD] p-3 text-xs text-[#1E3A5F]">
+                    <p className="flex items-center gap-1.5 font-bold text-[#0F2854]">
+                      <ShieldCheck className="size-4 text-[#0f765b]" aria-hidden="true" />
+                      Mã xác thực toàn vẹn bản ghi âm
+                    </p>
+                    <p className="mt-1 break-all font-mono text-[11px] text-[#1C4D8D]">
+                      {activeAudioHash || 'Chưa có mã xác thực toàn vẹn bản ghi âm.'}
+                    </p>
+                  </div>
+                </>
+              )}
+
+              {activeQuestionTitle ||
+              activeQuestionContent ||
+              activeQuestionImageUrl ||
+              activeSub?.questionItemPrompt ? (
                 <section className="rounded-xl border border-[#CBD8E6] bg-white p-4 text-xs text-[#1E3A5F]">
                   <p className="font-bold text-[#0F2854]">
-                    Câu hỏi chính{evidence.questionTitle ? `: ${evidence.questionTitle}` : ''}
+                    {activeSubLabel ?? 'Câu hỏi chính'}
+                    {activeQuestionTitle ? `: ${activeQuestionTitle}` : ''}
                   </p>
-                  <p className="mt-1.5 whitespace-pre-wrap leading-relaxed">
-                    {evidence.questionContent}
-                  </p>
+                  {activeQuestionContent ? (
+                    <p className="mt-1.5 whitespace-pre-wrap leading-relaxed">
+                      {activeQuestionContent}
+                    </p>
+                  ) : null}
+                  {activeQuestionImageUrl ? (
+                    <QuestionImage
+                      imageUrl={activeQuestionImageUrl}
+                      imageAlt={activeQuestionImageDescription}
+                      className="mt-3"
+                    />
+                  ) : null}
+                  {activeSub?.questionItemId || activeSub?.questionItemPrompt ? (
+                    <div className="mt-3 space-y-2 rounded-xl border border-[#9EB7D2] bg-[#F4FBFD] p-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <strong className="text-[#0F2854]">
+                          Câu hỏi con #{activeSub.questionItemOrderIndex ?? 1}
+                        </strong>
+                        {typeof activeSub.questionItemWeight === 'number' ? (
+                          <span className={ds.infoChip}>
+                            Điểm nội bộ: {activeSub.questionItemWeight}
+                          </span>
+                        ) : null}
+                      </div>
+                      {activeSub.questionItemPrompt ? (
+                        <p className="whitespace-pre-wrap leading-relaxed font-semibold text-[#0F2854]">
+                          {activeSub.questionItemPrompt}
+                        </p>
+                      ) : null}
+                      {activeSub.questionItemExpectedAnswer ? (
+                        <div className="rounded-lg border border-[#CBD8E6] bg-white p-2.5">
+                          <p className="text-[11px] font-bold text-[#14765e] uppercase">
+                            Đáp án chuẩn
+                          </p>
+                          <p className="mt-1 whitespace-pre-wrap leading-relaxed text-[#0F2854]">
+                            {activeSub.questionItemExpectedAnswer}
+                          </p>
+                        </div>
+                      ) : null}
+                      {activeSub.questionItemScoringNotes ? (
+                        <div className="rounded-lg border border-[#CBD8E6] bg-white p-2.5">
+                          <p className="text-[11px] font-bold text-[#1C4D8D] uppercase">
+                            Tiêu chí / điểm bán phần
+                          </p>
+                          <p className="mt-1 whitespace-pre-wrap leading-relaxed text-[#1E3A5F]">
+                            {activeSub.questionItemScoringNotes}
+                          </p>
+                        </div>
+                      ) : null}
+                    </div>
+                  ) : null}
                 </section>
               ) : null}
 
               <div className="grid gap-3 sm:grid-cols-2">
-                <section className="rounded-xl border border-[#CBD8E6] bg-[#F8FBFD] p-4 text-xs text-[#1E3A5F]">
-                  <p className="font-bold text-[#0F2854]">Nội dung chuyển giọng nói (Bài làm gốc)</p>
-                  <p className="mt-2 whitespace-pre-wrap leading-relaxed">
-                    {evidence.transcriptWhisper || 'Chưa có nội dung chuyển giọng nói.'}
-                  </p>
-                </section>
+                {activeIsTextWriting ? (
+                  <section className="rounded-xl border border-[#CBD8E6] bg-[#F8FBFD] p-4 text-xs text-[#1E3A5F]">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="flex items-center gap-1.5 font-bold text-[#0F2854]">
+                        <FileText className="size-3.5 text-[#14765e]" aria-hidden="true" />
+                        Bài viết của thí sinh
+                      </p>
+                      <span className={ds.successChip}>
+                        {countWords(activeWrittenAnswerText ?? '')} từ
+                      </span>
+                    </div>
+                    <p className="mt-2 whitespace-pre-wrap leading-relaxed text-[#0F2854]">
+                      {activeWrittenAnswerText?.trim() || 'Thí sinh chưa nhập nội dung bài viết.'}
+                    </p>
+                  </section>
+                ) : (
+                  <section className="rounded-xl border border-[#CBD8E6] bg-[#F8FBFD] p-4 text-xs text-[#1E3A5F]">
+                    <p className="font-bold text-[#0F2854]">Nội dung chuyển giọng nói (Bài làm gốc)</p>
+                    <p className="mt-2 whitespace-pre-wrap leading-relaxed">
+                      {activeTranscript || 'Chưa có nội dung chuyển giọng nói.'}
+                    </p>
+                  </section>
+                )}
 
                 <section className="rounded-xl border border-[#CBD8E6] bg-[#F8FBFD] p-4 text-xs text-[#1E3A5F]">
                   <p className="flex items-center gap-1.5 font-bold text-[#0F2854]">
@@ -230,10 +591,46 @@ export function AppealRegradeEvidenceDrawer({
                     Phân tích chấm điểm của AI
                   </p>
                   <p className="mt-2 whitespace-pre-wrap leading-relaxed">
-                    {evidence.cotTrace || 'Chưa có phân tích chấm điểm của AI.'}
+                    {activeCotTrace || 'Chưa có phân tích chấm điểm của AI.'}
                   </p>
                 </section>
               </div>
+
+              {activeCriterionDetails.length > 0 ? (
+                <div className="overflow-x-auto rounded-xl border border-[#CBD8E6]">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-[#F4FBFD] text-[#1E3A5F]">
+                      <tr>
+                        <th className="px-3 py-2 font-bold">Tiêu chí chấm</th>
+                        <th className="px-2 py-2 text-right font-bold">Điểm</th>
+                        <th className="px-2 py-2 text-right font-bold">Tối đa</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#E2ECF5]">
+                      {activeCriterionDetails.map((criterion) => (
+                        <tr key={criterion.criterionId} className="bg-white">
+                          <td className="px-3 py-2 text-[#0F2854]">
+                            <span className="font-semibold">{criterion.criterionName}</span>
+                            {criterion.comment ? (
+                              <p className="mt-0.5 text-[11px] text-[#1E3A5F]">{criterion.comment}</p>
+                            ) : null}
+                          </td>
+                          <td className="px-2 py-2 text-right font-mono font-bold text-[#1C4D8D] tabular-nums">
+                            {criterion.auditedScore !== null
+                              ? criterion.auditedScore.toFixed(2)
+                              : criterion.aiScore !== null
+                                ? criterion.aiScore.toFixed(2)
+                                : '—'}
+                          </td>
+                          <td className="px-2 py-2 text-right font-mono text-[#1E3A5F] tabular-nums">
+                            {criterion.maxScore.toFixed(2)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : null}
 
               <section className="space-y-3 rounded-xl border border-[#9EB7D2] bg-white p-4">
                 <div className="flex items-center justify-between gap-2">
@@ -280,6 +677,7 @@ export function AppealRegradeEvidenceDrawer({
                         ) : null}
                         {item.audioR2Url ? (
                           <WaveformPlayer
+                            key={`drawer-followup-${item.submissionId}`}
                             audioUrl={item.audioR2Url}
                             hashSha256={item.audioHashSha256}
                             studentCode={`${evidence.studentCode}-FU${item.followUpIndex}`}

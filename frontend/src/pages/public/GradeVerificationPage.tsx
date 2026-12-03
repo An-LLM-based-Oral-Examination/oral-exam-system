@@ -1,15 +1,18 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useContext, useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import {
   AlertTriangle,
   ArrowLeft,
   CheckCircle2,
+  LoaderCircle,
   LockKeyhole,
   Search,
   ShieldAlert,
   ShieldCheck,
 } from 'lucide-react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
+import { AuthContext } from '@/context/auth-context'
+import { getRoleHomePath } from '@/routes/routeAccess'
 import {
   GradeVerificationError,
   isValidCertificateHash,
@@ -24,33 +27,63 @@ function formatDateTime(value: string | null | undefined): string {
   return Number.isNaN(date.getTime()) ? value : date.toLocaleString('vi-VN')
 }
 
+function formatCertificateStatusLabel(status: string | null | undefined, isTampered: boolean): string {
+  if (isTampered) return 'Bị thay đổi'
+  const normalized = (status ?? '').trim().toUpperCase()
+  if (normalized === 'VALID') return 'Hợp lệ'
+  if (normalized === 'TAMPERED') return 'Bị thay đổi'
+  return 'Đã xác thực'
+}
+
+function formatSignatureIssuer(issuer: string | null | undefined): string {
+  const trimmed = (issuer ?? '').trim()
+  if (!trimmed) return '—'
+  if (/FPTU Examination Board/i.test(trimmed)) {
+    return 'Hội đồng Khảo thí ĐH FPT · Niêm phong số X.509 & SHA-256'
+  }
+  return trimmed
+}
+
 export function GradeVerificationPage() {
   const { certificateHash: routeHash = '' } = useParams<{ certificateHash?: string }>()
   const navigate = useNavigate()
+  const auth = useContext(AuthContext)
+  const currentUser = auth?.user ?? null
   const [hashInput, setHashInput] = useState(routeHash)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [result, setResult] = useState<GradeCertificateVerification | null>(null)
+  const verifyEpochRef = useRef(0)
+  const abortControllerRef = useRef<AbortController | null>(null)
 
   const runVerification = useCallback(async (hash: string) => {
+    abortControllerRef.current?.abort()
+    const epoch = ++verifyEpochRef.current
     const trimmed = hash.trim()
     if (!trimmed) {
       setResult(null)
       setError('')
+      setLoading(false)
       return
     }
     if (!isValidCertificateHash(trimmed)) {
       setResult(null)
       setError('Mã chứng thư số SHA-256 phải gồm đúng 64 ký tự thập lục phân (0–9, a–f).')
+      setLoading(false)
       return
     }
 
+    const controller = new AbortController()
+    abortControllerRef.current = controller
     setLoading(true)
     setError('')
+    setResult(null)
     try {
-      const verified = await verifyGradeCertificate(trimmed)
+      const verified = await verifyGradeCertificate(trimmed, controller.signal)
+      if (epoch !== verifyEpochRef.current || controller.signal.aborted) return
       setResult(verified)
     } catch (verifyError) {
+      if (epoch !== verifyEpochRef.current || controller.signal.aborted) return
       setResult(null)
       if (verifyError instanceof GradeVerificationError) {
         setError(verifyError.message)
@@ -58,25 +91,29 @@ export function GradeVerificationPage() {
         setError('Không thể kết nối máy chủ để xác thực chứng thư bảng điểm.')
       }
     } finally {
-      setLoading(false)
+      if (epoch === verifyEpochRef.current && !controller.signal.aborted) {
+        setLoading(false)
+      }
     }
   }, [])
 
   useEffect(() => {
-    let active = true
     const timer = window.setTimeout(() => {
-      if (!active) return
       setHashInput(routeHash)
       if (routeHash) {
         void runVerification(routeHash)
       } else {
+        abortControllerRef.current?.abort()
+        verifyEpochRef.current += 1
+        setLoading(false)
         setResult(null)
         setError('')
       }
     }, 0)
     return () => {
-      active = false
       window.clearTimeout(timer)
+      abortControllerRef.current?.abort()
+      verifyEpochRef.current += 1
     }
   }, [routeHash, runVerification])
 
@@ -84,6 +121,9 @@ export function GradeVerificationPage() {
     event.preventDefault()
     const trimmed = hashInput.trim().toLowerCase()
     if (!isValidCertificateHash(trimmed)) {
+      abortControllerRef.current?.abort()
+      verifyEpochRef.current += 1
+      setLoading(false)
       setResult(null)
       setError('Mã chứng thư số SHA-256 phải gồm đúng 64 ký tự thập lục phân (0–9, a–f).')
       return
@@ -94,6 +134,9 @@ export function GradeVerificationPage() {
       void runVerification(trimmed)
     }
   }
+
+  const returnHref = currentUser ? getRoleHomePath(currentUser.role) : '/login'
+  const returnLabel = currentUser ? 'Quay lại cổng làm việc' : 'Đăng nhập hệ thống'
 
   return (
     <div className="min-h-screen bg-[#EFF4F9] px-4 py-8 text-[#0F2854]">
@@ -112,8 +155,8 @@ export function GradeVerificationPage() {
               </h1>
             </div>
           </div>
-          <Link to="/login" className={ds.outlineButton}>
-            <ArrowLeft className="size-4" /> Đăng nhập hệ thống
+          <Link to={returnHref} className={ds.outlineButton}>
+            <ArrowLeft className="size-4" /> {returnLabel}
           </Link>
         </header>
 
@@ -134,12 +177,27 @@ export function GradeVerificationPage() {
                 spellCheck={false}
               />
               <button type="submit" disabled={loading} className={ds.primaryButton}>
-                <Search className="size-4" />
+                {loading ? (
+                  <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />
+                ) : (
+                  <Search className="size-4" aria-hidden="true" />
+                )}
                 {loading ? 'Đang xác thực…' : 'Xác thực chứng thư'}
               </button>
             </div>
           </form>
         </section>
+
+        {loading ? (
+          <div
+            role="status"
+            aria-live="polite"
+            className="flex items-center justify-center gap-3 rounded-2xl border border-[#9EB7D2] bg-white px-6 py-10 text-sm font-semibold text-[#1E3A5F] shadow-xs"
+          >
+            <LoaderCircle className="size-5 animate-spin text-[#1C4D8D]" aria-hidden="true" />
+            <span>Đang đối chiếu mã băm niêm phong và dữ liệu bảng điểm trên hệ thống…</span>
+          </div>
+        ) : null}
 
         {error ? (
           <div
@@ -179,7 +237,7 @@ export function GradeVerificationPage() {
                 </div>
               </div>
               <span className={result.isTampered ? ds.dangerChip : ds.successChip}>
-                {result.status}
+                {formatCertificateStatusLabel(result.status, result.isTampered)}
               </span>
             </div>
 
@@ -187,7 +245,9 @@ export function GradeVerificationPage() {
               <div>
                 <p className="text-xs font-bold text-[#1E3A5F] uppercase">Đơn vị phát hành</p>
                 <p className="mt-1 font-semibold text-[#0F2854]">{result.university || '—'}</p>
-                <p className="text-xs text-[#1E3A5F]">{result.digitalSignatureIssuer}</p>
+                <p className="text-xs text-[#1E3A5F]">
+                  {formatSignatureIssuer(result.digitalSignatureIssuer)}
+                </p>
               </div>
               <div>
                 <p className="text-xs font-bold text-[#1E3A5F] uppercase">Kỳ thi & Ca thi</p>
@@ -215,7 +275,7 @@ export function GradeVerificationPage() {
                 </p>
                 {result.certificateThumbprint ? (
                   <p className="mt-1 truncate font-mono text-xs text-[#1E3A5F]">
-                    Thumbprint: {result.certificateThumbprint}
+                    Dấu vân tay chứng thư: {result.certificateThumbprint}
                   </p>
                 ) : null}
               </div>
@@ -257,9 +317,9 @@ export function GradeVerificationPage() {
                         </td>
                         <td className="px-5 py-3">
                           {row.isLocked ? (
-                            <span className={ds.successChip}>LOCKED</span>
+                            <span className={ds.successChip}>Đã khóa</span>
                           ) : (
-                            <span className={ds.infoChip}>Mở</span>
+                            <span className={ds.infoChip}>Chưa khóa</span>
                           )}
                         </td>
                       </tr>

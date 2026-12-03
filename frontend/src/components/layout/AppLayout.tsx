@@ -11,9 +11,34 @@ export function AppLayout() {
   const location = useLocation()
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false)
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false)
+  const [isDesktop, setIsDesktop] = useState(() =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(min-width: 768px)').matches
+      : typeof window !== 'undefined'
+        ? window.innerWidth >= 768
+        : true,
+  )
 
   useEffect(() => {
     resetBodyScrollLock()
+  }, [])
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const mediaQuery =
+      typeof window.matchMedia === 'function' ? window.matchMedia('(min-width: 768px)') : null
+    const syncViewport = () => {
+      const nextDesktop = mediaQuery ? mediaQuery.matches : window.innerWidth >= 768
+      setIsDesktop(nextDesktop)
+      if (!nextDesktop) setIsMobileSidebarOpen(false)
+    }
+    syncViewport()
+    mediaQuery?.addEventListener('change', syncViewport)
+    window.addEventListener('resize', syncViewport)
+    return () => {
+      mediaQuery?.removeEventListener('change', syncViewport)
+      window.removeEventListener('resize', syncViewport)
+    }
   }, [])
 
   return (
@@ -33,9 +58,15 @@ export function AppLayout() {
       />
 
       <div
+        data-layout-content
         className={cn(
-          'min-h-dvh transition-[padding] duration-300 ease-out motion-reduce:transition-none',
-          isSidebarCollapsed ? 'md:pl-20' : 'md:pl-[220px] xl:pl-[240px]',
+          'min-h-dvh w-full min-w-0 motion-reduce:transition-none',
+          isDesktop
+            ? cn(
+                'md:transition-[padding] md:duration-300 md:ease-out',
+                isSidebarCollapsed ? 'md:pl-20' : 'md:pl-[220px] xl:pl-[240px]',
+              )
+            : 'pl-0',
         )}
       >
         <Navbar onOpenSidebar={() => setIsMobileSidebarOpen(true)} />

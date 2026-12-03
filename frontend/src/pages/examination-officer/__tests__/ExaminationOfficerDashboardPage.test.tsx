@@ -113,6 +113,30 @@ describe('ExaminationOfficerDashboardPage M4-2 appeal assignment status', () => 
         updatedAt: '2026-11-20T08:10:00Z',
         resolvedAt: null,
       },
+      {
+        id: 'appeal-step4-regraded',
+        ticketId: 't-4',
+        studentId: 's-4',
+        studentCode: 'SE170004',
+        studentName: 'Pham Van D',
+        sessionId: 'sess-1',
+        sessionTitle: 'PRN231 FE',
+        submissionId: null,
+        reason: 'Đã chấm lại chờ duyệt',
+        status: 'REGRADED_BY_LECTURER',
+        assignedTo: 'lec-2',
+        assignedToName: 'GV Độc Lập',
+        reviewedBy: 'lec-2',
+        reviewedByName: 'GV Độc Lập',
+        decision: null,
+        originalScore: 5.5,
+        proposedScore: 7.0,
+        reviewNotes: 'Cập nhật điểm',
+        decisionNotes: null,
+        createdAt: '2026-11-20T08:15:00Z',
+        updatedAt: '2026-11-20T08:20:00Z',
+        resolvedAt: null,
+      },
     ])
 
     render(
@@ -125,5 +149,6 @@ describe('ExaminationOfficerDashboardPage M4-2 appeal assignment status', () => 
     expect(screen.getByText(/Chưa phân công bước 1 \(null\) · Chưa phân công/)).toBeInTheDocument()
     expect(screen.getByText(/Chưa phân công trạng thái bước 1 · Chưa phân công/)).toBeInTheDocument()
     expect(screen.getByText(/Đã giao giảng viên · Đã phân công/)).toBeInTheDocument()
+    expect(screen.getByText(/Đã chấm lại chờ duyệt · Chờ Khảo thí duyệt/)).toBeInTheDocument()
   })
 })

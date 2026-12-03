@@ -49,10 +49,7 @@ export function isValidCertificateHash(value: string): boolean {
 }
 
 function resolveBaseApiUrl(): string {
-  const metaEnv = import.meta.env as Record<string, string | undefined>
-  const configured = (metaEnv.VITE_API_BASE_URL ?? metaEnv.VITE_API_URL ?? '')
-    .trim()
-    .replace(/\/+$/, '')
+  const configured = (import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/+$/, '')
   return configured || '/api/v1'
 }
 

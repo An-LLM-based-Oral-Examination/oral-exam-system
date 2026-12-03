@@ -1,6 +1,6 @@
 import { SubmitDialogFooter } from '@/components/common/SubmitDialogFooter'
 import { TextareaField } from '@/components/common/TextareaField'
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { BookOpenCheck, Pencil, Plus, RefreshCw, Save, Trash2 } from 'lucide-react'
 import { EmptyState } from '@/components/common/EmptyState'
 import { FilterDropMenu } from '@/components/common/FilterDropMenu'
@@ -33,6 +33,7 @@ export default function DepartmentCourseClosPage({
   const [loading, setLoading] = useState(true)
   const [coursesLoaded, setCoursesLoaded] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [loadError, setLoadError] = useState('')
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [revision, setRevision] = useState(0)
@@ -40,6 +41,10 @@ export default function DepartmentCourseClosPage({
   const [deleting, setDeleting] = useState<CourseClo | null>(null)
   const [form, setForm] = useState(freshForm())
   const [fieldErrors, setFieldErrors] = useState<{ cloCode?: string; description?: string; bloomLevel?: string }>({})
+  const coursesEpochRef = useRef(0)
+  const listEpochRef = useRef(0)
+  const savePendingRef = useRef(false)
+  const removePendingRef = useRef(false)
 
   function updateForm<Key extends keyof UpdateCourseCloInput>(key: Key, value: UpdateCourseCloInput[Key]) {
     setForm(current => ({ ...current, [key]: value }))
@@ -48,27 +53,42 @@ export default function DepartmentCourseClosPage({
   }
 
   useEffect(() => {
-    if (managedCourse) return
-    let active = true
-    courseCloService.getManagedCourses().then(items => {
-      if (!active) return
+    if (managedCourse || coursesLoaded) return
+    const controller = new AbortController()
+    const epoch = ++coursesEpochRef.current
+    void courseCloService.getManagedCourses().then(items => {
+      if (controller.signal.aborted || epoch !== coursesEpochRef.current) return
+      setLoadError('')
       setCourses(items)
       setCourseId(items[0]?.id ?? '')
       setCoursesLoaded(true)
       if (!items.length) setLoading(false)
     }).catch(failure => {
-      if (active) { setError(userMessage(failure, 'Không tải được các môn phụ trách.')); setLoading(false) }
+      if (controller.signal.aborted || epoch !== coursesEpochRef.current) return
+      setLoadError(userMessage(failure, 'Không tải được các môn phụ trách.'))
+      setLoading(false)
     })
-    return () => { active = false }
-  }, [managedCourse])
+    return () => { controller.abort() }
+  }, [managedCourse, coursesLoaded, revision])
 
   useEffect(() => {
     if (!courseId) return
-    let active = true
-    courseCloService.list(courseId).then(items => { if (active) setClos(items) })
-      .catch(failure => { if (active) setError(userMessage(failure, 'Không tải được danh sách CLO.')) })
-      .finally(() => { if (active) setLoading(false) })
-    return () => { active = false }
+    const controller = new AbortController()
+    const epoch = ++listEpochRef.current
+    void courseCloService.list(courseId).then(items => {
+      if (controller.signal.aborted || epoch !== listEpochRef.current) return
+      setLoadError('')
+      setClos(items)
+    })
+      .catch(failure => {
+        if (controller.signal.aborted || epoch !== listEpochRef.current) return
+        setLoadError(userMessage(failure, 'Không tải được danh sách CLO.'))
+      })
+      .finally(() => {
+        if (controller.signal.aborted || epoch !== listEpochRef.current) return
+        setLoading(false)
+      })
+    return () => { controller.abort() }
   }, [courseId, revision])
 
   function prepareLoad() {
@@ -76,6 +96,7 @@ export default function DepartmentCourseClosPage({
     setClos([])
     setEditing(null)
     setDeleting(null)
+    setLoadError('')
     setError('')
     setNotice('')
   }
@@ -93,7 +114,7 @@ export default function DepartmentCourseClosPage({
 
   async function save(event: FormEvent) {
     event.preventDefault()
-    if (!editing || !courseId || busy) return
+    if (!editing || !courseId || busy || savePendingRef.current) return
     const input = { ...form, cloCode: form.cloCode.trim().toUpperCase(), description: form.description.trim() }
     const errors: typeof fieldErrors = {}
     if (!input.cloCode) errors.cloCode = 'Vui lòng nhập mã CLO.'
@@ -108,6 +129,7 @@ export default function DepartmentCourseClosPage({
     setFieldErrors(errors)
     setError('')
     if (Object.keys(errors).length > 0) return
+    savePendingRef.current = true
     setBusy(true)
     setError('')
     try {
@@ -119,11 +141,15 @@ export default function DepartmentCourseClosPage({
       setEditing(null)
       setNotice('Đã lưu chuẩn đầu ra.')
     } catch (failure) { setError(userMessage(failure, 'Không lưu được CLO. Vui lòng thử lại.')) }
-    finally { setBusy(false) }
+    finally {
+      savePendingRef.current = false
+      setBusy(false)
+    }
   }
 
   async function remove() {
-    if (!deleting || busy) return
+    if (!deleting || busy || removePendingRef.current) return
+    removePendingRef.current = true
     setBusy(true)
     setError('')
     try {
@@ -139,7 +165,10 @@ export default function DepartmentCourseClosPage({
       const needsDeactivateHint = (isConflict || /tham chiếu|sử dụng/i.test(baseMessage)) && !/ngừng sử dụng|is_active|isActive|tạm ngừng|vô hiệu/i.test(baseMessage)
       setError(needsDeactivateHint ? `${baseMessage} Hãy chọn Sửa và chuyển sang trạng thái Ngừng sử dụng thay vì xóa.` : baseMessage)
     }
-    finally { setBusy(false) }
+    finally {
+      removePendingRef.current = false
+      setBusy(false)
+    }
   }
 
   return <div className={managedCourse ? 'space-y-4' : ds.page}>
@@ -158,7 +187,7 @@ export default function DepartmentCourseClosPage({
           <div className={ds.sectionTitleRow}>
             <span className={ds.sectionIconWrap}><BookOpenCheck className={ds.sectionIcon} /></span>
             <h2 className={ds.sectionTitle}>Danh sách CLO</h2>
-            {!loading && <span className={ds.sectionBadge}>{clos.length} CLO</span>}
+            {!loading && !loadError && <span className={ds.sectionBadge}>{clos.length} CLO</span>}
           </div>
           <p className={ds.sectionHint}>Chuẩn đầu ra của môn học</p>
         </div>
@@ -184,13 +213,28 @@ export default function DepartmentCourseClosPage({
         <RefreshCw className="size-3.5" aria-hidden="true" />
         Làm mới
       </button>
-      <button className={ds.primaryButton} disabled={loading || busy} onClick={() => startEdit()}>
+      <button className={ds.primaryButton} disabled={loading || busy || Boolean(loadError)} onClick={() => startEdit()}>
         <Plus className="size-4" aria-hidden="true" /> Thêm CLO
       </button>
         </div>}
       </div>
-      <div className={cn(ds.sectionBody, !loading && clos.length > 0 && 'py-0 sm:py-0')}>
-    {loading ? <p role="status">Đang tải CLO...</p> : coursesLoaded && !courses.length
+      <div className={cn(ds.sectionBody, !loading && !loadError && clos.length > 0 && 'py-0 sm:py-0')}>
+    {loading ? <p role="status">Đang tải CLO...</p> : loadError
+      ? <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#f5c2c7] bg-[#fff0f1] p-3.5 text-sm text-[#9f1239]">
+          <span>{loadError}</span>
+          <button
+            type="button"
+            className={button}
+            onClick={() => {
+              prepareLoad()
+              setRevision(value => value + 1)
+            }}
+          >
+            <RefreshCw className="size-3.5" aria-hidden="true" />
+            Thử lại
+          </button>
+        </div>
+      : coursesLoaded && !courses.length
       ? <EmptyState icon={BookOpenCheck} title="Bạn chưa được phân công phụ trách môn học nào." />
       : courseId && (clos.length === 0
         ? <EmptyState icon={BookOpenCheck} title="Môn học chưa có CLO" description="Thêm chuẩn đầu ra đầu tiên cho môn học."

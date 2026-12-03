@@ -5,12 +5,18 @@ export function isRecord(value: unknown): value is JsonRecord {
 }
 
 export function field(record: JsonRecord, key: string, ...aliases: string[]): unknown {
+  let foundNull = false
   for (const candidate of [key, ...aliases]) {
-    if (candidate in record) return record[candidate]
     const pascal = `${candidate.charAt(0).toUpperCase()}${candidate.slice(1)}`
-    if (pascal in record) return record[pascal]
+    const keys = candidate === pascal ? [candidate] : [candidate, pascal]
+    for (const prop of keys) {
+      if (!(prop in record)) continue
+      const value = record[prop]
+      if (value !== undefined && value !== null) return value
+      if (value === null) foundNull = true
+    }
   }
-  return undefined
+  return foundNull ? null : undefined
 }
 
 export function unwrapPayload(payload: unknown): unknown {
@@ -82,7 +88,10 @@ export function readNullableString(record: JsonRecord, key: string, ...aliases: 
 
 export function readNullableNumber(record: JsonRecord, key: string, ...aliases: string[]): number | null {
   const value = field(record, key, ...aliases)
-  return value === null || value === undefined ? null : readNumber(record, key, ...aliases)
+  if (value === null || value === undefined) return null
+  if (typeof value === 'number' && Number.isFinite(value)) return value
+  if (typeof value === 'string' && value.trim() && Number.isFinite(Number(value))) return Number(value)
+  return null
 }
 
 export function requiredDateString(record: JsonRecord, key: string, detail: string, ...aliases: string[]) {

@@ -1,10 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { useInRouterContext, useSearchParams } from 'react-router-dom'
 import { ArchiveX, BookOpenCheck, Check, CheckSquare, Database, Square } from 'lucide-react'
 import { SectionHeader } from '@/design/ui'
 import { FormDialog, DialogFooter } from '@/design/overlays'
 import { ds } from '@/design/system'
 import { cn } from '@/lib/utils'
 import { FilterDropMenu } from '@/components/common/FilterDropMenu'
+import { ListPagination } from '@/components/common/ListPagination'
+import { SearchField } from '@/components/common/SearchField'
 import { StatusTabs } from '@/components/common/StatusTabs'
 import { EmptyState } from '@/components/common/EmptyState'
 import { LoadingState } from '@/components/common/LoadingState'
@@ -12,7 +15,7 @@ import { TextareaField } from '@/components/common/TextareaField'
 import { toast } from '@/components/common/toastStore'
 import { courseCloService } from '@/services/courseClo.service'
 import { examPreparationService as service } from '@/services/examPreparation.service'
-import { DIFFICULTY_LABELS, preparationDate, preparationError } from '@/lib/examPreparation'
+import { preparationDate, preparationError } from '@/lib/examPreparation'
 import type { ManagedCloCourse } from '@/types/courseClo.types'
 import type {
   BankCurationBand,
@@ -24,6 +27,17 @@ import { ExamLoadError, ExamRefreshButton } from './ExamPreparationShared'
 import { QuestionDifficultyBadge } from './QuestionDifficultyBadge'
 
 type BandFilter = 'ALL' | BankCurationBand
+const CURATION_PAGE_SIZE = 10
+const VALID_CURATION_BANDS: ReadonlySet<string> = new Set([
+  'ALL',
+  'RED_80_PLUS',
+  'YELLOW_70_79',
+  'CLEAR',
+])
+
+function parseBandParam(raw: string | null): BandFilter {
+  return raw && VALID_CURATION_BANDS.has(raw) ? (raw as BandFilter) : 'ALL'
+}
 
 function formatSimilarityPercent(value: number): string {
   if (!Number.isFinite(value)) return '0%'
@@ -52,14 +66,88 @@ export function CourseBankCurationPanel({
 }: {
   courses?: ManagedCloCourse[]
 }) {
+  const inRouter = useInRouterContext()
+  return inRouter ? (
+    <RouterSyncedCourseBankCurationPanel courses={initialCourses} />
+  ) : (
+    <StandaloneCourseBankCurationPanel courses={initialCourses} />
+  )
+}
+
+function RouterSyncedCourseBankCurationPanel({
+  courses,
+}: {
+  courses?: ManagedCloCourse[]
+}) {
+  const [searchParams, setSearchParams] = useSearchParams()
+  const selectedCourseId = searchParams.get('curationCourse') ?? ''
+  const band = parseBandParam(searchParams.get('curationBand'))
+
+  function updateCourse(value: string) {
+    const next = new URLSearchParams(searchParams)
+    if (value) next.set('curationCourse', value)
+    else next.delete('curationCourse')
+    setSearchParams(next, { replace: true })
+  }
+
+  function updateBand(value: BandFilter) {
+    const next = new URLSearchParams(searchParams)
+    if (value === 'ALL') next.delete('curationBand')
+    else next.set('curationBand', value)
+    setSearchParams(next, { replace: true })
+  }
+
+  return (
+    <CourseBankCurationPanelView
+      courses={courses}
+      selectedCourseId={selectedCourseId}
+      band={band}
+      onSelectCourse={updateCourse}
+      onSelectBand={updateBand}
+    />
+  )
+}
+
+function StandaloneCourseBankCurationPanel({
+  courses,
+}: {
+  courses?: ManagedCloCourse[]
+}) {
+  const [selectedCourseId, setSelectedCourseId] = useState('')
+  const [band, setBand] = useState<BandFilter>('ALL')
+
+  return (
+    <CourseBankCurationPanelView
+      courses={courses}
+      selectedCourseId={selectedCourseId}
+      band={band}
+      onSelectCourse={setSelectedCourseId}
+      onSelectBand={setBand}
+    />
+  )
+}
+
+function CourseBankCurationPanelView({
+  courses: initialCourses,
+  selectedCourseId,
+  band,
+  onSelectCourse,
+  onSelectBand,
+}: {
+  courses?: ManagedCloCourse[]
+  selectedCourseId: string
+  band: BandFilter
+  onSelectCourse: (courseId: string) => void
+  onSelectBand: (band: BandFilter) => void
+}) {
   const [courseRevision, setCourseRevision] = useState(0)
   const [fetchedCourses, setFetchedCourses] = useState<{
     revision: number
     items?: ManagedCloCourse[]
     error?: string
   }>()
-  const [selectedCourseId, setSelectedCourseId] = useState('')
-  const [band, setBand] = useState<BandFilter>('ALL')
+  const [searchText, setSearchText] = useState('')
+  const [page, setPage] = useState(1)
   const [revision, setRevision] = useState(0)
   const [resultState, setResultState] = useState<{
     key: string
@@ -139,9 +227,24 @@ export function CourseBankCurationPanel({
     }
   }, [activeCourseId, band, requestKey])
 
-  const items = data?.items ?? []
+  const items = useMemo(() => data?.items ?? [], [data?.items])
+  const filteredItems = useMemo(() => {
+    const query = searchText.trim().toLocaleLowerCase('vi-VN')
+    if (!query) return items
+    return items.filter((item) =>
+      `${item.title} ${item.content} ${item.submittedByName ?? ''} ${item.cloCode ?? ''} ${item.sourceSetCodes.join(' ')}`
+        .toLocaleLowerCase('vi-VN')
+        .includes(query),
+    )
+  }, [items, searchText])
+  const pageCount = Math.max(1, Math.ceil(filteredItems.length / CURATION_PAGE_SIZE))
+  const safePage = Math.min(page, pageCount)
+  const pagedItems = filteredItems.slice(
+    (safePage - 1) * CURATION_PAGE_SIZE,
+    safePage * CURATION_PAGE_SIZE,
+  )
   const allVisibleSelected =
-    items.length > 0 && items.every((item) => selectedIds.includes(item.questionId))
+    filteredItems.length > 0 && filteredItems.every((item) => selectedIds.includes(item.questionId))
 
   function toggleOne(questionId: string) {
     setSelectedIds((current) =>
@@ -156,7 +259,7 @@ export function CourseBankCurationPanel({
       setSelectedIds([])
       return
     }
-    setSelectedIds(items.map((item) => item.questionId))
+    setSelectedIds(filteredItems.map((item) => item.questionId))
   }
 
   function openConfirm(questionIds: string[], decision: BankCurationDecision) {
@@ -193,16 +296,17 @@ export function CourseBankCurationPanel({
   }
 
   return (
-    <section
-      id="dh-exam-panel-curation"
-      role="tabpanel"
-      aria-labelledby="dh-exam-tab-curation"
-      className={ds.section}
-    >
+    <section className={ds.section}>
       <SectionHeader
         icon={Database}
         title="Tổng hợp & lọc câu hỏi nạp kho kỳ sau"
-        badge={loading || loadingCourses ? 'Đang tải…' : `${data?.totalPendingCount ?? 0} câu chờ lọc`}
+        badge={
+          loading || loadingCourses
+            ? 'Đang tải…'
+            : error
+              ? 'Lỗi tải dữ liệu'
+              : `${data?.totalPendingCount ?? 0} câu chờ lọc`
+        }
         hint="Đối chiếu câu hỏi tạo tay đã duyệt trong các bộ đề trước khi nạp vào ngân hàng dùng chung"
         action={
           <div className="flex min-w-0 flex-wrap items-center justify-end gap-2">
@@ -215,8 +319,10 @@ export function CourseBankCurationPanel({
                   label: `${c.code} · ${c.name}`,
                 }))}
                 onChange={(value) => {
-                  setSelectedCourseId(value)
+                  onSelectCourse(value)
                   setSelectedIds([])
+                  setSearchText('')
+                  setPage(1)
                 }}
                 className={ds.filterCourse}
                 wrapOptions
@@ -234,12 +340,12 @@ export function CourseBankCurationPanel({
               }}
               busy={loading || loadingCourses}
             />
-            {selectedIds.length > 0 && (
+            {!error && selectedIds.length > 0 && (
               <>
                 <button
                   type="button"
                   className={ds.primaryButton}
-                  disabled={loading}
+                  disabled={loading || Boolean(error)}
                   onClick={() => openConfirm(selectedIds, 'CURATED_INTO_BANK')}
                 >
                   <Check className="size-4" />
@@ -251,7 +357,7 @@ export function CourseBankCurationPanel({
                     ds.outlineButton,
                     'border-[#c2415b] text-[#9f1239] hover:border-[#9f1239] hover:bg-[#fff1f3]',
                   )}
-                  disabled={loading}
+                  disabled={loading || Boolean(error)}
                   onClick={() => openConfirm(selectedIds, 'EXCLUDED_FROM_BANK')}
                 >
                   <ArchiveX className="size-4" />
@@ -280,41 +386,70 @@ export function CourseBankCurationPanel({
         </div>
       ) : (
         <>
-          <div className="px-4 pt-3 sm:px-5">
+          <div className="space-y-3 px-4 pt-3 sm:px-5">
             <StatusTabs
               label="Mức độ tương đồng câu hỏi chờ lọc"
               value={band}
-              onChange={(value) => setBand(value as BandFilter)}
+              onChange={(value) => {
+                setSelectedIds([])
+                setPage(1)
+                onSelectBand(value as BandFilter)
+              }}
               options={[
                 {
                   value: 'ALL',
                   label: 'Tất cả',
-                  count: loading || loadingCourses ? undefined : (data?.totalPendingCount ?? 0),
+                  count:
+                    loading || loadingCourses || Boolean(error)
+                      ? undefined
+                      : (data?.totalPendingCount ?? 0),
                   dotClass: 'bg-[#4988C4]',
                 },
                 {
                   value: 'RED_80_PLUS',
                   label: 'Trùng cao (≥ 80%)',
-                  count: loading || loadingCourses ? undefined : (data?.redCount ?? 0),
+                  count:
+                    loading || loadingCourses || Boolean(error)
+                      ? undefined
+                      : (data?.redCount ?? 0),
                   dotClass: 'bg-[#c2415b]',
                 },
                 {
                   value: 'YELLOW_70_79',
                   label: 'Cảnh báo (70%–79%)',
-                  count: loading || loadingCourses ? undefined : (data?.yellowCount ?? 0),
+                  count:
+                    loading || loadingCourses || Boolean(error)
+                      ? undefined
+                      : (data?.yellowCount ?? 0),
                   dotClass: 'bg-[#d99a10]',
                 },
                 {
                   value: 'CLEAR',
                   label: 'Không trùng (< 70%)',
-                  count: loading || loadingCourses ? undefined : (data?.clearCount ?? 0),
+                  count:
+                    loading || loadingCourses || Boolean(error)
+                      ? undefined
+                      : (data?.clearCount ?? 0),
                   dotClass: 'bg-[#16836a]',
                 },
               ]}
             />
+            {!loading && !error && items.length > 0 && (
+              <div className="max-w-md">
+                <SearchField
+                  aria-label="Tìm câu hỏi chờ lọc"
+                  placeholder="Tìm theo tiêu đề, nội dung, CLO, người soạn hoặc mã đề…"
+                  value={searchText}
+                  onChange={(e) => {
+                    setSearchText(e.target.value)
+                    setPage(1)
+                  }}
+                />
+              </div>
+            )}
           </div>
 
-          {!loading && !error && items.length > 0 && (
+          {!loading && !error && filteredItems.length > 0 && (
             <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-y border-[#CBD8E6] bg-[#F4FBFD] px-5 py-2.5">
               <button
                 type="button"
@@ -329,7 +464,7 @@ export function CourseBankCurationPanel({
                 {allVisibleSelected ? 'Bỏ chọn tất cả' : 'Chọn tất cả'}
               </button>
               <span className="text-xs font-semibold text-[#1E3A5F]">
-                Đã chọn {selectedIds.length}/{items.length} câu trong nhóm hiện tại
+                Đã chọn {selectedIds.length}/{filteredItems.length} câu trong nhóm hiện tại
               </span>
             </div>
           )}
@@ -355,18 +490,50 @@ export function CourseBankCurationPanel({
                 }
               />
             </div>
-          ) : (
-            <div className="space-y-4 p-4 sm:p-5">
-              {items.map((candidate) => (
-                <CandidateComparisonCard
-                  key={candidate.questionId}
-                  candidate={candidate}
-                  selected={selectedIds.includes(candidate.questionId)}
-                  onToggle={() => toggleOne(candidate.questionId)}
-                  onDecide={(decision) => openConfirm([candidate.questionId], decision)}
-                />
-              ))}
+          ) : filteredItems.length === 0 ? (
+            <div className="p-5">
+              <EmptyState
+                icon={BookOpenCheck}
+                title="Không tìm thấy câu hỏi phù hợp từ khóa"
+                description="Thử từ khóa khác hoặc xóa ô tìm kiếm để xem toàn bộ danh sách chờ lọc."
+                action={
+                  <button
+                    type="button"
+                    className={ds.outlineButton}
+                    onClick={() => {
+                      setSearchText('')
+                      setPage(1)
+                    }}
+                  >
+                    Xóa tìm kiếm
+                  </button>
+                }
+              />
             </div>
+          ) : (
+            <>
+              <div className="space-y-4 p-4 sm:p-5">
+                {pagedItems.map((candidate) => (
+                  <CandidateComparisonCard
+                    key={candidate.questionId}
+                    candidate={candidate}
+                    selected={selectedIds.includes(candidate.questionId)}
+                    onToggle={() => toggleOne(candidate.questionId)}
+                    onDecide={(decision) => openConfirm([candidate.questionId], decision)}
+                  />
+                ))}
+              </div>
+              {pageCount > 1 && (
+                <div className="border-t border-[#E2ECF5] px-4 py-3 sm:px-5">
+                  <ListPagination
+                    label="Phân trang câu hỏi chờ lọc kho"
+                    page={safePage}
+                    pageCount={pageCount}
+                    onPageChange={setPage}
+                  />
+                </div>
+              )}
+            </>
           )}
         </>
       )}
@@ -430,6 +597,7 @@ export function CourseBankCurationPanel({
               label="Ghi chú quyết định (tùy chọn)"
               placeholder="Ghi lý do nạp hoặc loại bỏ câu hỏi…"
               rows={3}
+              maxLength={1000}
               value={notes}
               disabled={busy}
               onChange={(e) => setNotes(e.target.value)}
@@ -518,7 +686,6 @@ function CandidateComparisonCard({
           </p>
           <p className="mt-3 text-xs text-[#1E3A5F]">
             {candidate.submittedByName ? `Người soạn: ${candidate.submittedByName} · ` : ''}
-            {DIFFICULTY_LABELS[candidate.difficulty.toLowerCase()] ?? candidate.difficulty} ·{' '}
             {preparationDate(candidate.createdAt)}
           </p>
         </div>

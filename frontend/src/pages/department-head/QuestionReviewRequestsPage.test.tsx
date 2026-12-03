@@ -12,7 +12,7 @@ vi.mock('@/services/questionReviewRequest.service', () => ({
   questionReviewRequestService: { list: vi.fn(), detail: vi.fn(), decide: vi.fn() },
 }))
 vi.mock('@/services/courseClo.service', () => ({
-  courseCloService: { getCurrentSemesterManagedCourses: vi.fn() },
+  courseCloService: { getManagedCourses: vi.fn() },
 }))
 
 const detail: ReviewRequestDetail = {
@@ -73,7 +73,7 @@ function mount(path: string) {
 
 describe('Question review requests', () => {
   beforeEach(() => {
-    vi.mocked(courseCloService.getCurrentSemesterManagedCourses).mockResolvedValue([])
+    vi.mocked(courseCloService.getManagedCourses).mockResolvedValue([])
     vi.mocked(service.list).mockResolvedValue({
       items: [detail.summary],
       totalCount: 1,

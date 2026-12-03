@@ -212,8 +212,14 @@ export function MockExamPage() {
   const [quotaFailedIds, setQuotaFailedIds] = useState<string[]>([])
   const [hasFollowUp, setHasFollowUp] = useState(false)
   const [isLoadingCourses, setIsLoadingCourses] = useState(true)
+  const [coursesError, setCoursesError] = useState('')
   const [isLoadingQuotas, setIsLoadingQuotas] = useState(false)
   const [isStarting, setIsStarting] = useState(false)
+  const startingRef = useRef(false)
+  const coursesEpochRef = useRef(0)
+  const quotasEpochRef = useRef(0)
+  const historyEpochRef = useRef(0)
+  const archiveEpochRef = useRef(0)
   const microphoneCheck = useMicrophoneCheck()
   const { deviceState, setDeviceState, deviceNames, setMicLevel, stopMicTest } = microphoneCheck
   const [quotaModal, setQuotaModal] = useState('')
@@ -264,56 +270,93 @@ export function MockExamPage() {
       return
     }
 
+    let rafId: number | null = null
     const updateHeight = () => {
-      if (!window.matchMedia('(min-width: 1280px)').matches) {
-        setCompactSectionHeight(null)
-        return
-      }
-      setCompactSectionHeight(Math.round(courseSection.getBoundingClientRect().height))
+      if (rafId !== null) window.cancelAnimationFrame(rafId)
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null
+        const isXl =
+          typeof window.matchMedia === 'function'
+            ? window.matchMedia('(min-width: 1280px)').matches
+            : window.innerWidth >= 1280
+        if (!isXl) {
+          setCompactSectionHeight(null)
+          return
+        }
+        setCompactSectionHeight(Math.round(courseSection.getBoundingClientRect().height))
+      })
     }
 
     updateHeight()
-    const observer = new ResizeObserver(updateHeight)
-    observer.observe(courseSection)
+    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(updateHeight) : null
+    observer?.observe(courseSection)
     window.addEventListener('resize', updateHeight)
     return () => {
-      observer.disconnect()
+      if (rafId !== null) window.cancelAnimationFrame(rafId)
+      observer?.disconnect()
       window.removeEventListener('resize', updateHeight)
     }
   }, [courses.length])
 
   const loadQuotas = useCallback(async (courseIds: string[]) => {
+    const epoch = ++quotasEpochRef.current
     if (courseIds.length === 0) {
       setQuotas({})
       setQuotaFailedIds([])
+      setIsLoadingQuotas(false)
       return
     }
 
     setIsLoadingQuotas(true)
-    const results = await Promise.all(
-      courseIds.map(async (courseId) => {
-        try {
-          return { courseId, quota: await mockExamService.getQuota(courseId), failed: false }
-        } catch {
-          return { courseId, quota: null, failed: true }
+    const applyBatchResults = (
+      results: Array<{ courseId: string; quota: MockExamQuota | null; failed: boolean }>,
+    ) => {
+      if (quotasEpochRef.current !== epoch) return
+      setQuotas((current) => {
+        const next = { ...current }
+        for (const result of results) {
+          if (result.quota) next[result.courseId] = result.quota
         }
-      }),
-    )
-    const nextQuotas: Record<string, MockExamQuota> = {}
-    const failed: string[] = []
-    for (const result of results) {
-      if (result.quota) nextQuotas[result.courseId] = result.quota
-      if (result.failed) failed.push(result.courseId)
+        return next
+      })
+      setQuotaFailedIds((current) => {
+        const next = new Set(current)
+        for (const result of results) {
+          if (result.failed) next.add(result.courseId)
+          else next.delete(result.courseId)
+        }
+        return [...next]
+      })
     }
-    setQuotas(nextQuotas)
-    setQuotaFailedIds(failed)
-    setIsLoadingQuotas(false)
+
+    const fetchQuota = async (courseId: string) => {
+      try {
+        return { courseId, quota: await mockExamService.getQuota(courseId), failed: false }
+      } catch {
+        return { courseId, quota: null, failed: true }
+      }
+    }
+
+    const firstPageIds = courseIds.slice(0, COURSE_PAGE_SIZE)
+    const remainingIds = courseIds.slice(COURSE_PAGE_SIZE)
+    const firstResults = await Promise.all(firstPageIds.map(fetchQuota))
+    applyBatchResults(firstResults)
+    if (remainingIds.length > 0 && quotasEpochRef.current === epoch) {
+      const restResults = await Promise.all(remainingIds.map(fetchQuota))
+      applyBatchResults(restResults)
+    }
+    if (quotasEpochRef.current === epoch) {
+      setIsLoadingQuotas(false)
+    }
   }, [])
 
   const loadCourses = useCallback(async () => {
+    const epoch = ++coursesEpochRef.current
     setIsLoadingCourses(true)
+    setCoursesError('')
     try {
       const nextCourses = await courseService.getEnrolledCourses()
+      if (coursesEpochRef.current !== epoch) return
       setCourses(nextCourses)
       const requestedCourse = searchParams.get('course')?.trim().toLowerCase()
       const requestedCourseMatch = requestedCourse
@@ -326,13 +369,17 @@ export function MockExamPage() {
       setOpenCourseId(requestedCourseMatch?.id ?? null)
       void loadQuotas(nextCourses.map((course) => course.id))
     } catch (error) {
-      toast.error(getMockExamErrorDetail(error, 'Không thể tải danh sách môn học.'))
+      if (coursesEpochRef.current !== epoch) return
+      const message = getMockExamErrorDetail(error, 'Không thể tải danh sách môn học.')
+      setCoursesError(message)
+      toast.error(message)
     } finally {
-      setIsLoadingCourses(false)
+      if (coursesEpochRef.current === epoch) setIsLoadingCourses(false)
     }
   }, [loadQuotas, searchParams])
 
   const loadHistory = useCallback(async () => {
+    const epoch = ++historyEpochRef.current
     setIsLoadingHistory(true)
     setHistoryError('')
     try {
@@ -340,18 +387,21 @@ export function MockExamPage() {
         pageIndex: 1,
         pageSize: RECENT_HISTORY_SIZE,
       })
+      if (historyEpochRef.current !== epoch) return
       setHistoryItems(page.items)
       setHistoryTotal(page.totalCount)
     } catch (error) {
+      if (historyEpochRef.current !== epoch) return
       setHistoryItems([])
       setHistoryError(getMockExamErrorDetail(error, 'Không thể tải lịch sử thi thử.'))
     } finally {
-      setIsLoadingHistory(false)
+      if (historyEpochRef.current === epoch) setIsLoadingHistory(false)
     }
   }, [])
 
   const loadArchive = useCallback(async () => {
     if (!archiveOpen) return
+    const epoch = ++archiveEpochRef.current
     setIsLoadingArchive(true)
     setArchiveError('')
     try {
@@ -361,13 +411,15 @@ export function MockExamPage() {
         pageIndex: archivePage,
         pageSize: ARCHIVE_PAGE_SIZE,
       })
+      if (archiveEpochRef.current !== epoch) return
       setArchiveItems(page.items)
       setArchiveTotalPages(page.totalPages)
     } catch (error) {
+      if (archiveEpochRef.current !== epoch) return
       setArchiveItems([])
       setArchiveError(getMockExamErrorDetail(error, 'Không thể tải toàn bộ lịch sử thi thử.'))
     } finally {
-      setIsLoadingArchive(false)
+      if (archiveEpochRef.current === epoch) setIsLoadingArchive(false)
     }
   }, [archiveCourseId, archiveOpen, archivePage, archiveStatus])
 
@@ -422,7 +474,8 @@ export function MockExamPage() {
   }
 
   const startExam = async () => {
-    if (!modalCourse || !modalQuota?.canStartExam || deviceState !== 'ready') return
+    if (!modalCourse || !modalQuota?.canStartExam || deviceState !== 'ready' || isStarting || startingRef.current) return
+    startingRef.current = true
     setIsStarting(true)
     try {
       const session = await mockExamService.startSession(modalCourse.id, hasFollowUp)
@@ -455,12 +508,13 @@ export function MockExamPage() {
       }
       toast.error(getMockExamErrorDetail(error, 'Không thể bắt đầu ca thi thử.'))
     } finally {
+      startingRef.current = false
       setIsStarting(false)
     }
   }
 
   const handleStartExam = () => {
-    if (!modalCourse || !modalQuota?.canStartExam || deviceState !== 'ready') return
+    if (!modalCourse || !modalQuota?.canStartExam || deviceState !== 'ready' || isStarting || startingRef.current) return
     void startExam()
   }
 
@@ -692,6 +746,20 @@ export function MockExamPage() {
                 <LoaderCircle className="size-4 animate-spin text-[#1C4D8D]" />
                 Đang tải môn học…
               </div>
+            ) : coursesError ? (
+              <div
+                role="alert"
+                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#f0c5c9] bg-[#fff5f6] px-4 py-3 text-sm text-[#a43c47]"
+              >
+                <p className="min-w-0 flex-1 font-medium">{coursesError}</p>
+                <button
+                  type="button"
+                  onClick={() => void loadCourses()}
+                  className={cn(ds.outlineButton, 'h-8 min-h-8 shrink-0 px-3 text-xs')}
+                >
+                  Thử lại
+                </button>
+              </div>
             ) : courses.length === 0 ? (
               <EmptyState
                 icon={GraduationCap}
@@ -730,20 +798,20 @@ export function MockExamPage() {
                             <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                               <span
                                 className={cn(
-                                  'inline-flex h-6 items-center rounded-md px-2 text-xs font-bold tracking-[0.04em]',
+                                  'inline-flex h-6 shrink-0 items-center rounded-md px-2 text-xs font-bold tracking-[0.04em] whitespace-nowrap',
                                   exhausted ? 'border border-[#9EB7D2] bg-[#e8edf3] text-[#1E3A5F]' : courseCodeTone(course.code),
                                 )}
                               >
                                 {course.code}
                               </span>
-                              <span className="inline-flex h-6 items-center gap-1 rounded-full border border-[#7290B0] bg-white px-2 text-xs font-semibold text-[#1E3A5F]">
+                              <span className="inline-flex h-6 shrink-0 items-center gap-1 rounded-full border border-[#7290B0] bg-white px-2 text-xs font-semibold whitespace-nowrap text-[#1E3A5F]">
                                 <GraduationCap className="size-3 shrink-0 text-[#1C4D8D]" />
                                 {course.credits} tín chỉ
                               </span>
                             </div>
                             <span
                               className={cn(
-                                'inline-flex h-6 shrink-0 items-center gap-1 rounded-full border px-2 text-xs font-semibold',
+                                'inline-flex h-6 shrink-0 items-center gap-1 rounded-full border px-2 text-xs font-semibold whitespace-nowrap tabular-nums',
                                 exhausted
                                   ? 'border-[#f3c2c8] bg-[#fdecec] text-[#b8344b]'
                                   : courseQuota
@@ -763,7 +831,7 @@ export function MockExamPage() {
                           </div>
                           <h3
                             className={cn(
-                              'mt-3 truncate text-xl leading-snug font-bold',
+                              'mt-3 min-w-0 truncate text-xl leading-snug font-bold',
                               exhausted ? 'text-[#1E3A5F]' : 'text-[#0F2854]',
                             )}
                           >
@@ -826,14 +894,25 @@ export function MockExamPage() {
             </div>
           </div>
 
-          {historyError && (
-            <div className="px-5 py-4 text-xs text-[#ae3d50] sm:px-6">{historyError}</div>
-          )}
           <div className={cn(ds.sectionBody, 'flex min-h-0 flex-1 flex-col gap-4', !isLoadingHistory && historyItems.length > 0 && 'gap-2.5 pt-2 pb-3 sm:pt-2 sm:pb-3')}>
             {isLoadingHistory ? (
               <div className="flex flex-1 items-center gap-2 text-sm font-semibold text-[#1E3A5F]">
                 <LoaderCircle className="size-4 animate-spin text-[#1C4D8D]" />
                 Đang tải lịch sử…
+              </div>
+            ) : historyError && historyItems.length === 0 ? (
+              <div
+                role="alert"
+                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#f0c5c9] bg-[#fff5f6] px-4 py-3 text-sm text-[#a43c47]"
+              >
+                <p className="min-w-0 flex-1 font-medium">{historyError}</p>
+                <button
+                  type="button"
+                  onClick={() => void loadHistory()}
+                  className={cn(ds.outlineButton, 'h-8 min-h-8 shrink-0 px-3 text-xs')}
+                >
+                  Thử lại
+                </button>
               </div>
             ) : historyItems.length === 0 ? (
               <EmptyState

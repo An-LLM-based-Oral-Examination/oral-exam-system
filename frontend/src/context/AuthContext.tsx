@@ -19,7 +19,9 @@ function isWithinActiveExamRoute(): boolean {
     /^\/(in-class-exam|mock-exam|practice|exam)(\/session)?$/.test(pathname) ||
     /^\/classes\/[^/]+/.test(pathname) ||
     /^\/lecturer\/classes\/[^/]+\/(?:in-class-shifts|shifts)\/[^/]+\/results/.test(pathname) ||
-    /^\/in-class-shifts\/[^/]+\/results/.test(pathname)
+    /^\/in-class-shifts\/[^/]+\/results/.test(pathname) ||
+    /^\/proctor\/attendance(?:\/|$)/.test(pathname) ||
+    /^\/examination-officer\/monitor\/[^/]+/.test(pathname)
   )
 }
 
@@ -117,7 +119,10 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       ++verificationGeneration.current
       const currentUser = authService.getCurrentUser()
       authService.clearSession()
-      if (currentUser) browserAuthSession.deactivateIdentity(currentUser.id)
+      if (currentUser) {
+        browserAuthSession.deactivateIdentity(currentUser.id)
+        toast.warning('Phiên đăng nhập đã hết hạn hoặc bị thu hồi. Vui lòng đăng nhập lại.')
+      }
       setAuthState({ user: null, token: null })
       setIsLoading(false)
       setAuthError(null)
@@ -127,7 +132,11 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       setAuthState((prev) => {
         if (!prev.user) return prev
         const updatedUser: User = { ...prev.user, mustChangePassword: true }
-        sessionStorage.setItem('user_profile', JSON.stringify(updatedUser))
+        try {
+          sessionStorage.setItem('user_profile', JSON.stringify(updatedUser))
+        } catch {
+          // Bỏ qua lỗi truy cập storage.
+        }
         return { ...prev, user: updatedUser }
       })
     }
@@ -214,7 +223,13 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       if (disposed) return
       if (typeof navigator !== 'undefined' && navigator.onLine === false) return
 
-      const currentToken = sessionStorage.getItem('access_token') ?? token
+      let storedToken: string | null
+      try {
+        storedToken = sessionStorage.getItem('access_token')
+      } catch {
+        storedToken = null
+      }
+      const currentToken = storedToken ?? token
       const currentExpMs = getJwtExpiryMs(currentToken)
       if (currentExpMs === null || currentExpMs - Date.now() > PROACTIVE_REFRESH_LEAD_MS) {
         return

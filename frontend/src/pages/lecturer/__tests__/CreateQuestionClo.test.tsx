@@ -1,7 +1,8 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { MemoryRouter } from 'react-router-dom'
-import { CreatePracticeQuestionForm } from '../CreateQuestionPage'
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
+import { CreatePracticeQuestionForm, CreateQuestionPage } from '../CreateQuestionPage'
+import { ROUTE_PATHS } from '@/routes/routePaths'
 import { courseService } from '@/services/course.service'
 import { courseCloService } from '@/services/courseClo.service'
 import { questionService } from '@/services/question.service'
@@ -22,15 +23,23 @@ vi.mock('@/services/question.service', () => ({
 vi.mock('@/components/common/FilterDropMenu', () => ({
   FilterDropMenu: ({ label, value, options, onChange }: {
     label: string
-    value: string
+    value: string | string[]
     options: Array<{ value: string; label: string }>
     onChange: (value: string) => void
-  }) => (
-    <select aria-label={label} value={value} onChange={(event) => onChange(event.target.value)}>
-      <option value="">Chọn</option>
-      {options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
-    </select>
-  ),
+  }) => {
+    const isMultiple = Array.isArray(value)
+    return (
+      <select
+        aria-label={label}
+        multiple={isMultiple}
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+      >
+        {!isMultiple && <option value="">Chọn</option>}
+        {options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+      </select>
+    )
+  },
 }))
 
 const courseId = '22222222-2222-4222-8222-222222222222'
@@ -477,5 +486,33 @@ describe('CreatePracticeQuestionForm CLO binding', () => {
       },
     })
     expect(questionService.uploadQuestionImage).not.toHaveBeenCalled()
+  })
+
+  it('Wave 2C: uses canonical ROUTE_PATHS.lecturer.questionBank instead of legacy /question-bank for links and redirect', async () => {
+    function LocationProbe() {
+      const loc = useLocation()
+      return <div data-testid="location-probe">{loc.pathname}</div>
+    }
+
+    const { unmount } = render(
+      <MemoryRouter initialEntries={['/lecturer/question-bank/create']}>
+        <CreatePracticeQuestionForm />
+      </MemoryRouter>,
+    )
+    const backLink = screen.getByRole('link', { name: /Quay lại ngân hàng đề/i })
+    expect(backLink).toHaveAttribute('href', ROUTE_PATHS.lecturer.questionBank)
+    unmount()
+
+    render(
+      <MemoryRouter initialEntries={['/lecturer/question-bank/create']}>
+        <Routes>
+          <Route path="/lecturer/question-bank/create" element={<CreateQuestionPage />} />
+          <Route path={ROUTE_PATHS.lecturer.questionBank} element={<LocationProbe />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+    expect(await screen.findByTestId('location-probe')).toHaveTextContent(
+      ROUTE_PATHS.lecturer.questionBank,
+    )
   })
 })

@@ -56,6 +56,7 @@ export function AdminConfigsPage() {
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<ConfigField, string>>>({})
   const [dialogProblem, setDialogProblem] = useState<NormalizedProblem | null>(null)
   const [isUpdating, setIsUpdating] = useState(false)
+  const actionPendingRef = useRef(false)
 
   const loadConfigs = useCallback(async () => {
     const requestId = ++requestIdRef.current
@@ -104,7 +105,8 @@ export function AdminConfigsPage() {
   }, [configs, urlQuery])
 
   const handleInitializeDefaults = async () => {
-    if (isInitializing || missingCanonicalKeys.length === 0) return
+    if (isInitializing || actionPendingRef.current || missingCanonicalKeys.length === 0) return
+    actionPendingRef.current = true
     setIsInitializing(true)
     setListProblem(null)
     setStatusMessage('')
@@ -130,6 +132,7 @@ export function AdminConfigsPage() {
       if (initProblem) {
         setListProblem(initProblem)
       }
+      actionPendingRef.current = false
       setIsInitializing(false)
     }
   }
@@ -144,7 +147,7 @@ export function AdminConfigsPage() {
 
   const handleUpdateConfig = async (event: FormEvent) => {
     event.preventDefault()
-    if (isUpdating || !editConfig) return
+    if (isUpdating || actionPendingRef.current || !editConfig) return
 
     const trimmedVal = configValue.trim()
     const rule = MF01_CONFIG_RULES[editConfig.key]
@@ -178,6 +181,7 @@ export function AdminConfigsPage() {
       return
     }
 
+    actionPendingRef.current = true
     setIsUpdating(true)
     setFieldErrors({})
     setDialogProblem(null)
@@ -215,6 +219,7 @@ export function AdminConfigsPage() {
       setDialogProblem(parsed)
       toast.error(parsed.detail)
     } finally {
+      actionPendingRef.current = false
       setIsUpdating(false)
     }
   }

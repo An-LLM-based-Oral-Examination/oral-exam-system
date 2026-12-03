@@ -24,6 +24,7 @@ export function ExaminationOfficerRosterImportPage() {
   const [shift, setShift] = useState<ExamShift | null>(null)
   const [session, setSession] = useState<OfficialExamSession | null>(null)
   const [handedOverSets, setHandedOverSets] = useState<ExamSet[]>([])
+  const [examSetsWarning, setExamSetsWarning] = useState('')
   const [isLoading, setIsLoading] = useState(true)
   const [error, setError] = useState('')
   const loadEpochRef = useRef(0)
@@ -38,6 +39,7 @@ export function ExaminationOfficerRosterImportPage() {
 
     setIsLoading(true)
     setError('')
+    setExamSetsWarning('')
     try {
       const [shifts, sessions] = await Promise.all([
         officialExamService.getShifts(),
@@ -49,6 +51,7 @@ export function ExaminationOfficerRosterImportPage() {
         ? (sessions.find((item) => item.id === currentShift.sessionId) ?? null)
         : null
       let loadedSets: ExamSet[] = []
+      let setsLoadWarning = ''
       if (currentSession && typeof officialExamService.getExamSets === 'function') {
         try {
           loadedSets = await officialExamService.getExamSets({
@@ -56,14 +59,19 @@ export function ExaminationOfficerRosterImportPage() {
             sessionId: currentSession.id,
             status: 'HANDED_OVER',
           })
-        } catch {
+        } catch (examSetsError) {
           loadedSets = []
+          const detail = userMessage(examSetsError, '')
+          setsLoadWarning = detail
+            ? `Không thể tải danh sách bộ đề đã bàn giao (${detail}). Số lượng bộ đề hiển thị tạm thời chưa xác định.`
+            : 'Không thể tải danh sách bộ đề đã bàn giao. Số lượng bộ đề hiển thị tạm thời chưa xác định.'
         }
         if (epoch !== loadEpochRef.current) return
       }
       setShift(currentShift)
       setSession(currentSession)
       setHandedOverSets(loadedSets)
+      setExamSetsWarning(setsLoadWarning)
       if (!currentShift) setError('Không tìm thấy ca thi được chọn.')
     } catch (loadError) {
       if (epoch !== loadEpochRef.current) return
@@ -98,6 +106,11 @@ export function ExaminationOfficerRosterImportPage() {
       .join(' · ')
   }, [isLoading, session, shift])
 
+  const resolvedSessionId = session?.id ?? shift?.sessionId ?? ''
+  const backHref = resolvedSessionId
+    ? `/examination-officer/exams/${encodeURIComponent(resolvedSessionId)}`
+    : '/examination-officer/exams'
+
   return (
     <div className={ds.page}>
       <PageBanner
@@ -108,8 +121,9 @@ export function ExaminationOfficerRosterImportPage() {
       />
 
       <div className="flex flex-wrap gap-2">
-        <Link to="/examination-officer/tickets/assign" className={ds.outlineButton}>
-          <ArrowLeft className="size-4" /> Quay lại cấp vé
+        <Link to={backHref} className={ds.outlineButton}>
+          <ArrowLeft className="size-4" />{' '}
+          {resolvedSessionId ? 'Quay lại chi tiết đợt thi' : 'Quay lại danh sách kỳ thi'}
         </Link>
         <button
           type="button"
@@ -130,6 +144,15 @@ export function ExaminationOfficerRosterImportPage() {
         </div>
       ) : null}
 
+      {examSetsWarning ? (
+        <div
+          role="alert"
+          className="rounded-xl border border-[#f3d19a] bg-[#fff8ed] px-4 py-3 text-sm font-semibold text-[#8a5511]"
+        >
+          {examSetsWarning}
+        </div>
+      ) : null}
+
       {shift ? (
         <>
           <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -139,7 +162,7 @@ export function ExaminationOfficerRosterImportPage() {
                 ['Sức chứa tối đa', capacity.maxSeats ?? '—'],
                 ['Số vé đã phát', capacity.assignedTicketsCount],
                 ['Số chỗ còn lại', capacity.remainingSeats ?? '—'],
-                ['Bộ đề đã bàn giao', handedOverSets.length],
+                ['Bộ đề đã bàn giao', examSetsWarning ? '—' : handedOverSets.length],
               ].map(([label, value]) => (
                 <div
                   key={String(label)}
@@ -157,7 +180,7 @@ export function ExaminationOfficerRosterImportPage() {
             key={shift.id}
             shiftId={shift.id}
             shift={shift}
-            availableHandedOverSetCount={handedOverSets.length}
+            availableHandedOverSetCount={examSetsWarning ? null : handedOverSets.length}
             onRefreshShift={loadShift}
           />
         </>

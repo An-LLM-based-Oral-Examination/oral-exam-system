@@ -63,6 +63,8 @@ export const ds = {
     'inline-flex items-center gap-1 rounded-full border border-[#f3c2c8] bg-[#fdecec] px-2.5 py-1 text-xs font-bold text-[#b8344b]',
   infoChip:
     'inline-flex items-center gap-1 rounded-full border border-[#9EB7D2] bg-[#F4FBFD] px-2.5 py-1 text-xs font-bold text-[#1C4D8D]',
+  mutedChip:
+    'inline-flex items-center gap-1 rounded-full border border-[#CBD8E6] bg-[#EFF4F9] px-2.5 py-1 text-xs font-bold text-[#1E3A5F]',
   field:
     'min-h-10 w-full min-w-0 max-w-full rounded-xl border border-[#4988C4] bg-white px-3 text-sm font-semibold text-[#0F2854] outline-none placeholder:font-medium placeholder:text-[#27476E] focus:ring-2 focus:ring-[#4988C4]/30',
   /** Card mềm (lớp/môn/ca): nền mist → trắng + accent trên. */
@@ -105,11 +107,11 @@ export const overlay = {
   eyebrow: 'text-[11px] font-bold tracking-[0.08em] text-[#1C4D8D] uppercase',
   title: 'mt-0.5 text-lg font-bold tracking-[-0.02em] text-[#0F2854]',
   z: {
-    drawer: 'z-40',
-    modal: 'z-50',
-    nested: 'z-[60]',
-    confirm: 'z-[90]',
-    popover: 'z-[120]',
+    drawer: 'z-[55]',
+    modal: 'z-[60]',
+    nested: 'z-[75]',
+    confirm: 'z-[200]',
+    popover: 'z-[220]',
     toast: 'z-[240]',
   },
 } as const

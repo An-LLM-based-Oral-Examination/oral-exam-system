@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
-import { Check, LoaderCircle, Pencil, Trash2, UserPlus, UsersRound, X } from 'lucide-react'
+import { Check, ChevronLeft, ChevronRight, LoaderCircle, Pencil, Search, Trash2, UserPlus, UsersRound, X } from 'lucide-react'
 import { officialExamService } from '@/services/officialExam.service'
 import { proctorService } from '@/services/proctor.service'
 import type { ExamShift, SessionCandidateItem } from '@/types/officialExam.types'
@@ -13,6 +13,9 @@ import { shouldIgnoreRowClick } from '@/lib/interactiveRow'
 import { cn } from '@/lib/utils'
 import { DEFAULT_SHIFT_CAPACITY } from '@/lib/shiftCapacity'
 import { getTicketStatusMeta } from './eoFormatters'
+
+const UNALLOCATED_PAGE_SIZE = 50
+const CANDIDATE_SEARCH_DEBOUNCE_MS = 250
 
 interface RoomStudentsModalProps {
   open: boolean
@@ -73,6 +76,12 @@ function RoomStudentsModalContent({
 }) {
   const [seats, setSeats] = useState<ProctorSeatItem[]>([])
   const [unallocatedCandidates, setUnallocatedCandidates] = useState<SessionCandidateItem[]>([])
+  const [candidateSearch, setCandidateSearch] = useState('')
+  const [debouncedCandidateSearch, setDebouncedCandidateSearch] = useState('')
+  const [candidatePage, setCandidatePage] = useState(1)
+  const [candidateTotalCount, setCandidateTotalCount] = useState(0)
+  const [candidatePageSize, setCandidatePageSize] = useState(UNALLOCATED_PAGE_SIZE)
+  const [loadingCandidates, setLoadingCandidates] = useState(false)
   const [loading, setLoading] = useState(true)
   const [studentCode, setStudentCode] = useState('')
   const [seatNumber, setSeatNumber] = useState('1')
@@ -84,6 +93,8 @@ function RoomStudentsModalContent({
   const [savingTicketId, setSavingTicketId] = useState<string | null>(null)
   const [error, setError] = useState('')
   const loadEpochRef = useRef(0)
+  const candidatesEpochRef = useRef(0)
+  const addPendingRef = useRef(false)
 
   const maxSeats = shift.maxSeats ?? DEFAULT_SHIFT_CAPACITY
   const isShiftAssignable = useMemo(() => {
@@ -106,21 +117,71 @@ function RoomStudentsModalContent({
     return Array.from(map.values())
   }, [isPreOpenEditableShift, shift, shifts])
 
-  const loadRoomData = useCallback(async () => {
+  useEffect(() => {
+    const trimmed = candidateSearch.trim()
+    if (trimmed === debouncedCandidateSearch) return
+    const timer = window.setTimeout(
+      () => {
+        setDebouncedCandidateSearch(trimmed)
+        setCandidatePage(1)
+      },
+      trimmed === '' ? 0 : CANDIDATE_SEARCH_DEBOUNCE_MS,
+    )
+    return () => window.clearTimeout(timer)
+  }, [candidateSearch, debouncedCandidateSearch])
+
+  const loadUnallocatedCandidates = useCallback(
+    async (page: number, searchTerm: string) => {
+      if (typeof officialExamService.getSessionCandidates !== 'function') {
+        setUnallocatedCandidates([])
+        setCandidateTotalCount(0)
+        return
+      }
+      const epoch = ++candidatesEpochRef.current
+      setLoadingCandidates(true)
+      try {
+        const candidatesResult = await officialExamService
+          .getSessionCandidates(sessionId, {
+            allocatedOnly: false,
+            search: searchTerm || undefined,
+            pageNumber: page,
+            pageSize: UNALLOCATED_PAGE_SIZE,
+          })
+          .catch(() => null)
+        if (epoch !== candidatesEpochRef.current) return
+        const waiting = (candidatesResult?.items ?? []).filter((item) => !item.isAllocated)
+        const resolvedPageSize = candidatesResult?.pageSize || UNALLOCATED_PAGE_SIZE
+        const resolvedTotal =
+          candidatesResult && typeof candidatesResult.totalCount === 'number'
+            ? waiting.length === 0 && candidatesResult.unallocatedCount === 0
+              ? 0
+              : Math.max(waiting.length, candidatesResult.totalCount)
+            : waiting.length
+        setUnallocatedCandidates(waiting)
+        setCandidateTotalCount(resolvedTotal)
+        setCandidatePageSize(resolvedPageSize)
+        const maxPage = Math.max(1, Math.ceil(resolvedTotal / Math.max(1, resolvedPageSize)))
+        if (page > maxPage) {
+          setCandidatePage(maxPage)
+        }
+      } finally {
+        if (epoch === candidatesEpochRef.current) {
+          setLoadingCandidates(false)
+        }
+      }
+    },
+    [sessionId],
+  )
+
+  const loadRoomSeats = useCallback(async () => {
     const epoch = ++loadEpochRef.current
     setLoading(true)
     setError('')
     try {
-      const [attendanceResult, candidatesResult] = await Promise.all([
+      const attendanceResult =
         typeof proctorService.getShiftAttendance === 'function'
-          ? proctorService.getShiftAttendance(shift.id)
-          : Promise.resolve(null),
-        typeof officialExamService.getSessionCandidates === 'function'
-          ? officialExamService
-              .getSessionCandidates(sessionId, { allocatedOnly: false, pageNumber: 1, pageSize: 100 })
-              .catch(() => null)
-          : Promise.resolve(null),
-      ])
+          ? await proctorService.getShiftAttendance(shift.id)
+          : null
       if (epoch !== loadEpochRef.current) return
       const occupiedSeats = (attendanceResult?.seats ?? [])
         .filter((seat) => seat.isOccupied && Boolean(seat.ticketId))
@@ -136,8 +197,6 @@ function RoomStudentsModalContent({
           !match?.deviceId
         return stillEditable ? current : null
       })
-      const waiting = (candidatesResult?.items ?? []).filter((item) => !item.isAllocated)
-      setUnallocatedCandidates(waiting)
     } catch (loadError) {
       if (epoch !== loadEpochRef.current) return
       setError(userMessage(loadError, 'Không tải được danh sách thí sinh trong phòng.'))
@@ -146,17 +205,31 @@ function RoomStudentsModalContent({
         setLoading(false)
       }
     }
-  }, [maxSeats, sessionId, shift.id])
+  }, [maxSeats, shift.id])
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
-      void loadRoomData()
+      void loadRoomSeats()
     }, 0)
     return () => {
       window.clearTimeout(timer)
       loadEpochRef.current += 1
     }
-  }, [loadRoomData])
+  }, [loadRoomSeats])
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void loadUnallocatedCandidates(candidatePage, debouncedCandidateSearch)
+    }, 0)
+    return () => {
+      window.clearTimeout(timer)
+      candidatesEpochRef.current += 1
+    }
+  }, [candidatePage, debouncedCandidateSearch, loadUnallocatedCandidates])
+
+  const candidatePageCount = Math.max(1, Math.ceil(candidateTotalCount / Math.max(1, candidatePageSize)))
+  const showCandidateLookup =
+    candidateTotalCount > 0 || unallocatedCandidates.length > 0 || candidateSearch.trim().length > 0
 
   const remainingSeats = Math.max(0, maxSeats - seats.length)
   const canEditTickets =
@@ -167,7 +240,10 @@ function RoomStudentsModalContent({
 
   const syncAfterMutation = async () => {
     try {
-      await loadRoomData()
+      await Promise.all([
+        loadRoomSeats(),
+        loadUnallocatedCandidates(candidatePage, debouncedCandidateSearch),
+      ])
       await Promise.resolve(onChanged())
     } catch (refreshError) {
       const refreshMsg = userMessage(
@@ -180,7 +256,7 @@ function RoomStudentsModalContent({
 
   const handleAddStudent = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    if (isBusy) return
+    if (addPendingRef.current || isBusy) return
     const normalizedCode = studentCode.trim().toUpperCase()
     const parsedSeat = Number(seatNumber)
     if (!normalizedCode) {
@@ -195,6 +271,7 @@ function RoomStudentsModalContent({
       setError('Phòng thi đã đủ số ghế tối đa.')
       return
     }
+    addPendingRef.current = true
     setAdding(true)
     setError('')
     let added = false
@@ -214,6 +291,7 @@ function RoomStudentsModalContent({
       setError(message)
       toast.error(message)
     } finally {
+      addPendingRef.current = false
       setAdding(false)
     }
     if (added) {
@@ -379,14 +457,64 @@ function RoomStudentsModalContent({
               </span>
             </div>
 
-            {unallocatedCandidates.length > 0 ? (
-              <div className="mt-3">
-                <label
-                  htmlFor="manual-room-candidate-select"
-                  className="block text-xs font-bold text-[#0F2854]"
-                >
-                  Chọn nhanh từ thí sinh chưa xếp phòng ({unallocatedCandidates.length} SV)
+            {showCandidateLookup ? (
+              <div className="mt-3 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label
+                    htmlFor="manual-room-candidate-select"
+                    className="block text-xs font-bold text-[#0F2854]"
+                  >
+                    Chọn nhanh từ thí sinh chưa xếp phòng ({candidateTotalCount} SV)
+                  </label>
+                  {candidatePageCount > 1 ? (
+                    <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#1E3A5F]">
+                      <button
+                        type="button"
+                        aria-label="Trang trước danh sách thí sinh chưa xếp phòng"
+                        disabled={loadingCandidates || candidatePage <= 1 || isBusy}
+                        onClick={() => setCandidatePage((current) => Math.max(1, current - 1))}
+                        className="inline-flex h-7 items-center gap-0.5 rounded-lg border border-[#9EB7D2] bg-white px-2 text-xs font-bold text-[#1C4D8D] hover:bg-[#EDF6FD] disabled:cursor-not-allowed disabled:opacity-45"
+                      >
+                        <ChevronLeft className="size-3.5" aria-hidden="true" />
+                        Trước
+                      </button>
+                      <span className="font-mono">
+                        Trang {candidatePage}/{candidatePageCount}
+                      </span>
+                      <button
+                        type="button"
+                        aria-label="Trang sau danh sách thí sinh chưa xếp phòng"
+                        disabled={loadingCandidates || candidatePage >= candidatePageCount || isBusy}
+                        onClick={() =>
+                          setCandidatePage((current) => Math.min(candidatePageCount, current + 1))
+                        }
+                        className="inline-flex h-7 items-center gap-0.5 rounded-lg border border-[#9EB7D2] bg-white px-2 text-xs font-bold text-[#1C4D8D] hover:bg-[#EDF6FD] disabled:cursor-not-allowed disabled:opacity-45"
+                      >
+                        Sau
+                        <ChevronRight className="size-3.5" aria-hidden="true" />
+                      </button>
+                    </div>
+                  ) : null}
+                </div>
+
+                <label className="relative block">
+                  <span className="sr-only">Tìm thí sinh chưa xếp phòng theo MSSV hoặc họ tên</span>
+                  <Search
+                    className="pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2 text-[#1E3A5F]"
+                    aria-hidden="true"
+                  />
+                  <input
+                    id="manual-room-candidate-search"
+                    type="search"
+                    aria-label="Tìm thí sinh chưa xếp phòng"
+                    placeholder="Tìm thí sinh chưa xếp phòng theo MSSV hoặc họ tên…"
+                    value={candidateSearch}
+                    disabled={isBusy || remainingSeats <= 0}
+                    onChange={(event) => setCandidateSearch(event.target.value)}
+                    className={cn(ds.field, 'h-9 pl-8 text-xs')}
+                  />
                 </label>
+
                 <select
                   id="manual-room-candidate-select"
                   value={
@@ -397,14 +525,20 @@ function RoomStudentsModalContent({
                       ? studentCode.trim().toUpperCase()
                       : ''
                   }
-                  disabled={loading || isBusy || remainingSeats <= 0}
+                  disabled={loading || loadingCandidates || isBusy || remainingSeats <= 0}
                   onChange={(event) => {
                     setStudentCode(event.target.value)
                     if (error) setError('')
                   }}
-                  className={`${ds.field} mt-1.5`}
+                  className={ds.field}
                 >
-                  <option value="">-- Chọn thí sinh chưa có phòng hoặc nhập MSSV bên dưới --</option>
+                  <option value="">
+                    {loadingCandidates
+                      ? 'Đang tìm thí sinh chưa xếp phòng…'
+                      : unallocatedCandidates.length === 0
+                        ? 'Không tìm thấy thí sinh chưa xếp phòng khớp từ khóa'
+                        : '-- Chọn thí sinh chưa có phòng hoặc nhập MSSV bên dưới --'}
+                  </option>
                   {unallocatedCandidates.map((candidate) => (
                     <option key={candidate.studentId} value={candidate.studentCode}>
                       {candidate.studentCode} · {candidate.fullName}

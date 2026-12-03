@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import {
   AlertTriangle,
   CheckCircle2,
   LoaderCircle,
   RefreshCw,
   RotateCcw,
+  Search,
   ShieldCheck,
 } from 'lucide-react'
 import { deadLetterQueueService } from '@/services/deadLetterQueue.service'
@@ -14,6 +15,7 @@ import { DialogFooter, FormDialog } from '@/design/overlays'
 import { ds } from '@/design/system'
 import { cn } from '@/lib/utils'
 import { EmptyState } from '@/components/common/EmptyState'
+import { ListPagination } from '@/components/common/ListPagination'
 import { FieldError } from '@/components/common/formField'
 import { fieldInvalidClass, fieldLabelClass } from '@/components/common/formFieldClasses'
 import { toast } from '@/components/common/toastStore'
@@ -23,6 +25,52 @@ import {
   formatDlqTaskTypeLabel,
 } from '@/components/examination-officer/eoFormatters'
 
+const DLQ_PAGE_SIZE = 20
+
+interface DlqPayloadContext {
+  studentCode: string | null
+  ticketId: string | null
+  submissionId: string | null
+  jobId: string | null
+}
+
+function readSafeStringField(record: Record<string, unknown>, ...keys: string[]): string | null {
+  for (const key of keys) {
+    const value = record[key]
+    if (typeof value === 'string' && value.trim()) {
+      return value.trim()
+    }
+  }
+  return null
+}
+
+function extractDlqContext(payloadJson: string): DlqPayloadContext {
+  const empty: DlqPayloadContext = {
+    studentCode: null,
+    ticketId: null,
+    submissionId: null,
+    jobId: null,
+  }
+  if (!payloadJson || !payloadJson.trim()) return empty
+  try {
+    const parsed: unknown = JSON.parse(payloadJson)
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return empty
+    const record = parsed as Record<string, unknown>
+    return {
+      studentCode: readSafeStringField(record, 'studentCode', 'StudentCode'),
+      ticketId: readSafeStringField(record, 'ticketId', 'TicketId'),
+      submissionId: readSafeStringField(record, 'submissionId', 'SubmissionId'),
+      jobId: readSafeStringField(record, 'jobId', 'JobId'),
+    }
+  } catch {
+    return empty
+  }
+}
+
+function formatShortId(value: string): string {
+  return value.length > 14 ? `${value.slice(0, 8)}…${value.slice(-4)}` : value
+}
+
 function formatDate(value: string): string {
   const date = new Date(value)
   return Number.isNaN(date.getTime()) ? value : date.toLocaleString('vi-VN')
@@ -31,6 +79,8 @@ function formatDate(value: string): string {
 export function ExaminationOfficerDlqPage() {
   const [tasks, setTasks] = useState<DeadLetterQueueTask[]>([])
   const [status, setStatus] = useState('pending')
+  const [searchQuery, setSearchQuery] = useState('')
+  const [pageNumber, setPageNumber] = useState(1)
   const [loading, setLoading] = useState(true)
   const [busyId, setBusyId] = useState('')
   const [error, setError] = useState('')
@@ -39,6 +89,7 @@ export function ExaminationOfficerDlqPage() {
   const [resolveNotesError, setResolveNotesError] = useState('')
   const [resolveApiError, setResolveApiError] = useState('')
   const loadEpochRef = useRef(0)
+  const actionPendingRef = useRef(false)
 
   const load = useCallback(async () => {
     const epoch = ++loadEpochRef.current
@@ -72,7 +123,55 @@ export function ExaminationOfficerDlqPage() {
     }
   }, [load])
 
+  const tasksWithContext = useMemo(
+    () =>
+      tasks.map((task) => ({
+        task,
+        context: extractDlqContext(task.payloadJson),
+      })),
+    [tasks],
+  )
+
+  const filteredTasks = useMemo(() => {
+    const normalizedQuery = searchQuery.trim().toLowerCase()
+    if (!normalizedQuery) return tasksWithContext
+    return tasksWithContext.filter(({ task, context }) => {
+      const haystack = [
+        task.id,
+        task.taskType,
+        formatDlqTaskTypeLabel(task.taskType),
+        task.errorMessage,
+        context.studentCode ?? '',
+        context.ticketId ?? '',
+        context.submissionId ?? '',
+        context.jobId ?? '',
+      ]
+        .join(' ')
+        .toLowerCase()
+      return haystack.includes(normalizedQuery)
+    })
+  }, [searchQuery, tasksWithContext])
+
+  const totalFilteredCount = filteredTasks.length
+  const pageCount = Math.max(1, Math.ceil(totalFilteredCount / DLQ_PAGE_SIZE))
+  const safePageNumber = Math.min(pageNumber, pageCount)
+  const pagedTasks = useMemo(
+    () =>
+      filteredTasks.slice(
+        (safePageNumber - 1) * DLQ_PAGE_SIZE,
+        safePageNumber * DLQ_PAGE_SIZE,
+      ),
+    [filteredTasks, safePageNumber],
+  )
+
+  const resolvingContext = useMemo(
+    () => (resolvingTask ? extractDlqContext(resolvingTask.payloadJson) : null),
+    [resolvingTask],
+  )
+
   const replay = async (task: DeadLetterQueueTask) => {
+    if (actionPendingRef.current || busyId) return
+    actionPendingRef.current = true
     setBusyId(task.id)
     setError('')
     try {
@@ -84,11 +183,13 @@ export function ExaminationOfficerDlqPage() {
       setError(message)
       toast.error(message)
     } finally {
+      actionPendingRef.current = false
       setBusyId('')
     }
   }
 
   const openResolveDialog = (task: DeadLetterQueueTask) => {
+    if (actionPendingRef.current || busyId) return
     setResolvingTask(task)
     setResolveNotes('')
     setResolveNotesError('')
@@ -96,7 +197,7 @@ export function ExaminationOfficerDlqPage() {
   }
 
   const closeResolveDialog = () => {
-    if (busyId) return
+    if (actionPendingRef.current || busyId) return
     setResolvingTask(null)
     setResolveNotes('')
     setResolveNotesError('')
@@ -105,12 +206,13 @@ export function ExaminationOfficerDlqPage() {
 
   const submitResolve = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    if (!resolvingTask || busyId) return
+    if (!resolvingTask || actionPendingRef.current || busyId) return
     const trimmedNotes = resolveNotes.trim()
     if (trimmedNotes.length < 5) {
       setResolveNotesError('Ghi chú xử lý cần ít nhất 5 ký tự.')
       return
     }
+    actionPendingRef.current = true
     setResolveNotesError('')
     setResolveApiError('')
     setBusyId(resolvingTask.id)
@@ -128,9 +230,12 @@ export function ExaminationOfficerDlqPage() {
       setResolveApiError(message)
       toast.error(message)
     } finally {
+      actionPendingRef.current = false
       setBusyId('')
     }
   }
+
+  const isAnyTaskBusy = Boolean(busyId)
 
   return (
     <div className={ds.page}>
@@ -152,7 +257,12 @@ export function ExaminationOfficerDlqPage() {
           className="flex items-center justify-between gap-3 rounded-xl border border-[#f3c2c8] bg-[#fdecec] px-4 py-3 text-sm font-semibold text-[#a43d4b]"
         >
           <span>{error}</span>
-          <button type="button" className={ds.outlineButton} onClick={() => void load()}>
+          <button
+            type="button"
+            className={ds.outlineButton}
+            onClick={() => void load()}
+            disabled={loading || isAnyTaskBusy}
+          >
             <RefreshCw className="size-4" /> Thử lại
           </button>
         </div>
@@ -162,21 +272,44 @@ export function ExaminationOfficerDlqPage() {
         <div
           className={cn(
             ds.sectionHeader,
-            'flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between',
+            'flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between',
           )}
         >
           <div>
             <h2 className={ds.sectionTitle}>Danh sách bài chấm cần xử lý</h2>
             <p className={ds.sectionHint}>
-              Chỉ hiển thị các bài thuộc kỳ thi chính thức do Khảo thí phụ trách.
+              Chỉ hiển thị các bài thuộc kỳ thi chính thức do Khảo thí phụ trách ({totalFilteredCount}
+              /{tasks.length} mục).
             </p>
           </div>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="relative block w-64">
+              <span className="sr-only">Tìm kiếm theo MSSV, mã vé, mã bài nộp hoặc lỗi</span>
+              <Search
+                className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-[#1E3A5F]"
+                aria-hidden="true"
+              />
+              <input
+                type="search"
+                aria-label="Tìm bài chấm cần xử lý"
+                className={cn(ds.field, 'h-10 pl-9 text-xs')}
+                placeholder="Tìm MSSV, mã vé, bài nộp, lỗi…"
+                value={searchQuery}
+                onChange={(event) => {
+                  setSearchQuery(event.target.value)
+                  setPageNumber(1)
+                }}
+              />
+            </label>
             <select
               aria-label="Lọc trạng thái bài chấm"
               className={cn(ds.field, ds.filterStatus)}
               value={status}
-              onChange={(event) => setStatus(event.target.value)}
+              disabled={isAnyTaskBusy}
+              onChange={(event) => {
+                setStatus(event.target.value)
+                setPageNumber(1)
+              }}
             >
               <option value="pending">Chờ xử lý</option>
               <option value="resolved">Đã xử lý</option>
@@ -187,7 +320,7 @@ export function ExaminationOfficerDlqPage() {
               type="button"
               className={ds.outlineButton}
               onClick={() => void load()}
-              disabled={loading}
+              disabled={loading || isAnyTaskBusy}
             >
               <RefreshCw className={cn('size-4', loading && 'animate-spin')} /> Làm mới
             </button>
@@ -197,85 +330,153 @@ export function ExaminationOfficerDlqPage() {
           <div className="p-8 text-center text-sm font-semibold text-[#1E3A5F]">
             Đang tải danh sách bài chấm…
           </div>
-        ) : tasks.length === 0 ? (
+        ) : totalFilteredCount === 0 ? (
           <div className="p-6">
             <EmptyState
               compact
               icon={CheckCircle2}
-              title="Không có bài chấm cần xử lý"
-              description="Không có bài thi nào phù hợp với bộ lọc hiện tại."
+              title={
+                searchQuery.trim()
+                  ? 'Không tìm thấy bài chấm phù hợp'
+                  : 'Không có bài chấm cần xử lý'
+              }
+              description={
+                searchQuery.trim()
+                  ? 'Thử xóa bộ lọc tìm kiếm hoặc kiểm tra lại mã vé / MSSV.'
+                  : 'Không có bài thi nào phù hợp với bộ lọc hiện tại.'
+              }
             />
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[900px] text-left text-sm">
-              <thead className="bg-[#F4FBFD] text-xs font-bold tracking-[0.06em] text-[#1E3A5F] uppercase">
-                <tr>
-                  <th className="px-5 py-3">Loại bài chấm</th>
-                  <th className="px-5 py-3">Nội dung sự cố</th>
-                  <th className="px-5 py-3">Số lần thử</th>
-                  <th className="px-5 py-3">Thời điểm</th>
-                  <th className="px-5 py-3">Trạng thái</th>
-                  <th className="px-5 py-3 text-right">Thao tác</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#CBD8E6]">
-                {tasks.map((task) => (
-                  <tr key={task.id} className="hover:bg-[#F8FBFD]">
-                    <td
-                      className="max-w-[210px] truncate px-5 py-3 font-semibold text-[#0F2854]"
-                      title={task.id}
-                    >
-                      {formatDlqTaskTypeLabel(task.taskType)}
-                    </td>
-                    <td
-                      className="max-w-[320px] truncate px-5 py-3 font-medium text-[#1E3A5F]"
-                      title={task.errorMessage}
-                    >
-                      {task.errorMessage}
-                    </td>
-                    <td className="px-5 py-3 font-semibold text-[#0F2854]">{task.retryCount}</td>
-                    <td className="px-5 py-3 whitespace-nowrap font-medium text-[#1E3A5F]">
-                      {formatDate(task.createdAt)}
-                    </td>
-                    <td className="px-5 py-3">
-                      <span
-                        className={
-                          task.status.toLowerCase() === 'resolved'
-                            ? ds.successChip
-                            : task.status.toLowerCase() === 'abandoned'
-                              ? ds.infoChip
-                              : ds.dangerChip
-                        }
-                      >
-                        {formatDlqStatusLabel(task.status)}
-                      </span>
-                    </td>
-                    <td className="px-5 py-3">
-                      <div className="flex justify-end gap-2">
-                        <button
-                          type="button"
-                          className={ds.outlineButton}
-                          onClick={() => void replay(task)}
-                          disabled={busyId === task.id || task.status.toLowerCase() === 'resolved'}
-                        >
-                          <RotateCcw className="size-4" /> Chấm lại
-                        </button>
-                        <button
-                          type="button"
-                          className={ds.primaryButton}
-                          onClick={() => openResolveDialog(task)}
-                          disabled={busyId === task.id || task.status.toLowerCase() === 'resolved'}
-                        >
-                          <CheckCircle2 className="size-4" /> Xử lý
-                        </button>
-                      </div>
-                    </td>
+          <>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-sm">
+                <thead className="bg-[#F4FBFD] text-xs font-bold tracking-[0.06em] text-[#1E3A5F] uppercase">
+                  <tr>
+                    <th className="px-3 py-3">Bài chấm &amp; Ngữ cảnh</th>
+                    <th className="px-3 py-3">Nội dung sự cố</th>
+                    <th className="px-3 py-3 whitespace-nowrap">Thời điểm</th>
+                    <th className="px-3 py-3 whitespace-nowrap">Trạng thái</th>
+                    <th className="px-3 py-3 text-right whitespace-nowrap">Thao tác</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody className="divide-y divide-[#CBD8E6]">
+                  {pagedTasks.map(({ task, context }) => {
+                    const hasContext = Boolean(
+                      context.studentCode ||
+                        context.ticketId ||
+                        context.submissionId ||
+                        context.jobId,
+                    )
+                    const isResolved = task.status.toLowerCase() === 'resolved'
+                    return (
+                      <tr key={task.id} className="hover:bg-[#F8FBFD]">
+                        <td className="max-w-[220px] px-3 py-3 align-top" title={task.id}>
+                          <p className="truncate font-semibold text-[#0F2854]">
+                            {formatDlqTaskTypeLabel(task.taskType)}
+                          </p>
+                          {hasContext ? (
+                            <div className="mt-1.5 flex flex-wrap gap-1 text-[11px] font-semibold">
+                              {context.studentCode ? (
+                                <span className="rounded-md border border-[#9EB7D2] bg-[#F4FBFD] px-1.5 py-0.5 font-mono text-[#0F2854]">
+                                  MSSV: {context.studentCode}
+                                </span>
+                              ) : null}
+                              {context.ticketId ? (
+                                <span
+                                  className="rounded-md border border-[#CBD8E6] bg-white px-1.5 py-0.5 font-mono text-[#1E3A5F]"
+                                  title={context.ticketId}
+                                >
+                                  Vé: {formatShortId(context.ticketId)}
+                                </span>
+                              ) : null}
+                              {context.submissionId ? (
+                                <span
+                                  className="rounded-md border border-[#CBD8E6] bg-white px-1.5 py-0.5 font-mono text-[#1E3A5F]"
+                                  title={context.submissionId}
+                                >
+                                  Bài nộp: {formatShortId(context.submissionId)}
+                                </span>
+                              ) : null}
+                              {context.jobId ? (
+                                <span
+                                  className="rounded-md border border-[#CBD8E6] bg-white px-1.5 py-0.5 font-mono text-[#1E3A5F]"
+                                  title={context.jobId}
+                                >
+                                  Job: {formatShortId(context.jobId)}
+                                </span>
+                              ) : null}
+                            </div>
+                          ) : null}
+                        </td>
+                        <td
+                          className="max-w-[215px] truncate px-3 py-3 font-medium text-[#1E3A5F]"
+                          title={task.errorMessage}
+                        >
+                          {task.errorMessage}
+                        </td>
+                        <td className="px-3 py-3 whitespace-nowrap text-xs font-medium text-[#1E3A5F]">
+                          {formatDate(task.createdAt)}
+                        </td>
+                        <td className="px-3 py-3 whitespace-nowrap">
+                          <div className="flex flex-col items-start gap-1">
+                            <span
+                              className={
+                                isResolved
+                                  ? ds.successChip
+                                  : task.status.toLowerCase() === 'abandoned'
+                                    ? ds.infoChip
+                                    : ds.dangerChip
+                              }
+                            >
+                              {formatDlqStatusLabel(task.status)}
+                            </span>
+                            <span className="text-[11px] font-semibold text-[#1E3A5F]">
+                              Đã thử {task.retryCount} lần
+                            </span>
+                          </div>
+                        </td>
+                        <td className="px-3 py-3 whitespace-nowrap">
+                          <div className="flex justify-end gap-1.5">
+                            <button
+                              type="button"
+                              className={cn(ds.outlineButton, 'h-9 px-3 text-xs whitespace-nowrap')}
+                              onClick={() => void replay(task)}
+                              disabled={isAnyTaskBusy || isResolved}
+                            >
+                              <RotateCcw className="size-3.5" /> Chấm lại
+                            </button>
+                            <button
+                              type="button"
+                              className={cn(ds.primaryButton, 'h-9 px-3 text-xs whitespace-nowrap')}
+                              onClick={() => openResolveDialog(task)}
+                              disabled={isAnyTaskBusy || isResolved}
+                            >
+                              <CheckCircle2 className="size-3.5" /> Xử lý
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            </div>
+            {pageCount > 1 ? (
+              <div className="flex flex-col gap-2 border-t border-[#CBD8E6] bg-[#F8FBFD] sm:flex-row sm:items-center sm:justify-between">
+                <p className="px-5 pt-3 text-xs font-semibold text-[#1E3A5F] sm:py-3">
+                  Hiển thị {pagedTasks.length}/{totalFilteredCount} bài chấm · Trang{' '}
+                  {safePageNumber}/{pageCount}
+                </p>
+                <ListPagination
+                  label="Phân trang bài chấm cần xử lý"
+                  page={safePageNumber}
+                  pageCount={pageCount}
+                  onPageChange={setPageNumber}
+                />
+              </div>
+            ) : null}
+          </>
         )}
       </section>
 
@@ -287,7 +488,7 @@ export function ExaminationOfficerDlqPage() {
         icon={CheckCircle2}
         eyebrow="XÁC NHẬN XỬ LÝ BÀI CHẤM"
         title="Xác nhận đã xử lý bài chấm"
-        busy={Boolean(busyId)}
+        busy={isAnyTaskBusy}
         onClose={closeResolveDialog}
         footer={
           <DialogFooter variant="calm">
@@ -295,7 +496,7 @@ export function ExaminationOfficerDlqPage() {
               type="button"
               className={ds.outlineButton}
               onClick={closeResolveDialog}
-              disabled={Boolean(busyId)}
+              disabled={isAnyTaskBusy}
             >
               Hủy
             </button>
@@ -303,10 +504,10 @@ export function ExaminationOfficerDlqPage() {
               type="submit"
               form="eo-dlq-resolve-form"
               className={ds.primaryButton}
-              disabled={Boolean(busyId)}
+              disabled={isAnyTaskBusy}
             >
-              {busyId ? <LoaderCircle className="size-4 animate-spin" /> : null}
-              {busyId ? 'Đang lưu…' : 'Xác nhận đã xử lý'}
+              {isAnyTaskBusy ? <LoaderCircle className="size-4 animate-spin" /> : null}
+              {isAnyTaskBusy ? 'Đang lưu…' : 'Xác nhận đã xử lý'}
             </button>
           </DialogFooter>
         }
@@ -326,6 +527,26 @@ export function ExaminationOfficerDlqPage() {
                 {formatDlqTaskTypeLabel(resolvingTask.taskType)} · Đã thử {resolvingTask.retryCount}{' '}
                 lần
               </p>
+              {resolvingContext &&
+              (resolvingContext.studentCode ||
+                resolvingContext.ticketId ||
+                resolvingContext.submissionId ||
+                resolvingContext.jobId) ? (
+                <div className="mt-1.5 flex flex-wrap gap-1.5 font-mono text-[11px] font-semibold text-[#0F2854]">
+                  {resolvingContext.studentCode ? (
+                    <span>MSSV: {resolvingContext.studentCode}</span>
+                  ) : null}
+                  {resolvingContext.ticketId ? (
+                    <span>Vé: {formatShortId(resolvingContext.ticketId)}</span>
+                  ) : null}
+                  {resolvingContext.submissionId ? (
+                    <span>Bài nộp: {formatShortId(resolvingContext.submissionId)}</span>
+                  ) : null}
+                  {resolvingContext.jobId ? (
+                    <span>Job: {formatShortId(resolvingContext.jobId)}</span>
+                  ) : null}
+                </div>
+              ) : null}
               <p className="mt-1 break-words [overflow-wrap:anywhere]">
                 {resolvingTask.errorMessage}
               </p>

@@ -4,8 +4,10 @@ import {
   CheckCircle2,
   ClipboardCheck,
   FileAudio2,
+  FileText,
   Gavel,
   LoaderCircle,
+  MessageSquareQuote,
   RefreshCw,
   Search,
   Sparkles,
@@ -19,18 +21,30 @@ import type {
   AppealAllocationProposal,
   LecturerAllocationSummary,
 } from '@/types/appeal.types'
-import type { AuditEvidenceItem } from '@/types/officialExam.types'
+import type {
+  AuditEvidenceItem,
+  AuditFollowUpEvidenceItem,
+  AuditMainSubmissionItem,
+} from '@/types/officialExam.types'
 import { cn } from '@/lib/utils'
 import { EmptyState } from '@/components/common/EmptyState'
 import { FieldError } from '@/components/common/formField'
 import { fieldInvalidClass, fieldLabelClass } from '@/components/common/formFieldClasses'
 import { WaveformPlayer } from '@/components/audio/WaveformPlayer'
+import { QuestionImage } from '@/components/question/QuestionImage'
 import { AppealRegradeEvidenceDrawer } from '@/components/appeals/AppealRegradeEvidenceDrawer'
 import { toast } from '@/components/common/toastStore'
 import { PageBanner, SectionHeader } from '@/design/ui'
 import { ConfirmDialog } from '@/design/ConfirmDialog'
 import { ds } from '@/design/system'
 import { appealManagementRoles } from '@/lib/task09Permissions'
+import { formatSectionHeading } from '@/lib/examPaperAuthoring'
+import {
+  countWords,
+  getArchetypeMeta,
+  getGradingModeMeta,
+  resolveSubItemMaxPointsFromGroup,
+} from '@/lib/mf04V4Archetypes'
 import { userMessage } from '@/lib/userMessage'
 
 const MAX_APPEALS_PER_LECTURER = 24
@@ -98,9 +112,9 @@ function getErrorMessage(error: unknown) {
   return userMessage(error, 'Không thể hoàn tất yêu cầu phúc khảo. Vui lòng thử lại.')
 }
 
-function getLecturerQuotaInfo(summary: LecturerAllocationSummary) {
+function getLecturerQuotaInfo(summary: LecturerAllocationSummary, overrideDelta = 0) {
   const existingActive = Math.max(0, summary.existingActiveCount ?? 0)
-  const proposedCount = Math.max(0, summary.assignedCount ?? 0)
+  const proposedCount = Math.max(0, (summary.assignedCount ?? 0) + overrideDelta)
   const totalLoad = existingActive + proposedCount
   const remainingBeforeBatch =
     typeof summary.remainingQuota === 'number'
@@ -109,6 +123,7 @@ function getLecturerQuotaInfo(summary: LecturerAllocationSummary) {
   const remainingAfterBatch = Math.max(0, remainingBeforeBatch - proposedCount)
   const isAtExistingCap = remainingBeforeBatch <= 0 || existingActive >= MAX_APPEALS_PER_LECTURER
   const isFullWithBatch = totalLoad >= MAX_APPEALS_PER_LECTURER || remainingAfterBatch <= 0
+  const exceedsQuota = totalLoad > MAX_APPEALS_PER_LECTURER
   return {
     existingActive,
     proposedCount,
@@ -117,6 +132,7 @@ function getLecturerQuotaInfo(summary: LecturerAllocationSummary) {
     remainingAfterBatch,
     isAtExistingCap,
     isFullWithBatch,
+    exceedsQuota,
   }
 }
 
@@ -145,6 +161,39 @@ function buildLecturerPoolFromProposal(
     return list.filter((item) => allowed.has(item.lecturerId))
   }
   return list
+}
+
+function filterFollowUpsForSubmission(
+  allFollowUps: AuditFollowUpEvidenceItem[],
+  activeSub: AuditMainSubmissionItem | null,
+  mainCount: number,
+): AuditFollowUpEvidenceItem[] {
+  if (allFollowUps.length === 0) return []
+  if (!activeSub || mainCount <= 1) return allFollowUps
+  const hasLinkage = allFollowUps.some((fu) => Boolean(fu.parentSubmissionId || fu.examQuestionId))
+  if (!hasLinkage) return allFollowUps
+  return allFollowUps.filter(
+    (fu) =>
+      (fu.parentSubmissionId && fu.parentSubmissionId === activeSub.submissionId) ||
+      (!fu.parentSubmissionId && fu.examQuestionId && fu.examQuestionId === activeSub.examQuestionId),
+  )
+}
+
+function formatSubmissionTabLabel(sub: AuditMainSubmissionItem, fallbackIndex = 0): string {
+  const base = `Câu ${sub.orderIndex || fallbackIndex + 1}`
+  return sub.questionItemOrderIndex != null ? `${base} · Ý ${sub.questionItemOrderIndex}` : base
+}
+
+function isTextWritingSubmission(
+  sub: AuditMainSubmissionItem | null,
+  fallbackAudioUrl?: string | null,
+): boolean {
+  if (!sub) return false
+  return (
+    sub.archetypeCode === 'TEXT_WRITING' ||
+    sub.gradingMode === 'TEXT_RUBRIC' ||
+    (Boolean(sub.writtenAnswerText?.trim()) && !sub.audioR2Url && !fallbackAudioUrl)
+  )
 }
 
 interface AppealManagementContentProps {
@@ -183,11 +232,13 @@ function AppealManagementPageContent({
   const [proposalOverrides, setProposalOverrides] = useState<Record<string, string>>({})
 
   const [evidence, setEvidence] = useState<AuditEvidenceItem | null>(null)
+  const [selectedSubmissionId, setSelectedSubmissionId] = useState('')
   const [evidenceLoading, setEvidenceLoading] = useState(false)
   const [evidenceError, setEvidenceError] = useState('')
 
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
+  const actionPendingRef = useRef(false)
   const [scoreError, setScoreError] = useState('')
   const [notesError, setNotesError] = useState('')
   const [lecturerIdError, setLecturerIdError] = useState('')
@@ -216,6 +267,9 @@ function AppealManagementPageContent({
     (appeal: Appeal | null, syncUrl: boolean) => {
       selectedRef.current = appeal
       setSelected(appeal)
+      setEvidence(null)
+      setEvidenceError('')
+      setSelectedSubmissionId(appeal?.submissionId ?? '')
       setLecturerId('')
       setScore(
         canManageAppeals
@@ -362,6 +416,7 @@ function AppealManagementPageContent({
 
     let cancelled = false
     const timer = window.setTimeout(() => {
+      setEvidence(null)
       setEvidenceLoading(true)
       setEvidenceError('')
       void appealsService
@@ -480,7 +535,44 @@ function AppealManagementPageContent({
       .filter((item) => Boolean(item.chosenLecturerId))
   }, [proposal, proposalOverrides])
 
+  const baselineBatchCountsByLecturer = useMemo(() => {
+    const counts = new Map<string, number>()
+    for (const item of proposal?.items ?? []) {
+      const lecturerKey = (item.proposedLecturerId ?? '').trim()
+      if (lecturerKey) {
+        counts.set(lecturerKey, (counts.get(lecturerKey) ?? 0) + 1)
+      }
+    }
+    return counts
+  }, [proposal])
+
+  const dynamicBatchCountsByLecturer = useMemo(() => {
+    const counts = new Map<string, number>()
+    for (const entry of resolvedProposalAssignments) {
+      counts.set(entry.chosenLecturerId, (counts.get(entry.chosenLecturerId) ?? 0) + 1)
+    }
+    return counts
+  }, [resolvedProposalAssignments])
+
+  const getLecturerOverrideDelta = useCallback(
+    (lecturerIdKey: string) =>
+      (dynamicBatchCountsByLecturer.get(lecturerIdKey) ?? 0) -
+      (baselineBatchCountsByLecturer.get(lecturerIdKey) ?? 0),
+    [baselineBatchCountsByLecturer, dynamicBatchCountsByLecturer],
+  )
+
+  const hasDynamicQuotaExceeded = useMemo(
+    () =>
+      lecturerPool.some(
+        (summary) =>
+          getLecturerQuotaInfo(summary, getLecturerOverrideDelta(summary.lecturerId)).exceedsQuota,
+      ),
+    [getLecturerOverrideDelta, lecturerPool],
+  )
+
   const runAction = async (action: () => Promise<unknown>, successMessage: string) => {
+    if (actionPendingRef.current) return
+    actionPendingRef.current = true
     setBusy(true)
     setError('')
     setNotice('')
@@ -498,6 +590,7 @@ function AppealManagementPageContent({
       setError(message)
       toast.error(message)
     } finally {
+      actionPendingRef.current = false
       setBusy(false)
     }
   }
@@ -554,7 +647,8 @@ function AppealManagementPageContent({
   }
 
   const previewAutoAllocation = async () => {
-    if (!canManageAppeals) return
+    if (!canManageAppeals || actionPendingRef.current) return
+    actionPendingRef.current = true
     setBusy(true)
     setError('')
     setNotice('')
@@ -566,13 +660,14 @@ function AppealManagementPageContent({
       const assignableCount = (result.items ?? []).filter((item) =>
         Boolean(item.proposedLecturerId),
       ).length
-      const summary = `Đã tính đề xuất phân bổ tự động: ${assignableCount}/${result.totalAppeals ?? 0} đơn đủ điều kiện (định mức <= ${MAX_APPEALS_PER_LECTURER} bài/GV).`
+      const summary = `Đã tính đề xuất phân bổ tự động: ${assignableCount}/${result.totalAppeals ?? 0} đơn đủ điều kiện (định mức ≤ ${MAX_APPEALS_PER_LECTURER} bài/GV).`
       setNotice(summary)
     } catch (actionError) {
       const message = getErrorMessage(actionError)
       setError(message)
       toast.error(message)
     } finally {
+      actionPendingRef.current = false
       setBusy(false)
     }
   }
@@ -607,6 +702,28 @@ function AppealManagementPageContent({
   }
 
   const currentStepIndex = selected ? getAppealStepIndex(selected.status) : -1
+  const evidenceMainSubs = evidence?.mainSubmissions ?? []
+  const appealedMainSub =
+    selected?.submissionId && evidenceMainSubs.length > 0
+      ? (evidenceMainSubs.find((sub) => sub.submissionId === selected.submissionId) ?? null)
+      : null
+  const appealedOrderIndex = appealedMainSub
+    ? appealedMainSub.orderIndex || evidenceMainSubs.indexOf(appealedMainSub) + 1
+    : null
+  const appealedItemLabel =
+    appealedOrderIndex != null
+      ? appealedMainSub?.questionItemOrderIndex != null
+        ? `Câu ${appealedOrderIndex} · Ý ${appealedMainSub.questionItemOrderIndex}`
+        : `Câu ${appealedOrderIndex}`
+      : null
+  const appealedEffectiveMaxPoints = appealedMainSub
+    ? resolveSubItemMaxPointsFromGroup(appealedMainSub, evidenceMainSubs)
+    : null
+  const appealScopeBadgeLabel = selected?.submissionId
+    ? appealedItemLabel != null
+      ? `Phúc khảo riêng ${appealedItemLabel} — thang 10`
+      : 'Phúc khảo riêng 1 câu — thang 10'
+    : 'Phúc khảo toàn bài — tổng điểm quy đổi 10.00'
 
   return (
     <div className={ds.page}>
@@ -664,7 +781,7 @@ function AppealManagementPageContent({
               {showProposalPanel && resolvedProposalAssignments.length > 0 && (
                 <button
                   type="button"
-                  disabled={busy}
+                  disabled={busy || hasDynamicQuotaExceeded}
                   onClick={() => setConfirmBatchAssignOpen(true)}
                   className={ds.primaryButton}
                 >
@@ -683,7 +800,7 @@ function AppealManagementPageContent({
                   {proposal.totalLecturers} · Đủ điều kiện phân bổ:{' '}
                   {resolvedProposalAssignments.length}
                 </p>
-                {proposal.exceedsStandardQuota && (
+                {(proposal.exceedsStandardQuota || hasDynamicQuotaExceeded) && (
                   <span className={ds.dangerChip}>
                     Cảnh báo: Số đơn vượt định mức {MAX_APPEALS_PER_LECTURER} bài/GV
                   </span>
@@ -693,12 +810,15 @@ function AppealManagementPageContent({
               {lecturerPool.length > 0 && (
                 <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
                   {lecturerPool.map((summary) => {
-                    const quota = getLecturerQuotaInfo(summary)
+                    const quota = getLecturerQuotaInfo(
+                      summary,
+                      getLecturerOverrideDelta(summary.lecturerId),
+                    )
                     const percent = Math.min(
                       100,
                       Math.round((quota.totalLoad / MAX_APPEALS_PER_LECTURER) * 100),
                     )
-                    const isFull = quota.isAtExistingCap || quota.isFullWithBatch
+                    const isFull = quota.isFullWithBatch || quota.isAtExistingCap
                     return (
                       <div
                         key={summary.lecturerId}
@@ -774,13 +894,16 @@ function AppealManagementPageContent({
                           >
                             <option value="">-- Chưa phân công --</option>
                             {itemLecturers.map((summary) => {
-                              const quota = getLecturerQuotaInfo(summary)
+                              const quota = getLecturerQuotaInfo(
+                                summary,
+                                getLecturerOverrideDelta(summary.lecturerId),
+                              )
                               const isInitialExaminer =
                                 Boolean(item.initialExaminerUserId) &&
                                 summary.lecturerId === item.initialExaminerUserId
                               const isAtQuota =
-                                (quota.isAtExistingCap || quota.isFullWithBatch) &&
-                                summary.lecturerId !== item.proposedLecturerId
+                                summary.lecturerId !== chosenId &&
+                                (quota.isAtExistingCap || quota.isFullWithBatch)
                               return (
                                 <option
                                   key={summary.lecturerId}
@@ -911,14 +1034,14 @@ function AppealManagementPageContent({
             <section className={ds.section}>
               <SectionHeader
                 icon={Gavel}
-                title={`Chi tiết đơn #${selected.id.slice(0, 8)}`}
+                title={`Chi tiết đơn #${selected.id.slice(-8)}${selected.studentCode ? ` · ${selected.studentCode}` : ''}`}
                 badge={getAppealStatusLabel(selected.status)}
                 hint={`${selected.studentName} · ${selected.studentCode}`}
               />
               <div className="space-y-4 p-5">
                 <ol
                   aria-label="Tiến trình phúc khảo 5 bước"
-                  className="grid gap-2 sm:grid-cols-5"
+                  className="flex flex-wrap gap-2"
                 >
                   {APPEAL_STEPS.map((step, index) => {
                     const completed = index <= currentStepIndex
@@ -926,7 +1049,7 @@ function AppealManagementPageContent({
                       <li
                         key={step.key}
                         className={cn(
-                          'flex items-center gap-1.5 rounded-lg border px-2.5 py-2 text-[11px] font-bold',
+                          'inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs leading-snug font-bold',
                           completed
                             ? 'border-[#1C4D8D]/35 bg-[#F4FBFD] text-[#0F2854]'
                             : 'border-[#CBD8E6] bg-white text-[#1E3A5F]',
@@ -939,13 +1062,29 @@ function AppealManagementPageContent({
                           )}
                           aria-hidden="true"
                         />
-                        <span className="truncate">{step.label}</span>
+                        <span>{step.label}</span>
                       </li>
                     )
                   })}
                 </ol>
 
                 <div className="rounded-xl border border-[#9EB7D2] bg-[#f8fbfd] p-4 text-sm leading-relaxed text-[#1E3A5F]">
+                  <div className="mb-2 flex flex-wrap items-center gap-2">
+                    <span
+                      className={
+                        selected.submissionId
+                          ? cn(ds.infoChip, 'border-[#e6c47a] bg-[#fff8e6] text-[#8d6118]')
+                          : ds.infoChip
+                      }
+                    >
+                      {appealScopeBadgeLabel}
+                    </span>
+                    {selected.submissionId && typeof appealedEffectiveMaxPoints === 'number' ? (
+                      <span className={ds.successChip}>
+                        Trọng số câu: {appealedEffectiveMaxPoints.toFixed(2)} đ
+                      </span>
+                    ) : null}
+                  </div>
                   <p>
                     <strong className="text-[#0F2854]">Kỳ thi:</strong> {selected.sessionTitle || '—'}
                   </p>
@@ -953,7 +1092,10 @@ function AppealManagementPageContent({
                     <strong className="text-[#0F2854]">Lý do khiếu nại:</strong> {selected.reason}
                   </p>
                   <p className="mt-2">
-                    <strong className="text-[#0F2854]">Điểm gốc:</strong> {selected.originalScore ?? '—'} ·{' '}
+                    <strong className="text-[#0F2854]">
+                      {selected.submissionId ? 'Điểm gốc (thang 10 câu):' : 'Điểm gốc (tổng bài):'}
+                    </strong>{' '}
+                    {selected.originalScore ?? '—'} ·{' '}
                     <strong className="text-[#0F2854]">Điểm đề xuất chấm lại:</strong>{' '}
                     {selected.proposedScore ?? '—'} ·{' '}
                     <strong className="text-[#0F2854]">Trạng thái:</strong>{' '}
@@ -1004,31 +1146,316 @@ function AppealManagementPageContent({
                       Đang tải bản ghi âm, lời nói và phân tích AI…
                     </div>
                   ) : evidence ? (
-                    <div className="space-y-3">
-                      <WaveformPlayer
-                        audioUrl={evidence.audioR2Url}
-                        hashSha256={evidence.audioHashSha256}
-                        studentCode={evidence.studentCode}
-                        seatNumber={evidence.seatNumber}
-                        ticketId={evidence.ticketId}
-                      />
-                      <div className="grid gap-3 text-xs text-[#1E3A5F] sm:grid-cols-2">
-                        <div className="rounded-xl border border-[#CBD8E6] bg-[#f8fbfd] p-3">
-                          <p className="font-bold text-[#0F2854]">Nội dung chuyển từ giọng nói</p>
-                          <p className="mt-1 whitespace-pre-wrap leading-relaxed">
-                            {evidence.transcriptWhisper || 'Chưa có nội dung chuyển từ giọng nói.'}
-                          </p>
+                    (() => {
+                      const mainSubs: AuditMainSubmissionItem[] = evidence.mainSubmissions ?? []
+                      const targetSubId = selectedSubmissionId || selected.submissionId || ''
+                      const activeSub =
+                        mainSubs.length > 0
+                          ? (mainSubs.find((sub) => sub.submissionId === targetSubId) ??
+                            mainSubs[0])
+                          : null
+                      const activeSubId = activeSub
+                        ? activeSub.submissionId
+                        : (evidence.submissionId ?? null)
+                      const activeFollowUps = filterFollowUpsForSubmission(
+                        evidence.followUpItems ?? [],
+                        activeSub,
+                        mainSubs.length,
+                      )
+                      const activeAudioUrl = activeSub ? activeSub.audioR2Url : evidence.audioR2Url
+                      const activeAudioHash = activeSub
+                        ? activeSub.audioHashSha256
+                        : evidence.audioHashSha256
+                      const activeTranscript = activeSub
+                        ? activeSub.transcriptWhisper
+                        : evidence.transcriptWhisper
+                      const activeCotTrace = activeSub ? activeSub.cotTrace : evidence.cotTrace
+                      const activeAi = activeSub ? activeSub.aiScore : evidence.aiScore
+                      const activeFinal = activeSub ? activeSub.finalScore : evidence.finalScore
+                      const activeSectionTitle = activeSub
+                        ? activeSub.sectionTitle
+                        : (evidence.sectionTitle ?? null)
+                      const activeSectionOrder = activeSub
+                        ? activeSub.sectionOrderIndex
+                        : (evidence.sectionOrderIndex ?? null)
+                      const activeQuestionTypeName = activeSub
+                        ? activeSub.questionTypeName
+                        : (evidence.questionTypeName ?? null)
+                      const activeArchetype = activeSub?.archetypeCode ?? null
+                      const activeGradingMode = activeSub?.gradingMode ?? null
+                      const activeWrittenAnswerText = activeSub?.writtenAnswerText ?? null
+                      const activeIsTextWriting = isTextWritingSubmission(activeSub, activeAudioUrl)
+                      const activeSubLabel = activeSub
+                        ? formatSubmissionTabLabel(activeSub, Math.max(0, mainSubs.indexOf(activeSub)))
+                        : null
+                      const activeMaxPoints = activeSub
+                        ? resolveSubItemMaxPointsFromGroup(activeSub, mainSubs)
+                        : (evidence.maxPoints ?? null)
+                      const activeWeightedFinal = activeSub
+                        ? activeSub.weightedFinalScore
+                        : (evidence.weightedFinalScore ?? null)
+                      const activeWeightedAi = activeSub
+                        ? activeSub.weightedAiScore
+                        : (evidence.weightedAiScore ?? null)
+                      const activeQuestionTitle = activeSub
+                        ? activeSub.questionTitle
+                        : (evidence.questionTitle ?? null)
+                      const activeQuestionContent = activeSub
+                        ? activeSub.questionContent
+                        : (evidence.questionContent ?? null)
+                      const activeQuestionImageUrl = activeSub
+                        ? activeSub.questionImageUrl
+                        : (evidence.questionImageUrl ?? null)
+                      const activeQuestionImageDesc = activeSub
+                        ? activeSub.questionImageDescription
+                        : (evidence.questionImageDescription ?? null)
+                      return (
+                        <div className="space-y-3">
+                          {mainSubs.length > 1 ? (
+                            <div
+                              role="tablist"
+                              aria-label="Chọn câu hỏi bằng chứng phúc khảo"
+                              className="flex flex-wrap gap-1.5"
+                            >
+                              {mainSubs.map((sub, idx) => {
+                                const isActiveTab = activeSub?.submissionId === sub.submissionId
+                                const isAppealedTarget =
+                                  Boolean(selected.submissionId) &&
+                                  sub.submissionId === selected.submissionId
+                                const subScore = sub.finalScore ?? sub.aiScore
+                                const subMaxPts = resolveSubItemMaxPointsFromGroup(sub, mainSubs)
+                                return (
+                                  <button
+                                    key={sub.submissionId}
+                                    type="button"
+                                    role="tab"
+                                    aria-selected={isActiveTab}
+                                    onClick={() => setSelectedSubmissionId(sub.submissionId)}
+                                    className={cn(
+                                      'inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-bold transition',
+                                      isActiveTab
+                                        ? 'border-[#1C4D8D] bg-[#1C4D8D] text-white'
+                                        : isAppealedTarget
+                                          ? 'border-[#d4a017] bg-[#fff8e6] text-[#8d6118] hover:border-[#1C4D8D]'
+                                          : 'border-[#9EB7D2] bg-[#F8FBFD] text-[#0F2854] hover:border-[#1C4D8D]',
+                                    )}
+                                  >
+                                    <span>{formatSubmissionTabLabel(sub, idx)}</span>
+                                    {isAppealedTarget ? (
+                                      <span
+                                        className={cn(
+                                          'rounded-full px-1.5 py-0.5 text-[10px] font-extrabold',
+                                          isActiveTab
+                                            ? 'bg-[#fff4df] text-[#8d6118]'
+                                            : 'bg-[#fde9b8] text-[#7a500c]',
+                                        )}
+                                      >
+                                        Phúc khảo
+                                      </span>
+                                    ) : null}
+                                    {typeof subMaxPts === 'number' ? (
+                                      <span className="font-mono text-[11px] opacity-85">
+                                        ({subMaxPts.toFixed(2)}đ)
+                                      </span>
+                                    ) : null}
+                                    <span className="font-mono text-[11px]">
+                                      {subScore === null ? '—' : subScore.toFixed(1)}
+                                    </span>
+                                  </button>
+                                )
+                              })}
+                            </div>
+                          ) : null}
+
+                          {(activeSectionTitle ||
+                            activeQuestionTypeName ||
+                            (activeArchetype && activeArchetype !== 'ORAL_STANDARD') ||
+                            typeof activeMaxPoints === 'number') && (
+                            <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                              {activeSectionTitle ? (
+                                <span className={ds.infoChip}>
+                                  {formatSectionHeading(activeSectionOrder, activeSectionTitle)}
+                                </span>
+                              ) : null}
+                              {activeQuestionTypeName ? (
+                                <span className={ds.infoChip}>{activeQuestionTypeName}</span>
+                              ) : null}
+                              {activeArchetype && activeArchetype !== 'ORAL_STANDARD' ? (
+                                <span className={ds.infoChip}>
+                                  {getArchetypeMeta(activeArchetype).shortLabel}
+                                </span>
+                              ) : null}
+                              {activeGradingMode && activeGradingMode !== 'TRANSCRIPT_RUBRIC' ? (
+                                <span className={ds.mutedChip}>
+                                  {getGradingModeMeta(activeGradingMode).shortLabel}
+                                </span>
+                              ) : null}
+                              {typeof activeMaxPoints === 'number' ? (
+                                <span className={ds.successChip}>
+                                  Trọng số: {activeMaxPoints.toFixed(2)} đ
+                                  {activeWeightedFinal != null || activeWeightedAi != null
+                                    ? ` · Quy đổi ${(activeWeightedFinal ?? activeWeightedAi ?? 0).toFixed(2)} đ`
+                                    : ''}
+                                </span>
+                              ) : null}
+                            </div>
+                          )}
+
+                          {activeQuestionTitle ||
+                          activeQuestionContent ||
+                          activeQuestionImageUrl ||
+                          activeSub?.questionItemPrompt ? (
+                            <div className="rounded-xl border border-[#CBD8E6] bg-[#f8fbfd] p-3 text-xs text-[#1E3A5F]">
+                              <p className="font-bold text-[#0F2854]">
+                                {activeSubLabel ?? 'Câu hỏi chính'}
+                                {activeQuestionTitle ? `: ${activeQuestionTitle}` : ''}
+                              </p>
+                              {activeQuestionContent ? (
+                                <p className="mt-1 whitespace-pre-wrap leading-relaxed">
+                                  {activeQuestionContent}
+                                </p>
+                              ) : null}
+                              {activeQuestionImageUrl ? (
+                                <QuestionImage
+                                  imageUrl={activeQuestionImageUrl}
+                                  imageAlt={activeQuestionImageDesc}
+                                  className="mt-2"
+                                />
+                              ) : null}
+                              {activeSub?.questionItemId || activeSub?.questionItemPrompt ? (
+                                <div className="mt-2 space-y-1.5 rounded-lg border border-[#9EB7D2] bg-white p-2.5">
+                                  <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <strong className="text-[#0F2854]">
+                                      Câu hỏi con #{activeSub.questionItemOrderIndex ?? 1}
+                                    </strong>
+                                    {typeof activeSub.questionItemWeight === 'number' ? (
+                                      <span className={ds.infoChip}>
+                                        Điểm nội bộ: {activeSub.questionItemWeight}
+                                      </span>
+                                    ) : null}
+                                  </div>
+                                  {activeSub.questionItemPrompt ? (
+                                    <p className="whitespace-pre-wrap leading-relaxed font-semibold text-[#0F2854]">
+                                      {activeSub.questionItemPrompt}
+                                    </p>
+                                  ) : null}
+                                  {activeSub.questionItemExpectedAnswer ? (
+                                    <p className="whitespace-pre-wrap leading-relaxed">
+                                      <strong className="text-[#14765e]">Đáp án chuẩn:</strong>{' '}
+                                      {activeSub.questionItemExpectedAnswer}
+                                    </p>
+                                  ) : null}
+                                  {activeSub.questionItemScoringNotes ? (
+                                    <p className="whitespace-pre-wrap leading-relaxed">
+                                      <strong className="text-[#1C4D8D]">Tiêu chí / điểm bán phần:</strong>{' '}
+                                      {activeSub.questionItemScoringNotes}
+                                    </p>
+                                  ) : null}
+                                </div>
+                              ) : null}
+                            </div>
+                          ) : null}
+
+                          {!activeIsTextWriting && (
+                            <WaveformPlayer
+                              key={`appeal-waveform-${selected.id}:${activeSubId ?? ''}:${activeSub?.questionItemId ?? ''}`}
+                              audioUrl={activeAudioUrl}
+                              hashSha256={activeAudioHash}
+                              studentCode={evidence.studentCode}
+                              seatNumber={evidence.seatNumber}
+                              ticketId={evidence.ticketId}
+                              submissionId={activeSubId}
+                            />
+                          )}
+                          <div className="grid gap-3 text-xs text-[#1E3A5F] sm:grid-cols-2">
+                            {activeIsTextWriting ? (
+                              <div className="rounded-xl border border-[#CBD8E6] bg-[#f8fbfd] p-3">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <p className="flex items-center gap-1.5 font-bold text-[#0F2854]">
+                                    <FileText className="size-3.5 text-[#14765e]" aria-hidden="true" />
+                                    Bài viết của thí sinh
+                                  </p>
+                                  <span className={ds.successChip}>
+                                    {countWords(activeWrittenAnswerText ?? '')} từ
+                                  </span>
+                                </div>
+                                <p className="mt-1 whitespace-pre-wrap leading-relaxed text-[#0F2854]">
+                                  {activeWrittenAnswerText?.trim() ||
+                                    'Thí sinh chưa nhập nội dung bài viết.'}
+                                </p>
+                              </div>
+                            ) : (
+                              <div className="rounded-xl border border-[#CBD8E6] bg-[#f8fbfd] p-3">
+                                <p className="font-bold text-[#0F2854]">Nội dung chuyển từ giọng nói</p>
+                                <p className="mt-1 whitespace-pre-wrap leading-relaxed">
+                                  {activeTranscript || 'Chưa có nội dung chuyển từ giọng nói.'}
+                                </p>
+                              </div>
+                            )}
+                            <div className="rounded-xl border border-[#CBD8E6] bg-[#f8fbfd] p-3">
+                              <p className="font-bold text-[#0F2854]">
+                                Điểm AI: {activeAi ?? '—'} · Điểm cuối: {activeFinal ?? '—'}
+                              </p>
+                              <p className="mt-1 whitespace-pre-wrap leading-relaxed">
+                                {activeCotTrace || 'Chưa có phân tích chấm điểm của AI.'}
+                              </p>
+                            </div>
+                          </div>
+                          {activeFollowUps.length > 0 ? (
+                            <div className="space-y-2 rounded-xl border border-[#9EB7D2] bg-[#f8fbfd] p-3 text-xs text-[#1E3A5F]">
+                              <p className="flex items-center gap-1.5 font-bold text-[#1C4D8D]">
+                                <MessageSquareQuote className="size-3.5" aria-hidden="true" />
+                                Câu hỏi phụ đi kèm ({activeFollowUps.length})
+                              </p>
+                              <div className="space-y-2">
+                                {activeFollowUps.map((fu) => (
+                                  <article
+                                    key={fu.submissionId}
+                                    className="space-y-1.5 rounded-lg border border-[#CBD8E6] bg-white p-2.5"
+                                  >
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                      <strong className="text-[#0F2854]">
+                                        Câu phụ #{fu.followUpIndex}
+                                      </strong>
+                                      <span className={ds.infoChip}>
+                                        AI: {fu.aiScore === null ? '—' : fu.aiScore.toFixed(1)} · Chốt:{' '}
+                                        {fu.finalScore === null ? '—' : fu.finalScore.toFixed(1)}
+                                      </span>
+                                    </div>
+                                    {fu.followUpPrompt ? (
+                                      <p className="font-semibold text-[#1C4D8D]">
+                                        Câu hỏi phụ: {fu.followUpPrompt}
+                                      </p>
+                                    ) : null}
+                                    <p className="whitespace-pre-wrap leading-relaxed">
+                                      <strong className="text-[#0F2854]">Trả lời:</strong>{' '}
+                                      {fu.transcriptWhisper || 'Chưa có nội dung chuyển giọng nói.'}
+                                    </p>
+                                    {fu.cotTrace ? (
+                                      <p className="whitespace-pre-wrap leading-relaxed">
+                                        <strong className="text-[#0F2854]">Phân tích AI:</strong>{' '}
+                                        {fu.cotTrace}
+                                      </p>
+                                    ) : null}
+                                    {fu.audioR2Url ? (
+                                      <WaveformPlayer
+                                        key={`appeal-inline-fu-${fu.submissionId}`}
+                                        audioUrl={fu.audioR2Url}
+                                        hashSha256={fu.audioHashSha256}
+                                        studentCode={`${evidence.studentCode}-FU${fu.followUpIndex}`}
+                                        seatNumber={evidence.seatNumber}
+                                        ticketId={evidence.ticketId}
+                                        submissionId={fu.submissionId}
+                                      />
+                                    ) : null}
+                                  </article>
+                                ))}
+                              </div>
+                            </div>
+                          ) : null}
                         </div>
-                        <div className="rounded-xl border border-[#CBD8E6] bg-[#f8fbfd] p-3">
-                          <p className="font-bold text-[#0F2854]">
-                            Điểm AI: {evidence.aiScore ?? '—'} · Điểm cuối: {evidence.finalScore ?? '—'}
-                          </p>
-                          <p className="mt-1 whitespace-pre-wrap leading-relaxed">
-                            {evidence.cotTrace || 'Chưa có phân tích chấm điểm của AI.'}
-                          </p>
-                        </div>
-                      </div>
-                    </div>
+                      )
+                    })()
                   ) : (
                     <p className="text-xs text-[#1E3A5F]">
                       {evidenceError || 'Chưa có dữ liệu bằng chứng âm thanh cho đơn này.'}
@@ -1058,7 +1485,11 @@ function AppealManagementPageContent({
                           </label>
                         )}
                         <label className={fieldLabelClass(Boolean(scoreError))}>
-                          Điểm đề xuất / chấm lại
+                          {selected.submissionId
+                            ? appealedItemLabel != null
+                              ? `Điểm đề xuất / chấm lại (${appealedItemLabel} — thang 10)`
+                              : 'Điểm đề xuất / chấm lại (riêng câu phúc khảo — thang 10)'
+                            : 'Điểm đề xuất / chấm lại (tổng điểm quy đổi 10.00)'}
                           <input
                             type="number"
                             min="0"
@@ -1083,6 +1514,10 @@ function AppealManagementPageContent({
                           {canDecideAppeal && !canRegradeAppeal ? (
                             <p className="mt-1 text-[11px] font-medium text-[#1E3A5F]">
                               Điểm đề xuất do giảng viên chấm lại khóa cố định (Khảo thí chỉ phê duyệt hoặc giữ điểm gốc).
+                            </p>
+                          ) : selected.submissionId ? (
+                            <p className="mt-1 text-[11px] font-medium text-[#1E3A5F]">
+                              Nhập điểm thang 10 cho riêng câu hỏi bị phúc khảo; khi Khảo thí chấp thuận, hệ thống tự tính lại tổng điểm quy đổi theo trọng số đề.
                             </p>
                           ) : null}
                           <FieldError message={scoreError} />
@@ -1221,6 +1656,7 @@ function AppealManagementPageContent({
           message={`Sinh viên ${selected.studentCode} (${selected.studentName}) · Quyết định: ${
             decision === 'APPROVED' ? 'Chấp thuận' : 'Từ chối'
           }${
+            decision === 'APPROVED' &&
             (canDecideAppeal && !canRegradeAppeal && selected?.proposedScore != null
               ? String(selected.proposedScore)
               : score.trim())
@@ -1256,9 +1692,12 @@ function AppealManagementPageContent({
 
       {selected ? (
         <AppealRegradeEvidenceDrawer
+          key={selected.id}
           appealId={selected.id}
           studentCode={selected.studentCode}
           studentName={selected.studentName}
+          targetSubmissionId={selected.submissionId ?? null}
+          initialEvidence={evidence}
           open={evidenceDrawerOpen}
           onClose={() => setEvidenceDrawerOpen(false)}
         />

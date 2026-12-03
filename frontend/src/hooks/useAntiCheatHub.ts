@@ -23,9 +23,16 @@ function wait(delay: number) {
   return new Promise<void>((resolve) => window.setTimeout(resolve, delay))
 }
 
+function isTransientSessionHubError(message: string): boolean {
+  return /UNAUTHORIZED|AUTH_VERSION|PHIÊN ĐĂNG NHẬP|PHIÊN ĐÃ HẾT HIỆU LỰC|TOKEN|EXPIRED/i.test(
+    message,
+  )
+}
+
 function isPermanentHubError(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error ?? '')
-  return /NOT_FOUND|FORBIDDEN|BAD_REQUEST/i.test(message)
+  if (!message || isTransientSessionHubError(message)) return false
+  return /\b(NOT_FOUND|BAD_REQUEST)\b/i.test(message) || /\bFORBIDDEN\s*:/i.test(message)
 }
 
 function alertDedupeKey(item: ExamAntiCheatLog): string {
@@ -189,10 +196,21 @@ export function useAntiCheatHub(
 
     const scheduleConnectionRestart = () => {
       if (disposed || restartTimer !== undefined) return
-      restartTimer = window.setTimeout(() => {
-        restartTimer = undefined
-        void startConnection()
-      }, 10_000)
+      void ensureFreshAccessToken(90)
+        .then((token) => {
+          if (disposed || restartTimer !== undefined) return
+          if (!token) {
+            setStatus('offline')
+            return
+          }
+          restartTimer = window.setTimeout(() => {
+            restartTimer = undefined
+            if (!disposed) void startConnection()
+          }, 10_000)
+        })
+        .catch(() => {
+          if (!disposed) setStatus('offline')
+        })
     }
 
     const startConnection = async () => {
@@ -206,8 +224,10 @@ export function useAntiCheatHub(
           return
         }
 
+        let connected = false
         try {
           await connection.start()
+          connected = true
           if (disposed) {
             await connection.stop()
             isStarting = false
@@ -224,7 +244,7 @@ export function useAntiCheatHub(
           if (connection.state !== HubConnectionState.Disconnected) {
             await connection.stop()
           }
-          if (isPermanentHubError(startError)) {
+          if (connected && isPermanentHubError(startError)) {
             isStarting = false
             if (!disposed) {
               disposed = true
@@ -244,6 +264,23 @@ export function useAntiCheatHub(
       }
     }
 
+    const handleSessionExpired = () => {
+      disposed = true
+      if (restartTimer !== undefined) {
+        window.clearTimeout(restartTimer)
+        restartTimer = undefined
+      }
+      if (rejoinTimer !== undefined) {
+        window.clearTimeout(rejoinTimer)
+        rejoinTimer = undefined
+      }
+      setStatus('offline')
+      if (connection.state !== HubConnectionState.Disconnected) {
+        void connection.stop().catch(() => undefined)
+      }
+    }
+    window.addEventListener('auth:session-expired', handleSessionExpired)
+
     const startTimer = window.setTimeout(() => {
       if (disposed) return
       setStatus('connecting')
@@ -256,6 +293,7 @@ export function useAntiCheatHub(
 
     return () => {
       disposed = true
+      window.removeEventListener('auth:session-expired', handleSessionExpired)
       window.clearTimeout(startTimer)
       if (restartTimer !== undefined) window.clearTimeout(restartTimer)
       if (rejoinTimer !== undefined) window.clearTimeout(rejoinTimer)

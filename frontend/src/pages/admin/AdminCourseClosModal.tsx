@@ -18,6 +18,7 @@ import { shouldIgnoreRowClick } from '@/lib/interactiveRow'
 import { cn } from '@/lib/utils'
 import { AdminStateBanner } from '@/pages/admin/components/AdminStateBanner'
 import { adminUi } from '@/pages/admin/components/adminUi'
+import { getBloomLevelLabel } from '@/pages/admin/adminConstants'
 import type { AdminCourseItem } from '@/services/admin.service'
 import { courseCloService } from '@/services/courseClo.service'
 import {
@@ -57,6 +58,7 @@ export function AdminCourseClosModal({ course, onClose }: AdminCourseClosModalPr
   const [form, setForm] = useState<UpdateCourseCloInput>(() => makeDefaultForm(1))
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<CloField, string>>>({})
   const requestIdRef = useRef(0)
+  const actionPendingRef = useRef(false)
 
   const loadClos = useCallback(async () => {
     const requestId = ++requestIdRef.current
@@ -126,7 +128,7 @@ export function AdminCourseClosModal({ course, onClose }: AdminCourseClosModalPr
 
   const handleSave = async (event: FormEvent) => {
     event.preventDefault()
-    if (!editing || busy) return
+    if (!editing || busy || actionPendingRef.current) return
 
     const normalizedCode = form.cloCode.trim().toUpperCase()
     const normalizedDesc = form.description.trim()
@@ -155,6 +157,7 @@ export function AdminCourseClosModal({ course, onClose }: AdminCourseClosModalPr
       return
     }
 
+    actionPendingRef.current = true
     setBusy(true)
     setProblem(null)
     setFieldErrors({})
@@ -202,13 +205,15 @@ export function AdminCourseClosModal({ course, onClose }: AdminCourseClosModalPr
       setProblem(parsed)
       toast.error(parsed.detail)
     } finally {
+      actionPendingRef.current = false
       setBusy(false)
     }
   }
 
   const handleDelete = async () => {
-    if (!confirmDelete || busy) return
+    if (!confirmDelete || busy || actionPendingRef.current) return
     const target = confirmDelete
+    actionPendingRef.current = true
     setBusy(true)
     setProblem(null)
     setStatusMessage('')
@@ -238,13 +243,15 @@ export function AdminCourseClosModal({ course, onClose }: AdminCourseClosModalPr
         toast.error(parsed.detail)
       }
     } finally {
+      actionPendingRef.current = false
       setBusy(false)
     }
   }
 
   const handleDeactivateConflictedClo = async () => {
-    if (!conflictedClo || busy) return
+    if (!conflictedClo || busy || actionPendingRef.current) return
     const target = conflictedClo
+    actionPendingRef.current = true
     setBusy(true)
     setProblem(null)
     setStatusMessage('')
@@ -271,6 +278,7 @@ export function AdminCourseClosModal({ course, onClose }: AdminCourseClosModalPr
       setProblem(parsed)
       toast.error(parsed.detail)
     } finally {
+      actionPendingRef.current = false
       setBusy(false)
     }
   }
@@ -398,7 +406,7 @@ export function AdminCourseClosModal({ course, onClose }: AdminCourseClosModalPr
                   >
                     {CLO_BLOOM_LEVELS.map((level) => (
                       <option key={level} value={level}>
-                        {level}
+                        {getBloomLevelLabel(level)}
                       </option>
                     ))}
                   </select>
@@ -532,7 +540,7 @@ export function AdminCourseClosModal({ course, onClose }: AdminCourseClosModalPr
                             {clo.description}
                           </td>
                           <td className="px-4 py-3.5 text-[13px] font-semibold text-[#1E3A5F]">
-                            {clo.bloomLevel}
+                            {getBloomLevelLabel(clo.bloomLevel)}
                           </td>
                           <td className="px-4 py-3.5">
                             <span className={clo.isActive ? adminUi.badgeSuccess : adminUi.badgeNeutral}>
@@ -592,7 +600,7 @@ export function AdminCourseClosModal({ course, onClose }: AdminCourseClosModalPr
                               {clo.cloCode}
                             </span>
                             <span className={cn(adminUi.badgeNeutral, 'tabular-nums')}>
-                              #{clo.orderIndex} · {clo.bloomLevel}
+                              #{clo.orderIndex} · {getBloomLevelLabel(clo.bloomLevel)}
                             </span>
                           </div>
                           <p className="mt-2 text-sm leading-relaxed text-[#0F2854]">
@@ -616,7 +624,7 @@ export function AdminCourseClosModal({ course, onClose }: AdminCourseClosModalPr
                         <button
                           type="button"
                           disabled={busy}
-                          aria-label={`Sửa ${clo.cloCode} (mobile)`}
+                          aria-label={`Sửa chuẩn đầu ra ${clo.cloCode}`}
                           onClick={() => openEditor(clo)}
                           className={adminUi.btnMobilePrimary}
                         >
@@ -626,7 +634,7 @@ export function AdminCourseClosModal({ course, onClose }: AdminCourseClosModalPr
                         <button
                           type="button"
                           disabled={busy}
-                          aria-label={`Xóa ${clo.cloCode} (mobile)`}
+                          aria-label={`Xóa chuẩn đầu ra ${clo.cloCode}`}
                           onClick={() => setConfirmDelete(clo)}
                           className={adminUi.btnMobileDanger}
                         >

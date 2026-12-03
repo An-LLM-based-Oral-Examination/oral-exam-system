@@ -168,4 +168,27 @@ describe('classService credentials & reset password', () => {
       isJoinEnabled: true,
     })
   })
+
+  it('updateClass sends PUT and deleteClass sends DELETE to lecturer class endpoints', async () => {
+    const put = vi.spyOn(apiClient, 'put').mockResolvedValue({ data: {} } as never)
+    const del = vi.spyOn(apiClient, 'delete').mockResolvedValue({ data: {} } as never)
+
+    await classService.updateClass('class-1', {
+      code: ' SE1802-CSD ',
+      name: ' Lớp cập nhật ',
+      maxStudents: 40,
+      allowSelfEnrollment: true,
+      isJoinEnabled: false,
+    })
+    expect(put).toHaveBeenCalledWith('/lecturer/classes/class-1', {
+      code: 'SE1802-CSD',
+      name: 'Lớp cập nhật',
+      maxStudents: 40,
+      allowSelfEnrollment: true,
+      isJoinEnabled: false,
+    })
+
+    await classService.deleteClass('class-1')
+    expect(del).toHaveBeenCalledWith('/lecturer/classes/class-1')
+  })
 })

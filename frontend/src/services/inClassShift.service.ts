@@ -548,14 +548,14 @@ function groupStudents(
       }
     })
 
-    const aiScore = average(effectiveAiScores)
-    const finalScore = average(effectiveFinalScores)
     const isAbsent = row.participantStatus === 'ABSENT'
     const overridden = answers.some((item) => item.lecturerScore != null || item.status === 'AUDITED')
     const allDone = answers.length > 0 && answers.every((item) => item.status !== 'PENDING')
     const allGraded =
       answers.length > 0 &&
       answers.every((item) => item.status === 'GRADED' || item.status === 'AUDITED')
+    const aiScore = allGraded ? average(effectiveAiScores) : null
+    const finalScore = allGraded ? average(effectiveFinalScores) : null
     const participationDone =
       row.participantStatus === 'SUBMITTED' ||
       row.participantStatus === 'GRADING' ||
@@ -567,7 +567,7 @@ function groupStudents(
     let status: InClassSubmission['status'] = 'JOINED'
     if (isAbsent) {
       status = 'ABSENT'
-    } else if (overridden && (allDone || participationDone)) {
+    } else if (overridden && allGraded && (allDone || participationDone)) {
       status = 'AUDITED'
     } else if (allGraded && (allDone || participationDone)) {
       status = 'GRADED'
@@ -576,9 +576,10 @@ function groupStudents(
         answers.length === 0 &&
         (row.participantStatus === 'GRADED' ||
           row.participantStatus === 'AI_GRADED' ||
-          aiScore != null ||
-          finalScore != null)
-          ? 'GRADED'
+          row.participantStatus === 'AUDITED')
+          ? row.participantStatus === 'AUDITED'
+            ? 'AUDITED'
+            : 'GRADED'
           : 'GRADING'
     } else if (answers.some((item) => item.status !== 'PENDING') || row.participantStatus === 'IN_PROGRESS') {
       status = 'IN_PROGRESS'
@@ -638,6 +639,29 @@ function normalizePoolStatsPayload(
     ),
     clos,
   }
+}
+
+export type UpdateInClassShiftRequest = Omit<CreateInClassShiftRequest, 'classId'>
+
+export interface InClassShiftExportFile {
+  blob: Blob
+  fileName: string
+}
+
+function parseContentDispositionFileName(header: unknown, fallback: string): string {
+  if (typeof header !== 'string' || !header.trim()) return fallback
+  const utf8Match = /filename\*=UTF-8''([^;]+)/i.exec(header)
+  if (utf8Match?.[1]) {
+    try {
+      const decoded = decodeURIComponent(utf8Match[1].trim().replace(/^["']|["']$/g, ''))
+      if (decoded) return decoded
+    } catch {
+      // Fallback sang filename ASCII nếu decodeURIComponent lỗi
+    }
+  }
+  const plainMatch = /filename="?([^";]+)"?/i.exec(header)
+  if (plainMatch?.[1]?.trim()) return plainMatch[1].trim()
+  return fallback
 }
 
 export const inClassShiftService = {
@@ -771,16 +795,22 @@ export const inClassShiftService = {
   async listShifts(params?: { classId?: string }): Promise<InClassShift[]> {
     if (params?.classId) {
       const response = await apiClient.get<unknown>(
-        `/lecturer/in-class-shifts/by-class/${params.classId}`,
+        `/lecturer/in-class-shifts/by-class/${encodeURIComponent(params.classId)}`,
       )
       return unwrapList(response.data)
         .map((item) => normalizeShift(item))
         .filter((item): item is InClassShift => Boolean(item))
     }
     const classes = await this.getLecturerClasses()
-    const batches = await Promise.all(
-      classes.map((item) => this.listShifts({ classId: item.id })),
-    )
+    const batches: InClassShift[][] = []
+    const BATCH_SIZE = 4
+    for (let index = 0; index < classes.length; index += BATCH_SIZE) {
+      const slice = classes.slice(index, index + BATCH_SIZE)
+      const chunkResults = await Promise.all(
+        slice.map((item) => this.listShifts({ classId: item.id })),
+      )
+      batches.push(...chunkResults)
+    }
     const seen = new Set<string>()
     return batches.flat().filter((shift) => {
       if (seen.has(shift.id)) return false
@@ -946,11 +976,57 @@ export const inClassShiftService = {
   },
 
   async activateShift(shiftId: string): Promise<void> {
-    await apiClient.post(`/lecturer/in-class-shifts/${shiftId}/activate`)
+    await apiClient.post(`/lecturer/in-class-shifts/${encodeURIComponent(shiftId)}/activate`)
   },
 
   async closeShift(shiftId: string): Promise<void> {
-    await apiClient.post(`/lecturer/in-class-shifts/${shiftId}/close`)
+    await apiClient.post(`/lecturer/in-class-shifts/${encodeURIComponent(shiftId)}/close`)
+  },
+
+  async updateShift(shiftId: string, payload: UpdateInClassShiftRequest): Promise<void> {
+    const requestBody: Record<string, unknown> = {
+      shiftName: payload.shiftName.trim(),
+      startTime: new Date(payload.startTime).toISOString(),
+      endTime: new Date(payload.endTime).toISOString(),
+      description: payload.description?.trim() || null,
+      questionPoolMode: payload.questionPoolMode,
+      totalQuestionsPerStudent: payload.totalQuestionsPerStudent,
+      selectedDifficulties: payload.selectedDifficulties,
+      ...(payload.questionPoolMode === 'SELECTED_CLOS'
+        ? { selectedCloIds: payload.selectedCloIds ?? [] }
+        : {}),
+      hasFollowUp: payload.hasFollowUp,
+      maxFollowUpQuestions: payload.hasFollowUp ? payload.maxFollowUpQuestions : 0,
+      isAutoPublishGrades: payload.isAutoPublishGrades,
+      examDurationMinutes: payload.examDurationMinutes,
+    }
+    await apiClient.put(`/lecturer/in-class-shifts/${encodeURIComponent(shiftId)}`, requestBody)
+  },
+
+  async deleteShift(shiftId: string): Promise<void> {
+    await apiClient.delete(`/lecturer/in-class-shifts/${encodeURIComponent(shiftId)}`)
+  },
+
+  async markParticipantAbsent(shiftId: string, studentId: string): Promise<void> {
+    await apiClient.post(
+      `/lecturer/in-class-shifts/${encodeURIComponent(shiftId)}/participants/${encodeURIComponent(studentId)}/absent`,
+    )
+  },
+
+  async exportShiftGrades(shiftId: string): Promise<InClassShiftExportFile> {
+    const response = await apiClient.get<Blob>(
+      `/lecturer/in-class-shifts/${encodeURIComponent(shiftId)}/export`,
+      {
+        responseType: 'blob',
+        timeout: 60_000,
+      },
+    )
+    const headers = isRecord(response.headers) ? response.headers : {}
+    const disposition = headers['content-disposition'] ?? headers['Content-Disposition']
+    return {
+      blob: response.data,
+      fileName: parseContentDispositionFileName(disposition, `in-class-shift-${shiftId}.xlsx`),
+    }
   },
 
   async getStudentShift(shiftId: string): Promise<InClassShift> {

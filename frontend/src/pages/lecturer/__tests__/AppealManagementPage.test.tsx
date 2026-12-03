@@ -592,4 +592,165 @@ describe('AppealManagementPage (Unified 5-step MF-04 Appeals)', () => {
     expect(await screen.findByText(/Thí sinh giải thích rõ ràng/)).toBeInTheDocument()
     expect(screen.getByText(/chế độ chỉ đọc/i)).toBeInTheDocument()
   })
+
+  it('Wave 1B: auto-selects appealed submissionId tab, shows per-question scope badge + inline follow-up, and omits Điểm đề xuất when EO rejects', async () => {
+    const perQuestionAppeal: Appeal = {
+      ...assignedAppeal,
+      id: 'appeal-q2',
+      submissionId: 'sub-q2',
+      originalScore: 5.5,
+    }
+    const multiQuestionEvidence: AuditEvidenceItem = {
+      ...sampleEvidence,
+      ticketId: 'ticket-q2',
+      submissionId: 'sub-q1',
+      mainSubmissions: [
+        {
+          submissionId: 'sub-q1',
+          examQuestionId: 'eq-1',
+          orderIndex: 1,
+          questionTitle: 'Câu 1 lý thuyết',
+          questionContent: 'Nội dung câu 1',
+          questionImageUrl: null,
+          questionImageDescription: null,
+          audioR2Url: null,
+          audioHashSha256: null,
+          transcriptWhisper: 'Lời nói câu 1',
+          timestampsWhisper: null,
+          aiScore: 9.0,
+          confidenceScore: 0.92,
+          isSuspicious: false,
+          suspiciousReason: null,
+          finalScore: 9.0,
+          cotTrace: 'Phân tích câu 1',
+          sectionId: 'sec-1',
+          sectionOrderIndex: 1,
+          sectionTitle: 'Lý thuyết',
+          questionTypeName: 'Lý thuyết',
+          maxPoints: 4.0,
+          weightedAiScore: 3.6,
+          weightedFinalScore: 3.6,
+        },
+        {
+          submissionId: 'sub-q2',
+          examQuestionId: 'eq-2',
+          orderIndex: 2,
+          questionTitle: 'Câu 2 kiến trúc',
+          questionContent: 'Nội dung câu 2',
+          questionImageUrl: null,
+          questionImageDescription: null,
+          audioR2Url: null,
+          audioHashSha256: null,
+          transcriptWhisper: 'Lời nói câu 2 bị phúc khảo',
+          timestampsWhisper: null,
+          aiScore: 5.5,
+          confidenceScore: 0.72,
+          isSuspicious: false,
+          suspiciousReason: null,
+          finalScore: 5.5,
+          cotTrace: 'Phân tích câu 2',
+          sectionId: 'sec-2',
+          sectionOrderIndex: 2,
+          sectionTitle: 'Thiết kế',
+          questionTypeName: 'Thiết kế',
+          maxPoints: 6.0,
+          weightedAiScore: 3.3,
+          weightedFinalScore: 3.3,
+        },
+      ],
+      followUpItems: [
+        {
+          submissionId: 'sub-q2-fu1',
+          parentSubmissionId: 'sub-q2',
+          examQuestionId: 'eq-2',
+          followUpIndex: 1,
+          followUpPrompt: 'Giải thích thêm cơ chế Outbox?',
+          transcriptWhisper: 'Dùng bảng Outbox ghi chung transaction.',
+          aiScore: 7.5,
+          finalScore: 7.5,
+          cotTrace: 'Bổ sung đúng nguyên lý Outbox.',
+          audioR2Url: null,
+          audioHashSha256: null,
+        },
+      ],
+    }
+
+    mocks.role = 'Instructor'
+    mocks.userId = 'lecturer-2'
+    mocks.list.mockResolvedValue([perQuestionAppeal])
+    mocks.getEvidence.mockResolvedValue(multiQuestionEvidence)
+
+    const { unmount } = render(
+      <MemoryRouter initialEntries={['/lecturer/appeals']}>
+        <Routes>
+          <Route path="/lecturer/appeals" element={<AppealManagementPage />} />
+          <Route path="/lecturer/appeals/:appealId" element={<AppealManagementPage />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    // Tự động chọn Câu 2 và hiển thị badge phạm vi + câu phụ inline
+    expect(await screen.findByText('Phúc khảo riêng Câu 2 — thang 10')).toBeInTheDocument()
+    expect(screen.getByText('Lời nói câu 2 bị phúc khảo')).toBeInTheDocument()
+    expect(screen.getByText(/Giải thích thêm cơ chế Outbox\?/)).toBeInTheDocument()
+    expect(screen.getByLabelText(/Điểm đề xuất \/ chấm lại \(Câu 2 — thang 10\)/i)).toBeInTheDocument()
+    unmount()
+
+    // Kiểm tra phía EO khi chọn REJECTED: ConfirmDialog không hiện "Điểm đề xuất:"
+    mocks.role = 'ExaminationOfficer'
+    mocks.userId = 'eo-1'
+    mocks.list.mockResolvedValue([regradedAppeal])
+    mocks.getEvidence.mockResolvedValue(sampleEvidence)
+
+    render(
+      <MemoryRouter initialEntries={['/examination-officer/appeals']}>
+        <Routes>
+          <Route path="/examination-officer/appeals" element={<AppealManagementPage />} />
+          <Route path="/examination-officer/appeals/:appealId" element={<AppealManagementPage />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    expect(await screen.findByText('SE170003')).toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('Quyết định của Khảo thí'), {
+      target: { value: 'REJECTED' },
+    })
+    fireEvent.change(screen.getByLabelText('Ghi chú xử lý'), {
+      target: { value: 'Từ chối cập nhật điểm, giữ nguyên điểm gốc.' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Phê duyệt quyết định cuối' }))
+    const confirmDialog = await screen.findByRole('alertdialog')
+    expect(confirmDialog).toHaveTextContent(/Quyết định: Từ chối/)
+    expect(confirmDialog).not.toHaveTextContent(/Điểm đề xuất:/)
+  })
+
+  it('Wave 2C: formats deterministic appeal GUID with last 8 chars + studentCode and prevents duplicate Phần 1: Phần 1: section badge', async () => {
+    const seededAppeal: Appeal = {
+      ...assignedAppeal,
+      id: '00000000-0000-4000-8000-000000000401',
+      studentCode: 'SE170001',
+      studentName: 'Nguyen Van A',
+    }
+    mocks.role = 'Instructor'
+    mocks.userId = 'lecturer-2'
+    mocks.list.mockResolvedValue([seededAppeal])
+    mocks.getEvidence.mockResolvedValue({
+      ...sampleEvidence,
+      sectionOrderIndex: 1,
+      sectionTitle: 'Phần 1: Kiến trúc hệ thống',
+    })
+
+    render(
+      <MemoryRouter initialEntries={['/lecturer/appeals']}>
+        <Routes>
+          <Route path="/lecturer/appeals" element={<AppealManagementPage />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    expect(await screen.findByText('Chi tiết đơn #00000401 · SE170001')).toBeInTheDocument()
+    expect(screen.queryByText(/#00000000/)).toBeNull()
+    expect(await screen.findByText('Phần 1: Kiến trúc hệ thống')).toBeInTheDocument()
+    expect(screen.queryByText(/Phần 1:\s*Phần 1/)).toBeNull()
+  })
 })

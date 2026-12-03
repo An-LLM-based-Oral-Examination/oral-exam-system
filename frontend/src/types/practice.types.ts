@@ -64,6 +64,9 @@ export interface PracticeQuestion {
   content: string
   imageUrl?: string | null
   imageAlt?: string | null
+  difficulty?: PracticeDifficulty | null
+  cloCode?: string | null
+  bloomLevel?: string | null
   rubricCriteria: string[]
 }
 
@@ -73,6 +76,8 @@ export interface NextPracticeQuestion {
   imageUrl?: string | null
   imageAlt?: string | null
   difficulty: PracticeDifficulty
+  cloCode?: string | null
+  bloomLevel?: string | null
   questionOrder: number
   rubricCriteria: string[]
 }

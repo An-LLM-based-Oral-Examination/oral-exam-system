@@ -13,6 +13,7 @@ import {
 } from 'lucide-react'
 import { FieldError } from '@/components/common/formField'
 import { fieldInvalidClass } from '@/components/common/formFieldClasses'
+import { ListPagination } from '@/components/common/ListPagination'
 import { toast } from '@/components/common/toastStore'
 import { FormDialog } from '@/design/overlays'
 import { ds } from '@/design/system'
@@ -29,6 +30,7 @@ import { AdminStateBanner } from '@/pages/admin/components/AdminStateBanner'
 import { adminUi } from '@/pages/admin/components/adminUi'
 
 const MAX_IMPORT_BYTES = 2 * 1024 * 1024
+const IMPORT_TABLE_PAGE_SIZE = 25
 const ALLOWED_EXTENSIONS = ['.xlsx', '.csv'] as const
 
 type PreviewFilter = 'all' | 'valid' | 'skipped'
@@ -99,11 +101,14 @@ export function AdminImportUsersDialog({
 
   const [preview, setPreview] = useState<AdminUserImportPreviewResponse | null>(null)
   const [previewFilter, setPreviewFilter] = useState<PreviewFilter>('all')
+  const [previewPage, setPreviewPage] = useState(1)
 
   const [commitResult, setCommitResult] = useState<AdminUserImportCommitResponse | null>(null)
   const [resultTab, setResultTab] = useState<ResultTab>('created')
+  const [resultPage, setResultPage] = useState(1)
   const [hasDownloadedResult, setHasDownloadedResult] = useState(false)
   const [showCreatedPasswords, setShowCreatedPasswords] = useState(false)
+  const actionPendingRef = useRef(false)
 
   const busy = isPreviewing || isCommitting
 
@@ -116,8 +121,10 @@ export function AdminImportUsersDialog({
     setDialogProblem(null)
     setPreview(null)
     setPreviewFilter('all')
+    setPreviewPage(1)
     setCommitResult(null)
     setResultTab('created')
+    setResultPage(1)
     setHasDownloadedResult(false)
     setShowCreatedPasswords(false)
     if (fileInputRef.current) {
@@ -126,13 +133,14 @@ export function AdminImportUsersDialog({
   }
 
   const handleClose = () => {
-    if (busy) return
+    if (busy || actionPendingRef.current) return
     resetAllState()
     onClose()
   }
 
   const handleDownloadTemplate = async (format: 'xlsx' | 'csv') => {
-    if (downloadingFormat) return
+    if (downloadingFormat || actionPendingRef.current) return
+    actionPendingRef.current = true
     setDownloadingFormat(format)
     setDialogProblem(null)
     try {
@@ -144,6 +152,7 @@ export function AdminImportUsersDialog({
       setDialogProblem(parsed)
       toast.error(parsed.detail)
     } finally {
+      actionPendingRef.current = false
       setDownloadingFormat(null)
     }
   }
@@ -221,8 +230,9 @@ export function AdminImportUsersDialog({
   }
 
   const handlePreview = async () => {
-    if (busy || !validateInputs() || !selectedFile) return
+    if (busy || actionPendingRef.current || !validateInputs() || !selectedFile) return
 
+    actionPendingRef.current = true
     setIsPreviewing(true)
     setDialogProblem(null)
     setCommitResult(null)
@@ -233,18 +243,23 @@ export function AdminImportUsersDialog({
       )
       setPreview(response)
       setPreviewFilter('all')
+      setPreviewPage(1)
     } catch (err: unknown) {
       const parsed = extractProblemDetails(err, 'Không thể kiểm tra tệp danh sách tài khoản.')
       setDialogProblem(parsed)
       toast.error(parsed.detail)
     } finally {
+      actionPendingRef.current = false
       setIsPreviewing(false)
     }
   }
 
   const handleCommit = async () => {
-    if (busy || !selectedFile || !preview || preview.validCount === 0) return
+    if (busy || actionPendingRef.current || !selectedFile || !preview || preview.validCount === 0) {
+      return
+    }
 
+    actionPendingRef.current = true
     setIsCommitting(true)
     setDialogProblem(null)
     try {
@@ -254,6 +269,7 @@ export function AdminImportUsersDialog({
       )
       setCommitResult(response)
       setResultTab('created')
+      setResultPage(1)
       setHasDownloadedResult(false)
       toast.success(
         `Đã tạo thành công ${response.createdCount} tài khoản${response.skippedCount > 0 ? ` (bỏ qua ${response.skippedCount} dòng)` : ''}.`,
@@ -264,6 +280,7 @@ export function AdminImportUsersDialog({
       setDialogProblem(parsed)
       toast.error(parsed.detail)
     } finally {
+      actionPendingRef.current = false
       setIsCommitting(false)
     }
   }
@@ -289,6 +306,26 @@ export function AdminImportUsersDialog({
     if (previewFilter === 'skipped') return !row.isValid
     return true
   })
+  const previewTotalPages = Math.max(1, Math.ceil(filteredPreviewRows.length / IMPORT_TABLE_PAGE_SIZE))
+  const safePreviewPage = Math.min(previewPage, previewTotalPages)
+  const pagedPreviewRows = filteredPreviewRows.slice(
+    (safePreviewPage - 1) * IMPORT_TABLE_PAGE_SIZE,
+    safePreviewPage * IMPORT_TABLE_PAGE_SIZE,
+  )
+
+  const createdRows = commitResult?.createdRows ?? []
+  const skippedResultRows = commitResult?.skippedRows ?? []
+  const activeResultLength = resultTab === 'created' ? createdRows.length : skippedResultRows.length
+  const resultTotalPages = Math.max(1, Math.ceil(activeResultLength / IMPORT_TABLE_PAGE_SIZE))
+  const safeResultPage = Math.min(resultPage, resultTotalPages)
+  const pagedCreatedRows = createdRows.slice(
+    (safeResultPage - 1) * IMPORT_TABLE_PAGE_SIZE,
+    safeResultPage * IMPORT_TABLE_PAGE_SIZE,
+  )
+  const pagedSkippedResultRows = skippedResultRows.slice(
+    (safeResultPage - 1) * IMPORT_TABLE_PAGE_SIZE,
+    safeResultPage * IMPORT_TABLE_PAGE_SIZE,
+  )
 
   const renderFooter = () => {
     if (commitResult) {
@@ -469,7 +506,10 @@ export function AdminImportUsersDialog({
               <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
-                  onClick={() => setResultTab('created')}
+                  onClick={() => {
+                    setResultTab('created')
+                    setResultPage(1)
+                  }}
                   className={
                     resultTab === 'created' ? adminUi.btnRowPrimary : adminUi.btnRowNeutral
                   }
@@ -478,7 +518,10 @@ export function AdminImportUsersDialog({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setResultTab('skipped')}
+                  onClick={() => {
+                    setResultTab('skipped')
+                    setResultPage(1)
+                  }}
                   className={
                     resultTab === 'skipped' ? adminUi.btnRowDanger : adminUi.btnRowNeutral
                   }
@@ -521,7 +564,7 @@ export function AdminImportUsersDialog({
                     </tr>
                   </thead>
                   <tbody className={adminUi.tbody}>
-                    {commitResult.createdRows.map((row) => (
+                    {pagedCreatedRows.map((row) => (
                       <tr key={`${row.rowNumber}-${row.userId}`} className={adminUi.tr}>
                         <td className="px-3 py-2.5 font-mono text-xs text-[#1E3A5F]">
                           {row.rowNumber}
@@ -559,6 +602,14 @@ export function AdminImportUsersDialog({
                     ))}
                   </tbody>
                 </table>
+                {resultTotalPages > 1 ? (
+                  <ListPagination
+                    label="Phân trang danh sách tài khoản đã tạo"
+                    page={safeResultPage}
+                    pageCount={resultTotalPages}
+                    onPageChange={setResultPage}
+                  />
+                ) : null}
               </div>
             ) : commitResult.skippedRows.length === 0 ? (
               <div className={adminUi.infoBox}>Không có dòng nào bị bỏ qua.</div>
@@ -574,7 +625,7 @@ export function AdminImportUsersDialog({
                     </tr>
                   </thead>
                   <tbody className={adminUi.tbody}>
-                    {commitResult.skippedRows.map((row) => (
+                    {pagedSkippedResultRows.map((row) => (
                       <tr key={`${row.rowNumber}-${row.email}`} className={adminUi.tr}>
                         <td className="px-3 py-2.5 font-mono text-xs text-[#1E3A5F]">
                           {row.rowNumber}
@@ -595,6 +646,14 @@ export function AdminImportUsersDialog({
                     ))}
                   </tbody>
                 </table>
+                {resultTotalPages > 1 ? (
+                  <ListPagination
+                    label="Phân trang danh sách dòng bỏ qua"
+                    page={safeResultPage}
+                    pageCount={resultTotalPages}
+                    onPageChange={setResultPage}
+                  />
+                ) : null}
               </div>
             )}
           </div>
@@ -637,7 +696,10 @@ export function AdminImportUsersDialog({
             <div className="flex flex-wrap gap-2">
               <button
                 type="button"
-                onClick={() => setPreviewFilter('all')}
+                onClick={() => {
+                  setPreviewFilter('all')
+                  setPreviewPage(1)
+                }}
                 className={
                   previewFilter === 'all' ? adminUi.btnRowPrimary : adminUi.btnRowNeutral
                 }
@@ -646,7 +708,10 @@ export function AdminImportUsersDialog({
               </button>
               <button
                 type="button"
-                onClick={() => setPreviewFilter('valid')}
+                onClick={() => {
+                  setPreviewFilter('valid')
+                  setPreviewPage(1)
+                }}
                 className={
                   previewFilter === 'valid' ? adminUi.btnRowSuccess : adminUi.btnRowNeutral
                 }
@@ -655,7 +720,10 @@ export function AdminImportUsersDialog({
               </button>
               <button
                 type="button"
-                onClick={() => setPreviewFilter('skipped')}
+                onClick={() => {
+                  setPreviewFilter('skipped')
+                  setPreviewPage(1)
+                }}
                 className={
                   previewFilter === 'skipped' ? adminUi.btnRowDanger : adminUi.btnRowNeutral
                 }
@@ -684,7 +752,7 @@ export function AdminImportUsersDialog({
                       </td>
                     </tr>
                   ) : (
-                    filteredPreviewRows.map((row) => (
+                    pagedPreviewRows.map((row) => (
                     <tr key={`${row.rowNumber}-${row.email}`} className={adminUi.tr}>
                       <td className="px-3 py-2.5 font-mono text-xs text-[#1E3A5F]">
                         {row.rowNumber}
@@ -752,6 +820,14 @@ export function AdminImportUsersDialog({
                   )}
                 </tbody>
               </table>
+              {previewTotalPages > 1 ? (
+                <ListPagination
+                  label="Phân trang danh sách xem trước import"
+                  page={safePreviewPage}
+                  pageCount={previewTotalPages}
+                  onPageChange={setPreviewPage}
+                />
+              ) : null}
             </div>
           </div>
         ) : (

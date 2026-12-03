@@ -648,4 +648,24 @@ describe('EditQuestionDraftDialog — MF-05 SELECTED_CLOS CLO guard', () => {
     await waitFor(() => expect(questionService.uploadQuestionImage).toHaveBeenCalledTimes(2))
     expect(await screen.findByLabelText('Mô tả ảnh')).toBeInTheDocument()
   })
+
+  it('Wave 1B: blocks saving when courseCloService.list fails so cloId=null cannot bypass validation', async () => {
+    vi.mocked(courseCloService.list).mockRejectedValueOnce(new Error('Không thể tải CLO'))
+    const onSaved = vi.fn()
+
+    render(
+      <EditQuestionDraftDialog
+        open
+        question={makeQuestion({ cloId: null, cloCode: null })}
+        onClose={vi.fn()}
+        onSaved={onSaved}
+      />,
+    )
+
+    expect(await screen.findByRole('button', { name: 'Tải lại CLO' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu bản nháp' }))
+
+    expect(questionService.updateDraft).not.toHaveBeenCalled()
+    expect(onSaved).not.toHaveBeenCalled()
+  })
 })

@@ -235,4 +235,37 @@ describe('appealsService MF-04 workflow contract', () => {
     })
     expect(get).toHaveBeenCalledTimes(2)
   })
+
+  it('Wave 1A: normalizes null studentCode to em-dash and encodes path parameters', async () => {
+    const get = vi
+      .spyOn(apiClient, 'get')
+      .mockResolvedValueOnce({
+        data: [appealPayload({ studentCode: null })],
+      } as never)
+      .mockResolvedValueOnce({
+        data: {
+          ticketId,
+          studentCode: 'SE170001',
+          fullName: 'Le Vu Hoang',
+          seatNumber: 5,
+          status: 'PUBLISHED',
+          audioR2Url: null,
+          audioHashSha256: null,
+          transcriptWhisper: 'Transcript',
+          aiScore: 7.5,
+          confidenceScore: 0.9,
+          isSuspicious: false,
+          suspiciousReason: null,
+          cotTrace: 'OK',
+          finalScore: 7.5,
+          isLocked: true,
+        },
+      } as never)
+
+    const appeals = await appealsService.list()
+    expect(appeals[0].studentCode).toBe('—')
+
+    await appealsService.getEvidence('appeal/1')
+    expect(get).toHaveBeenNthCalledWith(2, '/appeals/appeal%2F1/evidence')
+  })
 })

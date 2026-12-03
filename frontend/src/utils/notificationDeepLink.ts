@@ -63,18 +63,32 @@ export function resolveNotificationRoute(
     'official_exam_session',
     'official_exam_sessions',
   ])
+  const courseId = guidFrom(notification, 'courseId', ['course', 'courses'])
   const assignmentId = guidFrom(notification, 'assignmentId', [
     'exam_authoring_assignment',
     'exam_authoring_assignments',
   ])
-  const appealId = guidFrom(notification, 'appealId', ['appeal_request', 'appeal_requests'])
+  const appealId = guidFrom(notification, 'appealId', [
+    'appeal_request',
+    'appeal_requests',
+    'appealrequest',
+  ])
   const requestId = guidFrom(notification, 'requestId', [
     'question_review_request',
     'question_review_requests',
   ])
 
   if (normalizedRole === 'DepartmentHead') {
-    if (type === 'EXAM_PREPARATION_REQUESTED' || type === 'EXAM_SET_SUBMITTED') {
+    if (type === 'EXAM_SET_SUBMITTED') {
+      if (sessionId) {
+        return `/department-head/exam-structures/${encodeURIComponent(sessionId)}`
+      }
+      if (courseId) {
+        return `/department-head/courses/${encodeURIComponent(courseId)}?tab=exam-bank`
+      }
+      return '/department-head/exam-structures'
+    }
+    if (type === 'EXAM_PREPARATION_REQUESTED') {
       return sessionId
         ? `/department-head/exam-structures/${encodeURIComponent(sessionId)}`
         : '/department-head/exam-structures'
@@ -91,10 +105,15 @@ export function resolveNotificationRoute(
   }
 
   if (normalizedRole === 'Instructor' || normalizedRole === 'Lecturer') {
+    if (type === 'EXAM_AUTHORING_ASSIGNMENT_REMOVED') {
+      return '/lecturer/exam-authoring'
+    }
     if (
       type === 'EXAM_AUTHORING_ASSIGNED' ||
       type === 'EXAM_SET_APPROVED' ||
       type === 'EXAM_SET_NEEDS_REVISION' ||
+      type === 'EXAM_SET_CHANGES_REQUESTED' ||
+      type === 'EXAM_SET_RETURNED_FOR_REVISION' ||
       type === 'EXAM_SET_REJECTED'
     ) {
       if (sessionId && assignmentId) {

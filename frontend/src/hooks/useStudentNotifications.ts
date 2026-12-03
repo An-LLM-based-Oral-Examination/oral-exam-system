@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { userMessage } from '@/lib/userMessage'
 import { notificationService } from '@/services/notification.service'
 import type { StudentNotification } from '@/types/notification.types'
 
@@ -16,9 +17,16 @@ export function useStudentNotifications(isOpen: boolean, enabled = true) {
   const requestId = useRef(0)
   const pageRef = useRef(0)
   const inFlightRef = useRef(false)
+  const itemsRef = useRef<StudentNotification[]>([])
+  const unreadCountRef = useRef(0)
+  const markAllReadPendingRef = useRef(false)
+  const activeAbortRef = useRef<AbortController | null>(null)
 
   const loadPage = useCallback(async (targetPage: number, append: boolean, silent = false) => {
     const currentRequest = ++requestId.current
+    activeAbortRef.current?.abort()
+    const controller = new AbortController()
+    activeAbortRef.current = controller
     inFlightRef.current = true
     if (!silent) {
       if (append) setIsLoadingMore(true)
@@ -27,22 +35,28 @@ export function useStudentNotifications(isOpen: boolean, enabled = true) {
     }
 
     try {
-      const result = await notificationService.list(targetPage, PAGE_SIZE)
-      if (currentRequest !== requestId.current) return
+      const result = await notificationService.list(targetPage, PAGE_SIZE, controller.signal)
+      if (currentRequest !== requestId.current || controller.signal.aborted) return
 
       setItems((current) => {
-        if (!append) return result.items
-        const existingIds = new Set(current.map((item) => item.id))
-        return [...current, ...result.items.filter((item) => !existingIds.has(item.id))]
+        const nextItems = !append
+          ? result.items
+          : (() => {
+              const existingIds = new Set(current.map((item) => item.id))
+              return [...current, ...result.items.filter((item) => !existingIds.has(item.id))]
+            })()
+        itemsRef.current = nextItems
+        return nextItems
       })
+      unreadCountRef.current = result.unreadCount
       setUnreadCount(result.unreadCount)
       setTotalCount(result.totalCount)
       setPage(result.page)
       pageRef.current = result.page
     } catch (cause) {
+      if (controller.signal.aborted) return
       if (!silent && currentRequest === requestId.current) {
-        const message = cause instanceof Error ? cause.message : 'Không thể tải thông báo.'
-        setError(message)
+        setError(userMessage(cause, 'Không thể tải thông báo.'))
       }
     } finally {
       if (currentRequest === requestId.current) {
@@ -77,6 +91,7 @@ export function useStudentNotifications(isOpen: boolean, enabled = true) {
       window.removeEventListener('focus', handleFocus)
       document.removeEventListener('visibilitychange', handleVisibility)
       requestId.current += 1
+      activeAbortRef.current?.abort()
     }
   }, [enabled, pollQuietly, refresh])
 
@@ -89,10 +104,18 @@ export function useStudentNotifications(isOpen: boolean, enabled = true) {
   const markRead = useCallback(
     async (notification: StudentNotification) => {
       if (notification.isRead) return
-      setItems((current) =>
-        current.map((item) => (item.id === notification.id ? { ...item, isRead: true } : item)),
-      )
-      setUnreadCount((current) => Math.max(0, current - 1))
+      setItems((current) => {
+        const nextItems = current.map((item) =>
+          item.id === notification.id ? { ...item, isRead: true } : item,
+        )
+        itemsRef.current = nextItems
+        return nextItems
+      })
+      setUnreadCount((current) => {
+        const nextCount = Math.max(0, current - 1)
+        unreadCountRef.current = nextCount
+        return nextCount
+      })
       try {
         await notificationService.markRead(notification.id)
       } catch (cause) {
@@ -104,18 +127,29 @@ export function useStudentNotifications(isOpen: boolean, enabled = true) {
   )
 
   const markAllRead = useCallback(async () => {
-    const previousItems = items
-    const previousUnreadCount = unreadCount
-    setItems((current) => current.map((item) => ({ ...item, isRead: true })))
+    if (markAllReadPendingRef.current) return
+    markAllReadPendingRef.current = true
+    const previousItems = itemsRef.current
+    const previousUnreadCount = unreadCountRef.current
+    setItems((current) => {
+      const nextItems = current.map((item) => ({ ...item, isRead: true }))
+      itemsRef.current = nextItems
+      return nextItems
+    })
+    unreadCountRef.current = 0
     setUnreadCount(0)
     try {
       await notificationService.markAllRead()
     } catch (cause) {
+      itemsRef.current = previousItems
+      unreadCountRef.current = previousUnreadCount
       setItems(previousItems)
       setUnreadCount(previousUnreadCount)
       throw cause
+    } finally {
+      markAllReadPendingRef.current = false
     }
-  }, [items, unreadCount])
+  }, [])
 
   const hasMore = page > 0 && items.length < totalCount
 

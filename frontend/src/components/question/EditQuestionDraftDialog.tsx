@@ -1,12 +1,28 @@
 import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type FormEvent } from 'react'
-import { Check, ImagePlus, LoaderCircle, PencilLine, Plus, Save, Trash2, X } from 'lucide-react'
+import { Check, ImagePlus, LoaderCircle, PencilLine, Plus, RefreshCw, Save, Trash2, X } from 'lucide-react'
 import { FilterDropMenu } from '@/components/common/FilterDropMenu'
 import { FieldError } from '@/components/common/formField'
 import { fieldInvalidClass, fieldLabelClass } from '@/components/common/formFieldClasses'
 import { toast } from '@/components/common/toastStore'
+import { QuestionAudioStimulusField } from '@/components/official-exams/QuestionAudioStimulusField'
+import {
+  QuestionSubItemsEditor,
+  type ExamQuestionItemDraft,
+} from '@/components/official-exams/QuestionSubItemsEditor'
 import { QuestionImage } from '@/components/question/QuestionImage'
 import { DialogFooter, FormDialog } from '@/design/overlays'
 import { ds } from '@/design/system'
+import {
+  createEmptySubItems,
+  mapDtoItemsToDraft,
+  serializeQuestionItems,
+  validateAuthoringConfigJson,
+} from '@/lib/examPaperAuthoring'
+import {
+  getArchetypeMeta,
+  normalizeQuestionArchetype,
+  parseAuthoringConfig,
+} from '@/lib/mf04V4Archetypes'
 import { extractClipboardImageFile, useDocumentImagePaste } from '@/lib/questionImageClipboard'
 import { cn } from '@/lib/utils'
 import { userMessage } from '@/lib/userMessage'
@@ -21,8 +37,10 @@ import {
   roundWeight,
 } from '@/lib/questionValidation'
 import { courseCloService } from '@/services/courseClo.service'
+import { courseQuestionTypeService } from '@/services/courseQuestionType.service'
 import { questionService } from '@/services/question.service'
 import type { CourseClo } from '@/types/courseClo.types'
+import type { CourseQuestionTypeDto } from '@/types/mf04V3.types'
 import type {
   BloomLevel,
   QuestionDetail,
@@ -39,18 +57,35 @@ export interface EditQuestionDraftDialogProps {
 
 interface CriterionEditItem extends RubricCriterionDraft {
   localId: string
+  maxScoreInput: string
 }
 
 interface FormFieldErrors {
   title?: string
   cloId?: string
+  questionTypeId?: string
   content?: string
   imageUrl?: string
   imageDescription?: string
+  authoringConfig?: string
+  items?: string
   sampleAnswer?: string
   rubricName?: string
   criteria?: string
   rubricTotal?: string
+}
+
+const NON_NEGATIVE_INT_PATTERN = /^\d*$/
+const BLOCKED_INTEGER_KEYS = new Set(['-', '+', '.', ',', 'e', 'E'])
+
+function buildWritingWordLimitsJson(minRaw: string, maxRaw: string): string | null {
+  const minTrim = minRaw.trim()
+  const maxTrim = maxRaw.trim()
+  if (!minTrim && !maxTrim) return null
+  const config: Record<string, number> = {}
+  if (minTrim && /^\d+$/.test(minTrim)) config.minWords = Number(minTrim)
+  if (maxTrim && /^\d+$/.test(maxTrim)) config.maxWords = Number(maxTrim)
+  return Object.keys(config).length > 0 ? JSON.stringify(config) : null
 }
 
 type CriterionFieldErrors = Record<string, { name?: string; score?: string }>
@@ -86,6 +121,7 @@ function createEmptyCriterion(maxScore = 0, bloomLevel: BloomLevel = 'Apply'): C
     localId: crypto.randomUUID(),
     criterionName: '',
     maxScore,
+    maxScoreInput: String(maxScore),
     weight: maxScore / 10,
     bloomLevel,
     description: '',
@@ -97,6 +133,7 @@ function mapInitialCriteria(question: QuestionDetail): CriterionEditItem[] {
     localId: criterion.id || crypto.randomUUID(),
     criterionName: criterion.criterionName,
     maxScore: criterion.maxScore,
+    maxScoreInput: String(criterion.maxScore),
     weight: criterion.maxScore / 10,
     bloomLevel: criterion.bloomLevel ?? question.bloomLevel,
     description: criterion.description ?? '',
@@ -156,17 +193,48 @@ function EditQuestionDraftForm({
   const [clearImage, setClearImage] = useState(false)
   const [isUploadingImage, setIsUploadingImage] = useState(false)
   const [imageError, setImageError] = useState('')
+  const [audioObjectKey, setAudioObjectKey] = useState<string | null>(
+    question.audioObjectKey ?? null,
+  )
+  const [audioPreviewUrl, setAudioPreviewUrl] = useState<string | null>(null)
+  const [isUploadingAudio, setIsUploadingAudio] = useState(false)
+  const [subItems, setSubItems] = useState<ExamQuestionItemDraft[]>(() =>
+    mapDtoItemsToDraft(question.items),
+  )
+  const [subItemErrors, setSubItemErrors] = useState<Record<string, string>>({})
+  const initialWritingConfig = parseAuthoringConfig(question.authoringConfigJson)
+  const [minWordsInput, setMinWordsInput] = useState(
+    initialWritingConfig.minWords != null ? String(initialWritingConfig.minWords) : '',
+  )
+  const [maxWordsInput, setMaxWordsInput] = useState(
+    initialWritingConfig.maxWords != null ? String(initialWritingConfig.maxWords) : '',
+  )
   const fileInputRef = useRef<HTMLInputElement>(null)
   const pasteScopeRef = useRef<HTMLElement>(null)
   const isUploadingImageRef = useRef(false)
   const isManualSource = (question.source || 'manual').trim().toLowerCase() === 'manual'
 
+  const isExamScope =
+    question.usageScope === 'exam' ||
+    question.usageScope === 'official_exam' ||
+    Boolean(question.questionTypeId)
+  const [selectedQuestionTypeId, setSelectedQuestionTypeId] = useState(
+    question.questionTypeId ?? '',
+  )
+  const [availableQuestionTypes, setAvailableQuestionTypes] = useState<CourseQuestionTypeDto[]>([])
+  const [isLoadingQuestionTypes, setIsLoadingQuestionTypes] = useState(
+    () => isExamScope && isUuid(question.courseId),
+  )
+  const [questionTypeLoadError, setQuestionTypeLoadError] = useState('')
+
   const [availableClos, setAvailableClos] = useState<CourseClo[]>([])
   const [isLoadingClos, setIsLoadingClos] = useState(() => isUuid(question.courseId))
   const [cloLoadError, setCloLoadError] = useState('')
+  const [cloReloadTick, setCloReloadTick] = useState(0)
   const [errors, setErrors] = useState<FormFieldErrors>({})
   const [criterionErrors, setCriterionErrors] = useState<CriterionFieldErrors>({})
   const [isSaving, setIsSaving] = useState(false)
+  const savePendingRef = useRef(false)
 
   useEffect(() => {
     if (!isUuid(question.courseId)) return
@@ -201,7 +269,68 @@ function EditQuestionDraftForm({
     return () => {
       active = false
     }
-  }, [question.cloCode, question.courseId])
+  }, [cloReloadTick, question.cloCode, question.courseId])
+
+  useEffect(() => {
+    if (!isExamScope || !isUuid(question.courseId)) return
+    const controller = new AbortController()
+    const timer = window.setTimeout(() => {
+      setIsLoadingQuestionTypes(true)
+      void courseQuestionTypeService
+        .list(question.courseId, false, controller.signal)
+        .then((items) => {
+          if (controller.signal.aborted) return
+          const activeItems = items.filter((item) => item.isActive)
+          setAvailableQuestionTypes(activeItems)
+          setQuestionTypeLoadError('')
+        })
+        .catch((err: unknown) => {
+          if (controller.signal.aborted) return
+          setAvailableQuestionTypes([])
+          setQuestionTypeLoadError(
+            userMessage(err, 'Không tải được danh sách Loại câu hỏi thi thật của môn học.'),
+          )
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) setIsLoadingQuestionTypes(false)
+        })
+    }, 0)
+    return () => {
+      window.clearTimeout(timer)
+      controller.abort()
+    }
+  }, [isExamScope, question.courseId])
+
+  const questionTypeOptions = useMemo(() => {
+    const opts = availableQuestionTypes.map((qt) => {
+      const shortLabel = getArchetypeMeta(qt.archetypeCode).shortLabel
+      const baseLabel = qt.code ? `${qt.name} (${qt.code})` : qt.name
+      return {
+        value: qt.id,
+        label: `${baseLabel} · ${shortLabel}`,
+      }
+    })
+    if (
+      selectedQuestionTypeId &&
+      !opts.some((opt) => opt.value === selectedQuestionTypeId)
+    ) {
+      const baseName = question.questionTypeName || 'Loại câu hỏi hiện tại'
+      opts.unshift({
+        value: selectedQuestionTypeId,
+        label:
+          isLoadingQuestionTypes || questionTypeLoadError
+            ? baseName
+            : `${baseName} (Ngừng hoạt động)`,
+      })
+    }
+    return opts
+  }, [
+    availableQuestionTypes,
+    isLoadingQuestionTypes,
+    question.questionTypeName,
+    questionTypeLoadError,
+    selectedQuestionTypeId,
+  ])
 
   const cloOptions = useMemo(
     () =>
@@ -212,8 +341,31 @@ function EditQuestionDraftForm({
     [availableClos],
   )
 
+  const selectedQuestionType = useMemo(
+    () => availableQuestionTypes.find((qt) => qt.id === selectedQuestionTypeId),
+    [availableQuestionTypes, selectedQuestionTypeId],
+  )
+  const resolvedArchetype = isExamScope
+    ? normalizeQuestionArchetype(selectedQuestionType?.archetypeCode ?? question.archetypeCode)
+    : 'ORAL_STANDARD'
+  const resolvedArchetypeMeta = getArchetypeMeta(resolvedArchetype)
+  const supportsAudioStimulus = isExamScope && resolvedArchetype === 'STIMULUS_MULTI_ORAL'
+  const showAudioField = supportsAudioStimulus || (isExamScope && Boolean(audioObjectKey))
+  const requiresSubItems =
+    isExamScope &&
+    (resolvedArchetype === 'STIMULUS_MULTI_ORAL' || resolvedArchetype === 'AUDIO_PROMPT_ORAL')
+  const showSubItemsEditor = requiresSubItems || (isExamScope && subItems.length > 0)
+  const supportsWritingConfig = isExamScope && resolvedArchetype === 'TEXT_WRITING'
+  const showWritingConfig =
+    supportsWritingConfig ||
+    (isExamScope && Boolean(minWordsInput.trim() || maxWordsInput.trim()))
+
   const totalRubricScore = useMemo(
-    () => criteria.reduce((sum, item) => sum + item.maxScore, 0),
+    () =>
+      criteria.reduce(
+        (sum, item) => sum + (Number.isFinite(item.maxScore) ? item.maxScore : 0),
+        0,
+      ),
     [criteria],
   )
   const rubricIsValid = Math.abs(totalRubricScore - 10) < 0.001
@@ -243,7 +395,7 @@ function EditQuestionDraftForm({
     value: CriterionEditItem[Key],
   ) => {
     if (key === 'criterionName') clearCriterionError(localId, 'name')
-    if (key === 'maxScore') {
+    if (key === 'maxScore' || key === 'maxScoreInput') {
       clearCriterionError(localId, 'score')
       clearFieldError('rubricTotal')
     }
@@ -251,8 +403,29 @@ function EditQuestionDraftForm({
       current.map((item) => {
         if (item.localId !== localId) return item
         const next = { ...item, [key]: value }
-        if (key === 'maxScore') next.weight = Number(value) / 10
+        if (key === 'maxScore') {
+          const parsed = Number(value)
+          next.weight = Number.isFinite(parsed) ? parsed / 10 : 0
+        }
         return next
+      }),
+    )
+  }
+
+  const updateCriterionScore = (localId: string, rawValue: string) => {
+    clearCriterionError(localId, 'score')
+    clearFieldError('rubricTotal')
+    const trimmed = rawValue.trim()
+    const parsed = trimmed === '' ? Number.NaN : Number(trimmed)
+    setCriteria((current) =>
+      current.map((item) => {
+        if (item.localId !== localId) return item
+        return {
+          ...item,
+          maxScoreInput: rawValue,
+          maxScore: parsed,
+          weight: Number.isFinite(parsed) ? parsed / 10 : 0,
+        }
       }),
     )
   }
@@ -337,6 +510,7 @@ function EditQuestionDraftForm({
   const validateForm = () => {
     const nextErrors: FormFieldErrors = {}
     const nextCriterionErrors: CriterionFieldErrors = {}
+    const nextSubItemErrors: Record<string, string> = {}
 
     const trimmedTitle = title.trim()
     if (!trimmedTitle) {
@@ -345,8 +519,23 @@ function EditQuestionDraftForm({
       nextErrors.title = 'Tiêu đề không được vượt quá 300 ký tự.'
     }
 
-    if (availableClos.length > 0 && !availableClos.some((clo) => clo.id === selectedCloId)) {
+    if (cloLoadError) {
+      nextErrors.cloId = cloLoadError
+    } else if (availableClos.length > 0 && !availableClos.some((clo) => clo.id === selectedCloId)) {
       nextErrors.cloId = 'Vui lòng chọn chuẩn đầu ra (CLO) đang hoạt động của môn học.'
+    }
+
+    if (isExamScope) {
+      if (!selectedQuestionTypeId.trim()) {
+        nextErrors.questionTypeId = 'Câu hỏi thuộc kho đề thi thật bắt buộc chọn Loại câu hỏi.'
+      } else if (questionTypeLoadError) {
+        nextErrors.questionTypeId = questionTypeLoadError
+      } else if (!availableQuestionTypes.some((qt) => qt.id === selectedQuestionTypeId)) {
+        nextErrors.questionTypeId =
+          availableQuestionTypes.length === 0
+            ? 'Môn học chưa có Loại câu hỏi thi thật đang hoạt động. Liên hệ Trưởng Bộ Môn trước khi lưu.'
+            : 'Vui lòng chọn Loại câu hỏi thi thật đang hoạt động của môn học.'
+      }
     }
 
     if (!content.trim()) {
@@ -369,6 +558,36 @@ function EditQuestionDraftForm({
     } else if (!clearImage && (imageUrl?.trim() || imageDescription.trim())) {
       nextErrors.imageUrl =
         'Chỉ câu hỏi tạo thủ công mới hỗ trợ đính kèm hình ảnh. Vui lòng bấm "Bỏ ảnh" trước khi lưu.'
+    }
+
+    if (showSubItemsEditor) {
+      if (requiresSubItems && subItems.length < 1) {
+        nextErrors.items = 'Loại câu hỏi này cần ít nhất 1 câu hỏi con.'
+      } else if (subItems.length > 20) {
+        nextErrors.items = 'Một câu hỏi chỉ được tối đa 20 câu hỏi con.'
+      }
+      subItems.forEach((item, idx) => {
+        if (!item.promptText.trim()) {
+          nextSubItemErrors[`item-${idx}-prompt`] = 'Vui lòng nhập nội dung câu hỏi con.'
+        }
+        if (!item.expectedAnswer.trim()) {
+          nextSubItemErrors[`item-${idx}-expected`] = 'Vui lòng nhập đáp án chuẩn cho câu hỏi con.'
+        }
+        if (item.scoringNotes.trim().length > 500) {
+          nextSubItemErrors[`item-${idx}-notes`] = 'Tiêu chí/điểm bán phần tối đa 500 ký tự.'
+        }
+        if (!Number.isFinite(item.internalWeight) || item.internalWeight <= 0) {
+          nextSubItemErrors[`item-${idx}-weight`] = 'Điểm nội bộ phải lớn hơn 0.'
+        } else if (!hasValidScorePrecision(item.internalWeight)) {
+          nextSubItemErrors[`item-${idx}-weight`] = 'Điểm nội bộ tối đa 2 chữ số thập phân.'
+        }
+      })
+    }
+
+    if (showWritingConfig) {
+      const configJson = buildWritingWordLimitsJson(minWordsInput, maxWordsInput)
+      const configError = validateAuthoringConfigJson(configJson)
+      if (configError) nextErrors.authoringConfig = configError
     }
 
     if (!sampleAnswerIsValid) {
@@ -406,20 +625,35 @@ function EditQuestionDraftForm({
       nextErrors.rubricTotal = 'Tổng điểm các tiêu chí phải bằng chính xác 10.00.'
     }
 
-    return { nextErrors, nextCriterionErrors }
+    return { nextErrors, nextCriterionErrors, nextSubItemErrors }
   }
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    if (isSaving || isUploadingImage) return
-
-    const { nextErrors, nextCriterionErrors } = validateForm()
-    setErrors(nextErrors)
-    setCriterionErrors(nextCriterionErrors)
-    if (Object.keys(nextErrors).length > 0 || Object.keys(nextCriterionErrors).length > 0) {
+    if (
+      isSaving ||
+      savePendingRef.current ||
+      isUploadingImage ||
+      isUploadingAudio ||
+      isLoadingClos ||
+      isLoadingQuestionTypes
+    ) {
       return
     }
 
+    const { nextErrors, nextCriterionErrors, nextSubItemErrors } = validateForm()
+    setErrors(nextErrors)
+    setCriterionErrors(nextCriterionErrors)
+    setSubItemErrors(nextSubItemErrors)
+    if (
+      Object.keys(nextErrors).length > 0 ||
+      Object.keys(nextCriterionErrors).length > 0 ||
+      Object.keys(nextSubItemErrors).length > 0
+    ) {
+      return
+    }
+
+    savePendingRef.current = true
     setIsSaving(true)
     try {
       const trimmedImageUrl = imageUrl?.trim() || null
@@ -436,6 +670,24 @@ function EditQuestionDraftForm({
         : clearImage
           ? { imageUrl: null, imageDescription: null, clearImage: true }
           : {}
+      const effectiveAudioKey = showAudioField ? audioObjectKey?.trim() || null : null
+      const shouldClearAudio = Boolean(question.audioObjectKey && !effectiveAudioKey)
+      const nextAuthoringConfig = showWritingConfig
+        ? buildWritingWordLimitsJson(minWordsInput, maxWordsInput)
+        : null
+      const hadAuthoringConfig = Boolean(question.authoringConfigJson?.trim())
+      const hadSubItems = (question.items?.length ?? 0) > 0
+      const v4Payload = {
+        ...(showAudioField || shouldClearAudio
+          ? { audioObjectKey: effectiveAudioKey, clearAudio: shouldClearAudio }
+          : {}),
+        ...(showWritingConfig || hadAuthoringConfig
+          ? { authoringConfigJson: nextAuthoringConfig ?? '' }
+          : {}),
+        ...(showSubItemsEditor || hadSubItems
+          ? { items: showSubItemsEditor ? serializeQuestionItems(subItems) : [] }
+          : {}),
+      }
 
       const response = await questionService.updateDraft(question.id, {
         title: title.trim(),
@@ -445,7 +697,13 @@ function EditQuestionDraftForm({
         difficulty,
         bloomLevel,
         cloId: selectedCloId.trim() ? selectedCloId.trim() : null,
+        ...(isExamScope && selectedQuestionTypeId.trim()
+          ? { questionTypeId: selectedQuestionTypeId.trim() }
+          : question.questionTypeId
+            ? { questionTypeId: question.questionTypeId }
+            : {}),
         ...imagePayload,
+        ...v4Payload,
         rubric: {
           name: rubricName.trim(),
           description: rubricDescription.trim() || null,
@@ -465,6 +723,7 @@ function EditQuestionDraftForm({
     } catch (saveError) {
       toast.error(userMessage(saveError, 'Không cập nhật được câu hỏi. Vui lòng thử lại.'))
     } finally {
+      savePendingRef.current = false
       setIsSaving(false)
     }
   }
@@ -476,7 +735,7 @@ function EditQuestionDraftForm({
       title="Chỉnh sửa nội dung câu hỏi & Barem Rubric"
       icon={PencilLine}
       size="2xl"
-      busy={isSaving || isUploadingImage}
+      busy={isSaving || isUploadingImage || isUploadingAudio}
       onClose={onClose}
       maxHeight="max-h-[min(92dvh,840px)]"
       footer={
@@ -484,7 +743,7 @@ function EditQuestionDraftForm({
           <button
             type="button"
             onClick={onClose}
-            disabled={isSaving || isUploadingImage}
+            disabled={isSaving || isUploadingImage || isUploadingAudio}
             className={ds.outlineButton}
           >
             Hủy
@@ -492,7 +751,13 @@ function EditQuestionDraftForm({
           <button
             type="submit"
             form="edit-question-draft-form"
-            disabled={isSaving || isLoadingClos || isUploadingImage}
+            disabled={
+              isSaving ||
+              isLoadingClos ||
+              isLoadingQuestionTypes ||
+              isUploadingImage ||
+              isUploadingAudio
+            }
             className={ds.primaryButton}
           >
             {isSaving ? (
@@ -562,8 +827,84 @@ function EditQuestionDraftForm({
                 menuMinWidth={0}
                 className="mt-1.5 w-full"
               />
-              <FieldError message={errors.cloId || cloLoadError} />
+              <div className="mt-1 flex flex-wrap items-center justify-between gap-2">
+                <FieldError message={errors.cloId || cloLoadError} />
+                {cloLoadError && !isLoadingClos && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsLoadingClos(true)
+                      setCloLoadError('')
+                      clearFieldError('cloId')
+                      setCloReloadTick((tick) => tick + 1)
+                    }}
+                    className="inline-flex items-center gap-1 rounded-lg border border-[#4988C4] bg-white px-2.5 py-1 text-xs font-bold text-[#1C4D8D] hover:bg-[#E7F3FB]"
+                  >
+                    <RefreshCw className="size-3" />
+                    Tải lại CLO
+                  </button>
+                )}
+              </div>
             </div>
+            {isExamScope && (
+              <div className="sm:col-span-2">
+                <span className={fieldLabelClass(Boolean(errors.questionTypeId))}>
+                  Loại câu hỏi thi thật <span className="text-[#c2415b]">*</span>
+                </span>
+                <FilterDropMenu
+                  label="Chọn Loại câu hỏi thi thật"
+                  value={selectedQuestionTypeId}
+                  onChange={(value) => {
+                    setSelectedQuestionTypeId(value)
+                    const nextQt = availableQuestionTypes.find((qt) => qt.id === value)
+                    const nextArchetype = normalizeQuestionArchetype(nextQt?.archetypeCode)
+                    const nextSupportsAudio = nextArchetype === 'STIMULUS_MULTI_ORAL'
+                    const nextSupportsSubItems =
+                      nextArchetype === 'STIMULUS_MULTI_ORAL' ||
+                      nextArchetype === 'AUDIO_PROMPT_ORAL'
+                    const nextSupportsWriting = nextArchetype === 'TEXT_WRITING'
+
+                    if (!nextSupportsAudio) {
+                      setAudioObjectKey(null)
+                      setAudioPreviewUrl(null)
+                    }
+                    if (nextSupportsSubItems) {
+                      setSubItems((current) =>
+                        current.length > 0 ? current : createEmptySubItems(1),
+                      )
+                    } else {
+                      setSubItems([])
+                    }
+                    if (!nextSupportsWriting) {
+                      setMinWordsInput('')
+                      setMaxWordsInput('')
+                    }
+                    setSubItemErrors({})
+                    clearFieldError('questionTypeId', 'items', 'authoringConfig')
+                  }}
+                  options={questionTypeOptions}
+                  disabled={isSaving || isLoadingQuestionTypes}
+                  invalid={Boolean(errors.questionTypeId)}
+                  emptyText={
+                    isLoadingQuestionTypes
+                      ? 'Đang tải danh sách Loại câu hỏi...'
+                      : questionTypeLoadError || 'Môn học chưa có Loại câu hỏi thi thật đang hoạt động.'
+                  }
+                  wrapOptions
+                  menuMinWidth={0}
+                  className="mt-1.5 w-full"
+                />
+                {!resolvedArchetypeMeta.isSimpleStandard && (
+                  <p className="mt-1 text-xs text-[#1E3A5F]">
+                    Kiểu tương tác:{' '}
+                    <span className="font-semibold text-[#1C4D8D]">
+                      {resolvedArchetypeMeta.label}
+                    </span>
+                  </p>
+                )}
+                <FieldError message={errors.questionTypeId || questionTypeLoadError} />
+              </div>
+            )}
           </div>
         </section>
 
@@ -717,6 +1058,104 @@ function EditQuestionDraftForm({
             )}
           </div>
 
+          {showAudioField && (
+            <QuestionAudioStimulusField
+              courseId={question.courseId}
+              questionId={question.id}
+              audioObjectKey={audioObjectKey}
+              initialPreviewUrl={audioPreviewUrl}
+              disabled={isSaving || isUploadingImage}
+              onUploading={setIsUploadingAudio}
+              onChange={({ audioObjectKey: nextKey, previewUrl }) => {
+                setAudioObjectKey(nextKey)
+                setAudioPreviewUrl(previewUrl ?? null)
+              }}
+            />
+          )}
+
+          {showSubItemsEditor && (
+            <QuestionSubItemsEditor
+              items={subItems}
+              minItems={requiresSubItems ? 1 : 0}
+              maxItems={20}
+              disabled={isSaving}
+              errors={{
+                ...(errors.items ? { items: errors.items } : {}),
+                ...subItemErrors,
+              }}
+              onChange={(nextItems) => {
+                setSubItems(nextItems)
+                setSubItemErrors({})
+                clearFieldError('items')
+              }}
+            />
+          )}
+
+          {showWritingConfig && (
+            <div className="space-y-2 rounded-xl border border-[#9EB7D2] bg-[#F8FBFE] p-3">
+              <p className={fieldLabelClass(Boolean(errors.authoringConfig))}>
+                Giới hạn số từ bài viết (tùy chọn)
+              </p>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <label className="block min-w-0">
+                  <span className="text-xs font-semibold text-[#1E3A5F]">
+                    Số từ tối thiểu (minWords)
+                  </span>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    pattern="[0-9]*"
+                    value={minWordsInput}
+                    disabled={isSaving}
+                    aria-label="Số từ tối thiểu"
+                    placeholder="Ví dụ: 150"
+                    onKeyDown={(event) => {
+                      if (BLOCKED_INTEGER_KEYS.has(event.key)) event.preventDefault()
+                    }}
+                    onChange={(event) => {
+                      const nextRaw = event.target.value.trim()
+                      if (!NON_NEGATIVE_INT_PATTERN.test(nextRaw)) return
+                      setMinWordsInput(nextRaw)
+                      clearFieldError('authoringConfig')
+                    }}
+                    className={cn(
+                      'mt-1 min-h-9 w-full rounded-xl border border-[#4988C4] bg-white px-3 text-xs text-[#0F2854] outline-none focus:ring-2 focus:ring-[#4988C4]/30',
+                      errors.authoringConfig && fieldInvalidClass,
+                    )}
+                  />
+                </label>
+                <label className="block min-w-0">
+                  <span className="text-xs font-semibold text-[#1E3A5F]">
+                    Số từ tối đa (maxWords)
+                  </span>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    pattern="[0-9]*"
+                    value={maxWordsInput}
+                    disabled={isSaving}
+                    aria-label="Số từ tối đa"
+                    placeholder="Ví dụ: 300"
+                    onKeyDown={(event) => {
+                      if (BLOCKED_INTEGER_KEYS.has(event.key)) event.preventDefault()
+                    }}
+                    onChange={(event) => {
+                      const nextRaw = event.target.value.trim()
+                      if (!NON_NEGATIVE_INT_PATTERN.test(nextRaw)) return
+                      setMaxWordsInput(nextRaw)
+                      clearFieldError('authoringConfig')
+                    }}
+                    className={cn(
+                      'mt-1 min-h-9 w-full rounded-xl border border-[#4988C4] bg-white px-3 text-xs text-[#0F2854] outline-none focus:ring-2 focus:ring-[#4988C4]/30',
+                      errors.authoringConfig && fieldInvalidClass,
+                    )}
+                  />
+                </label>
+              </div>
+              <FieldError message={errors.authoringConfig} />
+            </div>
+          )}
+
           <label className="block">
             <span
               className={cn(
@@ -869,13 +1308,9 @@ function EditQuestionDraftForm({
                       min="0.01"
                       max="10"
                       step="0.01"
-                      value={criterion.maxScore}
+                      value={criterion.maxScoreInput}
                       onChange={(event) =>
-                        updateCriterion(
-                          criterion.localId,
-                          'maxScore',
-                          Number(event.target.value),
-                        )
+                        updateCriterionScore(criterion.localId, event.target.value)
                       }
                       disabled={isSaving}
                       aria-invalid={Boolean(criterionErrors[criterion.localId]?.score)}

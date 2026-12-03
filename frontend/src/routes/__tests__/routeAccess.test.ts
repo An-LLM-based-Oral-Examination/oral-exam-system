@@ -33,6 +33,12 @@ describe('role route matrix', () => {
     ['DepartmentHead', '/question-bank'],
     ['Student', '/practice/session'],
     ['Admin', '/dlq'],
+    ['Student', '/profile'],
+    ['Instructor', '/profile'],
+    ['DepartmentHead', '/profile'],
+    ['ExaminationOfficer', '/profile'],
+    ['Proctor', '/profile'],
+    ['Admin', '/profile'],
   ]
 
   it.each(allowed)('allows %s to access %s', (role, pathname) => {

@@ -1,5 +1,12 @@
 import axios, { type AxiosResponse } from 'axios'
 import apiClient from './api.client'
+import { getActiveKioskBridge } from '@/lib/kioskNativeBridge'
+import {
+  normalizeNullableQuestionArchetype,
+  normalizeNullableSlotGradingMode,
+  normalizeQuestionArchetype,
+  normalizeSlotGradingMode,
+} from '@/lib/mf04V4Archetypes'
 import {
   asArray,
   field,
@@ -18,6 +25,12 @@ import {
   requireRecord,
   unwrapPayload,
 } from './mf04.response'
+import type { KioskRequestHeaders } from '@/types/kiosk.types'
+import type {
+  ExamQuestionItemDto,
+  KioskQuestionItemDto,
+  KioskWritingDraftStateDto,
+} from '@/types/mf04V3.types'
 import type {
   AcknowledgeOfficialGradeResponse,
   AssignExamTicketRequest,
@@ -36,8 +49,10 @@ import type {
   BulkExamTicketImportPreviewRow,
   AudioSealResponse,
   AudioUploadAuthorization,
+  AuditCriterionEvidenceItem,
   AuditEvidenceItem,
   AuditFollowUpEvidenceItem,
+  AuditMainSubmissionItem,
   CandidateImportCommitResponse,
   CandidateImportIssue,
   CandidateImportMode,
@@ -99,10 +114,97 @@ function normalizeStatus(value: unknown): ExamTicketStatus | string {
   return typeof value === 'string' && value.trim() ? value : 'SCHEDULED'
 }
 
+function buildOfficialKioskHeaders(
+  ticketId?: string | null,
+  headers?: KioskRequestHeaders,
+): Record<string, string> {
+  const bridge = getActiveKioskBridge()
+  const fallback = bridge.getKioskHeaders(ticketId)
+  const deviceId = headers?.deviceId?.trim() || fallback.deviceId?.trim() || bridge.getDeviceId()
+  const kioskVersion =
+    headers?.kioskVersion?.trim() || fallback.kioskVersion?.trim() || bridge.getKioskVersion()
+  const sessionToken = headers?.kioskSessionToken?.trim() || fallback.kioskSessionToken?.trim()
+  const result: Record<string, string> = {
+    'X-Device-Id': deviceId,
+    'X-Kiosk-Version': kioskVersion,
+  }
+  if (sessionToken) {
+    result['X-Kiosk-Session-Token'] = sessionToken
+  }
+  return result
+}
+
+function normalizeAuditCriterionEvidence(value: unknown): AuditCriterionEvidenceItem {
+  const record = requireRecord(value, 'Chi tiết tiêu chí hậu kiểm không hợp lệ.')
+  return {
+    criterionId: readString(record, 'criterionId', 'id') ?? '',
+    criterionName: readString(record, 'criterionName', 'name') ?? '',
+    maxScore: readNumber(record, 'maxScore') ?? 0,
+    aiScore: readNullableNumber(record, 'aiScore'),
+    auditedScore: readNullableNumber(record, 'auditedScore'),
+    comment: readNullableString(record, 'comment', 'lecturerComment'),
+  }
+}
+
+function normalizeAuditMainSubmission(value: unknown): AuditMainSubmissionItem {
+  const record = requireRecord(value, 'Bằng chứng câu hỏi chính không hợp lệ.')
+  const rawCriteria = field(record, 'criterionDetails', 'criteriaScores')
+  return {
+    submissionId: requiredString(
+      record,
+      'submissionId',
+      'Bằng chứng câu hỏi chính thiếu mã bài nộp.',
+      'id',
+    ),
+    examQuestionId: readString(record, 'examQuestionId', 'questionId') ?? '',
+    orderIndex: readNumber(record, 'orderIndex') ?? 1,
+    questionTitle: readNullableString(record, 'questionTitle', 'title'),
+    questionContent: readNullableString(record, 'questionContent', 'content'),
+    questionImageUrl: readNullableString(record, 'questionImageUrl', 'imageUrl'),
+    questionImageDescription: readNullableString(
+      record,
+      'questionImageDescription',
+      'imageDescription',
+    ),
+    audioR2Url: readNullableString(record, 'audioR2Url', 'audioUrl'),
+    audioHashSha256: readNullableString(record, 'audioHashSha256', 'audioHash'),
+    transcriptWhisper: readNullableString(record, 'transcriptWhisper', 'transcript'),
+    timestampsWhisper: readNullableString(record, 'timestampsWhisper'),
+    aiScore: readNullableNumber(record, 'aiScore'),
+    confidenceScore: readNullableNumber(record, 'confidenceScore'),
+    isSuspicious: readBoolean(record, 'isSuspicious') ?? false,
+    suspiciousReason: readNullableString(record, 'suspiciousReason'),
+    finalScore: readNullableNumber(record, 'finalScore'),
+    cotTrace: readNullableString(record, 'cotTrace', 'aiChainOfThought'),
+    sectionId: readNullableString(record, 'sectionId'),
+    sectionOrderIndex: readNullableNumber(record, 'sectionOrderIndex'),
+    sectionTitle: readNullableString(record, 'sectionTitle'),
+    questionTypeName: readNullableString(record, 'questionTypeName'),
+    maxPoints: readNullableNumber(record, 'maxPoints'),
+    effectiveMaxPoints: readNullableNumber(record, 'effectiveMaxPoints'),
+    weightedAiScore: readNullableNumber(record, 'weightedAiScore'),
+    weightedFinalScore: readNullableNumber(record, 'weightedFinalScore'),
+    archetypeCode: normalizeNullableQuestionArchetype(field(record, 'archetypeCode')),
+    gradingMode: normalizeNullableSlotGradingMode(field(record, 'gradingMode')),
+    questionItemId: readNullableString(record, 'questionItemId'),
+    questionItemOrderIndex: readNullableNumber(record, 'questionItemOrderIndex'),
+    questionItemPrompt: readNullableString(record, 'questionItemPrompt'),
+    questionItemWeight: readNullableNumber(record, 'questionItemWeight'),
+    questionItemExpectedAnswer: readNullableString(record, 'questionItemExpectedAnswer'),
+    questionItemScoringNotes: readNullableString(record, 'questionItemScoringNotes'),
+    writtenAnswerText: readNullableString(record, 'writtenAnswerText'),
+    criterionDetails: Array.isArray(rawCriteria)
+      ? rawCriteria.map(normalizeAuditCriterionEvidence)
+      : undefined,
+  }
+}
+
 function normalizeAuditFollowUpEvidence(value: unknown): AuditFollowUpEvidenceItem {
   const record = requireRecord(value, 'Bằng chứng câu hỏi phụ không hợp lệ.')
   return {
     submissionId: requiredString(record, 'submissionId', 'Bằng chứng câu hỏi phụ thiếu mã bài nộp.', 'id'),
+    parentSubmissionId: readNullableString(record, 'parentSubmissionId'),
+    examQuestionId: readNullableString(record, 'examQuestionId', 'questionId'),
     followUpIndex: readNumber(record, 'followUpIndex') ?? 1,
     followUpPrompt: readNullableString(record, 'followUpPrompt', 'generatedFollowUpPrompt'),
     transcriptWhisper: readNullableString(record, 'transcriptWhisper', 'transcript'),
@@ -118,30 +220,134 @@ export function normalizeAuditEvidence(value: unknown): AuditEvidenceItem {
   const record = requireRecord(value, 'Bằng chứng hậu kiểm không hợp lệ.')
   const ticketId = requiredString(record, 'ticketId', 'Bằng chứng hậu kiểm thiếu mã vé thi.')
   const rawFollowUps = field(record, 'followUpItems', 'followUps')
+  const rawCriteria = field(record, 'criterionDetails', 'criteriaScores')
+  const rawMainSubmissions = field(record, 'mainSubmissions')
+  const audioR2Url = readNullableString(record, 'audioR2Url', 'audioUrl')
+  const audioHashSha256 = readNullableString(record, 'audioHashSha256', 'audioHash')
+  const transcriptWhisper = readNullableString(record, 'transcriptWhisper', 'transcript')
+  const timestampsWhisper = readNullableString(record, 'timestampsWhisper')
+  const aiScore = readNullableNumber(record, 'aiScore')
+  const confidenceScore = readNullableNumber(record, 'confidenceScore')
+  const isSuspicious = readBoolean(record, 'isSuspicious') ?? false
+  const suspiciousReason = readNullableString(record, 'suspiciousReason')
+  const cotTrace = readNullableString(record, 'cotTrace', 'aiChainOfThought')
+  const finalScore = readNullableNumber(record, 'finalScore')
+  const submissionId = readNullableString(record, 'submissionId')
+  const questionId = readNullableString(record, 'questionId')
+  const questionTitle = readNullableString(record, 'questionTitle')
+  const questionContent = readNullableString(record, 'questionContent')
+  const questionImageUrl = readNullableString(record, 'questionImageUrl')
+  const questionImageDescription = readNullableString(record, 'questionImageDescription')
+  const sectionId = readNullableString(record, 'sectionId')
+  const sectionOrderIndex = readNullableNumber(record, 'sectionOrderIndex')
+  const sectionTitle = readNullableString(record, 'sectionTitle')
+  const questionTypeName = readNullableString(record, 'questionTypeName')
+  const maxPoints = readNullableNumber(record, 'maxPoints')
+  const effectiveMaxPoints = readNullableNumber(record, 'effectiveMaxPoints')
+  const weightedAiScore = readNullableNumber(record, 'weightedAiScore')
+  const weightedFinalScore = readNullableNumber(record, 'weightedFinalScore')
+  const criterionDetails = Array.isArray(rawCriteria)
+    ? rawCriteria.map(normalizeAuditCriterionEvidence)
+    : undefined
+
+  let mainSubmissions: AuditMainSubmissionItem[]
+  if (Array.isArray(rawMainSubmissions)) {
+    mainSubmissions = rawMainSubmissions
+      .map(normalizeAuditMainSubmission)
+      .sort(
+        (left, right) =>
+          (left.sectionOrderIndex ?? 0) - (right.sectionOrderIndex ?? 0) ||
+          left.orderIndex - right.orderIndex ||
+          (left.questionItemOrderIndex ?? 0) - (right.questionItemOrderIndex ?? 0),
+      )
+  } else if (
+    submissionId ||
+    questionId ||
+    audioR2Url ||
+    transcriptWhisper ||
+    aiScore !== null ||
+    finalScore !== null
+  ) {
+    mainSubmissions = [
+      {
+        submissionId: submissionId ?? '',
+        examQuestionId: questionId ?? '',
+        orderIndex: 1,
+        questionTitle,
+        questionContent,
+        questionImageUrl,
+        questionImageDescription,
+        audioR2Url,
+        audioHashSha256,
+        transcriptWhisper,
+        timestampsWhisper,
+        aiScore,
+        confidenceScore,
+        isSuspicious,
+        suspiciousReason,
+        finalScore,
+        cotTrace,
+        sectionId,
+        sectionOrderIndex,
+        sectionTitle,
+        questionTypeName,
+        maxPoints,
+        effectiveMaxPoints,
+        weightedAiScore,
+        weightedFinalScore,
+        archetypeCode: normalizeNullableQuestionArchetype(field(record, 'archetypeCode')),
+        gradingMode: normalizeNullableSlotGradingMode(field(record, 'gradingMode')),
+        questionItemId: readNullableString(record, 'questionItemId'),
+        questionItemOrderIndex: readNullableNumber(record, 'questionItemOrderIndex'),
+        questionItemPrompt: readNullableString(record, 'questionItemPrompt'),
+        questionItemWeight: readNullableNumber(record, 'questionItemWeight'),
+        questionItemExpectedAnswer: readNullableString(record, 'questionItemExpectedAnswer'),
+        questionItemScoringNotes: readNullableString(record, 'questionItemScoringNotes'),
+        writtenAnswerText: readNullableString(record, 'writtenAnswerText'),
+        criterionDetails,
+      },
+    ]
+  } else {
+    mainSubmissions = []
+  }
+
   return {
     ticketId,
     studentCode: requiredString(record, 'studentCode', 'Bằng chứng hậu kiểm thiếu mã sinh viên.'),
     fullName: requiredString(record, 'fullName', 'Bằng chứng hậu kiểm thiếu họ tên sinh viên.'),
     seatNumber: requiredNumber(record, 'seatNumber', 'Bằng chứng hậu kiểm thiếu số ghế.'),
     status: normalizeStatus(field(record, 'status')),
-    audioR2Url: readNullableString(record, 'audioR2Url', 'audioUrl'),
-    audioHashSha256: readNullableString(record, 'audioHashSha256', 'audioHash'),
-    transcriptWhisper: readNullableString(record, 'transcriptWhisper', 'transcript'),
-    aiScore: readNullableNumber(record, 'aiScore'),
-    confidenceScore: readNullableNumber(record, 'confidenceScore'),
-    isSuspicious: readBoolean(record, 'isSuspicious') ?? false,
-    suspiciousReason: readNullableString(record, 'suspiciousReason'),
-    cotTrace: readNullableString(record, 'cotTrace', 'aiChainOfThought'),
-    finalScore: readNullableNumber(record, 'finalScore'),
+    audioR2Url,
+    audioHashSha256,
+    transcriptWhisper,
+    timestampsWhisper,
+    aiScore,
+    confidenceScore,
+    isSuspicious,
+    suspiciousReason,
+    cotTrace,
+    finalScore,
     isLocked: readBoolean(record, 'isLocked') ?? false,
-    submissionId: readNullableString(record, 'submissionId'),
+    submissionId,
     overrideReason: readNullableString(record, 'overrideReason'),
     auditedByName: readNullableString(record, 'auditedByName'),
-    questionId: readNullableString(record, 'questionId'),
-    questionTitle: readNullableString(record, 'questionTitle'),
-    questionContent: readNullableString(record, 'questionContent'),
-    questionImageUrl: readNullableString(record, 'questionImageUrl'),
-    questionImageDescription: readNullableString(record, 'questionImageDescription'),
+    questionId,
+    questionTitle,
+    questionContent,
+    questionImageUrl,
+    questionImageDescription,
+    sectionId,
+    sectionOrderIndex,
+    sectionTitle,
+    questionTypeName,
+    maxPoints,
+    effectiveMaxPoints,
+    weightedAiScore,
+    weightedFinalScore,
+    ticketTotalAiScore: readNullableNumber(record, 'ticketTotalAiScore'),
+    ticketTotalFinalScore: readNullableNumber(record, 'ticketTotalFinalScore'),
+    criterionDetails,
+    mainSubmissions,
     followUpItems: Array.isArray(rawFollowUps)
       ? rawFollowUps.map(normalizeAuditFollowUpEvidence)
       : undefined,
@@ -153,6 +359,8 @@ export function normalizeAntiCheatLog(value: unknown): ExamAntiCheatLog {
   const id = requiredString(record, 'id', 'Log chống gian lận thiếu mã.')
   const rawClientEventId = readNullableString(record, 'clientEventId')
   const clientEventId = rawClientEventId && rawClientEventId.trim() ? rawClientEventId.trim() : id
+  const isLocked = readBoolean(record, 'isLocked', 'isKioskLocked')
+  const remainingStrikes = readNumber(record, 'remainingStrikes')
   return {
     id,
     ticketId: requiredString(record, 'ticketId', 'Log chống gian lận thiếu mã vé.'),
@@ -166,12 +374,49 @@ export function normalizeAntiCheatLog(value: unknown): ExamAntiCheatLog {
     details: readNullableString(record, 'details'),
     violationCount: readNumber(record, 'violationCount') ?? 0,
     occurredAt: requiredDateString(record, 'occurredAt', 'Log chống gian lận thiếu thời điểm.'),
+    ...(isLocked !== null ? { isLocked } : {}),
+    ...(remainingStrikes !== null ? { remainingStrikes: Math.max(0, remainingStrikes) } : {}),
+  }
+}
+
+function readTrimmedNullable(
+  record: Record<string, unknown>,
+  key: string,
+  ...aliases: string[]
+): string | null {
+  const raw = readNullableString(record, key, ...aliases)
+  return raw && raw.trim() ? raw.trim() : null
+}
+
+function normalizeExamSetQuestionItem(value: unknown, index: number): ExamQuestionItemDto | null {
+  if (!isRecord(value)) return null
+  return {
+    id: readString(value, 'id') ?? '',
+    orderIndex: readNumber(value, 'orderIndex') ?? index + 1,
+    promptText: readString(value, 'promptText') ?? '',
+    expectedAnswer: readNullableString(value, 'expectedAnswer'),
+    scoringNotes: readNullableString(value, 'scoringNotes'),
+    internalWeight: readNumber(value, 'internalWeight') ?? 1,
+    promptTtsAudioKey: readTrimmedNullable(value, 'promptTtsAudioKey'),
   }
 }
 
 function normalizeExamSetQuestion(value: unknown): ExamSetQuestion {
   const record = requireRecord(value, 'Câu hỏi trong bộ đề không hợp lệ.')
   const duplicateInSets = field(record, 'duplicateInSets')
+  const rawArchetype = field(record, 'archetypeCode')
+  const audioObjectKey = readTrimmedNullable(record, 'audioObjectKey')
+  const rawAudioPresent = field(record, 'audioObjectKey') !== undefined
+  const rawItems = field(record, 'items')
+  const items = Array.isArray(rawItems)
+    ? rawItems
+        .map(normalizeExamSetQuestionItem)
+        .filter((item): item is ExamQuestionItemDto => item !== null)
+        .sort((left, right) => left.orderIndex - right.orderIndex)
+    : undefined
+  const hasAudio = readBoolean(record, 'hasAudio') ?? (audioObjectKey !== null ? true : undefined)
+  const itemCount = readNumber(record, 'itemCount') ?? (items ? items.length : undefined)
+  const rawAuthoringConfig = field(record, 'authoringConfigJson')
   return {
     questionId: requiredString(record, 'questionId', 'Câu hỏi trong bộ đề thiếu mã.'),
     orderIndex: requiredNumber(record, 'orderIndex', 'Câu hỏi trong bộ đề thiếu thứ tự.'),
@@ -183,6 +428,20 @@ function normalizeExamSetQuestion(value: unknown): ExamSetQuestion {
     duplicateInSets: Array.isArray(duplicateInSets)
       ? duplicateInSets.filter((item): item is string => typeof item === 'string')
       : [],
+    ...(rawArchetype !== undefined
+      ? { archetypeCode: normalizeQuestionArchetype(rawArchetype) }
+      : {}),
+    ...(audioObjectKey !== null
+      ? { audioObjectKey }
+      : rawAudioPresent
+        ? { audioObjectKey: null }
+        : {}),
+    ...(hasAudio !== undefined ? { hasAudio } : {}),
+    ...(rawAuthoringConfig !== undefined
+      ? { authoringConfigJson: readNullableString(record, 'authoringConfigJson') }
+      : {}),
+    ...(itemCount !== undefined ? { itemCount } : {}),
+    ...(items !== undefined ? { items } : {}),
   }
 }
 
@@ -252,21 +511,21 @@ function normalizeSession(value: unknown): OfficialExamSession {
     examStructureId: readNullableString(record, 'examStructureId') ?? '',
     title: requiredString(record, 'title', 'Kỳ thi thật thiếu tiêu đề.'),
     examDate: requiredString(record, 'examDate', 'Kỳ thi thật thiếu ngày thi.'),
-    hasFollowUp: requiredBoolean(record, 'hasFollowUp', 'Kỳ thi thật thiếu cấu hình follow-up.'),
-    maxFollowUpQuestions: requiredNumber(
-      record,
-      'maxFollowUpQuestions',
-      'Kỳ thi thật thiếu số câu follow-up.',
-    ),
-    examInputMode: requiredString(record, 'examInputMode', 'Kỳ thi thật thiếu chế độ nhập bài.'),
-    transcriptBufferSeconds: requiredNumber(
-      record,
-      'transcriptBufferSeconds',
-      'Kỳ thi thật thiếu thời gian đệm transcript.',
-    ),
+    hasFollowUp: readBoolean(record, 'hasFollowUp') ?? false,
+    maxFollowUpQuestions: readNumber(record, 'maxFollowUpQuestions') ?? 0,
+    examInputMode: readString(record, 'examInputMode') ?? 'VoiceOnly',
+    transcriptBufferSeconds: readNumber(record, 'transcriptBufferSeconds') ?? 0,
     status: requiredString(record, 'status', 'Kỳ thi thật thiếu trạng thái.'),
     candidateCount: readNumber(record, 'candidateCount') ?? undefined,
     allocatedCandidateCount: readNumber(record, 'allocatedCandidateCount') ?? undefined,
+    requiredSetCount: readNullableNumber(record, 'requiredSetCount'),
+    reusePercent: readNullableNumber(record, 'reusePercent'),
+    preparationDeadline: readNullableString(record, 'preparationDeadline'),
+    preparationStatus: readNullableString(record, 'preparationStatus'),
+    handedOverSetCount: readNumber(record, 'handedOverSetCount') ?? undefined,
+    activeShiftCount: readNumber(record, 'activeShiftCount') ?? undefined,
+    blueprintDurationMinutes: readNullableNumber(record, 'blueprintDurationMinutes'),
+    hasShiftDurationMismatch: readBoolean(record, 'hasShiftDurationMismatch') ?? undefined,
   }
 }
 
@@ -335,6 +594,7 @@ export function normalizeTicket(value: unknown): ExamTicket {
     id: requiredString(record, 'id', 'Vé thi thật thiếu mã vé.'),
     shiftId: requiredString(record, 'shiftId', 'Vé thi thật thiếu mã ca thi.'),
     studentId: requiredString(record, 'studentId', 'Vé thi thật thiếu mã sinh viên.'),
+    candidateId: readNullableString(record, 'candidateId'),
     studentCode: readNullableString(record, 'studentCode'),
     fullName: readNullableString(record, 'fullName'),
     seatNumber: requiredNumber(record, 'seatNumber', 'Vé thi thật thiếu số ghế.'),
@@ -348,8 +608,11 @@ export function normalizeTicket(value: unknown): ExamTicket {
       'checkedInAt',
       'Vé thi thật thiếu thời điểm điểm danh.',
     ),
+    sessionSetId: readNullableString(record, 'sessionSetId'),
     examSetId: readNullableString(record, 'examSetId'),
     setCode: readNullableString(record, 'setCode', 'examSetCode'),
+    examStartedAt: readNullableString(record, 'examStartedAt'),
+    examDeadlineUtc: readNullableString(record, 'examDeadlineUtc'),
   }
 }
 
@@ -411,11 +674,27 @@ function normalizeBulkImportPreview(payload: unknown): BulkExamTicketImportPrevi
     (maxSeats !== undefined && existingTicketCount !== undefined
       ? Math.max(0, maxSeats - existingTicketCount)
       : undefined)
+  const fallbackTotalRowCount = normalizedRows.length
+  const fallbackValidRowCount = normalizedRows.filter((row) => row.isValid).length
+  const fallbackErrorRowCount = normalizedRows.filter((row) => !row.isValid).length
+  const rawTotalRowCount = readNumber(record, 'totalRowCount', 'rowCount')
+  const rawValidRowCount = readNumber(record, 'validRowCount')
+  const rawErrorRowCount = readNumber(record, 'errorRowCount')
+  const totalRowCount =
+    rawTotalRowCount !== null && (rawTotalRowCount > 0 || fallbackTotalRowCount === 0)
+      ? rawTotalRowCount
+      : fallbackTotalRowCount
+  const validRowCount = rawValidRowCount ?? fallbackValidRowCount
+  const errorRowCount =
+    rawErrorRowCount !== null && (rawErrorRowCount > 0 || fallbackErrorRowCount === 0)
+      ? rawErrorRowCount
+      : fallbackErrorRowCount
+
   return {
     shiftId: requiredString(record, 'shiftId', 'Preview import roster thiếu mã ca thi.'),
-    totalRowCount: readNumber(record, 'totalRowCount', 'rowCount') ?? 0,
-    validRowCount: readNumber(record, 'validRowCount') ?? 0,
-    errorRowCount: readNumber(record, 'errorRowCount') ?? 0,
+    totalRowCount,
+    validRowCount,
+    errorRowCount,
     availableHandedOverSetCount:
       readNumber(record, 'availableHandedOverSetCount', 'availableSetCount') ?? 0,
     rows: normalizedRows,
@@ -442,8 +721,57 @@ function normalizeBulkImportCommit(payload: unknown): BulkExamTicketImportCommit
   }
 }
 
+function normalizeKioskQuestionItem(value: unknown, index: number): KioskQuestionItemDto {
+  const record = requireRecord(value, 'Câu hỏi con Kiosk không hợp lệ.')
+  return {
+    id: requiredString(record, 'id', 'Câu hỏi con Kiosk thiếu mã định danh.'),
+    orderIndex: readNumber(record, 'orderIndex') ?? index + 1,
+    promptText: readString(record, 'promptText') ?? '',
+    internalWeight: readNumber(record, 'internalWeight') ?? 1,
+    promptTtsAudioKey: readNullableString(record, 'promptTtsAudioKey'),
+    promptTtsPresignedUrl: readNullableString(record, 'promptTtsPresignedUrl'),
+    promptTtsPresignedExpiresAt: readNullableString(record, 'promptTtsPresignedExpiresAt'),
+  }
+}
+
+function normalizeKioskWritingDraftState(value: unknown): KioskWritingDraftStateDto | null {
+  if (value === null || value === undefined) return null
+  if (!isRecord(value)) return null
+  const submissionId = readString(value, 'submissionId', 'id')
+  const questionId = readString(value, 'questionId', 'examQuestionId')
+  if (!submissionId || !questionId) return null
+  const rawFinalized = readBoolean(value, 'isFinalized')
+  const rawSubmitted = readBoolean(value, 'isSubmitted')
+  const isFinalized = Boolean(rawFinalized ?? rawSubmitted ?? false)
+  return {
+    submissionId,
+    questionId,
+    questionItemId: readNullableString(value, 'questionItemId'),
+    writtenAnswerText: readString(value, 'writtenAnswerText') ?? '',
+    draftVersion: readNumber(value, 'draftVersion') ?? 0,
+    savedAt: readString(value, 'savedAt') ?? '',
+    isFinalized,
+    ...(rawSubmitted !== null ? { isSubmitted: rawSubmitted } : {}),
+  }
+}
+
 function normalizeWorkstationQuestion(value: unknown): WorkstationExamQuestion {
   const record = requireRecord(value, 'Câu hỏi thi thật không hợp lệ.')
+  const rawInputMode = readNullableString(record, 'inputMode')?.trim() ?? null
+  const normalizedInputMode =
+    rawInputMode?.toLowerCase() === 'voiceonly'
+      ? 'VoiceOnly'
+      : rawInputMode?.toLowerCase() === 'voicewithtranscriptedit'
+        ? 'VoiceWithTranscriptEdit'
+        : null
+  const archetypeCode = normalizeQuestionArchetype(field(record, 'archetypeCode'))
+  const gradingMode = normalizeSlotGradingMode(field(record, 'gradingMode'), archetypeCode)
+  const rawItems = field(record, 'items')
+  const items = Array.isArray(rawItems)
+    ? rawItems
+        .map(normalizeKioskQuestionItem)
+        .sort((left, right) => left.orderIndex - right.orderIndex)
+    : []
   return {
     questionId: requiredString(record, 'questionId', 'Câu hỏi thi thật thiếu mã câu hỏi.'),
     orderIndex: requiredNumber(record, 'orderIndex', 'Câu hỏi thi thật thiếu thứ tự.'),
@@ -453,7 +781,47 @@ function normalizeWorkstationQuestion(value: unknown): WorkstationExamQuestion {
     difficulty: requiredString(record, 'difficulty', 'Câu hỏi thi thật thiếu độ khó.'),
     imageUrl: readNullableString(record, 'imageUrl'),
     imageDescription: readNullableString(record, 'imageDescription', 'imageAlt'),
+    structureSlotId: readNullableString(record, 'structureSlotId'),
+    sectionId: readNullableString(record, 'sectionId'),
+    sectionOrderIndex: readNullableNumber(record, 'sectionOrderIndex'),
+    slotOrderInSection: readNullableNumber(record, 'slotOrderInSection'),
+    questionTypeName: readNullableString(record, 'questionTypeName'),
+    maxPoints: readNullableNumber(record, 'maxPoints'),
+    inputMode: normalizedInputMode,
+    transcriptBufferSeconds: readNullableNumber(record, 'transcriptBufferSeconds'),
+    hasFollowUp: readBoolean(record, 'hasFollowUp'),
+    maxFollowUpQuestions: readNullableNumber(record, 'maxFollowUpQuestions'),
+    archetypeCode,
+    gradingMode,
+    durationSeconds: readNullableNumber(record, 'durationSeconds'),
+    prepSeconds: readNullableNumber(record, 'prepSeconds'),
+    minSubItems: readNumber(record, 'minSubItems') ?? 0,
+    maxSubItems: readNumber(record, 'maxSubItems') ?? 0,
+    contextSourceSlotId: readNullableString(record, 'contextSourceSlotId'),
+    maxAudioPlays: readNullableNumber(record, 'maxAudioPlays'),
+    allowNotepad: readBoolean(record, 'allowNotepad') ?? false,
+    keepStimulusVisible: readBoolean(record, 'keepStimulusVisible') ?? true,
+    audioObjectKey: readNullableString(record, 'audioObjectKey'),
+    audioPresignedUrl: readNullableString(record, 'audioPresignedUrl'),
+    audioPresignedExpiresAt: readNullableString(record, 'audioPresignedExpiresAt'),
+    authoringConfigJson: readNullableString(record, 'authoringConfigJson'),
+    items,
+    savedWritingDraft: normalizeKioskWritingDraftState(field(record, 'savedWritingDraft')),
   }
+}
+
+export function normalizeSubmittedQuestionItemIds(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) return undefined
+  const seen = new Set<string>()
+  const result: string[] = []
+  for (const item of value) {
+    if (typeof item !== 'string') continue
+    const trimmed = item.trim()
+    if (!trimmed || seen.has(trimmed)) continue
+    seen.add(trimmed)
+    result.push(trimmed)
+  }
+  return result
 }
 
 export function normalizeWorkstationTicket(payload: unknown): StudentWorkstationTicket {
@@ -488,6 +856,9 @@ export function normalizeWorkstationTicket(payload: unknown): StudentWorkstation
     hasFollowUp: readBoolean(record, 'hasFollowUp') ?? false,
     maxFollowUpQuestions: readNumber(record, 'maxFollowUpQuestions') ?? 2,
     questions: questions.sort((left, right) => left.orderIndex - right.orderIndex),
+    submittedQuestionItemIds: normalizeSubmittedQuestionItemIds(
+      field(record, 'submittedQuestionItemIds'),
+    ),
   }
 }
 
@@ -530,6 +901,7 @@ export function normalizeAudioSeal(payload: unknown): AudioSealResponse {
 
 export function normalizeSubmit(payload: unknown): SubmitOfficialExamResponse {
   const record = requireRecord(unwrapPayload(payload), 'Phản hồi nộp bài thi thật không hợp lệ.')
+  const isKioskLocked = readBoolean(record, 'isKioskLocked')
   return {
     ticketId: requiredString(record, 'ticketId', 'Phản hồi nộp bài thi thiếu mã vé.'),
     status: requiredString(record, 'status', 'Phản hồi nộp bài thi thiếu trạng thái.'),
@@ -543,6 +915,7 @@ export function normalizeSubmit(payload: unknown): SubmitOfficialExamResponse {
       'submissionCount',
       'Phản hồi nộp bài thi thiếu số lượng câu.',
     ),
+    ...(isKioskLocked !== null ? { isKioskLocked } : {}),
   }
 }
 
@@ -631,6 +1004,7 @@ function normalizeScorecard(value: unknown): StudentOfficialExamQuestionScorecar
   const record = requireRecord(value, 'Scorecard câu hỏi thi thật không hợp lệ.')
   const criteria = field(record, 'criteriaScores')
   return {
+    submissionId: readNullableString(record, 'submissionId'),
     questionId: requiredString(record, 'questionId', 'Scorecard thiếu mã câu hỏi.'),
     score: requiredNumber(record, 'score', 'Scorecard thiếu điểm.'),
     criteriaScores: Array.isArray(criteria) ? criteria.map(normalizeCriterionScore) : [],
@@ -643,6 +1017,21 @@ function normalizeScorecard(value: unknown): StudentOfficialExamQuestionScorecar
     questionContent: readNullableString(record, 'questionContent'),
     questionImageUrl: readNullableString(record, 'questionImageUrl'),
     questionImageDescription: readNullableString(record, 'questionImageDescription'),
+    sectionOrderIndex: readNullableNumber(record, 'sectionOrderIndex'),
+    sectionTitle: readNullableString(record, 'sectionTitle'),
+    maxPoints: readNullableNumber(record, 'maxPoints'),
+    effectiveMaxPoints: readNullableNumber(record, 'effectiveMaxPoints'),
+    weightedScore: readNullableNumber(record, 'weightedScore'),
+    slotOrder: readNullableNumber(record, 'slotOrder'),
+    questionTypeCode: readNullableString(record, 'questionTypeCode'),
+    questionTypeName: readNullableString(record, 'questionTypeName'),
+    archetypeCode: normalizeNullableQuestionArchetype(field(record, 'archetypeCode')),
+    gradingMode: normalizeNullableSlotGradingMode(field(record, 'gradingMode')),
+    questionItemId: readNullableString(record, 'questionItemId'),
+    questionItemOrderIndex: readNullableNumber(record, 'questionItemOrderIndex'),
+    questionItemPrompt: readNullableString(record, 'questionItemPrompt'),
+    questionItemWeight: readNullableNumber(record, 'questionItemWeight'),
+    writtenAnswerText: readNullableString(record, 'writtenAnswerText'),
   }
 }
 
@@ -661,7 +1050,7 @@ function normalizeGrade(payload: unknown): StudentOfficialExamGrade {
     isLocked: requiredBoolean(record, 'isLocked', 'Điểm thi thật thiếu trạng thái khóa.'),
     totalScore: readNullableNumber(record, 'totalScore'),
     publishedAt: readNullableString(record, 'publishedAt'),
-    publishedBy: requiredString(record, 'publishedBy', 'Điểm thi thật thiếu người công bố.'),
+    publishedBy: readNullableString(record, 'publishedBy'),
     studentAcknowledgementStatus: requiredString(
       record,
       'studentAcknowledgementStatus',
@@ -707,11 +1096,13 @@ function exportFile(response: AxiosResponse<Blob>, fallbackName: string): Offici
         ? undefined
         : String(value)
   }
+  const signatureThumbprint = readHeader('x-signature-thumbprint') ?? null
   return {
     blob: response.data,
     fileName: normalizeFileName(readHeader('content-disposition'), fallbackName),
     contentType: readHeader('content-type') ?? 'application/octet-stream',
     certificateHash: readHeader('x-certificate-hash') ?? null,
+    ...(signatureThumbprint !== null ? { signatureThumbprint } : {}),
   }
 }
 
@@ -989,20 +1380,32 @@ function normalizeDistributeTicketsResponse(payload: unknown): DistributeShiftTi
 }
 
 export const officialExamService = {
-  async getExamStructures(params: GetExamStructuresParams = {}): Promise<ExamStructure[]> {
-    const response = await apiClient.get<unknown>('/exam-structures', { params })
+  async getExamStructures(
+    params: GetExamStructuresParams = {},
+    signal?: AbortSignal,
+  ): Promise<ExamStructure[]> {
+    const response = await apiClient.get<unknown>('/exam-structures', {
+      params,
+      ...(signal ? { signal } : {}),
+    })
     return asArray(response.data, 'API cấu trúc đề thi không trả về danh sách.').map(
       normalizeExamStructure,
     )
   },
 
-  async getExamStructure(id: string): Promise<ExamStructure> {
-    const response = await apiClient.get<unknown>(`/exam-structures/${id}`)
+  async getExamStructure(id: string, signal?: AbortSignal): Promise<ExamStructure> {
+    const response = await apiClient.get<unknown>(
+      `/exam-structures/${encodeURIComponent(id)}`,
+      ...(signal ? [{ signal }] : []),
+    )
     return normalizeExamStructure(unwrapPayload(response.data))
   },
 
-  async getExamSets(params: GetExamSetsParams): Promise<ExamSet[]> {
-    const response = await apiClient.get<unknown>('/official-exams/exam-sets', { params })
+  async getExamSets(params: GetExamSetsParams, signal?: AbortSignal): Promise<ExamSet[]> {
+    const response = await apiClient.get<unknown>('/official-exams/exam-sets', {
+      params,
+      ...(signal ? { signal } : {}),
+    })
     return asArray(response.data, 'API bộ đề thi thật không trả về danh sách.').map(
       normalizeExamSet,
     )
@@ -1017,12 +1420,21 @@ export const officialExamService = {
     id: string,
     payload: UpdateExamStructureRequest,
   ): Promise<ExamStructure> {
-    const response = await apiClient.put<unknown>(`/exam-structures/${id}`, payload)
+    const response = await apiClient.put<unknown>(
+      `/exam-structures/${encodeURIComponent(id)}`,
+      payload,
+    )
     return normalizeExamStructure(unwrapPayload(response.data))
   },
 
-  async getSessions(params: GetOfficialExamSessionsParams = {}): Promise<OfficialExamSession[]> {
-    const response = await apiClient.get<unknown>('/official-exams/sessions', { params })
+  async getSessions(
+    params: GetOfficialExamSessionsParams = {},
+    signal?: AbortSignal,
+  ): Promise<OfficialExamSession[]> {
+    const response = await apiClient.get<unknown>('/official-exams/sessions', {
+      params,
+      ...(signal ? { signal } : {}),
+    })
     return asArray(response.data, 'API kỳ thi thật không trả về danh sách kỳ thi.').map(
       normalizeSession,
     )
@@ -1033,8 +1445,11 @@ export const officialExamService = {
     return normalizeSession(unwrapPayload(response.data))
   },
 
-  async getShifts(params: GetExamShiftsParams = {}): Promise<ExamShift[]> {
-    const response = await apiClient.get<unknown>('/official-exams/shifts', { params })
+  async getShifts(params: GetExamShiftsParams = {}, signal?: AbortSignal): Promise<ExamShift[]> {
+    const response = await apiClient.get<unknown>('/official-exams/shifts', {
+      params,
+      ...(signal ? { signal } : {}),
+    })
     return asArray(response.data, 'API ca thi thật không trả về danh sách ca thi.').map(
       normalizeShift,
     )
@@ -1046,15 +1461,17 @@ export const officialExamService = {
   },
 
   async updateShift(shiftId: string, payload: UpdateExamShiftRequest): Promise<void> {
-    await apiClient.put<unknown>(`/official-exams/shifts/${shiftId}`, payload)
+    await apiClient.put<unknown>(`/official-exams/shifts/${encodeURIComponent(shiftId)}`, payload)
   },
 
   async deleteShift(shiftId: string): Promise<void> {
-    await apiClient.delete<unknown>(`/official-exams/shifts/${shiftId}`)
+    await apiClient.delete<unknown>(`/official-exams/shifts/${encodeURIComponent(shiftId)}`)
   },
 
   async publishShift(shiftId: string): Promise<PublishExamShiftResponse> {
-    const response = await apiClient.post<unknown>(`/official-exams/shifts/${shiftId}/publish`)
+    const response = await apiClient.post<unknown>(
+      `/official-exams/shifts/${encodeURIComponent(shiftId)}/publish`,
+    )
     return normalizePublishShiftResponse(response.data)
   },
 
@@ -1064,12 +1481,15 @@ export const officialExamService = {
   },
 
   async updateTicket(ticketId: string, payload: UpdateExamTicketRequest): Promise<ExamTicket> {
-    const response = await apiClient.patch<unknown>(`/official-exams/tickets/${ticketId}`, payload)
+    const response = await apiClient.patch<unknown>(
+      `/official-exams/tickets/${encodeURIComponent(ticketId)}`,
+      payload,
+    )
     return normalizeTicket(unwrapPayload(response.data))
   },
 
   async deleteTicket(ticketId: string): Promise<void> {
-    await apiClient.delete<unknown>(`/official-exams/tickets/${ticketId}`)
+    await apiClient.delete<unknown>(`/official-exams/tickets/${encodeURIComponent(ticketId)}`)
   },
 
   async previewTicketRosterImport(
@@ -1079,8 +1499,9 @@ export const officialExamService = {
     const formData = new FormData()
     formData.append('file', file)
     const response = await apiClient.post<unknown>(
-      `/official-exams/shifts/${shiftId}/tickets/import/preview`,
+      `/official-exams/shifts/${encodeURIComponent(shiftId)}/tickets/import/preview`,
       formData,
+      { timeout: 90_000 },
     )
     return normalizeBulkImportPreview(response.data)
   },
@@ -1092,13 +1513,16 @@ export const officialExamService = {
     const formData = new FormData()
     formData.append('file', file)
     const response = await apiClient.post<unknown>(
-      `/official-exams/shifts/${shiftId}/tickets/import/commit`,
+      `/official-exams/shifts/${encodeURIComponent(shiftId)}/tickets/import/commit`,
       formData,
+      { timeout: 90_000 },
     )
     return normalizeBulkImportCommit(response.data)
   },
 
-  async downloadCandidateImportTemplate(format: 'csv' | 'xlsx' = 'xlsx'): Promise<OfficialExamExportFile> {
+  async downloadCandidateImportTemplate(
+    format: 'csv' | 'xlsx' = 'xlsx',
+  ): Promise<OfficialExamExportFile> {
     const response = await apiClient.get<Blob>('/official-exams/candidates/import/template', {
       params: { format },
       responseType: 'blob',
@@ -1106,11 +1530,15 @@ export const officialExamService = {
     return exportFile(response, `exam-candidates-template.${format}`)
   },
 
-  async downloadCandidateTemplate(format: 'csv' | 'xlsx' = 'xlsx'): Promise<OfficialExamExportFile> {
+  async downloadCandidateTemplate(
+    format: 'csv' | 'xlsx' = 'xlsx',
+  ): Promise<OfficialExamExportFile> {
     return this.downloadCandidateImportTemplate(format)
   },
 
-  async downloadTicketRosterTemplate(format: 'csv' | 'xlsx' = 'xlsx'): Promise<OfficialExamExportFile> {
+  async downloadTicketRosterTemplate(
+    format: 'csv' | 'xlsx' = 'xlsx',
+  ): Promise<OfficialExamExportFile> {
     const response = await apiClient.get<Blob>('/official-exams/tickets/import/template', {
       params: { format },
       responseType: 'blob',
@@ -1118,9 +1546,13 @@ export const officialExamService = {
     return exportFile(response, `exam-tickets-template.${format}`)
   },
 
-  async getEligibleCourses(semesterId: string): Promise<SemesterEligibleExamCourse[]> {
+  async getEligibleCourses(
+    semesterId: string,
+    signal?: AbortSignal,
+  ): Promise<SemesterEligibleExamCourse[]> {
     const response = await apiClient.get<unknown>(
-      `/official-exams/semesters/${semesterId}/eligible-courses`,
+      `/official-exams/semesters/${encodeURIComponent(semesterId)}/eligible-courses`,
+      ...(signal ? [{ signal }] : []),
     )
     return asArray(response.data, 'API môn đủ điều kiện mở kỳ thi không trả về danh sách.').map(
       normalizeEligibleCourse,
@@ -1132,7 +1564,7 @@ export const officialExamService = {
     payload: BatchCreateSessionsRequest,
   ): Promise<BatchCreateSessionsResponse> {
     const response = await apiClient.post<unknown>(
-      `/official-exams/semesters/${semesterId}/sessions/batch`,
+      `/official-exams/semesters/${encodeURIComponent(semesterId)}/sessions/batch`,
       payload,
     )
     return normalizeBatchCreateSessionsResponse(response.data)
@@ -1147,8 +1579,9 @@ export const officialExamService = {
     formData.append('file', file)
     formData.append('mode', mode)
     const response = await apiClient.post<unknown>(
-      `/official-exams/sessions/${sessionId}/candidates/import/preview`,
+      `/official-exams/sessions/${encodeURIComponent(sessionId)}/candidates/import/preview`,
       formData,
+      { timeout: 90_000 },
     )
     return normalizeCandidateImportPreview(response.data)
   },
@@ -1162,8 +1595,9 @@ export const officialExamService = {
     formData.append('file', file)
     formData.append('mode', mode)
     const response = await apiClient.post<unknown>(
-      `/official-exams/sessions/${sessionId}/candidates/import/commit`,
+      `/official-exams/sessions/${encodeURIComponent(sessionId)}/candidates/import/commit`,
       formData,
+      { timeout: 90_000 },
     )
     return normalizeCandidateImportCommit(response.data)
   },
@@ -1171,21 +1605,31 @@ export const officialExamService = {
   async getSessionCandidates(
     sessionId: string,
     params: GetSessionCandidatesParams = {},
+    signal?: AbortSignal,
   ): Promise<SessionCandidatesResponse> {
     const response = await apiClient.get<unknown>(
-      `/official-exams/sessions/${sessionId}/candidates`,
-      { params },
+      `/official-exams/sessions/${encodeURIComponent(sessionId)}/candidates`,
+      {
+        params,
+        ...(signal ? { signal } : {}),
+      },
     )
     return normalizeSessionCandidates(response.data)
   },
 
   async removeSessionCandidate(sessionId: string, studentId: string): Promise<void> {
-    await apiClient.delete<unknown>(`/official-exams/sessions/${sessionId}/candidates/${studentId}`)
+    await apiClient.delete<unknown>(
+      `/official-exams/sessions/${encodeURIComponent(sessionId)}/candidates/${encodeURIComponent(studentId)}`,
+    )
   },
 
-  async getEnrollmentEstimate(sessionId: string): Promise<OfficialExamEnrollmentEstimate> {
+  async getEnrollmentEstimate(
+    sessionId: string,
+    signal?: AbortSignal,
+  ): Promise<OfficialExamEnrollmentEstimate> {
     const response = await apiClient.get<unknown>(
-      `/official-exams/sessions/${sessionId}/enrollment-estimate`,
+      `/official-exams/sessions/${encodeURIComponent(sessionId)}/enrollment-estimate`,
+      ...(signal ? [{ signal }] : []),
     )
     return normalizeEnrollmentEstimate(response.data)
   },
@@ -1195,7 +1639,7 @@ export const officialExamService = {
     payload: BatchOpenShiftsRequest,
   ): Promise<BatchOpenShiftsResponse> {
     const response = await apiClient.post<unknown>(
-      `/official-exams/sessions/${sessionId}/shifts/batch`,
+      `/official-exams/sessions/${encodeURIComponent(sessionId)}/shifts/batch`,
       payload,
     )
     return normalizeBatchOpenShiftsResponse(response.data)
@@ -1206,8 +1650,9 @@ export const officialExamService = {
     payload: AutoAllocateStudentsRequest,
   ): Promise<AutoAllocateStudentsResponse> {
     const response = await apiClient.post<unknown>(
-      `/official-exams/sessions/${sessionId}/auto-allocate-students`,
+      `/official-exams/sessions/${encodeURIComponent(sessionId)}/auto-allocate-students`,
       payload,
+      { timeout: 90_000 },
     )
     return normalizeAutoAllocateResponse(response.data)
   },
@@ -1217,7 +1662,7 @@ export const officialExamService = {
     payload: DistributeShiftTicketsRequest = { allowRandomShuffle: true },
   ): Promise<DistributeShiftTicketsResponse> {
     const response = await apiClient.post<unknown>(
-      `/official-exams/shifts/${shiftId}/distribute-tickets`,
+      `/official-exams/shifts/${encodeURIComponent(shiftId)}/distribute-tickets`,
       payload,
     )
     return normalizeDistributeTicketsResponse(response.data)
@@ -1227,9 +1672,12 @@ export const officialExamService = {
     shiftId: string,
     status: OfficialShiftStatusValue,
   ): Promise<ExamShift> {
-    const response = await apiClient.put<unknown>(`/official-exams/shifts/${shiftId}/status`, {
-      status,
-    })
+    const response = await apiClient.put<unknown>(
+      `/official-exams/shifts/${encodeURIComponent(shiftId)}/status`,
+      {
+        status,
+      },
+    )
     return normalizeShift(unwrapPayload(response.data))
   },
 
@@ -1238,19 +1686,42 @@ export const officialExamService = {
     payload: ConfigureOfficialExamFollowUpRequest,
   ): Promise<OfficialExamSession> {
     const response = await apiClient.put<unknown>(
-      `/official-exams/sessions/${sessionId}/follow-up-config`,
+      `/official-exams/sessions/${encodeURIComponent(sessionId)}/follow-up-config`,
       payload,
     )
     return normalizeSession(unwrapPayload(response.data))
   },
 
-  async getCurrentTicket(): Promise<StudentWorkstationTicket> {
-    const response = await apiClient.get<unknown>('/official-exams/tickets/current')
+  async getCurrentTicket(
+    headers?: KioskRequestHeaders,
+    signal?: AbortSignal,
+  ): Promise<StudentWorkstationTicket> {
+    const response = await apiClient.get<unknown>('/official-exams/tickets/current', {
+      headers: buildOfficialKioskHeaders(null, headers),
+      ...(signal ? { signal } : {}),
+    })
     return normalizeWorkstationTicket(response.data)
   },
 
-  async checkIn(ticketId: string): Promise<ExamTicket> {
-    const response = await apiClient.post<unknown>(`/official-exams/tickets/${ticketId}/check-in`)
+  async checkIn(
+    ticketId: string,
+    payload?: { deviceId?: string | null; kioskVersion?: string | null },
+    headers?: KioskRequestHeaders,
+  ): Promise<ExamTicket> {
+    const resolvedHeaders = buildOfficialKioskHeaders(ticketId, {
+      ...headers,
+      deviceId: headers?.deviceId ?? payload?.deviceId,
+      kioskVersion: headers?.kioskVersion ?? payload?.kioskVersion,
+    })
+    const body = {
+      deviceId: resolvedHeaders['X-Device-Id'],
+      kioskVersion: resolvedHeaders['X-Kiosk-Version'],
+    }
+    const response = await apiClient.post<unknown>(
+      `/official-exams/tickets/${encodeURIComponent(ticketId)}/check-in`,
+      body,
+      { headers: resolvedHeaders },
+    )
     return normalizeTicket(unwrapPayload(response.data))
   },
 
@@ -1259,13 +1730,16 @@ export const officialExamService = {
     ticketId: string,
     payload: { reason: string; blurViolationCount?: number | null },
   ): Promise<unknown> {
-    const response = await apiClient.post<unknown>(`/proctor/tickets/${ticketId}/suspend`, payload)
+    const response = await apiClient.post<unknown>(
+      `/proctor/tickets/${encodeURIComponent(ticketId)}/suspend`,
+      payload,
+    )
     return unwrapPayload(response.data)
   },
 
   async createAudioUploadAuthorization(ticketId: string): Promise<AudioUploadAuthorization> {
     const response = await apiClient.post<unknown>(
-      `/official-exams/tickets/${ticketId}/audio-upload-authorizations`,
+      `/official-exams/tickets/${encodeURIComponent(ticketId)}/audio-upload-authorizations`,
     )
     return normalizeAuthorization(response.data)
   },
@@ -1283,8 +1757,9 @@ export const officialExamService = {
     payload: SealOfficialExamAudioRequest,
   ): Promise<AudioSealResponse> {
     const response = await apiClient.put<unknown>(
-      `/official-exams/tickets/${ticketId}/audio`,
+      `/official-exams/tickets/${encodeURIComponent(ticketId)}/audio`,
       payload,
+      { timeout: 60_000 },
     )
     return normalizeAudioSeal(response.data)
   },
@@ -1295,31 +1770,44 @@ export const officialExamService = {
   ): Promise<SubmitOfficialExamResponse> {
     const payload: SubmitOfficialExamRequest = { answers }
     const response = await apiClient.put<unknown>(
-      `/official-exams/tickets/${ticketId}/submission`,
+      `/official-exams/tickets/${encodeURIComponent(ticketId)}/submission`,
       payload,
+      { timeout: 60_000 },
     )
     return normalizeSubmit(response.data)
   },
 
-  async getSubmissionStatus(ticketId: string): Promise<OfficialExamSubmissionStatusResponse> {
-    const response = await apiClient.get<unknown>(`/official-exams/tickets/${ticketId}/submission`)
+  async getSubmissionStatus(
+    ticketId: string,
+    signal?: AbortSignal,
+  ): Promise<OfficialExamSubmissionStatusResponse> {
+    const response = await apiClient.get<unknown>(
+      `/official-exams/tickets/${encodeURIComponent(ticketId)}/submission`,
+      ...(signal ? [{ signal }] : []),
+    )
     return normalizeSubmissionStatus(response.data)
   },
 
-  async getAuditEvidence(shiftId: string): Promise<AuditEvidenceItem[]> {
+  async getAuditEvidence(shiftId: string, signal?: AbortSignal): Promise<AuditEvidenceItem[]> {
     const response = await apiClient.get<unknown>(
-      `/official-exams/shifts/${shiftId}/audit-evidence`,
+      `/official-exams/shifts/${encodeURIComponent(shiftId)}/audit-evidence`,
+      ...(signal ? [{ signal }] : []),
     )
     return asArray(response.data, 'API hậu kiểm không trả về danh sách bằng chứng.').map(
       normalizeAuditEvidence,
     )
   },
 
-  async getAntiCheatLogs(shiftId: string, ticketId?: string): Promise<ExamAntiCheatLog[]> {
+  async getAntiCheatLogs(
+    shiftId: string,
+    ticketId?: string,
+    signal?: AbortSignal,
+  ): Promise<ExamAntiCheatLog[]> {
     const response = await apiClient.get<unknown>(
-      `/official-exams/shifts/${shiftId}/anti-cheat/logs`,
+      `/official-exams/shifts/${encodeURIComponent(shiftId)}/anti-cheat/logs`,
       {
         params: ticketId ? { ticketId } : undefined,
+        ...(signal ? { signal } : {}),
       },
     )
     return asArray(response.data, 'API log chống gian lận không trả về danh sách.').map(
@@ -1332,7 +1820,7 @@ export const officialExamService = {
     payload: OverrideExamScoreRequest,
   ): Promise<OverrideExamScoreResponse> {
     const response = await apiClient.put<unknown>(
-      `/official-exams/tickets/${ticketId}/override-score`,
+      `/official-exams/tickets/${encodeURIComponent(ticketId)}/override-score`,
       {
         ...payload,
         ticketId,
@@ -1342,9 +1830,12 @@ export const officialExamService = {
   },
 
   async lockTicket(ticketId: string): Promise<LockExamTicketResponse> {
-    const response = await apiClient.post<unknown>(`/official-exams/tickets/${ticketId}/lock`, {
-      ticketId,
-    })
+    const response = await apiClient.post<unknown>(
+      `/official-exams/tickets/${encodeURIComponent(ticketId)}/lock`,
+      {
+        ticketId,
+      },
+    )
     return normalizeLock(response.data)
   },
 
@@ -1353,30 +1844,47 @@ export const officialExamService = {
     payload: PublishGradesRequest = {},
   ): Promise<PublishGradesResponse> {
     const response = await apiClient.post<unknown>(
-      `/official-exams/shifts/${shiftId}/publish-grades`,
+      `/official-exams/shifts/${encodeURIComponent(shiftId)}/publish-grades`,
       payload,
+      { timeout: 90_000 },
     )
     return normalizePublishResponse(response.data)
   },
 
   async exportShiftExcel(shiftId: string): Promise<OfficialExamExportFile> {
-    const response = await apiClient.get<Blob>(`/official-exams/shifts/${shiftId}/export-excel`, {
-      responseType: 'blob',
-    })
+    const response = await apiClient.get<Blob>(
+      `/official-exams/shifts/${encodeURIComponent(shiftId)}/export-excel`,
+      {
+        responseType: 'blob',
+        timeout: 90_000,
+      },
+    )
     return exportFile(response, `official-exam-${shiftId}.xlsx`)
   },
 
   async exportShiftPdf(shiftId: string): Promise<OfficialExamExportFile> {
-    const response = await apiClient.get<Blob>(`/official-exams/shifts/${shiftId}/export-pdf`, {
-      responseType: 'blob',
-    })
+    const response = await apiClient.get<Blob>(
+      `/official-exams/shifts/${encodeURIComponent(shiftId)}/export-pdf`,
+      {
+        responseType: 'blob',
+        timeout: 90_000,
+      },
+    )
     return exportFile(response, `official-exam-${shiftId}.pdf`)
   },
 
-  async getStudentGrade(ticketId: string, studentId?: string): Promise<StudentOfficialExamGrade> {
-    const response = await apiClient.get<unknown>(`/student/official-exams/${ticketId}/grade`, {
-      params: studentId ? { studentId } : undefined,
-    })
+  async getStudentGrade(
+    ticketId: string,
+    studentId?: string,
+    signal?: AbortSignal,
+  ): Promise<StudentOfficialExamGrade> {
+    const response = await apiClient.get<unknown>(
+      `/student/official-exams/${encodeURIComponent(ticketId)}/grade`,
+      {
+        params: studentId ? { studentId } : undefined,
+        ...(signal ? { signal } : {}),
+      },
+    )
     return normalizeGrade(response.data)
   },
 
@@ -1385,7 +1893,7 @@ export const officialExamService = {
     studentId?: string,
   ): Promise<AcknowledgeOfficialGradeResponse> {
     const response = await apiClient.post<unknown>(
-      `/student/official-exams/${ticketId}/acknowledge-grade`,
+      `/student/official-exams/${encodeURIComponent(ticketId)}/acknowledge-grade`,
       undefined,
       {
         params: studentId ? { studentId } : undefined,
@@ -1396,7 +1904,7 @@ export const officialExamService = {
 
   async unlockTicketDevice(ticketId: string, reason: string): Promise<UnlockTicketDeviceResponse> {
     const response = await apiClient.post<unknown>(
-      `/official-exams/tickets/${ticketId}/unlock-device`,
+      `/official-exams/tickets/${encodeURIComponent(ticketId)}/unlock-device`,
       { reason: reason.trim() },
     )
     const record = requireRecord(
@@ -1419,11 +1927,13 @@ export const officialExamService = {
   async getAudioPlaybackUrl(
     ticketId: string,
     submissionId?: string | null,
+    signal?: AbortSignal,
   ): Promise<OfficialExamAudioPlaybackUrlResponse> {
     const response = await apiClient.get<unknown>(
       `/official-exams/tickets/${encodeURIComponent(ticketId)}/audio-playback-url`,
       {
         params: submissionId ? { submissionId } : undefined,
+        ...(signal ? { signal } : {}),
       },
     )
     const record = requireRecord(
@@ -1447,15 +1957,19 @@ export const officialExamService = {
     }
   },
 
-  async getShiftStaff(params?: {
-    courseId?: string | null
-    semesterId?: string | null
-  }): Promise<OfficialExamShiftStaffResponse> {
+  async getShiftStaff(
+    params?: {
+      courseId?: string | null
+      semesterId?: string | null
+    },
+    signal?: AbortSignal,
+  ): Promise<OfficialExamShiftStaffResponse> {
     const response = await apiClient.get<unknown>('/official-exams/shift-staff', {
       params: {
         courseId: params?.courseId || undefined,
         semesterId: params?.semesterId || undefined,
       },
+      ...(signal ? { signal } : {}),
     })
     const record = requireRecord(
       unwrapPayload(response.data),

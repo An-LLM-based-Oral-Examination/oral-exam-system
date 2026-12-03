@@ -1,3 +1,4 @@
+import { HubConnectionState } from '@microsoft/signalr'
 import { ds } from '@/design/system'
 import { EmptyState } from '@/components/common/EmptyState'
 import { ConfirmDialog } from '@/design/ConfirmDialog'
@@ -32,7 +33,9 @@ import {
 import { isLikelySilentOrInvalidTranscript, looksLikeQuestionEcho } from '@/lib/transcriptGuards'
 import { userMessage } from '@/lib/userMessage'
 import { cn } from '@/lib/utils'
+import { ensureFreshAccessToken } from '@/services/api.client'
 import { inClassShiftService } from '@/services/inClassShift.service'
+import { createInClassShiftHubConnection } from '@/services/signalr.service'
 import {
   getSpeechRecognitionLangForCourse,
   getTtsVoiceForCourse,
@@ -91,6 +94,29 @@ function fitTranscriptTextarea(el: HTMLTextAreaElement | null) {
   const contentHeight = el.scrollHeight
   el.style.height = `${Math.min(Math.max(contentHeight, lineHeight + paddingY), maxHeight)}px`
   el.style.overflowY = contentHeight > maxHeight + 1 ? 'auto' : 'hidden'
+}
+
+function getMonotonicNowMs() {
+  if (typeof performance !== 'undefined' && typeof performance.now === 'function') {
+    return performance.now()
+  }
+  return Date.now()
+}
+
+function resolveBootRemainingSeconds(
+  boot: ReturnType<typeof loadInClassExamSession>,
+  fallbackEndsAt: number,
+) {
+  const fromShift = boot?.shift?.myRemainingSeconds
+  if (typeof fromShift === 'number' && Number.isFinite(fromShift) && fromShift >= 0) {
+    return Math.floor(fromShift)
+  }
+  const durationSeconds = Math.max(60, (boot?.shift?.examDurationMinutes || 20) * 60)
+  const wallRemaining = Math.floor((fallbackEndsAt - Date.now()) / 1000)
+  if (!Number.isFinite(wallRemaining) || wallRemaining < 0 || wallRemaining > durationSeconds + 60) {
+    return durationSeconds
+  }
+  return wallRemaining
 }
 
 function getErrorMessage(error: unknown) {
@@ -177,9 +203,12 @@ export function InClassExamSessionPage() {
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [reRecording, setReRecording] = useState(false)
   const [recordingSeconds, setRecordingSeconds] = useState(0)
-  const [secondsLeft, setSecondsLeft] = useState(() =>
-    Math.max(0, Math.floor((examEndsAt - Date.now()) / 1000)),
-  )
+  const initialRemainingSeconds = resolveBootRemainingSeconds(matchingBoot, examEndsAt)
+  const clockAnchorRef = useRef<{ remainingSeconds: number; perfMs: number }>({
+    remainingSeconds: initialRemainingSeconds,
+    perfMs: getMonotonicNowMs(),
+  })
+  const [secondsLeft, setSecondsLeft] = useState(() => initialRemainingSeconds)
   const [answerError, setAnswerError] = useState('')
   const [segmentWarning, setSegmentWarning] = useState('')
   const [remoteCloseWarning, setRemoteCloseWarning] = useState<{
@@ -312,7 +341,14 @@ export function InClassExamSessionPage() {
 
   useEffect(() => {
     if (!shift || hydrating) return
-    const tick = () => setSecondsLeft(Math.max(0, Math.floor((examEndsAt - Date.now()) / 1000)))
+    const tick = () => {
+      const anchor = clockAnchorRef.current
+      const elapsedSeconds = Math.max(
+        0,
+        Math.floor((getMonotonicNowMs() - anchor.perfMs) / 1000),
+      )
+      setSecondsLeft(Math.max(0, anchor.remainingSeconds - elapsedSeconds))
+    }
     tick()
     const timer = window.setInterval(tick, 1000)
     return () => window.clearInterval(timer)
@@ -978,9 +1014,20 @@ export function InClassExamSessionPage() {
 
       const joinedMs = Date.parse(resumeRes.joinedAt)
       const endsMs = Date.parse(resumeRes.examEndsAt)
-      const resolvedEndsAt = Number.isFinite(endsMs)
-        ? endsMs
-        : Date.now() + Math.max(0, resumeRes.remainingSeconds) * 1000
+      const hasServerRemaining =
+        typeof resumeRes.remainingSeconds === 'number' &&
+        Number.isFinite(resumeRes.remainingSeconds) &&
+        resumeRes.remainingSeconds >= 0
+      const resolvedRemainingSeconds = hasServerRemaining
+        ? Math.floor(resumeRes.remainingSeconds)
+        : Number.isFinite(endsMs)
+          ? Math.max(0, Math.floor((endsMs - Date.now()) / 1000))
+          : Math.max(60, (latestShift.examDurationMinutes || 20) * 60)
+      const resolvedEndsAt = hasServerRemaining
+        ? Date.now() + resolvedRemainingSeconds * 1000
+        : Number.isFinite(endsMs)
+          ? endsMs
+          : Date.now() + resolvedRemainingSeconds * 1000
       const resolvedStartedAt = Number.isFinite(joinedMs) ? joinedMs : startedAtRef.current
 
       const nextSubmitted: Record<string, boolean> = { ...submittedRef.current }
@@ -1053,8 +1100,12 @@ export function InClassExamSessionPage() {
         )
       }
       setStartedAt(resolvedStartedAt)
+      clockAnchorRef.current = {
+        remainingSeconds: resolvedRemainingSeconds,
+        perfMs: getMonotonicNowMs(),
+      }
       setExamEndsAt(resolvedEndsAt)
-      setSecondsLeft(Math.max(0, Math.floor((resolvedEndsAt - Date.now()) / 1000)))
+      setSecondsLeft(resolvedRemainingSeconds)
       setSubmitted(nextSubmitted)
       if (Object.keys(reconstructedFollowUps).length > 0) {
         setFollowUpTurns((current) => {
@@ -1162,10 +1213,7 @@ export function InClassExamSessionPage() {
     endExamRef.current = endExam
     submitExamForGradingRef.current = submitExamForGrading
     persistDraftsRef.current = persistDrafts
-    vocabularyHintRef.current = [shift?.courseCode, shift?.className, question?.title, activePromptText]
-      .filter((item): item is string => Boolean(item && item.trim()))
-      .join(' - ')
-      .slice(0, 320)
+    vocabularyHintRef.current = (shift?.courseCode ?? '').trim().slice(0, 64)
   })
 
   useEffect(() => {
@@ -1261,6 +1309,21 @@ export function InClassExamSessionPage() {
   useEffect(() => {
     if (!shiftId) return
     let cancelled = false
+    let reconnectTimer: number | null = null
+    const rawHubUrl = import.meta.env.VITE_IN_CLASS_SIGNALR_HUB_URL || '/hubs/in-class-shift'
+    const hubUrl =
+      rawHubUrl.startsWith('/') &&
+      typeof window !== 'undefined' &&
+      window.location?.origin &&
+      window.location.origin !== 'null'
+        ? `${window.location.origin}${rawHubUrl}`
+        : rawHubUrl
+    let connection: ReturnType<typeof createInClassShiftHubConnection> | null = null
+    try {
+      connection = createInClassShiftHubConnection(hubUrl, () => ensureFreshAccessToken(90))
+    } catch {
+      connection = null
+    }
     const watch = async () => {
       if (remoteCloseHandledRef.current || endedRef.current) return
       try {
@@ -1311,11 +1374,83 @@ export function InClassExamSessionPage() {
         // Giữ phòng làm bài nếu lần kiểm tra trạng thái bị lỗi mạng.
       }
     }
-    const timer = window.setInterval(() => void watch(), 3000)
+
+    const startConnection = async () => {
+      if (!connection || cancelled || remoteCloseHandledRef.current || endedRef.current) return
+      const token = await ensureFreshAccessToken(90).catch(() => null)
+      if (cancelled || !token) return
+      try {
+        await connection.start()
+        if (cancelled) return
+        await Promise.resolve(connection.invoke('JoinShift', shiftId)).catch(() => undefined)
+      } catch {
+        // Fallback polling 3s sẽ tự chạy khi hub chưa kết nối được.
+      }
+    }
+
+    const handleRemoteStateEvent = () => {
+      void watch()
+    }
+    if (connection) {
+      connection.on('InClassShiftGradesFinalized', handleRemoteStateEvent)
+      connection.on('InClassShiftClosed', handleRemoteStateEvent)
+      connection.on('ShiftClosed', handleRemoteStateEvent)
+      connection.onreconnected(() => {
+        if (cancelled || !connection) return
+        void Promise.resolve(connection.invoke('JoinShift', shiftId))
+          .then(() => watch())
+          .catch(() => undefined)
+      })
+      connection.onclose?.(() => {
+        if (cancelled || remoteCloseHandledRef.current || endedRef.current) return
+        if (reconnectTimer !== null) {
+          window.clearTimeout(reconnectTimer)
+        }
+        reconnectTimer = window.setTimeout(() => {
+          reconnectTimer = null
+          void startConnection()
+        }, 5000)
+      })
+    }
+
+    const onSessionExpired = () => {
+      cancelled = true
+      window.clearInterval(timer)
+      if (reconnectTimer !== null) {
+        window.clearTimeout(reconnectTimer)
+        reconnectTimer = null
+      }
+      if (connection) {
+        void Promise.resolve(connection.stop()).catch(() => undefined)
+      }
+    }
+    window.addEventListener('auth:session-expired', onSessionExpired)
+
+    void startConnection()
+    const timer = window.setInterval(() => {
+      if (!connection || connection.state !== HubConnectionState.Connected) {
+        void watch()
+      }
+    }, 3000)
     void watch()
     return () => {
       cancelled = true
+      window.removeEventListener('auth:session-expired', onSessionExpired)
       window.clearInterval(timer)
+      if (reconnectTimer !== null) {
+        window.clearTimeout(reconnectTimer)
+        reconnectTimer = null
+      }
+      if (connection) {
+        connection.off('InClassShiftGradesFinalized', handleRemoteStateEvent)
+        connection.off('InClassShiftClosed', handleRemoteStateEvent)
+        connection.off('ShiftClosed', handleRemoteStateEvent)
+        void Promise.resolve(connection.invoke('LeaveShift', shiftId))
+          .catch(() => undefined)
+          .finally(() => {
+            void Promise.resolve(connection?.stop()).catch(() => undefined)
+          })
+      }
     }
   }, [flushPendingDraftsBestEffort, leaveWithMessage, shiftId])
 
@@ -1515,8 +1650,6 @@ export function InClassExamSessionPage() {
 
   const submitCurrent = async (): Promise<'DONE' | 'FOLLOW_UP_READY' | 'FAILED'> => {
     if (!shift || !question || submitted[turnKey]) return 'DONE'
-    const transcript = (drafts[turnKey] ?? '').trim()
-    if (!transcript) return 'FAILED'
     if (useRecorderFallback) {
       cancelActiveRecorder()
     } else if (speech.isListening || webSpeechActiveRef.current) {
@@ -1524,6 +1657,8 @@ export function InClassExamSessionPage() {
     } else {
       speech.resetTranscript()
     }
+    const transcript = (draftsRef.current[turnKey] ?? drafts[turnKey] ?? '').trim()
+    if (!transcript) return 'FAILED'
     setBusy(true)
     setAnswerError('')
     try {
@@ -1571,8 +1706,14 @@ export function InClassExamSessionPage() {
             setSegmentWarning('')
             return 'FOLLOW_UP_READY'
           }
-        } catch {
-          // Nếu không sinh được câu hỏi phụ tiếp theo, cho phép chuyển câu bình thường
+        } catch (followUpError) {
+          const message = getErrorMessage(followUpError)
+          setAnswerError(
+            `Đã lưu câu trả lời chính, nhưng tạm chưa tải được câu hỏi phụ: ${message}`,
+          )
+          toast.warning(
+            'Đã lưu câu trả lời chính, nhưng tạm không tải được câu hỏi phụ do lỗi kết nối.',
+          )
         }
       }
 

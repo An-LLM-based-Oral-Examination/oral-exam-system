@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { FileAudio2, LoaderCircle, RefreshCw, ShieldCheck, Volume2, VolumeX } from 'lucide-react'
 import { EmptyState } from '@/components/common/EmptyState'
 import { officialExamService } from '@/services/officialExam.service'
 import { userMessage } from '@/lib/userMessage'
+import { resolvePublicAssetUrl } from '@/utils/mediaUrl'
 
 interface WaveformPlayerProps {
   audioUrl?: string | null
@@ -17,6 +18,45 @@ interface WaveformPlayerProps {
 type WaveformState = 'idle' | 'loading' | 'ready' | 'unavailable'
 
 const BAR_COUNT = 96
+const WAVEFORM_PLAY_EVENT = 'oralexam:waveform-play'
+const FAILED_AUDIO_URL_TTL_MS = 30_000
+const MAX_FAILED_AUDIO_URL_ENTRIES = 200
+const failedAudioUrls = new Map<string, number>()
+
+function isRecentlyFailedAudioUrl(url: string): boolean {
+  const failedAt = failedAudioUrls.get(url)
+  if (failedAt === undefined) return false
+  if (Date.now() - failedAt >= FAILED_AUDIO_URL_TTL_MS) {
+    failedAudioUrls.delete(url)
+    return false
+  }
+  return true
+}
+
+function markAudioUrlFailed(url: string) {
+  if (failedAudioUrls.size >= MAX_FAILED_AUDIO_URL_ENTRIES) {
+    const oldestKey = failedAudioUrls.keys().next().value
+    if (typeof oldestKey === 'string') failedAudioUrls.delete(oldestKey)
+  }
+  failedAudioUrls.set(url, Date.now())
+}
+
+function clearFailedAudioUrl(url?: string | null) {
+  if (url) failedAudioUrls.delete(url)
+}
+
+function resolveSafeAudioUrl(raw?: string | null): string | null {
+  const trimmed = raw?.trim()
+  if (!trimmed || trimmed.startsWith('//')) return null
+  if (/^(javascript|data|vbscript|file|ftp):/i.test(trimmed)) return null
+  if (/^blob:/i.test(trimmed)) return trimmed
+  if (/^https?:\/\//i.test(trimmed)) return trimmed
+  if (!trimmed.startsWith('/')) return null
+  const resolved = resolvePublicAssetUrl(trimmed)
+  if (!resolved || resolved.startsWith('//')) return null
+  if (/^(javascript|data|vbscript|file|ftp):/i.test(resolved)) return null
+  return resolved
+}
 
 function getAudioFileName(seatNumber: number, studentCode: string) {
   return `${String(seatNumber).padStart(2, '0')}_${studentCode}.webm`
@@ -99,8 +139,11 @@ export function WaveformPlayer({
   submissionId,
   onRefreshAudioUrl,
 }: WaveformPlayerProps) {
+  const titleId = useId()
+  const playerId = useId()
   const audioRef = useRef<HTMLAudioElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
+  const mountedRef = useRef(true)
   const autoRefreshAttemptedKeyRef = useRef<string | null>(null)
   const refreshInFlightRef = useRef<Promise<string | null> | null>(null)
   const pendingResumeTimeRef = useRef<number | null>(null)
@@ -108,6 +151,7 @@ export function WaveformPlayer({
   const [waveformState, setWaveformState] = useState<WaveformState>('idle')
   const [progress, setProgress] = useState(0)
   const [duration, setDuration] = useState(0)
+  const [decodedDuration, setDecodedDuration] = useState(0)
   const [playbackRate, setPlaybackRate] = useState(1)
   const [refreshed, setRefreshed] = useState<{
     sourceKey: string
@@ -120,27 +164,62 @@ export function WaveformPlayer({
 
   const fileName = getAudioFileName(seatNumber, studentCode)
   const sourceKey = `${ticketId ?? ''}|${submissionId ?? ''}|${audioUrl ?? ''}`
-  const activeAudioUrl = refreshed?.sourceKey === sourceKey ? refreshed.url : (audioUrl ?? null)
+  const [audioUnreachableKey, setAudioUnreachableKey] = useState<string | null>(() => {
+    const safeInitial = resolveSafeAudioUrl(audioUrl)
+    return safeInitial && isRecentlyFailedAudioUrl(safeInitial) ? sourceKey : null
+  })
+  const [retryNonce, setRetryNonce] = useState(0)
+  const rawActiveAudioUrl = refreshed?.sourceKey === sourceKey ? refreshed.url : (audioUrl ?? null)
+  const activeAudioUrl = resolveSafeAudioUrl(rawActiveAudioUrl)
   const effectiveHash =
     refreshed?.sourceKey === sourceKey && refreshed.hashSha256
       ? refreshed.hashSha256
       : hashSha256
   const hasPlaybackError = playbackErrorKey === sourceKey
+  const isAudioUnreachable = audioUnreachableKey === sourceKey
+  const effectiveDuration = duration > 0 ? duration : decodedDuration
   const canRefresh = Boolean(
     onRefreshAudioUrl ||
       (ticketId && typeof officialExamService.getAudioPlaybackUrl === 'function'),
   )
+
+  useEffect(() => {
+    mountedRef.current = true
+    const audioElement = audioRef.current
+    return () => {
+      mountedRef.current = false
+      audioElement?.pause()
+    }
+  }, [])
+
+  useEffect(() => {
+    const handleOtherPlay = (event: Event) => {
+      const detail = (event as CustomEvent<{ playerId?: string }>).detail
+      if (detail?.playerId && detail.playerId !== playerId) {
+        audioRef.current?.pause()
+      }
+    }
+    window.addEventListener(WAVEFORM_PLAY_EVENT, handleOtherPlay)
+    return () => {
+      window.removeEventListener(WAVEFORM_PLAY_EVENT, handleOtherPlay)
+    }
+  }, [playerId])
 
   const refreshAudioUrl = useCallback(
     async (options?: {
       preservePlaybackTime?: boolean
       manual?: boolean
     }): Promise<string | null> => {
-      if (!canRefresh) return null
+      if (!canRefresh || !mountedRef.current) return null
       if (refreshInFlightRef.current) return refreshInFlightRef.current
 
       const savedTime =
         options?.preservePlaybackTime && audioRef.current ? audioRef.current.currentTime : 0
+
+      if (options?.manual) {
+        clearFailedAudioUrl(activeAudioUrl)
+        autoRefreshAttemptedKeyRef.current = null
+      }
 
       setRefreshingUrl(true)
       setRefreshError('')
@@ -156,59 +235,96 @@ export function WaveformPlayer({
             nextHash = response.audioHashSha256
           }
 
-          if (!nextUrl) {
+          const safeNextUrl = resolveSafeAudioUrl(nextUrl)
+          if (!mountedRef.current) return null
+          if (!safeNextUrl) {
             if (options?.manual) {
-              setRefreshError('Máy chủ không trả về liên kết âm thanh mới.')
+              setRefreshError('Máy chủ không trả về liên kết âm thanh hợp lệ.')
             }
             return null
           }
 
+          clearFailedAudioUrl(safeNextUrl)
           pendingResumeTimeRef.current = savedTime > 0 ? savedTime : null
-          setRefreshed({ sourceKey, url: nextUrl, hashSha256: nextHash })
+          setRefreshed({ sourceKey, url: safeNextUrl, hashSha256: nextHash })
           setPlaybackErrorKey(null)
-          return nextUrl
+          setAudioUnreachableKey(null)
+          if (options?.manual && safeNextUrl === activeAudioUrl) {
+            setRetryNonce((n) => n + 1)
+          }
+          return safeNextUrl
         } catch (error) {
-          setRefreshError(userMessage(error, 'Không thể làm mới liên kết bản ghi âm.'))
+          if (mountedRef.current) {
+            setRefreshError(userMessage(error, 'Không thể làm mới liên kết bản ghi âm.'))
+          }
           return null
         } finally {
-          setRefreshingUrl(false)
           refreshInFlightRef.current = null
+          if (mountedRef.current) {
+            setRefreshingUrl(false)
+          }
         }
       })()
 
       refreshInFlightRef.current = task
       return task
     },
-    [canRefresh, onRefreshAudioUrl, sourceKey, submissionId, ticketId],
+    [activeAudioUrl, canRefresh, onRefreshAudioUrl, sourceKey, submissionId, ticketId],
   )
 
   useEffect(() => {
     if (!activeAudioUrl) return
 
     let cancelled = false
+    const controller = new AbortController()
     let audioContext: AudioContext | null = null
 
     const loadWaveform = async () => {
+      if (isRecentlyFailedAudioUrl(activeAudioUrl)) {
+        if (!cancelled && mountedRef.current) {
+          setWaveform(null)
+          setDecodedDuration(0)
+          setWaveformState('unavailable')
+          setAudioUnreachableKey(sourceKey)
+        }
+        return
+      }
       setWaveform(null)
+      setDecodedDuration(0)
       setWaveformState('loading')
+      let fetchCompleted = false
+      let responseOk = false
       try {
-        const response = await fetch(activeAudioUrl, { credentials: 'omit' })
+        const response = await fetch(activeAudioUrl, {
+          credentials: 'omit',
+          signal: controller.signal,
+        })
+        fetchCompleted = true
+        if (cancelled || controller.signal.aborted) return
         if (!response.ok) {
-          if (
-            !cancelled &&
-            canRefresh &&
-            autoRefreshAttemptedKeyRef.current !== sourceKey
-          ) {
+          if (canRefresh && autoRefreshAttemptedKeyRef.current !== sourceKey) {
             autoRefreshAttemptedKeyRef.current = sourceKey
             const renewedUrl = await refreshAudioUrl()
             if (renewedUrl && renewedUrl !== activeAudioUrl) {
+              markAudioUrlFailed(activeAudioUrl)
               return
             }
           }
+          markAudioUrlFailed(activeAudioUrl)
+          if (!cancelled && mountedRef.current) {
+            setAudioUnreachableKey(sourceKey)
+          }
           throw new Error('Audio request failed')
+        }
+        responseOk = true
+        clearFailedAudioUrl(activeAudioUrl)
+        if (!cancelled && mountedRef.current) {
+          setAudioUnreachableKey(null)
         }
 
         const bytes = await response.arrayBuffer()
+        if (cancelled || controller.signal.aborted) return
+
         const AudioContextConstructor =
           window.AudioContext ??
           (window as typeof window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
@@ -216,14 +332,38 @@ export function WaveformPlayer({
 
         audioContext = new AudioContextConstructor()
         const decoded = await audioContext.decodeAudioData(bytes.slice(0))
-        if (cancelled) return
+        if (cancelled || controller.signal.aborted) return
 
+        const finiteDecodedDuration =
+          Number.isFinite(decoded.duration) && decoded.duration > 0 ? decoded.duration : 0
+        setDecodedDuration(finiteDecodedDuration)
         setWaveform(extractAmplitudes(decoded))
         setWaveformState('ready')
-      } catch {
-        if (!cancelled) {
+      } catch (loadError) {
+        if (cancelled || controller.signal.aborted) return
+        // R2 presigned 403 without CORS headers surfaces as TypeError on fetch -> retry refresh once
+        if (
+          !fetchCompleted &&
+          loadError instanceof TypeError &&
+          canRefresh &&
+          autoRefreshAttemptedKeyRef.current !== sourceKey
+        ) {
+          autoRefreshAttemptedKeyRef.current = sourceKey
+          const renewedUrl = await refreshAudioUrl()
+          if (renewedUrl && renewedUrl !== activeAudioUrl) {
+            markAudioUrlFailed(activeAudioUrl)
+            return
+          }
+        }
+        if (!responseOk) {
+          markAudioUrlFailed(activeAudioUrl)
+        }
+        if (!cancelled && mountedRef.current) {
           setWaveform(null)
           setWaveformState('unavailable')
+          if (!responseOk) {
+            setAudioUnreachableKey(sourceKey)
+          }
         }
       } finally {
         await audioContext?.close().catch(() => undefined)
@@ -233,9 +373,10 @@ export function WaveformPlayer({
     void loadWaveform()
     return () => {
       cancelled = true
+      controller.abort()
       void audioContext?.close().catch(() => undefined)
     }
-  }, [activeAudioUrl, canRefresh, refreshAudioUrl, sourceKey])
+  }, [activeAudioUrl, canRefresh, refreshAudioUrl, retryNonce, sourceKey])
 
   useEffect(() => {
     const canvas = canvasRef.current
@@ -256,28 +397,38 @@ export function WaveformPlayer({
   const handleLoadedMetadata = () => {
     const audio = audioRef.current
     if (!audio) return
+    audio.playbackRate = playbackRate
+    const finiteAudioDuration =
+      Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : 0
+    const denom = finiteAudioDuration > 0 ? finiteAudioDuration : decodedDuration
     if (pendingResumeTimeRef.current !== null) {
       const targetTime = pendingResumeTimeRef.current
       pendingResumeTimeRef.current = null
-      const maxDuration = Number.isFinite(audio.duration) ? audio.duration : targetTime
-      audio.currentTime = Math.min(targetTime, maxDuration)
+      audio.currentTime = denom > 0 ? Math.min(targetTime, denom) : targetTime
     }
-    setDuration(Number.isFinite(audio.duration) ? audio.duration : 0)
-    setProgress(audio.duration > 0 ? audio.currentTime / audio.duration : 0)
+    setDuration(finiteAudioDuration)
+    setProgress(denom > 0 ? Math.min(1, audio.currentTime / denom) : 0)
   }
 
   const updateProgress = () => {
     const audio = audioRef.current
     if (!audio) return
-    setDuration(Number.isFinite(audio.duration) ? audio.duration : 0)
-    setProgress(audio.duration > 0 ? audio.currentTime / audio.duration : 0)
+    const finiteAudioDuration =
+      Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : 0
+    if (finiteAudioDuration > 0) setDuration(finiteAudioDuration)
+    const denom = finiteAudioDuration > 0 ? finiteAudioDuration : decodedDuration
+    setProgress(denom > 0 ? Math.min(1, audio.currentTime / denom) : 0)
+  }
+
+  const handleAudioPlay = () => {
+    window.dispatchEvent(new CustomEvent(WAVEFORM_PLAY_EVENT, { detail: { playerId } }))
   }
 
   const handleAudioError = () => {
     if (canRefresh && autoRefreshAttemptedKeyRef.current !== sourceKey) {
       autoRefreshAttemptedKeyRef.current = sourceKey
       void refreshAudioUrl({ preservePlaybackTime: true }).then((renewedUrl) => {
-        if (!renewedUrl) setPlaybackErrorKey(sourceKey)
+        if (!renewedUrl && mountedRef.current) setPlaybackErrorKey(sourceKey)
       })
       return
     }
@@ -286,7 +437,7 @@ export function WaveformPlayer({
 
   return (
     <section
-      aria-labelledby="evidence-audio-title"
+      aria-labelledby={titleId}
       className="overflow-hidden rounded-2xl border border-[#9EB7D2] bg-white shadow-[0_8px_22px_rgba(31,61,105,0.06)]"
     >
       <div className="flex flex-col gap-3 border-b border-[#CBD8E6] px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
@@ -295,7 +446,7 @@ export function WaveformPlayer({
             <FileAudio2 className="size-[18px]" aria-hidden="true" />
           </span>
           <div className="min-w-0">
-            <h3 id="evidence-audio-title" className="text-sm font-bold text-[#0F2854]">
+            <h3 id={titleId} className="text-sm font-bold text-[#0F2854]">
               Bằng chứng âm thanh gốc
             </h3>
             <p className="mt-0.5 truncate font-mono text-xs font-semibold text-[#1E3A5F]">
@@ -326,7 +477,10 @@ export function WaveformPlayer({
               </span>
               <div className="flex flex-wrap items-center gap-2">
                 {canRefresh &&
-                (waveformState === 'unavailable' || hasPlaybackError || Boolean(refreshError)) ? (
+                (waveformState === 'unavailable' ||
+                  isAudioUnreachable ||
+                  hasPlaybackError ||
+                  Boolean(refreshError)) ? (
                   <button
                     type="button"
                     disabled={refreshingUrl}
@@ -335,6 +489,20 @@ export function WaveformPlayer({
                   >
                     <RefreshCw className={refreshingUrl ? 'size-3.5 animate-spin' : 'size-3.5'} />
                     {refreshingUrl ? 'Đang làm mới…' : 'Làm mới liên kết âm thanh'}
+                  </button>
+                ) : !canRefresh && (isAudioUnreachable || hasPlaybackError) ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      clearFailedAudioUrl(activeAudioUrl)
+                      setAudioUnreachableKey(null)
+                      setPlaybackErrorKey(null)
+                      setRetryNonce((n) => n + 1)
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#4988C4] bg-white px-2.5 py-1 text-xs font-bold text-[#1C4D8D] transition hover:bg-[#eef7fd]"
+                  >
+                    <RefreshCw className="size-3.5" />
+                    Thử tải lại bản ghi âm
                   </button>
                 ) : null}
                 <label className="inline-flex items-center gap-2 text-xs font-bold text-[#1C4D8D]">
@@ -368,37 +536,46 @@ export function WaveformPlayer({
                   ? 'Liên kết bản ghi âm hết hạn, đang tải lại…'
                   : waveformState === 'loading'
                     ? 'Đang phân tích dạng sóng…'
-                    : waveformState === 'unavailable'
-                      ? 'Không thể hiển thị dạng sóng lúc này; bạn vẫn có thể nghe lại bản ghi âm hoặc làm mới liên kết.'
-                      : waveformState === 'ready'
-                        ? `${duration > 0 ? `${duration.toFixed(1)} giây` : 'Đã sẵn sàng'} · ${Math.round(progress * 100)}%`
-                        : null}
+                    : isAudioUnreachable || hasPlaybackError
+                      ? 'Tệp ghi âm hiện không khả dụng trên môi trường này — vẫn có thể xem bản gỡ băng và chấm hậu kiểm.'
+                      : waveformState === 'unavailable'
+                        ? 'Không thể hiển thị dạng sóng lúc này; bạn vẫn có thể nghe lại bản ghi âm hoặc làm mới liên kết.'
+                        : waveformState === 'ready'
+                          ? `${effectiveDuration > 0 ? `${effectiveDuration.toFixed(1)} giây` : 'Đã sẵn sàng'} · ${Math.round(progress * 100)}%`
+                          : null}
               </div>
             </div>
 
-            {hasPlaybackError || refreshError ? (
+            {isAudioUnreachable || hasPlaybackError || refreshError ? (
               <p
                 role="alert"
                 className="mt-2.5 rounded-xl border border-[#f3c2c8] bg-[#fdecec] px-3 py-2 text-xs font-semibold text-[#a43d4b]"
               >
                 {refreshError ||
-                  'Không thể phát bản ghi âm vì liên kết nghe lại có thể đã hết hạn. Nhấn “Làm mới liên kết âm thanh” để thử lại.'}
+                  (isAudioUnreachable
+                    ? canRefresh
+                      ? 'Không thể truy cập bản ghi âm từ kho lưu trữ R2 trên môi trường này — bạn vẫn có thể xem bản gỡ băng (transcript) và chấm hậu kiểm. Nhấn “Làm mới liên kết âm thanh” để thử lại.'
+                      : 'Không thể truy cập bản ghi âm từ kho lưu trữ R2 trên môi trường này — bạn vẫn có thể xem bản gỡ băng (transcript) và chấm hậu kiểm. Nhấn “Thử tải lại bản ghi âm” để thử lại.'
+                    : 'Tệp ghi âm hiện không khả dụng hoặc liên kết nghe lại đã hết hạn — bạn vẫn có thể xem bản gỡ băng (transcript) và chấm hậu kiểm. Nhấn “Làm mới liên kết âm thanh” để thử lại.')}
               </p>
             ) : null}
 
-            <audio
-              ref={audioRef}
-              className="mt-3 h-10 w-full"
-              controls
-              preload="metadata"
-              src={activeAudioUrl}
-              onLoadedMetadata={handleLoadedMetadata}
-              onTimeUpdate={updateProgress}
-              onEnded={() => setProgress(1)}
-              onError={handleAudioError}
-            >
-              Trình duyệt của bạn không hỗ trợ phát tệp âm thanh này.
-            </audio>
+            {!isAudioUnreachable && !hasPlaybackError && (
+              <audio
+                ref={audioRef}
+                className="mt-3 h-10 w-full"
+                controls
+                preload="metadata"
+                src={activeAudioUrl}
+                onLoadedMetadata={handleLoadedMetadata}
+                onPlay={handleAudioPlay}
+                onTimeUpdate={updateProgress}
+                onEnded={() => setProgress(1)}
+                onError={handleAudioError}
+              >
+                Tệp ghi âm hiện không khả dụng trên trình duyệt này.
+              </audio>
+            )}
           </div>
         ) : (
           <EmptyState

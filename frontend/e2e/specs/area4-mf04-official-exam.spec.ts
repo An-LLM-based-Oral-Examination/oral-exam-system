@@ -9,7 +9,7 @@ const questionId = makeUuid('0f04', 5)
 const mainSubmissionId = makeUuid('0f04', 6)
 
 test.describe('Area 4 — MF-04 Official Exam End-to-End Flows', () => {
-  test('EO @wave02 views 24-seat room estimate and defaults RequestExamPreparationDialog from recommendedTotalRooms', async ({
+  test('EO @wave02 views 24-seat room estimate and defaults RequestExamPreparationDialog from max students per room', async ({
     page,
     authSession,
     apiMocks,
@@ -144,7 +144,7 @@ test.describe('Area 4 — MF-04 Official Exam End-to-End Flows', () => {
     await expect(prepDialog).toBeVisible()
 
     const setCountInput = prepDialog.getByLabel(/Số bộ đề cần chuẩn bị/)
-    await expect(setCountInput).toHaveValue('2')
+    await expect(setCountInput).toHaveValue('24')
 
     await setCountInput.fill('4')
     await prepDialog.getByLabel(/Hạn bàn giao bộ đề/).fill('2099-11-18T17:00')

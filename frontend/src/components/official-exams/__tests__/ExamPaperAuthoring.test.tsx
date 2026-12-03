@@ -10,6 +10,8 @@ import { ExamAuthoringDetailPage } from '@/pages/lecturer/ExamAuthoringDetailPag
 import { initialSlots, paperReady, questionErrors } from '@/lib/examPaperAuthoring'
 import { questionService } from '@/services/question.service'
 import { examPreparationService as service } from '@/services/examPreparation.service'
+import { courseQuestionTypeService } from '@/services/courseQuestionType.service'
+import { officialBlueprintService } from '@/services/officialBlueprint.service'
 import { useExamPreparationDetail } from '@/hooks/useExamPreparationDetail'
 import type { CourseClo } from '@/types/courseClo.types'
 import type {
@@ -38,6 +40,16 @@ vi.mock('@/services/question.service', () => ({
     getQuestionById: vi.fn(),
     generateFromClo: vi.fn(),
     uploadQuestionImage: vi.fn(),
+  },
+}))
+vi.mock('@/services/officialBlueprint.service', () => ({
+  officialBlueprintService: {
+    getVersion: vi.fn(),
+  },
+}))
+vi.mock('@/services/courseQuestionType.service', () => ({
+  courseQuestionTypeService: {
+    list: vi.fn(),
   },
 }))
 vi.mock('@/hooks/useAuth', () => ({
@@ -245,6 +257,8 @@ beforeEach(() => {
   vi.mocked(service.savePaper).mockResolvedValue({})
   vi.mocked(service.submitAssignment).mockResolvedValue({ submittedCount: 2 })
   vi.mocked(service.history).mockResolvedValue([])
+  vi.mocked(officialBlueprintService.getVersion).mockRejectedValue(new Error('legacy-no-v3'))
+  vi.mocked(courseQuestionTypeService.list).mockResolvedValue([])
   vi.mocked(questionService.getQuestions).mockResolvedValue({
     items: [
       summary('bank1'),
@@ -508,6 +522,9 @@ describe('Soạn bộ đề với các tab cố định', () => {
     expect(screen.getByRole('button', { name: 'Gửi duyệt (0)' })).toBeDisabled()
     fireEvent.click(screen.getByRole('button', { name: 'Chọn tất cả' }))
     expect(screen.getByRole('checkbox', { name: 'Chọn bộ đề DE-one' })).toBeChecked()
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Gửi duyệt (2)' })).not.toBeDisabled(),
+    )
     fireEvent.click(screen.getByRole('button', { name: 'Gửi duyệt (2)' }))
     fireEvent.click(screen.getByRole('button', { name: 'Xác nhận gửi' }))
     await waitFor(() =>
@@ -1322,5 +1339,214 @@ describe('Soạn bộ đề với các tab cố định', () => {
     )
     expect(screen.getByText('Đề xuất không thêm')).toBeInTheDocument()
     expect(screen.getByText('Cân nhắc dùng câu đã có')).toBeInTheDocument()
+  })
+
+  it('Wave 2C: pins slot.bloomLevel in PaperQuestionFields, PaperBankDialog, and AI generateFromClo, and prevents duplicate Phần 1: Phần 1: headings', async () => {
+    const officialBp = {
+      id: 'bp-bloom-v3',
+      courseId: 'course',
+      courseCode: 'PRN231',
+      name: 'Khung Bloom v3',
+      structureKind: 'OFFICIAL' as const,
+      version: 3,
+      parentStructureId: null,
+      totalQuestions: 2,
+      easyCount: 1,
+      mediumCount: 1,
+      hardCount: 0,
+      durationMinutes: 15,
+      requiredSetCount: 2,
+      isActive: true,
+      isReferenced: false,
+      createdBy: 'head',
+      createdAt: '2026-12-01T00:00:00Z',
+      sections: [
+        {
+          id: 'sec-1',
+          orderIndex: 1,
+          title: 'Phần 1: Lý thuyết cốt lõi',
+          description: null,
+          durationMinutes: 7,
+          slots: [
+            {
+              id: 'slot-bloom-pinned',
+              sectionId: 'sec-1',
+              slotOrderInSection: 1,
+              globalOrderIndex: 1,
+              questionTypeId: 'qt-1',
+              questionTypeName: 'Lý thuyết',
+              cloId: 'clo',
+              cloCode: 'CLO1',
+              difficulty: 'easy' as const,
+              bloomLevel: 'Analyze' as const,
+              maxPoints: 5,
+              inputMode: 'VoiceOnly' as const,
+              transcriptBufferSeconds: null,
+              hasFollowUp: false,
+              maxFollowUpQuestions: 0,
+            },
+            {
+              id: 'slot-bloom-open',
+              sectionId: 'sec-1',
+              slotOrderInSection: 2,
+              globalOrderIndex: 2,
+              questionTypeId: 'qt-1',
+              questionTypeName: 'Lý thuyết',
+              cloId: 'clo',
+              cloCode: 'CLO1',
+              difficulty: 'medium' as const,
+              bloomLevel: null,
+              maxPoints: 5,
+              inputMode: 'VoiceOnly' as const,
+              transcriptBufferSeconds: null,
+              hasFollowUp: false,
+              maxFollowUpQuestions: 0,
+            },
+          ],
+        },
+      ],
+    }
+
+    vi.mocked(questionService.getQuestions).mockResolvedValue({
+      items: [
+        { ...summary('bank-analyze', 'easy'), questionTypeId: 'qt-1', bloomLevel: 'Analyze' },
+        { ...summary('bank-remember', 'easy'), questionTypeId: 'qt-1', bloomLevel: 'Remember' },
+      ],
+      totalCount: 2,
+      pageNumber: 1,
+      pageSize: 100,
+      totalPages: 1,
+    })
+    vi.mocked(service.availableQuestions).mockResolvedValue([
+      {
+        questionId: 'bank-analyze',
+        sourceQuestionId: 'bank-analyze',
+        questionTypeId: 'qt-1',
+        usedCount: 0,
+        maxUses: 2,
+        remainingUses: 2,
+        canSelect: true,
+        disabledReason: null,
+      },
+      {
+        questionId: 'bank-remember',
+        sourceQuestionId: 'bank-remember',
+        questionTypeId: 'qt-1',
+        usedCount: 0,
+        maxUses: 2,
+        remainingUses: 2,
+        canSelect: true,
+        disabledReason: null,
+      },
+    ])
+
+    render(
+      <ExamPaperAuthoringDialog
+        preparation={preparation}
+        assignment={assignment}
+        blueprint={blueprint}
+        officialBlueprint={officialBp}
+        questionTypes={[
+          {
+            id: 'qt-1',
+            courseId: 'course',
+            code: 'THEORY',
+            name: 'Lý thuyết',
+            description: null,
+            displayOrder: 1,
+            isActive: true,
+            usageCount: 2,
+            createdBy: 'head',
+            createdAt: '2026-12-01T00:00:00Z',
+            updatedAt: '2026-12-01T00:00:00Z',
+          },
+        ]}
+        clos={clos}
+        onClose={onClose}
+        onSaved={onSaved}
+      />,
+    )
+
+    // No duplicate "Phần 1: Phần 1:" in sidebar or slot header
+    expect(screen.queryByText(/Phần 1:\s*Phần 1/)).toBeNull()
+    expect(screen.getAllByText('Phần 1: Lý thuyết cốt lõi').length).toBeGreaterThanOrEqual(2)
+
+    // Slot 1 pins Analyze -> shows chip and locks Bloom dropdown
+    expect(screen.getByText('Bloom bắt buộc: Analyze')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Bloom câu hỏi' })).toBeDisabled()
+
+    // Open PaperBankDialog on Slot 1: Analyze is selectable; switch filter to all -> Remember is disabled due to Bloom mismatch
+    fireEvent.click(screen.getByRole('button', { name: 'Ngân hàng câu hỏi' }))
+    expect(await screen.findByRole('checkbox', { name: 'Chọn Ngân hàng bank-analyze' })).toBeEnabled()
+    fireEvent.click(screen.getByRole('button', { name: 'Bloom' }))
+    fireEvent.click(await screen.findByRole('option', { name: 'Tất cả Bloom' }))
+    const rememberBox = await screen.findByRole('checkbox', { name: 'Chọn Ngân hàng bank-remember' })
+    expect(rememberBox).toBeDisabled()
+    expect(
+      screen.getByText('Không khớp Loại câu hỏi / CLO / Bloom của các vị trí trong Khung đề'),
+    ).toBeInTheDocument()
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Chọn câu từ ngân hàng' })).getByRole('button', { name: 'Hủy' }))
+
+    // Slot 2 has bloomLevel = null -> Bloom dropdown remains editable
+    fireEvent.click(screen.getByRole('tab', { name: /Câu 2/ }))
+    expect(screen.queryByText(/Bloom bắt buộc:/)).toBeNull()
+    expect(screen.getByRole('button', { name: 'Bloom câu hỏi' })).toBeEnabled()
+
+    // Author Slot 2 manually so only pinned Slot 1 (bloomLevel='Analyze') remains empty -> AI generateFromClo sends targetBloomLevels=['Analyze']
+    fireEvent.change(screen.getByLabelText('Tiêu đề'), { target: { value: 'Câu 2 tự soạn' } })
+    vi.mocked(questionService.generateFromClo).mockResolvedValueOnce({
+      courseId: 'course',
+      courseCode: 'PRN231',
+      source: 'flm_api',
+      generatedCount: 1,
+      questions: [
+        {
+          tempId: 'ai-analyze',
+          cloCode: 'CLO1',
+          title: 'Câu AI Analyze',
+          content: 'Phân tích đánh đổi giữa consistency và availability.',
+          modelAnswer: answer,
+          keyPoints: [],
+          difficulty: 'easy',
+          bloomLevel: 'Analyze',
+          source: 'flm_api',
+          usageScope: 'exam',
+          hasFollowUp: false,
+          followUpPrompt: null,
+          rubric: {
+            name: 'Rubric AI Analyze',
+            totalMaxScore: 10,
+            criteria: [
+              {
+                criterionName: 'Phân tích',
+                description: '',
+                maxScore: 5,
+                weight: 0.5,
+                bloomLevel: 'Analyze',
+                orderIndex: 1,
+              },
+              {
+                criterionName: 'Ví dụ',
+                description: '',
+                maxScore: 5,
+                weight: 0.5,
+                bloomLevel: 'Analyze',
+                orderIndex: 2,
+              },
+            ],
+          },
+        },
+      ],
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Tạo bằng AI (1)' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Tạo 1 câu hỏi' }))
+    await waitFor(() =>
+      expect(questionService.generateFromClo).toHaveBeenCalledWith(
+        expect.objectContaining({
+          numberOfQuestions: 1,
+          targetBloomLevels: ['Analyze'],
+        }),
+      ),
+    )
   })
 })

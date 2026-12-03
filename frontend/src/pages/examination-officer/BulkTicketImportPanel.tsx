@@ -92,6 +92,8 @@ export function BulkTicketImportPanel({
 }: BulkTicketImportPanelProps) {
   const fileInputRef = useRef<HTMLInputElement>(null)
   const previousShiftIdRef = useRef(shiftId)
+  const previewPendingRef = useRef(false)
+  const commitPendingRef = useRef(false)
   const [selectedFile, setSelectedFile] = useState<File | null>(null)
   const [preview, setPreview] = useState<BulkExamTicketImportPreview | null>(null)
   const [attendance, setAttendance] = useState<ShiftAttendanceMonitor | null>(null)
@@ -107,6 +109,8 @@ export function BulkTicketImportPanel({
   useEffect(() => {
     if (previousShiftIdRef.current === shiftId) return
     previousShiftIdRef.current = shiftId
+    previewPendingRef.current = false
+    commitPendingRef.current = false
     setSelectedFile(null)
     setPreview(null)
     setAttendance(null)
@@ -122,7 +126,9 @@ export function BulkTicketImportPanel({
   }
 
   const selectFile = (file: File | undefined) => {
-    if (!file || isPreviewing || isCommitting) return
+    if (!file || previewPendingRef.current || commitPendingRef.current || isPreviewing || isCommitting) {
+      return
+    }
     const extension = file.name.slice(file.name.lastIndexOf('.')).toLowerCase()
     if (!ACCEPTED_EXTENSIONS.includes(extension)) {
       setSelectedFile(null)
@@ -152,13 +158,23 @@ export function BulkTicketImportPanel({
 
   const handleDrop = (event: DragEvent<HTMLDivElement>) => {
     event.preventDefault()
-    if (isPreviewing || isCommitting) return
+    if (previewPendingRef.current || commitPendingRef.current || isPreviewing || isCommitting) return
     selectFile(event.dataTransfer.files?.[0])
   }
 
   const previewFile = async () => {
-    if (!selectedFile || !shiftId || isPreviewing || isCommitting) return
+    if (
+      !selectedFile ||
+      !shiftId ||
+      previewPendingRef.current ||
+      commitPendingRef.current ||
+      isPreviewing ||
+      isCommitting
+    ) {
+      return
+    }
     const targetShiftId = shiftId
+    previewPendingRef.current = true
     setIsPreviewing(true)
     setBusyState(true)
     setShowConfirm(false)
@@ -175,6 +191,7 @@ export function BulkTicketImportPanel({
       setPreview(null)
       setError(userMessage(previewError, 'Không thể kiểm tra tệp danh sách thí sinh.'))
     } finally {
+      previewPendingRef.current = false
       if (previousShiftIdRef.current === targetShiftId) {
         setIsPreviewing(false)
         setBusyState(false)
@@ -183,8 +200,19 @@ export function BulkTicketImportPanel({
   }
 
   const commitImport = async () => {
-    if (!selectedFile || !canCommit || !shiftId || isPreviewing || isCommitting) return
+    if (
+      !selectedFile ||
+      !canCommit ||
+      !shiftId ||
+      previewPendingRef.current ||
+      commitPendingRef.current ||
+      isPreviewing ||
+      isCommitting
+    ) {
+      return
+    }
     const targetShiftId = shiftId
+    commitPendingRef.current = true
     setIsCommitting(true)
     setBusyState(true)
     setError('')
@@ -230,6 +258,7 @@ export function BulkTicketImportPanel({
         setError(userMessage(commitError, 'Không thể xác nhận phát vé hàng loạt.'))
       }
     } finally {
+      commitPendingRef.current = false
       if (previousShiftIdRef.current === targetShiftId) {
         setIsCommitting(false)
         setBusyState(false)
@@ -282,6 +311,31 @@ export function BulkTicketImportPanel({
     }
     return map
   }, [lastCommittedTickets])
+
+  const dedupedGlobalErrors = useMemo(() => {
+    if (!preview) return []
+    const rowIssueMessages = new Set<string>()
+    for (const row of preview.rows) {
+      const messages =
+        row.issues && row.issues.length > 0
+          ? row.issues
+          : (row.errors ?? []).map((issue) => issue.message)
+      for (const msg of messages) {
+        const normalized = msg.trim().toLowerCase()
+        if (normalized) rowIssueMessages.add(normalized)
+      }
+    }
+    const seenGlobal = new Set<string>()
+    return preview.globalErrors.filter((issue) => {
+      if (issue.sourceRow !== null && issue.sourceRow !== undefined) return false
+      const normalized = issue.message.trim().toLowerCase()
+      if (!normalized || rowIssueMessages.has(normalized) || seenGlobal.has(normalized)) {
+        return false
+      }
+      seenGlobal.add(normalized)
+      return true
+    })
+  }, [preview])
 
   const hasAnyError = preview
     ? preview.errorRowCount > 0 ||
@@ -440,7 +494,7 @@ export function BulkTicketImportPanel({
               ['Tổng số dòng hợp lệ', preview.validRowCount],
               [
                 'Tổng số dòng/lỗi không hợp lệ',
-                preview.errorRowCount + preview.globalErrors.length,
+                preview.errorRowCount + dedupedGlobalErrors.length,
               ],
               ['Bộ đề đã bàn giao khả dụng', effectiveAvailableSets],
             ].map(([label, value]) => (
@@ -458,14 +512,17 @@ export function BulkTicketImportPanel({
               reservedSetCodes.length > 0 ? reservedSetCodes.join(', ') : 'Chưa có bộ đề dự kiến'
             }`}
           </div>
-          {preview.globalErrors.length > 0 ? (
-            <div className="mx-5 mb-4 grid gap-2 rounded-xl border border-[#f3c2c8] bg-[#fdecec] p-4 text-sm text-[#a43d4b]">
-              {preview.globalErrors.map((issue, index) => (
+          {dedupedGlobalErrors.length > 0 ? (
+            <div
+              role="alert"
+              className="mx-5 mb-4 grid max-h-48 gap-2 overflow-y-auto rounded-xl border border-[#f3c2c8] bg-[#fdecec] p-4 text-sm text-[#a43d4b]"
+            >
+              {dedupedGlobalErrors.map((issue, index) => (
                 <span key={`${issue.code}-${index}`}>{issueMessage(issue)}</span>
               ))}
             </div>
           ) : null}
-          <div className="overflow-x-auto px-5 pb-5">
+          <div className="max-h-96 overflow-auto px-5 pb-5">
             <table className="w-full min-w-[920px] border-collapse text-left text-sm">
               <thead>
                 <tr className="border-b border-[#cbddeb] text-xs tracking-wide text-[#1E3A5F] uppercase">
