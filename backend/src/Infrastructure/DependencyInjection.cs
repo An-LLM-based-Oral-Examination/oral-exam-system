@@ -24,6 +24,14 @@ public static class DependencyInjection
         if (appealHours <= 0 || appealHours > 8760)
             throw new InvalidOperationException("Appeals:WindowHours must be between 1 and 8760.");
         services.AddSingleton(new OralExamination.Application.Features.Appeals.AppealWindowOptions { Hours = appealHours });
+        var minimumKioskVersion = configuration["KioskSecurity:MinimumSupportedVersion"]?.Trim();
+        if (string.IsNullOrWhiteSpace(minimumKioskVersion))
+            minimumKioskVersion = OralExamination.Application.Features.OfficialExams.Common.KioskSecurityOptions.DefaultMinimumSupportedVersion;
+        services.AddSingleton(new OralExamination.Application.Features.OfficialExams.Common.KioskSecurityOptions
+        {
+            MinimumSupportedVersion = minimumKioskVersion,
+            EnforceMinimumVersion = true
+        });
         var connectionString = configuration.GetConnectionString("DefaultConnection")
             ?? throw new InvalidOperationException(
                 "Connection string 'DefaultConnection' is missing.");
