@@ -54,10 +54,15 @@ public sealed class PasswordLoginCommandHandler : IRequestHandler<PasswordLoginC
 
         var user = await _context.Users
             .AsNoTracking()
-            .FirstOrDefaultAsync(item =>
+            .Where(item =>
                 (item.Username != null && (item.Username.ToLower() == normalizedLower || item.Username.ToLower() == inputLower)) ||
-                (item.Email != null && (item.Email.ToLower() == inputLower || item.Email.ToLower() == normalizedLower)),
-                cancellationToken);
+                (item.Email != null && (item.Email.ToLower() == inputLower || item.Email.ToLower() == normalizedLower)))
+            .OrderBy(item =>
+                item.Email != null && item.Email.ToLower() == inputLower ? 0 :
+                item.Username != null && item.Username.ToLower() == inputLower ? 1 :
+                item.Username != null && item.Username.ToLower() == normalizedLower ? 2 : 3)
+            .ThenBy(item => item.Id)
+            .FirstOrDefaultAsync(cancellationToken);
 
         if (user is null && inputLower.Contains('@'))
         {
@@ -66,12 +71,21 @@ public sealed class PasswordLoginCommandHandler : IRequestHandler<PasswordLoginC
             var domainPart = inputLower[(atIndex + 1)..].Trim();
             if (!string.IsNullOrWhiteSpace(localPart) && domainPart is "fpt.edu.vn" or "fe.edu.vn")
             {
-                user = await _context.Users
+                var feEmail = $"{localPart}@fe.edu.vn";
+                var fptEmail = $"{localPart}@fpt.edu.vn";
+                var fallbackCandidates = await _context.Users
                     .AsNoTracking()
-                    .FirstOrDefaultAsync(item =>
+                    .Where(item =>
                         (item.Username != null && item.Username.ToLower() == localPart) ||
-                        (item.Email != null && (item.Email.ToLower() == $"{localPart}@fe.edu.vn" || item.Email.ToLower() == $"{localPart}@fpt.edu.vn")),
-                        cancellationToken);
+                        (item.Email != null && (item.Email.ToLower() == feEmail || item.Email.ToLower() == fptEmail)))
+                    .OrderBy(item => item.Id)
+                    .Take(2)
+                    .ToListAsync(cancellationToken);
+
+                if (fallbackCandidates.Count == 1)
+                {
+                    user = fallbackCandidates[0];
+                }
             }
         }
 

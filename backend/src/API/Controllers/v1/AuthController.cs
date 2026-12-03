@@ -72,7 +72,7 @@ public class AuthController : ControllerBase
         }
 
         var result = await _sender.Send(new GetCurrentUserQuery(userId), cancellationToken);
-        return result.IsSuccess ? Ok(result.Value) : AuthProblem(result.Error);
+        return result.IsSuccess ? Ok(result.Value) : AuthProblem(result.Error, treatAccountNotFoundAsNotFound: true);
     }
 
     /// <summary>
@@ -507,8 +507,22 @@ public class AuthController : ControllerBase
         return StatusCode(statusCode, problem);
     }
 
-    private IActionResult AuthProblem(string error)
+    private IActionResult AuthProblem(string error, bool treatAccountNotFoundAsNotFound = false)
     {
+        if (treatAccountNotFoundAsNotFound && error == AuthErrors.AccountNotFound)
+        {
+            var notFoundProblem = new ProblemDetails
+            {
+                Status = StatusCodes.Status404NotFound,
+                Title = "Không tìm thấy tài khoản.",
+                Detail = AuthErrors.AccountNotFound,
+                Type = "https://tools.ietf.org/html/rfc7231"
+            };
+            notFoundProblem.Extensions["errorCode"] = "ACCOUNT_NOT_FOUND";
+            notFoundProblem.Extensions["traceId"] = HttpContext?.TraceIdentifier;
+            return StatusCode(StatusCodes.Status404NotFound, notFoundProblem);
+        }
+
         var statusCode = error switch
         {
             AuthErrors.AccountNotFound or AuthErrors.WrongPassword or AuthErrors.PasswordNotSet or AuthErrors.InvalidCredentials => StatusCodes.Status401Unauthorized,

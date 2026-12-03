@@ -260,6 +260,17 @@ public class DeadLetterQueueController : ControllerBase
 
         if (!result.IsSuccess)
         {
+            if (result.Error.StartsWith("SKIPPED:", StringComparison.OrdinalIgnoreCase))
+            {
+                return Ok(new
+                {
+                    id,
+                    dlqId = id,
+                    status = "skipped",
+                    message = result.Error["SKIPPED:".Length..].Trim()
+                });
+            }
+
             if (result.Error.Contains("FORBIDDEN", StringComparison.OrdinalIgnoreCase))
             {
                 return StatusCode(StatusCodes.Status403Forbidden, new ProblemDetails

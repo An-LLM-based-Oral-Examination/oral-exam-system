@@ -418,11 +418,11 @@ public static class FollowUpPromptBuilder
             if (avgFollowUpScore >= originalMainScore)
             {
                 return mainDetails.Count > 1
-                    ? Math.Clamp(mergedSum > 0.0m ? mergedSum : originalMainScore, 0.0m, 10.0m)
+                    ? Math.Clamp(Math.Max(originalMainScore, mergedSum), 0.0m, 10.0m)
                     : Math.Clamp(Math.Max(originalMainScore, followUpEvaluations.Max(e => e.TotalScore)), 0.0m, 10.0m);
             }
 
-            return Math.Clamp(weightedScore, 0.0m, 10.0m);
+            return Math.Clamp(Math.Max(originalMainScore, weightedScore), 0.0m, 10.0m);
         }
 
         if (avgFollowUpScore >= originalMainScore)
@@ -430,9 +430,6 @@ public static class FollowUpPromptBuilder
             return Math.Clamp(Math.Max(originalMainScore, followUpEvaluations.Max(e => e.TotalScore)), 0.0m, 10.0m);
         }
 
-        return Math.Clamp(
-            Math.Round((originalMainScore + followUpEvaluations.Sum(e => e.TotalScore)) / (1 + followUpEvaluations.Count), 2, MidpointRounding.AwayFromZero),
-            0.0m,
-            10.0m);
+        return Math.Clamp(Math.Max(originalMainScore, weightedScore), 0.0m, 10.0m);
     }
 }

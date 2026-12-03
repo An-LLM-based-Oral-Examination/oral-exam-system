@@ -65,10 +65,26 @@ public sealed class PublishGradesCommandHandler : IRequestHandler<PublishGradesC
 
                 // 3. Lấy toàn bộ vé thi của ca thi
                 var tickets = await _context.StudentExamTickets
+                    .AsSplitQuery()
                     .Include(t => t.Student)
+                    .Include(t => t.SessionSet)
+                        .ThenInclude(ss => ss!.ExamSet)
+                            .ThenInclude(es => es.ExamSetQuestions)
+                                .ThenInclude(esq => esq.StructureSlot)
+                    .Include(t => t.SessionSet)
+                        .ThenInclude(ss => ss!.ExamSet)
+                            .ThenInclude(es => es.ExamSetQuestions)
+                                .ThenInclude(esq => esq.ExamQuestion)
+                                    .ThenInclude(q => q.Items)
                     .Include(t => t.LecturerAudit)
                     .Include(t => t.Submissions)
+                        .ThenInclude(submission => submission.QuestionItem)
+                    .Include(t => t.Submissions)
                         .ThenInclude(submission => submission.GradingJob)
+                    .Include(t => t.Submissions)
+                        .ThenInclude(submission => submission.AiEvaluations)
+                            .ThenInclude(eval => eval.Details)
+                                .ThenInclude(detail => detail.Criterion)
                     .Where(t => t.ShiftId == request.ShiftId)
                     .ToListAsync(ct);
 
@@ -104,8 +120,8 @@ public sealed class PublishGradesCommandHandler : IRequestHandler<PublishGradesC
 
                 foreach (var ticket in tickets)
                 {
-                    // Đồng bộ điểm FinalScore nếu còn để trống nhưng đã có AiScore
-                    foreach (var sub in ticket.Submissions)
+                    // Đồng bộ điểm FinalScore nếu còn để trống nhưng đã có AiScore (bỏ qua bản nháp draft)
+                    foreach (var sub in ticket.Submissions.Where(s => !string.Equals(s.GradingStatus, "draft", StringComparison.OrdinalIgnoreCase)))
                     {
                         if (!sub.FinalScore.HasValue && sub.AiScore.HasValue)
                         {
@@ -151,6 +167,7 @@ public sealed class PublishGradesCommandHandler : IRequestHandler<PublishGradesC
     /// <summary>
     /// Kiểm tra xem vé thi của sinh viên đã có điểm hoàn chỉnh hay chưa.
     /// Có điểm khi:
+    /// - Không phải vé bị Kiosk tự khóa do vi phạm chưa có quyết định đình chỉ của Khảo thí (Status == LOCKED &amp;&amp; !IsLocked),
     /// - Đã được giảng viên thẩm định (LecturerAudit có điểm AuditedScore), HOẶC
     /// - Đã có bản nộp câu hỏi và 100% bản nộp đều có điểm (FinalScore hoặc AiScore).
     /// </summary>
@@ -161,13 +178,34 @@ public sealed class PublishGradesCommandHandler : IRequestHandler<PublishGradesC
             return false;
         }
 
+        // Vé bị Kiosk tự khóa do vi phạm quy chế (Status == LOCKED, IsLocked == false) bắt buộc
+        // phải qua xử lý tường minh (SuspendExamTicket -> AUDITED 0đ, hoặc hậu kiểm -> AUDITED) trước khi công bố điểm cả ca.
+        // Vé do Giám khảo khóa điểm tay (LockExamTicket -> Status == LOCKED, IsLocked == true) vẫn hợp lệ (P0-02).
+        if (ticket.Status == ExamTicketStatus.Locked && !ticket.IsLocked)
+        {
+            return false;
+        }
+
+        var nonDraftSubmissions = ticket.Submissions
+            .Where(submission => !string.Equals(submission.GradingStatus, "draft", StringComparison.OrdinalIgnoreCase))
+            .ToList();
+
+        var hasInFlightGradingJob = nonDraftSubmissions.Any(submission =>
+            submission.GradingJob is not null
+            && (string.Equals(submission.GradingJob.Status, "pending", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(submission.GradingJob.Status, "processing", StringComparison.OrdinalIgnoreCase)));
+        if (hasInFlightGradingJob)
+        {
+            return false;
+        }
+
         if (ticket.LecturerAudit != null)
         {
             return IsValidScore(ticket.LecturerAudit.AuditedScore)
                 && !string.IsNullOrWhiteSpace(ticket.LecturerAudit.OverrideReason);
         }
 
-        if (ticket.Submissions.Any() && ticket.Submissions.All(submission =>
+        if (nonDraftSubmissions.Any() && nonDraftSubmissions.All(submission =>
                 submission.GradingStatus is "ai_graded" or "audited"
                 && submission.GradingJob?.Status is null or "completed"
                 && IsValidScore(submission.FinalScore ?? submission.AiScore)))

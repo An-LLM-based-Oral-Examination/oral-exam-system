@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.Threading;
 using System.Threading.Tasks;
@@ -20,6 +21,21 @@ public sealed record UpdateSystemConfigCommand(
 public sealed class UpdateSystemConfigCommandHandler
     : IRequestHandler<UpdateSystemConfigCommand, Result<SystemConfigItemDto>>
 {
+    private const int MaxKeyLength = 100;
+    private const int MaxValueLength = 500;
+
+    private static readonly Dictionary<string, string> AllowedCanonicalKeys = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["MaxPracticeQuestionsPerSession"] = "MaxPracticeQuestionsPerSession",
+        ["MinMixedPracticeQuestions"] = "MinMixedPracticeQuestions",
+        ["MaxMixedPracticeQuestions"] = "MaxMixedPracticeQuestions",
+        ["TranscriptBufferSeconds"] = "TranscriptBufferSeconds",
+        ["MaxPracticeFollowUpQuestions"] = "MaxPracticeFollowUpQuestions",
+        ["SessionInactivityTimeoutMinutes"] = "SessionInactivityTimeoutMinutes",
+        ["max_mock_exams_per_day"] = "max_mock_exams_per_day",
+        ["MaxMockExamsPerDay"] = "max_mock_exams_per_day"
+    };
+
     private readonly IApplicationDbContext _context;
 
     public UpdateSystemConfigCommandHandler(IApplicationDbContext context)
@@ -37,8 +53,26 @@ public sealed class UpdateSystemConfigCommandHandler
                 "VALIDATION: Khóa cấu hình (Key) và giá trị (Value) không được để trống.");
         }
 
-        var key = request.Key.Trim();
+        var rawKey = request.Key.Trim();
         var value = request.Value.Trim();
+
+        if (rawKey.Length > MaxKeyLength)
+        {
+            return Result<SystemConfigItemDto>.Failure(
+                $"VALIDATION: Khóa cấu hình (Key) không được vượt quá {MaxKeyLength} ký tự.");
+        }
+
+        if (value.Length > MaxValueLength)
+        {
+            return Result<SystemConfigItemDto>.Failure(
+                $"VALIDATION: Giá trị cấu hình (Value) không được vượt quá {MaxValueLength} ký tự.");
+        }
+
+        if (!AllowedCanonicalKeys.TryGetValue(rawKey, out var key))
+        {
+            return Result<SystemConfigItemDto>.Failure(
+                $"VALIDATION: Khóa cấu hình '{rawKey}' không nằm trong danh sách cấu hình được hỗ trợ.");
+        }
 
         var validationError = ValidateConfigInvariant(key, value);
         if (validationError is not null)
@@ -46,7 +80,40 @@ public sealed class UpdateSystemConfigCommandHandler
             return Result<SystemConfigItemDto>.Failure($"VALIDATION: {validationError}");
         }
 
-        if (key == "MinMixedPracticeQuestions" && int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var minQ)) { var maxCfg = await _context.SystemConfigs.AsNoTracking().FirstOrDefaultAsync(c => c.Key == "MaxMixedPracticeQuestions", cancellationToken); var maxExisting = maxCfg != null && int.TryParse(maxCfg.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsedMax) ? parsedMax : 10; if (minQ > maxExisting) return Result<SystemConfigItemDto>.Failure($"VALIDATION: MinMixedPracticeQuestions ({minQ}) không được lớn hơn MaxMixedPracticeQuestions hiện tại ({maxExisting})."); } else if (key == "MaxMixedPracticeQuestions" && int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var maxQ)) { var minCfg = await _context.SystemConfigs.AsNoTracking().FirstOrDefaultAsync(c => c.Key == "MinMixedPracticeQuestions", cancellationToken); var minExisting = minCfg != null && int.TryParse(minCfg.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsedMin) ? parsedMin : 3; if (maxQ < minExisting) return Result<SystemConfigItemDto>.Failure($"VALIDATION: MaxMixedPracticeQuestions ({maxQ}) không được nhỏ hơn MinMixedPracticeQuestions hiện tại ({minExisting})."); } var config = await _context.SystemConfigs
+        if (key == "MinMixedPracticeQuestions" &&
+            int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var minQ))
+        {
+            var maxCfg = await _context.SystemConfigs
+                .AsNoTracking()
+                .FirstOrDefaultAsync(c => c.Key == "MaxMixedPracticeQuestions", cancellationToken);
+            var maxExisting = maxCfg is not null &&
+                int.TryParse(maxCfg.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsedMax)
+                ? parsedMax
+                : 10;
+            if (minQ > maxExisting)
+            {
+                return Result<SystemConfigItemDto>.Failure(
+                    $"VALIDATION: MinMixedPracticeQuestions ({minQ}) không được lớn hơn MaxMixedPracticeQuestions hiện tại ({maxExisting}).");
+            }
+        }
+        else if (key == "MaxMixedPracticeQuestions" &&
+            int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var maxQ))
+        {
+            var minCfg = await _context.SystemConfigs
+                .AsNoTracking()
+                .FirstOrDefaultAsync(c => c.Key == "MinMixedPracticeQuestions", cancellationToken);
+            var minExisting = minCfg is not null &&
+                int.TryParse(minCfg.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsedMin)
+                ? parsedMin
+                : 3;
+            if (maxQ < minExisting)
+            {
+                return Result<SystemConfigItemDto>.Failure(
+                    $"VALIDATION: MaxMixedPracticeQuestions ({maxQ}) không được nhỏ hơn MinMixedPracticeQuestions hiện tại ({minExisting}).");
+            }
+        }
+
+        var config = await _context.SystemConfigs
             .FirstOrDefaultAsync(c => c.Key == key, cancellationToken);
 
         var now = DateTime.UtcNow;
@@ -67,9 +134,11 @@ public sealed class UpdateSystemConfigCommandHandler
         else
         {
             config.Value = value;
-            if (!string.IsNullOrWhiteSpace(request.Description))
+            if (request.Description is not null)
             {
-                config.Description = request.Description.Trim();
+                config.Description = string.IsNullOrWhiteSpace(request.Description)
+                    ? null
+                    : request.Description.Trim();
             }
             config.UpdatedAt = now;
         }

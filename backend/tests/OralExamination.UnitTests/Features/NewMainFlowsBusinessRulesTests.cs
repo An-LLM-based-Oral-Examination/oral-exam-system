@@ -154,7 +154,6 @@ public class NewMainFlowsBusinessRulesTests
         {
             StudentId = student.Id,
             CourseId = course.Id,
-            ExamSetId = examSet.Id,
             HasFollowUp = true,
             ExpiresAt = DateTime.UtcNow.AddMinutes(30)
         };
@@ -170,39 +169,109 @@ public class NewMainFlowsBusinessRulesTests
 
     #region R4: Quản Trị Kỳ Thi & Cấu Hình Môn Thi Của Trưởng Bộ Môn (MF-04)
 
-    [Fact(DisplayName = "R4-01: OfficialExamSession hỗ trợ Trưởng Bộ Môn cấu hình Follow-up, InputMode và BufferSeconds")]
+    [Fact(DisplayName = "R4-01: OfficialExamSession liên kết ExamStructureSlot hỗ trợ Trưởng Bộ Môn cấu hình Follow-up, InputMode và BufferSeconds theo từng slot")]
     public async Task OfficialExamSession_Supports_DepartmentHead_Configurations()
     {
         using var context = CreateDbContext();
         var deptHead = new User { Id = Guid.NewGuid(), Email = "dept_head@fpt.edu.vn", FullName = "Dept Head", Role = "department_head" };
         var course = new Course { Id = Guid.NewGuid(), Code = "SWD392", Name = "Architecture", SemesterId = Guid.NewGuid() };
-        var structure = new ExamStructure { Id = Guid.NewGuid(), CourseId = course.Id, CreatedBy = deptHead.Id, Name = "Structure Main", TotalQuestions = 3 };
+        var questionType = new CourseQuestionType
+        {
+            Id = Guid.NewGuid(),
+            CourseId = course.Id,
+            Code = "ORAL_STD",
+            Name = "Vấn đáp chuẩn",
+            DisplayOrder = 1,
+            IsActive = true,
+            CreatedBy = deptHead.Id
+        };
+        var structure = new ExamStructure
+        {
+            Id = Guid.NewGuid(),
+            CourseId = course.Id,
+            CreatedBy = deptHead.Id,
+            Name = "Structure Main",
+            StructureKind = ExamStructureKind.Official,
+            TotalQuestions = 2,
+            DurationMinutes = 20
+        };
+        var section = new ExamStructureSection
+        {
+            Id = Guid.NewGuid(),
+            StructureId = structure.Id,
+            OrderIndex = 1,
+            Title = "Phần 1",
+            DurationMinutes = 20
+        };
+        var voiceOnlySlot = new ExamStructureSlot
+        {
+            Id = Guid.NewGuid(),
+            SectionId = section.Id,
+            StructureId = structure.Id,
+            SlotOrderInSection = 1,
+            GlobalOrderIndex = 1,
+            QuestionTypeId = questionType.Id,
+            Difficulty = QuestionDifficulty.Medium,
+            BloomLevel = BloomLevel.Apply,
+            MaxPoints = 5m,
+            InputMode = ExamInputMode.VoiceOnly,
+            TranscriptBufferSeconds = null,
+            HasFollowUp = true,
+            MaxFollowUpQuestions = 2
+        };
+        var transcriptEditSlot = new ExamStructureSlot
+        {
+            Id = Guid.NewGuid(),
+            SectionId = section.Id,
+            StructureId = structure.Id,
+            SlotOrderInSection = 2,
+            GlobalOrderIndex = 2,
+            QuestionTypeId = questionType.Id,
+            Difficulty = QuestionDifficulty.Hard,
+            BloomLevel = BloomLevel.Analyze,
+            MaxPoints = 5m,
+            InputMode = ExamInputMode.VoiceWithTranscriptEdit,
+            TranscriptBufferSeconds = 90,
+            HasFollowUp = false,
+            MaxFollowUpQuestions = 0
+        };
         context.Users.Add(deptHead);
         context.Courses.Add(course);
+        context.CourseQuestionTypes.Add(questionType);
         context.ExamStructures.Add(structure);
+        context.ExamStructureSections.Add(section);
+        context.ExamStructureSlots.AddRange(voiceOnlySlot, transcriptEditSlot);
         await context.SaveChangesAsync();
 
         var officialSession = new OfficialExamSession
         {
             CourseId = course.Id,
+            SemesterId = course.SemesterId,
             ExamStructureId = structure.Id,
             Title = "Kỳ thi Kết thúc môn FA26 - PRN231",
             ExamDate = DateOnly.FromDateTime(DateTime.Today),
-            HasFollowUp = true,
-            MaxFollowUpQuestions = 2,
-            ExamInputMode = ExamInputMode.VoiceOnly,
-            TranscriptBufferSeconds = 90,
             CreatedBy = deptHead.Id
         };
         context.OfficialExamSessions.Add(officialSession);
         await context.SaveChangesAsync();
 
-        var savedSession = await context.OfficialExamSessions.Include(s => s.CreatedByUser).FirstOrDefaultAsync(s => s.Id == officialSession.Id);
+        var savedSession = await context.OfficialExamSessions
+            .Include(s => s.CreatedByUser)
+            .Include(s => s.ExamStructure!)
+                .ThenInclude(st => st.Slots)
+            .FirstOrDefaultAsync(s => s.Id == officialSession.Id);
         savedSession.Should().NotBeNull();
-        savedSession!.HasFollowUp.Should().BeTrue();
-        savedSession.MaxFollowUpQuestions.Should().Be(2);
-        savedSession.ExamInputMode.Should().Be(ExamInputMode.VoiceOnly);
-        savedSession.TranscriptBufferSeconds.Should().Be(90);
+        savedSession!.ExamStructure.Should().NotBeNull();
+        var orderedSlots = savedSession.ExamStructure!.Slots.OrderBy(s => s.GlobalOrderIndex).ToList();
+        orderedSlots.Should().HaveCount(2);
+        orderedSlots[0].InputMode.Should().Be(ExamInputMode.VoiceOnly);
+        orderedSlots[0].TranscriptBufferSeconds.Should().BeNull();
+        orderedSlots[0].HasFollowUp.Should().BeTrue();
+        orderedSlots[0].MaxFollowUpQuestions.Should().Be(2);
+        orderedSlots[1].InputMode.Should().Be(ExamInputMode.VoiceWithTranscriptEdit);
+        orderedSlots[1].TranscriptBufferSeconds.Should().Be(90);
+        orderedSlots[1].HasFollowUp.Should().BeFalse();
+        orderedSlots[1].MaxFollowUpQuestions.Should().Be(0);
         savedSession.CreatedByUser.Should().NotBeNull();
         savedSession.CreatedByUser!.Role.Should().Be("department_head");
     }

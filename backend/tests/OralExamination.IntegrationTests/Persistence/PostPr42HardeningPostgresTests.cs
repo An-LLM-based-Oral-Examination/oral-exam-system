@@ -180,14 +180,19 @@ public sealed class PostPr42HardeningPostgresTests(PostgresFixture fixture)
         set02!.SetCode.Should().Be("PRN231-SET02");
 
         var ticketMai = await verify.StudentExamTickets.AsNoTracking()
+            .Include(t => t.SessionSet)
             .FirstOrDefaultAsync(t => t.Id == DevelopmentDataSeeder.TicketMaiId);
         ticketMai.Should().NotBeNull();
-        ticketMai!.ExamSetId.Should().Be(DevelopmentDataSeeder.ExamSetPrn231Set02Id);
+        ticketMai!.SessionSet.Should().NotBeNull();
+        ticketMai.SessionSet!.ExamSetId.Should().Be(DevelopmentDataSeeder.ExamSetPrn231Set02Id);
 
         var readyTicketThanh = await verify.StudentExamTickets.AsNoTracking()
+            .Include(t => t.SessionSet)
             .FirstOrDefaultAsync(t => t.Id == DevelopmentDataSeeder.TicketReadyToTestThanhId);
         readyTicketThanh.Should().NotBeNull();
-        readyTicketThanh!.ExamSetId.Should().Be(DevelopmentDataSeeder.ExamSetPrn231Set02Id);
+        readyTicketThanh!.SessionSet.Should().NotBeNull();
+        readyTicketThanh.SessionSet!.ExamSetId.Should().Be(DevelopmentDataSeeder.ExamSetPrn231Set04Id);
+        readyTicketThanh.SessionSet!.ExamSetId.Should().NotBe(ticketMai.SessionSet!.ExamSetId);
 
         var submissionsCount = await verify.ExamQuestionSubmissions.AsNoTracking()
             .CountAsync(s => s.TicketId == DevelopmentDataSeeder.TicketHoangId || s.TicketId == DevelopmentDataSeeder.TicketMaiId);

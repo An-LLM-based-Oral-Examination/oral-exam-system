@@ -1195,22 +1195,51 @@ public sealed class SubmitMockExamAnswerCommandHandler
         return Math.Clamp(configured, 1, 5);
     }
 
-    private static bool IsTransientSttOutage(Exception exception, CancellationToken callerToken)
+    private static bool IsTransientSttOutage(Exception? exception, CancellationToken callerToken)
     {
+        if (exception is null)
+        {
+            return false;
+        }
+
         if (exception is OperationCanceledException && callerToken.IsCancellationRequested)
         {
             return false;
         }
 
-        return exception switch
+        if (exception is AggregateException aggregateException)
         {
-            TimeoutException => true,
-            TaskCanceledException => true,
-            System.Net.Http.HttpRequestException httpEx => httpEx.StatusCode is null
+            foreach (var inner in aggregateException.InnerExceptions)
+            {
+                if (IsTransientSttOutage(inner, callerToken))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        if (exception is TimeoutException
+            or TaskCanceledException
+            or System.IO.IOException
+            or System.Net.Sockets.SocketException)
+        {
+            return true;
+        }
+
+        if (exception is System.Net.Http.HttpRequestException httpEx)
+        {
+            if (httpEx.StatusCode is null
                 or System.Net.HttpStatusCode.RequestTimeout
                 or System.Net.HttpStatusCode.TooManyRequests
-                or >= System.Net.HttpStatusCode.InternalServerError,
-            _ => false
-        };
+                or >= System.Net.HttpStatusCode.InternalServerError)
+            {
+                return true;
+            }
+        }
+
+        return exception.InnerException is not null
+            && IsTransientSttOutage(exception.InnerException, callerToken);
     }
 }

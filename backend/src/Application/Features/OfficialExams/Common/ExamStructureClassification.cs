@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Domain.Entities;
+using OralExamination.Domain.Enums;
 
 namespace OralExamination.Application.Features.OfficialExams.Common;
 
@@ -29,29 +30,20 @@ public static class ExamStructureBounds
 }
 
 /// <summary>
-/// Nguồn sự thật duy nhất phân tách Cấu trúc Thi thử (Mock Exam) và Cấu trúc Đợt thi chính thức (Official Exam).
-/// Một ExamStructure là cấu trúc Thi thử khi và chỉ khi KHÔNG gắn bất kỳ thực thể Official nào
-/// (ExamStructureClos, OfficialExamSessions, ExamAuthoringAssignments, ExamSets).
+/// Nguồn sự thật duy nhất phân tách Cấu trúc Thi thử (MOCK) và Khung Đề Thi Thật (OFFICIAL)
+/// trực tiếp qua cột StructureKind (Q9 isolation — 0% subquery).
 /// </summary>
 public static class ExamStructureClassification
 {
     public static IQueryable<ExamStructure> WhereMockOnly(
         this IQueryable<ExamStructure> query,
         IApplicationDbContext context) =>
-        query.Where(s =>
-            !context.ExamStructureClos.Any(c => c.StructureId == s.Id)
-            && !context.OfficialExamSessions.Any(o => o.ExamStructureId == s.Id)
-            && !context.ExamAuthoringAssignments.Any(a => a.StructureId == s.Id)
-            && !context.ExamSets.Any(e => e.StructureId == s.Id));
+        query.Where(s => s.StructureKind == ExamStructureKind.Mock);
 
     public static IQueryable<ExamStructure> WhereOfficialOnly(
         this IQueryable<ExamStructure> query,
         IApplicationDbContext context) =>
-        query.Where(s =>
-            context.ExamStructureClos.Any(c => c.StructureId == s.Id)
-            || context.OfficialExamSessions.Any(o => o.ExamStructureId == s.Id)
-            || context.ExamAuthoringAssignments.Any(a => a.StructureId == s.Id)
-            || context.ExamSets.Any(e => e.StructureId == s.Id));
+        query.Where(s => s.StructureKind == ExamStructureKind.Official);
 
     public static Task<bool> IsOfficialStructureAsync(
         IApplicationDbContext context,
@@ -59,7 +51,5 @@ public static class ExamStructureClassification
         CancellationToken cancellationToken = default) =>
         context.ExamStructures
             .AsNoTracking()
-            .Where(s => s.Id == structureId)
-            .WhereOfficialOnly(context)
-            .AnyAsync(cancellationToken);
+            .AnyAsync(s => s.Id == structureId && s.StructureKind == ExamStructureKind.Official, cancellationToken);
 }

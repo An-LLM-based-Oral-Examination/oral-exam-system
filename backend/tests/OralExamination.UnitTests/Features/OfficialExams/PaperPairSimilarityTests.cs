@@ -21,13 +21,31 @@ public sealed class PaperPairSimilarityTests
             semester ??= Semester;
             if (Db.Entry(semester).State == EntityState.Detached) Db.Semesters.Add(semester);
             var session = new OfficialExamSession { CourseId = courseId ?? CourseId, Semester = semester, SemesterId = semester.Id, Title = code + " exam", Status = sessionStatus };
-            var set = new ExamSet { CourseId = session.CourseId, StructureId = Guid.NewGuid(), Session = session, SessionId = session.Id,
+            var set = new ExamSet { CourseId = session.CourseId, StructureId = Guid.NewGuid(),
                 SetCode = code, Status = status, IsSampleSet = sample, IsActive = active };
             set.ExamSetQuestions = titles.Select((title, i) => {
                 var q = new ExamQuestion { CourseId = set.CourseId, Title = title, Content = title, RubricId = Guid.NewGuid() };
                 return new ExamSetQuestion { ExamSet = set, ExamSetId = set.Id, ExamQuestion = q, ExamQuestionId = q.Id, OrderIndex = i + 1 };
             }).ToList();
+            Db.OfficialExamSessions.Add(session);
             Db.ExamSets.Add(set);
+            if (status == ExamSetStatus.Official && !sample && active)
+            {
+                Db.OfficialExamSessionSets.Add(new OfficialExamSessionSet
+                {
+                    Session = session,
+                    SessionId = session.Id,
+                    Semester = semester,
+                    SemesterId = semester.Id,
+                    CourseId = set.CourseId,
+                    ExamSet = set,
+                    ExamSetId = set.Id,
+                    StructureId = set.StructureId,
+                    SourceType = SessionSetSourceType.FromBank,
+                    HandedOverBy = Guid.NewGuid(),
+                    HandedOverAt = DateTime.UtcNow
+                });
+            }
             return set;
         }
         public ValueTask DisposeAsync() => Db.DisposeAsync();
@@ -89,24 +107,35 @@ public sealed class PaperPairSimilarityTests
     }
 
     [Fact]
-    public async Task ScopeExcludesPendingSamplesInactiveOtherCoursesOldAndCancelledSessions()
+    public async Task ScopeExcludesPendingSamplesInactiveOtherCoursesAndDropsCancelledSessionMetadata()
     {
         await using var s = new Scenario();
         var current = s.Add("CURRENT", ["alpha"], ExamSetStatus.Draft);
         var previous = new Semester { Code = "SU26", Name = "Summer", StartDate = new(2026, 5, 1), EndDate = new(2026, 8, 31) };
-        var old = new Semester { Code = "SP26", Name = "Spring", StartDate = new(2026, 1, 1), EndDate = new(2026, 4, 30) };
-        var cancelled = new Semester { Code = "CANCEL", Name = "Cancelled", StartDate = new(2026, 8, 2), EndDate = new(2026, 8, 31) };
         var expected = s.Add("PREVIOUS", ["beta"], semester: previous);
-        s.Add("OLD", ["alpha"], semester: old);
-        s.Add("CANCEL", ["alpha"], semester: cancelled, sessionStatus: "cancelled");
         s.Add("PENDING", ["alpha"], ExamSetStatus.SubmittedForReview);
         s.Add("SAMPLE", ["alpha"], sample: true);
         s.Add("INACTIVE", ["alpha"], active: false);
         s.Add("FOREIGN", ["alpha"], courseId: Guid.NewGuid());
         await s.Db.SaveChangesAsync();
+
         var report = await ExamSimilarityRules.Report(s.Db, current.Id, default);
         report.ComparedPaper!.ExamSetId.Should().Be(expected.Id);
+        report.ComparedPaper.SemesterCode.Should().Be("SU26");
         report.SimilarityPercent.Should().BeLessThan(100);
+
+        // v3 course-bank scope: bộ đề OFFICIAL từng bàn giao vào kỳ đã hủy vẫn nằm trong ngân hàng môn,
+        // nhưng metadata kỳ đã hủy bị loại trừ nên fallback về "BANK" / "Ngân hàng Bộ Đề".
+        var cancelled = new Semester { Code = "CANCEL", Name = "Cancelled", StartDate = new(2026, 8, 2), EndDate = new(2026, 8, 31) };
+        var bankSetWithCancelledHandover = s.Add("CANCEL", ["alpha"], semester: cancelled, sessionStatus: "cancelled");
+        await s.Db.SaveChangesAsync();
+
+        var bankReport = await ExamSimilarityRules.Report(s.Db, current.Id, default);
+        bankReport.ComparedPaper!.ExamSetId.Should().Be(bankSetWithCancelledHandover.Id);
+        bankReport.ComparedPaper.SessionId.Should().Be(Guid.Empty);
+        bankReport.ComparedPaper.SemesterCode.Should().Be("BANK");
+        bankReport.ComparedPaper.SessionTitle.Should().Be("Ngân hàng Bộ Đề");
+        bankReport.SimilarityPercent.Should().Be(100);
     }
 
     [Fact]

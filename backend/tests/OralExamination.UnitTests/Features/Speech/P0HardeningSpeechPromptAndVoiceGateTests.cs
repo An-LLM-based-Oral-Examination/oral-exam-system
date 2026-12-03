@@ -116,7 +116,6 @@ public sealed class P0HardeningSpeechPromptAndVoiceGateTests
             Id = Guid.NewGuid(),
             StudentId = studentId,
             CourseId = courseId,
-            ExamSetId = Guid.NewGuid(),
             StartedAt = DateTime.UtcNow.AddMinutes(-5),
             ExpiresAt = DateTime.UtcNow.AddMinutes(25),
             Status = "in_progress"

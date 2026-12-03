@@ -62,6 +62,7 @@ public sealed class CommitSessionCandidateImportCommandHandler(IApplicationDbCon
 
         var nowUtc = DateTime.UtcNow;
         IReadOnlyList<Guid> toInsert;
+        int importedCount;
 
         if (eval.Mode == CandidateRosterImportMode.Replace)
         {
@@ -69,16 +70,34 @@ public sealed class CommitSessionCandidateImportCommandHandler(IApplicationDbCon
                 .Where(c => c.SessionId == eval.SessionId)
                 .ToListAsync(cancellationToken);
 
-            if (existingCandidates.Count > 0)
+            var validStudentSet = eval.ValidStudentIds.ToHashSet();
+            var toRemove = existingCandidates
+                .Where(c => !validStudentSet.Contains(c.StudentId))
+                .ToList();
+            var keptByStudentId = existingCandidates
+                .Where(c => validStudentSet.Contains(c.StudentId))
+                .ToDictionary(c => c.StudentId);
+
+            if (toRemove.Count > 0)
             {
-                context.OfficialExamCandidates.RemoveRange(existingCandidates);
+                context.OfficialExamCandidates.RemoveRange(toRemove);
             }
 
-            toInsert = eval.ValidStudentIds;
+            foreach (var kept in keptByStudentId.Values)
+            {
+                kept.ImportedBy = request.ActorUserId;
+                kept.ImportedAt = nowUtc;
+            }
+
+            toInsert = eval.ValidStudentIds
+                .Where(studentId => !keptByStudentId.ContainsKey(studentId))
+                .ToList();
+            importedCount = eval.ValidStudentIds.Count;
         }
         else
         {
             toInsert = eval.NetNewStudentIds;
+            importedCount = toInsert.Count;
         }
 
         if (toInsert.Count > 0)
@@ -109,7 +128,7 @@ public sealed class CommitSessionCandidateImportCommandHandler(IApplicationDbCon
                 sessionId = eval.SessionId,
                 examAttemptType = eval.ExamAttemptType,
                 mode = eval.Mode,
-                importedCount = toInsert.Count,
+                importedCount,
                 totalCandidateCount,
                 duplicateCount = eval.Preview.DuplicateCount
             }),
@@ -122,7 +141,7 @@ public sealed class CommitSessionCandidateImportCommandHandler(IApplicationDbCon
             eval.SessionId,
             eval.ExamAttemptType,
             eval.Mode,
-            toInsert.Count,
+            importedCount,
             totalCandidateCount,
             recommendedTotalRooms,
             nowUtc));

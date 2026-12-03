@@ -13,4 +13,5 @@ public sealed record CreateQuestionAudioUploadAuthorizationCommand(
     string? ExpectedSha256Base64,
     string? DeviceId,
     string? KioskSessionToken,
-    DateTime AtUtc) : IRequest<Result<OfficialExamAudioUploadAuthorizationResponse>>;
+    DateTime AtUtc,
+    Guid? QuestionItemId = null) : IRequest<Result<OfficialExamAudioUploadAuthorizationResponse>>;

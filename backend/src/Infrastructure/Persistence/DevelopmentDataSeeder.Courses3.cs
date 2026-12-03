@@ -383,9 +383,9 @@ public static partial class DevelopmentDataSeeder
                     context.InClassExamShifts.Add(shift);
                 }
             }
-            else
+            else if (!shift.IsLocked)
             {
-                // Self-healing: if dev sample shift exists but was closed, finalized or expired, reset to IN_PROGRESS
+                // Self-healing: chỉ khôi phục ca thi mẫu chưa bị niêm phong khóa một chiều (tránh OneWayLockException khi khởi động lại)
                 shift.Status = "IN_PROGRESS";
                 shift.StartTime = shiftStart;
                 shift.EndTime = shiftEnd;
@@ -394,7 +394,7 @@ public static partial class DevelopmentDataSeeder
                 shift.UpdatedAt = nowUtc;
             }
 
-            if (existingClasses.Any(c => c.Id == classId && c.IsActive))
+            if (existingClasses.Any(c => c.Id == classId && c.IsActive) && (shift is null || !shift.IsLocked))
             {
                 var staticPwd = await context.InClassShiftPasswords
                     .FirstOrDefaultAsync(p => p.ShiftId == shiftId && p.PlainCode == "123456", cancellationToken);
@@ -422,7 +422,7 @@ public static partial class DevelopmentDataSeeder
 
         var seededShiftIds = shiftSeeds.Select(item => item.ShiftId).ToArray();
         var shiftsMissingDuration = await context.InClassExamShifts
-            .Where(shift => seededShiftIds.Contains(shift.Id) && shift.ExamDurationMinutes == null)
+            .Where(shift => seededShiftIds.Contains(shift.Id) && !shift.IsLocked && shift.ExamDurationMinutes == null)
             .ToListAsync(cancellationToken);
         foreach (var shift in shiftsMissingDuration)
         {

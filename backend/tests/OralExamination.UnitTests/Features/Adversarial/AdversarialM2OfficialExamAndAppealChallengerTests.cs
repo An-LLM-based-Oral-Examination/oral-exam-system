@@ -120,6 +120,7 @@ public class AdversarialM2OfficialExamAndAppealChallengerTests
         {
             Id = Guid.NewGuid(),
             CourseId = course.Id,
+            SemesterId = semester.Id,
             Title = "Kỳ thi Lab Đối Kháng",
             ExamDate = new DateOnly(2026, 10, 10),
             Status = "published"
@@ -239,6 +240,7 @@ public class AdversarialM2OfficialExamAndAppealChallengerTests
         {
             Id = command.SessionId,
             CourseId = Guid.NewGuid(),
+            SemesterId = Guid.NewGuid(),
             Title = "Kỳ thi Lab",
             ExamDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(1))
         };
@@ -287,6 +289,7 @@ public class AdversarialM2OfficialExamAndAppealChallengerTests
         {
             Id = Guid.NewGuid(),
             CourseId = Guid.NewGuid(),
+            SemesterId = Guid.NewGuid(),
             Title = "Kỳ thi Lab",
             ExamDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(1))
         };
@@ -334,6 +337,7 @@ public class AdversarialM2OfficialExamAndAppealChallengerTests
         {
             Id = Guid.NewGuid(),
             CourseId = Guid.NewGuid(),
+            SemesterId = Guid.NewGuid(),
             Title = "Kỳ thi Thi Thật",
             ExamDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(2))
         };
@@ -460,6 +464,7 @@ public class AdversarialM2OfficialExamAndAppealChallengerTests
         {
             Id = Guid.NewGuid(),
             CourseId = courseId,
+            SemesterId = Guid.NewGuid(),
             Title = "Kỳ thi Lab",
             ExamDate = new DateOnly(2026, 10, 10)
         };
@@ -563,6 +568,7 @@ public class AdversarialM2OfficialExamAndAppealChallengerTests
         {
             Id = Guid.NewGuid(),
             CourseId = courseId,
+            SemesterId = Guid.NewGuid(),
             Title = "Kỳ thi Quá Tải",
             ExamDate = new DateOnly(2026, 10, 10)
         };

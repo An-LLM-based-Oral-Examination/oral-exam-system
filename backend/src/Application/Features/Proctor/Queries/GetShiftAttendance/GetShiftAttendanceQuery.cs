@@ -46,7 +46,8 @@ public sealed class GetShiftAttendanceQueryHandler
             .AsNoTracking()
             .Include(t => t.Student)
             .Include(t => t.LecturerAudit)
-            .Include(t => t.ExamSet)
+            .Include(t => t.SessionSet)
+                .ThenInclude(ss => ss!.ExamSet)
             .Where(t => t.ShiftId == shift.Id)
             .ToListAsync(cancellationToken);
 
@@ -121,13 +122,14 @@ public sealed class GetShiftAttendanceQueryHandler
                     FullName = ticket.Student?.FullName,
                     IpAddress = ticket.IpAddress,
                     Status = ticket.Status,
+                    IsLocked = ticket.IsLocked,
                     IsCheckedIn = isCheckedIn,
                     IsSuspended = isSuspended,
                     SuspensionReason = isSuspended ? resolvedSuspReason : null,
                     CheckedInAt = isCheckedIn ? ticket.CheckedInAt : null,
                     SubmittedAt = ticket.SubmittedAt,
-                    ExamSetId = ticket.ExamSetId,
-                    ExamSetCode = ticket.ExamSet?.SetCode,
+                    ExamSetId = ticket.SessionSet?.ExamSetId,
+                    ExamSetCode = ticket.SessionSet?.ExamSet?.SetCode,
                     DeviceId = ticket.DeviceId,
                     DeviceLockedAt = ticket.DeviceLockedAt,
                     DeviceUnlockCount = ticket.DeviceUnlockCount,

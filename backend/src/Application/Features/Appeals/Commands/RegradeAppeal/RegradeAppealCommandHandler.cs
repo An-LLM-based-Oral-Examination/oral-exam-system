@@ -55,7 +55,7 @@ public sealed class RegradeAppealCommandHandler(IApplicationDbContext context)
         // Quy định R2: Giảng viên chấm lại chỉ nhập ProposedScore và ReviewNotes.
         // TUYỆT ĐỐI KHÔNG tự ý set Approved và KHÔNG tự ý ghi đè LecturerAudit.AuditedScore.
         var previousStatus = appeal.Status;
-        appeal.ProposedScore = request.NewScore;
+        appeal.ProposedScore = Math.Round(request.NewScore, 2, MidpointRounding.AwayFromZero);
         appeal.ReviewNotes = request.ReviewNotes.Trim();
         appeal.Status = AppealStatus.RegradedByLecturer;
         appeal.UpdatedAt = DateTime.UtcNow;

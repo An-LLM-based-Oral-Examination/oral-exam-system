@@ -510,13 +510,14 @@ public class ResilientSpeechServicesTests
         }
     }
 
-    [Fact(DisplayName = "16. Phương án 1 (STT-A): Khi Speech:PrimarySttProvider = Gemini thì ưu tiên gemini-3.5-transcribe (audioTranscriptionConfig + customVocabulary) và tự động fallback sang CloudflareWhisper khi lỗi")]
+    [Fact(DisplayName = "16. Phương án 1 (STT-A): Khi Speech:PrimarySttProvider = Gemini + Gemini:SttApiUrl = gemini-3.5-transcribe thì dùng audioTranscriptionConfig + customVocabulary và tự động fallback sang CloudflareWhisper khi lỗi")]
     public async Task TranscribeDetailedAsync_WhenConfiguredForGeminiPrimary_UsesGemini35TranscribeFirstAndFallsBackToWhisper()
     {
         var config = BuildConfig(new Dictionary<string, string?>
         {
             ["Speech:PrimarySttProvider"] = "Gemini",
             ["Gemini:ApiKey"] = "AQ.Ab8RN6L_PrimaryKey",
+            ["Gemini:SttApiUrl"] = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-transcribe:generateContent",
             ["Cloudflare:AccountId"] = "cf-acc-fallback",
             ["Cloudflare:ApiToken"] = "cf-token-fallback"
         });
@@ -653,8 +654,8 @@ public class ResilientSpeechServicesTests
         capturedPayload.Should().NotContain("Hãy đọc rõ ràng câu hỏi", "Gemini TTS đọc nguyên văn parts[].text nên cấm nhét lời nhắc vào text");
     }
 
-    [Fact(DisplayName = "18. GeminiSpeechToTextService: Không bị biến Gemini__ApiUrl (gemini-3.6-flash) ghi đè mất ưu tiên của gemini-3.5-transcribe")]
-    public async Task GeminiSpeechToTextService_WhenGeminiApiUrlIsTextModel_StillPrioritizesGemini35Transcribe()
+    [Fact(DisplayName = "18. GeminiSpeechToTextService: Không bị biến Gemini__ApiUrl (gemini-3.6-flash) ghi đè mất model STT mặc định gemini-flash-lite-latest (và không gọi model 404 gemini-3.5-transcribe)")]
+    public async Task GeminiSpeechToTextService_WhenGeminiApiUrlIsTextModel_StillPrioritizesDefaultMultimodalSttModel()
     {
         var config = BuildConfig(new Dictionary<string, string?>
         {
@@ -679,7 +680,9 @@ public class ResilientSpeechServicesTests
         var result = await service.TranscribeDetailedAsync(stream, "01_SE170123.webm");
 
         firstCalledUrl.Should().NotBeNull();
-        firstCalledUrl.Should().Contain("gemini-3.5-transcribe:generateContent");
+        firstCalledUrl.Should().Contain("gemini-flash-lite-latest:generateContent");
+        firstCalledUrl.Should().NotContain("gemini-3.5-transcribe");
+        firstCalledUrl.Should().NotContain("gemini-3.6-flash");
         result.Text.Should().Contain("Clean Architecture");
     }
 
@@ -1581,7 +1584,6 @@ public class ResilientSpeechServicesTests
             Id = Guid.NewGuid(),
             StudentId = studentId,
             CourseId = courseId,
-            ExamSetId = Guid.NewGuid(),
             StartedAt = DateTime.UtcNow.AddMinutes(-5),
             ExpiresAt = DateTime.UtcNow.AddMinutes(25),
             Status = "in_progress"
@@ -1944,7 +1946,6 @@ public class ResilientSpeechServicesTests
             Id = Guid.NewGuid(),
             StudentId = studentId,
             CourseId = courseId,
-            ExamSetId = Guid.NewGuid(),
             StartedAt = DateTime.UtcNow.AddMinutes(-30),
             ExpiresAt = DateTime.UtcNow.AddMinutes(-5), // Đã quá giờ do sinh viên bị mất mạng/tắt máy
             Status = "in_progress",

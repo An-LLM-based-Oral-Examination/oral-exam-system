@@ -8,6 +8,7 @@ using Microsoft.EntityFrameworkCore;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
 using OralExamination.Application.Features.OfficialExams.Commands;
+using OralExamination.Application.Features.OfficialExams.Common;
 using OralExamination.Application.Features.OfficialExams.DTOs;
 using OralExamination.Domain.Enums;
 
@@ -77,29 +78,49 @@ public sealed class GetAntiCheatLogsQueryHandler(IApplicationDbContext context)
                 l.ViolationCount,
                 l.OccurredAt,
                 TicketStatus = l.Ticket.Status,
-                TicketIsLocked = l.Ticket.IsLocked
+                TicketIsLocked = l.Ticket.IsLocked,
+                TicketLastDeviceUnlockedAt = l.Ticket.LastDeviceUnlockedAt
             })
             .ToListAsync(cancellationToken);
 
-        var logs = rawLogs
-            .Select(l => new ExamAntiCheatLogDto
+        var unlockCutoffByTicket = new Dictionary<Guid, DateTime?>();
+        foreach (var entry in rawLogs)
+        {
+            if (!unlockCutoffByTicket.ContainsKey(entry.TicketId))
             {
-                Id = l.Id,
-                ClientEventId = l.ClientEventId ?? l.Id.ToString("D"),
-                TicketId = l.TicketId,
-                ShiftId = l.ShiftId,
-                StudentId = l.StudentId,
-                StudentCode = l.StudentCode,
-                StudentName = l.StudentName,
-                EventType = l.EventType,
-                Severity = l.Severity,
-                Details = l.Details,
-                ViolationCount = l.ViolationCount,
-                IsLocked = l.TicketIsLocked || string.Equals(l.TicketStatus, ExamTicketStatus.Locked, StringComparison.Ordinal),
-                MaxViolations = OfficialExamRules.MaxAllowedWindowBlurs,
-                LockThreshold = OfficialExamRules.WindowBlurLockThreshold,
-                RemainingStrikes = Math.Max(0, OfficialExamRules.WindowBlurLockThreshold - l.ViolationCount),
-                OccurredAt = l.OccurredAt
+                unlockCutoffByTicket[entry.TicketId] = entry.TicketLastDeviceUnlockedAt;
+            }
+        }
+
+        var activeBlurByTicket = await OfficialExamAntiCheatHelper.CountActiveWindowBlursByTicketsAsync(
+            context,
+            unlockCutoffByTicket.Keys.ToArray(),
+            unlockCutoffByTicket,
+            cancellationToken);
+
+        var logs = rawLogs
+            .Select(l =>
+            {
+                var activeBlurCount = activeBlurByTicket.GetValueOrDefault(l.TicketId, 0);
+                return new ExamAntiCheatLogDto
+                {
+                    Id = l.Id,
+                    ClientEventId = l.ClientEventId ?? l.Id.ToString("D"),
+                    TicketId = l.TicketId,
+                    ShiftId = l.ShiftId,
+                    StudentId = l.StudentId,
+                    StudentCode = l.StudentCode,
+                    StudentName = l.StudentName,
+                    EventType = l.EventType,
+                    Severity = l.Severity,
+                    Details = l.Details,
+                    ViolationCount = l.ViolationCount,
+                    IsLocked = l.TicketIsLocked || string.Equals(l.TicketStatus, ExamTicketStatus.Locked, StringComparison.Ordinal),
+                    MaxViolations = OfficialExamRules.MaxAllowedWindowBlurs,
+                    LockThreshold = OfficialExamRules.WindowBlurLockThreshold,
+                    RemainingStrikes = Math.Max(0, OfficialExamRules.WindowBlurLockThreshold - activeBlurCount),
+                    OccurredAt = l.OccurredAt
+                };
             })
             .ToList();
 

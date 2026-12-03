@@ -272,7 +272,18 @@ public sealed class P0HardeningBolaRbacAndClassJoinTests
             OrderIndex = 1,
             IsActive = true
         };
+        var questionTypeA = new CourseQuestionType
+        {
+            Id = Guid.NewGuid(),
+            CourseId = courseA.Id,
+            Code = "THEORY",
+            Name = "Lý thuyết",
+            DisplayOrder = 1,
+            IsActive = true,
+            CreatedBy = headA.Id
+        };
         db.CourseClos.Add(cloA);
+        db.CourseQuestionTypes.Add(questionTypeA);
         await db.SaveChangesAsync();
 
         // 3. Head A tạo hợp lệ trong Course A thuộc quyền quản lý của mình
@@ -292,7 +303,8 @@ public sealed class P0HardeningBolaRbacAndClassJoinTests
             Rubric: BuildValidRubricDraft(),
             ApprovedBy: headA.Id,
             CloId: cloA.Id,
-            ActorUserId: headA.Id), CancellationToken.None);
+            ActorUserId: headA.Id,
+            QuestionTypeId: questionTypeA.Id), CancellationToken.None);
 
         validHeadResult.IsSuccess.Should().BeTrue();
         var created = await db.ExamQuestions.AsNoTracking().FirstAsync(q => q.Id == validHeadResult.Value);
@@ -430,7 +442,9 @@ public sealed class P0HardeningBolaRbacAndClassJoinTests
             CourseId = course.Id,
             CreatedBy = head.Id,
             Name = "FE Structure",
+            StructureKind = ExamStructureKind.Official,
             TotalQuestions = 1,
+            MediumCount = 1,
             DurationMinutes = 15,
             IsActive = true
         };
@@ -445,6 +459,7 @@ public sealed class P0HardeningBolaRbacAndClassJoinTests
             SampleAnswer = new string('E', 60),
             ApprovalStatus = ApprovalStatus.SubmittedForReview,
             SubmittedBy = lecturer.Id,
+            IsPaperCopy = true,
             IsActive = true
         };
         var selfCreatedSet = new ExamSet
@@ -938,8 +953,8 @@ public sealed class P0HardeningBolaRbacAndClassJoinTests
             SubmittedBy = lecturerB.Id, IsActive = false
         };
 
-        var sessionA = new OfficialExamSession { Id = Guid.NewGuid(), CourseId = courseA.Id, ExamStructureId = Guid.NewGuid(), Title = "FE PRN231", ExamDate = DateOnly.FromDateTime(DateTime.UtcNow) };
-        var sessionB = new OfficialExamSession { Id = Guid.NewGuid(), CourseId = courseB.Id, ExamStructureId = Guid.NewGuid(), Title = "FE AIL303", ExamDate = DateOnly.FromDateTime(DateTime.UtcNow) };
+        var sessionA = new OfficialExamSession { Id = Guid.NewGuid(), CourseId = courseA.Id, SemesterId = Guid.NewGuid(), ExamStructureId = Guid.NewGuid(), Title = "FE PRN231", ExamDate = DateOnly.FromDateTime(DateTime.UtcNow) };
+        var sessionB = new OfficialExamSession { Id = Guid.NewGuid(), CourseId = courseB.Id, SemesterId = Guid.NewGuid(), ExamStructureId = Guid.NewGuid(), Title = "FE AIL303", ExamDate = DateOnly.FromDateTime(DateTime.UtcNow) };
         var shiftA = new RealExamSessionShift { Id = Guid.NewGuid(), SessionId = sessionA.Id, ExaminerUserId = lecturerA.Id, ShiftName = "Ca A", RoomLab = "Lab 1", StartTime = DateTime.UtcNow.AddHours(-1), EndTime = DateTime.UtcNow.AddHours(1) };
         var shiftB = new RealExamSessionShift { Id = Guid.NewGuid(), SessionId = sessionB.Id, ExaminerUserId = lecturerB.Id, ShiftName = "Ca B", RoomLab = "Lab 2", StartTime = DateTime.UtcNow.AddHours(-1), EndTime = DateTime.UtcNow.AddHours(1) };
         var ticketA = new StudentExamTicket { Id = Guid.NewGuid(), ShiftId = shiftA.Id, StudentId = student.Id, SeatNumber = 1, Status = ExamTicketStatus.Published };

@@ -31,7 +31,7 @@ namespace OralExamination.UnitTests.Features.OfficialExams;
 
 public sealed class OfficialExamByodDeviceLockTests
 {
-    private static readonly DateTime InsideShift = new(2026, 11, 20, 8, 30, 0, DateTimeKind.Utc);
+    private static readonly DateTime InsideShift = DateTime.UtcNow;
     private const string LaptopA = "DESKTOP-KIOSK-LAPTOP-A-0001";
     private const string LaptopB = "DESKTOP-KIOSK-LAPTOP-B-0002";
 
@@ -63,10 +63,7 @@ public sealed class OfficialExamByodDeviceLockTests
             ExamStructureId = structure.Id,
             ExamAttemptType = OfficialExamAttemptType.FinalExam,
             Title = "FE SWD392",
-            ExamDate = new DateOnly(2026, 11, 20),
-            ExamInputMode = ExamInputMode.VoiceWithTranscriptEdit,
-            HasFollowUp = true,
-            MaxFollowUpQuestions = 2,
+            ExamDate = DateOnly.FromDateTime(InsideShift),
             Status = "scheduled",
             CreatedBy = officer.Id
         };
@@ -76,8 +73,8 @@ public sealed class OfficialExamByodDeviceLockTests
             SessionId = session.Id,
             ShiftName = "Ca 1",
             RoomLab = "Lab 301",
-            StartTime = new DateTime(2026, 11, 20, 8, 0, 0, DateTimeKind.Utc),
-            EndTime = new DateTime(2026, 11, 20, 10, 0, 0, DateTimeKind.Utc),
+            StartTime = InsideShift.AddMinutes(-30),
+            EndTime = InsideShift.AddMinutes(90),
             ProctorUserId = proctor.Id,
             Status = ExamShiftWindow.InProgress,
             IsExamPublished = true,
@@ -85,8 +82,10 @@ public sealed class OfficialExamByodDeviceLockTests
         };
         var rubric = new Rubric { Id = Guid.NewGuid(), CourseId = course.Id, Name = "R1", TotalMaxScore = 10m };
         var q1 = new ExamQuestion { Id = Guid.NewGuid(), CourseId = course.Id, RubricId = rubric.Id, Title = "Q1", Content = "Explain Clean Architecture", ApprovalStatus = "APPROVED", IsActive = true };
-        var set1 = new ExamSet { Id = Guid.NewGuid(), CourseId = course.Id, StructureId = structure.Id, SetCode = "SET-01", Status = ExamSetStatus.HandedOver, IsActive = true };
-        var set2 = new ExamSet { Id = Guid.NewGuid(), CourseId = course.Id, StructureId = structure.Id, SetCode = "SET-02", Status = ExamSetStatus.HandedOver, IsActive = true };
+        var set1 = new ExamSet { Id = Guid.NewGuid(), CourseId = course.Id, StructureId = structure.Id, SetCode = "SET-01", Status = ExamSetStatus.Official, IsActive = true };
+        var set2 = new ExamSet { Id = Guid.NewGuid(), CourseId = course.Id, StructureId = structure.Id, SetCode = "SET-02", Status = ExamSetStatus.Official, IsActive = true };
+        var sessionSet1 = new OfficialExamSessionSet { Id = Guid.NewGuid(), SessionId = session.Id, SemesterId = semester.Id, CourseId = course.Id, ExamSetId = set1.Id, StructureId = structure.Id, SourceType = SessionSetSourceType.FromBank, HandedOverBy = officer.Id, HandedOverAt = DateTime.UtcNow };
+        var sessionSet2 = new OfficialExamSessionSet { Id = Guid.NewGuid(), SessionId = session.Id, SemesterId = semester.Id, CourseId = course.Id, ExamSetId = set2.Id, StructureId = structure.Id, SourceType = SessionSetSourceType.FromBank, HandedOverBy = officer.Id, HandedOverAt = DateTime.UtcNow };
         context.Semesters.Add(semester);
         context.Courses.Add(course);
         context.ExamStructures.Add(structure);
@@ -95,12 +94,13 @@ public sealed class OfficialExamByodDeviceLockTests
         context.Rubrics.Add(rubric);
         context.ExamQuestions.Add(q1);
         context.ExamSets.AddRange(set1, set2);
+        context.OfficialExamSessionSets.AddRange(sessionSet1, sessionSet2);
         context.ExamSetQuestions.AddRange(
             new ExamSetQuestion { Id = Guid.NewGuid(), ExamSetId = set1.Id, ExamQuestionId = q1.Id, OrderIndex = 1 },
             new ExamSetQuestion { Id = Guid.NewGuid(), ExamSetId = set2.Id, ExamQuestionId = q1.Id, OrderIndex = 1 });
 
-        var ticket1 = new StudentExamTicket { Id = Guid.NewGuid(), ShiftId = shift.Id, StudentId = student1.Id, ExamSetId = set1.Id, SeatNumber = 1, Status = ExamTicketStatus.Scheduled };
-        var ticket2 = new StudentExamTicket { Id = Guid.NewGuid(), ShiftId = shift.Id, StudentId = student2.Id, ExamSetId = set2.Id, SeatNumber = 2, Status = ExamTicketStatus.Scheduled };
+        var ticket1 = new StudentExamTicket { Id = Guid.NewGuid(), ShiftId = shift.Id, StudentId = student1.Id, SessionSetId = sessionSet1.Id, SeatNumber = 1, Status = ExamTicketStatus.Scheduled };
+        var ticket2 = new StudentExamTicket { Id = Guid.NewGuid(), ShiftId = shift.Id, StudentId = student2.Id, SessionSetId = sessionSet2.Id, SeatNumber = 2, Status = ExamTicketStatus.Scheduled };
         context.StudentExamTickets.AddRange(ticket1, ticket2);
 
         await context.SaveChangesAsync();
@@ -390,8 +390,12 @@ public sealed class OfficialExamByodDeviceLockTests
     {
         await using var context = CreateDbContext();
         var (officer, _, student1, _, _, ticket1, _) = await SeedByodShiftAsync(context);
+        var examSetId = await context.OfficialExamSessionSets
+            .Where(ss => ss.Id == ticket1.SessionSetId)
+            .Select(ss => ss.ExamSetId)
+            .SingleAsync();
         var q1Id = await context.ExamSetQuestions
-            .Where(esq => esq.ExamSetId == ticket1.ExamSetId)
+            .Where(esq => esq.ExamSetId == examSetId)
             .Select(esq => esq.ExamQuestionId)
             .SingleAsync();
 

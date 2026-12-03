@@ -33,13 +33,27 @@ public sealed class WorkflowNotificationsAndManualSeatTests
         var program = new AcademicProgram { Code = "SE", Name = "Software Engineering", DepartmentHeadUserId = head.Id, IsActive = true };
         var course = new Course { Code = "SWD392", Name = "Software Architecture", SemesterId = semester.Id, AcademicProgramId = program.Id, DepartmentHeadUserId = head.Id, IsActive = true };
         var clo = new CourseClo { CourseId = course.Id, CloCode = "CLO1", Description = "Design architecture", BloomLevel = "Apply", IsActive = true };
+        var questionType = new CourseQuestionType { CourseId = course.Id, Code = "ORAL", Name = "Vấn đáp chuẩn", IsActive = true, CreatedBy = head.Id };
         var session = new OfficialExamSession { CourseId = course.Id, SemesterId = semester.Id, Title = "SWD392 · Thi lần 1", ExamDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(10)), Status = "scheduled" };
+        var shift = new RealExamSessionShift
+        {
+            SessionId = session.Id,
+            ShiftName = "Ca 1",
+            RoomLab = "Lab 201",
+            StartTime = DateTime.UtcNow.AddDays(10),
+            EndTime = DateTime.UtcNow.AddDays(10).AddHours(2),
+            ProctorUserId = officer.Id,
+            MaxSeats = 24,
+            Status = "scheduled"
+        };
         db.Users.AddRange(officer, head, lecturer);
         db.Semesters.Add(semester);
         db.AcademicPrograms.Add(program);
         db.Courses.Add(course);
         db.CourseClos.Add(clo);
+        db.CourseQuestionTypes.Add(questionType);
         db.OfficialExamSessions.Add(session);
+        db.RealExamSessionShifts.Add(shift);
         db.CourseLecturers.Add(new CourseLecturer { CourseId = course.Id, SemesterId = semester.Id, LecturerUserId = lecturer.Id, AssignedByUserId = head.Id, IsActive = true });
         await db.SaveChangesAsync();
 
@@ -96,6 +110,7 @@ public sealed class WorkflowNotificationsAndManualSeatTests
         {
             CourseId = course.Id,
             CloId = clo.Id,
+            QuestionTypeId = questionType.Id,
             Title = "Clean Architecture Layers",
             Content = "Giải thích 4 tầng Clean Architecture và chiều phụ thuộc.",
             Difficulty = "medium",
@@ -109,7 +124,6 @@ public sealed class WorkflowNotificationsAndManualSeatTests
         var examSet = new ExamSet
         {
             CourseId = course.Id,
-            SessionId = session.Id,
             StructureId = structureId,
             AssignmentId = assignment.Id,
             CreatedBy = lecturer.Id,
@@ -354,9 +368,45 @@ public sealed class WorkflowNotificationsAndManualSeatTests
         var semester = new Semester { Code = "FA26", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = new DateOnly(2026, 12, 31), IsActive = true };
         var program = new AcademicProgram { Code = "SE", Name = "SE", DepartmentHeadUserId = head.Id, IsActive = true };
         var course = new Course { Code = "SWD392", Name = "Architecture", SemesterId = semester.Id, AcademicProgramId = program.Id, DepartmentHeadUserId = head.Id, IsActive = true };
-        var session = new OfficialExamSession { CourseId = course.Id, SemesterId = semester.Id, Title = "SWD392 · Thi lại", ExamDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(10)), Status = "scheduled" };
-        var structure = new ExamStructure { CourseId = course.Id, CreatedBy = head.Id, Name = "Struct", TotalQuestions = 1, DurationMinutes = 30, MediumCount = 1, RequiredSetCount = 1 };
+        var session = new OfficialExamSession
+        {
+            CourseId = course.Id,
+            SemesterId = semester.Id,
+            Title = "SWD392 · Thi lại",
+            ExamDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(10)),
+            Status = "scheduled",
+            RequiredSetCount = 1,
+            ReusePercent = 30,
+            PreparationDeadline = DateTime.UtcNow.AddDays(5),
+            PreparationRequestedBy = inactiveOfficer.Id,
+            PreparationRequestedAt = DateTime.UtcNow
+        };
+        var questionType = new CourseQuestionType { CourseId = course.Id, Code = "ORAL", Name = "Vấn đáp chuẩn", IsActive = true, CreatedBy = head.Id };
+        var structure = new ExamStructure
+        {
+            CourseId = course.Id,
+            CreatedBy = head.Id,
+            Name = "Struct",
+            StructureKind = ExamStructureKind.Official,
+            TotalQuestions = 1,
+            DurationMinutes = 30,
+            MediumCount = 1,
+            RequiredSetCount = 1,
+            IsActive = true
+        };
         var clo = new CourseClo { CourseId = course.Id, CloCode = "CLO1", Description = "Design", BloomLevel = "Apply", IsActive = true };
+        var section = new ExamStructureSection { StructureId = structure.Id, OrderIndex = 1, Title = "Phần 1", DurationMinutes = 30 };
+        var slot = new ExamStructureSlot
+        {
+            SectionId = section.Id,
+            StructureId = structure.Id,
+            SlotOrderInSection = 1,
+            GlobalOrderIndex = 1,
+            QuestionTypeId = questionType.Id,
+            CloId = clo.Id,
+            Difficulty = "medium",
+            MaxPoints = 10.00m
+        };
         var rubric = new Rubric
         {
             CourseId = course.Id, Name = "R", Criteria =
@@ -367,16 +417,15 @@ public sealed class WorkflowNotificationsAndManualSeatTests
         };
         var question = new ExamQuestion
         {
-            CourseId = course.Id, CloId = clo.Id, Title = "Q1", Content = "Content", Difficulty = "medium",
+            CourseId = course.Id, CloId = clo.Id, QuestionTypeId = questionType.Id, Title = "Q1", Content = "Content", Difficulty = "medium",
             BloomLevel = "Apply", SampleAnswer = new string('X', 60), ApprovalStatus = ApprovalStatus.Approved,
             SubmittedBy = lecturer.Id, RubricId = rubric.Id, IsActive = true
         };
         session.ExamStructureId = structure.Id;
-        var prep = new ExamPreparation { SessionId = session.Id, RequiredSetCount = 1, Deadline = DateTime.UtcNow.AddDays(5), RequestedBy = inactiveOfficer.Id };
-        var assignment = new ExamAuthoringAssignment { PreparationId = prep.Id, StructureId = structure.Id, LecturerId = lecturer.Id, AssignedBy = head.Id, SetCount = 1, Deadline = DateTime.UtcNow.AddDays(3) };
+        var assignment = new ExamAuthoringAssignment { CourseId = course.Id, SessionId = session.Id, StructureId = structure.Id, LecturerId = lecturer.Id, AssignedBy = head.Id, SetCount = 1, Deadline = DateTime.UtcNow.AddDays(3) };
         var examSet = new ExamSet
         {
-            CourseId = course.Id, SessionId = session.Id, StructureId = structure.Id, AssignmentId = assignment.Id,
+            CourseId = course.Id, StructureId = structure.Id, AssignmentId = assignment.Id,
             CreatedBy = lecturer.Id, SetCode = "DE-FB", Status = ExamSetStatus.Draft, IsActive = true
         };
         db.Users.AddRange(inactiveOfficer, activeOfficer, head, lecturer);
@@ -384,11 +433,12 @@ public sealed class WorkflowNotificationsAndManualSeatTests
         db.AcademicPrograms.Add(program);
         db.Courses.Add(course);
         db.CourseClos.Add(clo);
+        db.CourseQuestionTypes.Add(questionType);
         db.CourseLecturers.Add(new CourseLecturer { CourseId = course.Id, SemesterId = semester.Id, LecturerUserId = lecturer.Id, AssignedByUserId = head.Id, IsActive = true });
         db.ExamStructures.Add(structure);
-        db.ExamStructureClos.Add(new ExamStructureClo { StructureId = structure.Id, CloId = clo.Id });
+        db.ExamStructureSections.Add(section);
+        db.ExamStructureSlots.Add(slot);
         db.OfficialExamSessions.Add(session);
-        db.ExamPreparations.Add(prep);
         db.ExamAuthoringAssignments.Add(assignment);
         db.Rubrics.Add(rubric);
         db.ExamQuestions.Add(question);

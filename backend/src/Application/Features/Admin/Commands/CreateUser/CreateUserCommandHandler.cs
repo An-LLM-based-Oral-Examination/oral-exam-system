@@ -6,6 +6,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
+using OralExamination.Application.Common.Auth;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
 using OralExamination.Application.Features.Admin.DTOs;
@@ -53,9 +54,14 @@ public sealed partial class CreateUserCommandHandler(
             return Result<AdminUserItemDto>.Failure("VALIDATION: Họ và tên phải có độ dài từ 2 đến 150 ký tự.");
         }
 
-        if (string.IsNullOrWhiteSpace(request.Password) || request.Password.Length < 8)
+        if (string.IsNullOrWhiteSpace(request.Password) || request.Password.Length < AuthTokenDefaults.PasswordMinimumLength)
         {
-            return Result<AdminUserItemDto>.Failure("VALIDATION: Mật khẩu phải có độ dài tối thiểu 8 ký tự.");
+            return Result<AdminUserItemDto>.Failure($"VALIDATION: Mật khẩu phải có độ dài tối thiểu {AuthTokenDefaults.PasswordMinimumLength} ký tự.");
+        }
+
+        if (request.Password.Length > AuthTokenDefaults.PasswordMaximumLength)
+        {
+            return Result<AdminUserItemDto>.Failure($"VALIDATION: Mật khẩu không được vượt quá {AuthTokenDefaults.PasswordMaximumLength} ký tự.");
         }
 
         var emailExists = await context.Users

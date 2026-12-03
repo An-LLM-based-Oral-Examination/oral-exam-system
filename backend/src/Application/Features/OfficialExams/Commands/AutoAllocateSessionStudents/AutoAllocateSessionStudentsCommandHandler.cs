@@ -70,14 +70,30 @@ public sealed class AutoAllocateSessionStudentsCommandHandler(
             return Result<AutoAllocateSessionStudentsResponse>.Failure($"NOT_FOUND: {OfficialExamErrors.SessionNotFound}");
         }
 
-        if (string.Equals(session.Status, "concluded", StringComparison.OrdinalIgnoreCase))
+        var normalizedSessionStatus = session.Status?.Trim().ToLowerInvariant() ?? "scheduled";
+        if (normalizedSessionStatus is "concluded" or "cancelled" or "grading" or "auditing")
         {
             return Result<AutoAllocateSessionStudentsResponse>.Failure(
-                "CONFLICT: Không thể phân bổ sinh viên cho kỳ thi đã kết thúc.");
+                "CONFLICT: Không thể phân bổ sinh viên cho kỳ thi đã kết thúc, đã hủy hoặc đang trong giai đoạn chấm/hậu kiểm.");
         }
 
-        var eligibleStudentIds = await OfficialExamSchedulingHelper.GetImportedCandidateStudentIdsAsync(
-            context, session.Id, cancellationToken);
+        var candidates = await context.OfficialExamCandidates
+            .AsNoTracking()
+            .Where(c => c.SessionId == session.Id)
+            .Select(c => new { c.Id, c.StudentId })
+            .ToListAsync(cancellationToken);
+        var candidateStudentIds = candidates.Select(c => c.StudentId).Distinct().ToList();
+        var activeStudentIdSet = candidateStudentIds.Count == 0
+            ? new HashSet<Guid>()
+            : (await context.Users
+                .AsNoTracking()
+                .Where(u => candidateStudentIds.Contains(u.Id) && u.IsActive && u.Role == UserRole.Student)
+                .Select(u => u.Id)
+                .ToListAsync(cancellationToken))
+                .ToHashSet();
+        var activeCandidates = candidates.Where(c => activeStudentIdSet.Contains(c.StudentId)).ToList();
+        var candidateIdByStudentId = activeCandidates.ToDictionary(c => c.StudentId, c => c.Id);
+        var eligibleStudentIds = activeCandidates.Select(c => c.StudentId).Distinct().ToList();
 
         if (eligibleStudentIds.Count == 0)
         {
@@ -104,7 +120,7 @@ public sealed class AutoAllocateSessionStudentsCommandHandler(
                     ticket.ShiftId,
                     ticket.StudentId,
                     ticket.SeatNumber,
-                    ticket.ExamSetId
+                    ticket.SessionSetId
                 })
                 .ToListAsync(cancellationToken);
 
@@ -143,9 +159,9 @@ public sealed class AutoAllocateSessionStudentsCommandHandler(
             var occupiedSeats = roomTickets is null
                 ? new HashSet<int>()
                 : roomTickets.Select(item => item.SeatNumber).ToHashSet();
-            var usedExamSetIds = roomTickets is null
+            var usedSessionSetIds = roomTickets is null
                 ? new HashSet<Guid>()
-                : roomTickets.Where(item => item.ExamSetId.HasValue).Select(item => item.ExamSetId!.Value).ToHashSet();
+                : roomTickets.Where(item => item.SessionSetId.HasValue).Select(item => item.SessionSetId!.Value).ToHashSet();
 
             var availableSeats = Enumerable.Range(1, effectiveMaxSeats)
                 .Where(seat => !occupiedSeats.Contains(seat))
@@ -160,7 +176,7 @@ public sealed class AutoAllocateSessionStudentsCommandHandler(
                 EndTime = shift.EndTime,
                 AssignedBefore = roomTickets?.Count ?? 0,
                 AvailableSeatNumbers = availableSeats,
-                ExistingExamSetIds = usedExamSetIds
+                ExistingExamSetIds = usedSessionSetIds
             });
         }
 
@@ -176,35 +192,18 @@ public sealed class AutoAllocateSessionStudentsCommandHandler(
         OfficialExamSchedulingHelper.ShuffleInPlace(unallocatedStudents, _randomGenerator);
         var groupPlans = OfficialExamSchedulingHelper.AllocateAcrossShiftGroups(roomSlots, unallocatedStudents.Count);
 
-        var candidateExamSets = new List<Guid>();
+        var candidateSessionSetIds = new List<Guid>();
         if (request.AssignHandedOverExamSets)
         {
-            var candidateSetsQuery = context.ExamSets
-                .AsNoTracking()
-                .Where(set =>
-                    set.IsActive
-                    && !set.IsSampleSet
-                    && set.Status == ExamSetStatus.HandedOver
-                    && set.CourseId == session.CourseId
-                    && (set.SessionId == session.Id || !set.SessionId.HasValue && !context.ExamPreparations.Any(p => p.SessionId == session.Id)));
-
-            if (session.ExamStructureId.HasValue && session.ExamStructureId.Value != Guid.Empty)
-            {
-                candidateSetsQuery = candidateSetsQuery.Where(
-                    set => set.StructureId == session.ExamStructureId.Value);
-            }
-
-            candidateExamSets = await candidateSetsQuery
-                .OrderBy(set => set.HandedOverAt)
-                .ThenBy(set => set.Id)
-                .Select(set => set.Id)
-                .ToListAsync(cancellationToken);
+            var activeSessionSets = await OfficialExamHandedOverSetResolver.GetActiveSessionSetsAsync(
+                context, session.Id, cancellationToken);
+            candidateSessionSetIds = activeSessionSets.Select(ss => ss.Id).ToList();
 
             foreach (var group in groupPlans)
             {
                 foreach (var room in group.Rooms.Where(item => item.AssignedNow > 0))
                 {
-                    var availableSetsInRoomCount = candidateExamSets.Count(setId => !room.ExistingExamSetIds.Contains(setId));
+                    var availableSetsInRoomCount = candidateSessionSetIds.Count(setId => !room.ExistingExamSetIds.Contains(setId));
                     if (availableSetsInRoomCount < room.AssignedNow)
                     {
                         return Result<AutoAllocateSessionStudentsResponse>.Failure(
@@ -229,27 +228,28 @@ public sealed class AutoAllocateSessionStudentsCommandHandler(
                         continue;
                     }
 
-                    List<Guid>? shuffledRoomExamSets = null;
+                    List<Guid>? shuffledRoomSessionSets = null;
                     if (request.AssignHandedOverExamSets)
                     {
-                        shuffledRoomExamSets = candidateExamSets
+                        shuffledRoomSessionSets = candidateSessionSetIds
                             .Where(setId => !room.ExistingExamSetIds.Contains(setId))
                             .ToList();
-                        OfficialExamSchedulingHelper.ShuffleInPlace(shuffledRoomExamSets, _randomGenerator);
+                        OfficialExamSchedulingHelper.ShuffleInPlace(shuffledRoomSessionSets, _randomGenerator);
                     }
 
                     for (var index = 0; index < room.AssignedNow; index++)
                     {
                         var studentId = unallocatedStudents[studentCursor++];
                         var seatNumber = room.AvailableSeatNumbers[index];
-                        var examSetId = shuffledRoomExamSets is not null ? shuffledRoomExamSets[index] : (Guid?)null;
+                        var sessionSetId = shuffledRoomSessionSets is not null ? shuffledRoomSessionSets[index] : (Guid?)null;
 
                         newTickets.Add(new StudentExamTicket
                         {
                             Id = Guid.NewGuid(),
                             ShiftId = room.ShiftId,
                             StudentId = studentId,
-                            ExamSetId = examSetId,
+                            CandidateId = candidateIdByStudentId[studentId],
+                            SessionSetId = sessionSetId,
                             SeatNumber = seatNumber,
                             IpAddress = null,
                             Status = ExamTicketStatus.Scheduled,

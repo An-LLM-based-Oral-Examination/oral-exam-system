@@ -64,13 +64,14 @@ public sealed class ActivateInClassShiftCommandHandler(
                 new ActivateInClassShiftResponse(shift.Id, shift.ShiftName, shift.Status));
         }
 
-        if (shift.IsLocked || shift.Status is "FINALIZED" or "CLOSED" or "ENDED")
+        var utcNow = DateTime.UtcNow;
+        if (shift.IsLocked || shift.Status is "FINALIZED" or "CLOSED" or "ENDED" || shift.EndTime <= utcNow)
         {
             return Result<ActivateInClassShiftResponse>.Failure(InClassShiftErrors.ShiftNotActivatable);
         }
 
         shift.Status = "IN_PROGRESS";
-        shift.UpdatedAt = DateTime.UtcNow;
+        shift.UpdatedAt = utcNow;
         await context.SaveChangesAsync(cancellationToken);
 
         return Result<ActivateInClassShiftResponse>.Success(

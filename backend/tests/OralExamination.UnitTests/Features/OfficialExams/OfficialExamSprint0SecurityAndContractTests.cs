@@ -193,7 +193,16 @@ public sealed class OfficialExamSprint0SecurityAndContractTests : IDisposable
             CourseId = _course.Id,
             StructureId = structure.Id,
             SetCode = "SET-SPRINT0-01",
-            Status = ExamSetStatus.HandedOver,
+            Status = ExamSetStatus.Official,
+            IsActive = true
+        };
+        var handedOverSet2 = new ExamSet
+        {
+            Id = Guid.NewGuid(),
+            CourseId = _course.Id,
+            StructureId = structure.Id,
+            SetCode = "SET-SPRINT0-02",
+            Status = ExamSetStatus.Official,
             IsActive = true
         };
         var draftSet = new ExamSet
@@ -212,6 +221,13 @@ public sealed class OfficialExamSprint0SecurityAndContractTests : IDisposable
             ExamQuestionId = _question.Id,
             OrderIndex = 1
         };
+        var setQuestion2 = new ExamSetQuestion
+        {
+            Id = Guid.NewGuid(),
+            ExamSetId = handedOverSet2.Id,
+            ExamQuestionId = _question.Id,
+            OrderIndex = 1
+        };
 
         _session = new OfficialExamSession
         {
@@ -226,6 +242,44 @@ public sealed class OfficialExamSprint0SecurityAndContractTests : IDisposable
             CreatedBy = _officer.Id
         };
         var now = DateTime.UtcNow;
+        var sessionSet1 = new OfficialExamSessionSet
+        {
+            Id = Guid.NewGuid(),
+            SessionId = _session.Id,
+            SemesterId = semester.Id,
+            CourseId = _course.Id,
+            ExamSetId = _handedOverSet.Id,
+            StructureId = structure.Id,
+            SourceType = SessionSetSourceType.FromBank,
+            HandedOverBy = _owningDeptHead.Id,
+            HandedOverAt = now.AddMinutes(-30)
+        };
+        var sessionSet2 = new OfficialExamSessionSet
+        {
+            Id = Guid.NewGuid(),
+            SessionId = _session.Id,
+            SemesterId = semester.Id,
+            CourseId = _course.Id,
+            ExamSetId = handedOverSet2.Id,
+            StructureId = structure.Id,
+            SourceType = SessionSetSourceType.FromBank,
+            HandedOverBy = _owningDeptHead.Id,
+            HandedOverAt = now.AddMinutes(-29)
+        };
+        var candidate1 = new OfficialExamCandidate
+        {
+            Id = Guid.NewGuid(),
+            SessionId = _session.Id,
+            StudentId = _student1.Id,
+            ImportedBy = _officer.Id
+        };
+        var candidate2 = new OfficialExamCandidate
+        {
+            Id = Guid.NewGuid(),
+            SessionId = _session.Id,
+            StudentId = _student2.Id,
+            ImportedBy = _officer.Id
+        };
         _shift = new RealExamSessionShift
         {
             Id = Guid.NewGuid(),
@@ -247,7 +301,8 @@ public sealed class OfficialExamSprint0SecurityAndContractTests : IDisposable
             Id = Guid.NewGuid(),
             ShiftId = _shift.Id,
             StudentId = _student1.Id,
-            ExamSetId = _handedOverSet.Id,
+            CandidateId = candidate1.Id,
+            SessionSetId = sessionSet1.Id,
             SeatNumber = 1,
             IpAddress = "10.24.0.10",
             DeviceId = "dev-byod-student1-123456",
@@ -261,7 +316,8 @@ public sealed class OfficialExamSprint0SecurityAndContractTests : IDisposable
             Id = Guid.NewGuid(),
             ShiftId = _shift.Id,
             StudentId = _student2.Id,
-            ExamSetId = _handedOverSet.Id,
+            CandidateId = candidate2.Id,
+            SessionSetId = sessionSet2.Id,
             SeatNumber = 2,
             IpAddress = "10.24.0.11",
             Status = ExamTicketStatus.Scheduled,
@@ -314,9 +370,11 @@ public sealed class OfficialExamSprint0SecurityAndContractTests : IDisposable
         db.ExamStructures.Add(structure);
         db.Rubrics.Add(rubric);
         db.ExamQuestions.Add(_question);
-        db.ExamSets.AddRange(_handedOverSet, draftSet);
-        db.ExamSetQuestions.Add(setQuestion);
+        db.ExamSets.AddRange(_handedOverSet, handedOverSet2, draftSet);
+        db.ExamSetQuestions.AddRange(setQuestion, setQuestion2);
         db.OfficialExamSessions.Add(_session);
+        db.OfficialExamSessionSets.AddRange(sessionSet1, sessionSet2);
+        db.OfficialExamCandidates.AddRange(candidate1, candidate2);
         db.RealExamSessionShifts.Add(_shift);
         db.StudentExamTickets.AddRange(_ticket1, _ticket2);
         db.ExamQuestionSubmissions.AddRange(sub1, sub2);
@@ -581,8 +639,9 @@ public sealed class OfficialExamSprint0SecurityAndContractTests : IDisposable
         await using var db = new OralExamDbContext(options);
 
         var student = CreateUser(UserRole.Student, "antileak@test.vn", "SE180200");
-        var course = new Course { Id = Guid.NewGuid(), Code = "SWP391", Name = "Capstone", IsActive = true };
-        var structure = new ExamStructure { Id = Guid.NewGuid(), CourseId = course.Id, Name = "Struct", IsActive = true };
+        var semester = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = new DateOnly(2026, 12, 31), IsActive = true };
+        var course = new Course { Id = Guid.NewGuid(), SemesterId = semester.Id, Code = "SWP391", Name = "Capstone", IsActive = true };
+        var structure = new ExamStructure { Id = Guid.NewGuid(), CourseId = course.Id, Name = "Struct", StructureKind = ExamStructureKind.Official, IsActive = true };
         var question = new ExamQuestion
         {
             Id = Guid.NewGuid(),
@@ -601,12 +660,13 @@ public sealed class OfficialExamSprint0SecurityAndContractTests : IDisposable
             CourseId = course.Id,
             StructureId = structure.Id,
             SetCode = "SECRET-SET-01",
-            Status = ExamSetStatus.HandedOver,
+            Status = ExamSetStatus.Official,
             IsActive = true
         };
         var session = new OfficialExamSession
         {
             Id = Guid.NewGuid(),
+            SemesterId = semester.Id,
             CourseId = course.Id,
             ExamStructureId = structure.Id,
             Title = "Anti-Leak Session",
@@ -614,6 +674,25 @@ public sealed class OfficialExamSprint0SecurityAndContractTests : IDisposable
             Status = "in_progress"
         };
         var now = DateTime.UtcNow;
+        var sessionSet = new OfficialExamSessionSet
+        {
+            Id = Guid.NewGuid(),
+            SessionId = session.Id,
+            SemesterId = semester.Id,
+            CourseId = course.Id,
+            ExamSetId = set.Id,
+            StructureId = structure.Id,
+            SourceType = SessionSetSourceType.FromBank,
+            HandedOverBy = student.Id,
+            HandedOverAt = now
+        };
+        var candidate = new OfficialExamCandidate
+        {
+            Id = Guid.NewGuid(),
+            SessionId = session.Id,
+            StudentId = student.Id,
+            ImportedBy = student.Id
+        };
         var shift = new RealExamSessionShift
         {
             Id = Guid.NewGuid(),
@@ -630,18 +709,22 @@ public sealed class OfficialExamSprint0SecurityAndContractTests : IDisposable
             Id = Guid.NewGuid(),
             ShiftId = shift.Id,
             StudentId = student.Id,
-            ExamSetId = set.Id,
+            CandidateId = candidate.Id,
+            SessionSetId = sessionSet.Id,
             SeatNumber = 1,
             IpAddress = "10.0.0.1",
             Status = ExamTicketStatus.Scheduled
         };
         db.Users.Add(student);
+        db.Semesters.Add(semester);
         db.Courses.Add(course);
         db.ExamStructures.Add(structure);
         db.ExamQuestions.Add(question);
         db.ExamSets.Add(set);
         db.ExamSetQuestions.Add(new ExamSetQuestion { Id = Guid.NewGuid(), ExamSetId = set.Id, ExamQuestionId = question.Id, OrderIndex = 1 });
         db.OfficialExamSessions.Add(session);
+        db.OfficialExamSessionSets.Add(sessionSet);
+        db.OfficialExamCandidates.Add(candidate);
         db.RealExamSessionShifts.Add(shift);
         db.StudentExamTickets.Add(ticket);
         await db.SaveChangesAsync();
@@ -721,18 +804,34 @@ public sealed class OfficialExamSprint0SecurityAndContractTests : IDisposable
             ApprovalStatus = ApprovalStatus.Approved,
             IsActive = true
         };
-        // Only OFFICIAL (not HANDED_OVER) and sample HANDED_OVER sets exist -> must NOT be picked!
+        var semester = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = new DateOnly(2026, 12, 31), IsActive = true };
+        course.SemesterId = semester.Id;
+        // Only OFFICIAL (not handed over via OfficialExamSessionSet) and sample set exist -> must NOT be picked!
         var officialOnlySet = new ExamSet { Id = Guid.NewGuid(), CourseId = course.Id, StructureId = structure.Id, SetCode = "OFF-01", Status = ExamSetStatus.Official, IsActive = true };
-        var sampleSet = new ExamSet { Id = Guid.NewGuid(), CourseId = course.Id, StructureId = structure.Id, SetCode = "SAMPLE-01", Status = ExamSetStatus.HandedOver, IsSampleSet = true, IsActive = true };
-        var session = new OfficialExamSession { Id = Guid.NewGuid(), CourseId = course.Id, ExamStructureId = structure.Id, Title = "Session", ExamDate = DateOnly.FromDateTime(DateTime.UtcNow) };
+        var sampleSet = new ExamSet { Id = Guid.NewGuid(), CourseId = course.Id, StructureId = structure.Id, SetCode = "SAMPLE-01", Status = ExamSetStatus.Official, IsSampleSet = true, IsActive = true };
+        var session = new OfficialExamSession { Id = Guid.NewGuid(), SemesterId = semester.Id, CourseId = course.Id, ExamStructureId = structure.Id, Title = "Session", ExamDate = DateOnly.FromDateTime(DateTime.UtcNow) };
+        var sampleSessionSet = new OfficialExamSessionSet
+        {
+            Id = Guid.NewGuid(),
+            SessionId = session.Id,
+            SemesterId = semester.Id,
+            CourseId = course.Id,
+            ExamSetId = sampleSet.Id,
+            StructureId = structure.Id,
+            SourceType = SessionSetSourceType.FromBank,
+            HandedOverBy = officer.Id,
+            HandedOverAt = DateTime.UtcNow
+        };
         var shift = new RealExamSessionShift { Id = Guid.NewGuid(), SessionId = session.Id, ShiftName = "Ca 1", RoomLab = "Lab 1", StartTime = DateTime.UtcNow.AddHours(1), EndTime = DateTime.UtcNow.AddHours(2), MaxSeats = 24 };
 
         db.Users.AddRange(officer, student);
+        db.Semesters.Add(semester);
         db.Courses.Add(course);
         db.ExamStructures.Add(structure);
         db.ExamQuestions.Add(approvedQuestion);
         db.ExamSets.AddRange(officialOnlySet, sampleSet);
         db.OfficialExamSessions.Add(session);
+        db.OfficialExamSessionSets.Add(sampleSessionSet);
         db.RealExamSessionShifts.Add(shift);
         await db.SaveChangesAsync();
 
@@ -754,7 +853,7 @@ public sealed class OfficialExamSprint0SecurityAndContractTests : IDisposable
         var recordHandler = new RecordProctorViolationCommandHandler(db);
         var rec1 = await recordHandler.Handle(new RecordProctorViolationCommand(
             _assignedProctor.Id, _shift.Id, _ticket1.Id, _student1.Id,
-            AntiCheatEventType.WindowBlur, AntiCheatSeverity.Medium, "Blur 1"), CancellationToken.None);
+            AntiCheatEventType.TabSwitchOrBlur, AntiCheatSeverity.Medium, "Blur 1"), CancellationToken.None);
         var rec2 = await recordHandler.Handle(new RecordProctorViolationCommand(
             _assignedProctor.Id, _shift.Id, _ticket1.Id, _student1.Id,
             AntiCheatEventType.TabSwitch, AntiCheatSeverity.High, "Tab switch"), CancellationToken.None);
@@ -793,15 +892,21 @@ public sealed class OfficialExamSprint0SecurityAndContractTests : IDisposable
         candidateEntity.GetTableName().Should().Be("official_exam_candidates");
         candidateEntity.GetIndexes().Should().Contain(i => i.GetDatabaseName() == "uq_official_exam_candidates_session_student" && i.IsUnique);
 
-        // 2. OfficialExamSession AttemptType & M4 non-null SemesterId + unfiltered unique index
+        // 2. OfficialExamSession AttemptType & M4 non-null SemesterId + unfiltered unique index + v3 per-slot defaults
         var sessionEntity = db.Model.FindEntityType(typeof(OfficialExamSession))!;
         sessionEntity.FindProperty(nameof(OfficialExamSession.SemesterId))!.IsNullable.Should().BeFalse("M4 Contract bắt buộc semester_id NOT NULL");
         sessionEntity.FindProperty(nameof(OfficialExamSession.ExamAttemptType))!.GetDefaultValue().Should().Be(OfficialExamAttemptType.FinalExam);
-        sessionEntity.FindProperty(nameof(OfficialExamSession.MaxFollowUpQuestions))!.GetDefaultValue().Should().Be(2);
+        sessionEntity.FindProperty(nameof(OfficialExamSession.ReusePercent))!.GetDefaultValue().Should().Be(30);
         sessionEntity.GetIndexes().Should().Contain(i =>
             i.GetDatabaseName() == "uq_official_exam_sessions_semester_course_attempt"
             && i.IsUnique
             && i.GetFilter() == null);
+
+        var slotEntity = db.Model.FindEntityType(typeof(ExamStructureSlot))!;
+        slotEntity.Should().NotBeNull();
+        slotEntity.FindProperty(nameof(ExamStructureSlot.HasFollowUp))!.GetDefaultValue().Should().Be(false);
+        slotEntity.FindProperty(nameof(ExamStructureSlot.MaxFollowUpQuestions))!.GetDefaultValue().Should().Be(0);
+        slotEntity.FindProperty(nameof(ExamStructureSlot.InputMode))!.GetDefaultValue().Should().Be(ExamInputMode.VoiceWithTranscriptEdit);
 
         // 3. StudentExamTicket BYOD partial unique index & hashed session token column
         var ticketEntity = db.Model.FindEntityType(typeof(StudentExamTicket))!;
@@ -811,10 +916,13 @@ public sealed class OfficialExamSprint0SecurityAndContractTests : IDisposable
             && i.IsUnique
             && i.GetFilter() == "device_id IS NOT NULL");
 
-        // 4. ExamQuestionSubmission follow-up indexes & legacy uq_ticket_question removed
+        // 4. ExamQuestionSubmission follow-up indexes & legacy uq_ticket_question removed (v4.1 PG 16 NULLS NOT DISTINCT)
         var subEntity = db.Model.FindEntityType(typeof(ExamQuestionSubmission))!;
         subEntity.GetIndexes().Should().NotContain(i => i.GetDatabaseName() == "uq_ticket_question");
-        subEntity.GetIndexes().Should().Contain(i => i.GetDatabaseName() == "uq_exam_submissions_ticket_question_turn" && i.IsUnique);
+        subEntity.GetIndexes().Should().Contain(i =>
+            i.GetDatabaseName() == "uq_exam_submissions_ticket_question_item_followup"
+            && i.IsUnique
+            && i.GetAreNullsDistinct() == false);
         subEntity.GetIndexes().Should().Contain(i => i.GetDatabaseName() == "uq_exam_submissions_ticket_parent" && i.IsUnique);
 
         // 5. RealExamSessionShift certificate index & ExamAntiCheatLog client_event_id unique index
@@ -1085,7 +1193,7 @@ public sealed class OfficialExamSprint0SecurityAndContractTests : IDisposable
             shift.Id,
             ticket.Id,
             student.Id,
-            AntiCheatEventType.WindowBlur,
+            AntiCheatEventType.TabSwitchOrBlur,
             AntiCheatSeverity.Medium,
             "Thí sinh chuyển cửa sổ",
             eventKey);

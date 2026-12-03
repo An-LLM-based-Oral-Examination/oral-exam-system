@@ -370,12 +370,12 @@ public class DefenseInDepthVisibilityAndSoftDeleteTests
 
         var inactiveSession = new OfficialExamSession
         {
-            Id = Guid.NewGuid(), CourseId = inactiveCourse.Id, Course = inactiveCourse, ExamStructureId = Guid.NewGuid(),
+            Id = Guid.NewGuid(), CourseId = inactiveCourse.Id, Course = inactiveCourse, SemesterId = semester.Id, ExamStructureId = Guid.NewGuid(),
             Title = "PRF Final", ExamDate = DateOnly.FromDateTime(DateTime.UtcNow)
         };
         var activeSession = new OfficialExamSession
         {
-            Id = Guid.NewGuid(), CourseId = activeCourse.Id, Course = activeCourse, ExamStructureId = Guid.NewGuid(),
+            Id = Guid.NewGuid(), CourseId = activeCourse.Id, Course = activeCourse, SemesterId = semester.Id, ExamStructureId = Guid.NewGuid(),
             Title = "SWT Final", ExamDate = DateOnly.FromDateTime(DateTime.UtcNow)
         };
         var inactiveShift = new RealExamSessionShift

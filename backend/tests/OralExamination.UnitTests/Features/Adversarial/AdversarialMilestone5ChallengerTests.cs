@@ -139,6 +139,7 @@ public class AdversarialMilestone5ChallengerTests
         {
             Id = Guid.NewGuid(),
             CourseId = course.Id,
+            SemesterId = semester.Id,
             ExamStructureId = Guid.NewGuid(),
             Title = "Ca thi chính thức M5",
             ExamDate = new DateOnly(2026, 10, 15),

@@ -23,6 +23,18 @@ public sealed class DeleteExamSetCommandHandler(IApplicationDbContext context)
 
     public async Task<Result> Handle(DeleteExamSetCommand request, CancellationToken cancellationToken)
     {
+        var courseId = await context.ExamSets.AsNoTracking()
+            .Where(es => es.Id == request.ExamSetId)
+            .Select(es => (Guid?)es.CourseId)
+            .FirstOrDefaultAsync(cancellationToken);
+
+        return courseId.HasValue
+            ? await context.ExecuteCourseBlueprintLockAsync(courseId.Value, ct => DeleteAsync(request, ct), cancellationToken)
+            : await DeleteAsync(request, cancellationToken);
+    }
+
+    private async Task<Result> DeleteAsync(DeleteExamSetCommand request, CancellationToken cancellationToken)
+    {
         if (request.ActorUserId == Guid.Empty || string.IsNullOrWhiteSpace(request.ActorRole))
         {
             return Result.Failure(OfficialExamErrors.Forbidden);
@@ -101,19 +113,19 @@ public sealed class DeleteExamSetCommandHandler(IApplicationDbContext context)
                 "CONFLICT: Bộ đề theo phân công phải được xử lý qua luồng chuẩn bị đề để giữ lịch sử phiên bản.");
         }
 
-        if (examSet.Status != ExamSetStatus.Draft && examSet.Status != ExamSetStatus.Rejected)
+        if (!examSet.IsSampleSet && examSet.Status != ExamSetStatus.Draft && examSet.Status != ExamSetStatus.Rejected)
         {
             return Result.Failure(
                 "CONFLICT: Chỉ có thể xóa bộ đề đang ở trạng thái DRAFT hoặc REJECTED.");
         }
 
-        var hasStudentTickets = await context.StudentExamTickets
+        var hasActiveHandover = await context.OfficialExamSessionSets
             .AsNoTracking()
-            .AnyAsync(t => t.ExamSetId == examSet.Id, cancellationToken);
-        if (hasStudentTickets)
+            .AnyAsync(ss => ss.ExamSetId == examSet.Id && ss.RevokedAt == null, cancellationToken);
+        if (hasActiveHandover)
         {
             return Result.Failure(
-                "CONFLICT: Không thể xóa bộ đề đã được gán cho vé thi sinh viên.");
+                "CONFLICT: Không thể xóa bộ đề đã được bàn giao cho kỳ thi.");
         }
 
         var now = DateTime.UtcNow;
@@ -124,6 +136,7 @@ public sealed class DeleteExamSetCommandHandler(IApplicationDbContext context)
         {
             context.ExamSetQuestions.RemoveRange(releasedLinks);
             examSet.ExamSetQuestions.Clear();
+            await ExamPaperRules.RetireUnreferencedPaperCopiesAsync(context, examSet.Id, releasedLinks, cancellationToken);
         }
 
         examSet.IsActive = false;
@@ -139,6 +152,7 @@ public sealed class DeleteExamSetCommandHandler(IApplicationDbContext context)
             NewValues = $"setCode={examSet.SetCode};status={examSet.Status};isActive=false;releasedQuestions={releasedCount}",
             CreatedAt = now
         });
+        await ExamPaperRules.Record(context, examSet, actor.Id, "DELETED", null, cancellationToken);
 
         await context.SaveChangesAsync(cancellationToken);
         return Result.Success();

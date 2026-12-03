@@ -22,6 +22,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="OralExamination.UnitTests" />
+    <InternalsVisibleTo Include="OralExamination.IntegrationTests" />
   </ItemGroup>
 
   <ItemGroup>

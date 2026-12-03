@@ -244,13 +244,18 @@ public class GlobalExceptionMiddleware
 
         var postgres = effectiveException as PostgresException ?? (effectiveException as DbUpdateException)?.InnerException as PostgresException;
         if (postgres?.SqlState == PostgresErrorCodes.ForeignKeyViolation
-            && (postgres.ConstraintName is "FK_practice_questions_course_clos_clo_id" or "FK_exam_questions_course_clos_clo_id")
+            && postgres.ConstraintName is
+                "FK_practice_questions_course_clos_clo_id" or
+                "fk_exam_questions_clo_course" or
+                "FK_exam_structure_slots_course_clos_clo_id"
             && HttpMethods.IsDelete(context.Request.Method)
-            && context.Request.Path.StartsWithSegments("/api/v1/courses"))
+            && (context.Request.Path.StartsWithSegments("/api/v1/courses")
+                || context.Request.Path.StartsWithSegments("/api/v1/academic/courses")))
         {
             statusCode = StatusCodes.Status409Conflict;
+            problemDetails.Status = statusCode;
             problemDetails.Title = "CLO đang được sử dụng.";
-            problemDetails.Detail = "Không thể xóa CLO đang được câu hỏi tham chiếu. Vui lòng tải lại dữ liệu.";
+            problemDetails.Detail = "Không thể xóa CLO đang được câu hỏi hoặc khung đề tham chiếu. Vui lòng tải lại dữ liệu.";
             problemDetails.Type = "about:blank";
             problemDetails.Extensions["errorCode"] = "CLO_IN_USE";
         }

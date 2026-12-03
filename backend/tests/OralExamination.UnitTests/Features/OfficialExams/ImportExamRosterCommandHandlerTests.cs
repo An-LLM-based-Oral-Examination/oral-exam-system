@@ -18,22 +18,33 @@ public sealed class ImportExamRosterCommandHandlerTests
         OralExamDbContext context, int handedOverSetCount)
     {
         var officer = new User { Email = "officer@import.test", FullName = "Officer", Role = UserRole.ExaminationOfficer, IsActive = true };
-        var course = new Course { Code = "IMP101", Name = "Import test course" };
+        var semester = new Semester { Code = "FA26", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = new DateOnly(2026, 12, 31), IsActive = true };
+        var course = new Course { Code = "IMP101", Name = "Import test course", Semester = semester };
         var structure = new ExamStructure { Course = course, Name = "Import structure", TotalQuestions = 1, CreatedBy = officer.Id };
-        var session = new OfficialExamSession { Course = course, ExamStructure = structure, Title = "Import session", ExamDate = new DateOnly(2026, 11, 15) };
+        var session = new OfficialExamSession { Course = course, Semester = semester, ExamStructure = structure, Title = "Import session", ExamDate = new DateOnly(2026, 11, 15) };
         var shift = new RealExamSessionShift { Session = session, ShiftName = "Import shift", RoomLab = "L-101", StartTime = DateTime.UtcNow.AddHours(1), EndTime = DateTime.UtcNow.AddHours(2) };
-        context.AddRange(officer, shift);
+        context.AddRange(officer, semester, shift);
 
         for (var index = 0; index < handedOverSetCount; index++)
         {
-            context.ExamSets.Add(new ExamSet
+            var examSet = new ExamSet
             {
                 Course = course,
                 Structure = structure,
-                Session = session,
                 SetCode = $"HANDOVER-{index + 1}",
-                Status = ExamSetStatus.HandedOver,
-                IsActive = true,
+                Status = ExamSetStatus.Official,
+                IsActive = true
+            };
+            context.ExamSets.Add(examSet);
+            context.OfficialExamSessionSets.Add(new OfficialExamSessionSet
+            {
+                Session = session,
+                Semester = semester,
+                Course = course,
+                ExamSet = examSet,
+                Structure = structure,
+                SourceType = SessionSetSourceType.FromBank,
+                HandedOverBy = officer.Id,
                 HandedOverAt = DateTime.UtcNow.AddMinutes(-index)
             });
         }
@@ -96,10 +107,17 @@ public sealed class ImportExamRosterCommandHandlerTests
 
         result.IsSuccess.Should().BeTrue();
         result.Value.CreatedTicketCount.Should().Be(2);
-        (await context.StudentExamTickets.Where(ticket => ticket.ShiftId == shift.Id).ToListAsync())
-            .Select(ticket => ticket.ExamSetId).Should().OnlyHaveUniqueItems();
+        var createdTickets = await context.StudentExamTickets.Where(ticket => ticket.ShiftId == shift.Id).ToListAsync();
+        createdTickets.Select(ticket => ticket.SessionSetId).Should().OnlyHaveUniqueItems().And.NotContainNulls();
+        var assignedSessionSetIds = createdTickets.Select(ticket => ticket.SessionSetId!.Value).ToList();
+        var assignedSessionSets = await context.OfficialExamSessionSets
+            .Include(ss => ss.ExamSet)
+            .Where(ss => assignedSessionSetIds.Contains(ss.Id))
+            .ToListAsync();
+        assignedSessionSets.Should().HaveCount(2);
+        assignedSessionSets.Should().OnlyContain(ss => ss.SessionId == shift.SessionId && ss.RevokedAt == null && ss.ExamSet.Status == ExamSetStatus.Official);
         (await context.ExamSets.Where(set => result.Value.Tickets.Select(ticket => ticket.ExamSetId).Contains(set.Id))
-            .Select(set => set.Status).ToListAsync()).Should().OnlyContain(status => status == ExamSetStatus.HandedOver);
+            .Select(set => set.Status).ToListAsync()).Should().OnlyContain(status => status == ExamSetStatus.Official);
         (await context.AuditLogs.CountAsync(log => log.Action == "BULK_EXAM_TICKETS_IMPORTED" && log.EntityId == shift.Id)).Should().Be(1);
     }
 

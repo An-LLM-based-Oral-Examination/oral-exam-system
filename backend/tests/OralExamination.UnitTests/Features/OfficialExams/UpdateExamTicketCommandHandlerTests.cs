@@ -107,29 +107,58 @@ public sealed class UpdateExamTicketCommandHandlerTests
     public async Task UpdateExamTicket_CrossRoomTransfer_AutoAssignsSeatAndResolvesExamSetConflict()
     {
         await using var db = CreateDb();
-        var (officer, _, course, session, room1) = SeedBasicSession(db, "02");
+        var (officer, semester, course, session, room1) = SeedBasicSession(db, "02");
         var head = new User { Email = "dh-02@fpt.edu.vn", FullName = "Trưởng BM", Role = UserRole.DepartmentHead, IsActive = true };
         var student1 = new User { Email = "sv-021@fpt.edu.vn", FullName = "SV 1", StudentCode = "SE182001", Role = UserRole.Student, IsActive = true };
         var student2 = new User { Email = "sv-022@fpt.edu.vn", FullName = "SV 2", StudentCode = "SE182002", Role = UserRole.Student, IsActive = true };
         var student3 = new User { Email = "sv-023@fpt.edu.vn", FullName = "SV 3", StudentCode = "SE182003", Role = UserRole.Student, IsActive = true };
         var student4 = new User { Email = "sv-024@fpt.edu.vn", FullName = "SV 4", StudentCode = "SE182004", Role = UserRole.Student, IsActive = true };
-        var structure = new ExamStructure { CourseId = course.Id, CreatedBy = head.Id, Name = "Struct", TotalQuestions = 2, DurationMinutes = 30, MediumCount = 2, RequiredSetCount = 2 };
+        var structure = new ExamStructure { CourseId = course.Id, CreatedBy = head.Id, Name = "Struct", StructureKind = ExamStructureKind.Official, TotalQuestions = 2, DurationMinutes = 30, MediumCount = 2, RequiredSetCount = 2 };
         session.ExamStructureId = structure.Id;
 
-        var setA = new ExamSet { CourseId = course.Id, SessionId = session.Id, StructureId = structure.Id, CreatedBy = head.Id, SetCode = "DE-01", Status = ExamSetStatus.HandedOver, IsActive = true };
-        var setB = new ExamSet { CourseId = course.Id, SessionId = session.Id, StructureId = structure.Id, CreatedBy = head.Id, SetCode = "DE-02", Status = ExamSetStatus.HandedOver, IsActive = true };
+        var setA = new ExamSet { CourseId = course.Id, StructureId = structure.Id, CreatedBy = head.Id, SetCode = "DE-01", Status = ExamSetStatus.Official, IsActive = true };
+        var setB = new ExamSet { CourseId = course.Id, StructureId = structure.Id, CreatedBy = head.Id, SetCode = "DE-02", Status = ExamSetStatus.Official, IsActive = true };
+        var sessionSetA = new OfficialExamSessionSet
+        {
+            SessionId = session.Id,
+            SemesterId = semester.Id,
+            CourseId = course.Id,
+            ExamSetId = setA.Id,
+            StructureId = structure.Id,
+            SourceType = SessionSetSourceType.FromBank,
+            HandedOverBy = head.Id,
+            HandedOverAt = FixedNowUtc.AddMinutes(-2)
+        };
+        var sessionSetB = new OfficialExamSessionSet
+        {
+            SessionId = session.Id,
+            SemesterId = semester.Id,
+            CourseId = course.Id,
+            ExamSetId = setB.Id,
+            StructureId = structure.Id,
+            SourceType = SessionSetSourceType.FromBank,
+            HandedOverBy = head.Id,
+            HandedOverAt = FixedNowUtc.AddMinutes(-1)
+        };
+        var cand1 = new OfficialExamCandidate { SessionId = session.Id, StudentId = student1.Id, ImportedBy = officer.Id };
+        var cand2 = new OfficialExamCandidate { SessionId = session.Id, StudentId = student2.Id, ImportedBy = officer.Id };
+        var cand3 = new OfficialExamCandidate { SessionId = session.Id, StudentId = student3.Id, ImportedBy = officer.Id };
+        var cand4 = new OfficialExamCandidate { SessionId = session.Id, StudentId = student4.Id, ImportedBy = officer.Id };
+
         var room2 = new RealExamSessionShift { SessionId = session.Id, ShiftName = "Ca 02", RoomLab = "Lab 302", StartTime = FixedNowUtc.AddDays(5), EndTime = FixedNowUtc.AddDays(5).AddHours(2), MaxSeats = 24, Status = "scheduled", IsExamPublished = false };
         var room3 = new RealExamSessionShift { SessionId = session.Id, ShiftName = "Ca 02", RoomLab = "Lab 303", StartTime = FixedNowUtc.AddDays(5), EndTime = FixedNowUtc.AddDays(5).AddHours(2), MaxSeats = 24, Status = "scheduled", IsExamPublished = false };
 
         // Strictly 3NF-valid: every student appears in at most one room per session
-        var movingTicket = new StudentExamTicket { ShiftId = room1.Id, StudentId = student1.Id, SeatNumber = 1, ExamSetId = setA.Id, Status = ExamTicketStatus.Scheduled };
-        var room2Occupant = new StudentExamTicket { ShiftId = room2.Id, StudentId = student2.Id, SeatNumber = 1, ExamSetId = setA.Id, Status = ExamTicketStatus.Scheduled };
-        var room3Occupant1 = new StudentExamTicket { ShiftId = room3.Id, StudentId = student3.Id, SeatNumber = 1, ExamSetId = setA.Id, Status = ExamTicketStatus.Scheduled };
-        var room3Occupant2 = new StudentExamTicket { ShiftId = room3.Id, StudentId = student4.Id, SeatNumber = 2, ExamSetId = setB.Id, Status = ExamTicketStatus.Scheduled };
+        var movingTicket = new StudentExamTicket { ShiftId = room1.Id, StudentId = student1.Id, CandidateId = cand1.Id, SeatNumber = 1, SessionSetId = sessionSetA.Id, Status = ExamTicketStatus.Scheduled };
+        var room2Occupant = new StudentExamTicket { ShiftId = room2.Id, StudentId = student2.Id, CandidateId = cand2.Id, SeatNumber = 1, SessionSetId = sessionSetA.Id, Status = ExamTicketStatus.Scheduled };
+        var room3Occupant1 = new StudentExamTicket { ShiftId = room3.Id, StudentId = student3.Id, CandidateId = cand3.Id, SeatNumber = 1, SessionSetId = sessionSetA.Id, Status = ExamTicketStatus.Scheduled };
+        var room3Occupant2 = new StudentExamTicket { ShiftId = room3.Id, StudentId = student4.Id, CandidateId = cand4.Id, SeatNumber = 2, SessionSetId = sessionSetB.Id, Status = ExamTicketStatus.Scheduled };
 
         db.Users.AddRange(head, student1, student2, student3, student4);
         db.ExamStructures.Add(structure);
         db.ExamSets.AddRange(setA, setB);
+        db.OfficialExamSessionSets.AddRange(sessionSetA, sessionSetB);
+        db.OfficialExamCandidates.AddRange(cand1, cand2, cand3, cand4);
         db.RealExamSessionShifts.AddRange(room2, room3);
         db.StudentExamTickets.AddRange(movingTicket, room2Occupant, room3Occupant1, room3Occupant2);
         await db.SaveChangesAsync();

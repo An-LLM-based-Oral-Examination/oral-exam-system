@@ -45,6 +45,7 @@ public sealed class GradeCertificateVerificationDto
     public string? CertificateThumbprint { get; init; }
     public DateTime? CertificateSignedAt { get; init; }
     public bool IsTampered { get; init; }
+    public bool IsValid => !IsTampered && string.Equals(Status, "VALID", StringComparison.OrdinalIgnoreCase);
     public Guid ShiftId { get; init; }
     public string ShiftName { get; init; } = string.Empty;
     public string RoomLab { get; init; } = string.Empty;

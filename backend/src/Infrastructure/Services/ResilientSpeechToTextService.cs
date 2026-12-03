@@ -4,6 +4,9 @@ using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
 using System;
 using System.IO;
+using System.Net;
+using System.Net.Http;
+using System.Net.Sockets;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -252,8 +255,9 @@ public class ResilientSpeechToTextService : ISpeechToTextService
                 return geminiResult with { UsedFallback = false };
             }
 
-            throw new InvalidOperationException(
+            throw BuildCombinedFailureException(
                 $"Cả Phương án 1 (GeminiMultimodalStt: {geminiException?.Message}) và Phương án 2 (CloudflareWhisper: {whisperException.Message}) đều thất bại khi bóc băng giọng nói.",
+                geminiException,
                 whisperException);
         }
     }
@@ -355,9 +359,73 @@ public class ResilientSpeechToTextService : ISpeechToTextService
                 return primaryResult;
             }
 
-            throw new InvalidOperationException(
+            throw BuildCombinedFailureException(
                 $"Cả Phương án 1 (CloudflareWhisper: {primaryException?.Message}) và Phương án 2 (GeminiMultimodalStt: {fallbackException.Message}) đều thất bại khi bóc băng giọng nói.",
+                primaryException,
                 fallbackException);
         }
+    }
+
+    private static Exception BuildCombinedFailureException(
+        string message,
+        Exception? primaryException,
+        Exception fallbackException)
+    {
+        var transientCause = TryFindTransientCause(fallbackException)
+            ?? TryFindTransientCause(primaryException);
+
+        if (transientCause is not null)
+        {
+            var statusCode = transientCause switch
+            {
+                HttpRequestException { StatusCode: HttpStatusCode httpStatus } => httpStatus,
+                TimeoutException or TaskCanceledException => HttpStatusCode.RequestTimeout,
+                _ => HttpStatusCode.ServiceUnavailable
+            };
+
+            return new HttpRequestException(message, transientCause, statusCode);
+        }
+
+        return new InvalidOperationException(message, fallbackException);
+    }
+
+    private static Exception? TryFindTransientCause(Exception? exception)
+    {
+        if (exception is null)
+        {
+            return null;
+        }
+
+        if (exception is AggregateException aggregateException)
+        {
+            foreach (var inner in aggregateException.InnerExceptions)
+            {
+                var found = TryFindTransientCause(inner);
+                if (found is not null)
+                {
+                    return found;
+                }
+            }
+
+            return null;
+        }
+
+        if (exception is TimeoutException or TaskCanceledException or IOException or SocketException)
+        {
+            return exception;
+        }
+
+        if (exception is HttpRequestException httpEx &&
+            (httpEx.StatusCode is null
+             or HttpStatusCode.RequestTimeout
+             or HttpStatusCode.TooManyRequests
+             || (int)httpEx.StatusCode >= 500))
+        {
+            return httpEx;
+        }
+
+        return exception.InnerException is not null
+            ? TryFindTransientCause(exception.InnerException)
+            : null;
     }
 }

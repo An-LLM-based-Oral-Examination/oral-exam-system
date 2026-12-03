@@ -83,6 +83,9 @@ public sealed class M2Mf03RemediationRegressionTests
         return rubric;
     }
 
+    private static Guid DefaultQuestionTypeId(OralExamDbContext db, Guid courseId) =>
+        db.CourseQuestionTypes.Local.First(qt => qt.CourseId == courseId && qt.IsActive).Id;
+
     private static async Task<(User Head, User Lecturer, User OtherLecturer, User Officer, User Admin, Course Course, ExamStructure Structure, Rubric Rubric)> SeedOfficialExamCourseAsync(
         OralExamDbContext db,
         int totalQuestions = 2,
@@ -94,13 +97,35 @@ public sealed class M2Mf03RemediationRegressionTests
         var officer = new User { Id = Guid.NewGuid(), Email = "eo-m2@fpt.edu.vn", FullName = "Officer M2", Role = UserRole.ExaminationOfficer, IsActive = true };
         var admin = new User { Id = Guid.NewGuid(), Email = "admin-m2@fpt.edu.vn", FullName = "Admin M2", Role = UserRole.Admin, IsActive = true };
 
+        var semester = new Semester
+        {
+            Id = Guid.NewGuid(),
+            Code = $"FA26-{Guid.NewGuid().ToString("N")[..4]}",
+            Name = "Fall 2026",
+            StartDate = new DateOnly(2026, 9, 1),
+            EndDate = new DateOnly(2026, 12, 31),
+            IsActive = true
+        };
+
         var course = new Course
         {
             Id = Guid.NewGuid(),
             Code = "SWD392",
             Name = "Software Architecture",
+            SemesterId = semester.Id,
             DepartmentHeadUserId = head.Id,
             IsActive = true
+        };
+
+        var questionType = new CourseQuestionType
+        {
+            Id = Guid.NewGuid(),
+            CourseId = course.Id,
+            Code = "THEORY",
+            Name = "Lý thuyết",
+            DisplayOrder = 1,
+            IsActive = true,
+            CreatedBy = head.Id
         };
 
         var structure = new ExamStructure
@@ -109,7 +134,9 @@ public sealed class M2Mf03RemediationRegressionTests
             CourseId = course.Id,
             CreatedBy = head.Id,
             Name = "Struct M2",
+            StructureKind = ExamStructureKind.Official,
             TotalQuestions = totalQuestions,
+            MediumCount = totalQuestions,
             BloomDistribution = bloomDistribution,
             RequiredSetCount = 2,
             IsActive = true
@@ -118,7 +145,9 @@ public sealed class M2Mf03RemediationRegressionTests
         var rubric = BuildRubricEntity(course.Id);
 
         db.Users.AddRange(head, lec1, lec2, officer, admin);
+        db.Semesters.Add(semester);
         db.Courses.Add(course);
+        db.CourseQuestionTypes.Add(questionType);
         db.CourseLecturers.AddRange(
             new CourseLecturer { Id = Guid.NewGuid(), CourseId = course.Id, LecturerUserId = lec1.Id, AssignedByUserId = head.Id, IsActive = true },
             new CourseLecturer { Id = Guid.NewGuid(), CourseId = course.Id, LecturerUserId = lec2.Id, AssignedByUserId = head.Id, IsActive = true });
@@ -185,6 +214,19 @@ public sealed class M2Mf03RemediationRegressionTests
     {
         await using var db = CreateDbContext();
         var (head, lec1, _, _, _, course, structure, rubric) = await SeedOfficialExamCourseAsync(db, totalQuestions: 1);
+        var qTypeId = DefaultQuestionTypeId(db, course.Id);
+        var clo = new CourseClo
+        {
+            Id = Guid.NewGuid(),
+            CourseId = course.Id,
+            CloCode = "CLO1",
+            Description = "CLO Security",
+            BloomLevel = BloomLevel.Understand,
+            OrderIndex = 1,
+            IsActive = true
+        };
+        db.CourseClos.Add(clo);
+        await db.SaveChangesAsync();
 
         var draftCmd = new CreateDraftQuestionCommand(
             CourseId: course.Id,
@@ -200,7 +242,9 @@ public sealed class M2Mf03RemediationRegressionTests
             HasFollowUp: false,
             FollowUpPrompt: null,
             Rubric: new RubricDraftDto("Rubric SSRF", null, 10.00m, ValidCriteria()),
-            ImageUrl: unsafeUrl);
+            ImageUrl: unsafeUrl,
+            CloId: clo.Id,
+            QuestionTypeId: qTypeId);
 
         var validatorResult = new CreateDraftQuestionCommandValidator().Validate(draftCmd);
         validatorResult.IsValid.Should().BeFalse();
@@ -217,6 +261,8 @@ public sealed class M2Mf03RemediationRegressionTests
             SampleAnswer = new string('B', 60),
             Difficulty = QuestionDifficulty.Medium,
             BloomLevel = BloomLevel.Understand,
+            CloId = clo.Id,
+            QuestionTypeId = qTypeId,
             ImageUrl = unsafeUrl,
             Rubric = new RubricDraftDto("Rubric Inline", null, 10.00m, ValidCriteria())
         };
@@ -230,6 +276,8 @@ public sealed class M2Mf03RemediationRegressionTests
         {
             Id = Guid.NewGuid(),
             CourseId = course.Id,
+            CloId = clo.Id,
+            QuestionTypeId = qTypeId,
             RubricId = rubric.Id,
             Title = "Valid Q",
             Content = "Valid Content",
@@ -266,7 +314,8 @@ public sealed class M2Mf03RemediationRegressionTests
                     HasFollowUp: false,
                     FollowUpPrompt: null,
                     Rubric: new RubricDraftDto("Batch Rubric", null, 10.00m, ValidCriteria()),
-                    ImageUrl: unsafeUrl)
+                    ImageUrl: unsafeUrl,
+                    CloId: clo.Id)
             ]), CancellationToken.None);
         batchApproveResult.IsSuccess.Should().BeFalse();
         batchApproveResult.Error.Should().StartWith("INVARIANT:");
@@ -400,10 +449,11 @@ public sealed class M2Mf03RemediationRegressionTests
             db,
             totalQuestions: 2,
             bloomDistribution: "{\"Understand\":1,\"Analyze\":1}");
+        var qTypeId = DefaultQuestionTypeId(db, course.Id);
 
-        var qUnderstand1 = new ExamQuestion { Id = Guid.NewGuid(), CourseId = course.Id, RubricId = rubric.Id, Title = "U1", Content = "CU1", SampleAnswer = new string('A', 60), BloomLevel = BloomLevel.Understand, ApprovalStatus = ApprovalStatus.Approved, IsActive = true };
-        var qUnderstand2 = new ExamQuestion { Id = Guid.NewGuid(), CourseId = course.Id, RubricId = rubric.Id, Title = "U2", Content = "CU2", SampleAnswer = new string('A', 60), BloomLevel = BloomLevel.Understand, ApprovalStatus = ApprovalStatus.Approved, IsActive = true };
-        var qAnalyze1 = new ExamQuestion { Id = Guid.NewGuid(), CourseId = course.Id, RubricId = rubric.Id, Title = "A1", Content = "CA1", SampleAnswer = new string('A', 60), BloomLevel = BloomLevel.Analyze, ApprovalStatus = ApprovalStatus.Approved, IsActive = true };
+        var qUnderstand1 = new ExamQuestion { Id = Guid.NewGuid(), CourseId = course.Id, QuestionTypeId = qTypeId, RubricId = rubric.Id, Title = "U1", Content = "CU1", SampleAnswer = new string('A', 60), BloomLevel = BloomLevel.Understand, ApprovalStatus = ApprovalStatus.Approved, IsActive = true };
+        var qUnderstand2 = new ExamQuestion { Id = Guid.NewGuid(), CourseId = course.Id, QuestionTypeId = qTypeId, RubricId = rubric.Id, Title = "U2", Content = "CU2", SampleAnswer = new string('A', 60), BloomLevel = BloomLevel.Understand, ApprovalStatus = ApprovalStatus.Approved, IsActive = true };
+        var qAnalyze1 = new ExamQuestion { Id = Guid.NewGuid(), CourseId = course.Id, QuestionTypeId = qTypeId, RubricId = rubric.Id, Title = "A1", Content = "CA1", SampleAnswer = new string('A', 60), BloomLevel = BloomLevel.Analyze, ApprovalStatus = ApprovalStatus.Approved, IsActive = true };
         db.ExamQuestions.AddRange(qUnderstand1, qUnderstand2, qAnalyze1);
         await db.SaveChangesAsync();
 
@@ -492,6 +542,7 @@ public sealed class M2Mf03RemediationRegressionTests
     {
         await using var db = CreateDbContext();
         var (head, lec1, lec2, officer, _, course, structure1, rubric) = await SeedOfficialExamCourseAsync(db, totalQuestions: 1);
+        var qTypeId = DefaultQuestionTypeId(db, course.Id);
 
         var structure2 = new ExamStructure
         {
@@ -499,15 +550,17 @@ public sealed class M2Mf03RemediationRegressionTests
             CourseId = course.Id,
             CreatedBy = head.Id,
             Name = "Struct 2",
+            StructureKind = ExamStructureKind.Official,
             TotalQuestions = 1,
+            MediumCount = 1,
             IsActive = true
         };
-        var otherCourse = new Course { Id = Guid.NewGuid(), Code = "PRN222", Name = "PRN222", DepartmentHeadUserId = Guid.NewGuid(), IsActive = true };
-        var otherStructure = new ExamStructure { Id = Guid.NewGuid(), CourseId = otherCourse.Id, Name = "Foreign Struct", TotalQuestions = 1, IsActive = true };
+        var otherCourse = new Course { Id = Guid.NewGuid(), Code = "PRN222", Name = "PRN222", SemesterId = course.SemesterId, DepartmentHeadUserId = Guid.NewGuid(), IsActive = true };
+        var otherStructure = new ExamStructure { Id = Guid.NewGuid(), CourseId = otherCourse.Id, Name = "Foreign Struct", StructureKind = ExamStructureKind.Official, TotalQuestions = 1, MediumCount = 1, IsActive = true };
         db.ExamStructures.AddRange(structure2, otherStructure);
         db.Courses.Add(otherCourse);
 
-        var q1 = new ExamQuestion { Id = Guid.NewGuid(), CourseId = course.Id, RubricId = rubric.Id, Title = "Q1", Content = "C1", SampleAnswer = new string('A', 60), BloomLevel = BloomLevel.Understand, ApprovalStatus = ApprovalStatus.Approved, IsActive = true };
+        var q1 = new ExamQuestion { Id = Guid.NewGuid(), CourseId = course.Id, QuestionTypeId = qTypeId, RubricId = rubric.Id, Title = "Q1", Content = "C1", SampleAnswer = new string('A', 60), BloomLevel = BloomLevel.Understand, ApprovalStatus = ApprovalStatus.Approved, IsActive = true };
         db.ExamQuestions.Add(q1);
 
         var activeSetS1 = new ExamSet { Id = Guid.NewGuid(), StructureId = structure1.Id, CourseId = course.Id, CreatedBy = lec1.Id, SetCode = "S1-ACTIVE", Status = ExamSetStatus.SubmittedForReview, IsActive = true };
@@ -516,11 +569,48 @@ public sealed class M2Mf03RemediationRegressionTests
         var inactiveSetS1 = new ExamSet { Id = Guid.NewGuid(), StructureId = structure1.Id, CourseId = course.Id, CreatedBy = lec1.Id, SetCode = "S1-DELETED", Status = ExamSetStatus.Draft, IsActive = false };
         inactiveSetS1.ExamSetQuestions.Add(new ExamSetQuestion { Id = Guid.NewGuid(), ExamSetId = inactiveSetS1.Id, ExamQuestionId = q1.Id, OrderIndex = 1 });
 
-        var handedOverSetS2 = new ExamSet { Id = Guid.NewGuid(), StructureId = structure2.Id, CourseId = course.Id, CreatedBy = lec2.Id, SetCode = "S2-HANDED", Status = ExamSetStatus.HandedOver, IsActive = true };
+        var handedOverSetS2 = new ExamSet { Id = Guid.NewGuid(), StructureId = structure2.Id, CourseId = course.Id, CreatedBy = lec2.Id, SetCode = "S2-HANDED", Status = ExamSetStatus.Official, IsActive = true };
         handedOverSetS2.ExamSetQuestions.Add(new ExamSetQuestion { Id = Guid.NewGuid(), ExamSetId = handedOverSetS2.Id, ExamQuestionId = q1.Id, OrderIndex = 1 });
 
-        var handedOverInactiveS2 = new ExamSet { Id = Guid.NewGuid(), StructureId = structure2.Id, CourseId = course.Id, CreatedBy = lec2.Id, SetCode = "S2-HANDED-DEL", Status = ExamSetStatus.HandedOver, IsActive = false };
+        var handedOverInactiveS2 = new ExamSet { Id = Guid.NewGuid(), StructureId = structure2.Id, CourseId = course.Id, CreatedBy = lec2.Id, SetCode = "S2-HANDED-DEL", Status = ExamSetStatus.Official, IsActive = false };
         handedOverInactiveS2.ExamSetQuestions.Add(new ExamSetQuestion { Id = Guid.NewGuid(), ExamSetId = handedOverInactiveS2.Id, ExamQuestionId = q1.Id, OrderIndex = 1 });
+
+        var handoverSession = new OfficialExamSession
+        {
+            Id = Guid.NewGuid(),
+            SemesterId = course.SemesterId,
+            CourseId = course.Id,
+            ExamStructureId = structure2.Id,
+            Title = "FE SWD392 M2-16",
+            ExamDate = new DateOnly(2026, 12, 10),
+            Status = "scheduled"
+        };
+        db.OfficialExamSessions.Add(handoverSession);
+        db.OfficialExamSessionSets.AddRange(
+            new OfficialExamSessionSet
+            {
+                Id = Guid.NewGuid(),
+                SessionId = handoverSession.Id,
+                SemesterId = course.SemesterId,
+                CourseId = course.Id,
+                ExamSetId = handedOverSetS2.Id,
+                StructureId = structure2.Id,
+                SourceType = SessionSetSourceType.FromBank,
+                HandedOverBy = head.Id,
+                HandedOverAt = DateTime.UtcNow
+            },
+            new OfficialExamSessionSet
+            {
+                Id = Guid.NewGuid(),
+                SessionId = handoverSession.Id,
+                SemesterId = course.SemesterId,
+                CourseId = course.Id,
+                ExamSetId = handedOverInactiveS2.Id,
+                StructureId = structure2.Id,
+                SourceType = SessionSetSourceType.FromBank,
+                HandedOverBy = head.Id,
+                HandedOverAt = DateTime.UtcNow
+            });
 
         db.ExamSets.AddRange(activeSetS1, inactiveSetS1, handedOverSetS2, handedOverInactiveS2);
         await db.SaveChangesAsync();
@@ -648,7 +738,7 @@ public sealed class M2Mf03RemediationRegressionTests
         returnResult.IsSuccess.Should().BeTrue(because: returnResult.Error);
 
         var notification = await db.Notifications.AsNoTracking().SingleAsync(n => n.UserId == lec1.Id);
-        notification.Type.Should().Be("EXAM_SET_RETURNED_FOR_REVISION");
+        notification.Type.Should().Be(OralExamination.Application.Features.Notifications.WorkflowNotificationTypes.ExamSetNeedsRevision);
         notification.RelatedEntityName.Should().Be("exam_sets");
         notification.RelatedEntityId.Should().Be(examSet.Id);
 
@@ -868,15 +958,40 @@ public sealed class M2Mf03RemediationRegressionTests
     {
         await using var db = CreateDbContext();
         var (head, lec1, _, officer, _, course, structure, rubric) = await SeedOfficialExamCourseAsync(db, totalQuestions: 1);
+        var qTypeId = DefaultQuestionTypeId(db, course.Id);
 
-        var q1 = new ExamQuestion { Id = Guid.NewGuid(), CourseId = course.Id, RubricId = rubric.Id, Title = "Q1", Content = "C1", SampleAnswer = new string('A', 60), BloomLevel = BloomLevel.Understand, ApprovalStatus = ApprovalStatus.Approved, IsActive = true };
+        var q1 = new ExamQuestion { Id = Guid.NewGuid(), CourseId = course.Id, QuestionTypeId = qTypeId, RubricId = rubric.Id, Title = "Q1", Content = "C1", SampleAnswer = new string('A', 60), BloomLevel = BloomLevel.Understand, ApprovalStatus = ApprovalStatus.Approved, IsActive = true };
         db.ExamQuestions.Add(q1);
 
         var draftSet = new ExamSet { Id = Guid.NewGuid(), StructureId = structure.Id, CourseId = course.Id, CreatedBy = lec1.Id, SetCode = "SET-DRAFT", Status = ExamSetStatus.Draft, IsActive = true };
         draftSet.ExamSetQuestions.Add(new ExamSetQuestion { Id = Guid.NewGuid(), ExamSetId = draftSet.Id, ExamQuestionId = q1.Id, OrderIndex = 1 });
 
-        var handedOverSet = new ExamSet { Id = Guid.NewGuid(), StructureId = structure.Id, CourseId = course.Id, CreatedBy = lec1.Id, SetCode = "SET-HANDED", Status = ExamSetStatus.HandedOver, IsActive = true };
+        var handedOverSet = new ExamSet { Id = Guid.NewGuid(), StructureId = structure.Id, CourseId = course.Id, CreatedBy = lec1.Id, SetCode = "SET-HANDED", Status = ExamSetStatus.Official, IsActive = true };
         handedOverSet.ExamSetQuestions.Add(new ExamSetQuestion { Id = Guid.NewGuid(), ExamSetId = handedOverSet.Id, ExamQuestionId = q1.Id, OrderIndex = 1 });
+
+        var session = new OfficialExamSession
+        {
+            Id = Guid.NewGuid(),
+            SemesterId = course.SemesterId,
+            CourseId = course.Id,
+            ExamStructureId = structure.Id,
+            Title = "FE SWD392 M2-16B",
+            ExamDate = new DateOnly(2026, 12, 10),
+            Status = "scheduled"
+        };
+        db.OfficialExamSessions.Add(session);
+        db.OfficialExamSessionSets.Add(new OfficialExamSessionSet
+        {
+            Id = Guid.NewGuid(),
+            SessionId = session.Id,
+            SemesterId = course.SemesterId,
+            CourseId = course.Id,
+            ExamSetId = handedOverSet.Id,
+            StructureId = structure.Id,
+            SourceType = SessionSetSourceType.FromBank,
+            HandedOverBy = head.Id,
+            HandedOverAt = DateTime.UtcNow
+        });
 
         db.ExamSets.AddRange(draftSet, handedOverSet);
         await db.SaveChangesAsync();

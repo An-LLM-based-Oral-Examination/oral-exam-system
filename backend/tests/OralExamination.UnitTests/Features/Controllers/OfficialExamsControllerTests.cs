@@ -1,11 +1,13 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Security.Claims;
 using System.Threading;
 using System.Threading.Tasks;
 using API.Controllers.v1;
 using FluentAssertions;
 using MediatR;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Moq;
@@ -145,9 +147,17 @@ public class OfficialExamsControllerTests
         routes.Should().Contain(attr => ((RouteAttribute)attr).Template == "api/v1/official-exams");
         routes.Should().Contain(attr => ((RouteAttribute)attr).Template == "api/v1/[controller]");
 
-        typeof(OfficialExamCheckInController)
-            .GetCustomAttributes(typeof(NonControllerAttribute), inherit: false)
-            .Should().NotBeEmpty();
+        typeof(OfficialExamsController).Assembly.GetTypes()
+            .Should().NotContain(t => t.Name == "OfficialExamCheckInController");
+
+        var checkInMethod = typeof(OfficialExamsController).GetMethod(nameof(OfficialExamsController.CheckInTicket));
+        checkInMethod.Should().NotBeNull();
+        checkInMethod!.GetCustomAttributes(typeof(HttpPostAttribute), inherit: false)
+            .Cast<HttpPostAttribute>()
+            .Should().Contain(attr => attr.Template == "tickets/{ticketId:guid}/check-in");
+        checkInMethod.GetCustomAttributes(typeof(AuthorizeAttribute), inherit: false)
+            .Cast<AuthorizeAttribute>()
+            .Should().Contain(attr => attr.Roles == "student");
 
         var studentId = Guid.NewGuid();
         SetUserContext(studentId, role: "student");

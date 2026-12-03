@@ -43,8 +43,6 @@ public sealed class SubmitMockExamSessionCommandHandler(
         {
             var claimedSession = await _context.MockExamSessions
                 .Include(s => s.Course)
-                .Include(s => s.ExamSet)
-                    .ThenInclude(es => es!.Structure)
                 .Include(s => s.Answers)
                     .ThenInclude(a => a.Question)
                         .ThenInclude(pq => pq.Rubric)
@@ -972,8 +970,6 @@ public sealed class SubmitMockExamSessionCommandHandler(
 
             var trackedSession = await _context.MockExamSessions
                 .Include(s => s.Course)
-                .Include(s => s.ExamSet)
-                    .ThenInclude(es => es!.Structure)
                 .Include(s => s.Answers)
                     .ThenInclude(a => a.AiEvaluations)
                         .ThenInclude(e => e.Details)

@@ -193,6 +193,8 @@ public sealed class M3OfficialExamReadinessRegressionTests
         var course = new Course { Id = Guid.NewGuid(), Code = "PRN231", Name = "PRN231", SemesterId = semester.Id, IsActive = true };
         var targetStructureId = Guid.NewGuid();
         var otherStructureId = Guid.NewGuid();
+        var targetStructure = new ExamStructure { Id = targetStructureId, CourseId = course.Id, Name = "Target Struct", StructureKind = ExamStructureKind.Official, TotalQuestions = 1, DurationMinutes = 30, IsActive = true };
+        var otherStructure = new ExamStructure { Id = otherStructureId, CourseId = course.Id, Name = "Other Struct", StructureKind = ExamStructureKind.Official, TotalQuestions = 1, DurationMinutes = 30, IsActive = true };
         var sessionFe = new OfficialExamSession
         {
             Id = Guid.NewGuid(),
@@ -228,46 +230,93 @@ public sealed class M3OfficialExamReadinessRegressionTests
             MaxSeats = 24
         };
 
-        // Wrong structure, same course -> MUST NOT be selected
+        // Wrong structure in bank (not handed over to sessionFe) -> MUST NOT be selected
         var wrongStructureSet = new ExamSet
         {
             Id = Guid.NewGuid(),
             CourseId = course.Id,
             StructureId = otherStructureId,
-            SessionId = sessionFe.Id,
             SetCode = "SET-WRONG-STRUCT",
-            Status = ExamSetStatus.HandedOver,
+            Status = ExamSetStatus.Official,
             IsActive = true
         };
-        // Wrong session (belongs to RE), matching structure -> MUST NOT be selected for FE
+        // Handed over to wrong session (belongs to RE), matching structure -> MUST NOT be selected for FE
         var wrongSessionSet = new ExamSet
         {
             Id = Guid.NewGuid(),
             CourseId = course.Id,
             StructureId = targetStructureId,
-            SessionId = sessionRe.Id,
             SetCode = "SET-RE-ONLY",
-            Status = ExamSetStatus.HandedOver,
+            Status = ExamSetStatus.Official,
             IsActive = true
         };
-        // Matching course + structure + session (or SessionId == null) -> MUST be selected
+        // Revoked handover on FE -> MUST NOT be selected
+        var revokedSet = new ExamSet
+        {
+            Id = Guid.NewGuid(),
+            CourseId = course.Id,
+            StructureId = targetStructureId,
+            SetCode = "SET-REVOKED-FE",
+            Status = ExamSetStatus.Official,
+            IsActive = true
+        };
+        // Matching course + structure + active handover on sessionFe -> MUST be selected
         var validSet = new ExamSet
         {
             Id = Guid.NewGuid(),
             CourseId = course.Id,
             StructureId = targetStructureId,
-            SessionId = sessionFe.Id,
             SetCode = "SET-VALID-FE",
-            Status = ExamSetStatus.HandedOver,
+            Status = ExamSetStatus.Official,
             IsActive = true
         };
 
         db.Users.AddRange(officer, student1, student2);
         db.Semesters.Add(semester);
         db.Courses.Add(course);
+        db.ExamStructures.AddRange(targetStructure, otherStructure);
         db.OfficialExamSessions.AddRange(sessionFe, sessionRe);
         db.RealExamSessionShifts.Add(shiftFe);
-        db.ExamSets.AddRange(wrongStructureSet, wrongSessionSet, validSet);
+        db.ExamSets.AddRange(wrongStructureSet, wrongSessionSet, revokedSet, validSet);
+        db.OfficialExamSessionSets.AddRange(
+            new OfficialExamSessionSet
+            {
+                Id = Guid.NewGuid(),
+                SessionId = sessionRe.Id,
+                SemesterId = semester.Id,
+                CourseId = course.Id,
+                ExamSetId = wrongSessionSet.Id,
+                StructureId = targetStructureId,
+                SourceType = SessionSetSourceType.FromBank,
+                HandedOverBy = officer.Id,
+                HandedOverAt = DateTime.UtcNow.AddMinutes(-20)
+            },
+            new OfficialExamSessionSet
+            {
+                Id = Guid.NewGuid(),
+                SessionId = sessionFe.Id,
+                SemesterId = semester.Id,
+                CourseId = course.Id,
+                ExamSetId = revokedSet.Id,
+                StructureId = targetStructureId,
+                SourceType = SessionSetSourceType.FromBank,
+                HandedOverBy = officer.Id,
+                HandedOverAt = DateTime.UtcNow.AddMinutes(-15),
+                RevokedAt = DateTime.UtcNow.AddMinutes(-5),
+                RevokedBy = officer.Id
+            },
+            new OfficialExamSessionSet
+            {
+                Id = Guid.NewGuid(),
+                SessionId = sessionFe.Id,
+                SemesterId = semester.Id,
+                CourseId = course.Id,
+                ExamSetId = validSet.Id,
+                StructureId = targetStructureId,
+                SourceType = SessionSetSourceType.FromBank,
+                HandedOverBy = officer.Id,
+                HandedOverAt = DateTime.UtcNow.AddMinutes(-10)
+            });
         await db.SaveChangesAsync();
 
         var assignHandler = new AssignExamTicketCommandHandler(db, new AssignExamTicketCommandValidator());
@@ -277,23 +326,34 @@ public sealed class M3OfficialExamReadinessRegressionTests
         firstAssign.IsSuccess.Should().BeTrue();
         firstAssign.Value.ExamSetId.Should().Be(validSet.Id);
 
-        // Second assign has only wrongStructureSet and wrongSessionSet left -> MUST fail UNPROCESSABLE!
+        // Second assign has only wrongStructureSet, wrongSessionSet, and revokedSet left -> MUST fail UNPROCESSABLE!
         var secondAssign = await assignHandler.Handle(
             new AssignExamTicketCommand(officer.Id, shiftFe.Id, student2.Id, 2, null, student2.StudentCode),
             CancellationToken.None);
         secondAssign.IsSuccess.Should().BeFalse();
         secondAssign.Error.Should().StartWith("UNPROCESSABLE:");
 
-        // CheckIn on an un-set ticket loads Shift.Session via ThenInclude and resolves only matching Structure/Session
+        // CheckIn on an un-set ticket resolves an active OfficialExamSessionSet handed over to sessionFe
         var sharedSet = new ExamSet
         {
             Id = Guid.NewGuid(),
             CourseId = course.Id,
             StructureId = targetStructureId,
-            SessionId = null,
             SetCode = "SET-SHARED-STRUCT",
-            Status = ExamSetStatus.HandedOver,
+            Status = ExamSetStatus.Official,
             IsActive = true
+        };
+        var sharedSessionSet = new OfficialExamSessionSet
+        {
+            Id = Guid.NewGuid(),
+            SessionId = sessionFe.Id,
+            SemesterId = semester.Id,
+            CourseId = course.Id,
+            ExamSetId = sharedSet.Id,
+            StructureId = targetStructureId,
+            SourceType = SessionSetSourceType.FromBank,
+            HandedOverBy = officer.Id,
+            HandedOverAt = DateTime.UtcNow.AddMinutes(-1)
         };
         var unSetTicket = new StudentExamTicket
         {
@@ -301,10 +361,11 @@ public sealed class M3OfficialExamReadinessRegressionTests
             ShiftId = shiftFe.Id,
             StudentId = student2.Id,
             SeatNumber = 2,
-            ExamSetId = null,
+            SessionSetId = null,
             Status = ExamTicketStatus.Scheduled
         };
         db.ExamSets.Add(sharedSet);
+        db.OfficialExamSessionSets.Add(sharedSessionSet);
         db.StudentExamTickets.Add(unSetTicket);
         await db.SaveChangesAsync();
 
@@ -354,14 +415,14 @@ public sealed class M3OfficialExamReadinessRegressionTests
         db.OfficialExamSessions.Add(session);
         db.RealExamSessionShifts.Add(shift);
         db.OfficialExamCandidates.Add(new OfficialExamCandidate { SessionId = session.Id, StudentId = student.Id, ImportedBy = officer.Id });
-        // Only a set from another structure exists -> all 4 handlers must report 0 matching sets!
+        // Only a bank set from another structure exists (not handed over to session) -> all 4 handlers must report 0 matching sets!
         db.ExamSets.Add(new ExamSet
         {
             Id = Guid.NewGuid(),
             CourseId = course.Id,
             StructureId = otherStructureId,
             SetCode = "SET-OTHER-STRUCT",
-            Status = ExamSetStatus.HandedOver,
+            Status = ExamSetStatus.Official,
             IsActive = true
         });
         await db.SaveChangesAsync();
@@ -382,7 +443,7 @@ public sealed class M3OfficialExamReadinessRegressionTests
         previewRosterRes.Value.AvailableHandedOverSetCount.Should().Be(0);
         previewRosterRes.Value.CanCommit.Should().BeFalse();
 
-        // Add ticket without ExamSetId and verify DistributeShiftTickets also ignores otherStructureId
+        // Add ticket without SessionSetId and verify DistributeShiftTickets also finds 0 matching session sets
         db.StudentExamTickets.Add(new StudentExamTicket
         {
             Id = Guid.NewGuid(),
@@ -411,7 +472,8 @@ public sealed class M3OfficialExamReadinessRegressionTests
         var student = CreateUser(UserRole.Student, "sv20", "SE200001");
         var semester = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = new DateOnly(2026, 12, 31), IsActive = true };
         var course = new Course { Id = Guid.NewGuid(), Code = "SWP391", Name = "SWP391", SemesterId = semester.Id, IsActive = true };
-        var session = new OfficialExamSession { Id = Guid.NewGuid(), CourseId = course.Id, SemesterId = semester.Id, Title = "SWP391 FE", ExamDate = new DateOnly(2026, 11, 25), Status = "in_progress" };
+        var structure20 = new ExamStructure { Id = Guid.NewGuid(), CourseId = course.Id, Name = "Struct 20", StructureKind = ExamStructureKind.Official, DurationMinutes = 30, IsActive = true };
+        var session = new OfficialExamSession { Id = Guid.NewGuid(), CourseId = course.Id, SemesterId = semester.Id, ExamStructureId = structure20.Id, Title = "SWP391 FE", ExamDate = new DateOnly(2026, 11, 25), Status = "in_progress" };
         var shift = new RealExamSessionShift
         {
             Id = Guid.NewGuid(),
@@ -425,13 +487,25 @@ public sealed class M3OfficialExamReadinessRegressionTests
             IsExamPublished = true,
             MaxSeats = 24
         };
-        var examSet = new ExamSet { Id = Guid.NewGuid(), CourseId = course.Id, SetCode = "SET-20", Status = ExamSetStatus.HandedOver, IsActive = true };
+        var examSet = new ExamSet { Id = Guid.NewGuid(), CourseId = course.Id, StructureId = structure20.Id, SetCode = "SET-20", Status = ExamSetStatus.Official, IsActive = true };
+        var sessionSet20 = new OfficialExamSessionSet
+        {
+            Id = Guid.NewGuid(),
+            SessionId = session.Id,
+            SemesterId = semester.Id,
+            CourseId = course.Id,
+            ExamSetId = examSet.Id,
+            StructureId = structure20.Id,
+            SourceType = SessionSetSourceType.FromBank,
+            HandedOverBy = officer.Id,
+            HandedOverAt = DateTime.UtcNow.AddMinutes(-20)
+        };
         var ticket = new StudentExamTicket
         {
             Id = Guid.NewGuid(),
             ShiftId = shift.Id,
             StudentId = student.Id,
-            ExamSetId = examSet.Id,
+            SessionSetId = sessionSet20.Id,
             SeatNumber = 1,
             Status = ExamTicketStatus.Locked, // Auto-locked by WINDOW_BLUR > 3
             IsLocked = false,
@@ -443,9 +517,11 @@ public sealed class M3OfficialExamReadinessRegressionTests
         db.Users.AddRange(officer, student);
         db.Semesters.Add(semester);
         db.Courses.Add(course);
+        db.ExamStructures.Add(structure20);
         db.OfficialExamSessions.Add(session);
         db.RealExamSessionShifts.Add(shift);
         db.ExamSets.Add(examSet);
+        db.OfficialExamSessionSets.Add(sessionSet20);
         db.StudentExamTickets.Add(ticket);
         await db.SaveChangesAsync();
 
@@ -677,15 +753,30 @@ public sealed class M3OfficialExamReadinessRegressionTests
         openedShift.IsExamPublished.Should().BeFalse();
         openedShift.IsGradesPublished.Should().BeFalse();
 
-        // Assign 1 ticket (for student1) with ExamSetId so UpdateExamShiftStatus can transition to in_progress
-        var examSet = new ExamSet { Id = Guid.NewGuid(), CourseId = course.Id, SetCode = "SET-22", Status = ExamSetStatus.HandedOver, IsActive = true };
+        // Assign 1 ticket (for student1) with SessionSetId so UpdateExamShiftStatus can transition to in_progress
+        var structure22 = new ExamStructure { Id = Guid.NewGuid(), CourseId = course.Id, Name = "Struct 22", StructureKind = ExamStructureKind.Official, DurationMinutes = 30, IsActive = true };
+        var examSet = new ExamSet { Id = Guid.NewGuid(), CourseId = course.Id, StructureId = structure22.Id, SetCode = "SET-22", Status = ExamSetStatus.Official, IsActive = true };
+        var sessionSet22 = new OfficialExamSessionSet
+        {
+            Id = Guid.NewGuid(),
+            SessionId = session.Id,
+            SemesterId = semester.Id,
+            CourseId = course.Id,
+            ExamSetId = examSet.Id,
+            StructureId = structure22.Id,
+            SourceType = SessionSetSourceType.FromBank,
+            HandedOverBy = officer.Id,
+            HandedOverAt = DateTime.UtcNow
+        };
+        db.ExamStructures.Add(structure22);
         db.ExamSets.Add(examSet);
+        db.OfficialExamSessionSets.Add(sessionSet22);
         db.StudentExamTickets.Add(new StudentExamTicket
         {
             Id = Guid.NewGuid(),
             ShiftId = openedShift.Id,
             StudentId = student1.Id,
-            ExamSetId = examSet.Id,
+            SessionSetId = sessionSet22.Id,
             SeatNumber = 1,
             Status = ExamTicketStatus.Scheduled
         });
@@ -719,8 +810,19 @@ public sealed class M3OfficialExamReadinessRegressionTests
         var lecturer = CreateUser(UserRole.Lecturer, "gv22c");
         var student = CreateUser(UserRole.Student, "sv22c", "SE220003");
         var semester = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = new DateOnly(2026, 12, 31), IsActive = true };
-        var course = new Course { Id = Guid.NewGuid(), Code = "SWP391", Name = "SWP391", SemesterId = semester.Id, IsActive = true };
-        var structure = new ExamStructure { Id = Guid.NewGuid(), CourseId = course.Id, Name = "Struct A", TotalQuestions = 3, DurationMinutes = 20, IsActive = true };
+        var course = new Course
+        {
+            Id = Guid.NewGuid(),
+            Code = "SWP391",
+            Name = "SWP391",
+            SemesterId = semester.Id,
+            HasFollowUp = true,
+            MaxFollowUpQuestions = 4,
+            ExamInputMode = ExamInputMode.VoiceOnly,
+            TranscriptBufferSeconds = 60,
+            IsActive = true
+        };
+        var structure = new ExamStructure { Id = Guid.NewGuid(), CourseId = course.Id, Name = "Struct A", StructureKind = ExamStructureKind.Official, TotalQuestions = 3, DurationMinutes = 20, IsActive = true };
         var session = new OfficialExamSession
         {
             Id = Guid.NewGuid(),
@@ -728,10 +830,6 @@ public sealed class M3OfficialExamReadinessRegressionTests
             SemesterId = semester.Id,
             Title = "Initial Session",
             ExamDate = new DateOnly(2026, 12, 1),
-            HasFollowUp = true,
-            MaxFollowUpQuestions = 4,
-            ExamInputMode = ExamInputMode.VoiceOnly,
-            TranscriptBufferSeconds = 60,
             Status = "scheduled"
         };
 
@@ -748,14 +846,14 @@ public sealed class M3OfficialExamReadinessRegressionTests
         nonEoUpdate.IsSuccess.Should().BeFalse();
         nonEoUpdate.Error.Should().StartWith("FORBIDDEN:");
 
-        // EO PUT session succeeds, preserves HasFollowUp/MaxFollowUpQuestions, writes AuditLog
+        // EO PUT session succeeds, preserves Course-level HasFollowUp/MaxFollowUpQuestions/InputMode/BufferSeconds, writes AuditLog
         var updateRes = await new UpdateOfficialExamSessionCommandHandler(db)
             .Handle(new UpdateOfficialExamSessionCommand(officer.Id, officer.Role, session.Id, structure.Id, "Updated Session", new DateOnly(2026, 12, 3), ExamInputMode.VoiceWithTranscriptEdit, 120), CancellationToken.None);
         updateRes.IsSuccess.Should().BeTrue(updateRes.Error);
         updateRes.Value.Title.Should().Be("Updated Session");
         updateRes.Value.ExamStructureId.Should().Be(structure.Id);
-        updateRes.Value.ExamInputMode.Should().Be(ExamInputMode.VoiceWithTranscriptEdit);
-        updateRes.Value.TranscriptBufferSeconds.Should().Be(120);
+        updateRes.Value.ExamInputMode.Should().Be(ExamInputMode.VoiceOnly);
+        updateRes.Value.TranscriptBufferSeconds.Should().Be(60);
         updateRes.Value.HasFollowUp.Should().BeTrue();
         updateRes.Value.MaxFollowUpQuestions.Should().Be(4);
 
@@ -772,18 +870,31 @@ public sealed class M3OfficialExamReadinessRegressionTests
             IsExamPublished = false,
             MaxSeats = 24
         };
-        var examSet = new ExamSet { Id = Guid.NewGuid(), CourseId = course.Id, SetCode = "SET-22C", Status = ExamSetStatus.HandedOver, IsActive = true };
+        var examSet = new ExamSet { Id = Guid.NewGuid(), CourseId = course.Id, StructureId = structure.Id, SetCode = "SET-22C", Status = ExamSetStatus.Official, IsActive = true };
+        var sessionSet = new OfficialExamSessionSet
+        {
+            Id = Guid.NewGuid(),
+            SessionId = session.Id,
+            SemesterId = semester.Id,
+            CourseId = course.Id,
+            ExamSetId = examSet.Id,
+            StructureId = structure.Id,
+            SourceType = SessionSetSourceType.FromBank,
+            HandedOverBy = officer.Id,
+            HandedOverAt = DateTime.UtcNow
+        };
         var ticket = new StudentExamTicket
         {
             Id = Guid.NewGuid(),
             ShiftId = shift.Id,
             StudentId = student.Id,
-            ExamSetId = examSet.Id,
+            SessionSetId = sessionSet.Id,
             SeatNumber = 1,
             Status = ExamTicketStatus.Scheduled
         };
         db.RealExamSessionShifts.Add(shift);
         db.ExamSets.Add(examSet);
+        db.OfficialExamSessionSets.Add(sessionSet);
         db.StudentExamTickets.Add(ticket);
         await db.SaveChangesAsync();
 
@@ -823,8 +934,16 @@ public sealed class M3OfficialExamReadinessRegressionTests
         (await db.StudentExamTickets.AnyAsync(t => t.Id == ticket.Id)).Should().BeFalse();
         (await db.ExamSets.AnyAsync(es => es.Id == examSet.Id)).Should().BeTrue();
 
-        // Remove shift, then DELETE session succeeds and writes AuditLog
+        // Remove shift -> active handed-over OfficialExamSessionSet still blocks DELETE with CONFLICT:
         db.RealExamSessionShifts.Remove(shift);
+        await db.SaveChangesAsync();
+        var blockedByHandedOverSet = await new DeleteOfficialExamSessionCommandHandler(db)
+            .Handle(new DeleteOfficialExamSessionCommand(officer.Id, officer.Role, session.Id), CancellationToken.None);
+        blockedByHandedOverSet.IsSuccess.Should().BeFalse();
+        blockedByHandedOverSet.Error.Should().StartWith("CONFLICT:");
+
+        // Revoke/remove handed-over set, then DELETE session succeeds and writes AuditLog
+        sessionSet.RevokedAt = DateTime.UtcNow;
         await db.SaveChangesAsync();
         var deleteSessionOk = await new DeleteOfficialExamSessionCommandHandler(db)
             .Handle(new DeleteOfficialExamSessionCommand(officer.Id, officer.Role, session.Id), CancellationToken.None);
@@ -932,8 +1051,8 @@ public sealed class M3OfficialExamReadinessRegressionTests
         var courseA = new Course { Id = Guid.NewGuid(), Code = "PRN231", Name = "PRN231", IsActive = true };
         var courseB = new Course { Id = Guid.NewGuid(), Code = "SWD392", Name = "SWD392", IsActive = true };
 
-        var sessionA = new OfficialExamSession { Id = Guid.NewGuid(), CourseId = courseA.Id, Title = "FE PRN231", ExamDate = new DateOnly(2026, 11, 20), Status = "published" };
-        var sessionB = new OfficialExamSession { Id = Guid.NewGuid(), CourseId = courseB.Id, Title = "FE SWD392", ExamDate = new DateOnly(2026, 11, 21), Status = "published" };
+        var sessionA = new OfficialExamSession { Id = Guid.NewGuid(), CourseId = courseA.Id, SemesterId = Guid.NewGuid(), Title = "FE PRN231", ExamDate = new DateOnly(2026, 11, 20), Status = "published" };
+        var sessionB = new OfficialExamSession { Id = Guid.NewGuid(), CourseId = courseB.Id, SemesterId = Guid.NewGuid(), Title = "FE SWD392", ExamDate = new DateOnly(2026, 11, 21), Status = "published" };
 
         var shiftA = new RealExamSessionShift { Id = Guid.NewGuid(), SessionId = sessionA.Id, ShiftName = "Ca A", RoomLab = "Lab 1", ExaminerUserId = examinerA.Id, Status = "completed" };
         var shiftB = new RealExamSessionShift { Id = Guid.NewGuid(), SessionId = sessionB.Id, ShiftName = "Ca B", RoomLab = "Lab 2", ExaminerUserId = Guid.NewGuid(), Status = "completed" };

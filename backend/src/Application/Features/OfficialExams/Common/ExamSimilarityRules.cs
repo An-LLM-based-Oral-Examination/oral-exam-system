@@ -1,3 +1,8 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Features.OfficialExams.DTOs;
@@ -11,34 +16,62 @@ public static class ExamSimilarityRules
 
     public static async Task<PaperSimilarityReport> Report(IApplicationDbContext db, Guid id, CancellationToken ct)
     {
-        var paper = await db.ExamSets.AsNoTracking().Include(x => x.Session).ThenInclude(x => x!.Semester)
-            .Include(x => x.ExamSetQuestions).ThenInclude(x => x.ExamQuestion).SingleAsync(x => x.Id == id, ct);
-        var current = paper.ExamSetQuestions.OrderBy(x => x.OrderIndex).ThenBy(x => x.ExamQuestionId).Select(q => new {
-            q.ExamQuestionId, q.OrderIndex, Source = q.SourceQuestionId ?? q.ExamQuestion.OriginQuestionId ?? q.ExamQuestionId,
-            Grams = TrigramSimilarityCalculator.ExtractTrigrams(q.ExamQuestion.Content),
-            q.ExamQuestion.SampleAnswer
-        }).ToList();
-        var empty = new PaperSimilarityReport(id, 0, current.Select(q => new PaperQuestionSimilarity(q.ExamQuestionId, q.OrderIndex, 0, Band(0), [])).ToList());
-        if (paper.IsSampleSet || paper.Session?.Semester is null || current.Count == 0) return empty;
+        var paper = await db.ExamSets.AsNoTracking()
+            .Include(x => x.ExamSetQuestions).ThenInclude(x => x.ExamQuestion)
+            .SingleAsync(x => x.Id == id, ct);
 
-        var previous = await db.OfficialExamSessions.AsNoTracking()
-            .Where(x => x.CourseId == paper.CourseId && x.Status != "cancelled" && x.Semester != null && x.Semester.StartDate < paper.Session.Semester.StartDate)
-            .OrderByDescending(x => x.Semester!.StartDate).Select(x => (Guid?)x.SemesterId).FirstOrDefaultAsync(ct);
-        var semesterId = paper.Session.SemesterId;
-        var comparisons = await db.ExamSetQuestions.AsNoTracking().Where(x => x.ExamSetId != id && x.ExamSet.CourseId == paper.CourseId &&
-            x.ExamSet.IsActive && !x.ExamSet.IsSampleSet && x.ExamSet.Session != null && x.ExamSet.Session.Status != "cancelled" &&
-            (x.ExamSet.Session.SemesterId == semesterId || previous != null && x.ExamSet.Session.SemesterId == previous) &&
-            (x.ExamSet.Status == ExamSetStatus.Official || x.ExamSet.Status == ExamSetStatus.HandedOver))
-            .Select(x => new { Source = x.SourceQuestionId ?? x.ExamQuestion.OriginQuestionId ?? x.ExamQuestionId,
-                x.ExamQuestionId, x.OrderIndex, x.ExamSetId, x.ExamSet.SetCode, SessionId = x.ExamSet.SessionId!.Value,
-                SessionTitle = x.ExamSet.Session!.Title, SemesterCode = x.ExamSet.Session!.Semester!.Code,
-                x.ExamQuestion.Title, x.ExamQuestion.Content, x.ExamQuestion.SampleAnswer }).ToListAsync(ct);
+        var current = paper.ExamSetQuestions
+            .OrderBy(x => x.OrderIndex).ThenBy(x => x.ExamQuestionId)
+            .Select(q => new
+            {
+                q.ExamQuestionId,
+                q.OrderIndex,
+                Source = q.SourceQuestionId ?? q.ExamQuestion.OriginQuestionId ?? q.ExamQuestionId,
+                Grams = TrigramSimilarityCalculator.ExtractTrigrams(q.ExamQuestion.Content),
+                q.ExamQuestion.SampleAnswer
+            }).ToList();
+
+        var empty = new PaperSimilarityReport(id, 0, current.Select(q => new PaperQuestionSimilarity(q.ExamQuestionId, q.OrderIndex, 0, Band(0), [])).ToList());
+        if (paper.IsSampleSet || current.Count == 0) return empty;
+
+        var latestSessionBySet = (await db.OfficialExamSessionSets.AsNoTracking()
+            .Where(ss => ss.ExamSet.CourseId == paper.CourseId && ss.RevokedAt == null && ss.Session.Status != "cancelled")
+            .Select(ss => new
+            {
+                ss.ExamSetId,
+                ss.SessionId,
+                SessionTitle = ss.Session.Title,
+                SemesterCode = ss.Semester.Code,
+                ss.HandedOverAt
+            })
+            .ToListAsync(ct))
+            .GroupBy(x => x.ExamSetId)
+            .ToDictionary(g => g.Key, g => g.OrderByDescending(x => x.HandedOverAt).First());
+
+        var comparisons = await db.ExamSetQuestions.AsNoTracking()
+            .Where(x => x.ExamSetId != id
+                && x.ExamSet.CourseId == paper.CourseId
+                && x.ExamSet.IsActive
+                && !x.ExamSet.IsSampleSet
+                && x.ExamSet.Status == ExamSetStatus.Official)
+            .Select(x => new
+            {
+                Source = x.SourceQuestionId ?? x.ExamQuestion.OriginQuestionId ?? x.ExamQuestionId,
+                x.ExamQuestionId,
+                x.OrderIndex,
+                x.ExamSetId,
+                x.ExamSet.SetCode,
+                x.ExamQuestion.Title,
+                x.ExamQuestion.Content,
+                x.ExamQuestion.SampleAnswer
+            })
+            .ToListAsync(ct);
+
         var indexed = comparisons.Select(x => new { Row = x, Grams = TrigramSimilarityCalculator.ExtractTrigrams(x.Content) }).ToList();
         var answerGrams = new Dictionary<Guid, HashSet<string>>();
 
         PaperSimilarityReport? best = null;
         decimal bestScore = -1;
-        // Stable order resolves equal scores without returning multiple papers.
         foreach (var group in indexed.GroupBy(x => x.Row.ExamSetId).OrderBy(x => x.First().Row.SetCode, StringComparer.Ordinal).ThenBy(x => x.Key))
         {
             ct.ThrowIfCancellationRequested();
@@ -50,9 +83,17 @@ public static class ExamSimilarityRules
                 weights[i, j] = QuestionPercent(current[i].Grams, other[j].Grams,
                     () => Answer(current[i].ExamQuestionId, current[i].SampleAnswer),
                     () => Answer(other[j].Row.ExamQuestionId, other[j].Row.SampleAnswer));
+
             var assignment = MaximumWeightMatching(weights, ct);
             var score = Enumerable.Range(0, size).Sum(i => weights[i, assignment[i]]) / size;
             if (score <= bestScore) continue;
+
+            var first = other[0].Row;
+            latestSessionBySet.TryGetValue(first.ExamSetId, out var sessionInfo);
+            var sessionId = sessionInfo?.SessionId ?? Guid.Empty;
+            var sessionTitle = sessionInfo?.SessionTitle ?? "Ngân hàng Bộ Đề";
+            var semesterCode = sessionInfo?.SemesterCode ?? "BANK";
+
             var questions = current.Select((q, i) =>
             {
                 var j = assignment[i];
@@ -60,14 +101,15 @@ public static class ExamSimilarityRules
                 var row = other[j].Row;
                 var percent = weights[i, j];
                 return new PaperQuestionSimilarity(q.ExamQuestionId, q.OrderIndex, percent, Band(percent),
-                    [new(row.ExamQuestionId, row.ExamSetId, row.SetCode, row.SessionTitle, row.SemesterCode,
+                    [new(row.ExamQuestionId, row.ExamSetId, row.SetCode, sessionTitle, semesterCode,
                         row.Title, row.Content, percent, q.Source == row.Source, row.OrderIndex)]);
             }).ToList();
-            var first = other[0].Row;
+
             best = new(id, Math.Round(score, 1, MidpointRounding.AwayFromZero), questions,
-                new(first.ExamSetId, first.SetCode, first.SessionId, first.SessionTitle, first.SemesterCode, other.Count));
+                new(first.ExamSetId, first.SetCode, sessionId, sessionTitle, semesterCode, other.Count));
             bestScore = score;
         }
+
         return best ?? empty;
 
         HashSet<string> Answer(Guid questionId, string? text)
@@ -78,7 +120,6 @@ public static class ExamSimilarityRules
         }
     }
 
-    // Only ambiguous content needs answer evidence. Answers are evaluated lazily and cached per report.
     private static decimal QuestionPercent(IReadOnlySet<string> left, IReadOnlySet<string> right,
         Func<IReadOnlySet<string>> leftAnswer, Func<IReadOnlySet<string>> rightAnswer)
     {
@@ -92,8 +133,6 @@ public static class ExamSimilarityRules
             content * 0.70m + TrigramSimilarityCalculator.CalculateSimilarity(a, b) * 0.30m);
     }
 
-    // Hungarian assignment: O(n^3), maximum total similarity, one match per question.
-    // Zero-weight padding accounts for different lengths without reusing a question.
     private static int[] MaximumWeightMatching(decimal[,] weights, CancellationToken ct)
     {
         var n = weights.GetLength(0);

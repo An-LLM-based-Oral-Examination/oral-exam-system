@@ -101,7 +101,7 @@ public sealed class BatchAssignAppealsCommandHandler(
 
             if (appeal.Status != AppealStatus.SubmittedToExamOffice)
             {
-                return Result<BatchAssignAppealsResponseDto>.Failure($"CONFLICT: Đơn phúc khảo {appeal.Id} không ở trạng thái PENDING.");
+                return Result<BatchAssignAppealsResponseDto>.Failure($"CONFLICT: Đơn phúc khảo {appeal.Id} không ở trạng thái SUBMITTED_TO_EXAM_OFFICE.");
             }
 
             // Ràng buộc độc lập: không gán cho GV trùng shift.ExaminerUserId hoặc đã hậu kiểm ticket.LecturerAudit.LecturerId

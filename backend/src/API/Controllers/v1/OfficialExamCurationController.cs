@@ -6,6 +6,7 @@ using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using OralExamination.API.Configuration;
 using OralExamination.Application.Features.OfficialExams;
 using OralExamination.Application.Features.OfficialExams.Commands.CurateExamQuestionBank;
 using OralExamination.Application.Features.OfficialExams.Commands.DeleteExamSet;
@@ -46,6 +47,8 @@ public class OfficialExamCurationController(ISender sender) : ControllerBase
         [FromQuery] string? search = null,
         [FromQuery] Guid? sessionId = null,
         [FromQuery] Guid? excludeExamSetId = null,
+        [FromQuery] Guid? slotId = null,
+        [FromQuery] Guid? questionTypeId = null,
         CancellationToken cancellationToken = default)
     {
         var actorId = GetActorId();
@@ -62,7 +65,11 @@ public class OfficialExamCurationController(ISender sender) : ControllerBase
                 cloId,
                 difficulty,
                 bloomLevel,
-                search, sessionId, excludeExamSetId),
+                search,
+                sessionId,
+                excludeExamSetId,
+                slotId,
+                questionTypeId),
             cancellationToken);
 
         return result.IsSuccess ? Ok(result.Value) : CurationProblem(result.Error);
@@ -102,7 +109,8 @@ public class OfficialExamCurationController(ISender sender) : ControllerBase
                 request.QuestionIds,
                 actorId.Value,
                 GetActorRole(),
-                request.InlineManualQuestions),
+                request.InlineManualQuestions,
+                request.SlotAssignments),
             cancellationToken);
 
         return result.IsSuccess ? Ok(result.Value) : CurationProblem(result.Error);
@@ -267,7 +275,7 @@ public class OfficialExamCurationController(ISender sender) : ControllerBase
 
     private IActionResult CurationProblem(string error)
     {
-        var (statusCode, detail) = error switch
+        var (statusCode, rawDetail) = error switch
         {
             _ when error.StartsWith("FORBIDDEN:", StringComparison.OrdinalIgnoreCase) =>
                 (StatusCodes.Status403Forbidden, error["FORBIDDEN:".Length..].Trim()),
@@ -290,19 +298,33 @@ public class OfficialExamCurationController(ISender sender) : ControllerBase
             _ => (StatusCodes.Status400BadRequest, error)
         };
 
-        return StatusCode(statusCode, new ProblemDetails
+        var (cleanDetail, parsedCode) = Mf03ProblemHelper.ParseError(error);
+        var effectiveDetail = !string.IsNullOrWhiteSpace(cleanDetail)
+            ? cleanDetail
+            : (string.IsNullOrWhiteSpace(rawDetail) ? error : rawDetail);
+        var hasSpecificCode = parsedCode is not null
+            && parsedCode is not ("FORBIDDEN" or "NOT_FOUND" or "CONFLICT" or "VALIDATION" or "UNPROCESSABLE");
+        var effectiveCode = hasSpecificCode ? parsedCode! : ApiProblems.DefaultCode(statusCode);
+        var title = statusCode switch
         {
-            Status = statusCode,
-            Title = statusCode switch
-            {
-                StatusCodes.Status403Forbidden => "Thao tác bị từ chối.",
-                StatusCodes.Status404NotFound => "Không tìm thấy tài nguyên.",
-                StatusCodes.Status409Conflict => "Xung đột trạng thái dữ liệu.",
-                StatusCodes.Status422UnprocessableEntity => "Không thể xử lý yêu cầu nghiệp vụ MF-03.",
-                _ => "Dữ liệu đầu vào không hợp lệ."
-            },
-            Detail = string.IsNullOrWhiteSpace(detail) ? error : detail,
-            Type = $"https://oralexam.fpt.edu.vn/errors/official-exam-curation-{statusCode}"
-        });
+            StatusCodes.Status403Forbidden => "Thao tác bị từ chối.",
+            StatusCodes.Status404NotFound => "Không tìm thấy tài nguyên.",
+            StatusCodes.Status409Conflict => "Xung đột trạng thái dữ liệu.",
+            StatusCodes.Status422UnprocessableEntity => "Không thể xử lý yêu cầu nghiệp vụ MF-03.",
+            _ => "Dữ liệu đầu vào không hợp lệ."
+        };
+        var errorType = hasSpecificCode
+            ? $"https://oralexam.fpt.edu.vn/errors/{effectiveCode.ToLowerInvariant().Replace('_', '-')}"
+            : $"https://oralexam.fpt.edu.vn/errors/official-exam-curation-{statusCode}";
+
+        var problem = ApiProblems.CreateForController(
+            HttpContext,
+            statusCode,
+            effectiveDetail,
+            effectiveCode,
+            title,
+            errorType);
+
+        return StatusCode(statusCode, problem);
     }
 }

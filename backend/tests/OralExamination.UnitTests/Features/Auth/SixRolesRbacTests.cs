@@ -156,6 +156,7 @@ public class SixRolesRbacTests
         {
             Id = Guid.NewGuid(),
             CourseId = course.Id,
+            SemesterId = Guid.NewGuid(),
             Title = "Kỳ thi CSD201",
             ExamDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(3)),
             Status = "scheduled",
@@ -203,6 +204,7 @@ public class SixRolesRbacTests
         {
             Id = Guid.NewGuid(),
             CourseId = Guid.NewGuid(),
+            SemesterId = Guid.NewGuid(),
             Title = "Kỳ thi",
             ExamDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(3)),
             Status = "scheduled",

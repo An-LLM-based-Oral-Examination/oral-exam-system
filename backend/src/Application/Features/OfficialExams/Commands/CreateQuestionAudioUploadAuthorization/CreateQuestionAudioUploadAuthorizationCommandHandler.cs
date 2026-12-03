@@ -32,6 +32,7 @@ public sealed class CreateQuestionAudioUploadAuthorizationCommandHandler(
             .AsNoTracking()
             .Include(x => x.Student)
             .Include(x => x.Shift)
+            .Include(x => x.SessionSet)
             .FirstOrDefaultAsync(x => x.Id == request.TicketId, cancellationToken);
 
         if (ticket is null)
@@ -61,12 +62,13 @@ public sealed class CreateQuestionAudioUploadAuthorizationCommandHandler(
             return Result<OfficialExamAudioUploadAuthorizationResponse>.Failure(OfficialExamErrors.TicketNotInProgress);
         }
 
-        if (!ExamShiftWindow.IsOpenStatus(ticket.Shift.Status) || !ExamShiftWindow.ContainsWithSubmissionGrace(ticket.Shift, request.AtUtc))
+        if (!string.Equals(ticket.Shift.Status, ExamShiftWindow.InProgress, StringComparison.OrdinalIgnoreCase)
+            || !ExamShiftWindow.ContainsWithSubmissionGrace(ticket.Shift, request.AtUtc))
         {
             return Result<OfficialExamAudioUploadAuthorizationResponse>.Failure(OfficialExamErrors.ShiftNotOpen);
         }
 
-        if (!ticket.ExamSetId.HasValue)
+        if (!ticket.SessionSetId.HasValue || ticket.SessionSet is null)
         {
             return Result<OfficialExamAudioUploadAuthorizationResponse>.Failure(OfficialExamErrors.ExamSetNotAssigned);
         }
@@ -78,27 +80,95 @@ public sealed class CreateQuestionAudioUploadAuthorizationCommandHandler(
 
         var examSetQuestion = await context.ExamSetQuestions
             .AsNoTracking()
-            .Where(esq => esq.ExamSetId == ticket.ExamSetId.Value && esq.ExamQuestionId == request.QuestionId)
-            .Select(esq => new { esq.OrderIndex })
-            .FirstOrDefaultAsync(cancellationToken);
+            .Include(esq => esq.StructureSlot)
+                .ThenInclude(sl => sl!.Section)
+            .FirstOrDefaultAsync(
+                esq => esq.ExamSetId == ticket.SessionSet.ExamSetId && esq.ExamQuestionId == request.QuestionId,
+                cancellationToken);
 
         if (examSetQuestion is null)
         {
             return Result<OfficialExamAudioUploadAuthorizationResponse>.Failure(OfficialExamErrors.SubmissionQuestionsMismatch);
         }
 
-        if (request.FollowUpIndex > 0)
-        {
-            var session = await context.OfficialExamSessions
-                .AsNoTracking()
-                .Where(s => s.Id == ticket.Shift.SessionId)
-                .Select(s => new { s.HasFollowUp, s.MaxFollowUpQuestions })
-                .FirstOrDefaultAsync(cancellationToken);
+        var slotConfig = OfficialExamHandedOverSetResolver.ResolveSlotConfig(examSetQuestion);
 
-            if (session is null || !session.HasFollowUp || request.FollowUpIndex > session.MaxFollowUpQuestions)
+        var resolvedTypeId = examSetQuestion.StructureSlot?.QuestionTypeId
+            ?? await context.ExamQuestions
+                .AsNoTracking()
+                .Where(q => q.Id == request.QuestionId)
+                .Select(q => (Guid?)q.QuestionTypeId)
+                .FirstOrDefaultAsync(cancellationToken);
+        var resolvedArchetypeCode = resolvedTypeId.HasValue && resolvedTypeId.Value != Guid.Empty
+            ? await context.CourseQuestionTypes
+                .AsNoTracking()
+                .Where(qt => qt.Id == resolvedTypeId.Value)
+                .Select(qt => qt.ArchetypeCode)
+                .FirstOrDefaultAsync(cancellationToken) ?? slotConfig.ArchetypeCode
+            : slotConfig.ArchetypeCode;
+
+        if (string.Equals(slotConfig.GradingMode, SlotGradingMode.TextRubric, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(resolvedArchetypeCode, QuestionArchetype.TextWriting, StringComparison.OrdinalIgnoreCase))
+        {
+            return Result<OfficialExamAudioUploadAuthorizationResponse>.Failure(
+                "UNPROCESSABLE: Câu hỏi bài viết (TEXT_WRITING / TEXT_RUBRIC) không sử dụng ghi âm audio.");
+        }
+
+        // Kiểm tra khóa 2 tầng Section -> Slot (cho phép grace 5s)
+        var sectionStates = await context.TicketSectionStates
+            .AsNoTracking()
+            .Where(s => s.TicketId == ticket.Id)
+            .ToListAsync(cancellationToken);
+        var effectiveExamDeadline = ticket.ExamDeadlineUtc.HasValue
+            ? TicketSectionClockHelper.ResolveEffectiveExamDeadline(ticket, ticket.Shift)
+            : null;
+        var sectionError = TicketSectionClockHelper.ValidateSectionAcceptsAnswer(
+            sectionStates,
+            slotConfig.SectionId,
+            request.AtUtc,
+            effectiveExamDeadlineUtc: effectiveExamDeadline);
+        if (sectionError is not null)
+        {
+            return Result<OfficialExamAudioUploadAuthorizationResponse>.Failure(sectionError);
+        }
+
+        var slotStates = await context.TicketSlotStates
+            .AsNoTracking()
+            .Where(s => s.TicketId == ticket.Id)
+            .ToListAsync(cancellationToken);
+        var slotError = TicketSlotClockHelper.ValidateSlotAcceptsAnswer(
+            slotStates,
+            slotConfig.StructureSlotId,
+            request.AtUtc);
+        if (slotError is not null)
+        {
+            return Result<OfficialExamAudioUploadAuthorizationResponse>.Failure(slotError);
+        }
+
+        var questionItems = await context.ExamQuestionItems
+            .AsNoTracking()
+            .Where(i => i.ExamQuestionId == request.QuestionId)
+            .OrderBy(i => i.OrderIndex)
+            .ToListAsync(cancellationToken);
+        int? itemOrderIndex = null;
+        if (request.QuestionItemId.HasValue)
+        {
+            var matchedItem = questionItems.FirstOrDefault(i => i.Id == request.QuestionItemId.Value);
+            if (matchedItem is null)
             {
-                return Result<OfficialExamAudioUploadAuthorizationResponse>.Failure(OfficialExamErrors.FollowUpNotEnabled);
+                return Result<OfficialExamAudioUploadAuthorizationResponse>.Failure(OfficialExamErrors.QuestionItemInvalid);
             }
+
+            itemOrderIndex = matchedItem.OrderIndex;
+        }
+        else if (questionItems.Count > 0)
+        {
+            return Result<OfficialExamAudioUploadAuthorizationResponse>.Failure(OfficialExamErrors.QuestionItemRequired);
+        }
+
+        if (request.FollowUpIndex > 0 && (!slotConfig.HasFollowUp || request.FollowUpIndex > slotConfig.MaxFollowUpQuestions))
+        {
+            return Result<OfficialExamAudioUploadAuthorizationResponse>.Failure(OfficialExamErrors.FollowUpNotEnabled);
         }
 
         var alreadyRecorded = await context.ExamQuestionSubmissions
@@ -106,6 +176,7 @@ public sealed class CreateQuestionAudioUploadAuthorizationCommandHandler(
             .AnyAsync(
                 s => s.TicketId == ticket.Id
                     && s.ExamQuestionId == request.QuestionId
+                    && s.QuestionItemId == request.QuestionItemId
                     && s.FollowUpIndex == request.FollowUpIndex
                     && s.AudioVerifiedAt != null,
                 cancellationToken);
@@ -121,7 +192,8 @@ public sealed class CreateQuestionAudioUploadAuthorizationCommandHandler(
             ticket.SeatNumber,
             ticket.Student.StudentCode,
             examSetQuestion.OrderIndex,
-            request.FollowUpIndex);
+            request.FollowUpIndex,
+            itemOrderIndex);
 
         var expiresIn = TimeSpan.FromMinutes(OfficialExamRules.AudioUploadUrlLifetimeMinutes);
 

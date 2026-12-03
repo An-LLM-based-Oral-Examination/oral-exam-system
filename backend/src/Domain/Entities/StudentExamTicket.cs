@@ -11,7 +11,8 @@ public partial class StudentExamTicket : ILockableEntity
     public Guid Id { get; set; } = Guid.NewGuid();
     public Guid ShiftId { get; set; }
     public Guid StudentId { get; set; }
-    public Guid? ExamSetId { get; set; }
+    public Guid CandidateId { get; set; }
+    public Guid? SessionSetId { get; set; }
     public int SeatNumber { get; set; }
     public string? IpAddress { get; set; }
     public string? DeviceId { get; set; }
@@ -20,6 +21,8 @@ public partial class StudentExamTicket : ILockableEntity
     public int DeviceUnlockCount { get; set; } = 0;
     public Guid? LastDeviceUnlockedBy { get; set; }
     public DateTime? LastDeviceUnlockedAt { get; set; }
+    public DateTime? ExamStartedAt { get; set; }
+    public DateTime? ExamDeadlineUtc { get; set; }
     public string? AudioObjectKey { get; set; }
     public string? AudioR2Url { get; set; }
     public string? AudioHashSha256 { get; set; }
@@ -33,8 +36,11 @@ public partial class StudentExamTicket : ILockableEntity
 
     public virtual RealExamSessionShift Shift { get; set; } = null!;
     public virtual User Student { get; set; } = null!;
-    public virtual ExamSet? ExamSet { get; set; }
+    public virtual OfficialExamCandidate Candidate { get; set; } = null!;
+    public virtual OfficialExamSessionSet? SessionSet { get; set; }
     public virtual User? LastDeviceUnlockedByUser { get; set; }
+    public virtual ICollection<TicketSectionState> SectionStates { get; set; } = new List<TicketSectionState>();
+    public virtual ICollection<TicketSlotState> SlotStates { get; set; } = new List<TicketSlotState>();
     public virtual ICollection<ExamQuestionSubmission> Submissions { get; set; } = new List<ExamQuestionSubmission>();
     public virtual LecturerAudit? LecturerAudit { get; set; }
     public virtual ICollection<ExamAntiCheatLog> AntiCheatLogs { get; set; } = new List<ExamAntiCheatLog>();

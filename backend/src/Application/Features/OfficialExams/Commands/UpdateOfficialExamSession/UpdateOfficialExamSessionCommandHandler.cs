@@ -98,6 +98,7 @@ public sealed class UpdateOfficialExamSessionCommandHandler(
                 .AnyAsync(
                     structure => structure.Id == resolvedStructureId.Value
                         && structure.CourseId == session.CourseId
+                        && structure.StructureKind == ExamStructureKind.Official
                         && structure.IsActive,
                     cancellationToken);
 
@@ -111,16 +112,12 @@ public sealed class UpdateOfficialExamSessionCommandHandler(
         {
             title = session.Title,
             examDate = session.ExamDate,
-            examStructureId = session.ExamStructureId,
-            examInputMode = session.ExamInputMode,
-            transcriptBufferSeconds = session.TranscriptBufferSeconds
+            examStructureId = session.ExamStructureId
         });
 
         session.Title = request.Title!.Trim();
         session.ExamDate = request.ExamDate;
         session.ExamStructureId = resolvedStructureId;
-        session.ExamInputMode = request.ExamInputMode!;
-        session.TranscriptBufferSeconds = request.TranscriptBufferSeconds;
 
         context.AuditLogs.Add(new AuditLog
         {
@@ -134,9 +131,7 @@ public sealed class UpdateOfficialExamSessionCommandHandler(
             {
                 title = session.Title,
                 examDate = session.ExamDate,
-                examStructureId = session.ExamStructureId,
-                examInputMode = session.ExamInputMode,
-                transcriptBufferSeconds = session.TranscriptBufferSeconds
+                examStructureId = session.ExamStructureId
             }),
             CreatedAt = DateTime.UtcNow
         });
@@ -161,10 +156,10 @@ public sealed class UpdateOfficialExamSessionCommandHandler(
             session.ExamStructureId,
             session.Title,
             session.ExamDate,
-            session.HasFollowUp,
-            session.MaxFollowUpQuestions,
-            session.ExamInputMode,
-            session.TranscriptBufferSeconds,
+            session.Course?.HasFollowUp ?? false,
+            session.Course?.MaxFollowUpQuestions ?? OfficialExamRules.DefaultFollowUpQuestions,
+            session.Course?.ExamInputMode ?? ExamInputMode.VoiceWithTranscriptEdit,
+            session.Course?.TranscriptBufferSeconds ?? 60,
             session.Status,
             resolvedSemesterId,
             attemptType,

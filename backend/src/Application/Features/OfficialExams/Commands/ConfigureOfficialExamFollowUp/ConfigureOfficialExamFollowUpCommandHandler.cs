@@ -49,8 +49,11 @@ public sealed class ConfigureOfficialExamFollowUpCommandHandler(
             return Result<OfficialExamSessionResponse>.Failure(OfficialExamErrors.Forbidden);
         }
 
-        session.HasFollowUp = request.HasFollowUp;
-        session.MaxFollowUpQuestions = request.MaxFollowUpQuestions;
+        if (session.Course is not null)
+        {
+            session.Course.HasFollowUp = request.HasFollowUp;
+            session.Course.MaxFollowUpQuestions = request.MaxFollowUpQuestions;
+        }
 
         await _context.SaveChangesAsync(cancellationToken);
 
@@ -88,10 +91,10 @@ public sealed class ConfigureOfficialExamFollowUpCommandHandler(
             session.ExamStructureId,
             session.Title,
             session.ExamDate,
-            session.HasFollowUp,
-            session.MaxFollowUpQuestions,
-            session.ExamInputMode,
-            session.TranscriptBufferSeconds,
+            request.HasFollowUp,
+            request.MaxFollowUpQuestions,
+            session.Course?.ExamInputMode ?? ExamInputMode.VoiceWithTranscriptEdit,
+            session.Course?.TranscriptBufferSeconds ?? 60,
             session.Status,
             session.SemesterId != Guid.Empty ? session.SemesterId : session.Course?.SemesterId,
             attemptType,

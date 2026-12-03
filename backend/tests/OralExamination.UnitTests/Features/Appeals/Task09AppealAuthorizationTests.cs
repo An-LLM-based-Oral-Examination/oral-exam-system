@@ -147,8 +147,8 @@ public sealed class Task09AppealAuthorizationTests
         var lecturer = new User { Email = "lecturer@task09.test", FullName = "Lecturer", Role = UserRole.Lecturer, IsActive = true };
         var student = new User { Email = "student@task09.test", FullName = "Student", Role = UserRole.Student, IsActive = true };
         var semester = new Semester { Code = "FA26", Name = "Fall 2026" };
-        var course = new Course { Code = "CSD201", Name = "Algorithms", Semester = semester };
-        var session = new OfficialExamSession { Course = course, Title = "Task09", ExamStructureId = Guid.NewGuid() };
+        var course = new Course { Code = "CSD201", Name = "Algorithms", SemesterId = semester.Id, Semester = semester };
+        var session = new OfficialExamSession { CourseId = course.Id, Course = course, SemesterId = semester.Id, Semester = semester, Title = "Task09", ExamStructureId = Guid.NewGuid() };
         var shift = new RealExamSessionShift { Session = session, ShiftName = "Shift", RoomLab = "Lab" };
         var ticket = new StudentExamTicket { Shift = shift, Student = student, Status = "PUBLISHED" };
         var appeal = new AppealRequest { Ticket = ticket, TicketId = ticket.Id, Student = student, StudentId = student.Id,

@@ -2,14 +2,13 @@ using System.Data.Common;
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
-using Microsoft.EntityFrameworkCore.Infrastructure;
-using Microsoft.EntityFrameworkCore.Migrations;
 using Npgsql;
 using OralExamination.Application.Features.Appeals;
 using OralExamination.Application.Features.Appeals.Commands.CreateAppeal;
 using OralExamination.Application.Features.Student.Commands.AcknowledgeOfficialGrade;
 using OralExamination.Application.Features.Student.Queries.GetOfficialExamGrade;
 using OralExamination.Domain.Entities;
+using OralExamination.Infrastructure.Persistence;
 using OralExamination.IntegrationTests.Support;
 using Xunit;
 
@@ -224,8 +223,6 @@ public sealed class AppealWindowPostgresTests(PostgresFixture fixture)
         await using (var baseline = database.CreateContext())
         {
             baselineNotifications = await baseline.Notifications.CountAsync();
-            // The department-head fallback is an examination officer in this fixture;
-            // delivery is one idempotent notification per recipient, not a duplicate.
             expectedNotifications = await baseline.Users.CountAsync(u => u.Role == "examination_officer" && u.IsActive);
         }
         var arrivals = new LockArrivals();
@@ -255,42 +252,34 @@ public sealed class AppealWindowPostgresTests(PostgresFixture fixture)
     }
 
     [Fact]
-    public async Task LegacyMigration_GrantsFreshWindowOnlyToPublishedGrades_AndDoesNotResetOnRerun()
+    public async Task CleanBaselineMigration_PreservesPublishedAndNullGradeTimestamps_AcrossIdempotentReruns()
     {
         await using var database = await fixture.CreateDatabaseAsync();
         var published = await SeedPublishedAsync(database);
-        OfficialData locked;
+        OfficialData lockedExplicit;
         OfficialData prepublication;
         await using (var context = database.CreateContext())
         {
-            locked = await TestData.OfficialAsync(context, locked: true);
+            lockedExplicit = await TestData.OfficialAsync(context, locked: true);
             prepublication = await TestData.OfficialAsync(context);
         }
-        // Construct the previous deployed schema, not an EnsureCreated approximation.
-        await using (var context = database.CreateContext())
-            await context.GetService<IMigrator>().MigrateAsync("20261114020000_RepairDuplicateCourseOfferings");
-        await database.ExecuteAsync($"UPDATE student_exam_tickets SET status = 'AI_GRADED', is_locked = true WHERE id = '{prepublication.Ticket.Id}'");
-        var before = await database.ScalarAsync<DateTime>("SELECT clock_timestamp()");
-        await using (var context = database.CreateContext()) await context.Database.MigrateAsync();
-        var after = await database.ScalarAsync<DateTime>("SELECT clock_timestamp()");
 
-        DateTime migrationPublication;
-        await using (var context = database.CreateContext())
+        var explicitTimestamp = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        await database.ExecuteAsync($"UPDATE student_exam_tickets SET grades_published_at = '2026-01-01T00:00:00Z' WHERE id = '{lockedExplicit.Ticket.Id}'");
+        await database.ExecuteAsync($"UPDATE student_exam_tickets SET status = 'AI_GRADED', is_locked = true, grades_published_at = NULL WHERE id = '{prepublication.Ticket.Id}'");
+
+        // Repeated MigrateAsync and Post-Migration Reconciliation must NEVER alter or reset grades_published_at
+        await using (var rerun = database.CreateContext())
         {
-            var tickets = await context.StudentExamTickets.AsNoTracking().ToDictionaryAsync(t => t.Id);
-            migrationPublication = tickets[published.Ticket.Id].GradesPublishedAt!.Value;
-            migrationPublication.Should().BeOnOrAfter(before).And.BeOnOrBefore(after);
-            tickets[locked.Ticket.Id].GradesPublishedAt.Should().Be(migrationPublication);
-            tickets[prepublication.Ticket.Id].GradesPublishedAt.Should().BeNull();
+            await rerun.Database.MigrateAsync();
+            await PostgresSchemaReconciler.ReconcilePostMigrationAsync(rerun);
         }
-        // An explicit trustworthy timestamp and the fresh legacy window both survive reruns.
-        await database.ExecuteAsync($"UPDATE student_exam_tickets SET grades_published_at = '2026-01-01T00:00:00Z' WHERE id = '{locked.Ticket.Id}'");
-        await using (var context = database.CreateContext()) await context.Database.MigrateAsync();
+
         await using var verify = database.CreateContext();
-        (await verify.StudentExamTickets.SingleAsync(t => t.Id == published.Ticket.Id)).GradesPublishedAt.Should().Be(migrationPublication);
-        (await verify.StudentExamTickets.SingleAsync(t => t.Id == locked.Ticket.Id)).GradesPublishedAt
-            .Should().Be(new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc));
-        (await verify.StudentExamTickets.SingleAsync(t => t.Id == prepublication.Ticket.Id)).GradesPublishedAt.Should().BeNull();
+        var tickets = await verify.StudentExamTickets.AsNoTracking().ToDictionaryAsync(t => t.Id);
+        tickets[published.Ticket.Id].GradesPublishedAt.Should().Be(PublishedAt);
+        tickets[lockedExplicit.Ticket.Id].GradesPublishedAt.Should().Be(explicitTimestamp);
+        tickets[prepublication.Ticket.Id].GradesPublishedAt.Should().BeNull();
     }
 
     private static async Task<OfficialData> SeedPublishedAsync(TestDatabase database)
@@ -333,7 +322,6 @@ public sealed class AppealWindowPostgresTests(PostgresFixture fixture)
         public override DateTimeOffset GetUtcNow() => new(utc);
     }
 
-    // Signals before the database lock, never from SaveChanges (which would deadlock the winner).
     private sealed class LockArrivals : DbCommandInterceptor
     {
         private int _count;

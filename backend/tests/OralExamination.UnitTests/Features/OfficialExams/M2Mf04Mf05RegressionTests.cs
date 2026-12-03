@@ -374,9 +374,11 @@ public sealed class M2Mf04Mf05RegressionTests
         var activeShift1 = new RealExamSessionShift { Session = session, ShiftName = "Ca 1", RoomLab = "L2", StartTime = DateTime.UtcNow.AddHours(1), EndTime = DateTime.UtcNow.AddHours(2), Status = ExamShiftWindow.Scheduled };
         var activeShift2 = new RealExamSessionShift { Session = session, ShiftName = "Ca 2", RoomLab = "L3", StartTime = DateTime.UtcNow.AddHours(3), EndTime = DateTime.UtcNow.AddHours(4), Status = ExamShiftWindow.Scheduled };
         var cancelledShift = new RealExamSessionShift { Session = session, ShiftName = "Ca Hủy", RoomLab = "L4", StartTime = DateTime.UtcNow.AddHours(5), EndTime = DateTime.UtcNow.AddHours(6), Status = ExamShiftWindow.Cancelled };
-        var set1 = new ExamSet { Course = course, Structure = structure, Session = session, SetCode = "SET-01", Status = ExamSetStatus.HandedOver, IsActive = true };
-        var set2 = new ExamSet { Course = course, Structure = structure, Session = session, SetCode = "SET-02", Status = ExamSetStatus.HandedOver, IsActive = true };
-        context.AddRange(officer, student1, student2, semester, course, structure, session, completedShift, activeShift1, activeShift2, cancelledShift, set1, set2);
+        var set1 = new ExamSet { Course = course, Structure = structure, SetCode = "SET-01", Status = ExamSetStatus.Official, IsActive = true };
+        var set2 = new ExamSet { Course = course, Structure = structure, SetCode = "SET-02", Status = ExamSetStatus.Official, IsActive = true };
+        var sessionSet1 = new OfficialExamSessionSet { Session = session, Semester = semester, Course = course, ExamSet = set1, Structure = structure, SourceType = SessionSetSourceType.FromBank, HandedOverBy = officer.Id, HandedOverAt = DateTime.UtcNow.AddMinutes(-2) };
+        var sessionSet2 = new OfficialExamSessionSet { Session = session, Semester = semester, Course = course, ExamSet = set2, Structure = structure, SourceType = SessionSetSourceType.FromBank, HandedOverBy = officer.Id, HandedOverAt = DateTime.UtcNow.AddMinutes(-1) };
+        context.AddRange(officer, student1, student2, semester, course, structure, session, completedShift, activeShift1, activeShift2, cancelledShift, set1, set2, sessionSet1, sessionSet2);
         await context.SaveChangesAsync();
 
         var assignHandler = new AssignExamTicketCommandHandler(context, new AssignExamTicketCommandValidator());

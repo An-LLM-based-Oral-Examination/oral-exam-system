@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
 using OralExamination.Application.Features.OfficialExams;
+using OralExamination.Application.Features.OfficialExams.Common;
 using OralExamination.Application.Features.OfficialExams.DTOs;
 using OralExamination.Domain.Entities;
 using OralExamination.Domain.Enums;
@@ -78,6 +79,14 @@ public sealed class AssignExamTicketCommandHandler : IRequestHandler<AssignExamT
                 "CONFLICT: Không thể gán vé cho ca thi đã kết thúc hoặc bị hủy.");
         }
 
+        if (shift.Session is not null
+            && (string.Equals(shift.Session.Status, "concluded", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(shift.Session.Status, "cancelled", StringComparison.OrdinalIgnoreCase)))
+        {
+            return Result<ExamTicketResponse>.Failure(
+                "CONFLICT: Không thể gán vé cho kỳ thi đã kết thúc hoặc bị hủy.");
+        }
+
         if (request.SeatNumber > shift.MaxSeats)
         {
             return Result<ExamTicketResponse>.Failure(
@@ -138,8 +147,8 @@ public sealed class AssignExamTicketCommandHandler : IRequestHandler<AssignExamT
                 "CONFLICT: Sinh viên đã được gán vé ở một ca thi khác trong cùng kỳ thi.");
         }
 
-        var resolvedExamSetId = await TryResolveHandedOverExamSetIdAsync(_context, shift, cancellationToken);
-        if (!resolvedExamSetId.HasValue)
+        var resolvedSessionSet = await TryResolveHandedOverSessionSetAsync(_context, shift, cancellationToken);
+        if (resolvedSessionSet is null)
         {
             if (!request.AllowWithoutExamSet)
             {
@@ -153,6 +162,25 @@ public sealed class AssignExamTicketCommandHandler : IRequestHandler<AssignExamT
                     "CONFLICT: Ca thi đã mở đề hoặc đang diễn ra, bắt buộc phải có bộ đề đã bàn giao để xếp thí sinh.");
             }
         }
+        else if ((shift.IsExamPublished || string.Equals(shift.Status, ExamShiftWindow.InProgress, StringComparison.OrdinalIgnoreCase))
+            && shift.StartTime != default
+            && shift.EndTime != default)
+        {
+            var structureDurationMinutes = resolvedSessionSet.Structure?.DurationMinutes
+                ?? await _context.ExamStructures
+                    .AsNoTracking()
+                    .Where(es => es.Id == resolvedSessionSet.StructureId)
+                    .Select(es => (int?)es.DurationMinutes)
+                    .FirstOrDefaultAsync(cancellationToken);
+            var shiftDurationMinutes = (shift.EndTime - shift.StartTime).TotalMinutes;
+            if (structureDurationMinutes.HasValue
+                && structureDurationMinutes.Value > 0
+                && shiftDurationMinutes < structureDurationMinutes.Value)
+            {
+                return Result<ExamTicketResponse>.Failure(
+                    $"UNPROCESSABLE: SHIFT_DURATION_SHORTER_THAN_BLUEPRINT: Độ dài ca thi ({(int)Math.Floor(shiftDurationMinutes)} phút) ngắn hơn thời lượng Khung đề thi ({structureDurationMinutes.Value} phút).");
+            }
+        }
 
         string? ipAddress = null;
         if (!string.IsNullOrWhiteSpace(request.IpAddress))
@@ -160,29 +188,19 @@ public sealed class AssignExamTicketCommandHandler : IRequestHandler<AssignExamT
             WorkstationAddress.TryNormalize(request.IpAddress, out ipAddress);
         }
 
-        if (request.AllowWithoutExamSet)
-        {
-            var inCandidates = await _context.OfficialExamCandidates.AsNoTracking().AnyAsync(
-                c => c.SessionId == shift.SessionId && c.StudentId == student.Id,
-                cancellationToken);
-            if (!inCandidates)
-            {
-                _context.OfficialExamCandidates.Add(new OfficialExamCandidate
-                {
-                    Id = Guid.NewGuid(),
-                    SessionId = shift.SessionId,
-                    StudentId = student.Id,
-                    ImportedBy = request.ActorUserId,
-                    ImportedAt = DateTime.UtcNow
-                });
-            }
-        }
+        var candidate = await OfficialExamHandedOverSetResolver.EnsureCandidateAsync(
+            _context,
+            shift.SessionId,
+            student.Id,
+            request.ActorUserId,
+            cancellationToken);
 
         var ticket = new StudentExamTicket
         {
             ShiftId = request.ShiftId,
             StudentId = student.Id,
-            ExamSetId = resolvedExamSetId,
+            CandidateId = candidate.Id,
+            SessionSetId = resolvedSessionSet?.Id,
             SeatNumber = request.SeatNumber,
             IpAddress = ipAddress,
             Status = ExamTicketStatus.Scheduled,
@@ -200,10 +218,11 @@ public sealed class AssignExamTicketCommandHandler : IRequestHandler<AssignExamT
                 "CONFLICT: Thí sinh hoặc số ghế vừa được cập nhật đồng thời. Vui lòng tải lại danh sách và thử lại.");
         }
 
-        return Result<ExamTicketResponse>.Success(ToResponse(ticket));
+        return Result<ExamTicketResponse>.Success(
+            ToResponse(ticket, resolvedSessionSet?.ExamSetId, resolvedSessionSet?.ExamSet?.SetCode));
     }
 
-    internal static async Task<Guid?> TryResolveHandedOverExamSetIdAsync(
+    internal static async Task<OfficialExamSessionSet?> TryResolveHandedOverSessionSetAsync(
         IApplicationDbContext context,
         RealExamSessionShift? shift,
         CancellationToken cancellationToken)
@@ -213,46 +232,29 @@ public sealed class AssignExamTicketCommandHandler : IRequestHandler<AssignExamT
             return null;
         }
 
-        var session = shift.Session ?? await context.OfficialExamSessions
-            .AsNoTracking()
-            .FirstOrDefaultAsync(s => s.Id == shift.SessionId, cancellationToken);
-
-        if (session is null)
+        var activeSessionSets = await OfficialExamHandedOverSetResolver.GetActiveSessionSetsAsync(
+            context,
+            shift.SessionId,
+            cancellationToken);
+        if (activeSessionSets.Count == 0)
         {
             return null;
         }
 
-        var candidateSetsQuery = context.ExamSets
+        var assignedSessionSetIds = (await context.StudentExamTickets
             .AsNoTracking()
-            .Where(es => es.IsActive
-                && !es.IsSampleSet
-                && es.Status == ExamSetStatus.HandedOver
-                && es.CourseId == session.CourseId
-                && (es.SessionId == shift.SessionId || !es.SessionId.HasValue && !context.ExamPreparations.Any(p => p.SessionId == shift.SessionId)));
+            .Where(t => t.ShiftId == shift.Id && t.SessionSetId.HasValue)
+            .Select(t => t.SessionSetId!.Value)
+            .ToListAsync(cancellationToken))
+            .ToHashSet();
 
-        if (session.ExamStructureId.HasValue && session.ExamStructureId.Value != Guid.Empty)
-        {
-            candidateSetsQuery = candidateSetsQuery.Where(
-                es => es.StructureId == session.ExamStructureId.Value);
-        }
-
-        var candidateSets = await candidateSetsQuery
-            .OrderBy(es => es.GeneratedAt)
-            .ThenBy(es => es.Id)
-            .Select(es => es.Id)
-            .ToListAsync(cancellationToken);
-
-        var assignedSetIds = await context.StudentExamTickets
-            .AsNoTracking()
-            .Where(t => t.ShiftId == shift.Id && t.ExamSetId.HasValue)
-            .Select(t => t.ExamSetId!.Value)
-            .ToListAsync(cancellationToken);
-
-        var availableSet = candidateSets.FirstOrDefault(id => !assignedSetIds.Contains(id));
-        return availableSet != Guid.Empty ? availableSet : null;
+        return activeSessionSets.FirstOrDefault(ss => !assignedSessionSetIds.Contains(ss.Id));
     }
 
-    internal static ExamTicketResponse ToResponse(StudentExamTicket ticket, string? examSetCode = null)
+    internal static ExamTicketResponse ToResponse(
+        StudentExamTicket ticket,
+        Guid? examSetId = null,
+        string? examSetCode = null)
     {
         return new ExamTicketResponse(
             ticket.Id,
@@ -262,10 +264,15 @@ public sealed class AssignExamTicketCommandHandler : IRequestHandler<AssignExamT
             ticket.IpAddress,
             ticket.Status,
             ticket.CheckedInAt,
-            ticket.ExamSetId,
-            examSetCode ?? ticket.ExamSet?.SetCode,
+            examSetId ?? ticket.SessionSet?.ExamSetId,
+            examSetCode ?? ticket.SessionSet?.ExamSet?.SetCode,
             ticket.DeviceId,
             ticket.DeviceLockedAt,
-            ticket.DeviceUnlockCount);
+            ticket.DeviceUnlockCount,
+            null,
+            ticket.SessionSetId,
+            ticket.CandidateId,
+            ticket.ExamStartedAt,
+            ticket.ExamDeadlineUtc);
     }
 }

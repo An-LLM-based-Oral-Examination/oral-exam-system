@@ -89,6 +89,8 @@ public static partial class DevelopmentDataSeeder
     public static readonly Guid ClassEnt503Id = Guid.Parse("00000000-0000-0000-0000-000000000eb6");
 
     public static readonly Guid ExamSetPrn231Id = Guid.Parse("00000000-0000-0000-0000-000000000019");
+    public static readonly Guid ExamSetPrn231Set03Id = Guid.Parse("00000000-0000-0000-0000-00000000011c");
+    public static readonly Guid ExamSetPrn231Set04Id = Guid.Parse("00000000-0000-0000-0000-00000000001b");
     public static readonly Guid ExamSetEnt001Id = Guid.Parse("00000000-0000-0000-0000-000000000ea1");
     public static readonly Guid ExamSetEnt104Id = Guid.Parse("00000000-0000-0000-0000-000000000ea2");
     public static readonly Guid ExamSetEnt203Id = Guid.Parse("00000000-0000-0000-0000-000000000ea3");
@@ -96,7 +98,23 @@ public static partial class DevelopmentDataSeeder
     public static readonly Guid ExamSetEnt403Id = Guid.Parse("00000000-0000-0000-0000-000000000ea5");
     public static readonly Guid ExamSetEnt503Id = Guid.Parse("00000000-0000-0000-0000-000000000ea6");
 
+    public static readonly Guid QuestionTypePrnStandardId = Guid.Parse("00000000-0000-0000-0000-000000000c01");
+    public static readonly Guid QuestionTypePrnTheoryId = Guid.Parse("00000000-0000-0000-0000-000000000c02");
+    public static readonly Guid QuestionTypePrnScenarioId = Guid.Parse("00000000-0000-0000-0000-000000000c03");
+    public static readonly Guid QuestionTypePrnStimulusMultiOralId = Guid.Parse("00000000-0000-0000-0004-000000000c01");
+    public static readonly Guid QuestionTypePrnTextWritingId = Guid.Parse("00000000-0000-0000-0004-000000000c02");
+    public static readonly Guid ExamQuestionPrnStimulusDemoId = Guid.Parse("00000000-0000-0000-0004-000000000401");
+    public static readonly Guid ExamQuestionPrnStimulusDemoItem1Id = Guid.Parse("00000000-0000-0000-0004-000000004011");
+    public static readonly Guid ExamQuestionPrnStimulusDemoItem2Id = Guid.Parse("00000000-0000-0000-0004-000000004012");
+    public static readonly Guid ExamQuestionPrnStimulusDemoItem3Id = Guid.Parse("00000000-0000-0000-0004-000000004013");
+    public static readonly Guid ExamQuestionPrnTextWritingDemoId = Guid.Parse("00000000-0000-0000-0004-000000000402");
+    public static readonly Guid SectionPrnPart1Id = Guid.Parse("00000000-0000-0000-0000-000000000d01");
+    public static readonly Guid SectionPrnPart2Id = Guid.Parse("00000000-0000-0000-0000-000000000d02");
+    public static readonly Guid SlotPrn1Id = Guid.Parse("00000000-0000-0000-0000-000000000d11");
+    public static readonly Guid SlotPrn2Id = Guid.Parse("00000000-0000-0000-0000-000000000d12");
+
     public static readonly Guid OfficialSessionPrn231Id = Guid.Parse("00000000-0000-0000-0000-000000000022");
+    public static readonly Guid OfficialSessionReadyToTestPrn231Id = Guid.Parse("00000000-0000-0000-0000-00000000002b");
     public static readonly Guid OfficialShiftPrn231Id = Guid.Parse("00000000-0000-0000-0000-000000000023");
     public static readonly Guid TicketHoangId = Guid.Parse("00000000-0000-0000-0000-000000000024");
     public static readonly Guid TicketMaiId = Guid.Parse("00000000-0000-0000-0000-000000000025");
@@ -1316,8 +1334,118 @@ public static partial class DevelopmentDataSeeder
         var ent503Course = await context.Courses.FirstAsync(c => c.Code == "ENT503", cancellationToken);
 
         var creatorUser = await context.Users
-            .FirstOrDefaultAsync(u => u.Id == LecturerUserId || u.Role == UserRole.Lecturer || u.Role == UserRole.DepartmentHead, cancellationToken);
-        var creatorId = creatorUser?.Id ?? LecturerUserId;
+            .FirstOrDefaultAsync(u => u.Id == DepartmentHeadUserId || u.Role == UserRole.DepartmentHead || u.Role == UserRole.Lecturer, cancellationToken);
+        var creatorId = creatorUser?.Id ?? DepartmentHeadUserId;
+
+        // 0. Đảm bảo CourseQuestionTypes mặc định cho PRN231 và các môn ENT
+        var prnTypes = new List<CourseQuestionType>
+        {
+            new()
+            {
+                Id = QuestionTypePrnStandardId,
+                CourseId = prnCourse.Id,
+                Code = "STANDARD",
+                Name = "Vấn đáp chuẩn",
+                Description = "Câu hỏi vấn đáp tổng hợp kiến thức cốt lõi",
+                DisplayOrder = 1,
+                IsActive = true,
+                CreatedBy = creatorId,
+                CreatedAt = SeedTimestampUtc,
+                UpdatedAt = SeedTimestampUtc
+            },
+            new()
+            {
+                Id = QuestionTypePrnTheoryId,
+                CourseId = prnCourse.Id,
+                Code = "THEORY",
+                Name = "Lý thuyết kiến trúc .NET",
+                Description = "Câu hỏi giải thích nguyên lý kiến trúc và vòng đời",
+                DisplayOrder = 2,
+                IsActive = true,
+                CreatedBy = creatorId,
+                CreatedAt = SeedTimestampUtc,
+                UpdatedAt = SeedTimestampUtc
+            },
+            new()
+            {
+                Id = QuestionTypePrnScenarioId,
+                CourseId = prnCourse.Id,
+                Code = "SCENARIO",
+                Name = "Phân tích tình huống hệ thống",
+                Description = "Câu hỏi xử lý sự cố tải cao, concurrency và phân tầng",
+                DisplayOrder = 3,
+                IsActive = true,
+                CreatedBy = creatorId,
+                CreatedAt = SeedTimestampUtc,
+                UpdatedAt = SeedTimestampUtc
+            },
+            new()
+            {
+                Id = QuestionTypePrnStimulusMultiOralId,
+                CourseId = prnCourse.Id,
+                Code = "CASE_MULTI_ORAL",
+                Name = "Ngữ liệu Audio & Đa câu hỏi vấn đáp",
+                Description = "Mẫu MF-04 v4.1: bài đọc/case study kèm audio ngữ liệu private R2 và nhiều câu hỏi con",
+                ArchetypeCode = QuestionArchetype.StimulusMultiOral,
+                DisplayOrder = 4,
+                IsActive = true,
+                CreatedBy = creatorId,
+                CreatedAt = SeedTimestampUtc,
+                UpdatedAt = SeedTimestampUtc
+            },
+            new()
+            {
+                Id = QuestionTypePrnTextWritingId,
+                CourseId = prnCourse.Id,
+                Code = "TEXT_WRITING",
+                Name = "Bài luận kỹ thuật tự luận",
+                Description = "Mẫu MF-04 v4.1: bài luận gõ văn bản thuần chấm trực tiếp theo Rubric gốc (không bắt buộc audio R2)",
+                ArchetypeCode = QuestionArchetype.TextWriting,
+                DisplayOrder = 5,
+                IsActive = true,
+                CreatedBy = creatorId,
+                CreatedAt = SeedTimestampUtc,
+                UpdatedAt = SeedTimestampUtc
+            }
+        };
+
+        var existingQuestionTypes = await context.CourseQuestionTypes.ToListAsync(cancellationToken);
+        foreach (var qType in prnTypes)
+        {
+            if (!existingQuestionTypes.Any(t => t.Id == qType.Id ||
+                    (t.CourseId == qType.CourseId && string.Equals(t.Name.Trim(), qType.Name.Trim(), StringComparison.OrdinalIgnoreCase))))
+            {
+                context.CourseQuestionTypes.Add(qType);
+                existingQuestionTypes.Add(qType);
+            }
+        }
+
+        foreach (var entCourse in new[] { ent001Course, ent104Course, ent203Course, ent303Course, ent403Course, ent503Course })
+        {
+            if (!existingQuestionTypes.Any(t => t.CourseId == entCourse.Id))
+            {
+                var entType = new CourseQuestionType
+                {
+                    Id = Guid.NewGuid(),
+                    CourseId = entCourse.Id,
+                    Code = "STANDARD",
+                    Name = "Vấn đáp chuẩn",
+                    Description = "Câu hỏi Speaking chuẩn theo khung FPTU",
+                    DisplayOrder = 1,
+                    IsActive = true,
+                    CreatedBy = creatorId,
+                    CreatedAt = SeedTimestampUtc,
+                    UpdatedAt = SeedTimestampUtc
+                };
+                context.CourseQuestionTypes.Add(entType);
+                existingQuestionTypes.Add(entType);
+            }
+        }
+        await context.SaveChangesAsync(cancellationToken);
+
+        var prnStandardTypeId = existingQuestionTypes
+            .First(t => t.CourseId == prnCourse.Id && (t.Id == QuestionTypePrnStandardId || string.Equals(t.Code, "STANDARD", StringComparison.OrdinalIgnoreCase)))
+            .Id;
 
         var structures = new List<ExamStructure>
         {
@@ -1327,9 +1455,15 @@ public static partial class DevelopmentDataSeeder
                 CourseId = prnCourse.Id,
                 CreatedBy = creatorId,
                 Name = "Cấu trúc Đề thi Vấn đáp Cuối kỳ PRN231 (FA26)",
-                TotalQuestions = 5,
-                DurationMinutes = 30,
-                BloomDistribution = "{\"Understand\": 2, \"Apply\": 2, \"Analyze\": 1}",
+                StructureKind = ExamStructureKind.Official,
+                Version = 1,
+                EasyCount = 0,
+                MediumCount = 1,
+                HardCount = 1,
+                TotalQuestions = 2,
+                DurationMinutes = 20,
+                BloomDistribution = "{}",
+                RequiredSetCount = 4,
                 IsActive = true,
                 CreatedAt = SeedTimestampUtc
             },
@@ -1339,9 +1473,14 @@ public static partial class DevelopmentDataSeeder
                 CourseId = ent001Course.Id,
                 CreatedBy = creatorId,
                 Name = "FPTU Speaking Test Structure ENT001 (FA26)",
+                StructureKind = ExamStructureKind.Official,
+                Version = 1,
+                EasyCount = 2,
+                MediumCount = 2,
+                HardCount = 1,
                 TotalQuestions = 5,
                 DurationMinutes = 20,
-                BloomDistribution = "{\"Understand\": 2, \"Apply\": 2, \"Analyze\": 1}",
+                BloomDistribution = "{}",
                 IsActive = true,
                 CreatedAt = SeedTimestampUtc
             },
@@ -1351,9 +1490,14 @@ public static partial class DevelopmentDataSeeder
                 CourseId = ent104Course.Id,
                 CreatedBy = creatorId,
                 Name = "FPTU Speaking Test Structure ENT104 (FA26)",
+                StructureKind = ExamStructureKind.Official,
+                Version = 1,
+                EasyCount = 2,
+                MediumCount = 2,
+                HardCount = 1,
                 TotalQuestions = 5,
                 DurationMinutes = 20,
-                BloomDistribution = "{\"Understand\": 2, \"Apply\": 2, \"Analyze\": 1}",
+                BloomDistribution = "{}",
                 IsActive = true,
                 CreatedAt = SeedTimestampUtc
             },
@@ -1363,9 +1507,14 @@ public static partial class DevelopmentDataSeeder
                 CourseId = ent203Course.Id,
                 CreatedBy = creatorId,
                 Name = "FPTU Speaking Test Structure ENT203 (FA26)",
+                StructureKind = ExamStructureKind.Official,
+                Version = 1,
+                EasyCount = 2,
+                MediumCount = 2,
+                HardCount = 1,
                 TotalQuestions = 5,
                 DurationMinutes = 20,
-                BloomDistribution = "{\"Understand\": 2, \"Apply\": 2, \"Analyze\": 1}",
+                BloomDistribution = "{}",
                 IsActive = true,
                 CreatedAt = SeedTimestampUtc
             },
@@ -1375,9 +1524,14 @@ public static partial class DevelopmentDataSeeder
                 CourseId = ent303Course.Id,
                 CreatedBy = creatorId,
                 Name = "FPTU Speaking Test Structure ENT303 (FA26)",
+                StructureKind = ExamStructureKind.Official,
+                Version = 1,
+                EasyCount = 2,
+                MediumCount = 2,
+                HardCount = 1,
                 TotalQuestions = 5,
                 DurationMinutes = 20,
-                BloomDistribution = "{\"Understand\": 2, \"Apply\": 2, \"Analyze\": 1}",
+                BloomDistribution = "{}",
                 IsActive = true,
                 CreatedAt = SeedTimestampUtc
             },
@@ -1387,9 +1541,14 @@ public static partial class DevelopmentDataSeeder
                 CourseId = ent403Course.Id,
                 CreatedBy = creatorId,
                 Name = "FPTU Speaking Test Structure ENT403 (FA26)",
+                StructureKind = ExamStructureKind.Official,
+                Version = 1,
+                EasyCount = 2,
+                MediumCount = 2,
+                HardCount = 1,
                 TotalQuestions = 5,
                 DurationMinutes = 20,
-                BloomDistribution = "{\"Understand\": 2, \"Apply\": 2, \"Analyze\": 1}",
+                BloomDistribution = "{}",
                 IsActive = true,
                 CreatedAt = SeedTimestampUtc
             },
@@ -1399,9 +1558,14 @@ public static partial class DevelopmentDataSeeder
                 CourseId = ent503Course.Id,
                 CreatedBy = creatorId,
                 Name = "FPTU Speaking Test Structure ENT503 (FA26)",
+                StructureKind = ExamStructureKind.Official,
+                Version = 1,
+                EasyCount = 2,
+                MediumCount = 2,
+                HardCount = 1,
                 TotalQuestions = 5,
                 DurationMinutes = 20,
-                BloomDistribution = "{\"Understand\": 2, \"Apply\": 2, \"Analyze\": 1}",
+                BloomDistribution = "{}",
                 IsActive = true,
                 CreatedAt = SeedTimestampUtc
             }
@@ -1411,20 +1575,11 @@ public static partial class DevelopmentDataSeeder
         foreach (var structure in structures)
         {
             var existing = existingStructures.FirstOrDefault(s => s.Id == structure.Id)
-                ?? existingStructures.FirstOrDefault(s => s.CourseId == structure.CourseId &&
-                    s.Id != MockStructurePrn231Id && s.Id != MockStructureEnt001Id && s.Id != MockStructureEnt104Id &&
-                    s.Id != MockStructureEnt203Id && s.Id != MockStructureEnt303Id && s.Id != MockStructureEnt403Id &&
-                    s.Id != MockStructureEnt503Id);
+                ?? existingStructures.FirstOrDefault(s => s.CourseId == structure.CourseId && s.StructureKind == ExamStructureKind.Official && s.IsActive);
             if (existing == null)
             {
                 context.ExamStructures.Add(structure);
-            }
-            else
-            {
-                existing.IsActive = true;
-                existing.TotalQuestions = structure.TotalQuestions;
-                existing.DurationMinutes = structure.DurationMinutes;
-                existing.BloomDistribution = structure.BloomDistribution;
+                existingStructures.Add(structure);
             }
         }
 
@@ -1436,6 +1591,11 @@ public static partial class DevelopmentDataSeeder
                 CourseId = prnCourse.Id,
                 CreatedBy = creatorId,
                 Name = "Cấu trúc Thi thử PRN231 (FA26)",
+                StructureKind = ExamStructureKind.Mock,
+                Version = 1,
+                EasyCount = 2,
+                MediumCount = 2,
+                HardCount = 1,
                 TotalQuestions = 5,
                 DurationMinutes = 30,
                 BloomDistribution = "{\"Understand\": 2, \"Apply\": 2, \"Analyze\": 1}",
@@ -1448,6 +1608,11 @@ public static partial class DevelopmentDataSeeder
                 CourseId = ent001Course.Id,
                 CreatedBy = creatorId,
                 Name = "Cấu trúc Thi thử ENT001 (FA26)",
+                StructureKind = ExamStructureKind.Mock,
+                Version = 1,
+                EasyCount = 2,
+                MediumCount = 2,
+                HardCount = 1,
                 TotalQuestions = 5,
                 DurationMinutes = 20,
                 BloomDistribution = "{\"Understand\": 2, \"Apply\": 2, \"Analyze\": 1}",
@@ -1460,6 +1625,11 @@ public static partial class DevelopmentDataSeeder
                 CourseId = ent104Course.Id,
                 CreatedBy = creatorId,
                 Name = "Cấu trúc Thi thử ENT104 (FA26)",
+                StructureKind = ExamStructureKind.Mock,
+                Version = 1,
+                EasyCount = 2,
+                MediumCount = 2,
+                HardCount = 1,
                 TotalQuestions = 5,
                 DurationMinutes = 20,
                 BloomDistribution = "{\"Understand\": 2, \"Apply\": 2, \"Analyze\": 1}",
@@ -1472,6 +1642,11 @@ public static partial class DevelopmentDataSeeder
                 CourseId = ent203Course.Id,
                 CreatedBy = creatorId,
                 Name = "Cấu trúc Thi thử ENT203 (FA26)",
+                StructureKind = ExamStructureKind.Mock,
+                Version = 1,
+                EasyCount = 2,
+                MediumCount = 2,
+                HardCount = 1,
                 TotalQuestions = 5,
                 DurationMinutes = 20,
                 BloomDistribution = "{\"Understand\": 2, \"Apply\": 2, \"Analyze\": 1}",
@@ -1484,6 +1659,11 @@ public static partial class DevelopmentDataSeeder
                 CourseId = ent303Course.Id,
                 CreatedBy = creatorId,
                 Name = "Cấu trúc Thi thử ENT303 (FA26)",
+                StructureKind = ExamStructureKind.Mock,
+                Version = 1,
+                EasyCount = 2,
+                MediumCount = 2,
+                HardCount = 1,
                 TotalQuestions = 5,
                 DurationMinutes = 20,
                 BloomDistribution = "{\"Understand\": 2, \"Apply\": 2, \"Analyze\": 1}",
@@ -1496,6 +1676,11 @@ public static partial class DevelopmentDataSeeder
                 CourseId = ent403Course.Id,
                 CreatedBy = creatorId,
                 Name = "Cấu trúc Thi thử ENT403 (FA26)",
+                StructureKind = ExamStructureKind.Mock,
+                Version = 1,
+                EasyCount = 2,
+                MediumCount = 2,
+                HardCount = 1,
                 TotalQuestions = 5,
                 DurationMinutes = 20,
                 BloomDistribution = "{\"Understand\": 2, \"Apply\": 2, \"Analyze\": 1}",
@@ -1508,6 +1693,11 @@ public static partial class DevelopmentDataSeeder
                 CourseId = ent503Course.Id,
                 CreatedBy = creatorId,
                 Name = "Cấu trúc Thi thử ENT503 (FA26)",
+                StructureKind = ExamStructureKind.Mock,
+                Version = 1,
+                EasyCount = 2,
+                MediumCount = 2,
+                HardCount = 1,
                 TotalQuestions = 5,
                 DurationMinutes = 20,
                 BloomDistribution = "{\"Understand\": 2, \"Apply\": 2, \"Analyze\": 1}",
@@ -1525,7 +1715,11 @@ public static partial class DevelopmentDataSeeder
             }
             else
             {
+                existingMock.StructureKind = ExamStructureKind.Mock;
                 existingMock.IsActive = true;
+                existingMock.EasyCount = mockStructure.EasyCount;
+                existingMock.MediumCount = mockStructure.MediumCount;
+                existingMock.HardCount = mockStructure.HardCount;
                 existingMock.TotalQuestions = mockStructure.TotalQuestions;
                 existingMock.DurationMinutes = mockStructure.DurationMinutes;
                 existingMock.BloomDistribution = mockStructure.BloomDistribution;
@@ -1533,13 +1727,226 @@ public static partial class DevelopmentDataSeeder
         }
         await context.SaveChangesAsync(cancellationToken);
 
-        var actualPrnStruct = await context.ExamStructures.OrderByDescending(s => s.Id == StructurePrn231Id).FirstAsync(s => s.CourseId == prnCourse.Id && s.IsActive && s.Id != MockStructurePrn231Id, cancellationToken);
-        var actualEnt001Struct = await context.ExamStructures.OrderByDescending(s => s.Id == StructureEnt001Id).FirstAsync(s => s.CourseId == ent001Course.Id && s.IsActive && s.Id != MockStructureEnt001Id, cancellationToken);
-        var actualEnt104Struct = await context.ExamStructures.OrderByDescending(s => s.Id == StructureEnt104Id).FirstAsync(s => s.CourseId == ent104Course.Id && s.IsActive && s.Id != MockStructureEnt104Id, cancellationToken);
-        var actualEnt203Struct = await context.ExamStructures.OrderByDescending(s => s.Id == StructureEnt203Id).FirstAsync(s => s.CourseId == ent203Course.Id && s.IsActive && s.Id != MockStructureEnt203Id, cancellationToken);
-        var actualEnt303Struct = await context.ExamStructures.OrderByDescending(s => s.Id == StructureEnt303Id).FirstAsync(s => s.CourseId == ent303Course.Id && s.IsActive && s.Id != MockStructureEnt303Id, cancellationToken);
-        var actualEnt403Struct = await context.ExamStructures.OrderByDescending(s => s.Id == StructureEnt403Id).FirstAsync(s => s.CourseId == ent403Course.Id && s.IsActive && s.Id != MockStructureEnt403Id, cancellationToken);
-        var actualEnt503Struct = await context.ExamStructures.OrderByDescending(s => s.Id == StructureEnt503Id).FirstAsync(s => s.CourseId == ent503Course.Id && s.IsActive && s.Id != MockStructureEnt503Id, cancellationToken);
+        // Seed 2 Phần + 2 Slot (tổng 10.00 điểm, 20 phút) cho Khung đề OFFICIAL PRN231
+        var actualPrnStruct = await context.ExamStructures
+            .OrderByDescending(s => s.Id == StructurePrn231Id)
+            .FirstAsync(s => s.CourseId == prnCourse.Id && s.StructureKind == ExamStructureKind.Official && s.IsActive, cancellationToken);
+
+        if (!await context.ExamStructureSections.AnyAsync(s => s.StructureId == actualPrnStruct.Id, cancellationToken))
+        {
+            var section1 = new ExamStructureSection
+            {
+                Id = SectionPrnPart1Id,
+                StructureId = actualPrnStruct.Id,
+                OrderIndex = 1,
+                Title = "Phần 1: Kiến thức nền tảng .NET 8",
+                Description = "Trình bày bản chất kỹ thuật cốt lõi (Voice + sửa transcript 60s)",
+                DurationMinutes = 8
+            };
+            var section2 = new ExamStructureSection
+            {
+                Id = SectionPrnPart2Id,
+                StructureId = actualPrnStruct.Id,
+                OrderIndex = 2,
+                Title = "Phần 2: Phân tích hệ thống & Phản biện",
+                Description = "Vấn đáp chuyên sâu có câu hỏi phụ (VoiceOnly + tối đa 2 follow-up)",
+                DurationMinutes = 12
+            };
+            context.ExamStructureSections.AddRange(section1, section2);
+            context.ExamStructureSlots.AddRange(
+                new ExamStructureSlot
+                {
+                    Id = SlotPrn1Id,
+                    SectionId = section1.Id,
+                    StructureId = actualPrnStruct.Id,
+                    SlotOrderInSection = 1,
+                    GlobalOrderIndex = 1,
+                    QuestionTypeId = prnStandardTypeId,
+                    Difficulty = QuestionDifficulty.Medium,
+                    BloomLevel = BloomLevel.Apply,
+                    MaxPoints = 4.00m,
+                    InputMode = ExamInputMode.VoiceWithTranscriptEdit,
+                    TranscriptBufferSeconds = 60,
+                    HasFollowUp = false,
+                    MaxFollowUpQuestions = 0
+                },
+                new ExamStructureSlot
+                {
+                    Id = SlotPrn2Id,
+                    SectionId = section2.Id,
+                    StructureId = actualPrnStruct.Id,
+                    SlotOrderInSection = 1,
+                    GlobalOrderIndex = 2,
+                    QuestionTypeId = prnStandardTypeId,
+                    Difficulty = QuestionDifficulty.Hard,
+                    BloomLevel = BloomLevel.Analyze,
+                    MaxPoints = 6.00m,
+                    InputMode = ExamInputMode.VoiceOnly,
+                    TranscriptBufferSeconds = null,
+                    HasFollowUp = true,
+                    MaxFollowUpQuestions = 2
+                });
+            await context.SaveChangesAsync(cancellationToken);
+        }
+
+        var actualEnt001Struct = await context.ExamStructures.OrderByDescending(s => s.Id == StructureEnt001Id).FirstAsync(s => s.CourseId == ent001Course.Id && s.StructureKind == ExamStructureKind.Official && s.IsActive, cancellationToken);
+        var actualEnt104Struct = await context.ExamStructures.OrderByDescending(s => s.Id == StructureEnt104Id).FirstAsync(s => s.CourseId == ent104Course.Id && s.StructureKind == ExamStructureKind.Official && s.IsActive, cancellationToken);
+        var actualEnt203Struct = await context.ExamStructures.OrderByDescending(s => s.Id == StructureEnt203Id).FirstAsync(s => s.CourseId == ent203Course.Id && s.StructureKind == ExamStructureKind.Official && s.IsActive, cancellationToken);
+        var actualEnt303Struct = await context.ExamStructures.OrderByDescending(s => s.Id == StructureEnt303Id).FirstAsync(s => s.CourseId == ent303Course.Id && s.StructureKind == ExamStructureKind.Official && s.IsActive, cancellationToken);
+        var actualEnt403Struct = await context.ExamStructures.OrderByDescending(s => s.Id == StructureEnt403Id).FirstAsync(s => s.CourseId == ent403Course.Id && s.StructureKind == ExamStructureKind.Official && s.IsActive, cancellationToken);
+        var actualEnt503Struct = await context.ExamStructures.OrderByDescending(s => s.Id == StructureEnt503Id).FirstAsync(s => s.CourseId == ent503Course.Id && s.StructureKind == ExamStructureKind.Official && s.IsActive, cancellationToken);
+
+        // Seed 2 Phần + 5 Slot (tổng 10.00 điểm, khớp DurationMinutes) cho 6 khung đề OFFICIAL ENT001..ENT503
+        var entBlueprintTargets = new (int Index, Course Course, ExamStructure Structure)[]
+        {
+            (1, ent001Course, actualEnt001Struct),
+            (2, ent104Course, actualEnt104Struct),
+            (3, ent203Course, actualEnt203Struct),
+            (4, ent303Course, actualEnt303Struct),
+            (5, ent403Course, actualEnt403Struct),
+            (6, ent503Course, actualEnt503Struct)
+        };
+
+        var addedEntBlueprintSections = false;
+        foreach (var (entIndex, entCourse, entStruct) in entBlueprintTargets)
+        {
+            if (await context.ExamStructureSections.AnyAsync(s => s.StructureId == entStruct.Id, cancellationToken))
+            {
+                continue;
+            }
+
+            // Bảo vệ OneWayLock / ExamPaperProtection khi DB cũ đã phát hành bộ đề cho khung đề này
+            var isEntStructReferenced = await context.ExamSets.AsNoTracking()
+                .AnyAsync(s => s.StructureId == entStruct.Id && !s.IsSampleSet && (s.IsActive || s.SessionSets.Any()), cancellationToken)
+                || await context.OfficialExamSessionSets.AsNoTracking()
+                    .AnyAsync(ss => ss.StructureId == entStruct.Id, cancellationToken);
+            if (isEntStructReferenced)
+            {
+                continue;
+            }
+
+            var entQuestionTypeId = existingQuestionTypes
+                .First(t => t.CourseId == entCourse.Id)
+                .Id;
+
+            var totalDuration = entStruct.DurationMinutes > 1 ? entStruct.DurationMinutes : 20;
+            var part1Duration = Math.Max(1, totalDuration * 2 / 5);
+            var part2Duration = Math.Max(1, totalDuration - part1Duration);
+
+            var entSection1 = new ExamStructureSection
+            {
+                Id = Guid.Parse($"00000000-0000-0000-0000-00000000ed{entIndex}1"),
+                StructureId = entStruct.Id,
+                OrderIndex = 1,
+                Title = "Part 1: Social Interaction & Warm-up",
+                Description = "Short speaking prompts on familiar everyday topics (Voice + transcript edit 60s)",
+                DurationMinutes = part1Duration
+            };
+            var entSection2 = new ExamStructureSection
+            {
+                Id = Guid.Parse($"00000000-0000-0000-0000-00000000ed{entIndex}2"),
+                StructureId = entStruct.Id,
+                OrderIndex = 2,
+                Title = "Part 2: Topic Development & Follow-up Discussion",
+                Description = "Extended speaking and follow-up discussion (VoiceOnly + up to 2 follow-ups)",
+                DurationMinutes = part2Duration
+            };
+
+            context.ExamStructureSections.AddRange(entSection1, entSection2);
+            context.ExamStructureSlots.AddRange(
+                new ExamStructureSlot
+                {
+                    Id = Guid.Parse($"00000000-0000-0000-0000-00000000ec{entIndex}1"),
+                    SectionId = entSection1.Id,
+                    StructureId = entStruct.Id,
+                    SlotOrderInSection = 1,
+                    GlobalOrderIndex = 1,
+                    QuestionTypeId = entQuestionTypeId,
+                    Difficulty = QuestionDifficulty.Easy,
+                    BloomLevel = BloomLevel.Remember,
+                    MaxPoints = 1.50m,
+                    InputMode = ExamInputMode.VoiceWithTranscriptEdit,
+                    TranscriptBufferSeconds = 60,
+                    HasFollowUp = false,
+                    MaxFollowUpQuestions = 0
+                },
+                new ExamStructureSlot
+                {
+                    Id = Guid.Parse($"00000000-0000-0000-0000-00000000ec{entIndex}2"),
+                    SectionId = entSection1.Id,
+                    StructureId = entStruct.Id,
+                    SlotOrderInSection = 2,
+                    GlobalOrderIndex = 2,
+                    QuestionTypeId = entQuestionTypeId,
+                    Difficulty = QuestionDifficulty.Easy,
+                    BloomLevel = BloomLevel.Understand,
+                    MaxPoints = 1.50m,
+                    InputMode = ExamInputMode.VoiceWithTranscriptEdit,
+                    TranscriptBufferSeconds = 60,
+                    HasFollowUp = false,
+                    MaxFollowUpQuestions = 0
+                },
+                new ExamStructureSlot
+                {
+                    Id = Guid.Parse($"00000000-0000-0000-0000-00000000ec{entIndex}3"),
+                    SectionId = entSection1.Id,
+                    StructureId = entStruct.Id,
+                    SlotOrderInSection = 3,
+                    GlobalOrderIndex = 3,
+                    QuestionTypeId = entQuestionTypeId,
+                    Difficulty = QuestionDifficulty.Medium,
+                    BloomLevel = BloomLevel.Apply,
+                    MaxPoints = 2.00m,
+                    InputMode = ExamInputMode.VoiceWithTranscriptEdit,
+                    TranscriptBufferSeconds = 60,
+                    HasFollowUp = false,
+                    MaxFollowUpQuestions = 0
+                },
+                new ExamStructureSlot
+                {
+                    Id = Guid.Parse($"00000000-0000-0000-0000-00000000ec{entIndex}4"),
+                    SectionId = entSection2.Id,
+                    StructureId = entStruct.Id,
+                    SlotOrderInSection = 1,
+                    GlobalOrderIndex = 4,
+                    QuestionTypeId = entQuestionTypeId,
+                    Difficulty = QuestionDifficulty.Medium,
+                    BloomLevel = BloomLevel.Apply,
+                    MaxPoints = 2.00m,
+                    InputMode = ExamInputMode.VoiceOnly,
+                    TranscriptBufferSeconds = null,
+                    HasFollowUp = true,
+                    MaxFollowUpQuestions = 1
+                },
+                new ExamStructureSlot
+                {
+                    Id = Guid.Parse($"00000000-0000-0000-0000-00000000ec{entIndex}5"),
+                    SectionId = entSection2.Id,
+                    StructureId = entStruct.Id,
+                    SlotOrderInSection = 2,
+                    GlobalOrderIndex = 5,
+                    QuestionTypeId = entQuestionTypeId,
+                    Difficulty = QuestionDifficulty.Hard,
+                    BloomLevel = BloomLevel.Analyze,
+                    MaxPoints = 3.00m,
+                    InputMode = ExamInputMode.VoiceOnly,
+                    TranscriptBufferSeconds = null,
+                    HasFollowUp = true,
+                    MaxFollowUpQuestions = 2
+                });
+
+            entStruct.EasyCount = 2;
+            entStruct.MediumCount = 2;
+            entStruct.HardCount = 1;
+            entStruct.TotalQuestions = 5;
+            entStruct.DurationMinutes = totalDuration;
+            addedEntBlueprintSections = true;
+        }
+
+        if (addedEntBlueprintSections)
+        {
+            await context.SaveChangesAsync(cancellationToken);
+        }
 
         var examSets = new List<ExamSet>
         {
@@ -1548,8 +1955,11 @@ public static partial class DevelopmentDataSeeder
                 Id = ExamSetPrn231Id,
                 StructureId = actualPrnStruct.Id,
                 CourseId = prnCourse.Id,
+                CreatedBy = LecturerUserId,
+                ApprovedBy = DepartmentHeadUserId,
+                ApprovedAt = SeedTimestampUtc,
                 SetCode = "PRN231-SET01",
-                Status = ExamSetStatus.Official,
+                Status = ExamSetStatus.Draft,
                 GeneratedAt = SeedTimestampUtc,
                 IsActive = true
             },
@@ -1558,8 +1968,37 @@ public static partial class DevelopmentDataSeeder
                 Id = ExamSetPrn231Set02Id,
                 StructureId = actualPrnStruct.Id,
                 CourseId = prnCourse.Id,
+                CreatedBy = LecturerUserId,
+                ApprovedBy = DepartmentHeadUserId,
+                ApprovedAt = SeedTimestampUtc,
                 SetCode = "PRN231-SET02",
-                Status = ExamSetStatus.Official,
+                Status = ExamSetStatus.Draft,
+                GeneratedAt = SeedTimestampUtc,
+                IsActive = true
+            },
+            new()
+            {
+                Id = ExamSetPrn231Set03Id,
+                StructureId = actualPrnStruct.Id,
+                CourseId = prnCourse.Id,
+                CreatedBy = LecturerUserId,
+                ApprovedBy = DepartmentHeadUserId,
+                ApprovedAt = SeedTimestampUtc,
+                SetCode = "PRN231-SET03",
+                Status = ExamSetStatus.Draft,
+                GeneratedAt = SeedTimestampUtc,
+                IsActive = true
+            },
+            new()
+            {
+                Id = ExamSetPrn231Set04Id,
+                StructureId = actualPrnStruct.Id,
+                CourseId = prnCourse.Id,
+                CreatedBy = LecturerUserId,
+                ApprovedBy = DepartmentHeadUserId,
+                ApprovedAt = SeedTimestampUtc,
+                SetCode = "PRN231-SET04",
+                Status = ExamSetStatus.Draft,
                 GeneratedAt = SeedTimestampUtc,
                 IsActive = true
             },
@@ -3419,12 +3858,6 @@ public static partial class DevelopmentDataSeeder
             .OrderBy(c => c.OrderIndex)
             .ToListAsync(cancellationToken);
 
-        var prnSet = await context.ExamSets
-            .Where(s => s.CourseId == prnCourse.Id && s.Id != ExamSetPrn231Set02Id)
-            .OrderByDescending(s => s.Id == ExamSetPrn231Id)
-            .ThenBy(s => s.SetCode)
-            .FirstAsync(cancellationToken);
-
         var students = await context.Users
             .Where(u => u.Role == UserRole.Student && u.IsActive)
             .ToListAsync(cancellationToken);
@@ -3463,7 +3896,6 @@ public static partial class DevelopmentDataSeeder
                     context,
                     student.Id,
                     prnCourse.Id,
-                    prnSet.Id,
                     true,
                     prnQuestions.Take(5).ToList(),
                     prnCriteria,
@@ -3563,7 +3995,6 @@ public static partial class DevelopmentDataSeeder
         OralExamDbContext context,
         Guid studentId,
         Guid courseId,
-        Guid examSetId,
         bool hasFollowUp,
         IReadOnlyList<PracticeQuestion> questions,
         IReadOnlyList<RubricCriterion> criteria,
@@ -3629,7 +4060,6 @@ public static partial class DevelopmentDataSeeder
         {
             Id = sessionId,
             StudentId = studentId,
-            ExamSetId = examSetId,
             CourseId = courseId,
             HasFollowUp = hasFollowUp,
             StartedAt = startedAt,
@@ -3681,16 +4111,27 @@ public static partial class DevelopmentDataSeeder
     private static async Task EnsureExamQuestionsAsync(OralExamDbContext context, CancellationToken cancellationToken)
     {
         var prnCourse = await context.Courses.FirstAsync(c => c.Code == "PRN231", cancellationToken);
+        var prnQuestionTypes = await context.CourseQuestionTypes
+            .Where(t => t.CourseId == prnCourse.Id)
+            .OrderBy(t => t.DisplayOrder)
+            .ToListAsync(cancellationToken);
+        var prnStandardTypeId = prnQuestionTypes.First().Id;
+        var prnStimulusTypeId = prnQuestionTypes
+            .FirstOrDefault(t => t.Id == QuestionTypePrnStimulusMultiOralId
+                || string.Equals(t.ArchetypeCode, QuestionArchetype.StimulusMultiOral, StringComparison.OrdinalIgnoreCase))
+            ?.Id ?? prnStandardTypeId;
+        var prnTextWritingTypeId = prnQuestionTypes
+            .FirstOrDefault(t => t.Id == QuestionTypePrnTextWritingId
+                || string.Equals(t.ArchetypeCode, QuestionArchetype.TextWriting, StringComparison.OrdinalIgnoreCase))
+            ?.Id ?? prnStandardTypeId;
 
         var targetExamQuestions = new List<ExamQuestion>
         {
-            // =========================================================================
-            // 1. MÔN PRN231 — 4 CÂU HỎI THI THẬT (APPROVED, DRAFT, SUBMITTED_FOR_REVIEW, NEEDS_REVISION)
-            // =========================================================================
             new()
             {
                 Id = Guid.Parse("00000000-0000-0000-0000-000000000020"),
                 CourseId = prnCourse.Id,
+                QuestionTypeId = prnStandardTypeId,
                 RubricId = RubricPrn231Id,
                 Title = "Phân biệt BackgroundService và IHostedService trong .NET 8",
                 Content = "Phân biệt sự khác nhau giữa BackgroundService và IHostedService trong .NET 8 khi xây dựng hàng đợi xử lý chấm điểm ngầm?",
@@ -3707,8 +4148,28 @@ public static partial class DevelopmentDataSeeder
             },
             new()
             {
+                Id = Guid.Parse("00000000-0000-0000-0000-000000000404"),
+                CourseId = prnCourse.Id,
+                QuestionTypeId = prnStandardTypeId,
+                RubricId = RubricPrn231Id,
+                Title = "Thiết kế Clean Architecture 4 tầng và Dependency Inversion trong .NET 8",
+                Content = "Trình bày nguyên tắc phụ thuộc giữa Domain, Application, Infrastructure và API trong .NET 8 Clean Architecture và vai trò của IApplicationDbContext?",
+                SampleAnswer = "Domain không phụ thuộc bất kỳ tầng nào. Application chỉ phụ thuộc Domain và định nghĩa interface như IApplicationDbContext. Infrastructure triển khai EF Core và các dịch vụ bên ngoài theo interface của Application, còn API chỉ đóng vai trò Composition Root và HTTP adapter.",
+                KeyPoints = "[\"Domain độc lập hoàn toàn\",\"Application định nghĩa abstraction IApplicationDbContext\",\"Infrastructure và API phụ thuộc hướng vào lõi Domain/Application\"]",
+                Difficulty = QuestionDifficulty.Medium,
+                BloomLevel = BloomLevel.Apply,
+                ApprovedBy = DepartmentHeadUserId,
+                SubmittedBy = LecturerUserId,
+                Source = QuestionSource.Manual,
+                ApprovalStatus = ApprovalStatus.Approved,
+                IsActive = true,
+                CreatedAt = SeedTimestampUtc.AddHours(1)
+            },
+            new()
+            {
                 Id = Guid.Parse("00000000-0000-0000-0000-000000000401"),
                 CourseId = prnCourse.Id,
+                QuestionTypeId = prnStandardTypeId,
                 RubricId = RubricPrn231Id,
                 Title = "Cơ chế Middleware Pipeline và Thứ tự Thực thi trong ASP.NET Core .NET 8",
                 Content = "Hãy trình bày nguyên lý hoạt động của Request Delegate Pipeline trong ASP.NET Core .NET 8 và giải thích tại sao thứ tự khai báo UseCors, UseAuthentication, UseAuthorization lại mang tính sống còn?",
@@ -3727,6 +4188,7 @@ public static partial class DevelopmentDataSeeder
             {
                 Id = Guid.Parse("00000000-0000-0000-0000-000000000402"),
                 CourseId = prnCourse.Id,
+                QuestionTypeId = prnStandardTypeId,
                 RubricId = RubricPrn231Id,
                 Title = "Kiểm soát Truy cập Đồng thời (Concurrency Control) trong EF Core 8",
                 Content = "Phân tích cách xử lý xung đột ghi dữ liệu đồng thời (Optimistic Concurrency Control) trong Entity Framework Core 8 với PostgreSQL xmin hoặc ConcurrencyToken.",
@@ -3745,6 +4207,7 @@ public static partial class DevelopmentDataSeeder
             {
                 Id = Guid.Parse("00000000-0000-0000-0000-000000000403"),
                 CourseId = prnCourse.Id,
+                QuestionTypeId = prnStandardTypeId,
                 RubricId = RubricPrn231Id,
                 Title = "Quản lý Vòng đời DbContext và IServiceScopeFactory trong Background Worker",
                 Content = "Giải thích tại sao một BackgroundService (Singleton) không được phép inject trực tiếp OralExamDbContext (Scoped) qua Constructor và cách khắc phục chuẩn xác bằng IServiceScopeFactory.",
@@ -3760,10 +4223,52 @@ public static partial class DevelopmentDataSeeder
                 IsActive = true,
                 CreatedAt = SeedTimestampUtc.AddHours(6)
             },
-
-            // =========================================================================
-            // =========================================================================
-
+            new()
+            {
+                Id = ExamQuestionPrnStimulusDemoId,
+                CourseId = prnCourse.Id,
+                QuestionTypeId = prnStimulusTypeId,
+                RubricId = RubricPrn231Id,
+                Title = "Case Study tải cao: Tối ưu hàng đợi chấm điểm đa luồng .NET 8 & PostgreSQL 16",
+                Content = "Nghe đoạn audio mô tả sự cố hệ thống thi vấn đáp trực tuyến khi 1.000 sinh viên nộp bài đồng thời cuối ca thi (tăng độ trễ p99, worker chấm trùng và cạn kết nối PostgreSQL). Kết hợp ngữ liệu trên và trả lời lần lượt 3 câu hỏi phân tích chuyên sâu.",
+                SampleAnswer = "Thí sinh cần phân tích trọn vẹn 3 trụ cột kiến trúc: (1) áp dụng Persist-First kết hợp BoundedChannel để tách phản hồi nộp bài khỏi quá trình gọi AI/Whisper, (2) dùng SELECT ... FOR UPDATE SKIP LOCKED kèm fencing token AttemptCount để ngăn worker chấm trùng, và (3) kết hợp Connection Pooling với khóa advisory theo ticketId và fillfactor=80.",
+                KeyPoints = "[\"Persist-First và BoundedChannel tách luồng nộp bài khỏi AI\",\"FOR UPDATE SKIP LOCKED và fencing token chống chấm trùng\",\"Advisory lock phân mảnh theo ticketId và tối ưu fillfactor PostgreSQL 16\"]",
+                Difficulty = QuestionDifficulty.Hard,
+                BloomLevel = BloomLevel.Analyze,
+                ApprovedBy = DepartmentHeadUserId,
+                ApprovedAt = SeedTimestampUtc,
+                SubmittedBy = LecturerUserId,
+                Source = QuestionSource.Manual,
+                ApprovalStatus = ApprovalStatus.Approved,
+                AudioObjectKey = $"exam-media/questions/{prnCourse.Id:D}/00000000000000000000000000000401.mp3",
+                AuthoringConfigJson = null,
+                BankCurationStatus = BankCurationStatus.BankReady,
+                IsActive = true,
+                CreatedAt = SeedTimestampUtc.AddHours(8)
+            },
+            new()
+            {
+                Id = ExamQuestionPrnTextWritingDemoId,
+                CourseId = prnCourse.Id,
+                QuestionTypeId = prnTextWritingTypeId,
+                RubricId = RubricPrn231Id,
+                Title = "Bài luận kỹ thuật: So sánh Optimistic Concurrency và Pessimistic Locking trong PostgreSQL 16",
+                Content = "Viết bài luận kỹ thuật (150–300 từ) so sánh cơ chế Optimistic Concurrency Control (draft_version/xmin) và Pessimistic Locking (SELECT ... FOR UPDATE / pg_advisory_xact_lock), nêu rõ tình huống ứng dụng phù hợp trong hệ thống khảo thí trực tuyến.",
+                SampleAnswer = "Optimistic Concurrency dùng cột phiên bản như draft_version trong mệnh đề WHERE draft_version < @ver để tránh giữ khóa dài khi tự động lưu nháp bài viết, tối ưu thông lượng đồng thời. Ngược lại, Pessimistic Locking và Advisory Lock là bắt buộc khi tranh chấp tài nguyên hữu hạn như giới hạn lượt nghe audio, cấp ghế phòng thi và phát đề chống trùng.",
+                KeyPoints = "[\"Optimistic Concurrency tránh giữ khóa dài cho tác vụ auto-save ít tranh chấp\",\"Pessimistic/Advisory Lock đảm bảo loại trừ tương hỗ chặt cho hạn mức và phát đề\",\"Phân tích trade-off giữa độ trễ khóa, rollback và thông lượng PostgreSQL 16\"]",
+                Difficulty = QuestionDifficulty.Medium,
+                BloomLevel = BloomLevel.Evaluate,
+                ApprovedBy = DepartmentHeadUserId,
+                ApprovedAt = SeedTimestampUtc,
+                SubmittedBy = LecturerUserId,
+                Source = QuestionSource.Manual,
+                ApprovalStatus = ApprovalStatus.Approved,
+                AudioObjectKey = null,
+                AuthoringConfigJson = "{\"minWords\":150,\"maxWords\":300}",
+                BankCurationStatus = BankCurationStatus.BankReady,
+                IsActive = true,
+                CreatedAt = SeedTimestampUtc.AddHours(10)
+            }
         };
 
         var existingExamQuestions = await context.ExamQuestions.ToListAsync(cancellationToken);
@@ -3778,60 +4283,249 @@ public static partial class DevelopmentDataSeeder
             else
             {
                 existing.SubmittedBy ??= target.SubmittedBy;
-                if (string.IsNullOrWhiteSpace(existing.SampleAnswer) || existing.SampleAnswer.Length < 60)
+                if (existing.QuestionTypeId == Guid.Empty)
                 {
-                    existing.SampleAnswer = target.SampleAnswer;
+                    existing.QuestionTypeId = target.QuestionTypeId;
                 }
-                if (target.Id == Guid.Parse("00000000-0000-0000-0000-000000000020"))
+                if (target.AudioObjectKey is not null
+                    && (string.IsNullOrWhiteSpace(existing.AudioObjectKey)
+                        || string.Equals(existing.AudioObjectKey, "exam-media/questions/demo-stimulus-case.mp3", StringComparison.OrdinalIgnoreCase)))
                 {
-                    existing.ApprovedBy ??= DepartmentHeadUserId;
+                    existing.AudioObjectKey = target.AudioObjectKey;
+                }
+                if (target.AuthoringConfigJson is not null && string.IsNullOrWhiteSpace(existing.AuthoringConfigJson))
+                {
+                    existing.AuthoringConfigJson = target.AuthoringConfigJson;
                 }
             }
         }
 
         await context.SaveChangesAsync(cancellationToken);
 
-        // Đảm bảo các câu hỏi APPROVED được gắn vào ExamSetQuestions của từng môn
-        var existingSetQuestions = await context.ExamSetQuestions
-            .Select(sq => new { sq.ExamSetId, sq.ExamQuestionId })
+        // Seed idempotent 3 câu hỏi con (ExamQuestionItems) cho mẫu MF-04 v4.1 STIMULUS_MULTI_ORAL
+        var existingStimulusItems = await context.ExamQuestionItems
+            .Where(item => item.ExamQuestionId == ExamQuestionPrnStimulusDemoId)
             .ToListAsync(cancellationToken);
 
-        var existingPairs = existingSetQuestions
-            .Select(sq => (sq.ExamSetId, sq.ExamQuestionId))
-            .ToHashSet();
-
-        var resolvedPrnSet02Id = await context.ExamSets
-            .Where(s => s.CourseId == prnCourse.Id && (s.Id == ExamSetPrn231Set02Id || s.SetCode == "PRN231-SET02"))
-            .OrderByDescending(s => s.Id == ExamSetPrn231Set02Id)
-            .Select(s => (Guid?)s.Id)
-            .FirstOrDefaultAsync(cancellationToken);
-
-        var setMappings = new List<(Guid SetId, Guid QuestionId, int OrderIndex)>
+        var targetStimulusItems = new List<ExamQuestionItem>
         {
-            (ExamSetPrn231Id, Guid.Parse("00000000-0000-0000-0000-000000000020"), 1),
+            new()
+            {
+                Id = ExamQuestionPrnStimulusDemoItem1Id,
+                ExamQuestionId = ExamQuestionPrnStimulusDemoId,
+                OrderIndex = 1,
+                PromptText = "Giải thích vì sao cơ chế Persist-First kết hợp BoundedChannel giúp giữ độ trễ nộp bài dưới 100ms khi 1.000 thí sinh nộp bài cùng lúc?",
+                ExpectedAnswer = "Persist-First lưu bản nộp ở trạng thái pending và ghi GradingJob vào PostgreSQL ngay lập tức (< 100ms) rồi trả 200 OK cho Kiosk, tách hoàn toàn luồng gọi Whisper STT và Gemini AI bất đồng bộ qua BoundedChannel có backpressure.",
+                ScoringNotes = "Đạt tối đa nếu nêu đủ tách luồng đồng bộ/bất đồng bộ, độ bền dữ liệu (zero data loss) và cơ chế backpressure của BoundedChannel.",
+                InternalWeight = 1.00m,
+                PromptTtsAudioKey = null
+            },
+            new()
+            {
+                Id = ExamQuestionPrnStimulusDemoItem2Id,
+                ExamQuestionId = ExamQuestionPrnStimulusDemoId,
+                OrderIndex = 2,
+                PromptText = "Trình bày cách ngăn chặn hai worker chấm trùng cùng một bài nộp khi triển khai đa luồng hoặc đa node với PostgreSQL 16.",
+                ExpectedAnswer = "Dispatcher sử dụng truy vấn SELECT ... FOR UPDATE SKIP LOCKED để claim nguyên tử lô GradingJob, tăng AttemptCount làm fencing token và đặt lease LockedUntil; Worker kiểm tra fencing token dưới khóa ticket trước khi ghi AiEvaluation.",
+                ScoringNotes = "Cộng điểm bán phần nếu nêu đúng FOR UPDATE SKIP LOCKED; đạt điểm tối đa khi bổ sung fencing token/lease ngăn worker chậm ghi đè.",
+                InternalWeight = 1.00m,
+                PromptTtsAudioKey = null
+            },
+            new()
+            {
+                Id = ExamQuestionPrnStimulusDemoItem3Id,
+                ExamQuestionId = ExamQuestionPrnStimulusDemoId,
+                OrderIndex = 3,
+                PromptText = "Đề xuất chiến lược giảm nghẽn khóa và chống phình đĩa (bloat) trên PostgreSQL 16 khi cập nhật trạng thái liên tục trong ca thi.",
+                ExpectedAnswer = "Phân mảnh khóa bằng pg_advisory_xact_lock theo ticketId thay vì khóa toàn bảng, bật fillfactor = 80 để tận dụng HOT updates giảm ghi index/WAL, và tách HeadObject/LLM ra ngoài transaction DB.",
+                ScoringNotes = "Đạt tối đa khi đề cập đủ khóa phân mảnh theo ticketId, HOT updates (fillfactor) và không giữ DB transaction trong lúc gọi I/O mạng.",
+                InternalWeight = 1.00m,
+                PromptTtsAudioKey = null
+            }
         };
-        if (resolvedPrnSet02Id.HasValue && resolvedPrnSet02Id.Value != ExamSetPrn231Id)
+
+        foreach (var item in targetStimulusItems)
         {
-            setMappings.Add((resolvedPrnSet02Id.Value, Guid.Parse("00000000-0000-0000-0000-000000000020"), 1));
+            if (!existingStimulusItems.Any(existing => existing.Id == item.Id || existing.OrderIndex == item.OrderIndex))
+            {
+                context.ExamQuestionItems.Add(item);
+                existingStimulusItems.Add(item);
+            }
         }
 
-        foreach (var (setId, questionId, orderIndex) in setMappings)
+        await context.SaveChangesAsync(cancellationToken);
+
+        var actualPrnStruct = await context.ExamStructures
+            .AsNoTracking()
+            .OrderByDescending(s => s.Id == StructurePrn231Id)
+            .FirstAsync(s => s.CourseId == prnCourse.Id && s.StructureKind == ExamStructureKind.Official && s.IsActive, cancellationToken);
+
+        var prnSets = await context.ExamSets
+            .AsNoTracking()
+            .Where(s => s.CourseId == prnCourse.Id && s.IsActive && !s.IsSampleSet)
+            .Select(s => new { s.Id, s.StructureId, s.Status })
+            .ToListAsync(cancellationToken);
+
+        var prnSetIdList = prnSets.Select(s => s.Id).ToList();
+        var existingOrderKeys = prnSetIdList.Count == 0
+            ? new HashSet<(Guid, int)>()
+            : (await context.ExamSetQuestions
+                .AsNoTracking()
+                .Where(sq => prnSetIdList.Contains(sq.ExamSetId))
+                .Select(sq => new { sq.ExamSetId, sq.OrderIndex })
+                .ToListAsync(cancellationToken))
+                .Select(sq => (sq.ExamSetId, sq.OrderIndex))
+                .ToHashSet();
+
+        var targetStructureIds = prnSets.Select(s => s.StructureId).Append(actualPrnStruct.Id).Distinct().ToList();
+        var slotsByStructure = (await context.ExamStructureSlots
+            .AsNoTracking()
+            .Where(sl => targetStructureIds.Contains(sl.StructureId))
+            .OrderBy(sl => sl.GlobalOrderIndex)
+            .ToListAsync(cancellationToken))
+            .GroupBy(sl => sl.StructureId)
+            .ToDictionary(g => g.Key, g => g.ToList());
+
+        var q1Id = Guid.Parse("00000000-0000-0000-0000-000000000404");
+        var q2Id = Guid.Parse("00000000-0000-0000-0000-000000000020");
+        var targetQ1 = targetExamQuestions.First(t => t.Id == q1Id);
+        var targetQ2 = targetExamQuestions.First(t => t.Id == q2Id);
+        var dbQ1 = await context.ExamQuestions.AsNoTracking().FirstOrDefaultAsync(q => q.Id == q1Id, cancellationToken);
+        var dbQ2 = await context.ExamQuestions.AsNoTracking().FirstOrDefaultAsync(q => q.Id == q2Id, cancellationToken);
+        // Nếu DB cũ đã tồn tại câu hỏi legacy khác môn (ví dụ SWD392 dùng chung GUID ...0404), tuyệt đối không mượn CourseId/metadata của môn đó
+        var bankQ1 = dbQ1 is not null && dbQ1.CourseId == prnCourse.Id ? dbQ1 : targetQ1;
+        var bankQ2 = dbQ2 is not null && dbQ2.CourseId == prnCourse.Id ? dbQ2 : targetQ2;
+        Guid? sourceQ1Id = dbQ1 is not null && dbQ1.CourseId == prnCourse.Id ? q1Id : null;
+        Guid? sourceQ2Id = dbQ2 is not null && dbQ2.CourseId == prnCourse.Id ? q2Id : null;
+        var basePrnRubric = await context.Rubrics
+            .AsNoTracking()
+            .Include(r => r.Criteria)
+            .FirstAsync(r => r.Id == RubricPrn231Id, cancellationToken);
+
+        ExamQuestion CreateSeedPaperCopy(ExamQuestion bankSource, Guid structureId)
         {
-            var setExists = await context.ExamSets.AnyAsync(s => s.Id == setId, cancellationToken);
-            if (setExists && !existingPairs.Contains((setId, questionId)))
+            var clonedRubric = new Rubric
             {
+                Id = Guid.NewGuid(),
+                CourseId = prnCourse.Id,
+                Name = basePrnRubric.Name,
+                Description = basePrnRubric.Description,
+                TotalMaxScore = basePrnRubric.TotalMaxScore,
+                IsActive = true,
+                CreatedAt = SeedTimestampUtc,
+                Criteria = basePrnRubric.Criteria
+                    .OrderBy(c => c.OrderIndex)
+                    .Select(c => new RubricCriterion
+                    {
+                        Id = Guid.NewGuid(),
+                        CriterionName = c.CriterionName,
+                        Description = c.Description,
+                        MaxScore = c.MaxScore,
+                        Weight = c.Weight,
+                        BloomLevel = c.BloomLevel,
+                        OrderIndex = c.OrderIndex
+                    })
+                    .ToList()
+            };
+
+            // Tuân thủ ExamPaperRules & ix_exam_questions_origin_question_id (UNIQUE):
+            // PaperCopy có IsPaperCopy = true, OriginQuestionId = null; liên kết câu gốc lưu tại ExamSetQuestion.SourceQuestionId.
+            return new ExamQuestion
+            {
+                Id = Guid.NewGuid(),
+                CourseId = prnCourse.Id,
+                CloId = bankSource.CourseId == prnCourse.Id ? bankSource.CloId : null,
+                QuestionTypeId = bankSource.CourseId == prnCourse.Id && bankSource.QuestionTypeId != Guid.Empty
+                    ? bankSource.QuestionTypeId
+                    : prnStandardTypeId,
+                StructureId = structureId,
+                RubricId = clonedRubric.Id,
+                Rubric = clonedRubric,
+                Title = bankSource.Title,
+                Content = bankSource.Content,
+                SampleAnswer = bankSource.SampleAnswer,
+                KeyPoints = bankSource.KeyPoints,
+                Difficulty = bankSource.Difficulty,
+                BloomLevel = bankSource.BloomLevel,
+                ApprovedBy = DepartmentHeadUserId,
+                ApprovedAt = SeedTimestampUtc,
+                SubmittedBy = LecturerUserId,
+                Source = bankSource.Source,
+                ApprovalStatus = ApprovalStatus.Approved,
+                IsPaperCopy = true,
+                OriginQuestionId = null,
+                BankCurationStatus = BankCurationStatus.ExcludedFromBank,
+                IsActive = true,
+                IsDeleted = false,
+                CreatedAt = SeedTimestampUtc
+            };
+        }
+
+        foreach (var prnSet in prnSets)
+        {
+            if (!string.Equals(prnSet.Status, ExamSetStatus.Draft, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            var setSlots = slotsByStructure.TryGetValue(prnSet.StructureId, out var matchedSlots)
+                ? matchedSlots
+                : [];
+            var slot1Id = setSlots.ElementAtOrDefault(0)?.Id;
+            var slot2Id = setSlots.ElementAtOrDefault(1)?.Id;
+
+            if (!existingOrderKeys.Contains((prnSet.Id, 1)))
+            {
+                var copy1 = CreateSeedPaperCopy(bankQ1, prnSet.StructureId);
+                context.ExamQuestions.Add(copy1);
                 context.ExamSetQuestions.Add(new ExamSetQuestion
                 {
                     Id = Guid.NewGuid(),
-                    ExamSetId = setId,
-                    ExamQuestionId = questionId,
-                    OrderIndex = orderIndex
+                    ExamSetId = prnSet.Id,
+                    StructureSlotId = slot1Id,
+                    SourceQuestionId = sourceQ1Id,
+                    IsBankQuestion = sourceQ1Id.HasValue,
+                    ExamQuestionId = copy1.Id,
+                    ExamQuestion = copy1,
+                    OrderIndex = 1
                 });
-                existingPairs.Add((setId, questionId));
+                existingOrderKeys.Add((prnSet.Id, 1));
+            }
+            if (!existingOrderKeys.Contains((prnSet.Id, 2)))
+            {
+                var copy2 = CreateSeedPaperCopy(bankQ2, prnSet.StructureId);
+                context.ExamQuestions.Add(copy2);
+                context.ExamSetQuestions.Add(new ExamSetQuestion
+                {
+                    Id = Guid.NewGuid(),
+                    ExamSetId = prnSet.Id,
+                    StructureSlotId = slot2Id,
+                    SourceQuestionId = sourceQ2Id,
+                    IsBankQuestion = sourceQ2Id.HasValue,
+                    ExamQuestionId = copy2.Id,
+                    ExamQuestion = copy2,
+                    OrderIndex = 2
+                });
+                existingOrderKeys.Add((prnSet.Id, 2));
             }
         }
 
         await context.SaveChangesAsync(cancellationToken);
+
+        // Chuyển các bộ đề PRN231 đã gắn đủ câu hỏi từ DRAFT -> OFFICIAL (tuân thủ ExamPaperProtection)
+        var draftPrnSets = await context.ExamSets
+            .Where(s => s.CourseId == prnCourse.Id && s.IsActive && !s.IsSampleSet && s.Status == ExamSetStatus.Draft)
+            .ToListAsync(cancellationToken);
+        if (draftPrnSets.Count > 0)
+        {
+            foreach (var ds in draftPrnSets)
+            {
+                ds.Status = ExamSetStatus.Official;
+                ds.ApprovedBy ??= DepartmentHeadUserId;
+                ds.ApprovedAt ??= SeedTimestampUtc;
+            }
+            await context.SaveChangesAsync(cancellationToken);
+        }
     }
 
     private static async Task EnsureOfficialExamAuditEvidenceAsync(OralExamDbContext context, CancellationToken cancellationToken)
@@ -3839,24 +4533,13 @@ public static partial class DevelopmentDataSeeder
         var prnCourse = await context.Courses.FirstAsync(c => c.Code == "PRN231", cancellationToken);
         var prnStructure = await context.ExamStructures
             .OrderByDescending(s => s.Id == StructurePrn231Id)
-            .FirstAsync(s => s.CourseId == prnCourse.Id && s.IsActive && s.Id != MockStructurePrn231Id, cancellationToken);
-        var prnSet02 = await context.ExamSets
-            .Where(s => s.CourseId == prnCourse.Id && (s.Id == ExamSetPrn231Set02Id || s.SetCode == "PRN231-SET02"))
-            .OrderByDescending(s => s.Id == ExamSetPrn231Set02Id)
-            .FirstOrDefaultAsync(cancellationToken);
-        if (prnSet02 != null && !prnSet02.IsActive)
-        {
-            prnSet02.IsActive = true;
-        }
+            .FirstAsync(s => s.CourseId == prnCourse.Id && s.StructureKind == ExamStructureKind.Official && s.IsActive, cancellationToken);
 
-        var prnSet = await context.ExamSets
-            .Where(s => s.CourseId == prnCourse.Id && (prnSet02 == null || s.Id != prnSet02.Id))
-            .OrderByDescending(s => s.Id == ExamSetPrn231Id)
-            .ThenBy(s => s.SetCode)
-            .FirstAsync(cancellationToken);
-        var resolvedPrnSet02Id = (prnSet02 != null && prnSet02.Id != prnSet.Id)
-            ? prnSet02.Id
-            : (Guid?)null;
+        var prnSet01 = await context.ExamSets.FirstAsync(s => s.CourseId == prnCourse.Id && s.SetCode == "PRN231-SET01", cancellationToken);
+        var prnSet02 = await context.ExamSets.FirstOrDefaultAsync(s => s.CourseId == prnCourse.Id && s.SetCode == "PRN231-SET02", cancellationToken);
+        var prnSet03 = await context.ExamSets.FirstOrDefaultAsync(s => s.CourseId == prnCourse.Id && s.SetCode == "PRN231-SET03", cancellationToken);
+        var prnSet04 = await context.ExamSets.FirstOrDefaultAsync(s => s.CourseId == prnCourse.Id && s.SetCode == "PRN231-SET04", cancellationToken);
+
         var prnCriteria = await context.RubricCriteria
             .Where(c => c.RubricId == RubricPrn231Id)
             .OrderBy(c => c.OrderIndex)
@@ -3866,7 +4549,7 @@ public static partial class DevelopmentDataSeeder
             .FirstOrDefaultAsync(s => s.Id == SemesterFa26Id || s.Code == "FA26", cancellationToken);
         var semesterId = semester?.Id ?? SemesterFa26Id;
 
-        // 1. Đảm bảo OfficialExamSession tồn tại
+        // 1. Kỳ thi FE (Auditing & Appeals demo)
         var officialSession = await context.OfficialExamSessions
             .FirstOrDefaultAsync(s => s.Id == OfficialSessionPrn231Id, cancellationToken);
 
@@ -3878,13 +4561,17 @@ public static partial class DevelopmentDataSeeder
                 CourseId = prnCourse.Id,
                 SemesterId = semesterId,
                 ExamStructureId = prnStructure.Id,
-                Title = "Vấn đáp Cuối kỳ PRN231 — Ca 1 Sáng",
+                Title = "Vấn đáp Cuối kỳ PRN231 — Lần 1 (FE)",
+                ExamAttemptType = OfficialExamAttemptType.FinalExam,
                 ExamDate = new DateOnly(2026, 10, 15),
-                HasFollowUp = true,
-                MaxFollowUpQuestions = 2,
-                ExamInputMode = ExamInputMode.VoiceWithTranscriptEdit,
-                TranscriptBufferSeconds = 60,
                 Status = "auditing",
+                RequiredSetCount = 2,
+                ReusePercent = 30,
+                PreparationDeadline = new DateTime(2026, 10, 10, 10, 0, 0, DateTimeKind.Utc),
+                PreparationRequestedBy = DepartmentHeadUserId,
+                PreparationRequestedAt = SeedTimestampUtc,
+                HandedOverAt = SeedTimestampUtc.AddDays(2),
+                HandedOverBy = DepartmentHeadUserId,
                 CreatedBy = DepartmentHeadUserId,
                 CreatedAt = SeedTimestampUtc
             };
@@ -3892,7 +4579,16 @@ public static partial class DevelopmentDataSeeder
             await context.SaveChangesAsync(cancellationToken);
         }
 
-        // 2. Đảm bảo RealExamSessionShift (Ca thi Lab 301) tồn tại
+        // Bàn giao SET01 & SET02 cho kỳ FE
+        var feSessionSet01 = await EnsureSessionSetAsync(context, officialSession.Id, semesterId, prnSet01, cancellationToken);
+        var feSessionSet02 = prnSet02 is not null
+            ? await EnsureSessionSetAsync(context, officialSession.Id, semesterId, prnSet02, cancellationToken)
+            : null;
+
+        var feCandHoang = await EnsureCandidateAsync(context, officialSession.Id, StudentHoangId, cancellationToken);
+        var feCandMai = await EnsureCandidateAsync(context, officialSession.Id, StudentMaiId, cancellationToken);
+
+        // 2. Ca thi Lab 301 (Auditing demo)
         var shift = await context.RealExamSessionShifts
             .FirstOrDefaultAsync(s => s.Id == OfficialShiftPrn231Id, cancellationToken);
 
@@ -3909,18 +4605,14 @@ public static partial class DevelopmentDataSeeder
                 ProctorUserId = ProctorUserId,
                 ExaminerUserId = LecturerUserId,
                 Status = "completed",
+                IsExamPublished = true,
                 CreatedAt = SeedTimestampUtc
             };
             context.RealExamSessionShifts.Add(shift);
             await context.SaveChangesAsync(cancellationToken);
         }
-        else if (shift.ExaminerUserId == null)
-        {
-            shift.ExaminerUserId = LecturerUserId;
-            await context.SaveChangesAsync(cancellationToken);
-        }
 
-        // 3. Đảm bảo 2 vé thi StudentExamTickets (SE170001 & SE170002) tồn tại và ở trạng thái AI_GRADED (nếu chưa khóa)
+        // 3. Vé thi kỳ FE (SE170001 & SE170002 — thuần 3NF session_set_id + candidate_id)
         var submittedTimestamp = new DateTime(2026, 10, 15, 1, 45, 0, DateTimeKind.Utc);
 
         var ticketHoang = await context.StudentExamTickets
@@ -3933,7 +4625,8 @@ public static partial class DevelopmentDataSeeder
                 Id = TicketHoangId,
                 ShiftId = shift.Id,
                 StudentId = StudentHoangId,
-                ExamSetId = prnSet.Id,
+                CandidateId = feCandHoang.Id,
+                SessionSetId = feSessionSet01.Id,
                 SeatNumber = 1,
                 IpAddress = "192.168.1.101",
                 Status = ExamTicketStatus.AiGraded,
@@ -3944,18 +4637,9 @@ public static partial class DevelopmentDataSeeder
             };
             context.StudentExamTickets.Add(ticketHoang);
         }
-        else if (!ticketHoang.IsLocked && ticketHoang.Status == ExamTicketStatus.Scheduled)
-        {
-            ticketHoang.Status = ExamTicketStatus.AiGraded;
-            ticketHoang.SubmittedAt ??= submittedTimestamp;
-        }
 
         var ticketMai = await context.StudentExamTickets
             .FirstOrDefaultAsync(t => t.Id == TicketMaiId, cancellationToken);
-
-        var shiftSet02InUse = resolvedPrnSet02Id.HasValue && await context.StudentExamTickets
-            .AnyAsync(t => t.ShiftId == shift.Id && t.Id != TicketMaiId && t.ExamSetId == resolvedPrnSet02Id.Value, cancellationToken);
-        var ticketMaiExamSetId = resolvedPrnSet02Id.HasValue && !shiftSet02InUse ? resolvedPrnSet02Id : null;
 
         if (ticketMai == null)
         {
@@ -3964,7 +4648,8 @@ public static partial class DevelopmentDataSeeder
                 Id = TicketMaiId,
                 ShiftId = shift.Id,
                 StudentId = StudentMaiId,
-                ExamSetId = ticketMaiExamSetId,
+                CandidateId = feCandMai.Id,
+                SessionSetId = feSessionSet02?.Id,
                 SeatNumber = 2,
                 IpAddress = "192.168.1.102",
                 Status = ExamTicketStatus.AiGraded,
@@ -3975,29 +4660,52 @@ public static partial class DevelopmentDataSeeder
             };
             context.StudentExamTickets.Add(ticketMai);
         }
-        else if (!ticketMai.IsLocked && ticketMai.Status == ExamTicketStatus.Scheduled)
-        {
-            ticketMai.Status = ExamTicketStatus.AiGraded;
-            ticketMai.SubmittedAt ??= submittedTimestamp.AddMinutes(3);
-        }
 
         await context.SaveChangesAsync(cancellationToken);
 
-        // 4. Đảm bảo ExamQuestionSubmissions & AiEvaluations cho 2 vé thi
-        var examQuestionId = Guid.Parse("00000000-0000-0000-0000-000000000020");
+        // 4. Đảm bảo ExamQuestionSubmissions & AiEvaluations cho 2 vé thi (dùng bản sao Paper Copy của đúng bộ đề)
+        var fallbackExamQuestionId = Guid.Parse("00000000-0000-0000-0000-000000000020");
+        var hoangPaperQ2 = await context.ExamSetQuestions
+            .AsNoTracking()
+            .Where(sq => sq.ExamSetId == prnSet01.Id && (sq.SourceQuestionId == fallbackExamQuestionId || sq.OrderIndex == 2))
+            .Select(sq => new { sq.ExamQuestionId, sq.ExamQuestion.RubricId })
+            .FirstOrDefaultAsync(cancellationToken);
+        var maiPaperQ2 = prnSet02 is null
+            ? null
+            : await context.ExamSetQuestions
+                .AsNoTracking()
+                .Where(sq => sq.ExamSetId == prnSet02.Id && (sq.SourceQuestionId == fallbackExamQuestionId || sq.OrderIndex == 2))
+                .Select(sq => new { sq.ExamQuestionId, sq.ExamQuestion.RubricId })
+                .FirstOrDefaultAsync(cancellationToken);
+
+        var hoangQuestionId = hoangPaperQ2?.ExamQuestionId ?? fallbackExamQuestionId;
+        var maiQuestionId = maiPaperQ2?.ExamQuestionId ?? fallbackExamQuestionId;
+        var hoangCriteria = hoangPaperQ2 is not null
+            ? await context.RubricCriteria
+                .Where(c => c.RubricId == hoangPaperQ2.RubricId)
+                .OrderBy(c => c.OrderIndex)
+                .ToListAsync(cancellationToken)
+            : prnCriteria;
+        var maiCriteria = maiPaperQ2 is not null
+            ? await context.RubricCriteria
+                .Where(c => c.RubricId == maiPaperQ2.RubricId)
+                .OrderBy(c => c.OrderIndex)
+                .ToListAsync(cancellationToken)
+            : prnCriteria;
+
         var submissionHoangId = Guid.Parse("00000000-0000-0000-0000-000000000901");
         var submissionMaiId = Guid.Parse("00000000-0000-0000-0000-000000000902");
 
         var hasHoangSubmission = await context.ExamQuestionSubmissions
             .AnyAsync(s => s.Id == submissionHoangId || s.TicketId == TicketHoangId, cancellationToken);
 
-        if (!hasHoangSubmission && prnCriteria.Count >= 3)
+        if (!hasHoangSubmission && hoangCriteria.Count >= 3)
         {
             var submissionHoang = new ExamQuestionSubmission
             {
                 Id = submissionHoangId,
                 TicketId = TicketHoangId,
-                ExamQuestionId = examQuestionId,
+                ExamQuestionId = hoangQuestionId,
                 AudioR2Url = "https://r2.oralexam.fpt.edu.vn/fa26/prn231/01_SE170001.webm",
                 AudioHashSha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
                 TranscriptWhisper = "Thưa hội đồng, trong .NET 8 thì IHostedService là interface cơ bản có hai hàm StartAsync và StopAsync. Còn BackgroundService là lớp trừu tượng kế thừa từ IHostedService, cung cấp hàm ExecuteAsync để chạy vòng lặp xử lý hàng đợi chấm điểm ngầm... (có tiếng ồn quạt phòng Lab làm nhiễu đoạn giải thích về CancellationToken và Scoped DbContext).",
@@ -4011,7 +4719,7 @@ public static partial class DevelopmentDataSeeder
             context.ExamQuestionSubmissions.Add(submissionHoang);
 
             var evalHoangId = Guid.Parse("00000000-0000-0000-0000-000000000911");
-            var evalHoangDetails = BuildEvaluationDetails(evalHoangId, prnCriteria, 6.80m);
+            var evalHoangDetails = BuildEvaluationDetails(evalHoangId, hoangCriteria, 6.80m);
 
             var evalHoang = new AiEvaluation
             {
@@ -4033,13 +4741,13 @@ public static partial class DevelopmentDataSeeder
         var hasMaiSubmission = await context.ExamQuestionSubmissions
             .AnyAsync(s => s.Id == submissionMaiId || s.TicketId == TicketMaiId, cancellationToken);
 
-        if (!hasMaiSubmission && prnCriteria.Count >= 3)
+        if (!hasMaiSubmission && maiCriteria.Count >= 3)
         {
             var submissionMai = new ExamQuestionSubmission
             {
                 Id = submissionMaiId,
                 TicketId = TicketMaiId,
-                ExamQuestionId = examQuestionId,
+                ExamQuestionId = maiQuestionId,
                 AudioR2Url = "https://r2.oralexam.fpt.edu.vn/fa26/prn231/02_SE170002.webm",
                 AudioHashSha256 = "8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4",
                 TranscriptWhisper = "Em xin trình bày sự khác biệt giữa IHostedService và BackgroundService trong .NET 8: IHostedService là interface định nghĩa hợp đồng StartAsync và StopAsync. BackgroundService là abstract base class triển khai IHostedService, gói gọn luồng thực thi bất đồng bộ dài hạn trong ExecuteAsync(CancellationToken stoppingToken). Khi xây dựng GradingQueueWorker đọc từ BoundedChannel 1000 slots, em kế thừa BackgroundService, dùng IServiceScopeFactory tạo scope riêng cho mỗi lần gọi DbContext và bọc Polly Retry 3 lần (2s, 4s, 8s) trước khi đẩy lỗi vào Dead-Letter Queue.",
@@ -4053,7 +4761,7 @@ public static partial class DevelopmentDataSeeder
             context.ExamQuestionSubmissions.Add(submissionMai);
 
             var evalMaiId = Guid.Parse("00000000-0000-0000-0000-000000000912");
-            var evalMaiDetails = BuildEvaluationDetails(evalMaiId, prnCriteria, 8.75m);
+            var evalMaiDetails = BuildEvaluationDetails(evalMaiId, maiCriteria, 8.75m);
 
             var evalMai = new AiEvaluation
             {
@@ -4116,7 +4824,46 @@ public static partial class DevelopmentDataSeeder
             }
         }
 
-        // 5. Đảm bảo Ca thi phòng Lab 302 ở trạng thái sẵn sàng kiểm thử (Ready-to-Test MF-04 Lab Kiosk)
+        // 6. Kỳ thi RE riêng biệt cho Ca thi Lab 302 (Ready-to-Test Kiosk — tuân thủ 100% UNIQUE(candidate_id) & không trùng bộ đề cùng kỳ)
+        var readySession = await context.OfficialExamSessions
+            .FirstOrDefaultAsync(s => s.Id == OfficialSessionReadyToTestPrn231Id, cancellationToken);
+        if (readySession == null)
+        {
+            readySession = new OfficialExamSession
+            {
+                Id = OfficialSessionReadyToTestPrn231Id,
+                CourseId = prnCourse.Id,
+                SemesterId = semesterId,
+                ExamStructureId = prnStructure.Id,
+                Title = "Vấn đáp Thi lại PRN231 — Lần 2 (RE · Kiosk Ready-to-Test)",
+                ExamAttemptType = OfficialExamAttemptType.RetakeExam,
+                ExamDate = new DateOnly(2026, 10, 22),
+                Status = "in_progress",
+                RequiredSetCount = 2,
+                ReusePercent = 30,
+                PreparationDeadline = new DateTime(2026, 10, 18, 10, 0, 0, DateTimeKind.Utc),
+                PreparationRequestedBy = DepartmentHeadUserId,
+                PreparationRequestedAt = SeedTimestampUtc,
+                HandedOverAt = SeedTimestampUtc.AddDays(3),
+                HandedOverBy = DepartmentHeadUserId,
+                CreatedBy = DepartmentHeadUserId,
+                CreatedAt = SeedTimestampUtc
+            };
+            context.OfficialExamSessions.Add(readySession);
+            await context.SaveChangesAsync(cancellationToken);
+        }
+
+        var reSessionSet03 = prnSet03 is not null
+            ? await EnsureSessionSetAsync(context, readySession.Id, semesterId, prnSet03, cancellationToken)
+            : null;
+        var reSessionSet04 = prnSet04 is not null
+            ? await EnsureSessionSetAsync(context, readySession.Id, semesterId, prnSet04, cancellationToken)
+            : null;
+
+        var reCandHoang = await EnsureCandidateAsync(context, readySession.Id, StudentHoangId, cancellationToken);
+        var reCandThanh = await EnsureCandidateAsync(context, readySession.Id, StudentThanhId, cancellationToken);
+        var reCandMai = await EnsureCandidateAsync(context, readySession.Id, StudentMaiId, cancellationToken);
+
         var readyShift = await context.RealExamSessionShifts
             .FirstOrDefaultAsync(s => s.Id == OfficialShiftReadyToTestPrn231Id, cancellationToken);
 
@@ -4129,7 +4876,7 @@ public static partial class DevelopmentDataSeeder
             readyShift = new RealExamSessionShift
             {
                 Id = OfficialShiftReadyToTestPrn231Id,
-                SessionId = officialSession.Id,
+                SessionId = readySession.Id,
                 ShiftName = "Kíp 2 — Ca Thi Thật Kiosk Đang Mở (Ready-to-Test)",
                 RoomLab = "Lab 302",
                 StartTime = readyStart,
@@ -4141,10 +4888,10 @@ public static partial class DevelopmentDataSeeder
                 CreatedAt = SeedTimestampUtc
             };
             context.RealExamSessionShifts.Add(readyShift);
+            await context.SaveChangesAsync(cancellationToken);
         }
         else
         {
-            // Self-healing: if shift was completed, closed, or expired, reset to in_progress with active window
             readyShift.Status = "in_progress";
             readyShift.StartTime = readyStart;
             readyShift.EndTime = readyEnd;
@@ -4152,7 +4899,6 @@ public static partial class DevelopmentDataSeeder
             readyShift.ExaminerUserId ??= LecturerUserId;
         }
 
-        // Vé thi của sinh viên Hoàng (127.0.0.1)
         var readyTicketHoang = await context.StudentExamTickets
             .FirstOrDefaultAsync(t => t.Id == TicketReadyToTestHoangId, cancellationToken);
         if (readyTicketHoang == null)
@@ -4162,7 +4908,8 @@ public static partial class DevelopmentDataSeeder
                 Id = TicketReadyToTestHoangId,
                 ShiftId = readyShift.Id,
                 StudentId = StudentHoangId,
-                ExamSetId = prnSet.Id,
+                CandidateId = reCandHoang.Id,
+                SessionSetId = reSessionSet03?.Id,
                 SeatNumber = 1,
                 IpAddress = "127.0.0.1",
                 Status = ExamTicketStatus.Scheduled,
@@ -4171,21 +4918,112 @@ public static partial class DevelopmentDataSeeder
             };
             context.StudentExamTickets.Add(readyTicketHoang);
         }
-        else
+        else if (!readyTicketHoang.IsLocked
+            && !await context.LecturerAudits.AsNoTracking().AnyAsync(a => a.TicketId == readyTicketHoang.Id && a.IsLocked, cancellationToken))
         {
+            // Self-healing chỉ áp dụng cho vé chưa khóa một chiều (tránh OneWayLockException khi khởi động lại API)
+            var staleSlotStates = await context.TicketSlotStates
+                .Where(s => s.TicketId == readyTicketHoang.Id)
+                .ToListAsync(cancellationToken);
+            if (staleSlotStates.Count > 0)
+            {
+                context.TicketSlotStates.RemoveRange(staleSlotStates);
+            }
+
+            var staleSectionStates = await context.TicketSectionStates
+                .Where(s => s.TicketId == readyTicketHoang.Id)
+                .ToListAsync(cancellationToken);
+            if (staleSectionStates.Count > 0)
+            {
+                context.TicketSectionStates.RemoveRange(staleSectionStates);
+            }
+
+            var staleAudits = await context.LecturerAudits
+                .Where(a => a.TicketId == readyTicketHoang.Id && !a.IsLocked)
+                .ToListAsync(cancellationToken);
+            if (staleAudits.Count > 0)
+            {
+                var staleAuditIds = staleAudits.Select(a => a.Id).ToList();
+                var staleAuditDetails = await context.LecturerAuditDetails
+                    .Where(d => staleAuditIds.Contains(d.AuditId))
+                    .ToListAsync(cancellationToken);
+                if (staleAuditDetails.Count > 0)
+                {
+                    context.LecturerAuditDetails.RemoveRange(staleAuditDetails);
+                }
+                context.LecturerAudits.RemoveRange(staleAudits);
+            }
+
+            var staleSubmissions = await context.ExamQuestionSubmissions
+                .Where(s => s.TicketId == readyTicketHoang.Id)
+                .ToListAsync(cancellationToken);
+            if (staleSubmissions.Count > 0)
+            {
+                var staleSubIds = staleSubmissions.Select(s => s.Id).ToList();
+                var staleJobs = await context.GradingJobs
+                    .Where(j => staleSubIds.Contains(j.SubmissionId))
+                    .ToListAsync(cancellationToken);
+                if (staleJobs.Count > 0)
+                {
+                    context.GradingJobs.RemoveRange(staleJobs);
+                }
+
+                var staleEvals = await context.AiEvaluations
+                    .Where(e => e.ExamSubmissionId.HasValue && staleSubIds.Contains(e.ExamSubmissionId.Value))
+                    .ToListAsync(cancellationToken);
+                if (staleEvals.Count > 0)
+                {
+                    var staleEvalIds = staleEvals.Select(e => e.Id).ToList();
+                    var staleEvalDetails = await context.AiEvaluationDetails
+                        .Where(d => staleEvalIds.Contains(d.EvaluationId))
+                        .ToListAsync(cancellationToken);
+                    if (staleEvalDetails.Count > 0)
+                    {
+                        context.AiEvaluationDetails.RemoveRange(staleEvalDetails);
+                    }
+                    context.AiEvaluations.RemoveRange(staleEvals);
+                }
+
+                // Xóa câu phụ trước câu cha để tránh vi phạm self-FK parent_submission_id trên PG16
+                var followUpSubs = staleSubmissions.Where(s => s.ParentSubmissionId.HasValue).ToList();
+                var mainSubs = staleSubmissions.Where(s => !s.ParentSubmissionId.HasValue).ToList();
+                if (followUpSubs.Count > 0)
+                {
+                    context.ExamQuestionSubmissions.RemoveRange(followUpSubs);
+                }
+                if (mainSubs.Count > 0)
+                {
+                    context.ExamQuestionSubmissions.RemoveRange(mainSubs);
+                }
+            }
+
+            var staleAntiCheatLogs = await context.ExamAntiCheatLogs
+                .Where(l => l.TicketId == readyTicketHoang.Id)
+                .ToListAsync(cancellationToken);
+            if (staleAntiCheatLogs.Count > 0)
+            {
+                context.ExamAntiCheatLogs.RemoveRange(staleAntiCheatLogs);
+            }
+
             readyTicketHoang.Status = ExamTicketStatus.Scheduled;
             readyTicketHoang.IpAddress = "127.0.0.1";
             readyTicketHoang.IsLocked = false;
+            readyTicketHoang.DeviceId = null;
+            readyTicketHoang.DeviceLockedAt = null;
+            readyTicketHoang.DeviceSessionTokenHash = null;
+            readyTicketHoang.LastDeviceUnlockedAt = null;
+            readyTicketHoang.ExamStartedAt = null;
+            readyTicketHoang.ExamDeadlineUtc = null;
+            readyTicketHoang.AudioObjectKey = null;
+            readyTicketHoang.AudioR2Url = null;
+            readyTicketHoang.AudioHashSha256 = null;
+            readyTicketHoang.AudioVerifiedAt = null;
             readyTicketHoang.SubmittedAt = null;
-            readyTicketHoang.CheckedInAt = SeedTimestampUtc;
+            readyTicketHoang.SessionSetId ??= reSessionSet03?.Id;
         }
 
-        // Vé thi của sinh viên Thành (::1)
         var readyTicketThanh = await context.StudentExamTickets
             .FirstOrDefaultAsync(t => t.Id == TicketReadyToTestThanhId, cancellationToken);
-        var readyShiftSet02InUse = resolvedPrnSet02Id.HasValue && await context.StudentExamTickets
-            .AnyAsync(t => t.ShiftId == readyShift.Id && t.Id != TicketReadyToTestThanhId && t.ExamSetId == resolvedPrnSet02Id.Value, cancellationToken);
-        var readyTicketThanhExamSetId = resolvedPrnSet02Id.HasValue && !readyShiftSet02InUse ? resolvedPrnSet02Id : null;
         if (readyTicketThanh == null)
         {
             readyTicketThanh = new StudentExamTicket
@@ -4193,7 +5031,8 @@ public static partial class DevelopmentDataSeeder
                 Id = TicketReadyToTestThanhId,
                 ShiftId = readyShift.Id,
                 StudentId = StudentThanhId,
-                ExamSetId = readyTicketThanhExamSetId,
+                CandidateId = reCandThanh.Id,
+                SessionSetId = reSessionSet04?.Id,
                 SeatNumber = 2,
                 IpAddress = "::1",
                 Status = ExamTicketStatus.Scheduled,
@@ -4202,16 +5041,7 @@ public static partial class DevelopmentDataSeeder
             };
             context.StudentExamTickets.Add(readyTicketThanh);
         }
-        else
-        {
-            readyTicketThanh.Status = ExamTicketStatus.Scheduled;
-            readyTicketThanh.IpAddress = "::1";
-            readyTicketThanh.IsLocked = false;
-            readyTicketThanh.SubmittedAt = null;
-            readyTicketThanh.CheckedInAt = SeedTimestampUtc;
-        }
 
-        // Vé thi của sinh viên Mai (192.168.1.103)
         var readyTicketMai = await context.StudentExamTickets
             .FirstOrDefaultAsync(t => t.Id == TicketReadyToTestMaiId, cancellationToken);
         if (readyTicketMai == null)
@@ -4221,7 +5051,8 @@ public static partial class DevelopmentDataSeeder
                 Id = TicketReadyToTestMaiId,
                 ShiftId = readyShift.Id,
                 StudentId = StudentMaiId,
-                ExamSetId = null,
+                CandidateId = reCandMai.Id,
+                SessionSetId = null,
                 SeatNumber = 3,
                 IpAddress = "192.168.1.103",
                 Status = ExamTicketStatus.Scheduled,
@@ -4230,16 +5061,64 @@ public static partial class DevelopmentDataSeeder
             };
             context.StudentExamTickets.Add(readyTicketMai);
         }
-        else
-        {
-            readyTicketMai.Status = ExamTicketStatus.Scheduled;
-            readyTicketMai.ExamSetId = null;
-            readyTicketMai.IpAddress = "192.168.1.103";
-            readyTicketMai.IsLocked = false;
-            readyTicketMai.SubmittedAt = null;
-            readyTicketMai.CheckedInAt = SeedTimestampUtc;
-        }
 
         await context.SaveChangesAsync(cancellationToken);
+    }
+
+    private static async Task<OfficialExamSessionSet> EnsureSessionSetAsync(
+        OralExamDbContext context,
+        Guid sessionId,
+        Guid semesterId,
+        ExamSet examSet,
+        CancellationToken cancellationToken)
+    {
+        var existing = await context.OfficialExamSessionSets
+            .FirstOrDefaultAsync(ss => ss.SessionId == sessionId && ss.ExamSetId == examSet.Id && ss.RevokedAt == null, cancellationToken);
+        if (existing != null)
+        {
+            return existing;
+        }
+
+        var created = new OfficialExamSessionSet
+        {
+            Id = Guid.NewGuid(),
+            SessionId = sessionId,
+            SemesterId = semesterId,
+            CourseId = examSet.CourseId,
+            ExamSetId = examSet.Id,
+            StructureId = examSet.StructureId,
+            SourceType = SessionSetSourceType.FromBank,
+            HandedOverBy = DepartmentHeadUserId,
+            HandedOverAt = SeedTimestampUtc.AddDays(2)
+        };
+        context.OfficialExamSessionSets.Add(created);
+        await context.SaveChangesAsync(cancellationToken);
+        return created;
+    }
+
+    private static async Task<OfficialExamCandidate> EnsureCandidateAsync(
+        OralExamDbContext context,
+        Guid sessionId,
+        Guid studentId,
+        CancellationToken cancellationToken)
+    {
+        var existing = await context.OfficialExamCandidates
+            .FirstOrDefaultAsync(c => c.SessionId == sessionId && c.StudentId == studentId, cancellationToken);
+        if (existing != null)
+        {
+            return existing;
+        }
+
+        var created = new OfficialExamCandidate
+        {
+            Id = Guid.NewGuid(),
+            SessionId = sessionId,
+            StudentId = studentId,
+            ImportedBy = AdminUserId,
+            ImportedAt = SeedTimestampUtc
+        };
+        context.OfficialExamCandidates.Add(created);
+        await context.SaveChangesAsync(cancellationToken);
+        return created;
     }
 }

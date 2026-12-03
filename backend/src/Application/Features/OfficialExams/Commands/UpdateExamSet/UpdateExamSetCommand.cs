@@ -12,4 +12,5 @@ public sealed record UpdateExamSetCommand(
     List<Guid>? QuestionIds,
     Guid ActorUserId,
     string? ActorRole = null,
-    List<CreateInlineExamQuestionDto>? InlineManualQuestions = null) : IRequest<Result<ExamSetDto>>;
+    List<CreateInlineExamQuestionDto>? InlineManualQuestions = null,
+    List<ExamSetSlotAssignmentInput>? SlotAssignments = null) : IRequest<Result<ExamSetDto>>;

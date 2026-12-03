@@ -28,13 +28,17 @@ public sealed class GetOfficialExamSubmissionStatusQueryHandler(IApplicationDbCo
             return Result<OfficialExamSubmissionStatusResponse>.Failure(OfficialExamErrors.Forbidden);
         }
 
+        var submittedSubmissions = ticket.Submissions
+            .Where(x => !string.Equals(x.GradingStatus, "draft", StringComparison.OrdinalIgnoreCase))
+            .ToList();
+
         return Result<OfficialExamSubmissionStatusResponse>.Success(new(
             ticket.Id,
             ticket.Status,
             ticket.SubmittedAt,
-            ticket.Submissions.Count,
-            ticket.Submissions.Count(x => x.GradingStatus is "pending" or "transcribing" or "transcribed"),
-            ticket.Submissions.Count(x => x.GradingStatus is "ai_graded" or "audited"),
-            ticket.Submissions.Count(x => x.GradingStatus == "failed")));
+            submittedSubmissions.Count,
+            submittedSubmissions.Count(x => x.GradingStatus is "pending" or "transcribing" or "transcribed"),
+            submittedSubmissions.Count(x => x.GradingStatus is "ai_graded" or "audited"),
+            submittedSubmissions.Count(x => x.GradingStatus == "failed")));
     }
 }

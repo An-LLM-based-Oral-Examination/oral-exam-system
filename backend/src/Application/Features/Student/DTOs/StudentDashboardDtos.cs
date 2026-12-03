@@ -105,7 +105,22 @@ public sealed record StudentOfficialExamQuestionScorecardDto(
     string? QuestionImageUrl = null,
     string? QuestionImageDescription = null,
     string? StudentTranscript = null,
-    string? LecturerOverrideReason = null);
+    string? LecturerOverrideReason = null,
+    int? SectionOrderIndex = null,
+    string? SectionTitle = null,
+    decimal? MaxPoints = null,
+    decimal? WeightedScore = null,
+    int? SlotOrder = null,
+    string? QuestionTypeCode = null,
+    string? QuestionTypeName = null,
+    string? ArchetypeCode = null,
+    string? GradingMode = null,
+    Guid? QuestionItemId = null,
+    int? QuestionItemOrderIndex = null,
+    string? QuestionItemPrompt = null,
+    decimal? QuestionItemWeight = null,
+    string? WrittenAnswerText = null,
+    Guid? SubmissionId = null);
 
 public sealed record StudentInternalAppealInfoDto(
     bool CanAppeal,
@@ -125,7 +140,7 @@ public sealed class StudentOfficialExamGradeDto
     public bool IsLocked { get; init; }
     public decimal? TotalScore { get; init; }
     public DateTime? PublishedAt { get; init; }
-    public string PublishedBy { get; init; } = string.Empty;
+    public string? PublishedBy { get; init; }
     public string StudentAcknowledgementStatus { get; init; } = "PENDING";
     public List<StudentOfficialExamQuestionScorecardDto> DetailedScorecard { get; init; } = new();
     public StudentInternalAppealInfoDto InternalAppeal { get; init; } = new(

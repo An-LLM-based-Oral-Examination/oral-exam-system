@@ -120,7 +120,7 @@ public sealed class DeleteExamTicketCommandHandler(IApplicationDbContext context
             ticket.ShiftId,
             ticket.StudentId,
             ticket.SeatNumber,
-            ticket.ExamSetId,
+            ticket.SessionSetId,
             ticket.Status
         });
 

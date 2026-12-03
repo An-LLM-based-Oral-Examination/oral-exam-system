@@ -528,23 +528,57 @@ public static class AcademicCourseBankImporter
             await context.SaveChangesAsync(cancellationToken);
         }
 
-        // Step F: Upsert MF-02 ExamStructures for SWT301, SWR302, SWD392 + PRN231 + ENT001..503
+        // Step F: Upsert MF-02 MOCK ExamStructures + default CourseQuestionType for every active course
         var structureTargets = new List<(string CourseCode, Guid StructureId, string Name, int DurationMinutes, string BloomDistribution)>
         {
             ("SWT301", StructureSwt301Id, "Cấu trúc Đề thi thử MF-02 SWT301 (FA26)", 30, DefaultMockBloomDistribution),
             ("SWR302", StructureSwr302Id, "Cấu trúc Đề thi thử MF-02 SWR302 (FA26)", 30, DefaultMockBloomDistribution),
             ("SWD392", StructureSwd392Id, "Cấu trúc Đề thi thử MF-02 SWD392 (FA26)", 30, DefaultMockBloomDistribution),
-            ("PRN231", DevelopmentDataSeeder.StructurePrn231Id, "Cấu trúc Đề thi Vấn đáp Cuối kỳ PRN231 (FA26)", 30, DefaultMockBloomDistribution),
-            ("ENT001", DevelopmentDataSeeder.StructureEnt001Id, "FPTU Speaking Test Structure ENT001 (FA26)", 20, DefaultMockBloomDistribution),
-            ("ENT104", DevelopmentDataSeeder.StructureEnt104Id, "FPTU Speaking Test Structure ENT104 (FA26)", 20, DefaultMockBloomDistribution),
-            ("ENT203", DevelopmentDataSeeder.StructureEnt203Id, "FPTU Speaking Test Structure ENT203 (FA26)", 20, DefaultMockBloomDistribution),
-            ("ENT303", DevelopmentDataSeeder.StructureEnt303Id, "FPTU Speaking Test Structure ENT303 (FA26)", 20, DefaultMockBloomDistribution),
-            ("ENT403", DevelopmentDataSeeder.StructureEnt403Id, "FPTU Speaking Test Structure ENT403 (FA26)", 20, DefaultMockBloomDistribution),
-            ("ENT503", DevelopmentDataSeeder.StructureEnt503Id, "FPTU Speaking Test Structure ENT503 (FA26)", 20, DefaultMockBloomDistribution)
+            ("PRN231", DevelopmentDataSeeder.MockStructurePrn231Id, "Cấu trúc Thi thử PRN231 (FA26)", 30, DefaultMockBloomDistribution),
+            ("ENT001", DevelopmentDataSeeder.MockStructureEnt001Id, "Cấu trúc Thi thử ENT001 (FA26)", 20, DefaultMockBloomDistribution),
+            ("ENT104", DevelopmentDataSeeder.MockStructureEnt104Id, "Cấu trúc Thi thử ENT104 (FA26)", 20, DefaultMockBloomDistribution),
+            ("ENT203", DevelopmentDataSeeder.MockStructureEnt203Id, "Cấu trúc Thi thử ENT203 (FA26)", 20, DefaultMockBloomDistribution),
+            ("ENT303", DevelopmentDataSeeder.MockStructureEnt303Id, "Cấu trúc Thi thử ENT303 (FA26)", 20, DefaultMockBloomDistribution),
+            ("ENT403", DevelopmentDataSeeder.MockStructureEnt403Id, "Cấu trúc Thi thử ENT403 (FA26)", 20, DefaultMockBloomDistribution),
+            ("ENT503", DevelopmentDataSeeder.MockStructureEnt503Id, "Cấu trúc Thi thử ENT503 (FA26)", 20, DefaultMockBloomDistribution)
         };
 
         var refreshedCourses = await context.Courses.ToListAsync(cancellationToken);
         var existingStructures = await context.ExamStructures.ToListAsync(cancellationToken);
+        var existingQuestionTypeCourseIds = (await context.CourseQuestionTypes
+            .Select(t => t.CourseId)
+            .Distinct()
+            .ToListAsync(cancellationToken))
+            .ToHashSet();
+
+        foreach (var course in refreshedCourses.Where(c => c.IsActive))
+        {
+            if (existingQuestionTypeCourseIds.Contains(course.Id))
+            {
+                continue;
+            }
+
+            var typeCreatorId = await ResolveExamStructureCreatorIdAsync(context, course, seProgram, cancellationToken);
+            if (!typeCreatorId.HasValue)
+            {
+                continue;
+            }
+
+            context.CourseQuestionTypes.Add(new CourseQuestionType
+            {
+                Id = Guid.NewGuid(),
+                CourseId = course.Id,
+                Code = "STANDARD",
+                Name = "Vấn đáp chuẩn",
+                Description = "Câu hỏi vấn đáp chuẩn mặc định của môn học",
+                DisplayOrder = 1,
+                IsActive = true,
+                CreatedBy = typeCreatorId.Value,
+                CreatedAt = SeedTimestampUtc,
+                UpdatedAt = SeedTimestampUtc
+            });
+            existingQuestionTypeCourseIds.Add(course.Id);
+        }
 
         foreach (var (courseCode, structureId, name, durationMinutes, bloomDist) in structureTargets)
         {
@@ -563,6 +597,7 @@ public static class AcademicCourseBankImporter
                         $"ID policy violation: ExamStructure '{structureId}' belongs to course '{existing.CourseId}' instead of '{course.Id}'.");
                 }
 
+                existing.StructureKind = ExamStructureKind.Mock;
                 existing.IsActive = true;
                 existing.TotalQuestions = 5;
                 existing.DurationMinutes = durationMinutes;
@@ -571,9 +606,7 @@ public static class AcademicCourseBankImporter
                 continue;
             }
 
-            // If another active structure already exists for this course (e.g., created by DeptHead), keep it;
-            // only create deterministic MF-02 structure if no active structure exists for this course yet.
-            if (existingStructures.Any(s => s.CourseId == course.Id && s.IsActive))
+            if (existingStructures.Any(s => s.CourseId == course.Id && s.IsActive && s.StructureKind == ExamStructureKind.Mock))
             {
                 continue;
             }
@@ -600,10 +633,11 @@ public static class AcademicCourseBankImporter
                 CourseId = course.Id,
                 CreatedBy = creatorId.Value,
                 Name = name,
+                StructureKind = ExamStructureKind.Mock,
+                Version = 1,
                 TotalQuestions = 5,
                 DurationMinutes = durationMinutes,
                 BloomDistribution = bloomDist,
-                SlotDefinitions = "[]",
                 RequiredSetCount = 1,
                 IsActive = true,
                 CreatedAt = SeedTimestampUtc

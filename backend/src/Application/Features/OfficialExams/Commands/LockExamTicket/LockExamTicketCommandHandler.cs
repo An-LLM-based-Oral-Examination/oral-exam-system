@@ -6,6 +6,7 @@ using MediatR;
 using Microsoft.EntityFrameworkCore;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
+using OralExamination.Application.Features.OfficialExams.Common;
 using OralExamination.Domain.Entities;
 using OralExamination.Domain.Enums;
 
@@ -69,7 +70,11 @@ public sealed class LockExamTicketCommandHandler
             {
                 var ticket = await _context.StudentExamTickets
                     .Include(t => t.LecturerAudit)
+                    .Include(t => t.SectionStates)
+                    .Include(t => t.SlotStates)
                     .Include(t => t.Submissions)
+                        .ThenInclude(s => s.GradingJob)
+                    .AsSplitQuery()
                     .FirstOrDefaultAsync(t => t.Id == request.TicketId, ct);
 
                 if (ticket is null)
@@ -97,11 +102,42 @@ public sealed class LockExamTicketCommandHandler
                             "Điểm bài thi đã được khóa một chiều trước đó."));
                 }
 
+                // Chặn rửa vé vi phạm Kiosk (Status == LOCKED, IsLocked == false) sang khóa điểm tay (IsLocked == true),
+                // tránh vô hiệu hóa SuspendExamTicket của Khảo thí và lách chốt chặn UT-DEF-001 tại PublishGrades.
+                if (ticket.Status == ExamTicketStatus.Locked)
+                {
+                    return Result<LockExamTicketResponseDto>.Failure(
+                        "CONFLICT: Vé thi đang bị khóa do vi phạm quy chế Kiosk và chưa được xử lý. Cần quyết định đình chỉ hoặc hậu kiểm trước khi khóa điểm.");
+                }
+
+                if (ticket.Status is not (ExamTicketStatus.AiGraded or ExamTicketStatus.Audited or ExamTicketStatus.Published))
+                {
+                    return Result<LockExamTicketResponseDto>.Failure(
+                        "UNPROCESSABLE: Không thể khóa điểm khi bài thi chưa hoàn tất chấm điểm hoặc hậu kiểm.");
+                }
+
+                var nonDraftSubmissions = ticket.Submissions
+                    .Where(s => !string.Equals(s.GradingStatus, "draft", StringComparison.OrdinalIgnoreCase))
+                    .ToList();
+
+                var hasInFlightGradingJob = nonDraftSubmissions.Any(s =>
+                    s.GradingJob is not null
+                    && (string.Equals(s.GradingJob.Status, "pending", StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(s.GradingJob.Status, "processing", StringComparison.OrdinalIgnoreCase)));
+                if (hasInFlightGradingJob)
+                {
+                    return Result<LockExamTicketResponseDto>.Failure(
+                        "CONFLICT: Không thể khóa điểm khi bài thi vẫn còn câu hỏi đang trong hàng đợi chấm điểm AI (pending/processing).");
+                }
+
                 var hasValidScore = ticket.LecturerAudit != null
                     ? (ticket.LecturerAudit.AuditedScore is >= 0m and <= 10m
                         && !string.IsNullOrWhiteSpace(ticket.LecturerAudit.OverrideReason))
-                    : (ticket.Submissions.Count > 0
-                        && ticket.Submissions.All(s => (s.FinalScore ?? s.AiScore) is >= 0m and <= 10m));
+                    : (nonDraftSubmissions.Count > 0
+                        && nonDraftSubmissions.All(s =>
+                            s.GradingStatus is "ai_graded" or "audited"
+                            && s.GradingJob?.Status is null or "completed"
+                            && (s.FinalScore ?? s.AiScore) is >= 0m and <= 10m));
 
                 if (!hasValidScore)
                 {
@@ -109,10 +145,19 @@ public sealed class LockExamTicketCommandHandler
                         "UNPROCESSABLE: Không thể khóa điểm khi bài thi chưa có điểm chấm đầy đủ.");
                 }
 
-                foreach (var submission in ticket.Submissions)
+                foreach (var submission in nonDraftSubmissions)
                 {
                     submission.FinalScore ??= submission.AiScore;
                 }
+
+                TicketSectionClockHelper.CloseOpenSectionsOnFinalize(
+                    ticket.SectionStates,
+                    now,
+                    SectionCompletionReason.TicketLocked);
+                TicketSlotClockHelper.CloseOpenSlotsOnFinalize(
+                    ticket.SlotStates,
+                    now,
+                    SlotCompletionReason.TicketLocked);
 
                 ticket.IsLocked = true;
 

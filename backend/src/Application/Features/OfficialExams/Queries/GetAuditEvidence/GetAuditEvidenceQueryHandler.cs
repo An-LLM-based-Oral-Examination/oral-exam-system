@@ -68,8 +68,26 @@ public sealed class GetAuditEvidenceQueryHandler : IRequestHandler<GetAuditEvide
             .AsNoTracking()
             .AsSplitQuery()
             .Include(t => t.Student)
+            .Include(t => t.SessionSet)
+                .ThenInclude(ss => ss!.ExamSet)
+                    .ThenInclude(es => es.ExamSetQuestions)
+                        .ThenInclude(esq => esq.StructureSlot)
+                            .ThenInclude(sl => sl!.Section)
+            .Include(t => t.SessionSet)
+                .ThenInclude(ss => ss!.ExamSet)
+                    .ThenInclude(es => es.ExamSetQuestions)
+                        .ThenInclude(esq => esq.StructureSlot)
+                            .ThenInclude(sl => sl!.QuestionType)
+            .Include(t => t.SessionSet)
+                .ThenInclude(ss => ss!.ExamSet)
+                    .ThenInclude(es => es.ExamSetQuestions)
+                        .ThenInclude(esq => esq.ExamQuestion)
+                            .ThenInclude(q => q.Items)
             .Include(t => t.LecturerAudit)
                 .ThenInclude(a => a!.Details)
+                    .ThenInclude(d => d.Criterion)
+            .Include(t => t.Submissions)
+                .ThenInclude(s => s.QuestionItem)
             .Include(t => t.Submissions)
                 .ThenInclude(s => s.AiEvaluations)
                     .ThenInclude(e => e.Details)
@@ -81,12 +99,18 @@ public sealed class GetAuditEvidenceQueryHandler : IRequestHandler<GetAuditEvide
         var questionIds = tickets
             .SelectMany(t => t.Submissions)
             .Select(s => s.ExamQuestionId)
+            .Concat(tickets
+                .SelectMany(t => t.SessionSet?.ExamSet?.ExamSetQuestions ?? Array.Empty<ExamSetQuestion>())
+                .Select(esq => esq.ExamQuestionId))
             .Distinct()
             .ToList();
 
         var questionMap = questionIds.Count > 0
             ? await _context.ExamQuestions
                 .AsNoTracking()
+                .AsSplitQuery()
+                .Include(q => q.QuestionType)
+                .Include(q => q.Items)
                 .Where(q => questionIds.Contains(q.Id))
                 .ToDictionaryAsync(q => q.Id, cancellationToken)
             : new Dictionary<Guid, ExamQuestion>();

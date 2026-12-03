@@ -21,16 +21,14 @@ namespace OralExamination.Infrastructure.Services;
 public class GeminiSpeechToTextService
 {
     private const string DefaultGeminiSttUrl =
-        "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-transcribe:generateContent";
+        "https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-lite-latest:generateContent";
 
     private static readonly string[] FallbackSttUrls =
     [
         DefaultGeminiSttUrl,
-        "https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-lite-latest:generateContent",
         "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent",
         "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",
-        "https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent",
-        "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent"
+        "https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent"
     ];
 
     private static readonly JsonSerializerOptions JsonOptions = new()
@@ -279,7 +277,16 @@ public class GeminiSpeechToTextService
                 break;
             }
             using var ownedResponse = response;
-            var responseBody = await response.Content.ReadAsStringAsync(cancellationToken);
+            string responseBody;
+            try
+            {
+                responseBody = await response.Content.ReadAsStringAsync(timeoutCts.Token);
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            {
+                lastHttpException = new HttpRequestException("Gemini Multimodal STT exceeded its timeout budget.", null, System.Net.HttpStatusCode.RequestTimeout);
+                break;
+            }
 
             if (!response.IsSuccessStatusCode)
             {

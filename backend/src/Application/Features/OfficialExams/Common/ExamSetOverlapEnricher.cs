@@ -43,12 +43,10 @@ internal static class ExamSetOverlapEnricher
                 && esq.ExamSet.IsActive
                 && !esq.ExamSet.IsSampleSet
                 && (esq.ExamSet.Status == ExamSetStatus.SubmittedForReview
-                    || esq.ExamSet.Status == ExamSetStatus.Official
-                    || esq.ExamSet.Status == ExamSetStatus.HandedOver))
+                    || esq.ExamSet.Status == ExamSetStatus.Official))
             .Select(esq => new
             {
                 esq.ExamSet.StructureId,
-                esq.ExamSet.SessionId,
                 esq.ExamSetId,
                 esq.ExamSet.SetCode,
                 esq.ExamSet.Status,
@@ -79,8 +77,7 @@ internal static class ExamSetOverlapEnricher
                 }
 
                 var otherSets = usages
-                    .Where(u => u.ExamSetId != examSet.Id
-                        && u.SessionId == examSet.SessionId)
+                    .Where(u => u.ExamSetId != examSet.Id)
                     .ToList();
                 if (otherSets.Count == 0)
                 {

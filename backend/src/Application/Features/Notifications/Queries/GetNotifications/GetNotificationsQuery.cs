@@ -80,18 +80,7 @@ public sealed class GetNotificationsQueryHandler
 
         var items = dbItems.Select(n =>
         {
-            IReadOnlyDictionary<string, string?>? metadata = null;
-            if (!string.IsNullOrWhiteSpace(n.MetadataJson))
-            {
-                try
-                {
-                    metadata = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, string?>>(n.MetadataJson);
-                }
-                catch
-                {
-                    metadata = null;
-                }
-            }
+            IReadOnlyDictionary<string, string?>? metadata = ParseMetadataJson(n.MetadataJson);
 
             if (metadata == null && !string.IsNullOrWhiteSpace(n.RelatedEntityName) && n.RelatedEntityId.HasValue)
             {
@@ -102,17 +91,23 @@ public sealed class GetNotificationsQueryHandler
                 };
 
                 if (string.Equals(n.RelatedEntityName, "student_exam_tickets", StringComparison.OrdinalIgnoreCase) ||
-                    string.Equals(n.RelatedEntityName, "student_exam_ticket", StringComparison.OrdinalIgnoreCase))
+                    string.Equals(n.RelatedEntityName, "student_exam_ticket", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(n.RelatedEntityName, "StudentExamTicket", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(n.RelatedEntityName, "StudentExamTickets", StringComparison.OrdinalIgnoreCase))
                 {
                     dict["ticketId"] = n.RelatedEntityId.Value.ToString();
                 }
                 else if (string.Equals(n.RelatedEntityName, "appeal_requests", StringComparison.OrdinalIgnoreCase) ||
-                         string.Equals(n.RelatedEntityName, "appeal_request", StringComparison.OrdinalIgnoreCase))
+                         string.Equals(n.RelatedEntityName, "appeal_request", StringComparison.OrdinalIgnoreCase) ||
+                         string.Equals(n.RelatedEntityName, "AppealRequest", StringComparison.OrdinalIgnoreCase) ||
+                         string.Equals(n.RelatedEntityName, "AppealRequests", StringComparison.OrdinalIgnoreCase))
                 {
                     dict["appealId"] = n.RelatedEntityId.Value.ToString();
                 }
                 else if (string.Equals(n.RelatedEntityName, "exam_questions", StringComparison.OrdinalIgnoreCase) ||
-                         string.Equals(n.RelatedEntityName, "exam_question", StringComparison.OrdinalIgnoreCase))
+                         string.Equals(n.RelatedEntityName, "exam_question", StringComparison.OrdinalIgnoreCase) ||
+                         string.Equals(n.RelatedEntityName, "ExamQuestion", StringComparison.OrdinalIgnoreCase) ||
+                         string.Equals(n.RelatedEntityName, "ExamQuestions", StringComparison.OrdinalIgnoreCase))
                 {
                     dict["questionId"] = n.RelatedEntityId.Value.ToString();
                 }
@@ -146,6 +141,43 @@ public sealed class GetNotificationsQueryHandler
             PageSize = pageSize,
             TotalPages = totalCount == 0 ? 1 : (int)Math.Ceiling(totalCount / (double)pageSize)
         });
+    }
+
+    private static Dictionary<string, string?>? ParseMetadataJson(string? metadataJson)
+    {
+        if (string.IsNullOrWhiteSpace(metadataJson))
+        {
+            return null;
+        }
+
+        try
+        {
+            using var document = System.Text.Json.JsonDocument.Parse(metadataJson);
+            if (document.RootElement.ValueKind != System.Text.Json.JsonValueKind.Object)
+            {
+                return null;
+            }
+
+            var result = new Dictionary<string, string?>(StringComparer.Ordinal);
+            foreach (var property in document.RootElement.EnumerateObject())
+            {
+                result[property.Name] = property.Value.ValueKind switch
+                {
+                    System.Text.Json.JsonValueKind.String => property.Value.GetString(),
+                    System.Text.Json.JsonValueKind.Number => property.Value.GetRawText(),
+                    System.Text.Json.JsonValueKind.True => "true",
+                    System.Text.Json.JsonValueKind.False => "false",
+                    System.Text.Json.JsonValueKind.Null or System.Text.Json.JsonValueKind.Undefined => null,
+                    _ => property.Value.GetRawText()
+                };
+            }
+
+            return result;
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return null;
+        }
     }
 }
 

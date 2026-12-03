@@ -419,73 +419,126 @@ public sealed class OfficialExamDlqReplayWorker : BackgroundService
             return;
         }
 
-        var job = task is null
+        var lookupJob = task is null
             ? null
-            : await context.GradingJobs.FirstOrDefaultAsync(
-                item => item.Id == task.JobId || (task.SubmissionId != Guid.Empty && item.SubmissionId == task.SubmissionId),
+            : await context.GradingJobs
+                .AsNoTracking()
+                .FirstOrDefaultAsync(
+                    item => item.Id == task.JobId || (task.SubmissionId != Guid.Empty && item.SubmissionId == task.SubmissionId),
+                    cancellationToken);
+        if (lookupJob is null || lookupJob.Status == "completed")
+        {
+            entry.Status = lookupJob?.Status == "completed" ? "resolved" : "abandoned";
+            entry.ResolvedAt = now;
+            entry.NextRetryAt = null;
+            entry.LastAttemptAt = now;
+            await context.SaveChangesAsync(cancellationToken);
+            return;
+        }
+
+        var ticketId = await context.ExamQuestionSubmissions
+            .AsNoTracking()
+            .Where(item => item.Id == lookupJob.SubmissionId)
+            .Select(item => (Guid?)item.TicketId)
+            .FirstOrDefaultAsync(cancellationToken);
+
+        async Task<bool> ReplayOfficialEntryLockedAsync(CancellationToken ct)
+        {
+            var trackedEntry = await context.DeadLetterQueues
+                .FirstOrDefaultAsync(item => item.Id == entry.Id, ct);
+            if (trackedEntry is null || !string.Equals(trackedEntry.Status, "pending", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            var job = await context.GradingJobs
+                .FirstOrDefaultAsync(item => item.Id == lookupJob.Id, ct);
+            if (job is null || job.Status == "completed")
+            {
+                trackedEntry.Status = job?.Status == "completed" ? "resolved" : "abandoned";
+                trackedEntry.ResolvedAt = now;
+                trackedEntry.NextRetryAt = null;
+                trackedEntry.LastAttemptAt = now;
+                await context.SaveChangesAsync(ct);
+                return true;
+            }
+
+            var submission = await context.ExamQuestionSubmissions
+                .Include(item => item.Ticket)
+                .FirstOrDefaultAsync(item => item.Id == job.SubmissionId, ct)
+                ?? await context.ExamQuestionSubmissions
+                    .FirstOrDefaultAsync(item => item.Id == job.SubmissionId, ct);
+
+            var isTicketLockedOrPublished = submission?.Ticket?.IsLocked == true ||
+                string.Equals(submission?.Ticket?.Status, ExamTicketStatus.Published, StringComparison.OrdinalIgnoreCase);
+
+            if (isTicketLockedOrPublished)
+            {
+                trackedEntry.Status = "resolved";
+                trackedEntry.ResolvedAt = now;
+                trackedEntry.NextRetryAt = null;
+                trackedEntry.LastAttemptAt = now;
+                trackedEntry.ResolutionNotes = "Bỏ qua replay do vé thi đã khóa một chiều hoặc đã công bố điểm.";
+                await context.SaveChangesAsync(ct);
+                return true;
+            }
+
+            if (string.Equals(job.Status, "processing", StringComparison.OrdinalIgnoreCase)
+                && (!job.LockedUntil.HasValue || job.LockedUntil.Value > now))
+            {
+                trackedEntry.LastAttemptAt = now;
+                trackedEntry.NextRetryAt = job.LockedUntil.HasValue
+                    ? job.LockedUntil.Value.AddSeconds(5)
+                    : now.AddMinutes(5);
+                await context.SaveChangesAsync(ct);
+                return true;
+            }
+
+            var isOfficialSubmissionAlreadyGraded = submission is not null &&
+                (string.Equals(submission.GradingStatus, "ai_graded", StringComparison.OrdinalIgnoreCase) ||
+                 string.Equals(submission.GradingStatus, "audited", StringComparison.OrdinalIgnoreCase));
+
+            if (isOfficialSubmissionAlreadyGraded)
+            {
+                trackedEntry.Status = "resolved";
+                trackedEntry.ResolvedAt = now;
+                trackedEntry.NextRetryAt = null;
+                trackedEntry.LastAttemptAt = now;
+                trackedEntry.ResolutionNotes ??= "Auto-resolved because official exam submission was already graded or audited.";
+                await context.SaveChangesAsync(ct);
+                return true;
+            }
+
+            job.Status = "pending";
+            job.NextAttemptAt = now;
+            job.LockedUntil = null;
+            job.UpdatedAt = now;
+            if (submission is not null && string.Equals(submission.GradingStatus, "failed", StringComparison.OrdinalIgnoreCase))
+            {
+                var canResumeFromTranscribed = task?.ResumeFromTranscribed == true
+                    && !submission.IsSuspicious
+                    && !string.IsNullOrWhiteSpace(submission.TranscriptWhisper);
+                submission.GradingStatus = canResumeFromTranscribed ? "transcribed" : "pending";
+            }
+
+            trackedEntry.Status = "resolved";
+            trackedEntry.ResolvedAt = now;
+            trackedEntry.NextRetryAt = null;
+            trackedEntry.LastAttemptAt = now;
+            await context.SaveChangesAsync(ct);
+            return true;
+        }
+
+        if (ticketId.HasValue && ticketId.Value != Guid.Empty)
+        {
+            await context.ExecuteTicketDecisionAsync(
+                ticketId.Value,
+                ReplayOfficialEntryLockedAsync,
                 cancellationToken);
-        if (job is null || job.Status == "completed")
-        {
-            entry.Status = job?.Status == "completed" ? "resolved" : "abandoned";
-            entry.ResolvedAt = now;
-            entry.NextRetryAt = null;
-            entry.LastAttemptAt = now;
-            await context.SaveChangesAsync(cancellationToken);
             return;
         }
 
-        var submission = await context.ExamQuestionSubmissions
-            .Include(item => item.Ticket)
-            .FirstOrDefaultAsync(item => item.Id == job.SubmissionId, cancellationToken)
-            ?? await context.ExamQuestionSubmissions
-                .FirstOrDefaultAsync(item => item.Id == job.SubmissionId, cancellationToken);
-
-        var isTicketLockedOrPublished = submission?.Ticket?.IsLocked == true ||
-            string.Equals(submission?.Ticket?.Status, ExamTicketStatus.Published, StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(submission?.Ticket?.Status, ExamTicketStatus.Locked, StringComparison.OrdinalIgnoreCase);
-
-        if (isTicketLockedOrPublished)
-        {
-            entry.Status = "resolved";
-            entry.ResolvedAt = now;
-            entry.NextRetryAt = null;
-            entry.LastAttemptAt = now;
-            entry.ResolutionNotes = "Bỏ qua replay do vé thi đã khóa một chiều hoặc đã công bố điểm.";
-            await context.SaveChangesAsync(cancellationToken);
-            return;
-        }
-
-        var isOfficialSubmissionAlreadyGraded = submission is not null &&
-            (string.Equals(submission.GradingStatus, "ai_graded", StringComparison.OrdinalIgnoreCase) ||
-             string.Equals(submission.GradingStatus, "audited", StringComparison.OrdinalIgnoreCase));
-
-        if (isOfficialSubmissionAlreadyGraded)
-        {
-            entry.Status = "resolved";
-            entry.ResolvedAt = now;
-            entry.NextRetryAt = null;
-            entry.LastAttemptAt = now;
-            entry.ResolutionNotes ??= "Auto-resolved because official exam submission was already graded or audited.";
-            await context.SaveChangesAsync(cancellationToken);
-            return;
-        }
-
-        job.Status = "pending";
-        job.NextAttemptAt = now;
-        job.LockedUntil = null;
-        job.UpdatedAt = now;
-        if (submission is not null && submission.GradingStatus == "failed")
-        {
-            var canResumeFromTranscribed = task?.ResumeFromTranscribed == true
-                && !submission.IsSuspicious
-                && !string.IsNullOrWhiteSpace(submission.TranscriptWhisper);
-            submission.GradingStatus = canResumeFromTranscribed ? "transcribed" : "pending";
-        }
-        entry.Status = "resolved";
-        entry.ResolvedAt = now;
-        entry.NextRetryAt = null;
-        entry.LastAttemptAt = now;
-        await context.SaveChangesAsync(cancellationToken);
+        await ReplayOfficialEntryLockedAsync(cancellationToken);
     }
 
     private async Task RecoverInterruptedPracticeAndMockSessionsAsync(
@@ -634,7 +687,15 @@ public sealed class OfficialExamDlqReplayWorker : BackgroundService
         {
             try
             {
-                var submitHandler = new SubmitMockExamSessionCommandHandler(context, aiGradingService);
+                await using var itemScope = _scopeFactory.CreateAsyncScope();
+                var itemContext = itemScope.ServiceProvider.GetRequiredService<OralExamDbContext>();
+                var itemAiGradingService = itemScope.ServiceProvider.GetService<IAiGradingService>();
+                if (itemAiGradingService == null)
+                {
+                    continue;
+                }
+
+                var submitHandler = new SubmitMockExamSessionCommandHandler(itemContext, itemAiGradingService);
                 var submitRes = await submitHandler.Handle(
                     new SubmitMockExamSessionCommand(mockSession.Id, mockSession.StudentId),
                     cancellationToken);

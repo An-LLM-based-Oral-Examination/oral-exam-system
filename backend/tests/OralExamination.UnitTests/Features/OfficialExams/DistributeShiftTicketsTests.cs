@@ -61,10 +61,23 @@ public class DistributeShiftTicketsTests
         };
         context.Courses.Add(course);
 
-        var session = new OfficialExamSession
+        var structure = new ExamStructure
         {
             Id = Guid.NewGuid(),
             CourseId = course.Id,
+            CreatedBy = officer.Id,
+            Name = "Cấu trúc SWP391",
+            StructureKind = ExamStructureKind.Official,
+            IsActive = true
+        };
+        context.ExamStructures.Add(structure);
+
+        var session = new OfficialExamSession
+        {
+            Id = Guid.NewGuid(),
+            SemesterId = semester.Id,
+            CourseId = course.Id,
+            ExamStructureId = structure.Id,
             Title = "Kỳ thi SWP391",
             ExamDate = new DateOnly(2026, 10, 20),
             Status = "scheduled",
@@ -100,14 +113,25 @@ public class DistributeShiftTicketsTests
             };
             context.Users.Add(student);
 
+            var candidate = new OfficialExamCandidate
+            {
+                Id = Guid.NewGuid(),
+                SessionId = session.Id,
+                StudentId = student.Id,
+                ImportedBy = officer.Id,
+                ImportedAt = DateTime.UtcNow
+            };
+            context.OfficialExamCandidates.Add(candidate);
+
             var ticket = new StudentExamTicket
             {
                 Id = Guid.NewGuid(),
                 ShiftId = shift.Id,
                 StudentId = student.Id,
+                CandidateId = candidate.Id,
                 SeatNumber = i,
                 Status = ExamTicketStatus.Scheduled,
-                ExamSetId = null
+                SessionSetId = null
             };
             tickets.Add(ticket);
             context.StudentExamTickets.Add(ticket);
@@ -117,26 +141,43 @@ public class DistributeShiftTicketsTests
         return (officer, shift, tickets);
     }
 
-    private static async Task<List<ExamSet>> SeedHandedOverExamSets(OralExamDbContext context, Guid courseId, int count)
+    private static async Task<List<OfficialExamSessionSet>> SeedHandedOverExamSets(OralExamDbContext context, Guid courseId, int count)
     {
-        var sets = new List<ExamSet>();
+        var session = await context.OfficialExamSessions.SingleAsync(x => x.CourseId == courseId);
+        var structureId = session.ExamStructureId
+            ?? await context.ExamStructures.Where(x => x.CourseId == courseId).Select(x => x.Id).FirstAsync();
+
+        var sessionSets = new List<OfficialExamSessionSet>();
         for (int i = 1; i <= count; i++)
         {
             var set = new ExamSet
             {
                 Id = Guid.NewGuid(),
                 CourseId = courseId,
-                SessionId = await context.OfficialExamSessions.Where(x => x.CourseId == courseId).Select(x => x.Id).SingleAsync(),
+                StructureId = structureId,
                 SetCode = $"SET-OFFICIAL-{i:D2}",
-                Status = ExamSetStatus.HandedOver,
-                IsActive = true,
+                Status = ExamSetStatus.Official,
+                IsActive = true
+            };
+            context.ExamSets.Add(set);
+
+            var sessionSet = new OfficialExamSessionSet
+            {
+                Id = Guid.NewGuid(),
+                SessionId = session.Id,
+                SemesterId = session.SemesterId,
+                CourseId = courseId,
+                ExamSetId = set.Id,
+                StructureId = structureId,
+                SourceType = SessionSetSourceType.FromBank,
+                HandedOverBy = session.CreatedBy ?? Guid.NewGuid(),
                 HandedOverAt = DateTime.UtcNow.AddDays(-i)
             };
-            sets.Add(set);
-            context.ExamSets.Add(set);
+            sessionSets.Add(sessionSet);
+            context.OfficialExamSessionSets.Add(sessionSet);
         }
         await context.SaveChangesAsync();
-        return sets;
+        return sessionSets;
     }
 
     [Fact]
@@ -161,7 +202,7 @@ public class DistributeShiftTicketsTests
         var refreshedTickets = await context.StudentExamTickets
             .Where(t => t.ShiftId == shift.Id)
             .ToListAsync();
-        refreshedTickets.All(t => t.ExamSetId.HasValue).Should().BeTrue();
+        refreshedTickets.All(t => t.SessionSetId.HasValue).Should().BeTrue();
     }
 
     [Fact]
@@ -171,8 +212,8 @@ public class DistributeShiftTicketsTests
         var (officer, shift, tickets) = await SeedShiftWithTickets(context, 2);
         var handedOverSets = await SeedHandedOverExamSets(context, shift.Session.CourseId, 2);
 
-        tickets[0].ExamSetId = handedOverSets[0].Id;
-        tickets[1].ExamSetId = handedOverSets[1].Id;
+        tickets[0].SessionSetId = handedOverSets[0].Id;
+        tickets[1].SessionSetId = handedOverSets[1].Id;
         await context.SaveChangesAsync();
 
         var handler = new DistributeShiftTicketsCommandHandler(context);
@@ -209,11 +250,12 @@ public class DistributeShiftTicketsTests
         await using var context = CreateDbContext();
         var (officer, shift, _) = await SeedShiftWithTickets(context, 2);
 
-        // Add 2 sets but not HANDED_OVER
+        // Add draft, in-review, and bank-only OFFICIAL sets (none handed over via OfficialExamSessionSets)
         var draftSet = new ExamSet
         {
             Id = Guid.NewGuid(),
             CourseId = shift.Session.CourseId,
+            StructureId = shift.Session.ExamStructureId!.Value,
             SetCode = "SET-DRAFT",
             Status = ExamSetStatus.Draft,
             IsActive = true
@@ -222,11 +264,21 @@ public class DistributeShiftTicketsTests
         {
             Id = Guid.NewGuid(),
             CourseId = shift.Session.CourseId,
+            StructureId = shift.Session.ExamStructureId!.Value,
             SetCode = "SET-REVIEW",
             Status = ExamSetStatus.SubmittedForReview,
             IsActive = true
         };
-        context.ExamSets.AddRange(draftSet, reviewSet);
+        var bankOfficialSet = new ExamSet
+        {
+            Id = Guid.NewGuid(),
+            CourseId = shift.Session.CourseId,
+            StructureId = shift.Session.ExamStructureId!.Value,
+            SetCode = "SET-BANK-OFFICIAL-NOT-HANDED-OVER",
+            Status = ExamSetStatus.Official,
+            IsActive = true
+        };
+        context.ExamSets.AddRange(draftSet, reviewSet, bankOfficialSet);
         await context.SaveChangesAsync();
 
         var handler = new DistributeShiftTicketsCommandHandler(context);

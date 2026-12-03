@@ -22,10 +22,6 @@ public partial class OralExamDbContext
                 .HasDefaultValue(OfficialExamAttemptType.FinalExam)
                 .IsRequired();
 
-            entity.Property(e => e.MaxFollowUpQuestions)
-                .HasColumnName("max_follow_up_questions")
-                .HasDefaultValue(2);
-
             entity.HasIndex(e => new { e.SemesterId, e.CourseId, e.ExamAttemptType })
                 .IsUnique()
                 .HasDatabaseName("uq_official_exam_sessions_semester_course_attempt");
@@ -175,9 +171,9 @@ public partial class OralExamDbContext
             entity.Property(e => e.AudioObjectKey).HasColumnName("audio_object_key").HasMaxLength(512);
             entity.Property(e => e.AudioVerifiedAt).HasColumnName("audio_verified_at");
 
-            entity.HasIndex(e => new { e.TicketId, e.ExamQuestionId, e.FollowUpIndex })
-                .IsUnique()
-                .HasDatabaseName("uq_exam_submissions_ticket_question_turn");
+            // MF-04 v4.1 upgrades uq_exam_submissions_ticket_question_turn to
+            // uq_exam_submissions_ticket_question_item_followup (PG 16 NULLS NOT DISTINCT)
+            // configured in OralExamDbContext.OfficialBlueprint.cs.
             entity.HasIndex(e => new { e.TicketId, e.ParentSubmissionId })
                 .IsUnique()
                 .HasFilter("is_follow_up = true AND parent_submission_id IS NOT NULL")

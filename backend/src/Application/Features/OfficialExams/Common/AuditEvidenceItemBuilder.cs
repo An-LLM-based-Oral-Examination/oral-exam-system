@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Features.OfficialExams.DTOs;
 using OralExamination.Domain.Entities;
+using OralExamination.Domain.Enums;
 
 namespace OralExamination.Application.Features.OfficialExams.Common;
 
@@ -18,7 +19,9 @@ internal static class AuditEvidenceItemBuilder
         CancellationToken cancellationToken)
     {
         var orderedSubmissions = ticket.Submissions
+            .Where(s => !string.Equals(s.GradingStatus, "draft", StringComparison.OrdinalIgnoreCase))
             .OrderBy(s => s.SubmittedAt)
+            .ThenBy(s => s.QuestionItem?.OrderIndex ?? 0)
             .ThenBy(s => s.FollowUpIndex)
             .ToList();
 
@@ -132,8 +135,8 @@ internal static class AuditEvidenceItemBuilder
                 result.Add(new AuditCriterionEvidenceItemDto
                 {
                     CriterionId = extra.CriterionId,
-                    CriterionName = "Tiêu chí đánh giá",
-                    MaxScore = 10m,
+                    CriterionName = extra.Criterion?.CriterionName ?? "Tiêu chí đánh giá",
+                    MaxScore = extra.Criterion?.MaxScore ?? 10m,
                     AiScore = extra.AiScore,
                     AuditedScore = extra.AuditedScore,
                     Comment = extra.LecturerComment
@@ -141,6 +144,21 @@ internal static class AuditEvidenceItemBuilder
             }
 
             return result.Count > 0 ? result : null;
+        }
+
+        ExamQuestionItem? ResolveQuestionItem(ExamQuestionSubmission sub, ExamQuestion? question)
+        {
+            if (sub.QuestionItem is not null)
+            {
+                return sub.QuestionItem;
+            }
+
+            if (sub.QuestionItemId.HasValue && question?.Items is { Count: > 0 })
+            {
+                return question.Items.FirstOrDefault(i => i.Id == sub.QuestionItemId.Value);
+            }
+
+            return null;
         }
 
         var rawAudioKey = latestSubmission?.AudioObjectKey
@@ -157,21 +175,34 @@ internal static class AuditEvidenceItemBuilder
             ?? ticket.AudioHashSha256;
 
         var transcripts = orderedSubmissions
-            .Where(s => !string.IsNullOrWhiteSpace(s.TranscriptWhisper))
-            .Select((s, index) =>
+            .Select(s => new
             {
+                Submission = s,
+                Text = !string.IsNullOrWhiteSpace(s.TranscriptWhisper)
+                    ? s.TranscriptWhisper!
+                    : (!string.IsNullOrWhiteSpace(s.WrittenAnswerText) ? s.WrittenAnswerText! : null)
+            })
+            .Where(x => x.Text is not null)
+            .Select((x, index) =>
+            {
+                var s = x.Submission;
                 if (orderedSubmissions.Count <= 1)
                 {
-                    return s.TranscriptWhisper!;
+                    return x.Text!;
                 }
 
                 questionMap.TryGetValue(s.ExamQuestionId, out var q);
+                var subItem = ResolveQuestionItem(s, q);
                 var label = s.IsFollowUp
                     ? $"[Câu phụ {s.FollowUpIndex}: {s.FollowUpPrompt ?? q?.Title ?? "Follow-up"}]"
-                    : (!string.IsNullOrWhiteSpace(q?.Title)
-                        ? $"[Câu {index + 1}: {q.Title}]"
-                        : $"[Câu {index + 1}]");
-                return $"{label}\n{s.TranscriptWhisper!}";
+                    : subItem is not null
+                        ? (!string.IsNullOrWhiteSpace(q?.Title)
+                            ? $"[Câu {index + 1} - Ý {subItem.OrderIndex}: {q.Title}]"
+                            : $"[Câu {index + 1} - Ý {subItem.OrderIndex}]")
+                        : (!string.IsNullOrWhiteSpace(q?.Title)
+                            ? $"[Câu {index + 1}: {q.Title}]"
+                            : $"[Câu {index + 1}]");
+                return $"{label}\n{x.Text!}";
             })
             .ToList();
 
@@ -179,43 +210,156 @@ internal static class AuditEvidenceItemBuilder
             ? string.Join("\n\n---\n\n", transcripts)
             : transcripts.FirstOrDefault();
 
+        var examSetQuestions = ticket.SessionSet?.ExamSet?.ExamSetQuestions?
+            .OrderBy(q => q.OrderIndex)
+            .ToList();
+        var setQuestionByQuestionId = examSetQuestions is { Count: > 0 }
+            ? examSetQuestions
+                .GroupBy(q => q.ExamQuestionId)
+                .ToDictionary(g => g.Key, g => g.First())
+            : new Dictionary<Guid, ExamSetQuestion>();
+
         decimal? aiScore = ticket.LecturerAudit?.OriginalAiScore
-            ?? OfficialExamScoreAggregator.ComputeTicketAiScore(orderedSubmissions)
+            ?? OfficialExamScoreAggregator.ComputeWeightedTicketAiScore(orderedSubmissions, examSetQuestions, questionMap)
             ?? latestSubmission?.AiScore
             ?? latestEval?.TotalScore;
 
         decimal? finalScore = ticket.LecturerAudit?.AuditedScore
-            ?? OfficialExamScoreAggregator.ComputeTicketFinalScore(orderedSubmissions)
+            ?? OfficialExamScoreAggregator.ComputeWeightedTicketFinalScore(orderedSubmissions, examSetQuestions, questionMap)
             ?? latestSubmission?.FinalScore
             ?? aiScore;
+
+        var followUpsByKey = followUpSubmissions
+            .GroupBy(f => (f.ExamQuestionId, f.QuestionItemId))
+            .ToDictionary(
+                g => g.Key,
+                g => (IReadOnlyList<ExamQuestionSubmission>)g
+                    .OrderBy(f => f.FollowUpIndex)
+                    .ThenBy(f => f.SubmittedAt)
+                    .ToList());
+
+        bool IsMainTextWithoutAudio(ExamQuestionSubmission sub)
+        {
+            if (!string.IsNullOrWhiteSpace(sub.AudioObjectKey) || !string.IsNullOrWhiteSpace(sub.AudioR2Url))
+            {
+                return false;
+            }
+
+            if (sub.WrittenAnswerText is not null)
+            {
+                return true;
+            }
+
+            questionMap.TryGetValue(sub.ExamQuestionId, out var q);
+            setQuestionByQuestionId.TryGetValue(sub.ExamQuestionId, out var esq);
+            var archetypeCode = esq?.StructureSlot?.QuestionType?.ArchetypeCode ?? q?.QuestionType?.ArchetypeCode;
+            var gradingMode = esq?.StructureSlot?.GradingMode
+                ?? (archetypeCode is not null
+                    ? QuestionArchetype.GetDefaultGradingMode(archetypeCode)
+                    : null);
+            return string.Equals(gradingMode, SlotGradingMode.TextRubric, StringComparison.OrdinalIgnoreCase);
+        }
+
+        var mainOralSubmissionCount = mainSubmissions.Count(m => !IsMainTextWithoutAudio(m));
 
         var mainSubmissionItems = new List<AuditMainSubmissionEvidenceItemDto>(mainSubmissions.Count);
         for (var idx = 0; idx < mainSubmissions.Count; idx++)
         {
             var main = mainSubmissions[idx];
             var mainEval = main.AiEvaluations.OrderByDescending(e => e.EvaluatedAt).FirstOrDefault();
-            var mainAudio = await ResolveAudioUrlAsync(main.AudioObjectKey ?? main.AudioR2Url ?? (mainSubmissions.Count == 1 ? ticket.AudioObjectKey ?? ticket.AudioR2Url : null));
             questionMap.TryGetValue(main.ExamQuestionId, out var mainQuestion);
+            setQuestionByQuestionId.TryGetValue(main.ExamQuestionId, out var esq);
+            var slot = esq?.StructureSlot;
+            var resolvedItem = ResolveQuestionItem(main, mainQuestion);
+            var resolvedArchetypeCode = slot?.QuestionType?.ArchetypeCode ?? mainQuestion?.QuestionType?.ArchetypeCode;
+            var resolvedGradingMode = slot?.GradingMode
+                ?? (resolvedArchetypeCode is not null
+                    ? QuestionArchetype.GetDefaultGradingMode(resolvedArchetypeCode)
+                    : null);
+
+            var isTextWithoutAudio = IsMainTextWithoutAudio(main);
+
+            var mainAudio = isTextWithoutAudio
+                ? null
+                : await ResolveAudioUrlAsync(
+                    main.AudioObjectKey
+                    ?? main.AudioR2Url
+                    ?? (mainOralSubmissionCount == 1 ? ticket.AudioObjectKey ?? ticket.AudioR2Url : null));
+            var mainAudioHash = isTextWithoutAudio
+                ? null
+                : main.AudioHashSha256 ?? (mainOralSubmissionCount == 1 ? ticket.AudioHashSha256 : null);
+
+            var rawMainAi = main.AiScore ?? mainEval?.TotalScore;
+            var rawMainFinal = main.FinalScore ?? main.AiScore ?? mainEval?.TotalScore;
+            var questionFollowUps = followUpsByKey.TryGetValue((main.ExamQuestionId, main.QuestionItemId), out var qFollowUps)
+                ? qFollowUps
+                : Array.Empty<ExamQuestionSubmission>();
+
+            var hasQuestionAiScore = rawMainAi.HasValue
+                || questionFollowUps.Any(fu => fu.AiScore.HasValue || (fu.AiEvaluations is { Count: > 0 }));
+            var effectiveMainAi = hasQuestionAiScore
+                ? (main.QuestionItemId.HasValue
+                    ? OfficialExamScoreAggregator.ComputeSubItemEffectiveScore(main, questionFollowUps, useFinalScore: false)
+                    : OfficialExamScoreAggregator.ComputeQuestionEffectiveScore(main, questionFollowUps, useFinalScore: false))
+                : (decimal?)null;
+
+            var hasQuestionFinalScore = rawMainFinal.HasValue
+                || questionFollowUps.Any(fu => fu.FinalScore.HasValue || fu.AiScore.HasValue || (fu.AiEvaluations is { Count: > 0 }));
+            var effectiveMainFinal = hasQuestionFinalScore
+                ? (main.QuestionItemId.HasValue
+                    ? OfficialExamScoreAggregator.ComputeSubItemEffectiveScore(main, questionFollowUps, useFinalScore: true)
+                    : OfficialExamScoreAggregator.ComputeQuestionEffectiveScore(main, questionFollowUps, useFinalScore: true))
+                : (decimal?)null;
+
+            decimal? effectiveSlotPoints = slot?.MaxPoints;
+            if (main.QuestionItemId.HasValue && slot is { MaxPoints: > 0m } && mainQuestion?.Items is { Count: > 0 })
+            {
+                var totalItemWeight = mainQuestion.Items.Sum(i => i.InternalWeight > 0m ? i.InternalWeight : 1.00m);
+                var currentItemWeight = resolvedItem is { InternalWeight: > 0m } ? resolvedItem.InternalWeight : 1.00m;
+                if (totalItemWeight > 0m)
+                {
+                    effectiveSlotPoints = slot.MaxPoints * currentItemWeight / totalItemWeight;
+                }
+            }
 
             mainSubmissionItems.Add(new AuditMainSubmissionEvidenceItemDto
             {
                 SubmissionId = main.Id,
                 ExamQuestionId = main.ExamQuestionId,
-                OrderIndex = idx + 1,
+                OrderIndex = esq?.OrderIndex ?? (idx + 1),
                 QuestionTitle = mainQuestion?.Title,
                 QuestionContent = mainQuestion?.Content,
                 QuestionImageUrl = mainQuestion?.ImageUrl,
                 QuestionImageDescription = mainQuestion?.ImageDescription,
                 AudioR2Url = mainAudio,
-                AudioHashSha256 = main.AudioHashSha256 ?? (mainSubmissions.Count == 1 ? ticket.AudioHashSha256 : null),
+                AudioHashSha256 = mainAudioHash,
                 TranscriptWhisper = main.TranscriptWhisper,
                 TimestampsWhisper = main.TimestampsWhisper,
-                AiScore = main.AiScore ?? mainEval?.TotalScore,
+                AiScore = rawMainAi,
                 ConfidenceScore = mainEval?.ConfidenceScore,
                 IsSuspicious = main.IsSuspicious,
                 SuspiciousReason = main.SuspiciousReason,
-                FinalScore = main.FinalScore ?? main.AiScore ?? mainEval?.TotalScore,
+                FinalScore = rawMainFinal,
                 CotTrace = mainEval?.CotTrace,
+                SectionId = slot?.SectionId,
+                SectionOrderIndex = slot?.Section?.OrderIndex,
+                SectionTitle = slot?.Section?.Title,
+                QuestionTypeName = slot?.QuestionType?.Name ?? mainQuestion?.QuestionType?.Name,
+                MaxPoints = slot?.MaxPoints,
+                EffectiveMaxPoints = effectiveSlotPoints.HasValue
+                    ? Math.Round(effectiveSlotPoints.Value, 2, MidpointRounding.AwayFromZero)
+                    : null,
+                WeightedAiScore = OfficialExamScoreAggregator.ComputeWeightedQuestionScore(effectiveMainAi, effectiveSlotPoints),
+                WeightedFinalScore = OfficialExamScoreAggregator.ComputeWeightedQuestionScore(effectiveMainFinal, effectiveSlotPoints),
+                ArchetypeCode = resolvedArchetypeCode,
+                GradingMode = resolvedGradingMode,
+                QuestionItemId = main.QuestionItemId,
+                QuestionItemOrderIndex = resolvedItem?.OrderIndex,
+                QuestionItemPrompt = resolvedItem?.PromptText,
+                QuestionItemWeight = resolvedItem?.InternalWeight,
+                WrittenAnswerText = main.WrittenAnswerText,
+                QuestionItemExpectedAnswer = resolvedItem?.ExpectedAnswer,
+                QuestionItemScoringNotes = resolvedItem?.ScoringNotes,
                 CriterionDetails = BuildCriterionDetails(main, mainEval)
             });
         }
@@ -230,6 +374,7 @@ internal static class AuditEvidenceItemBuilder
                 SubmissionId = fu.Id,
                 ParentSubmissionId = fu.ParentSubmissionId,
                 ExamQuestionId = fu.ExamQuestionId,
+                QuestionItemId = fu.QuestionItemId,
                 FollowUpIndex = fu.FollowUpIndex,
                 FollowUpPrompt = fu.FollowUpPrompt,
                 TranscriptWhisper = fu.TranscriptWhisper,
@@ -285,14 +430,53 @@ internal static class AuditEvidenceItemBuilder
         }
 
         ExamQuestion? latestQuestion = null;
+        ExamSetQuestion? latestSetQuestion = null;
         if (latestSubmission != null)
         {
             questionMap.TryGetValue(latestSubmission.ExamQuestionId, out latestQuestion);
+            setQuestionByQuestionId.TryGetValue(latestSubmission.ExamQuestionId, out latestSetQuestion);
         }
 
         var latestSubmissionEval = latestSubmission?.AiEvaluations
             .OrderByDescending(e => e.EvaluatedAt)
             .FirstOrDefault();
+        var latestSlot = latestSetQuestion?.StructureSlot;
+        var latestRawAi = latestSubmission?.AiScore ?? latestSubmissionEval?.TotalScore;
+        var latestRawFinal = latestSubmission?.FinalScore ?? latestRawAi;
+
+        decimal? latestEffectiveAi;
+        decimal? latestEffectiveFinal;
+        if (latestSubmission is not null && (latestQuestion?.Items is { Count: > 0 } || latestSubmission.QuestionItemId.HasValue))
+        {
+            var latestQuestionSubs = orderedSubmissions
+                .Where(s => s.ExamQuestionId == latestSubmission.ExamQuestionId)
+                .ToList();
+            var hasLatestAi = latestQuestionSubs.Any(s => s.AiScore.HasValue || (s.AiEvaluations is { Count: > 0 }));
+            var hasLatestFinal = latestQuestionSubs.Any(s => s.FinalScore.HasValue || s.AiScore.HasValue || (s.AiEvaluations is { Count: > 0 }));
+            var latestItems = latestQuestion?.Items?.ToList();
+
+            latestEffectiveAi = hasLatestAi
+                ? OfficialExamScoreAggregator.ComputeQuestionRawEffectiveScore(latestQuestionSubs, latestItems, useFinalScore: false)
+                : latestRawAi;
+            latestEffectiveFinal = hasLatestFinal
+                ? OfficialExamScoreAggregator.ComputeQuestionRawEffectiveScore(latestQuestionSubs, latestItems, useFinalScore: true)
+                : latestRawFinal;
+        }
+        else
+        {
+            var latestQuestionFollowUps = latestSubmission is not null && !latestSubmission.IsFollowUp
+                && followUpsByKey.TryGetValue((latestSubmission.ExamQuestionId, latestSubmission.QuestionItemId), out var latestFUs)
+                ? latestFUs
+                : Array.Empty<ExamQuestionSubmission>();
+            latestEffectiveAi = latestSubmission is not null && !latestSubmission.IsFollowUp
+                && (latestRawAi.HasValue || latestQuestionFollowUps.Any(fu => fu.AiScore.HasValue || (fu.AiEvaluations is { Count: > 0 })))
+                ? OfficialExamScoreAggregator.ComputeQuestionEffectiveScore(latestSubmission, latestQuestionFollowUps, useFinalScore: false)
+                : latestRawAi;
+            latestEffectiveFinal = latestSubmission is not null && !latestSubmission.IsFollowUp
+                && (latestRawFinal.HasValue || latestQuestionFollowUps.Any(fu => fu.FinalScore.HasValue || fu.AiScore.HasValue || (fu.AiEvaluations is { Count: > 0 })))
+                ? OfficialExamScoreAggregator.ComputeQuestionEffectiveScore(latestSubmission, latestQuestionFollowUps, useFinalScore: true)
+                : latestRawFinal;
+        }
 
         return new AuditEvidenceItemDto
         {
@@ -319,6 +503,15 @@ internal static class AuditEvidenceItemBuilder
             QuestionContent = latestQuestion?.Content,
             QuestionImageUrl = latestQuestion?.ImageUrl,
             QuestionImageDescription = latestQuestion?.ImageDescription,
+            SectionId = latestSlot?.SectionId,
+            SectionOrderIndex = latestSlot?.Section?.OrderIndex,
+            SectionTitle = latestSlot?.Section?.Title,
+            QuestionTypeName = latestSlot?.QuestionType?.Name ?? latestQuestion?.QuestionType?.Name,
+            MaxPoints = latestSlot?.MaxPoints,
+            WeightedAiScore = OfficialExamScoreAggregator.ComputeWeightedQuestionScore(latestEffectiveAi, latestSlot?.MaxPoints),
+            WeightedFinalScore = OfficialExamScoreAggregator.ComputeWeightedQuestionScore(latestEffectiveFinal, latestSlot?.MaxPoints),
+            TicketTotalAiScore = aiScore,
+            TicketTotalFinalScore = finalScore,
             CriterionDetails = BuildCriterionDetails(latestSubmission, latestSubmissionEval),
             MainSubmissions = mainSubmissionItems.Count > 0 ? mainSubmissionItems : null,
             FollowUpItems = followUpItems.Count > 0 ? followUpItems : null

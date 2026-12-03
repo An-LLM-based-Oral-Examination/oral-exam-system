@@ -17,13 +17,16 @@ public sealed class CheckInExamTicketCommandHandler : IRequestHandler<CheckInExa
 {
     private readonly IApplicationDbContext _context;
     private readonly IValidator<CheckInExamTicketCommand> _validator;
+    private readonly IStorageService? _storageService;
 
     public CheckInExamTicketCommandHandler(
         IApplicationDbContext context,
-        IValidator<CheckInExamTicketCommand> validator)
+        IValidator<CheckInExamTicketCommand> validator,
+        IStorageService? storageService = null)
     {
         _context = context;
         _validator = validator;
+        _storageService = storageService;
     }
 
     public async Task<Result<ExamTicketResponse>> Handle(CheckInExamTicketCommand request, CancellationToken cancellationToken)
@@ -61,17 +64,25 @@ public sealed class CheckInExamTicketCommandHandler : IRequestHandler<CheckInExa
             return Result<ExamTicketResponse>.Failure(OfficialExamErrors.TicketNotFound);
         }
 
+        Result<ExamTicketResponse> outcome;
+        var shouldExposeMedia = false;
+
         try
         {
-            return await _context.ExecuteShiftMutationAsync(
+            // ExecuteShiftMutationAsync khóa hàng ca thi + toàn bộ student_exam_tickets (ORDER BY id FOR UPDATE),
+            // dùng chung khóa hàng student_exam_tickets với ExecuteTicketDecisionAsync để tuần tự hóa tuyệt đối
+            // giữa CheckIn/Rebind và CompleteTicketSection/Submit/AntiCheat mà không phát sinh deadlock.
+            outcome = await _context.ExecuteShiftMutationAsync(
                 shiftId.Value,
                 isOfficial: true,
                 async ct =>
                 {
                     var ticket = await _context.StudentExamTickets
                         .Include(item => item.Shift)
+                        .Include(item => item.SessionSet)
+                            .ThenInclude(ss => ss!.ExamSet)
                         .FirstOrDefaultAsync(item => item.Id == request.TicketId, ct);
-                    if (ticket is null)
+                    if (ticket is null || ticket.ShiftId != shiftId.Value)
                     {
                         return Result<ExamTicketResponse>.Failure(OfficialExamErrors.TicketNotFound);
                     }
@@ -100,13 +111,11 @@ public sealed class CheckInExamTicketCommandHandler : IRequestHandler<CheckInExa
                         return Result<ExamTicketResponse>.Failure(OfficialExamErrors.ShiftNotOpen);
                     }
 
-                    // BYOD Desktop/Web Kiosk: thí sinh bắt buộc gửi X-Device-Id hợp lệ khi điểm danh vào thi hoặc khôi phục phiên.
                     if (normalizedDeviceId is null)
                     {
                         return Result<ExamTicketResponse>.Failure(OfficialExamErrors.DeviceIdInvalid);
                     }
 
-                    // ip_address is audit-only in BYOD mode: only mutate tracked entity right before SaveChangesAsync.
                     var hasNormalizedRemoteIp = WorkstationAddress.TryNormalize(request.RemoteIpAddress, out var normalizedRemoteIp);
 
                     if (string.Equals(ticket.Status, ExamTicketStatus.Locked, StringComparison.OrdinalIgnoreCase) || ticket.IsLocked)
@@ -114,12 +123,13 @@ public sealed class CheckInExamTicketCommandHandler : IRequestHandler<CheckInExa
                         return Result<ExamTicketResponse>.Failure(OfficialExamErrors.TicketLocked);
                     }
 
-                    var nowUtc = DateTime.UtcNow;
+                    var nowUtc = TicketSectionClockHelper.AsUtc(request.AtUtc);
                     string? rawSessionToken = null;
+                    Guid? resolvedExamSetId = ticket.SessionSet?.ExamSetId;
+                    string? resolvedExamSetCode = ticket.SessionSet?.ExamSet?.SetCode;
 
                     if (string.Equals(ticket.Status, ExamTicketStatus.InProgress, StringComparison.OrdinalIgnoreCase))
                     {
-                        // Same-device crash/F5 recovery on an already checked-in BYOD ticket rotates the active session token.
                         if (!string.IsNullOrWhiteSpace(ticket.DeviceId))
                         {
                             if (!string.Equals(ticket.DeviceId, normalizedDeviceId, StringComparison.Ordinal))
@@ -127,19 +137,21 @@ public sealed class CheckInExamTicketCommandHandler : IRequestHandler<CheckInExa
                                 return Result<ExamTicketResponse>.Failure(OfficialExamErrors.DeviceMismatch);
                             }
 
-                            if (!ticket.ExamSetId.HasValue)
+                            if (!ticket.SessionSetId.HasValue)
                             {
-                                var resolvedSetId = await AssignExamTicketCommandHandler.TryResolveHandedOverExamSetIdAsync(
+                                var resolvedSet = await AssignExamTicketCommandHandler.TryResolveHandedOverSessionSetAsync(
                                     _context,
                                     ticket.Shift,
                                     ct);
-                                if (!resolvedSetId.HasValue)
+                                if (resolvedSet is null)
                                 {
                                     return Result<ExamTicketResponse>.Failure(
                                         $"CONFLICT: {OfficialExamErrors.NoAvailableExamSet}");
                                 }
 
-                                ticket.ExamSetId = resolvedSetId;
+                                ticket.SessionSetId = resolvedSet.Id;
+                                resolvedExamSetId = resolvedSet.ExamSetId;
+                                resolvedExamSetCode = resolvedSet.ExamSet?.SetCode;
                             }
 
                             if (hasNormalizedRemoteIp)
@@ -168,11 +180,14 @@ public sealed class CheckInExamTicketCommandHandler : IRequestHandler<CheckInExa
 
                             await _context.SaveChangesAsync(ct);
 
-                            var resumed = AssignExamTicketCommandHandler.ToResponse(ticket);
-                            return Result<ExamTicketResponse>.Success(resumed with { ActiveSessionToken = rawSessionToken });
+                            var resumedSync = await SyncSectionsIfShiftPublishedAndInProgressAsync(
+                                ticket, nowUtc, ct);
+                            shouldExposeMedia = CanExposeMediaForShift(ticket, resumedSync);
+                            var resumed = AssignExamTicketCommandHandler.ToResponse(ticket, resolvedExamSetId, resolvedExamSetCode);
+                            return Result<ExamTicketResponse>.Success(
+                                EnrichClockResponse(resumed, rawSessionToken, resumedSync, nowUtc));
                         }
 
-                        // Ticket was marked IN_PROGRESS by Proctor or unlocked by EO while IN_PROGRESS -> bind BYOD laptop and ensure ExamSetId!
                         var deviceTaken = await _context.StudentExamTickets
                             .AsNoTracking()
                             .AnyAsync(
@@ -185,19 +200,21 @@ public sealed class CheckInExamTicketCommandHandler : IRequestHandler<CheckInExa
                             return Result<ExamTicketResponse>.Failure(OfficialExamErrors.DeviceInUseOtherTicket);
                         }
 
-                        if (!ticket.ExamSetId.HasValue)
+                        if (!ticket.SessionSetId.HasValue)
                         {
-                            var resolvedSetId = await AssignExamTicketCommandHandler.TryResolveHandedOverExamSetIdAsync(
+                            var resolvedSet = await AssignExamTicketCommandHandler.TryResolveHandedOverSessionSetAsync(
                                 _context,
                                 ticket.Shift,
                                 ct);
-                            if (!resolvedSetId.HasValue)
+                            if (resolvedSet is null)
                             {
                                 return Result<ExamTicketResponse>.Failure(
                                     $"CONFLICT: {OfficialExamErrors.NoAvailableExamSet}");
                             }
 
-                            ticket.ExamSetId = resolvedSetId;
+                            ticket.SessionSetId = resolvedSet.Id;
+                            resolvedExamSetId = resolvedSet.ExamSetId;
+                            resolvedExamSetCode = resolvedSet.ExamSet?.SetCode;
                         }
 
                         if (hasNormalizedRemoteIp)
@@ -228,8 +245,12 @@ public sealed class CheckInExamTicketCommandHandler : IRequestHandler<CheckInExa
 
                         await _context.SaveChangesAsync(ct);
 
-                        var rebound = AssignExamTicketCommandHandler.ToResponse(ticket);
-                        return Result<ExamTicketResponse>.Success(rebound with { ActiveSessionToken = rawSessionToken });
+                        var reboundSync = await SyncSectionsIfShiftPublishedAndInProgressAsync(
+                            ticket, nowUtc, ct);
+                        shouldExposeMedia = CanExposeMediaForShift(ticket, reboundSync);
+                        var rebound = AssignExamTicketCommandHandler.ToResponse(ticket, resolvedExamSetId, resolvedExamSetCode);
+                        return Result<ExamTicketResponse>.Success(
+                            EnrichClockResponse(rebound, rawSessionToken, reboundSync, nowUtc));
                     }
 
                     if (!string.Equals(ticket.Status, ExamTicketStatus.Scheduled, StringComparison.OrdinalIgnoreCase))
@@ -276,19 +297,21 @@ public sealed class CheckInExamTicketCommandHandler : IRequestHandler<CheckInExa
                         CreatedAt = nowUtc
                     });
 
-                    if (!ticket.ExamSetId.HasValue)
+                    if (!ticket.SessionSetId.HasValue)
                     {
-                        var resolvedSetId = await AssignExamTicketCommandHandler.TryResolveHandedOverExamSetIdAsync(
+                        var resolvedSet = await AssignExamTicketCommandHandler.TryResolveHandedOverSessionSetAsync(
                             _context,
                             ticket.Shift,
                             ct);
-                        if (!resolvedSetId.HasValue)
+                        if (resolvedSet is null)
                         {
                             return Result<ExamTicketResponse>.Failure(
                                 $"CONFLICT: {OfficialExamErrors.NoAvailableExamSet}");
                         }
 
-                        ticket.ExamSetId = resolvedSetId;
+                        ticket.SessionSetId = resolvedSet.Id;
+                        resolvedExamSetId = resolvedSet.ExamSetId;
+                        resolvedExamSetCode = resolvedSet.ExamSet?.SetCode;
                     }
 
                     if (hasNormalizedRemoteIp)
@@ -300,8 +323,13 @@ public sealed class CheckInExamTicketCommandHandler : IRequestHandler<CheckInExa
                     ticket.CheckedInAt = nowUtc;
                     await _context.SaveChangesAsync(ct);
 
-                    var response = AssignExamTicketCommandHandler.ToResponse(ticket);
-                    return Result<ExamTicketResponse>.Success(response with { ActiveSessionToken = rawSessionToken });
+                    var initialSync = await SyncSectionsIfShiftPublishedAndInProgressAsync(
+                        ticket, nowUtc, ct);
+                    shouldExposeMedia = CanExposeMediaForShift(ticket, initialSync);
+
+                    var response = AssignExamTicketCommandHandler.ToResponse(ticket, resolvedExamSetId, resolvedExamSetCode);
+                    return Result<ExamTicketResponse>.Success(
+                        EnrichClockResponse(response, rawSessionToken, initialSync, nowUtc));
                 },
                 cancellationToken);
         }
@@ -313,42 +341,89 @@ public sealed class CheckInExamTicketCommandHandler : IRequestHandler<CheckInExa
         {
             return Result<ExamTicketResponse>.Failure($"CONFLICT: {OfficialExamErrors.NoAvailableExamSet}");
         }
+
+        // Cấp Presigned GET URL (TTL 5p) NGOÀI transaction khóa DB để không giữ khóa khi ký media pre-cache.
+        if (outcome.IsSuccess && shouldExposeMedia && outcome.Value.ExamSetId.HasValue)
+        {
+            var mediaBundle = await TicketMediaPreCacheHelper.BuildForExamSetAsync(
+                _context,
+                _storageService,
+                outcome.Value.ExamSetId.Value,
+                cancellationToken);
+            return Result<ExamTicketResponse>.Success(outcome.Value with
+            {
+                MediaPreCache = mediaBundle.MediaPreCache
+            });
+        }
+
+        return outcome;
+    }
+
+    private static bool CanExposeMediaForShift(StudentExamTicket ticket, TicketSectionClockOutcome sync) =>
+        ticket.Shift.IsExamPublished
+        && string.Equals(ticket.Shift.Status, ExamShiftWindow.InProgress, StringComparison.OrdinalIgnoreCase)
+        && !ticket.IsLocked
+        && !sync.AutoSubmittedOnTimeout
+        && string.Equals(ticket.Status, ExamTicketStatus.InProgress, StringComparison.Ordinal);
+
+    private static ExamTicketResponse EnrichClockResponse(
+        ExamTicketResponse baseResponse,
+        string rawSessionToken,
+        TicketSectionClockOutcome sync,
+        DateTime nowUtc)
+    {
+        var slotStates = sync.SlotStates ?? [];
+        var activeSlot = TicketSlotClockHelper.GetActiveTimedSlot(slotStates);
+        var activeSlotRemaining = TicketSectionClockHelper.ComputeRemainingSeconds(activeSlot?.DeadlineUtc, nowUtc);
+
+        return baseResponse with
+        {
+            ActiveSessionToken = rawSessionToken,
+            ActiveSectionId = sync.ActiveSectionId,
+            SectionStates = TicketSectionClockHelper.ToDtos(sync.States, nowUtc),
+            AutoSubmittedOnTimeout = sync.AutoSubmittedOnTimeout,
+            ActiveSlotId = activeSlot?.SlotId,
+            ActiveSlotDeadlineUtc = activeSlot?.DeadlineUtc,
+            ActiveSlotRemainingSeconds = activeSlotRemaining,
+            SlotStates = TicketSlotClockHelper.ToDtos(slotStates, sync.States, nowUtc),
+            MediaPreCache = []
+        };
+    }
+
+    private async Task<TicketSectionClockOutcome> SyncSectionsIfShiftPublishedAndInProgressAsync(
+        StudentExamTicket ticket,
+        DateTime nowUtc,
+        CancellationToken ct)
+    {
+        if (ticket.Shift.IsExamPublished
+            && string.Equals(ticket.Shift.Status, ExamShiftWindow.InProgress, StringComparison.OrdinalIgnoreCase))
+        {
+            return await TicketSectionClockHelper.InitializeOrFastForwardSectionsAsync(
+                _context, ticket, ticket.Shift, nowUtc, ct);
+        }
+
+        return new TicketSectionClockOutcome([], null, AutoSubmittedOnTimeout: false, [], null);
     }
 
     private static bool IsShiftExamSetUniqueViolation(DbUpdateException ex)
     {
         var inner = ex.InnerException;
-        if (inner is null)
-        {
-            return false;
-        }
-
+        if (inner is null) return false;
         var innerType = inner.GetType();
         var sqlState = innerType.GetProperty("SqlState")?.GetValue(inner) as string;
-        if (!string.Equals(sqlState, "23505", StringComparison.Ordinal))
-        {
-            return false;
-        }
-
+        if (!string.Equals(sqlState, "23505", StringComparison.Ordinal)) return false;
         var constraintName = innerType.GetProperty("ConstraintName")?.GetValue(inner) as string;
-        return string.Equals(constraintName, "uq_tickets_shift_exam_set", StringComparison.OrdinalIgnoreCase);
+        return string.Equals(constraintName, "uq_tickets_shift_session_set", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(constraintName, "uq_tickets_shift_exam_set", StringComparison.OrdinalIgnoreCase);
     }
 
     private static bool IsShiftDeviceUniqueViolation(DbUpdateException ex)
     {
         var inner = ex.InnerException;
-        if (inner is null)
-        {
-            return false;
-        }
-
+        if (inner is null) return false;
         var innerType = inner.GetType();
         var sqlState = innerType.GetProperty("SqlState")?.GetValue(inner) as string;
-        if (!string.Equals(sqlState, "23505", StringComparison.Ordinal))
-        {
-            return false;
-        }
-
+        if (!string.Equals(sqlState, "23505", StringComparison.Ordinal)) return false;
         var constraintName = innerType.GetProperty("ConstraintName")?.GetValue(inner) as string;
         return string.IsNullOrWhiteSpace(constraintName)
             || string.Equals(constraintName, "uq_tickets_shift_device", StringComparison.OrdinalIgnoreCase);

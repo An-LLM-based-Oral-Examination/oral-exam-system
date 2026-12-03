@@ -104,6 +104,7 @@ public class AdversarialMilestone4ChallengerTests
         {
             Id = Guid.NewGuid(),
             CourseId = course.Id,
+            SemesterId = semester.Id,
             ExamStructureId = Guid.NewGuid(),
             Title = "Kỳ thi Vấn đáp Chính thức Lab PRN231",
             ExamDate = new DateOnly(2026, 10, 20),

@@ -11,6 +11,7 @@ public partial class ExamQuestion
     public Guid? OriginQuestionId { get; set; }
     public Guid CourseId { get; set; }
     public Guid? CloId { get; set; }
+    public Guid QuestionTypeId { get; set; }
     public Guid? StructureId { get; set; }
     public Guid RubricId { get; set; }
     public string Title { get; set; } = null!;
@@ -27,6 +28,8 @@ public partial class ExamQuestion
     public string? ReviewNotes { get; set; }
     public string? ImageUrl { get; set; }
     public string? ImageDescription { get; set; }
+    public string? AudioObjectKey { get; set; }
+    public string? AuthoringConfigJson { get; set; }
     public string BankCurationStatus { get; set; } = OralExamination.Domain.Enums.BankCurationStatus.BankReady;
     public Guid? CuratedBy { get; set; }
     public DateTime? CuratedAt { get; set; }
@@ -36,11 +39,13 @@ public partial class ExamQuestion
 
     public virtual Course Course { get; set; } = null!;
     public virtual CourseClo? Clo { get; set; }
+    public virtual CourseQuestionType QuestionType { get; set; } = null!;
     public virtual ExamStructure? Structure { get; set; }
     public virtual Rubric Rubric { get; set; } = null!;
     public virtual User? ApprovedByUser { get; set; }
     public virtual User? SubmittedByUser { get; set; }
     public virtual User? CuratedByUser { get; set; }
+    public virtual ICollection<ExamQuestionItem> Items { get; set; } = new List<ExamQuestionItem>();
     public virtual ICollection<ExamSetQuestion> ExamSetQuestions { get; set; } = new List<ExamSetQuestion>();
     public virtual ICollection<ExamQuestionSubmission> Submissions { get; set; } = new List<ExamQuestionSubmission>();
 }

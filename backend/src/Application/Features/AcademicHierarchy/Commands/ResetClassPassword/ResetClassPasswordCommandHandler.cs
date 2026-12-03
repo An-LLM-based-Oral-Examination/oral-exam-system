@@ -57,93 +57,103 @@ public sealed class ResetClassPasswordCommandHandler
             return Result<ResetClassPasswordResponseDto>.Failure($"VALIDATION: {validation.Errors[0].ErrorMessage}");
         }
 
-        var targetClass = await _context.Classes
-            .Include(c => c.Course)
-                .ThenInclude(c => c.AcademicProgram)
-            .Include(c => c.CourseOffering)
-            .FirstOrDefaultAsync(c => c.Id == request.ClassId, cancellationToken);
-
-        if (targetClass is null)
+        return await _context.ExecuteClassEnrollmentAsync(request.ClassId, async lockToken =>
         {
-            return Result<ResetClassPasswordResponseDto>.Failure("NOT_FOUND: Không tìm thấy lớp học phần.");
-        }
+            var targetClass = await _context.Classes
+                .AsTracking()
+                .Include(c => c.Course)
+                    .ThenInclude(c => c.AcademicProgram)
+                .Include(c => c.CourseOffering)
+                .FirstOrDefaultAsync(c => c.Id == request.ClassId, lockToken);
 
-        var actor = await _context.Users
-            .AsNoTracking()
-            .FirstOrDefaultAsync(u => u.Id == request.ActorUserId, cancellationToken);
+            if (targetClass is null)
+            {
+                return Result<ResetClassPasswordResponseDto>.Failure("NOT_FOUND: Không tìm thấy lớp học phần.");
+            }
 
-        if (actor is not null && !actor.IsActive)
-        {
-            return Result<ResetClassPasswordResponseDto>.Failure("FORBIDDEN: Tài khoản người thực hiện đang bị khóa hoặc vô hiệu hóa.");
-        }
+            var actor = await _context.Users
+                .AsNoTracking()
+                .FirstOrDefaultAsync(u => u.Id == request.ActorUserId, lockToken);
 
-        var isClassLecturer = targetClass.LecturerId.HasValue && targetClass.LecturerId.Value == request.ActorUserId;
-        var isCourseDeptHead = AcademicCourseOwnership.IsOwnedBy(targetClass.Course, request.ActorUserId);
+            if (actor is not null && !actor.IsActive)
+            {
+                return Result<ResetClassPasswordResponseDto>.Failure("FORBIDDEN: Tài khoản người thực hiện đang bị khóa hoặc vô hiệu hóa.");
+            }
 
-        if (!isClassLecturer && !isCourseDeptHead)
-        {
-            return Result<ResetClassPasswordResponseDto>.Failure(
-                "FORBIDDEN: Chỉ Giảng viên phụ trách lớp học hoặc Trưởng bộ môn của môn học mới có quyền đặt lại mật khẩu lớp học phần.");
-        }
+            var isClassLecturer = targetClass.LecturerId.HasValue && targetClass.LecturerId.Value == request.ActorUserId;
+            var isCourseDeptHead = AcademicCourseOwnership.IsOwnedBy(targetClass.Course, request.ActorUserId);
 
-        if (!string.IsNullOrWhiteSpace(request.NewJoinCode))
-        {
-            var normalizedJoinCode = request.NewJoinCode.Trim().ToUpperInvariant();
-            var joinCodeExists = await _context.Classes
-                .AnyAsync(c => c.Id != targetClass.Id && c.JoinCode.ToUpper() == normalizedJoinCode, cancellationToken);
-
-            if (joinCodeExists)
+            if (!isClassLecturer && !isCourseDeptHead)
             {
                 return Result<ResetClassPasswordResponseDto>.Failure(
-                    "CONFLICT: Mã tham gia lớp (JoinCode) đã tồn tại. Vui lòng chọn mã khác.");
+                    "FORBIDDEN: Chỉ Giảng viên phụ trách lớp học hoặc Trưởng bộ môn của môn học mới có quyền đặt lại mật khẩu lớp học phần.");
             }
 
-            targetClass.JoinCode = normalizedJoinCode;
-        }
-
-        string? oneTimePassword = null;
-        if (request.NewPassword is not null)
-        {
-            var trimmedPassword = request.NewPassword.Trim();
-            if (targetClass.CourseOfferingId.HasValue &&
-                targetClass.AllowSelfEnrollment &&
-                string.IsNullOrWhiteSpace(trimmedPassword))
+            if (!targetClass.IsActive)
             {
                 return Result<ResetClassPasswordResponseDto>.Failure(
-                    "VALIDATION: Lớp của course offering phải duy trì mật khẩu tham gia cố định.");
+                    "CONFLICT: Lớp học phần đã bị vô hiệu hóa, không thể đặt lại mật khẩu hoặc mã tham gia.");
             }
 
-            if (string.IsNullOrWhiteSpace(trimmedPassword))
+            if (!string.IsNullOrWhiteSpace(request.NewJoinCode))
             {
-                targetClass.JoinPasswordHash = null;
-                targetClass.JoinPasswordProtected = null;
+                var normalizedJoinCode = request.NewJoinCode.Trim().ToUpperInvariant();
+                var joinCodeExists = await _context.Classes
+                    .AnyAsync(c => c.Id != targetClass.Id && c.JoinCode.ToUpper() == normalizedJoinCode, lockToken);
+
+                if (joinCodeExists)
+                {
+                    return Result<ResetClassPasswordResponseDto>.Failure(
+                        "CONFLICT: Mã tham gia lớp (JoinCode) đã tồn tại. Vui lòng chọn mã khác.");
+                }
+
+                targetClass.JoinCode = normalizedJoinCode;
             }
-            else
+
+            string? oneTimePassword = null;
+            if (request.NewPassword is not null)
             {
-                targetClass.JoinPasswordHash = HashPassword(trimmedPassword);
-                targetClass.JoinPasswordProtected = _passwordProtector?.Protect(trimmedPassword);
-                oneTimePassword = trimmedPassword;
+                var trimmedPassword = request.NewPassword.Trim();
+                if (targetClass.CourseOfferingId.HasValue &&
+                    targetClass.AllowSelfEnrollment &&
+                    string.IsNullOrWhiteSpace(trimmedPassword))
+                {
+                    return Result<ResetClassPasswordResponseDto>.Failure(
+                        "VALIDATION: Lớp của course offering phải duy trì mật khẩu tham gia cố định.");
+                }
+
+                if (string.IsNullOrWhiteSpace(trimmedPassword))
+                {
+                    targetClass.JoinPasswordHash = null;
+                    targetClass.JoinPasswordProtected = null;
+                }
+                else
+                {
+                    targetClass.JoinPasswordHash = HashPassword(trimmedPassword);
+                    targetClass.JoinPasswordProtected = _passwordProtector?.Protect(trimmedPassword);
+                    oneTimePassword = trimmedPassword;
+                }
             }
-        }
 
-        if (request.IsJoinEnabled.HasValue)
-        {
-            targetClass.IsJoinEnabled = request.IsJoinEnabled.Value;
-        }
+            if (request.IsJoinEnabled.HasValue)
+            {
+                targetClass.IsJoinEnabled = request.IsJoinEnabled.Value;
+            }
 
-        await _context.SaveChangesAsync(cancellationToken);
+            await _context.SaveChangesAsync(lockToken);
 
-        var response = new ResetClassPasswordResponseDto(
-            targetClass.Id,
-            targetClass.Code,
-            targetClass.Name,
-            targetClass.JoinCode,
-            HasPassword: !string.IsNullOrWhiteSpace(targetClass.JoinPasswordHash),
-            targetClass.IsJoinEnabled,
-            DateTime.UtcNow,
-            JoinPassword: oneTimePassword);
+            var response = new ResetClassPasswordResponseDto(
+                targetClass.Id,
+                targetClass.Code,
+                targetClass.Name,
+                targetClass.JoinCode,
+                HasPassword: !string.IsNullOrWhiteSpace(targetClass.JoinPasswordHash),
+                targetClass.IsJoinEnabled,
+                DateTime.UtcNow,
+                JoinPassword: oneTimePassword);
 
-        return Result<ResetClassPasswordResponseDto>.Success(response);
+            return Result<ResetClassPasswordResponseDto>.Success(response);
+        }, cancellationToken);
     }
 
     private string HashPassword(string password)

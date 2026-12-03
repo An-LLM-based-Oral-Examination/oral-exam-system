@@ -67,6 +67,7 @@ public class GetAppealsQueryHandlerTests
         {
             Id = Guid.NewGuid(),
             CourseId = course.Id,
+            SemesterId = semester.Id,
             ExamStructureId = Guid.NewGuid(),
             Title = "Ca thi Tra cứu PRN231",
             ExamDate = new DateOnly(2026, 10, 10)
