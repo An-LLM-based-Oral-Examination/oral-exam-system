@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Data;
 using System.Linq;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
@@ -174,36 +175,356 @@ $reconcile_post$;
         try
         {
             using var cmd = conn.CreateCommand();
+
+            // 1. T8A-F013: Bắt buộc bảng practice_answers phải tồn tại
+            cmd.CommandText = "SELECT to_regclass('public.practice_answers') IS NOT NULL;";
+            var tableExists = (bool)(await cmd.ExecuteScalarAsync(cancellationToken))!;
+            if (!tableExists)
+            {
+                throw new InvalidOperationException(
+                    "[FAIL CLOSED] Startup Verification Probe: Bảng practice_answers không tồn tại trong cơ sở dữ liệu!");
+            }
+
+            // 2. T8A-F013 / T8A-F015 / T8A-F018: Xác nhận check constraint ck_practice_answers_follow_up_parent tồn tại, validated và đúng semantic
             cmd.CommandText = """
-                SELECT i.relname
+                SELECT conname, convalidated, pg_get_constraintdef(oid) AS condef
+                FROM pg_constraint
+                WHERE conrelid = 'public.practice_answers'::regclass
+                  AND conname = 'ck_practice_answers_follow_up_parent';
+                """;
+            var constraintFound = false;
+            using (var checkReader = await cmd.ExecuteReaderAsync(cancellationToken))
+            {
+                if (await checkReader.ReadAsync(cancellationToken))
+                {
+                    constraintFound = true;
+                    var isValidated = checkReader.GetBoolean(1);
+                    var conDef = checkReader.GetString(2);
+
+                    if (!isValidated)
+                    {
+                        throw new InvalidOperationException(
+                            "[FAIL CLOSED] Startup Verification Probe: Check constraint ck_practice_answers_follow_up_parent chưa được xác thực (convalidated = false)!");
+                    }
+
+                    ValidatePracticeAnswersCheckConstraintDefinition(conDef);
+                }
+            }
+
+            if (!constraintFound)
+            {
+                throw new InvalidOperationException(
+                    "[FAIL CLOSED] Startup Verification Probe: Thiếu check constraint ck_practice_answers_follow_up_parent trên bảng practice_answers!");
+            }
+
+            // 3. T8A-F013 / T8A-F015 / T8A-F018: Xác nhận 2 partial unique index hợp lệ (indisvalid, indisunique, đúng 2 cột, đúng predicate filter)
+            cmd.CommandText = """
+                SELECT
+                    i.relname AS indexname,
+                    ix.indisunique AS is_unique,
+                    ix.indisvalid AS is_valid,
+                    ix.indnatts AS key_count,
+                    COALESCE(pg_get_expr(ix.indpred, ix.indrelid), '') AS predicate_expr,
+                    COALESCE(pg_get_indexdef(ix.indexrelid, 1, false), '') AS col1,
+                    COALESCE(pg_get_indexdef(ix.indexrelid, 2, false), '') AS col2
                 FROM pg_class t
                 JOIN pg_index ix ON t.oid = ix.indrelid
                 JOIN pg_class i ON i.oid = ix.indexrelid
                 JOIN pg_namespace n ON n.oid = t.relnamespace
-                WHERE n.nspname = 'public' AND t.relname = 'practice_answers' AND ix.indisunique = true AND ix.indisvalid = true
+                WHERE n.nspname = 'public'
+                  AND t.relname = 'practice_answers'
                   AND i.relname IN ('uq_practice_answers_session_question_main', 'uq_practice_answers_session_parent');
                 """;
-            var found = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            var indexDict = new Dictionary<string, (bool IsUnique, bool IsValid, short KeyCount, string PredicateExpr, string Col1, string Col2)>(StringComparer.OrdinalIgnoreCase);
             using (var reader = await cmd.ExecuteReaderAsync(cancellationToken))
             {
                 while (await reader.ReadAsync(cancellationToken))
                 {
-                    found.Add(reader.GetString(0));
+                    var indexName = reader.GetString(0);
+                    var isUnique = reader.GetBoolean(1);
+                    var isValid = reader.GetBoolean(2);
+                    var keyCount = reader.GetInt16(3);
+                    var predicateExpr = reader.GetString(4);
+                    var col1 = reader.GetString(5).Trim().Trim('"').ToLowerInvariant();
+                    var col2 = reader.GetString(6).Trim().Trim('"').ToLowerInvariant();
+                    indexDict[indexName] = (isUnique, isValid, keyCount, predicateExpr, col1, col2);
                 }
             }
 
-            if (!found.Contains("uq_practice_answers_session_question_main") ||
-                !found.Contains("uq_practice_answers_session_parent"))
+            if (!indexDict.TryGetValue("uq_practice_answers_session_question_main", out var mainIdx))
             {
                 throw new InvalidOperationException(
-                    "[FAIL CLOSED] Startup Verification Probe: Thiếu partial unique index bắt buộc trên practice_answers!");
+                    "[FAIL CLOSED] Startup Verification Probe: Thiếu unique index uq_practice_answers_session_question_main trên practice_answers!");
             }
+            if (!mainIdx.IsValid)
+            {
+                throw new InvalidOperationException(
+                    "[FAIL CLOSED] Startup Verification Probe: Index uq_practice_answers_session_question_main không hợp lệ (indisvalid = false)!");
+            }
+            if (!mainIdx.IsUnique)
+            {
+                throw new InvalidOperationException(
+                    "[FAIL CLOSED] Startup Verification Probe: Index uq_practice_answers_session_question_main không phải unique (indisunique = false)!");
+            }
+            if (mainIdx.KeyCount != 2)
+            {
+                throw new InvalidOperationException(
+                    $"[FAIL CLOSED] Startup Verification Probe: Index uq_practice_answers_session_question_main phải có đúng 2 key columns! Hiện tại có {mainIdx.KeyCount} columns.");
+            }
+            if (mainIdx.Col1 != "session_id" || mainIdx.Col2 != "question_id")
+            {
+                throw new InvalidOperationException(
+                    $"[FAIL CLOSED] Startup Verification Probe: Index uq_practice_answers_session_question_main sai thứ tự hoặc danh sách cột! Cần 'session_id, question_id', tìm thấy: '{mainIdx.Col1}, {mainIdx.Col2}'.");
+            }
+
+            ValidatePracticeAnswersIndexPredicate("uq_practice_answers_session_question_main", mainIdx.PredicateExpr, isMainAnswerIndex: true);
+
+            if (!indexDict.TryGetValue("uq_practice_answers_session_parent", out var fuIdx))
+            {
+                throw new InvalidOperationException(
+                    "[FAIL CLOSED] Startup Verification Probe: Thiếu unique index uq_practice_answers_session_parent trên practice_answers!");
+            }
+            if (!fuIdx.IsValid)
+            {
+                throw new InvalidOperationException(
+                    "[FAIL CLOSED] Startup Verification Probe: Index uq_practice_answers_session_parent không hợp lệ (indisvalid = false)!");
+            }
+            if (!fuIdx.IsUnique)
+            {
+                throw new InvalidOperationException(
+                    "[FAIL CLOSED] Startup Verification Probe: Index uq_practice_answers_session_parent không phải unique (indisunique = false)!");
+            }
+            if (fuIdx.KeyCount != 2)
+            {
+                throw new InvalidOperationException(
+                    $"[FAIL CLOSED] Startup Verification Probe: Index uq_practice_answers_session_parent phải có đúng 2 key columns! Hiện tại có {fuIdx.KeyCount} columns.");
+            }
+            if (fuIdx.Col1 != "session_id" || fuIdx.Col2 != "parent_answer_id")
+            {
+                throw new InvalidOperationException(
+                    $"[FAIL CLOSED] Startup Verification Probe: Index uq_practice_answers_session_parent sai thứ tự hoặc danh sách cột! Cần 'session_id, parent_answer_id', tìm thấy: '{fuIdx.Col1}, {fuIdx.Col2}'.");
+            }
+
+            ValidatePracticeAnswersIndexPredicate("uq_practice_answers_session_parent", fuIdx.PredicateExpr, isMainAnswerIndex: false);
         }
         finally
         {
             if (wasClosed && conn.State == ConnectionState.Open)
             {
                 await conn.CloseAsync();
+            }
+        }
+    }
+
+    private static void ValidatePracticeAnswersCheckConstraintDefinition(string conDef)
+    {
+        if (string.IsNullOrWhiteSpace(conDef))
+        {
+            throw new InvalidOperationException("[FAIL CLOSED] Startup Verification Probe: Định nghĩa check constraint rỗng!");
+        }
+
+        var norm = conDef.Trim().ToLowerInvariant();
+        if (norm.StartsWith("check", StringComparison.Ordinal))
+        {
+            norm = norm.Substring(5).Trim();
+        }
+        norm = Regex.Replace(norm, @"\s+", " ").Trim();
+
+        var branches = SplitPracticeBooleanExpression(norm, "or");
+        if (branches.Length != 2)
+        {
+            throw new InvalidOperationException(
+                $"[FAIL CLOSED] Startup Verification Probe: Check constraint ck_practice_answers_follow_up_parent phải có đúng 2 nhánh nối bằng OR! " +
+                $"Hiện tại phát hiện {branches.Length} nhánh (từ chối mọi mệnh đề dư thừa như OR TRUE hoặc thiếu nhánh). Định nghĩa: '{conDef}'.");
+        }
+
+        var hasValidMainBranch = false;
+        var hasValidFollowUpBranch = false;
+
+        foreach (var branch in branches)
+        {
+            var terms = SplitPracticeBooleanExpression(branch, "and");
+            if (terms.Length != 2)
+            {
+                throw new InvalidOperationException(
+                    $"[FAIL CLOSED] Startup Verification Probe: Mỗi nhánh trong ck_practice_answers_follow_up_parent phải có đúng 2 điều kiện nối bằng AND! " +
+                    $"Nhánh '{branch}' có {terms.Length} điều kiện (từ chối điều kiện dư thừa). Định nghĩa: '{conDef}'.");
+            }
+
+            var termSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var term in terms)
+            {
+                var atom = StripPracticeOuterParentheses(term);
+                if (atom.Contains('(') || atom.Contains(')') || atom.Contains(" and ", StringComparison.Ordinal) || atom.Contains(" or ", StringComparison.Ordinal))
+                {
+                    throw new InvalidOperationException(
+                        $"[FAIL CLOSED] Startup Verification Probe: Nhóm điều kiện không hợp lệ trong ck_practice_answers_follow_up_parent: '{conDef}'.");
+                }
+                termSet.Add(atom);
+            }
+
+            var isMainIsFollowUp = termSet.Contains("is_follow_up = false") || termSet.Contains("not is_follow_up");
+            var isMainParentNull = termSet.Contains("parent_answer_id is null");
+            if (isMainIsFollowUp && isMainParentNull)
+            {
+                if (hasValidMainBranch)
+                {
+                    throw new InvalidOperationException(
+                        $"[FAIL CLOSED] Startup Verification Probe: Check constraint ck_practice_answers_follow_up_parent có 2 nhánh Main trùng nhau! Định nghĩa: '{conDef}'.");
+                }
+                hasValidMainBranch = true;
+                continue;
+            }
+
+            var isFollowUpIsFollowUp = termSet.Contains("is_follow_up = true")
+                || (termSet.Contains("is_follow_up") && !termSet.Contains("not is_follow_up") && !termSet.Contains("is_follow_up = false"));
+            var isFollowUpParentNotNull = termSet.Contains("parent_answer_id is not null");
+            if (isFollowUpIsFollowUp && isFollowUpParentNotNull)
+            {
+                if (hasValidFollowUpBranch)
+                {
+                    throw new InvalidOperationException(
+                        $"[FAIL CLOSED] Startup Verification Probe: Check constraint ck_practice_answers_follow_up_parent có 2 nhánh Follow-up trùng nhau! Định nghĩa: '{conDef}'.");
+                }
+                hasValidFollowUpBranch = true;
+                continue;
+            }
+
+            throw new InvalidOperationException(
+                $"[FAIL CLOSED] Startup Verification Probe: Nhánh '{branch}' trong ck_practice_answers_follow_up_parent không hợp lệ! " +
+                $"Chỉ chấp nhận 'is_follow_up = false AND parent_answer_id IS NULL' hoặc 'is_follow_up = true AND parent_answer_id IS NOT NULL'. Định nghĩa: '{conDef}'.");
+        }
+
+        if (!hasValidMainBranch || !hasValidFollowUpBranch)
+        {
+            throw new InvalidOperationException(
+                $"[FAIL CLOSED] Startup Verification Probe: ck_practice_answers_follow_up_parent thiếu nhánh Main hoặc Follow-up hợp lệ! Định nghĩa: '{conDef}'.");
+        }
+    }
+
+    private static string[] SplitPracticeBooleanExpression(string expression, string logicalOperator)
+    {
+        expression = StripPracticeOuterParentheses(expression);
+        var parts = new List<string>();
+        var depth = 0;
+        var start = 0;
+        var marker = $" {logicalOperator} ";
+        for (var i = 0; i < expression.Length; i++)
+        {
+            if (expression[i] == '(') depth++;
+            else if (expression[i] == ')') depth--;
+            if (depth < 0)
+            {
+                throw new InvalidOperationException("[FAIL CLOSED] Startup Verification Probe: Biểu thức SQL sai cấu trúc ngoặc.");
+            }
+
+            if (depth == 0 && i + marker.Length <= expression.Length &&
+                string.Compare(expression, i, marker, 0, marker.Length, StringComparison.Ordinal) == 0)
+            {
+                parts.Add(StripPracticeOuterParentheses(expression.Substring(start, i - start).Trim()));
+                i += marker.Length - 1;
+                start = i + 1;
+            }
+        }
+
+        if (depth != 0)
+        {
+            throw new InvalidOperationException("[FAIL CLOSED] Startup Verification Probe: Biểu thức SQL sai cấu trúc ngoặc.");
+        }
+
+        parts.Add(StripPracticeOuterParentheses(expression.Substring(start).Trim()));
+        return parts.ToArray();
+    }
+
+    private static string StripPracticeOuterParentheses(string expression)
+    {
+        expression = expression.Trim();
+        while (expression.Length >= 2 && expression[0] == '(' && expression[^1] == ')')
+        {
+            var depth = 0;
+            var enclosesAll = true;
+            for (var i = 0; i < expression.Length; i++)
+            {
+                if (expression[i] == '(') depth++;
+                else if (expression[i] == ')') depth--;
+                if (depth < 0)
+                {
+                    throw new InvalidOperationException("[FAIL CLOSED] Startup Verification Probe: Biểu thức SQL sai cấu trúc ngoặc.");
+                }
+
+                if (depth == 0 && i < expression.Length - 1)
+                {
+                    enclosesAll = false;
+                    break;
+                }
+            }
+
+            if (!enclosesAll || depth != 0)
+            {
+                break;
+            }
+
+            expression = expression.Substring(1, expression.Length - 2).Trim();
+        }
+
+        return expression;
+    }
+
+    private static void ValidatePracticeAnswersIndexPredicate(string indexName, string predicateExpr, bool isMainAnswerIndex)
+    {
+        if (string.IsNullOrWhiteSpace(predicateExpr))
+        {
+            throw new InvalidOperationException(
+                $"[FAIL CLOSED] Startup Verification Probe: Predicate filter của index {indexName} không được rỗng!");
+        }
+
+        var norm = predicateExpr.Trim().ToLowerInvariant();
+        if (norm.StartsWith("where", StringComparison.Ordinal))
+        {
+            norm = norm.Substring(5).Trim();
+        }
+        norm = Regex.Replace(norm, @"[()]+", " ");
+        norm = Regex.Replace(norm, @"\s+", " ").Trim();
+
+        if (norm.Contains(" or ", StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException(
+                $"[FAIL CLOSED] Startup Verification Probe: Predicate filter của index {indexName} không được chứa toán tử OR! " +
+                $"Hiện tại phát hiện OR trong: '{predicateExpr}'.");
+        }
+
+        var terms = norm.Split(new[] { " and " }, StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+        if (terms.Length != 2)
+        {
+            throw new InvalidOperationException(
+                $"[FAIL CLOSED] Startup Verification Probe: Predicate filter của index {indexName} phải có đúng 2 điều kiện nối bằng AND! " +
+                $"Hiện tại phát hiện {terms.Length} điều kiện (từ chối điều kiện dư thừa). Hiện tại: '{predicateExpr}'.");
+        }
+
+        var termSet = new HashSet<string>(terms, StringComparer.OrdinalIgnoreCase);
+
+        if (isMainAnswerIndex)
+        {
+            var hasIsFollowUpFalse = termSet.Contains("is_follow_up = false") || termSet.Contains("not is_follow_up");
+            var hasParentNull = termSet.Contains("parent_answer_id is null");
+            if (!hasIsFollowUpFalse || !hasParentNull)
+            {
+                throw new InvalidOperationException(
+                    $"[FAIL CLOSED] Startup Verification Probe: Index {indexName} sai predicate filter! " +
+                    $"Cần đúng 2 điều kiện 'is_follow_up = false' và 'parent_answer_id IS NULL'. Hiện tại: '{predicateExpr}'.");
+            }
+        }
+        else
+        {
+            var hasIsFollowUpTrue = termSet.Contains("is_follow_up = true")
+                || (termSet.Contains("is_follow_up") && !termSet.Contains("not is_follow_up") && !termSet.Contains("is_follow_up = false"));
+            var hasParentNotNull = termSet.Contains("parent_answer_id is not null");
+            if (!hasIsFollowUpTrue || !hasParentNotNull)
+            {
+                throw new InvalidOperationException(
+                    $"[FAIL CLOSED] Startup Verification Probe: Index {indexName} sai predicate filter! " +
+                    $"Cần đúng 2 điều kiện 'is_follow_up = true' và 'parent_answer_id IS NOT NULL'. Hiện tại: '{predicateExpr}'.");
             }
         }
     }
