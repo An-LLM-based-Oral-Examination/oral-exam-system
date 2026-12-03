@@ -1,0 +1,714 @@
+<mxfile host="Electron" agent="Mozilla/5.0">
+  <diagram id="FA26SE166_Context_Diagram_Drawio_Edition" name="DFD Level 0 - Context Diagram">
+    <mxGraphModel dx="5421" dy="3295" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="2400" pageHeight="1697" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="eulc7c2rBjiJQOqluh6I-1" parent="1" style="ellipse;whiteSpace=wrap;html=1;aspect=fixed;fillColor=#ffffff;strokeColor=#000000;strokeWidth=2.5;fontColor=#000000;fontFamily=Helvetica;fontSize=14;fontStyle=0;align=center;verticalAlign=middle;" value="Oral Exam System" vertex="1">
+          <mxGeometry height="745" width="745" x="830" y="554" as="geometry" />
+        </mxCell>
+        <mxCell id="eulc7c2rBjiJQOqluh6I-2" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#000000;strokeWidth=1.5;fontColor=#000000;fontFamily=Helvetica;fontSize=14;fontStyle=0;align=center;verticalAlign=top;spacingTop=12;" value="&lt;span&gt;Student&lt;/span&gt;" vertex="1">
+          <mxGeometry height="248" width="380" x="56" y="70" as="geometry" />
+        </mxCell>
+        <mxCell id="eulc7c2rBjiJQOqluh6I-3" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#000000;strokeWidth=1.5;fontColor=#000000;fontFamily=Helvetica;fontSize=14;fontStyle=0;align=center;verticalAlign=top;spacingTop=12;" value="&lt;span&gt;Administrator&lt;/span&gt;&lt;br&gt;&lt;font style=&quot;font-size: 10px; color: rgb(102, 102, 102);&quot;&gt;Role: admin&lt;/font&gt;" vertex="1">
+          <mxGeometry height="174" width="380" x="56" y="642" as="geometry" />
+        </mxCell>
+        <mxCell id="eulc7c2rBjiJQOqluh6I-4" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#000000;strokeWidth=1.5;fontColor=#000000;fontFamily=Helvetica;fontSize=14;fontStyle=0;align=center;verticalAlign=top;spacingTop=12;" value="&lt;span&gt;Department Head&lt;/span&gt;&lt;br&gt;&lt;font style=&quot;font-size: 10px; color: rgb(102, 102, 102);&quot;&gt;Role: department_head&lt;/font&gt;" vertex="1">
+          <mxGeometry height="233" width="380" x="56" y="840" as="geometry" />
+        </mxCell>
+        <mxCell id="eulc7c2rBjiJQOqluh6I-5" parent="1" style="rounded=1;arcSize=6;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#000000;strokeWidth=1.5;fontColor=#000000;fontFamily=Helvetica;fontSize=14;fontStyle=0;align=center;verticalAlign=top;spacingTop=12;" value="&lt;span&gt;Google Identity Services&lt;/span&gt;" vertex="1">
+          <mxGeometry height="85" width="380" x="56" y="1108" as="geometry" />
+        </mxCell>
+        <mxCell id="eulc7c2rBjiJQOqluh6I-6" parent="1" style="rounded=1;arcSize=6;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#000000;strokeWidth=1.5;fontColor=#000000;fontFamily=Helvetica;fontSize=14;fontStyle=0;align=center;verticalAlign=top;spacingTop=12;" value="&lt;span&gt;Cloudflare R2 Storage&lt;/span&gt;" vertex="1">
+          <mxGeometry height="89" width="380" x="56" y="1210" as="geometry" />
+        </mxCell>
+        <mxCell id="eulc7c2rBjiJQOqluh6I-7" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#000000;strokeWidth=1.5;fontColor=#000000;fontFamily=Helvetica;fontSize=14;fontStyle=0;align=center;verticalAlign=top;spacingTop=12;" value="&lt;span&gt;Lecturer&lt;/span&gt;" vertex="1">
+          <mxGeometry height="199" width="380" x="1956" y="70" as="geometry" />
+        </mxCell>
+        <mxCell id="eulc7c2rBjiJQOqluh6I-8" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#000000;strokeWidth=1.5;fontColor=#000000;fontFamily=Helvetica;fontSize=14;fontStyle=0;align=center;verticalAlign=top;spacingTop=12;" value="&lt;span&gt;Examination Officer&lt;/span&gt;" vertex="1">
+          <mxGeometry height="150" width="380" x="1956" y="494" as="geometry" />
+        </mxCell>
+        <mxCell id="eulc7c2rBjiJQOqluh6I-9" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#000000;strokeWidth=1.5;fontColor=#000000;fontFamily=Helvetica;fontSize=14;fontStyle=0;align=center;verticalAlign=top;spacingTop=12;" value="&lt;span&gt;Exam Proctor&lt;/span&gt;" vertex="1">
+          <mxGeometry height="97" width="380" x="1963" y="833" as="geometry" />
+        </mxCell>
+        <mxCell id="eulc7c2rBjiJQOqluh6I-10" parent="1" style="rounded=1;arcSize=6;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#000000;strokeWidth=1.5;fontColor=#000000;fontFamily=Helvetica;fontSize=14;fontStyle=0;align=center;verticalAlign=top;spacingTop=12;" value="&lt;span&gt;Gemini API&lt;/span&gt;" vertex="1">
+          <mxGeometry height="85" width="380" x="1963" y="958" as="geometry" />
+        </mxCell>
+        <mxCell id="eulc7c2rBjiJQOqluh6I-11" parent="1" style="rounded=1;arcSize=6;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#000000;strokeWidth=1.5;fontColor=#000000;fontFamily=Helvetica;fontSize=14;fontStyle=0;align=center;verticalAlign=top;spacingTop=12;" value="&lt;span&gt;TTS Service&lt;/span&gt;" vertex="1">
+          <mxGeometry height="59" width="380" x="1963" y="1150" as="geometry" />
+        </mxCell>
+        <mxCell id="eulc7c2rBjiJQOqluh6I-12" parent="1" style="rounded=1;arcSize=6;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#000000;strokeWidth=1.5;fontColor=#000000;fontFamily=Helvetica;fontSize=14;fontStyle=0;align=center;verticalAlign=top;spacingTop=12;" value="&lt;span&gt;Whisper STT Service&lt;/span&gt;" vertex="1">
+          <mxGeometry height="59" width="380" x="1963" y="1229" as="geometry" />
+        </mxCell>
+        <mxCell id="eulc7c2rBjiJQOqluh6I-13" edge="1" parent="1" source="eulc7c2rBjiJQOqluh6I-2" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.3;endArrow=classic;endFill=1;endSize=6;startArrow=none;fontFamily=Helvetica;fontSize=14;fontStyle=0;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" target="eulc7c2rBjiJQOqluh6I-1" value="Authentication Credentials">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="436" y="95" />
+              <mxPoint x="1186" y="95" />
+              <mxPoint x="1186" y="545" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="eulc7c2rBjiJQOqluh6I-14" edge="1" parent="1" source="eulc7c2rBjiJQOqluh6I-2" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.3;endArrow=classic;endFill=1;endSize=6;startArrow=none;fontFamily=Helvetica;fontSize=14;fontStyle=0;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" target="eulc7c2rBjiJQOqluh6I-1" value="Class Enrollment Request">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="436" y="120" />
+              <mxPoint x="1171" y="120" />
+              <mxPoint x="1171" y="546" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="eulc7c2rBjiJQOqluh6I-15" edge="1" parent="1" source="eulc7c2rBjiJQOqluh6I-2" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.3;endArrow=classic;endFill=1;endSize=6;startArrow=none;fontFamily=Helvetica;fontSize=14;fontStyle=0;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" target="eulc7c2rBjiJQOqluh6I-1" value="Practice Session Request">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="436" y="145" />
+              <mxPoint x="1156" y="145" />
+              <mxPoint x="1156" y="548" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="eulc7c2rBjiJQOqluh6I-16" edge="1" parent="1" source="eulc7c2rBjiJQOqluh6I-2" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.3;endArrow=classic;endFill=1;endSize=6;startArrow=none;fontFamily=Helvetica;fontSize=14;fontStyle=0;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" target="eulc7c2rBjiJQOqluh6I-1" value="Timed Mock Exam Request">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="436" y="170" />
+              <mxPoint x="1141" y="170" />
+              <mxPoint x="1141" y="551" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="eulc7c2rBjiJQOqluh6I-17" edge="1" parent="1" source="eulc7c2rBjiJQOqluh6I-2" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.3;endArrow=classic;endFill=1;endSize=6;startArrow=none;fontFamily=Helvetica;fontSize=14;fontStyle=0;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" target="eulc7c2rBjiJQOqluh6I-1" value="In-Class Shift Access Code">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="436" y="195" />
+              <mxPoint x="1126" y="195" />
+              <mxPoint x="1126" y="555" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="eulc7c2rBjiJQOqluh6I-18" edge="1" parent="1" source="eulc7c2rBjiJQOqluh6I-2" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.3;endArrow=classic;endFill=1;endSize=6;startArrow=none;fontFamily=Helvetica;fontSize=14;fontStyle=0;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" target="eulc7c2rBjiJQOqluh6I-1" value="Official Exam Audio Submission">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="436" y="220" />
+              <mxPoint x="1111" y="220" />
+              <mxPoint x="1111" y="561" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="eulc7c2rBjiJQOqluh6I-19" edge="1" parent="1" source="eulc7c2rBjiJQOqluh6I-2" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.3;endArrow=classic;endFill=1;endSize=6;startArrow=none;fontFamily=Helvetica;fontSize=14;fontStyle=0;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" target="eulc7c2rBjiJQOqluh6I-1" value="Official Grade Acknowledgment">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="436" y="245" />
+              <mxPoint x="1096" y="245" />
+              <mxPoint x="1096" y="567" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="eulc7c2rBjiJQOqluh6I-20" edge="1" parent="1" source="eulc7c2rBjiJQOqluh6I-2" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.3;endArrow=classic;endFill=1;endSize=6;startArrow=none;fontFamily=Helvetica;fontSize=14;fontStyle=0;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" target="eulc7c2rBjiJQOqluh6I-1" value="Grade Appeal Submission">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="436" y="270" />
+              <mxPoint x="1081" y="270" />
+              <mxPoint x="1081" y="574" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="eulc7c2rBjiJQOqluh6I-21" edge="1" parent="1" source="eulc7c2rBjiJQOqluh6I-2" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.3;endArrow=classic;endFill=1;endSize=6;startArrow=none;fontFamily=Helvetica;fontSize=14;fontStyle=0;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" target="eulc7c2rBjiJQOqluh6I-1" value="Exam History Inquiry">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="436" y="295" />
+              <mxPoint x="1066" y="295" />
+              <mxPoint x="1066" y="583" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="eulc7c2rBjiJQOqluh6I-22" edge="1" parent="1" source="eulc7c2rBjiJQOqluh6I-1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.3;endArrow=classic;endFill=1;endSize=6;startArrow=none;fontFamily=Helvetica;fontSize=14;fontStyle=0;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" target="eulc7c2rBjiJQOqluh6I-2" value="Session Access Token Credentials">
+          <mxGeometry relative="1" x="-0.1478" as="geometry">
+            <Array as="points">
+              <mxPoint x="1051" y="340" />
+              <mxPoint x="282.4000000000001" y="340" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="eulc7c2rBjiJQOqluh6I-23" edge="1" parent="1" source="eulc7c2rBjiJQOqluh6I-1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.3;endArrow=classic;endFill=1;endSize=6;startArrow=none;fontFamily=Helvetica;fontSize=14;fontStyle=0;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" target="eulc7c2rBjiJQOqluh6I-2" value="Enrolled Classes and Shift Schedule">
+          <mxGeometry relative="1" x="-0.1724" as="geometry">
+            <Array as="points">
+              <mxPoint x="1036" y="365" />
+              <mxPoint x="251.0999999999999" y="365" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="eulc7c2rBjiJQOqluh6I-24" edge="1" parent="1" source="eulc7c2rBjiJQOqluh6I-1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.3;endArrow=classic;endFill=1;endSize=6;startArrow=none;fontFamily=Helvetica;fontSize=14;fontStyle=0;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" target="eulc7c2rBjiJQOqluh6I-2" value="Exam Question Content">
+          <mxGeometry relative="1" x="-0.1953" as="geometry">
+            <Array as="points">
+              <mxPoint x="1021" y="390" />
+              <mxPoint x="220.29999999999995" y="390" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="eulc7c2rBjiJQOqluh6I-25" edge="1" parent="1" source="eulc7c2rBjiJQOqluh6I-1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.3;endArrow=classic;endFill=1;endSize=6;startArrow=none;fontFamily=Helvetica;fontSize=14;fontStyle=0;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" target="eulc7c2rBjiJQOqluh6I-2" value="Adaptive Follow-up Question">
+          <mxGeometry relative="1" x="-0.2145" as="geometry">
+            <Array as="points">
+              <mxPoint x="1006" y="415" />
+              <mxPoint x="193.29999999999995" y="415" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="eulc7c2rBjiJQOqluh6I-26" edge="1" parent="1" source="eulc7c2rBjiJQOqluh6I-1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.3;endArrow=classic;endFill=1;endSize=6;startArrow=none;fontFamily=Helvetica;fontSize=14;fontStyle=0;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" target="eulc7c2rBjiJQOqluh6I-2" value="Spoken Audio Transcript">
+          <mxGeometry relative="1" x="-0.2273" as="geometry">
+            <Array as="points">
+              <mxPoint x="991" y="440" />
+              <mxPoint x="171.0999999999999" y="440" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="eulc7c2rBjiJQOqluh6I-27" edge="1" parent="1" source="eulc7c2rBjiJQOqluh6I-1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.3;endArrow=classic;endFill=1;endSize=6;startArrow=none;fontFamily=Helvetica;fontSize=14;fontStyle=0;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" target="eulc7c2rBjiJQOqluh6I-2" value="Instant Criterion Scorecard">
+          <mxGeometry relative="1" x="-0.2394" as="geometry">
+            <Array as="points">
+              <mxPoint x="976" y="465" />
+              <mxPoint x="148" y="465" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="eulc7c2rBjiJQOqluh6I-28" edge="1" parent="1" source="eulc7c2rBjiJQOqluh6I-1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.3;endArrow=classic;endFill=1;endSize=6;startArrow=none;fontFamily=Helvetica;fontSize=14;fontStyle=0;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" target="eulc7c2rBjiJQOqluh6I-2" value="Official Published Grade">
+          <mxGeometry relative="1" x="-0.248" as="geometry">
+            <Array as="points">
+              <mxPoint x="961" y="490" />
+              <mxPoint x="123.90000000000009" y="490" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="eulc7c2rBjiJQOqluh6I-29" edge="1" parent="1" source="eulc7c2rBjiJQOqluh6I-1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.3;endArrow=classic;endFill=1;endSize=6;startArrow=none;fontFamily=Helvetica;fontSize=14;fontStyle=0;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" target="eulc7c2rBjiJQOqluh6I-2" value="Appeal Resolution Decision">
+          <mxGeometry relative="1" x="-0.2537" as="geometry">
+            <Array as="points">
+              <mxPoint x="946" y="785" />
+              <mxPoint x="946" y="515" />
+              <mxPoint x="99.20000000000005" y="515" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="eulc7c2rBjiJQOqluh6I-30" edge="1" parent="1" source="eulc7c2rBjiJQOqluh6I-1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.3;endArrow=classic;endFill=1;endSize=6;startArrow=none;fontFamily=Helvetica;fontSize=14;fontStyle=0;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" target="eulc7c2rBjiJQOqluh6I-2" value="Attempt History and Learning Progress">
+          <mxGeometry relative="1" x="-0.267" as="geometry">
+            <Array as="points">
+              <mxPoint x="931" y="785" />
+              <mxPoint x="931" y="540" />
+              <mxPoint x="75.20000000000005" y="540" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="eulc7c2rBjiJQOqluh6I-31" edge="1" parent="1" source="eulc7c2rBjiJQOqluh6I-3" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.3;endArrow=classic;endFill=1;endSize=6;startArrow=none;fontFamily=Helvetica;fontSize=14;fontStyle=0;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" target="eulc7c2rBjiJQOqluh6I-1" value="User Accounts and Role Assignments">
+          <mxGeometry relative="1" x="0.005" as="geometry">
+            <mxPoint as="offset" />
+            <Array as="points">
+              <mxPoint x="672.4000000000001" y="704.4000000000001" />
+              <mxPoint x="672.4000000000001" y="704.4000000000001" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="eulc7c2rBjiJQOqluh6I-32" edge="1" parent="1" source="eulc7c2rBjiJQOqluh6I-3" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.3;endArrow=classic;endFill=1;endSize=6;startArrow=none;fontFamily=Helvetica;fontSize=14;fontStyle=0;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" target="eulc7c2rBjiJQOqluh6I-1" value="Academic Semesters and Courses">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="667.5999999999999" y="724.4000000000001" />
+              <mxPoint x="667.5999999999999" y="724.4000000000001" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="eulc7c2rBjiJQOqluh6I-33" edge="1" parent="1" source="eulc7c2rBjiJQOqluh6I-3" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.3;endArrow=classic;endFill=1;endSize=6;startArrow=none;fontFamily=Helvetica;fontSize=14;fontStyle=0;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" target="eulc7c2rBjiJQOqluh6I-1" value="System Quotas and Buffer Settings">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="670.3699999999999" y="683.94" />
+              <mxPoint x="670.3699999999999" y="683.94" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="eulc7c2rBjiJQOqluh6I-34" edge="1" parent="1" source="eulc7c2rBjiJQOqluh6I-3" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.3;endArrow=classic;endFill=1;endSize=6;startArrow=none;fontFamily=Helvetica;fontSize=14;fontStyle=0;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" target="eulc7c2rBjiJQOqluh6I-1" value="DLQ Task Replay Command">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="674.23" y="664.6599999999999" />
+              <mxPoint x="674.23" y="664.6599999999999" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="eulc7c2rBjiJQOqluh6I-35" edge="1" parent="1" source="eulc7c2rBjiJQOqluh6I-1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.3;endArrow=classic;endFill=1;endSize=6;startArrow=none;fontFamily=Helvetica;fontSize=14;fontStyle=0;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" target="eulc7c2rBjiJQOqluh6I-3" value="Security and System Audit Logs">
+          <mxGeometry relative="1" x="0.0015" as="geometry">
+            <Array as="points">
+              <mxPoint x="646.5700000000002" y="810" />
+              <mxPoint x="646.5700000000002" y="810" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="eulc7c2rBjiJQOqluh6I-36" edge="1" parent="1" source="eulc7c2rBjiJQOqluh6I-1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.3;endArrow=classic;endFill=1;endSize=6;startArrow=none;fontFamily=Helvetica;fontSize=14;fontStyle=0;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" target="eulc7c2rBjiJQOqluh6I-3" value="Background Worker Health Status">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="643.8299999999999" y="783.3299999999999" />
+              <mxPoint x="643.8299999999999" y="783.3299999999999" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="eulc7c2rBjiJQOqluh6I-37" edge="1" parent="1" source="eulc7c2rBjiJQOqluh6I-1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.3;endArrow=classic;endFill=1;endSize=6;startArrow=none;fontFamily=Helvetica;fontSize=14;fontStyle=0;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" target="eulc7c2rBjiJQOqluh6I-3" value="Practice Queue Failed Task List">
+          <mxGeometry relative="1" x="0.0015" as="geometry">
+            <mxPoint as="offset" />
+            <Array as="points">
+              <mxPoint x="643.8299999999999" y="759.3299999999999" />
+              <mxPoint x="643.8299999999999" y="759.3299999999999" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="eulc7c2rBjiJQOqluh6I-38" edge="1" parent="1" source="eulc7c2rBjiJQOqluh6I-4" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.3;endArrow=classic;endFill=1;endSize=6;startArrow=none;fontFamily=Helvetica;fontSize=14;fontStyle=0;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" target="eulc7c2rBjiJQOqluh6I-1" value="Course Learning Outcomes Catalog">
+          <mxGeometry relative="1" x="-0.0008" as="geometry">
+            <mxPoint as="offset" />
+            <Array as="points">
+              <mxPoint x="632.5" y="958.6700000000001" />
+              <mxPoint x="632.5" y="958.6700000000001" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="eulc7c2rBjiJQOqluh6I-39" edge="1" parent="1" source="eulc7c2rBjiJQOqluh6I-4" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.3;endArrow=classic;endFill=1;endSize=6;startArrow=none;fontFamily=Helvetica;fontSize=14;fontStyle=0;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" target="eulc7c2rBjiJQOqluh6I-1" value="Exam Matrix and Difficulty Structure">
+          <mxGeometry relative="1" x="-0.0008" as="geometry">
+            <mxPoint as="offset" />
+            <Array as="points">
+              <mxPoint x="634.5" y="932.6700000000001" />
+              <mxPoint x="634.5" y="932.6700000000001" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="eulc7c2rBjiJQOqluh6I-40" edge="1" parent="1" source="eulc7c2rBjiJQOqluh6I-4" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.3;endArrow=classic;endFill=1;endSize=6;startArrow=none;fontFamily=Helvetica;fontSize=14;fontStyle=0;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" target="eulc7c2rBjiJQOqluh6I-1" value="Lecturer Course Assignment Decision">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="630.5" y="909.3299999999999" />
+              <mxPoint x="630.5" y="909.3299999999999" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="eulc7c2rBjiJQOqluh6I-41" edge="1" parent="1" source="eulc7c2rBjiJQOqluh6I-4" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.3;endArrow=classic;endFill=1;endSize=6;startArrow=none;fontFamily=Helvetica;fontSize=14;fontStyle=0;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" target="eulc7c2rBjiJQOqluh6I-1" value="Question Bank Approval Decision">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="638" y="854.6700000000001" />
+              <mxPoint x="638" y="854.6700000000001" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="eulc7c2rBjiJQOqluh6I-42" edge="1" parent="1" source="eulc7c2rBjiJQOqluh6I-4" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.3;endArrow=classic;endFill=1;endSize=6;startArrow=none;fontFamily=Helvetica;fontSize=14;fontStyle=0;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" target="eulc7c2rBjiJQOqluh6I-1" value="Official Exam Follow-up Configuration">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="635.8299999999999" y="883.3299999999999" />
+              <mxPoint x="635.8299999999999" y="883.3299999999999" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="eulc7c2rBjiJQOqluh6I-43" edge="1" parent="1" source="eulc7c2rBjiJQOqluh6I-4" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.3;endArrow=classic;endFill=1;endSize=6;startArrow=none;fontFamily=Helvetica;fontSize=14;fontStyle=0;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" target="eulc7c2rBjiJQOqluh6I-1" value="Official Exam Set Handover Decision">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="634" y="982.8000000000002" />
+              <mxPoint x="634" y="982.8000000000002" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="eulc7c2rBjiJQOqluh6I-44" edge="1" parent="1" source="eulc7c2rBjiJQOqluh6I-1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.3;endArrow=classic;endFill=1;endSize=6;startArrow=none;fontFamily=Helvetica;fontSize=14;fontStyle=0;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" target="eulc7c2rBjiJQOqluh6I-4" value="Submitted Questions Review Queue">
+          <mxGeometry relative="1" x="0.006" as="geometry">
+            <mxPoint as="offset" />
+            <Array as="points">
+              <mxPoint x="632.75" y="1022.3299999999999" />
+              <mxPoint x="632.75" y="1022.3299999999999" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="eulc7c2rBjiJQOqluh6I-45" edge="1" parent="1" source="eulc7c2rBjiJQOqluh6I-1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.3;endArrow=classic;endFill=1;endSize=6;startArrow=none;fontFamily=Helvetica;fontSize=14;fontStyle=0;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" target="eulc7c2rBjiJQOqluh6I-4" value="CLO Score Distribution Analytics">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="644.9499999999998" y="1042" />
+              <mxPoint x="644.9499999999998" y="1042" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="eulc7c2rBjiJQOqluh6I-46" edge="1" parent="1" source="eulc7c2rBjiJQOqluh6I-1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.3;endArrow=classic;endFill=1;endSize=6;startArrow=none;fontFamily=Helvetica;fontSize=14;fontStyle=0;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;entryX=1;entryY=0.955;entryDx=0;entryDy=0;entryPerimeter=0;" target="eulc7c2rBjiJQOqluh6I-4" value="Grade Appeal Oversight Notification">
+          <mxGeometry relative="1" x="0.1179" as="geometry">
+            <mxPoint as="offset" />
+            <Array as="points">
+              <mxPoint x="663.9000000000001" y="1061.6" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="eulc7c2rBjiJQOqluh6I-47" edge="1" parent="1" source="eulc7c2rBjiJQOqluh6I-1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.3;endArrow=classic;endFill=1;endSize=6;startArrow=none;fontFamily=Helvetica;fontSize=14;fontStyle=0;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" target="eulc7c2rBjiJQOqluh6I-5" value="Authorization Code Exchange Request">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="679.0999999999999" y="1123.6599999999999" />
+              <mxPoint x="679.0999999999999" y="1123.6599999999999" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="eulc7c2rBjiJQOqluh6I-48" edge="1" parent="1" source="eulc7c2rBjiJQOqluh6I-5" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.3;endArrow=classic;endFill=1;endSize=6;startArrow=none;fontFamily=Helvetica;fontSize=14;fontStyle=0;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" target="eulc7c2rBjiJQOqluh6I-1" value="User Identity and Auth Claims">
+          <mxGeometry relative="1" x="0.0007" as="geometry">
+            <mxPoint as="offset" />
+            <Array as="points">
+              <mxPoint x="692.9000000000001" y="1160.9" />
+              <mxPoint x="692.9000000000001" y="1160.9" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="eulc7c2rBjiJQOqluh6I-49" edge="1" parent="1" source="eulc7c2rBjiJQOqluh6I-1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.3;endArrow=classic;endFill=1;endSize=6;startArrow=none;fontFamily=Helvetica;fontSize=14;fontStyle=0;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" target="eulc7c2rBjiJQOqluh6I-6" value="Sealed Official Exam Audio File">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="706.69" y="1221.5900000000001" />
+              <mxPoint x="706.69" y="1221.5900000000001" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="eulc7c2rBjiJQOqluh6I-50" edge="1" parent="1" source="eulc7c2rBjiJQOqluh6I-1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.3;endArrow=classic;endFill=1;endSize=6;startArrow=none;fontFamily=Helvetica;fontSize=14;fontStyle=0;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" target="eulc7c2rBjiJQOqluh6I-6" value="Audio Playback URL Request">
+          <mxGeometry relative="1" x="0.0179" as="geometry">
+            <Array as="points">
+              <mxPoint x="764.6199999999999" y="1251.9299999999998" />
+              <mxPoint x="764.6199999999999" y="1251.9299999999998" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="eulc7c2rBjiJQOqluh6I-51" edge="1" parent="1" source="eulc7c2rBjiJQOqluh6I-6" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.3;endArrow=classic;endFill=1;endSize=6;startArrow=none;fontFamily=Helvetica;fontSize=14;fontStyle=0;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" target="eulc7c2rBjiJQOqluh6I-1" value="Presigned Audio Playback URL">
+          <mxGeometry relative="1" x="-0.0904" as="geometry">
+            <Array as="points">
+              <mxPoint x="747.48" y="1285.3899999999999" />
+              <mxPoint x="747.48" y="1285.3899999999999" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="eulc7c2rBjiJQOqluh6I-52" edge="1" parent="1" source="eulc7c2rBjiJQOqluh6I-7" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.3;endArrow=classic;endFill=1;endSize=6;startArrow=none;fontFamily=Helvetica;fontSize=14;fontStyle=0;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" target="eulc7c2rBjiJQOqluh6I-1" value="New Class Creation Payload">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1956" y="95" />
+              <mxPoint x="1206" y="95" />
+              <mxPoint x="1206" y="545" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="eulc7c2rBjiJQOqluh6I-53" edge="1" parent="1" source="eulc7c2rBjiJQOqluh6I-7" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.3;endArrow=classic;endFill=1;endSize=6;startArrow=none;fontFamily=Helvetica;fontSize=14;fontStyle=0;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" target="eulc7c2rBjiJQOqluh6I-1" value="Class Join Code and Password Reset">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1956" y="120" />
+              <mxPoint x="1221" y="120" />
+              <mxPoint x="1221" y="546" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="eulc7c2rBjiJQOqluh6I-54" edge="1" parent="1" source="eulc7c2rBjiJQOqluh6I-7" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.3;endArrow=classic;endFill=1;endSize=6;startArrow=none;fontFamily=Helvetica;fontSize=14;fontStyle=0;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" target="eulc7c2rBjiJQOqluh6I-1" value="Draft Question with Ten Point Rubric">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1956" y="145" />
+              <mxPoint x="1236" y="145" />
+              <mxPoint x="1236" y="548" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="eulc7c2rBjiJQOqluh6I-55" edge="1" parent="1" source="eulc7c2rBjiJQOqluh6I-7" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.3;endArrow=classic;endFill=1;endSize=6;startArrow=none;fontFamily=Helvetica;fontSize=14;fontStyle=0;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" target="eulc7c2rBjiJQOqluh6I-1" value="Technical Diagram Attachment Upload">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1956" y="170" />
+              <mxPoint x="1251" y="170" />
+              <mxPoint x="1251" y="551" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="eulc7c2rBjiJQOqluh6I-56" edge="1" parent="1" source="eulc7c2rBjiJQOqluh6I-7" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.3;endArrow=classic;endFill=1;endSize=6;startArrow=none;fontFamily=Helvetica;fontSize=14;fontStyle=0;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" target="eulc7c2rBjiJQOqluh6I-1" value="In-Class Shift Configuration">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1956" y="195" />
+              <mxPoint x="1266" y="195" />
+              <mxPoint x="1266" y="555" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="eulc7c2rBjiJQOqluh6I-57" edge="1" parent="1" source="eulc7c2rBjiJQOqluh6I-7" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.3;endArrow=classic;endFill=1;endSize=6;startArrow=none;fontFamily=Helvetica;fontSize=14;fontStyle=0;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" target="eulc7c2rBjiJQOqluh6I-1" value="In-Class Shift Grade Finalization">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1956" y="220" />
+              <mxPoint x="1281" y="220" />
+              <mxPoint x="1281" y="561" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="eulc7c2rBjiJQOqluh6I-58" edge="1" parent="1" source="eulc7c2rBjiJQOqluh6I-7" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.3;endArrow=classic;endFill=1;endSize=6;startArrow=none;fontFamily=Helvetica;fontSize=14;fontStyle=0;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" target="eulc7c2rBjiJQOqluh6I-1" value="Audit Score Adjustment with Justification">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1956" y="245" />
+              <mxPoint x="1296" y="245" />
+              <mxPoint x="1296" y="567" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="eulc7c2rBjiJQOqluh6I-59" edge="1" parent="1" source="eulc7c2rBjiJQOqluh6I-7" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.3;endArrow=classic;endFill=1;endSize=6;startArrow=none;fontFamily=Helvetica;fontSize=14;fontStyle=0;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" target="eulc7c2rBjiJQOqluh6I-1" value="Appeal Regrade Evaluation Score">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1956" y="270" />
+              <mxPoint x="1311" y="270" />
+              <mxPoint x="1311" y="574" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="eulc7c2rBjiJQOqluh6I-60" edge="1" parent="1" source="eulc7c2rBjiJQOqluh6I-1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.3;endArrow=classic;endFill=1;endSize=6;startArrow=none;fontFamily=Helvetica;fontSize=14;fontStyle=0;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" target="eulc7c2rBjiJQOqluh6I-7" value="Class Student Enrollment Roster">
+          <mxGeometry relative="1" x="-0.1677" as="geometry">
+            <Array as="points">
+              <mxPoint x="1326" y="315" />
+              <mxPoint x="2146" y="315" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="eulc7c2rBjiJQOqluh6I-61" edge="1" parent="1" source="eulc7c2rBjiJQOqluh6I-1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.3;endArrow=classic;endFill=1;endSize=6;startArrow=none;fontFamily=Helvetica;fontSize=14;fontStyle=0;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" target="eulc7c2rBjiJQOqluh6I-7" value="AI Generated Question Suggestions">
+          <mxGeometry relative="1" x="-0.1903" as="geometry">
+            <Array as="points">
+              <mxPoint x="1341" y="340" />
+              <mxPoint x="2177.2" y="340" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="eulc7c2rBjiJQOqluh6I-62" edge="1" parent="1" source="eulc7c2rBjiJQOqluh6I-1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.3;endArrow=classic;endFill=1;endSize=6;startArrow=none;fontFamily=Helvetica;fontSize=14;fontStyle=0;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" target="eulc7c2rBjiJQOqluh6I-7" value="Real-time Shift Submission Live Board">
+          <mxGeometry relative="1" x="-0.2093" as="geometry">
+            <Array as="points">
+              <mxPoint x="1356" y="365" />
+              <mxPoint x="2205.2" y="365" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="eulc7c2rBjiJQOqluh6I-63" edge="1" parent="1" source="eulc7c2rBjiJQOqluh6I-1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.3;endArrow=classic;endFill=1;endSize=6;startArrow=none;fontFamily=Helvetica;fontSize=14;fontStyle=0;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" target="eulc7c2rBjiJQOqluh6I-7" value="Suspicious Submission Audit Queue">
+          <mxGeometry relative="1" x="-0.23" as="geometry">
+            <Array as="points">
+              <mxPoint x="1371" y="390" />
+              <mxPoint x="2234.8" y="390" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="eulc7c2rBjiJQOqluh6I-64" edge="1" parent="1" source="eulc7c2rBjiJQOqluh6I-1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.3;endArrow=classic;endFill=1;endSize=6;startArrow=none;fontFamily=Helvetica;fontSize=14;fontStyle=0;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" target="eulc7c2rBjiJQOqluh6I-7" value="Candidate Exam Audio Stream">
+          <mxGeometry relative="1" x="-0.2457" as="geometry">
+            <Array as="points">
+              <mxPoint x="1386" y="415" />
+              <mxPoint x="2262.8" y="415" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="eulc7c2rBjiJQOqluh6I-65" edge="1" parent="1" source="eulc7c2rBjiJQOqluh6I-1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.3;endArrow=classic;endFill=1;endSize=6;startArrow=none;fontFamily=Helvetica;fontSize=14;fontStyle=0;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" target="eulc7c2rBjiJQOqluh6I-7" value="Assigned Grade Appeal Notification">
+          <mxGeometry relative="1" x="-0.2624" as="geometry">
+            <Array as="points">
+              <mxPoint x="1401" y="440" />
+              <mxPoint x="2292.4" y="440" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="eulc7c2rBjiJQOqluh6I-66" edge="1" parent="1" source="eulc7c2rBjiJQOqluh6I-1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.3;endArrow=classic;endFill=1;endSize=6;startArrow=none;fontFamily=Helvetica;fontSize=14;fontStyle=0;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" target="eulc7c2rBjiJQOqluh6I-7" value="Class Learning Performance Analytics">
+          <mxGeometry relative="1" x="-0.2748" as="geometry">
+            <Array as="points">
+              <mxPoint x="1416" y="465" />
+              <mxPoint x="2319.6" y="465" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="eulc7c2rBjiJQOqluh6I-67" edge="1" parent="1" source="eulc7c2rBjiJQOqluh6I-8" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.3;endArrow=classic;endFill=1;endSize=6;startArrow=none;fontFamily=Helvetica;fontSize=14;fontStyle=0;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;entryX=0.908;entryY=0.205;entryDx=0;entryDy=0;entryPerimeter=0;" target="eulc7c2rBjiJQOqluh6I-1" value="Official Exam Session Setup">
+          <mxGeometry relative="1" x="-0.0904" as="geometry">
+            <mxPoint as="offset" />
+            <Array as="points">
+              <mxPoint x="1506.5" y="615.3000000000002" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="eulc7c2rBjiJQOqluh6I-68" edge="1" parent="1" source="eulc7c2rBjiJQOqluh6I-8" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.3;endArrow=classic;endFill=1;startArrow=none;fontFamily=Helvetica;fontSize=14;fontStyle=0;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;curved=0;entryX=0.87;entryY=0.162;entryDx=0;entryDy=0;entryPerimeter=0;" target="eulc7c2rBjiJQOqluh6I-1" value="Candidate Roster and Proctor Assignment">
+          <mxGeometry relative="1" x="-0.2574" as="geometry">
+            <mxPoint as="offset" />
+            <Array as="points">
+              <mxPoint x="1478.1999999999998" y="554.5999999999999" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="eulc7c2rBjiJQOqluh6I-69" edge="1" parent="1" source="eulc7c2rBjiJQOqluh6I-8" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.3;endArrow=classic;endFill=1;endSize=6;startArrow=none;fontFamily=Helvetica;fontSize=14;fontStyle=0;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;entryX=0.883;entryY=0.175;entryDx=0;entryDy=0;entryPerimeter=0;" target="eulc7c2rBjiJQOqluh6I-1" value="Official Exam Set Publication">
+          <mxGeometry relative="1" x="-0.2411" as="geometry">
+            <mxPoint as="offset" />
+            <Array as="points">
+              <mxPoint x="1487.8000000000002" y="573.8000000000002" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="eulc7c2rBjiJQOqluh6I-70" edge="1" parent="1" source="eulc7c2rBjiJQOqluh6I-8" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.3;endArrow=classic;endFill=1;endSize=6;startArrow=none;fontFamily=Helvetica;fontSize=14;fontStyle=0;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" target="eulc7c2rBjiJQOqluh6I-1" value="One-Way Lock Grade Publication Command">
+          <mxGeometry relative="1" x="-0.2259" y="-2" as="geometry">
+            <mxPoint as="offset" />
+            <Array as="points">
+              <mxPoint x="1468.3000000000002" y="537.9000000000001" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="eulc7c2rBjiJQOqluh6I-71" edge="1" parent="1" source="eulc7c2rBjiJQOqluh6I-8" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.3;endArrow=classic;endFill=1;endSize=6;startArrow=none;fontFamily=Helvetica;fontSize=14;fontStyle=0;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;align=center;verticalAlign=middle;curved=0;" target="eulc7c2rBjiJQOqluh6I-1" value="Appeal Regrade Lecturer Assignment">
+          <mxGeometry relative="1" x="-0.2636" as="geometry">
+            <mxPoint as="offset" />
+            <Array as="points">
+              <mxPoint x="1453.1999999999998" y="519" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="eulc7c2rBjiJQOqluh6I-72" edge="1" parent="1" source="eulc7c2rBjiJQOqluh6I-8" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.3;endArrow=classic;endFill=1;endSize=6;startArrow=none;fontFamily=Helvetica;fontSize=14;fontStyle=0;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;entryX=0.894;entryY=0.19;entryDx=0;entryDy=0;entryPerimeter=0;" target="eulc7c2rBjiJQOqluh6I-1" value="Final Appeal Resolution Approval">
+          <mxGeometry relative="1" x="-0.2056" as="geometry">
+            <mxPoint as="offset" />
+            <Array as="points">
+              <mxPoint x="1496" y="596" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="eulc7c2rBjiJQOqluh6I-73" edge="1" parent="1" source="eulc7c2rBjiJQOqluh6I-8" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.3;endArrow=classic;endFill=1;endSize=6;startArrow=none;fontFamily=Helvetica;fontSize=14;fontStyle=0;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" target="eulc7c2rBjiJQOqluh6I-1" value="Exam DLQ Task Replay Command">
+          <mxGeometry relative="1" x="-0.2711" as="geometry">
+            <mxPoint as="offset" />
+            <Array as="points">
+              <mxPoint x="1437.1999999999998" y="500" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="eulc7c2rBjiJQOqluh6I-74" edge="1" parent="1" source="eulc7c2rBjiJQOqluh6I-1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.3;endArrow=classic;endFill=1;endSize=6;startArrow=none;fontFamily=Helvetica;fontSize=14;fontStyle=0;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" target="eulc7c2rBjiJQOqluh6I-8" value="Shift Candidate Submission Roster">
+          <mxGeometry relative="1" x="-0.1073" y="2" as="geometry">
+            <mxPoint as="offset" />
+            <Array as="points">
+              <mxPoint x="2250.8" y="811.6999999999998" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="eulc7c2rBjiJQOqluh6I-75" edge="1" parent="1" source="eulc7c2rBjiJQOqluh6I-1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.3;endArrow=classic;endFill=1;endSize=6;startArrow=none;fontFamily=Helvetica;fontSize=14;fontStyle=0;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;curved=0;" target="eulc7c2rBjiJQOqluh6I-8" value="Incoming Grade Appeals Queue">
+          <mxGeometry relative="1" x="-0.197" as="geometry">
+            <mxPoint as="offset" />
+            <Array as="points">
+              <mxPoint x="2230.8" y="788.3000000000002" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="eulc7c2rBjiJQOqluh6I-76" edge="1" parent="1" source="eulc7c2rBjiJQOqluh6I-1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.3;endArrow=classic;endFill=1;endSize=6;startArrow=none;fontFamily=Helvetica;fontSize=14;fontStyle=0;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" target="eulc7c2rBjiJQOqluh6I-8" value="Official Exam Failed Grading Tasks">
+          <mxGeometry relative="1" x="-0.1869" as="geometry">
+            <mxPoint as="offset" />
+            <Array as="points">
+              <mxPoint x="2208.4" y="764.4000000000001" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="eulc7c2rBjiJQOqluh6I-77" edge="1" parent="1" source="eulc7c2rBjiJQOqluh6I-1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.3;endArrow=classic;endFill=1;endSize=6;startArrow=none;fontFamily=Helvetica;fontSize=14;fontStyle=0;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;align=center;verticalAlign=middle;" target="eulc7c2rBjiJQOqluh6I-8" value="Consolidated Grade Sheet Spreadsheet">
+          <mxGeometry relative="1" x="-0.0107" as="geometry">
+            <mxPoint as="offset" />
+            <Array as="points">
+              <mxPoint x="2164.6" y="718.0999999999999" />
+            </Array>
+            <mxPoint x="2076.86" y="674.2600000000002" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="eulc7c2rBjiJQOqluh6I-78" edge="1" parent="1" source="eulc7c2rBjiJQOqluh6I-1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.3;endArrow=classic;endFill=1;endSize=6;startArrow=none;fontFamily=Helvetica;fontSize=14;fontStyle=0;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" target="eulc7c2rBjiJQOqluh6I-8" value="Digitally Signed Examination Report">
+          <mxGeometry relative="1" x="-0.0954" as="geometry">
+            <mxPoint as="offset" />
+            <Array as="points">
+              <mxPoint x="2188.1" y="741.5999999999999" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="eulc7c2rBjiJQOqluh6I-79" edge="1" parent="1" source="eulc7c2rBjiJQOqluh6I-9" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.3;endArrow=classic;endFill=1;endSize=6;startArrow=none;fontFamily=Helvetica;fontSize=14;fontStyle=0;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" target="eulc7c2rBjiJQOqluh6I-1" value="Seat Attendance Verification Record">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1758.4499999999998" y="900" />
+              <mxPoint x="1758.4499999999998" y="900" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="eulc7c2rBjiJQOqluh6I-80" edge="1" parent="1" source="eulc7c2rBjiJQOqluh6I-9" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.3;endArrow=classic;endFill=1;endSize=6;startArrow=none;fontFamily=Helvetica;fontSize=14;fontStyle=0;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;exitX=0;exitY=0.89;exitDx=0;exitDy=0;exitPerimeter=0;" target="eulc7c2rBjiJQOqluh6I-1" value="Lab Kiosk Violation Incident Report">
+          <mxGeometry relative="1" x="-0.0259" y="1" as="geometry">
+            <mxPoint as="offset" />
+            <Array as="points">
+              <mxPoint x="1721.02" y="919.3000000000002" />
+              <mxPoint x="1721.02" y="919.3000000000002" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="eulc7c2rBjiJQOqluh6I-81" edge="1" parent="1" source="eulc7c2rBjiJQOqluh6I-1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.3;endArrow=classic;endFill=1;endSize=6;startArrow=none;fontFamily=Helvetica;fontSize=14;fontStyle=0;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" target="eulc7c2rBjiJQOqluh6I-9" value="Shift Candidate Seat Assignment List">
+          <mxGeometry relative="1" x="-0.0014" as="geometry">
+            <mxPoint as="offset" />
+            <Array as="points">
+              <mxPoint x="1763.0900000000001" y="874.4899999999998" />
+              <mxPoint x="1763.0900000000001" y="874.4899999999998" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="eulc7c2rBjiJQOqluh6I-82" edge="1" parent="1" source="eulc7c2rBjiJQOqluh6I-1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.3;endArrow=classic;endFill=1;endSize=6;startArrow=none;fontFamily=Helvetica;fontSize=14;fontStyle=0;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" target="eulc7c2rBjiJQOqluh6I-9" value="Real-time Kiosk Violation Alert">
+          <mxGeometry relative="1" x="0.0009" as="geometry">
+            <mxPoint as="offset" />
+            <Array as="points">
+              <mxPoint x="1775.8400000000001" y="851.3000000000002" />
+              <mxPoint x="1775.8400000000001" y="851.3000000000002" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="eulc7c2rBjiJQOqluh6I-83" edge="1" parent="1" source="eulc7c2rBjiJQOqluh6I-1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.3;endArrow=classic;endFill=1;endSize=6;startArrow=none;fontFamily=Helvetica;fontSize=14;fontStyle=0;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" target="eulc7c2rBjiJQOqluh6I-10" value="CLO Context for Question Generation">
+          <mxGeometry relative="1" x="0.0017" y="2" as="geometry">
+            <mxPoint as="offset" />
+            <Array as="points">
+              <mxPoint x="1762.98" y="980.0500000000002" />
+              <mxPoint x="1762.98" y="980.0500000000002" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="eulc7c2rBjiJQOqluh6I-84" edge="1" parent="1" source="eulc7c2rBjiJQOqluh6I-1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.3;endArrow=classic;endFill=1;endSize=6;startArrow=none;fontFamily=Helvetica;fontSize=14;fontStyle=0;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" target="eulc7c2rBjiJQOqluh6I-10" value="Dialogue Context for Follow-up Question">
+          <mxGeometry relative="1" x="-0.0021" as="geometry">
+            <mxPoint as="offset" />
+            <Array as="points">
+              <mxPoint x="1767.3000000000002" y="1000.5" />
+              <mxPoint x="1767.3000000000002" y="1000.5" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="eulc7c2rBjiJQOqluh6I-85" edge="1" parent="1" source="eulc7c2rBjiJQOqluh6I-1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.3;endArrow=classic;endFill=1;endSize=6;startArrow=none;fontFamily=Helvetica;fontSize=14;fontStyle=0;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" target="eulc7c2rBjiJQOqluh6I-10" value="Exam Submission with Rubric for Grading">
+          <mxGeometry relative="1" x="0.0138" as="geometry">
+            <Array as="points">
+              <mxPoint x="1956.15" y="1021.02" />
+              <mxPoint x="1956.15" y="1021.02" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="eulc7c2rBjiJQOqluh6I-86" edge="1" parent="1" source="eulc7c2rBjiJQOqluh6I-10" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.3;endArrow=classic;endFill=1;endSize=6;startArrow=none;fontFamily=Helvetica;fontSize=14;fontStyle=0;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" target="eulc7c2rBjiJQOqluh6I-1" value="Question Package with Ten Point Rubric">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="2153" y="1072.6999999999998" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="eulc7c2rBjiJQOqluh6I-87" edge="1" parent="1" source="eulc7c2rBjiJQOqluh6I-10" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.3;endArrow=classic;endFill=1;endSize=6;startArrow=none;fontFamily=Helvetica;fontSize=14;fontStyle=0;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" target="eulc7c2rBjiJQOqluh6I-1" value="Contextual Adaptive Follow-up Question">
+          <mxGeometry relative="1" x="0.0414" as="geometry">
+            <Array as="points">
+              <mxPoint x="2177.2" y="1098.1" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="eulc7c2rBjiJQOqluh6I-88" edge="1" parent="1" source="eulc7c2rBjiJQOqluh6I-10" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.3;endArrow=classic;endFill=1;endSize=6;startArrow=none;fontFamily=Helvetica;fontSize=14;fontStyle=0;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" target="eulc7c2rBjiJQOqluh6I-1" value="Criterion Scores and Grading Confidence">
+          <mxGeometry relative="1" x="0.096" as="geometry">
+            <Array as="points">
+              <mxPoint x="2225.1" y="1122.5" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="eulc7c2rBjiJQOqluh6I-89" edge="1" parent="1" source="eulc7c2rBjiJQOqluh6I-1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.3;endArrow=classic;endFill=1;endSize=6;startArrow=none;fontFamily=Helvetica;fontSize=14;fontStyle=0;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" target="eulc7c2rBjiJQOqluh6I-11" value="Exam Question Text and Rubric Feedback">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1710.29" y="1166.3899999999999" />
+              <mxPoint x="1710.29" y="1166.3899999999999" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="eulc7c2rBjiJQOqluh6I-90" edge="1" parent="1" source="eulc7c2rBjiJQOqluh6I-11" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.3;endArrow=classic;endFill=1;endSize=6;startArrow=none;fontFamily=Helvetica;fontSize=14;fontStyle=0;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" target="eulc7c2rBjiJQOqluh6I-1" value="Synthesized Speech Audio Stream">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1705.4099999999999" y="1193.71" />
+              <mxPoint x="1705.4099999999999" y="1193.71" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="eulc7c2rBjiJQOqluh6I-91" edge="1" parent="1" source="eulc7c2rBjiJQOqluh6I-1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.3;endArrow=classic;endFill=1;endSize=6;startArrow=none;fontFamily=Helvetica;fontSize=14;fontStyle=0;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" target="eulc7c2rBjiJQOqluh6I-12" value="Candidate Spoken Audio Recording">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1666.69" y="1275.38" />
+              <mxPoint x="1666.69" y="1275.38" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="eulc7c2rBjiJQOqluh6I-92" edge="1" parent="1" source="eulc7c2rBjiJQOqluh6I-12" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.3;endArrow=classic;endFill=1;endSize=6;startArrow=none;fontFamily=Helvetica;fontSize=14;fontStyle=0;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" target="eulc7c2rBjiJQOqluh6I-1" value="Timestamped Audio Speech Transcript">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1771.7600000000002" y="1240.54" />
+              <mxPoint x="1771.7600000000002" y="1240.54" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

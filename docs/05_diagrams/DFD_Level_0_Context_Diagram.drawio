@@ -1,0 +1,552 @@
+<?xml version="1.0" encoding="utf-8"?>
+<mxfile host="Electron" agent="Mozilla/5.0">
+  <diagram id="FA26SE166_DFD_Level_0_Context_Diagram" name="DFD Level 0 - Context Diagram (Oral Exam System)">
+    <mxGraphModel dx="1600" dy="1000" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="2500" pageHeight="1600" math="0" shadow="0">
+      <root>
+        <mxCell id="0"/>
+        <mxCell id="1" parent="0"/>
+        <mxCell id="header_banner" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#000000;strokeWidth=1.5;fontColor=#000000;fontFamily=Helvetica;fontSize=16;fontStyle=1;align=center;verticalAlign=middle;" value="FIGURE: DFD LEVEL 0 — CONTEXT DIAGRAM (SƠ ĐỒ NGỮ CẢNH HỆ THỐNG TOÀN DIỆN)&#xa;HỆ THỐNG LUYỆN THI &amp; ĐÁNH GIÁ VẤN ĐÁP BẰNG LLM CHO NGÀNH KỸ THUẬT PHẦN MỀM (FA26SE166)" vertex="1">
+          <mxGeometry x="200" y="30" width="2100" height="60" as="geometry"/>
+        </mxCell>
+        <mxCell id="centerline_top" parent="1" style="endArrow=none;dashed=1;html=1;rounded=0;strokeColor=#999999;strokeWidth=1.5;" value="" edge="1">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="1250" y="100" as="sourcePoint"/>
+            <mxPoint x="1250" y="560" as="targetPoint"/>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="centerline_bottom" parent="1" style="endArrow=none;dashed=1;html=1;rounded=0;strokeColor=#999999;strokeWidth=1.5;" value="" edge="1">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="1250" y="1080" as="sourcePoint"/>
+            <mxPoint x="1250" y="1530" as="targetPoint"/>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="proc_0" parent="1" style="ellipse;whiteSpace=wrap;html=1;aspect=fixed;fillColor=#ffffff;strokeColor=#000000;strokeWidth=2.2;fontColor=#000000;fontFamily=Helvetica;fontSize=28;fontStyle=1;align=center;verticalAlign=middle;" value="Oral Exam System" vertex="1">
+          <mxGeometry x="990" y="560" width="520" height="520" as="geometry"/>
+        </mxCell>
+        <mxCell id="proc_0_sub" parent="1" style="text;html=1;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;fontFamily=Helvetica;fontSize=11;fontColor=#555555;fontStyle=2;whiteSpace=wrap;" value="«Process 0 — System Boundary»&#xa;.NET 8 Clean Architecture &amp; React 19" vertex="1">
+          <mxGeometry x="1070" y="870" width="360" height="35" as="geometry"/>
+        </mxCell>
+        <mxCell id="act_student" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#000000;strokeWidth=1.5;fontColor=#000000;fontFamily=Helvetica;fontSize=14;fontStyle=1;align=center;verticalAlign=middle;" value="Student" vertex="1">
+          <mxGeometry x="510" y="480" width="240" height="220" as="geometry"/>
+        </mxCell>
+        <mxCell id="act_admin" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#000000;strokeWidth=1.5;fontColor=#000000;fontFamily=Helvetica;fontSize=14;fontStyle=1;align=center;verticalAlign=middle;" value="System Administrator" vertex="1">
+          <mxGeometry x="510" y="730" width="240" height="140" as="geometry"/>
+        </mxCell>
+        <mxCell id="act_dept_head" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#000000;strokeWidth=1.5;fontColor=#000000;fontFamily=Helvetica;fontSize=14;fontStyle=1;align=center;verticalAlign=middle;" value="Department Head" vertex="1">
+          <mxGeometry x="510" y="900" width="240" height="140" as="geometry"/>
+        </mxCell>
+        <mxCell id="ext_cloudflare_r2" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#000000;strokeWidth=1.5;fontColor=#000000;fontFamily=Helvetica;fontSize=14;fontStyle=1;align=center;verticalAlign=middle;" value="Cloudflare R2 Storage" vertex="1">
+          <mxGeometry x="510" y="1070" width="240" height="75" as="geometry"/>
+        </mxCell>
+        <mxCell id="act_lecturer" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#000000;strokeWidth=1.5;fontColor=#000000;fontFamily=Helvetica;fontSize=14;fontStyle=1;align=center;verticalAlign=middle;" value="Lecturer" vertex="1">
+          <mxGeometry x="1750" y="480" width="240" height="180" as="geometry"/>
+        </mxCell>
+        <mxCell id="act_exam_officer" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#000000;strokeWidth=1.5;fontColor=#000000;fontFamily=Helvetica;fontSize=14;fontStyle=1;align=center;verticalAlign=middle;" value="Examination Officer" vertex="1">
+          <mxGeometry x="1750" y="690" width="240" height="155" as="geometry"/>
+        </mxCell>
+        <mxCell id="act_proctor" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#000000;strokeWidth=1.5;fontColor=#000000;fontFamily=Helvetica;fontSize=14;fontStyle=1;align=center;verticalAlign=middle;" value="Proctor" vertex="1">
+          <mxGeometry x="1750" y="875" width="240" height="85" as="geometry"/>
+        </mxCell>
+        <mxCell id="ext_llm_api" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#000000;strokeWidth=1.5;fontColor=#000000;fontFamily=Helvetica;fontSize=14;fontStyle=1;align=center;verticalAlign=middle;" value="LLM API (Gemini)" vertex="1">
+          <mxGeometry x="1750" y="985" width="240" height="150" as="geometry"/>
+        </mxCell>
+        <mxCell id="ext_tts_service" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#000000;strokeWidth=1.5;fontColor=#000000;fontFamily=Helvetica;fontSize=14;fontStyle=1;align=center;verticalAlign=middle;" value="TTS Service (Text-To-Speech)" vertex="1">
+          <mxGeometry x="1750" y="1160" width="240" height="60" as="geometry"/>
+        </mxCell>
+        <mxCell id="ext_google_oauth" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#000000;strokeWidth=1.5;fontColor=#000000;fontFamily=Helvetica;fontSize=14;fontStyle=1;align=center;verticalAlign=middle;" value="Google OAuth" vertex="1">
+          <mxGeometry x="1750" y="1245" width="240" height="50" as="geometry"/>
+        </mxCell>
+        <mxCell id="ext_whisper_stt" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#000000;strokeWidth=1.5;fontColor=#000000;fontFamily=Helvetica;fontSize=14;fontStyle=1;align=center;verticalAlign=middle;" value="Whisper STT" vertex="1">
+          <mxGeometry x="1750" y="1320" width="240" height="55" as="geometry"/>
+        </mxCell>
+        <mxCell id="fl_stu_top_1" parent="1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.2;endArrow=classic;endFill=1;endSize=5;fontFamily=Helvetica;fontSize=9.5;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" value="Practice &amp; Mock Exam Session Requests (MF-01/02)" edge="1" source="act_student" target="proc_0">
+          <mxGeometry relative="1" as="geometry" x="-0.10">
+            <Array as="points">
+              <mxPoint x="570" y="480"/>
+              <mxPoint x="570" y="380"/>
+              <mxPoint x="1210" y="380"/>
+              <mxPoint x="1210" y="563"/>
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="fl_stu_top_2" parent="1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.2;endArrow=classic;endFill=1;endSize=5;fontFamily=Helvetica;fontSize=9.5;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" value="Class &amp; In-Class Shift Join (Password &amp; TOTP 5m — MF-05)" edge="1" source="act_student" target="proc_0">
+          <mxGeometry relative="1" as="geometry" x="-0.10">
+            <Array as="points">
+              <mxPoint x="630" y="480"/>
+              <mxPoint x="630" y="420"/>
+              <mxPoint x="1170" y="420"/>
+              <mxPoint x="1170" y="573"/>
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="fl_stu_top_3" parent="1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.2;endArrow=classic;endFill=1;endSize=5;fontFamily=Helvetica;fontSize=9.5;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" value="Grade Appeal Requests &amp; Score Acknowledgement (MF-04)" edge="1" source="act_student" target="proc_0">
+          <mxGeometry relative="1" as="geometry" x="-0.10">
+            <Array as="points">
+              <mxPoint x="690" y="480"/>
+              <mxPoint x="690" y="460"/>
+              <mxPoint x="1130" y="460"/>
+              <mxPoint x="1130" y="589"/>
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="fl_lec_top_1" parent="1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.2;endArrow=classic;endFill=1;endSize=5;fontFamily=Helvetica;fontSize=9.5;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" value="Question &amp; Rubric Payloads (Draft/Manual, &lt;=5MB Diagram — MF-03)" edge="1" source="act_lecturer" target="proc_0">
+          <mxGeometry relative="1" as="geometry" x="-0.10">
+            <Array as="points">
+              <mxPoint x="1930" y="480"/>
+              <mxPoint x="1930" y="380"/>
+              <mxPoint x="1290" y="380"/>
+              <mxPoint x="1290" y="563"/>
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="fl_lec_top_2" parent="1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.2;endArrow=classic;endFill=1;endSize=5;fontFamily=Helvetica;fontSize=9.5;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" value="Class Setup &amp; In-Class Shift Lifecycle (TOTP 5m, Follow-up 1-5, Finalize)" edge="1" source="act_lecturer" target="proc_0">
+          <mxGeometry relative="1" as="geometry" x="-0.10">
+            <Array as="points">
+              <mxPoint x="1870" y="480"/>
+              <mxPoint x="1870" y="420"/>
+              <mxPoint x="1330" y="420"/>
+              <mxPoint x="1330" y="573"/>
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="fl_lec_top_3" parent="1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.2;endArrow=classic;endFill=1;endSize=5;fontFamily=Helvetica;fontSize=9.5;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" value="Score Override Reasons (MF-04) &amp; Independent Appeal Regrading" edge="1" source="act_lecturer" target="proc_0">
+          <mxGeometry relative="1" as="geometry" x="-0.10">
+            <Array as="points">
+              <mxPoint x="1810" y="480"/>
+              <mxPoint x="1810" y="460"/>
+              <mxPoint x="1370" y="460"/>
+              <mxPoint x="1370" y="589"/>
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="fl_stu_h1" parent="1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.2;endArrow=classic;endFill=1;endSize=5;fontFamily=Helvetica;fontSize=9.5;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" value="Answer Audio Stream (Kiosk STT_MSSV.webm — MF-04)" edge="1" source="act_student" target="proc_0">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="750" y="500"/>
+              <mxPoint x="870" y="500"/>
+              <mxPoint x="870" y="575"/>
+              <mxPoint x="1163" y="575"/>
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="fl_stu_h2" parent="1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.2;endArrow=classic;endFill=1;endSize=5;fontFamily=Helvetica;fontSize=9.5;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" value="Answer Text Submission (Edited Transcripts — MF-01/02/05)" edge="1" source="act_student" target="proc_0">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="750" y="525"/>
+              <mxPoint x="870" y="525"/>
+              <mxPoint x="870" y="595"/>
+              <mxPoint x="1120" y="595"/>
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="fl_stu_h3" parent="1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.2;endArrow=classic;endFill=1;endSize=5;fontFamily=Helvetica;fontSize=9.5;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" value="Assigned Exam Questions (Official &amp; Practice Question Bank)" edge="1" source="proc_0" target="act_student">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1090" y="615"/>
+              <mxPoint x="870" y="615"/>
+              <mxPoint x="870" y="550"/>
+              <mxPoint x="750" y="550"/>
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="fl_stu_h4" parent="1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.2;endArrow=classic;endFill=1;endSize=5;fontFamily=Helvetica;fontSize=9.5;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" value="Adaptive Follow-up Questions (Contextual Deep-Dive Inquiries)" edge="1" source="proc_0" target="act_student">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1067" y="635"/>
+              <mxPoint x="870" y="635"/>
+              <mxPoint x="870" y="575"/>
+              <mxPoint x="750" y="575"/>
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="fl_stu_h5" parent="1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.2;endArrow=classic;endFill=1;endSize=5;fontFamily=Helvetica;fontSize=9.5;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" value="Speech Transcripts, Instant Scorecards &amp; Feedback (Zero-R2)" edge="1" source="proc_0" target="act_student">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1049" y="655"/>
+              <mxPoint x="870" y="655"/>
+              <mxPoint x="870" y="600"/>
+              <mxPoint x="750" y="600"/>
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="fl_stu_h6" parent="1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.2;endArrow=classic;endFill=1;endSize=5;fontFamily=Helvetica;fontSize=9.5;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" value="Real-Time Shift Scoreboard &amp; Graded Feedback (MF-05)" edge="1" source="proc_0" target="act_student">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1034" y="675"/>
+              <mxPoint x="870" y="675"/>
+              <mxPoint x="870" y="625"/>
+              <mxPoint x="750" y="625"/>
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="fl_stu_h7" parent="1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.2;endArrow=classic;endFill=1;endSize=5;fontFamily=Helvetica;fontSize=9.5;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" value="Official Published Grades (One-Way Lock) &amp; Appeal Decisions" edge="1" source="proc_0" target="act_student">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1022" y="695"/>
+              <mxPoint x="870" y="695"/>
+              <mxPoint x="870" y="650"/>
+              <mxPoint x="750" y="650"/>
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="fl_stu_h8" parent="1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.2;endArrow=classic;endFill=1;endSize=5;fontFamily=Helvetica;fontSize=9.5;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" value="Practice &amp; Mock Exam History Request (FE-02)" edge="1" source="act_student" target="proc_0">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="750" y="675"/>
+              <mxPoint x="870" y="675"/>
+              <mxPoint x="870" y="715"/>
+              <mxPoint x="1012" y="715"/>
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="fl_stu_h9" parent="1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.2;endArrow=classic;endFill=1;endSize=5;fontFamily=Helvetica;fontSize=9.5;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" value="Historical Exam Attempts, CLO Breakdowns &amp; Rubric Logs" edge="1" source="proc_0" target="act_student">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1004" y="735"/>
+              <mxPoint x="870" y="735"/>
+              <mxPoint x="870" y="695"/>
+              <mxPoint x="750" y="695"/>
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="fl_lec_h1" parent="1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.2;endArrow=classic;endFill=1;endSize=5;fontFamily=Helvetica;fontSize=9.5;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" value="AI Generated Question &amp; Rubric Suggestions (MF-03)" edge="1" source="proc_0" target="act_lecturer">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1337" y="575"/>
+              <mxPoint x="1630" y="575"/>
+              <mxPoint x="1630" y="505"/>
+              <mxPoint x="1750" y="505"/>
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="fl_lec_h2" parent="1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.2;endArrow=classic;endFill=1;endSize=5;fontFamily=Helvetica;fontSize=9.5;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" value="AI-Graded Submissions &amp; Audio Streams for Evidence Audit (MF-04)" edge="1" source="proc_0" target="act_lecturer">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1380" y="595"/>
+              <mxPoint x="1630" y="595"/>
+              <mxPoint x="1630" y="535"/>
+              <mxPoint x="1750" y="535"/>
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="fl_lec_h3" parent="1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.2;endArrow=classic;endFill=1;endSize=5;fontFamily=Helvetica;fontSize=9.5;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" value="Audio Playback Stream Request (Waveform Player 1.0x - 1.5x)" edge="1" source="act_lecturer" target="proc_0">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1750" y="565"/>
+              <mxPoint x="1630" y="565"/>
+              <mxPoint x="1630" y="615"/>
+              <mxPoint x="1410" y="615"/>
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="fl_lec_h4" parent="1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.2;endArrow=classic;endFill=1;endSize=5;fontFamily=Helvetica;fontSize=9.5;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" value="In-Class Shift Live Progress &amp; Candidate Scores (MF-05)" edge="1" source="proc_0" target="act_lecturer">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1433" y="635"/>
+              <mxPoint x="1630" y="635"/>
+              <mxPoint x="1630" y="595"/>
+              <mxPoint x="1750" y="595"/>
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="fl_lec_h5" parent="1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.2;endArrow=classic;endFill=1;endSize=5;fontFamily=Helvetica;fontSize=9.5;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" value="Assigned Independent Appeal Queue (&lt;= 24 exams/lecturer)" edge="1" source="proc_0" target="act_lecturer">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1451" y="655"/>
+              <mxPoint x="1630" y="655"/>
+              <mxPoint x="1630" y="625"/>
+              <mxPoint x="1750" y="625"/>
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="fl_adm_h1" parent="1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.2;endArrow=classic;endFill=1;endSize=5;fontFamily=Helvetica;fontSize=9.5;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" value="System Config, AI Settings &amp; Mock Exam Quotas (max_mock_exams_per_day)" edge="1" source="act_admin" target="proc_0">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="750" y="745"/>
+              <mxPoint x="1001" y="745"/>
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="fl_adm_h2" parent="1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.2;endArrow=classic;endFill=1;endSize=5;fontFamily=Helvetica;fontSize=9.5;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" value="User Account Provisioning &amp; RBAC 6 Roles Mapping (mustChangePassword=true)" edge="1" source="act_admin" target="proc_0">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="750" y="770"/>
+              <mxPoint x="995" y="770"/>
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="fl_adm_h3" parent="1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.2;endArrow=classic;endFill=1;endSize=5;fontFamily=Helvetica;fontSize=9.5;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" value="Curriculum Hierarchy: Semesters, Courses &amp; Dept Head Assignments" edge="1" source="act_admin" target="proc_0">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="750" y="795"/>
+              <mxPoint x="991" y="795"/>
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="fl_adm_h4" parent="1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.2;endArrow=classic;endFill=1;endSize=5;fontFamily=Helvetica;fontSize=9.5;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" value="Practice &amp; Mock DLQ Monitoring &amp; Replay Commands (MF-01/02 Only)" edge="1" source="act_admin" target="proc_0">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="750" y="820"/>
+              <mxPoint x="990" y="820"/>
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="fl_adm_h5" parent="1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.2;endArrow=classic;endFill=1;endSize=5;fontFamily=Helvetica;fontSize=9.5;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" value="System Security Logs, Audit Trail &amp; System Notification Feeds" edge="1" source="proc_0" target="act_admin">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="991" y="845"/>
+              <mxPoint x="750" y="845"/>
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="fl_exo_h1" parent="1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.2;endArrow=classic;endFill=1;endSize=5;fontFamily=Helvetica;fontSize=9.5;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" value="Official Exam Shift Setup, Candidate Rosters &amp; Exam Publish" edge="1" source="act_exam_officer" target="proc_0">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1750" y="705"/>
+              <mxPoint x="1483" y="705"/>
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="fl_exo_h2" parent="1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.2;endArrow=classic;endFill=1;endSize=5;fontFamily=Helvetica;fontSize=9.5;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" value="Official Grade Publication Command (One-Way Lock is_locked=true)" edge="1" source="act_exam_officer" target="proc_0">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1750" y="730"/>
+              <mxPoint x="1494" y="730"/>
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="fl_exo_h3" parent="1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.2;endArrow=classic;endFill=1;endSize=5;fontFamily=Helvetica;fontSize=9.5;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" value="Independent Appeal Allocation (&lt;= 24/Lecturer) &amp; Final Approval Decision" edge="1" source="act_exam_officer" target="proc_0">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1750" y="755"/>
+              <mxPoint x="1502" y="755"/>
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="fl_exo_h4" parent="1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.2;endArrow=classic;endFill=1;endSize=5;fontFamily=Helvetica;fontSize=9.5;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" value="Official Exam DLQ Monitoring &amp; Manual Replay Commands (MF-04)" edge="1" source="act_exam_officer" target="proc_0">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1750" y="780"/>
+              <mxPoint x="1507" y="780"/>
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="fl_exo_h5" parent="1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.2;endArrow=classic;endFill=1;endSize=5;fontFamily=Helvetica;fontSize=9.5;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" value="Official Signed Grade Reports (.xlsx / PDF) &amp; Shift Audit Logs" edge="1" source="proc_0" target="act_exam_officer">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1510" y="805"/>
+              <mxPoint x="1750" y="805"/>
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="fl_exo_h6" parent="1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.2;endArrow=classic;endFill=1;endSize=5;fontFamily=Helvetica;fontSize=9.5;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" value="Student Appeal Requests Queue &amp; Handed-Over Exam Packages" edge="1" source="proc_0" target="act_exam_officer">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1510" y="830"/>
+              <mxPoint x="1750" y="830"/>
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="fl_dpt_h1" parent="1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.2;endArrow=classic;endFill=1;endSize=5;fontFamily=Helvetica;fontSize=9.5;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" value="Question Approval Decisions &amp; Handover to Exam Office (APPROVED / HANDED_OVER)" edge="1" source="act_dept_head" target="proc_0">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="750" y="915"/>
+              <mxPoint x="1008" y="915"/>
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="fl_dpt_h2" parent="1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.2;endArrow=classic;endFill=1;endSize=5;fontFamily=Helvetica;fontSize=9.5;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" value="Official Exam Follow-up Config (has_follow_up 1-5), CLOs 3NF &amp; Assignments" edge="1" source="act_dept_head" target="proc_0">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="750" y="940"/>
+              <mxPoint x="1019" y="940"/>
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="fl_dpt_h3" parent="1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.2;endArrow=classic;endFill=1;endSize=5;fontFamily=Helvetica;fontSize=9.5;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" value="Exam Structure Matrix, Bloom Levels &amp; Mock Exam Duration (MF-02)" edge="1" source="act_dept_head" target="proc_0">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="750" y="965"/>
+              <mxPoint x="1034" y="965"/>
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="fl_dpt_h4" parent="1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.2;endArrow=classic;endFill=1;endSize=5;fontFamily=Helvetica;fontSize=9.5;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" value="Pending Question Review Queue &amp; Duplication Alerts (MF-03)" edge="1" source="proc_0" target="act_dept_head">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1053" y="990"/>
+              <mxPoint x="750" y="990"/>
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="fl_dpt_h5" parent="1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.2;endArrow=classic;endFill=1;endSize=5;fontFamily=Helvetica;fontSize=9.5;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" value="Academic Analytics Reports &amp; In-App Appeal Monitoring Notifications" edge="1" source="proc_0" target="act_dept_head">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1078" y="1015"/>
+              <mxPoint x="750" y="1015"/>
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="fl_prc_h1" parent="1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.2;endArrow=classic;endFill=1;endSize=5;fontFamily=Helvetica;fontSize=9.5;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" value="Candidate Attendance &amp; Identity Verification (Seats 1-40 &amp; Student Card/CCCD)" edge="1" source="act_proctor" target="proc_0">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1750" y="890"/>
+              <mxPoint x="1500" y="890"/>
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="fl_prc_h2" parent="1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.2;endArrow=classic;endFill=1;endSize=5;fontFamily=Helvetica;fontSize=9.5;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" value="Kiosk Anti-Cheat Violation Reports (exam_anti_cheat_logs via SignalR)" edge="1" source="act_proctor" target="proc_0">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1750" y="920"/>
+              <mxPoint x="1490" y="920"/>
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="fl_prc_h3" parent="1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.2;endArrow=classic;endFill=1;endSize=5;fontFamily=Helvetica;fontSize=9.5;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" value="Assigned Shift Candidate Roster (Seats 1-40) &amp; Realtime Violation Alerts" edge="1" source="proc_0" target="act_proctor">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1475" y="950"/>
+              <mxPoint x="1750" y="950"/>
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="fl_llm_h1" parent="1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.2;endArrow=classic;endFill=1;endSize=5;fontFamily=Helvetica;fontSize=9.5;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" value="Question Generation Prompts (CLO 3NF &amp; Bloom Matrix — MF-03)" edge="1" source="proc_0" target="ext_llm_api">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1442" y="995"/>
+              <mxPoint x="1750" y="995"/>
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="fl_llm_h2" parent="1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.2;endArrow=classic;endFill=1;endSize=5;fontFamily=Helvetica;fontSize=9.5;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" value="Generated Question &amp; Rubric Packages (CoT Barem Sum = 10.0)" edge="1" source="ext_llm_api" target="proc_0">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1750" y="1020"/>
+              <mxPoint x="1416" y="1020"/>
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="fl_llm_h3" parent="1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.2;endArrow=classic;endFill=1;endSize=5;fontFamily=Helvetica;fontSize=9.5;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" value="Adaptive Follow-up Generation Prompts (Student Transcript Context)" edge="1" source="proc_0" target="ext_llm_api">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1380" y="1045"/>
+              <mxPoint x="1750" y="1045"/>
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="fl_llm_h4" parent="1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.2;endArrow=classic;endFill=1;endSize=5;fontFamily=Helvetica;fontSize=9.5;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" value="Adaptive Follow-up Question Content (Targeted In-depth Inquiry)" edge="1" source="ext_llm_api" target="proc_0">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1750" y="1070"/>
+              <mxPoint x="1321" y="1070"/>
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="fl_llm_h5" parent="1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.2;endArrow=classic;endFill=1;endSize=5;fontFamily=Helvetica;fontSize=9.5;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" value="Answer Evaluation Prompts (Transcripts, Rubrics 10.0 &amp; Multimodal Images)" edge="1" source="proc_0" target="ext_llm_api">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1361" y="1055"/>
+              <mxPoint x="1630" y="1055"/>
+              <mxPoint x="1630" y="1095"/>
+              <mxPoint x="1750" y="1095"/>
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="fl_llm_h6" parent="1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.2;endArrow=classic;endFill=1;endSize=5;fontFamily=Helvetica;fontSize=9.5;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" value="CoT Rubric Evaluation Scores, Confidence Metrics &amp; Doubt Guard Flags" edge="1" source="ext_llm_api" target="proc_0">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1750" y="1120"/>
+              <mxPoint x="1630" y="1120"/>
+              <mxPoint x="1630" y="1065"/>
+              <mxPoint x="1337" y="1065"/>
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="fl_tts_h1" parent="1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.2;endArrow=classic;endFill=1;endSize=5;fontFamily=Helvetica;fontSize=9.5;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" value="Question &amp; Feedback Text for Speech Synthesis" edge="1" source="proc_0" target="ext_tts_service">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1389" y="1040"/>
+              <mxPoint x="1650" y="1040"/>
+              <mxPoint x="1650" y="1175"/>
+              <mxPoint x="1750" y="1175"/>
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="fl_tts_h2" parent="1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.2;endArrow=classic;endFill=1;endSize=5;fontFamily=Helvetica;fontSize=9.5;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" value="Synthesized Spoken Audio Streams (Low-latency TTS)" edge="1" source="ext_tts_service" target="proc_0">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1750" y="1205"/>
+              <mxPoint x="1610" y="1205"/>
+              <mxPoint x="1610" y="1050"/>
+              <mxPoint x="1371" y="1050"/>
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="fl_oat_h1" parent="1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.2;endArrow=classic;endFill=1;endSize=5;fontFamily=Helvetica;fontSize=9.5;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" value="PKCE Token Exchange &amp; Verification Requests" edge="1" source="proc_0" target="ext_google_oauth">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1350" y="1060"/>
+              <mxPoint x="1670" y="1060"/>
+              <mxPoint x="1670" y="1255"/>
+              <mxPoint x="1750" y="1255"/>
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="fl_oat_h2" parent="1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.2;endArrow=classic;endFill=1;endSize=5;fontFamily=Helvetica;fontSize=9.5;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" value="Verified ID Tokens &amp; User Identity Profile Claims" edge="1" source="ext_google_oauth" target="proc_0">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1750" y="1280"/>
+              <mxPoint x="1630" y="1280"/>
+              <mxPoint x="1630" y="1070"/>
+              <mxPoint x="1321" y="1070"/>
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="fl_r2_b1" parent="1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.2;endArrow=classic;endFill=1;endSize=5;fontFamily=Helvetica;fontSize=9.5;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" value="Official Exam Audio (STT_MSSV.webm - MF-04 Only, Zero-R2 MF-01/02/05) &amp; Question Images" edge="1" source="proc_0" target="ext_cloudflare_r2">
+          <mxGeometry relative="1" as="geometry" x="-0.20">
+            <Array as="points">
+              <mxPoint x="1130" y="1051"/>
+              <mxPoint x="1130" y="1180"/>
+              <mxPoint x="670" y="1180"/>
+              <mxPoint x="670" y="1145"/>
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="fl_r2_b2" parent="1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.2;endArrow=classic;endFill=1;endSize=5;fontFamily=Helvetica;fontSize=9.5;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" value="Presigned Audio Streams &amp; Image Assets for Evidence Panel" edge="1" source="ext_cloudflare_r2" target="proc_0">
+          <mxGeometry relative="1" as="geometry" x="-0.20">
+            <Array as="points">
+              <mxPoint x="610" y="1145"/>
+              <mxPoint x="610" y="1220"/>
+              <mxPoint x="1170" y="1220"/>
+              <mxPoint x="1170" y="1067"/>
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="fl_wsp_b1" parent="1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.2;endArrow=classic;endFill=1;endSize=5;fontFamily=Helvetica;fontSize=9.5;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" value="Spoken Audio Streams (WebM Speech Payloads)" edge="1" source="proc_0" target="ext_whisper_stt">
+          <mxGeometry relative="1" as="geometry" x="-0.20">
+            <Array as="points">
+              <mxPoint x="1370" y="1051"/>
+              <mxPoint x="1370" y="1370"/>
+              <mxPoint x="1830" y="1370"/>
+              <mxPoint x="1830" y="1375"/>
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="fl_wsp_b2" parent="1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.2;endArrow=classic;endFill=1;endSize=5;fontFamily=Helvetica;fontSize=9.5;fontColor=#000000;labelBackgroundColor=#ffffff;labelBorderColor=none;" value="Speech Transcripts with Word Timestamps (Vietnamese Code-Switching)" edge="1" source="ext_whisper_stt" target="proc_0">
+          <mxGeometry relative="1" as="geometry" x="-0.20">
+            <Array as="points">
+              <mxPoint x="1890" y="1375"/>
+              <mxPoint x="1890" y="1410"/>
+              <mxPoint x="1330" y="1410"/>
+              <mxPoint x="1330" y="1067"/>
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="legend_box" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#000000;strokeWidth=1.2;fontColor=#000000;fontFamily=Helvetica;fontSize=10;align=left;verticalAlign=top;spacingLeft=12;spacingTop=10;" value="&lt;b&gt;CHÚ THÍCH KÝ HIỆU &amp; CAM KẾT HỆ THỐNG (DFD LEVEL 0 CONTEXT DIAGRAM LEGEND)&lt;/b&gt;&#xa;---------------------------------------------------------------------------------------------------------&#xa;• &lt;b&gt;Hình tròn trung tâm (D = 520px):&lt;/b&gt; Tiến trình 0 — Toàn bộ Hệ thống Oral Exam System (FA26SE166)&#xa;• &lt;b&gt;Tác nhân bên ngoài (6 Roles RBAC):&lt;/b&gt; Student, Lecturer, Examination Officer, Proctor, Department Head, System Admin&#xa;• &lt;b&gt;Dịch vụ biên Cloud/AI (5 Services):&lt;/b&gt; Google OAuth, Whisper STT, TTS Service, LLM API (Gemini), Cloudflare R2 Storage&#xa;• &lt;b&gt;Mũi tên đen có hướng (───►):&lt;/b&gt; 53 Luồng dữ liệu tương tác 2 chiều chuẩn hóa bám sát đặc tả nghiệp vụ SSOT (MF-01 → MF-05)&#xa;• &lt;b&gt;Quy tắc khóa cứng (Invariants):&lt;/b&gt; Zero-R2 (MF-01/02/05) · One-Way Lock (is_locked=true) · DLQ (Admin: MF-01/02; Khảo thí: MF-04)" vertex="1">
+          <mxGeometry x="510" y="1320" width="700" height="140" as="geometry"/>
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

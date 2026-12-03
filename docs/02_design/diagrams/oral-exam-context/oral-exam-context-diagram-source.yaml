@@ -1,0 +1,681 @@
+metadata:
+  title: Hệ thống Luyện thi & Đánh giá Vấn đáp bằng LLM
+  subtitle: Oral Exam System — FA26SE166
+  code: DFD_LEVEL_0_CONTEXT_ATOMIC
+  version: 3.0.0
+  standard: Yourdon–DeMarco DFD Standard
+  canvas:
+    width: 2400
+    height: 1697
+    aspect_ratio: 'A3/A2 Landscape (1.414 : 1)'
+process:
+  id: proc_0
+  name: Oral Exam System
+  x: 1200
+  cy: 810
+  radius: 240
+entities:
+- id: act_student
+  name: Student
+  role: student
+  type: human_actor
+  x: 60
+  y: 95
+  width: 380
+  height: 490
+  desc: Sinh viên ngành Kỹ thuật Phần mềm tham gia học tập, thi cử và phúc khảo
+- id: act_admin
+  name: Administrator
+  role: admin
+  type: human_actor
+  x: 60
+  y: 615
+  width: 380
+  height: 220
+  desc: Quản trị hệ thống, tài khoản, cấu hình hạn ngạch và xử lý lỗi hàng đợi
+- id: act_dept_head
+  name: Department Head
+  role: department_head
+  type: human_actor
+  x: 60
+  y: 865
+  width: 380
+  height: 265
+  desc: Quản lý chuẩn đầu ra, cấu trúc ma trận đề, phân công giảng viên và duyệt bộ
+    đề
+- id: ext_google_oauth
+  name: Google Identity Services
+  role: auth_service
+  type: external_service
+  x: 60
+  y: 1155
+  width: 380
+  height: 85
+  desc: Dịch vụ xác thực danh tính người dùng qua Google OAuth 2.0 PKCE
+- id: ext_cloudflare_r2
+  name: Cloudflare R2 Storage
+  role: storage_service
+  type: external_service
+  x: 60
+  y: 1265
+  width: 380
+  height: 115
+  desc: Kho lưu trữ tệp ghi âm bài thi thật niêm phong dài hạn
+- id: act_lecturer
+  name: Lecturer
+  role: lecturer
+  type: human_actor
+  x: 1960
+  y: 95
+  width: 380
+  height: 420
+  desc: Giảng viên phụ trách lớp học, soạn câu hỏi đề xuất, hậu kiểm và chấm lại phúc
+    khảo
+- id: act_exam_officer
+  name: Examination Officer
+  role: examination_officer
+  type: human_actor
+  x: 1960
+  y: 545
+  width: 380
+  height: 335
+  desc: Cán bộ Khảo thí tổ chức ca thi thật, xuất bản đề, công bố điểm và điều phối
+    phúc khảo
+- id: act_proctor
+  name: Exam Proctor
+  role: proctor
+  type: human_actor
+  x: 1960
+  y: 910
+  width: 380
+  height: 140
+  desc: Giám thị phòng thi điểm danh thí sinh số ghế và báo cáo vi phạm phòng thi
+- id: ext_gemini_llm
+  name: Gemini API
+  role: ai_service
+  type: external_service
+  x: 1960
+  y: 1075
+  width: 380
+  height: 185
+  desc: Mô hình ngôn ngữ lớn hỗ trợ sinh đề thi, sinh câu hỏi phụ và chấm điểm tự
+    động
+- id: ext_tts_service
+  name: TTS Service
+  role: speech_service
+  type: external_service
+  x: 1960
+  y: 1285
+  width: 380
+  height: 85
+  desc: Dịch vụ tổng hợp giọng nói chuyển văn bản câu hỏi thi thành âm thanh
+- id: ext_whisper_stt
+  name: Whisper STT Service
+  role: speech_service
+  type: external_service
+  x: 1960
+  y: 1395
+  width: 380
+  height: 85
+  desc: Dịch vụ bóc băng âm thanh giọng nói thí sinh sang văn bản kèm mốc thời gian
+flows:
+- id: fl_stu_in_login
+  source: act_student
+  target: proc_0
+  direction: inbound
+  name: Authentication Credentials
+  api_evidence: AuthController.cs:139
+  mf: AUTH
+- id: fl_stu_in_join_class
+  source: act_student
+  target: proc_0
+  direction: inbound
+  name: Class Enrollment Request
+  api_evidence: ClassesController.cs:421
+  mf: CLASS
+- id: fl_stu_in_practice
+  source: act_student
+  target: proc_0
+  direction: inbound
+  name: Practice Session Request
+  api_evidence: PracticeController.cs:61
+  mf: MF-01
+- id: fl_stu_in_mock
+  source: act_student
+  target: proc_0
+  direction: inbound
+  name: Timed Mock Exam Request
+  api_evidence: MockExamsController.cs:97
+  mf: MF-02
+- id: fl_stu_in_inclass_join
+  source: act_student
+  target: proc_0
+  direction: inbound
+  name: In-Class Shift Access Code
+  api_evidence: InClassShiftsController.cs:545
+  mf: MF-05
+- id: fl_stu_in_submit_audio
+  source: act_student
+  target: proc_0
+  direction: inbound
+  name: Official Exam Audio Submission
+  api_evidence: OfficialExamSubmissionsController.cs:20
+  mf: MF-04
+- id: fl_stu_in_ack_grade
+  source: act_student
+  target: proc_0
+  direction: inbound
+  name: Official Grade Acknowledgment
+  api_evidence: StudentController.cs:149
+  mf: MF-04
+- id: fl_stu_in_appeal
+  source: act_student
+  target: proc_0
+  direction: inbound
+  name: Grade Appeal Submission
+  api_evidence: AppealsController.cs:62
+  mf: APPEAL
+- id: fl_stu_in_history
+  source: act_student
+  target: proc_0
+  direction: inbound
+  name: Exam History Inquiry
+  api_evidence: PracticeController.cs:285
+  mf: HISTORY
+- id: fl_stu_out_jwt
+  source: proc_0
+  target: act_student
+  direction: outbound
+  name: Session Access Token Credentials
+  api_evidence: AuthController.cs:77,156
+  mf: AUTH
+- id: fl_stu_out_my_classes
+  source: proc_0
+  target: act_student
+  direction: outbound
+  name: Enrolled Classes and Shift Schedule
+  api_evidence: ClassesController.cs:515
+  mf: CLASS
+- id: fl_stu_out_question
+  source: proc_0
+  target: act_student
+  direction: outbound
+  name: Exam Question Content
+  api_evidence: PracticeController.cs:153
+  mf: MF-01
+- id: fl_stu_out_followup
+  source: proc_0
+  target: act_student
+  direction: outbound
+  name: Adaptive Follow-up Question
+  api_evidence: InClassShiftsController.cs:724
+  mf: MF-01
+- id: fl_stu_out_transcript
+  source: proc_0
+  target: act_student
+  direction: outbound
+  name: Spoken Audio Transcript
+  api_evidence: SpeechController.cs:35
+  mf: SPEECH
+- id: fl_stu_out_scorecard
+  source: proc_0
+  target: act_student
+  direction: outbound
+  name: Instant Criterion Scorecard
+  api_evidence: InClassShiftsController.cs:798
+  mf: MF-05
+- id: fl_stu_out_official_grade
+  source: proc_0
+  target: act_student
+  direction: outbound
+  name: Official Published Grade
+  api_evidence: StudentController.cs:86
+  mf: MF-04
+- id: fl_stu_out_appeal_res
+  source: proc_0
+  target: act_student
+  direction: outbound
+  name: Appeal Resolution Decision
+  api_evidence: AppealsController.cs:97
+  mf: APPEAL
+- id: fl_stu_out_history
+  source: proc_0
+  target: act_student
+  direction: outbound
+  name: Attempt History and Learning Progress
+  api_evidence: MockExamsController.cs:410
+  mf: HISTORY
+- id: fl_adm_in_user
+  source: act_admin
+  target: proc_0
+  direction: inbound
+  name: User Accounts and Role Assignments
+  api_evidence: AdminController.cs:55,95
+  mf: ADMIN
+- id: fl_adm_in_academic
+  source: act_admin
+  target: proc_0
+  direction: inbound
+  name: Academic Semesters and Courses
+  api_evidence: SemestersController.cs:45; CoursesController.cs:94
+  mf: ACADEMIC
+- id: fl_adm_in_config
+  source: act_admin
+  target: proc_0
+  direction: inbound
+  name: System Quotas and Buffer Settings
+  api_evidence: AdminController.cs:121; CoursesController.cs:160
+  mf: CONFIG
+- id: fl_adm_in_dlq
+  source: act_admin
+  target: proc_0
+  direction: inbound
+  name: DLQ Task Replay Command
+  api_evidence: DeadLetterQueueController.cs:82
+  mf: DLQ
+- id: fl_adm_out_audit
+  source: proc_0
+  target: act_admin
+  direction: outbound
+  name: Security and System Audit Logs
+  api_evidence: AdminController.cs:139
+  mf: AUDIT
+- id: fl_adm_out_health
+  source: proc_0
+  target: act_admin
+  direction: outbound
+  name: Background Worker Health Status
+  api_evidence: AdminController.cs:139
+  mf: ADMIN
+- id: fl_adm_out_dlq
+  source: proc_0
+  target: act_admin
+  direction: outbound
+  name: Practice Queue Failed Task List
+  api_evidence: DeadLetterQueueController.cs:43
+  mf: DLQ
+- id: fl_dpt_in_clo
+  source: act_dept_head
+  target: proc_0
+  direction: inbound
+  name: Course Learning Outcomes Catalog
+  api_evidence: CoursesController.cs:281
+  mf: ACADEMIC
+- id: fl_dpt_in_matrix
+  source: act_dept_head
+  target: proc_0
+  direction: inbound
+  name: Exam Matrix and Difficulty Structure
+  api_evidence: ExamStructuresController.cs:42
+  mf: MF-03
+- id: fl_dpt_in_assign_lec
+  source: act_dept_head
+  target: proc_0
+  direction: inbound
+  name: Lecturer Course Assignment Decision
+  api_evidence: CoursesController.cs:440
+  mf: ACADEMIC
+- id: fl_dpt_in_review_q
+  source: act_dept_head
+  target: proc_0
+  direction: inbound
+  name: Question Bank Approval Decision
+  api_evidence: QuestionsController.cs:404
+  mf: MF-03
+- id: fl_dpt_in_config_followup
+  source: act_dept_head
+  target: proc_0
+  direction: inbound
+  name: Official Exam Follow-up Configuration
+  api_evidence: OfficialExamsController.cs:700
+  mf: MF-04
+- id: fl_dpt_in_handover
+  source: act_dept_head
+  target: proc_0
+  direction: inbound
+  name: Official Exam Set Handover Decision
+  api_evidence: OfficialExamsController.cs:453
+  mf: MF-03
+- id: fl_dpt_out_submitted_q
+  source: proc_0
+  target: act_dept_head
+  direction: outbound
+  name: Submitted Questions Review Queue
+  api_evidence: QuestionsController.cs:371
+  mf: MF-03
+- id: fl_dpt_out_analytics
+  source: proc_0
+  target: act_dept_head
+  direction: outbound
+  name: CLO Score Distribution Analytics
+  api_evidence: CoursesController.cs:257
+  mf: ANALYTICS
+- id: fl_dpt_out_appeal_notif
+  source: proc_0
+  target: act_dept_head
+  direction: outbound
+  name: Grade Appeal Oversight Notification
+  api_evidence: NotificationsController.cs:35
+  mf: NOTIF
+- id: fl_oauth_req
+  source: proc_0
+  target: ext_google_oauth
+  direction: outbound
+  name: Authorization Code Exchange Request
+  api_evidence: AuthController.cs:39
+  mf: AUTH
+- id: fl_oauth_token
+  source: ext_google_oauth
+  target: proc_0
+  direction: inbound
+  name: User Identity and Auth Claims
+  api_evidence: AuthController.cs:39
+  mf: AUTH
+- id: fl_r2_upload
+  source: proc_0
+  target: ext_cloudflare_r2
+  direction: outbound
+  name: Sealed Official Exam Audio File
+  api_evidence: StorageController.cs:28; OfficialExamSubmissionsController.cs:20
+  mf: STORAGE
+- id: fl_r2_req_play
+  source: proc_0
+  target: ext_cloudflare_r2
+  direction: outbound
+  name: Audio Playback URL Request
+  api_evidence: StorageController.cs:45
+  mf: STORAGE
+- id: fl_r2_url
+  source: ext_cloudflare_r2
+  target: proc_0
+  direction: inbound
+  name: Presigned Audio Playback URL
+  api_evidence: StorageController.cs:45
+  mf: STORAGE
+- id: fl_lec_in_create_class
+  source: act_lecturer
+  target: proc_0
+  direction: inbound
+  name: New Class Creation Payload
+  api_evidence: ClassesController.cs:36
+  mf: CLASS
+- id: fl_lec_in_reset_pwd
+  source: act_lecturer
+  target: proc_0
+  direction: inbound
+  name: Class Join Code and Password Reset
+  api_evidence: ClassesController.cs:342
+  mf: CLASS
+- id: fl_lec_in_submit_q
+  source: act_lecturer
+  target: proc_0
+  direction: inbound
+  name: Draft Question with Ten Point Rubric
+  api_evidence: QuestionsController.cs:147
+  mf: MF-03
+- id: fl_lec_in_upload_img
+  source: act_lecturer
+  target: proc_0
+  direction: inbound
+  name: Technical Diagram Attachment Upload
+  api_evidence: QuestionsController.cs:50
+  mf: MF-03
+- id: fl_lec_in_create_shift
+  source: act_lecturer
+  target: proc_0
+  direction: inbound
+  name: In-Class Shift Configuration
+  api_evidence: InClassShiftsController.cs:62
+  mf: MF-05
+- id: fl_lec_in_finalize_grades
+  source: act_lecturer
+  target: proc_0
+  direction: inbound
+  name: In-Class Shift Grade Finalization
+  api_evidence: InClassShiftsController.cs:449
+  mf: MF-05
+- id: fl_lec_in_audit_score
+  source: act_lecturer
+  target: proc_0
+  direction: inbound
+  name: Audit Score Adjustment with Justification
+  api_evidence: OfficialExamsController.cs:149
+  mf: MF-04
+- id: fl_lec_in_regrade_appeal
+  source: act_lecturer
+  target: proc_0
+  direction: inbound
+  name: Appeal Regrade Evaluation Score
+  api_evidence: AppealsController.cs:286
+  mf: APPEAL
+- id: fl_lec_out_roster
+  source: proc_0
+  target: act_lecturer
+  direction: outbound
+  name: Class Student Enrollment Roster
+  api_evidence: ClassesController.cs:288
+  mf: CLASS
+- id: fl_lec_out_ai_suggest
+  source: proc_0
+  target: act_lecturer
+  direction: outbound
+  name: AI Generated Question Suggestions
+  api_evidence: QuestionsController.cs:115
+  mf: MF-03
+- id: fl_lec_out_live_board
+  source: proc_0
+  target: act_lecturer
+  direction: outbound
+  name: Real-time Shift Submission Live Board
+  api_evidence: InClassShiftsController.cs:337
+  mf: MF-05
+- id: fl_lec_out_suspicious
+  source: proc_0
+  target: act_lecturer
+  direction: outbound
+  name: Suspicious Submission Audit Queue
+  api_evidence: OfficialExamsController.cs:111
+  mf: MF-04
+- id: fl_lec_out_audio_stream
+  source: proc_0
+  target: act_lecturer
+  direction: outbound
+  name: Candidate Exam Audio Stream
+  api_evidence: StorageController.cs:45
+  mf: STORAGE
+- id: fl_lec_out_assign_appeal
+  source: proc_0
+  target: act_lecturer
+  direction: outbound
+  name: Assigned Grade Appeal Notification
+  api_evidence: AppealsController.cs:131
+  mf: APPEAL
+- id: fl_lec_out_class_analytics
+  source: proc_0
+  target: act_lecturer
+  direction: outbound
+  name: Class Learning Performance Analytics
+  api_evidence: ClassesController.cs:288
+  mf: ANALYTICS
+- id: fl_exo_in_create_exam
+  source: act_exam_officer
+  target: proc_0
+  direction: inbound
+  name: Official Exam Session Setup
+  api_evidence: OfficialExamsController.cs:390
+  mf: MF-04
+- id: fl_exo_in_assign_proctor
+  source: act_exam_officer
+  target: proc_0
+  direction: inbound
+  name: Candidate Roster and Proctor Assignment
+  api_evidence: OfficialExamsController.cs:418,478
+  mf: MF-04
+- id: fl_exo_in_publish_exam
+  source: act_exam_officer
+  target: proc_0
+  direction: inbound
+  name: Official Exam Set Publication
+  api_evidence: OfficialExamsController.cs:700
+  mf: MF-04
+- id: fl_exo_in_lock_grades
+  source: act_exam_officer
+  target: proc_0
+  direction: inbound
+  name: One-Way Lock Grade Publication Command
+  api_evidence: OfficialExamsController.cs:268
+  mf: MF-04
+- id: fl_exo_in_assign_appeal
+  source: act_exam_officer
+  target: proc_0
+  direction: inbound
+  name: Appeal Regrade Lecturer Assignment
+  api_evidence: AppealsController.cs:164
+  mf: APPEAL
+- id: fl_exo_in_approve_appeal
+  source: act_exam_officer
+  target: proc_0
+  direction: inbound
+  name: Final Appeal Resolution Approval
+  api_evidence: AppealsController.cs:253
+  mf: APPEAL
+- id: fl_exo_in_replay_dlq
+  source: act_exam_officer
+  target: proc_0
+  direction: inbound
+  name: Exam DLQ Task Replay Command
+  api_evidence: DeadLetterQueueController.cs:130
+  mf: DLQ
+- id: fl_exo_out_candidates
+  source: proc_0
+  target: act_exam_officer
+  direction: outbound
+  name: Shift Candidate Submission Roster
+  api_evidence: OfficialExamsController.cs:502
+  mf: MF-04
+- id: fl_exo_out_appeals
+  source: proc_0
+  target: act_exam_officer
+  direction: outbound
+  name: Incoming Grade Appeals Queue
+  api_evidence: AppealsController.cs:97
+  mf: APPEAL
+- id: fl_exo_out_dlq
+  source: proc_0
+  target: act_exam_officer
+  direction: outbound
+  name: Official Exam Failed Grading Tasks
+  api_evidence: DeadLetterQueueController.cs:112
+  mf: DLQ
+- id: fl_exo_out_excel
+  source: proc_0
+  target: act_exam_officer
+  direction: outbound
+  name: Consolidated Grade Sheet Spreadsheet
+  api_evidence: OfficialExamsController.cs:312
+  mf: REPORT
+- id: fl_exo_out_pdf
+  source: proc_0
+  target: act_exam_officer
+  direction: outbound
+  name: Digitally Signed Examination Report
+  api_evidence: OfficialExamsController.cs:351
+  mf: REPORT
+- id: fl_prc_in_attendance
+  source: act_proctor
+  target: proc_0
+  direction: inbound
+  name: Seat Attendance Verification Record
+  api_evidence: ProctorController.cs:57
+  mf: PROCTOR
+- id: fl_prc_in_violation
+  source: act_proctor
+  target: proc_0
+  direction: inbound
+  name: Lab Kiosk Violation Incident Report
+  api_evidence: ProctorController.cs:133
+  mf: PROCTOR
+- id: fl_prc_out_seat_list
+  source: proc_0
+  target: act_proctor
+  direction: outbound
+  name: Shift Candidate Seat Assignment List
+  api_evidence: ProctorController.cs:42
+  mf: PROCTOR
+- id: fl_prc_out_anti_cheat
+  source: proc_0
+  target: act_proctor
+  direction: outbound
+  name: Real-time Kiosk Violation Alert
+  api_evidence: AntiCheatHub.cs:12,16
+  mf: PROCTOR
+- id: fl_llm_prompt_q
+  source: proc_0
+  target: ext_gemini_llm
+  direction: outbound
+  name: CLO Context for Question Generation
+  api_evidence: QuestionsController.cs:115
+  mf: MF-03
+- id: fl_llm_prompt_followup
+  source: proc_0
+  target: ext_gemini_llm
+  direction: outbound
+  name: Dialogue Context for Follow-up Question
+  api_evidence: PracticeController.cs:153; InClassShiftsController.cs:724
+  mf: MF-01
+- id: fl_llm_prompt_grading
+  source: proc_0
+  target: ext_gemini_llm
+  direction: outbound
+  name: Exam Submission with Rubric for Grading
+  api_evidence: GradingQueueWorker.cs:423,861
+  mf: MF-04
+- id: fl_llm_res_q
+  source: ext_gemini_llm
+  target: proc_0
+  direction: inbound
+  name: Question Package with Ten Point Rubric
+  api_evidence: Google GenAI SDK
+  mf: MF-03
+- id: fl_llm_res_followup
+  source: ext_gemini_llm
+  target: proc_0
+  direction: inbound
+  name: Contextual Adaptive Follow-up Question
+  api_evidence: Google GenAI SDK
+  mf: MF-01
+- id: fl_llm_res_grading
+  source: ext_gemini_llm
+  target: proc_0
+  direction: inbound
+  name: Criterion Scores and Grading Confidence
+  api_evidence: Google GenAI SDK
+  mf: MF-04
+- id: fl_tts_req
+  source: proc_0
+  target: ext_tts_service
+  direction: outbound
+  name: Exam Question Text and Rubric Feedback
+  api_evidence: SpeechController.cs:15
+  mf: SPEECH
+- id: fl_tts_res
+  source: ext_tts_service
+  target: proc_0
+  direction: inbound
+  name: Synthesized Speech Audio Stream
+  api_evidence: Cloud TTS API
+  mf: SPEECH
+- id: fl_wsp_req
+  source: proc_0
+  target: ext_whisper_stt
+  direction: outbound
+  name: Candidate Spoken Audio Recording
+  api_evidence: SpeechController.cs:35
+  mf: SPEECH
+- id: fl_wsp_res
+  source: ext_whisper_stt
+  target: proc_0
+  direction: inbound
+  name: Timestamped Audio Speech Transcript
+  api_evidence: Whisper Large-v3 API
+  mf: SPEECH

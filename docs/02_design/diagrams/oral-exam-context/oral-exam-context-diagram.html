@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>DFD Level 0 — System Context Diagram (FA26SE166)</title>
+  <style>
+    body {
+      margin: 0;
+      padding: 20px;
+      background-color: #f0f2f5;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+    }
+    .diagram-card {
+      background: #ffffff;
+      box-shadow: 0 4px 20px rgba(0, 0, 0, 0.08);
+      border-radius: 8px;
+      overflow: hidden;
+      width: 100%;
+      max-width: 1920px;
+      display: flex;
+      justify-content: center;
+    }
+    svg {
+      width: 100%;
+      height: auto;
+      display: block;
+    }
+    .info-footer {
+      margin-top: 14px;
+      color: #666;
+      font-size: 13px;
+    }
+  </style>
+</head>
+<body>
+  <div class="diagram-card">
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1920 1358" width="1920" height="1358">
+  <defs>
+    <marker id="arrow-end" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="#000000" />
+    </marker>
+  </defs>
+  <rect x="0" y="0" width="1920" height="1358" fill="#ffffff" />
+  <!-- Header Banner -->
+  <rect x="60" y="22" width="1800" height="58" fill="#ffffff" stroke="#000000" stroke-width="1.5" />
+  <text x="960" y="45" font-family="Helvetica, Arial, sans-serif" font-size="16" font-weight="bold" fill="#000000" text-anchor="middle">FIGURE: SYSTEM CONTEXT DIAGRAM (SƠ ĐỒ NGỮ CẢNH HỆ THỐNG — DFD LEVEL 0)</text>
+  <text x="960" y="66" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#333333" text-anchor="middle">HỆ THỐNG LUYỆN THI &amp; ĐÁNH GIÁ VẤN ĐÁP BẰNG LLM CHO NGÀNH KỸ THUẬT PHẦN MỀM (FA26SE166) — YOURDON–DEMARCO STANDARD</text>
+  <!-- Process 0 Center Circle -->
+  <circle cx="960" cy="660" r="220" fill="#ffffff" stroke="#000000" stroke-width="2.5" />
+  <text x="960" y="646" font-family="Helvetica, Arial, sans-serif" font-size="26" font-weight="bold" fill="#000000" text-anchor="middle">Oral Exam System</text>
+  <text x="960" y="678" font-family="Helvetica, Arial, sans-serif" font-size="13" font-weight="bold" fill="#222222" text-anchor="middle">«Tiến trình 0 — Ranh giới Hệ thống»</text>
+  <text x="960" y="700" font-family="Helvetica, Arial, sans-serif" font-size="11" font-style="italic" fill="#555555" text-anchor="middle">.NET 8 Clean Architecture &amp; React 19</text>
+  <!-- Entities -->
+  <rect x="60" y="95" width="280" height="230" fill="#ffffff" stroke="#000000" stroke-width="1.5" />
+  <text x="200.0" y="119" font-family="Helvetica, Arial, sans-serif" font-size="14" font-weight="bold" fill="#000000" text-anchor="middle">Sinh viên</text>
+  <text x="200.0" y="137" font-family="Helvetica, Arial, sans-serif" font-size="11" fill="#666666" text-anchor="middle">Role: student</text>
+  <rect x="60" y="345" width="280" height="160" fill="#ffffff" stroke="#000000" stroke-width="1.5" />
+  <text x="200.0" y="369" font-family="Helvetica, Arial, sans-serif" font-size="14" font-weight="bold" fill="#000000" text-anchor="middle">Quản trị viên</text>
+  <text x="200.0" y="387" font-family="Helvetica, Arial, sans-serif" font-size="11" fill="#666666" text-anchor="middle">Role: admin</text>
+  <rect x="60" y="525" width="280" height="160" fill="#ffffff" stroke="#000000" stroke-width="1.5" />
+  <text x="200.0" y="549" font-family="Helvetica, Arial, sans-serif" font-size="14" font-weight="bold" fill="#000000" text-anchor="middle">Trưởng bộ môn</text>
+  <text x="200.0" y="567" font-family="Helvetica, Arial, sans-serif" font-size="11" fill="#666666" text-anchor="middle">Role: department_head</text>
+  <rect x="60" y="705" width="280" height="90" rx="4" fill="#ffffff" stroke="#000000" stroke-width="1.5" />
+  <rect x="63" y="708" width="274" height="84" rx="2" fill="none" stroke="#666666" stroke-width="0.8" stroke-dasharray="3,2" />
+  <text x="200.0" y="755.0" font-family="Helvetica, Arial, sans-serif" font-size="14" font-weight="bold" fill="#000000" text-anchor="middle">Google OAuth 2.0 PKCE</text>
+  <rect x="60" y="815" width="280" height="100" rx="4" fill="#ffffff" stroke="#000000" stroke-width="1.5" />
+  <rect x="63" y="818" width="274" height="94" rx="2" fill="none" stroke="#666666" stroke-width="0.8" stroke-dasharray="3,2" />
+  <text x="200.0" y="870.0" font-family="Helvetica, Arial, sans-serif" font-size="14" font-weight="bold" fill="#000000" text-anchor="middle">Cloudflare R2 Storage</text>
+  <rect x="1580" y="95" width="280" height="230" fill="#ffffff" stroke="#000000" stroke-width="1.5" />
+  <text x="1720.0" y="119" font-family="Helvetica, Arial, sans-serif" font-size="14" font-weight="bold" fill="#000000" text-anchor="middle">Giảng viên</text>
+  <text x="1720.0" y="137" font-family="Helvetica, Arial, sans-serif" font-size="11" fill="#666666" text-anchor="middle">Role: lecturer</text>
+  <rect x="1580" y="345" width="280" height="160" fill="#ffffff" stroke="#000000" stroke-width="1.5" />
+  <text x="1720.0" y="369" font-family="Helvetica, Arial, sans-serif" font-size="14" font-weight="bold" fill="#000000" text-anchor="middle">Cán bộ Khảo thí</text>
+  <text x="1720.0" y="387" font-family="Helvetica, Arial, sans-serif" font-size="11" fill="#666666" text-anchor="middle">Role: examination_officer</text>
+  <rect x="1580" y="525" width="280" height="100" fill="#ffffff" stroke="#000000" stroke-width="1.5" />
+  <text x="1720.0" y="580.0" font-family="Helvetica, Arial, sans-serif" font-size="14" font-weight="bold" fill="#000000" text-anchor="middle">Giám thị phòng thi</text>
+  <rect x="1580" y="645" width="280" height="200" rx="4" fill="#ffffff" stroke="#000000" stroke-width="1.5" />
+  <rect x="1583" y="648" width="274" height="194" rx="2" fill="none" stroke="#666666" stroke-width="0.8" stroke-dasharray="3,2" />
+  <text x="1720.0" y="669" font-family="Helvetica, Arial, sans-serif" font-size="14" font-weight="bold" fill="#000000" text-anchor="middle">Gemini API</text>
+  <text x="1720.0" y="687" font-family="Helvetica, Arial, sans-serif" font-size="11" fill="#666666" text-anchor="middle">Role: ai_service</text>
+  <rect x="1580" y="865" width="280" height="90" rx="4" fill="#ffffff" stroke="#000000" stroke-width="1.5" />
+  <rect x="1583" y="868" width="274" height="84" rx="2" fill="none" stroke="#666666" stroke-width="0.8" stroke-dasharray="3,2" />
+  <text x="1720.0" y="915.0" font-family="Helvetica, Arial, sans-serif" font-size="14" font-weight="bold" fill="#000000" text-anchor="middle">TTS Service</text>
+  <rect x="1580" y="975" width="280" height="90" rx="4" fill="#ffffff" stroke="#000000" stroke-width="1.5" />
+  <rect x="1583" y="978" width="274" height="84" rx="2" fill="none" stroke="#666666" stroke-width="0.8" stroke-dasharray="3,2" />
+  <text x="1720.0" y="1025.0" font-family="Helvetica, Arial, sans-serif" font-size="14" font-weight="bold" fill="#000000" text-anchor="middle">Whisper STT Service</text>
+  <!-- Connectors -->
+  <path d="M 340.0 115.0 L 950.0 115.0 L 950.0 440.2" fill="none" stroke="#000000" stroke-width="1.3" marker-end="url(#arrow-end)" />
+  <rect x="512.2" y="106.0" width="265.6" height="18" fill="#ffffff" />
+  <text x="645.0" y="118.5" font-family="Helvetica, Arial, sans-serif" font-size="10.5" font-weight="bold" fill="#000000" text-anchor="middle">Yêu cầu đăng nhập và tham gia lớp học</text>
+  <path d="M 925.0 442.8 L 925.0 145.0 L 340.0 145.0" fill="none" stroke="#000000" stroke-width="1.3" marker-end="url(#arrow-end)" />
+  <rect x="479.3" y="136.0" width="306.4" height="18" fill="#ffffff" />
+  <text x="632.5" y="148.5" font-family="Helvetica, Arial, sans-serif" font-size="10.5" font-weight="bold" fill="#000000" text-anchor="middle">Mã xác thực phiên làm việc và danh sách lớp</text>
+  <path d="M 340.0 175.0 L 900.0 175.0 L 900.0 448.3" fill="none" stroke="#000000" stroke-width="1.3" marker-end="url(#arrow-end)" />
+  <rect x="483.8" y="166.0" width="272.4" height="18" fill="#ffffff" />
+  <text x="620.0" y="178.5" font-family="Helvetica, Arial, sans-serif" font-size="10.5" font-weight="bold" fill="#000000" text-anchor="middle">Yêu cầu luyện tập thi thử và mã ca thi</text>
+  <path d="M 875.0 457.1 L 875.0 205.0 L 340.0 205.0" fill="none" stroke="#000000" stroke-width="1.3" marker-end="url(#arrow-end)" />
+  <rect x="457.7" y="196.0" width="299.6" height="18" fill="#ffffff" />
+  <text x="607.5" y="208.5" font-family="Helvetica, Arial, sans-serif" font-size="10.5" font-weight="bold" fill="#000000" text-anchor="middle">Nội dung câu hỏi thi và phát vấn thích ứng</text>
+  <path d="M 340.0 235.0 L 850.0 235.0 L 850.0 469.5" fill="none" stroke="#000000" stroke-width="1.3" marker-end="url(#arrow-end)" />
+  <rect x="448.6" y="226.0" width="292.8" height="18" fill="#ffffff" />
+  <text x="595.0" y="238.5" font-family="Helvetica, Arial, sans-serif" font-size="10.5" font-weight="bold" fill="#000000" text-anchor="middle">Bài nộp vấn đáp âm thanh và xác nhận điểm</text>
+  <path d="M 825.0 486.3 L 825.0 265.0 L 340.0 265.0" fill="none" stroke="#000000" stroke-width="1.3" marker-end="url(#arrow-end)" />
+  <rect x="446.3" y="256.0" width="272.4" height="18" fill="#ffffff" />
+  <text x="582.5" y="268.5" font-family="Helvetica, Arial, sans-serif" font-size="10.5" font-weight="bold" fill="#000000" text-anchor="middle">Bản bóc băng phiếu điểm và kết quả thi</text>
+  <path d="M 340.0 365.0 L 800.0 365.0 L 800.0 509.0" fill="none" stroke="#000000" stroke-width="1.3" marker-end="url(#arrow-end)" />
+  <rect x="403.2" y="356.0" width="333.6" height="18" fill="#ffffff" />
+  <text x="570.0" y="368.5" font-family="Helvetica, Arial, sans-serif" font-size="10.5" font-weight="bold" fill="#000000" text-anchor="middle">Hồ sơ người dùng phân quyền và danh mục đào tạo</text>
+  <path d="M 775.0 540.9 L 775.0 395.0 L 340.0 395.0" fill="none" stroke="#000000" stroke-width="1.3" marker-end="url(#arrow-end)" />
+  <rect x="380.5" y="386.0" width="354.0" height="18" fill="#ffffff" />
+  <text x="557.5" y="398.5" font-family="Helvetica, Arial, sans-serif" font-size="10.5" font-weight="bold" fill="#000000" text-anchor="middle">Nhật ký kiểm toán bảo mật và trạng thái tiến trình</text>
+  <path d="M 340.0 425.0 L 750.0 425.0 L 750.0 594.4" fill="none" stroke="#000000" stroke-width="1.3" marker-end="url(#arrow-end)" />
+  <rect x="371.4" y="416.0" width="347.2" height="18" fill="#ffffff" />
+  <text x="545.0" y="428.5" font-family="Helvetica, Arial, sans-serif" font-size="10.5" font-weight="bold" fill="#000000" text-anchor="middle">Cấu hình hệ thống hạn ngạch thi và lệnh xử lý lỗi</text>
+  <path d="M 880.2 455.0 L 340.0 455.0" fill="none" stroke="#000000" stroke-width="1.3" marker-end="url(#arrow-end)" />
+  <rect x="443.3" y="446.0" width="333.6" height="18" fill="#ffffff" />
+  <text x="610.1" y="458.5" font-family="Helvetica, Arial, sans-serif" font-size="10.5" font-weight="bold" fill="#000000" text-anchor="middle">Danh sách tác vụ lỗi hàng đợi luyện tập thi thử</text>
+  <path d="M 340.0 545.0 L 772.5 545.0" fill="none" stroke="#000000" stroke-width="1.3" marker-end="url(#arrow-end)" />
+  <rect x="386.0" y="536.0" width="340.4" height="18" fill="#ffffff" />
+  <text x="556.2" y="548.5" font-family="Helvetica, Arial, sans-serif" font-size="10.5" font-weight="bold" fill="#000000" text-anchor="middle">Chuẩn đầu ra cấu trúc đề và phân công giảng viên</text>
+  <path d="M 757.1 575.0 L 340.0 575.0" fill="none" stroke="#000000" stroke-width="1.3" marker-end="url(#arrow-end)" />
+  <rect x="408.9" y="566.0" width="279.2" height="18" fill="#ffffff" />
+  <text x="548.5" y="578.5" font-family="Helvetica, Arial, sans-serif" font-size="10.5" font-weight="bold" fill="#000000" text-anchor="middle">Danh sách câu hỏi đề xuất chờ thẩm định</text>
+  <path d="M 340.0 605.0 L 747.0 605.0" fill="none" stroke="#000000" stroke-width="1.3" marker-end="url(#arrow-end)" />
+  <rect x="356.3" y="596.0" width="374.4" height="18" fill="#ffffff" />
+  <text x="543.5" y="608.5" font-family="Helvetica, Arial, sans-serif" font-size="10.5" font-weight="bold" fill="#000000" text-anchor="middle">Quyết định duyệt ngân hàng đề và cấu hình câu hỏi phụ</text>
+  <path d="M 741.4 635.0 L 340.0 635.0" fill="none" stroke="#000000" stroke-width="1.3" marker-end="url(#arrow-end)" />
+  <rect x="363.7" y="626.0" width="354.0" height="18" fill="#ffffff" />
+  <text x="540.7" y="638.5" font-family="Helvetica, Arial, sans-serif" font-size="10.5" font-weight="bold" fill="#000000" text-anchor="middle">Báo cáo phân tích học thuật và thông báo phúc khảo</text>
+  <path d="M 749.8 725.0 L 340.0 725.0" fill="none" stroke="#000000" stroke-width="1.3" marker-end="url(#arrow-end)" />
+  <rect x="378.1" y="716.0" width="333.6" height="18" fill="#ffffff" />
+  <text x="544.9" y="728.5" font-family="Helvetica, Arial, sans-serif" font-size="10.5" font-weight="bold" fill="#000000" text-anchor="middle">Yêu cầu trao đổi mã ủy quyền xác thực danh tính</text>
+  <path d="M 340.0 755.0 L 761.6 755.0" fill="none" stroke="#000000" stroke-width="1.3" marker-end="url(#arrow-end)" />
+  <rect x="404.4" y="746.0" width="292.8" height="18" fill="#ffffff" />
+  <text x="550.8" y="758.5" font-family="Helvetica, Arial, sans-serif" font-size="10.5" font-weight="bold" fill="#000000" text-anchor="middle">Mã định danh người dùng và thẻ chứng thực</text>
+  <path d="M 826.7 835.0 L 340.0 835.0" fill="none" stroke="#000000" stroke-width="1.3" marker-end="url(#arrow-end)" />
+  <rect x="440.3" y="826.0" width="286.0" height="18" fill="#ffffff" />
+  <text x="583.3" y="838.5" font-family="Helvetica, Arial, sans-serif" font-size="10.5" font-weight="bold" fill="#000000" text-anchor="middle">Tệp âm thanh thi thật niêm phong dài hạn</text>
+  <path d="M 340.0 865.0 L 880.2 865.0" fill="none" stroke="#000000" stroke-width="1.3" marker-end="url(#arrow-end)" />
+  <rect x="470.5" y="856.0" width="279.2" height="18" fill="#ffffff" />
+  <text x="610.1" y="868.5" font-family="Helvetica, Arial, sans-serif" font-size="10.5" font-weight="bold" fill="#000000" text-anchor="middle">Đường dẫn phát lại âm thanh có thời hạn</text>
+  <path d="M 1580.0 115.0 L 970.0 115.0 L 970.0 440.2" fill="none" stroke="#000000" stroke-width="1.3" marker-end="url(#arrow-end)" />
+  <rect x="1132.0" y="106.0" width="286.0" height="18" fill="#ffffff" />
+  <text x="1275.0" y="118.5" font-family="Helvetica, Arial, sans-serif" font-size="10.5" font-weight="bold" fill="#000000" text-anchor="middle">Thông tin tạo lớp học và cấp mã tham gia</text>
+  <path d="M 995.0 442.8 L 995.0 145.0 L 1580.0 145.0" fill="none" stroke="#000000" stroke-width="1.3" marker-end="url(#arrow-end)" />
+  <rect x="1134.3" y="136.0" width="306.4" height="18" fill="#ffffff" />
+  <text x="1287.5" y="148.5" font-family="Helvetica, Arial, sans-serif" font-size="10.5" font-weight="bold" fill="#000000" text-anchor="middle">Gợi ý câu hỏi tự động và cảnh báo học thuật</text>
+  <path d="M 1580.0 175.0 L 1020.0 175.0 L 1020.0 448.3" fill="none" stroke="#000000" stroke-width="1.3" marker-end="url(#arrow-end)" />
+  <rect x="1160.4" y="166.0" width="279.2" height="18" fill="#ffffff" />
+  <text x="1300.0" y="178.5" font-family="Helvetica, Arial, sans-serif" font-size="10.5" font-weight="bold" fill="#000000" text-anchor="middle">Câu hỏi đề xuất barem điểm và ảnh sơ đồ</text>
+  <path d="M 1045.0 457.1 L 1045.0 205.0 L 1580.0 205.0" fill="none" stroke="#000000" stroke-width="1.3" marker-end="url(#arrow-end)" />
+  <rect x="1169.5" y="196.0" width="286.0" height="18" fill="#ffffff" />
+  <text x="1312.5" y="208.5" font-family="Helvetica, Arial, sans-serif" font-size="10.5" font-weight="bold" fill="#000000" text-anchor="middle">Bài thi cần hậu kiểm và luồng nghe audio</text>
+  <path d="M 1580.0 235.0 L 1070.0 235.0 L 1070.0 469.5" fill="none" stroke="#000000" stroke-width="1.3" marker-end="url(#arrow-end)" />
+  <rect x="1175.2" y="226.0" width="299.6" height="18" fill="#ffffff" />
+  <text x="1325.0" y="238.5" font-family="Helvetica, Arial, sans-serif" font-size="10.5" font-weight="bold" fill="#000000" text-anchor="middle">Lệnh ca thi trong lớp và kết quả phúc khảo</text>
+  <path d="M 1095.0 486.3 L 1095.0 265.0 L 1580.0 265.0" fill="none" stroke="#000000" stroke-width="1.3" marker-end="url(#arrow-end)" />
+  <rect x="1187.7" y="256.0" width="299.6" height="18" fill="#ffffff" />
+  <text x="1337.5" y="268.5" font-family="Helvetica, Arial, sans-serif" font-size="10.5" font-weight="bold" fill="#000000" text-anchor="middle">Bảng nộp bài ca thi và phân công phúc khảo</text>
+  <path d="M 1580.0 365.0 L 1120.0 365.0 L 1120.0 509.0" fill="none" stroke="#000000" stroke-width="1.3" marker-end="url(#arrow-end)" />
+  <rect x="1186.6" y="356.0" width="326.8" height="18" fill="#ffffff" />
+  <text x="1350.0" y="368.5" font-family="Helvetica, Arial, sans-serif" font-size="10.5" font-weight="bold" fill="#000000" text-anchor="middle">Lệnh thiết lập ca thi thật và phân công cán bộ</text>
+  <path d="M 1145.0 540.9 L 1145.0 395.0 L 1580.0 395.0" fill="none" stroke="#000000" stroke-width="1.3" marker-end="url(#arrow-end)" />
+  <rect x="1192.3" y="386.0" width="340.4" height="18" fill="#ffffff" />
+  <text x="1362.5" y="398.5" font-family="Helvetica, Arial, sans-serif" font-size="10.5" font-weight="bold" fill="#000000" text-anchor="middle">Danh sách đơn phúc khảo và hàng đợi lỗi thi thật</text>
+  <path d="M 1580.0 425.0 L 1170.0 425.0 L 1170.0 594.4" fill="none" stroke="#000000" stroke-width="1.3" marker-end="url(#arrow-end)" />
+  <rect x="1194.6" y="416.0" width="360.8" height="18" fill="#ffffff" />
+  <text x="1375.0" y="428.5" font-family="Helvetica, Arial, sans-serif" font-size="10.5" font-weight="bold" fill="#000000" text-anchor="middle">Lệnh công bố điểm duyệt phúc khảo và lệnh xử lý lỗi</text>
+  <path d="M 1039.8 455.0 L 1580.0 455.0" fill="none" stroke="#000000" stroke-width="1.3" marker-end="url(#arrow-end)" />
+  <rect x="1129.5" y="446.0" width="360.8" height="18" fill="#ffffff" />
+  <text x="1309.9" y="458.5" font-family="Helvetica, Arial, sans-serif" font-size="10.5" font-weight="bold" fill="#000000" text-anchor="middle">Báo cáo kết quả thi tổng hợp bảng tính và tệp ký số</text>
+  <path d="M 1580.0 545.0 L 1147.5 545.0" fill="none" stroke="#000000" stroke-width="1.3" marker-end="url(#arrow-end)" />
+  <rect x="1173.2" y="536.0" width="381.2" height="18" fill="#ffffff" />
+  <text x="1363.8" y="548.5" font-family="Helvetica, Arial, sans-serif" font-size="10.5" font-weight="bold" fill="#000000" text-anchor="middle">Biên bản điểm danh số ghế và báo cáo vi phạm phòng thi</text>
+  <path d="M 1162.9 575.0 L 1580.0 575.0" fill="none" stroke="#000000" stroke-width="1.3" marker-end="url(#arrow-end)" />
+  <rect x="1157.1" y="566.0" width="428.8" height="18" fill="#ffffff" />
+  <text x="1371.5" y="578.5" font-family="Helvetica, Arial, sans-serif" font-size="10.5" font-weight="bold" fill="#000000" text-anchor="middle">Danh sách thí sinh ca thi và cảnh báo gian lận thời gian thực</text>
+  <path d="M 1179.9 665.0 L 1580.0 665.0" fill="none" stroke="#000000" stroke-width="1.3" marker-end="url(#arrow-end)" />
+  <rect x="1223.4" y="656.0" width="313.2" height="18" fill="#ffffff" />
+  <text x="1380.0" y="668.5" font-family="Helvetica, Arial, sans-serif" font-size="10.5" font-weight="bold" fill="#000000" text-anchor="middle">Yêu cầu sinh đề thi và cấu trúc chuẩn đầu ra</text>
+  <path d="M 1580.0 695.0 L 1177.2 695.0" fill="none" stroke="#000000" stroke-width="1.3" marker-end="url(#arrow-end)" />
+  <rect x="1215.2" y="686.0" width="326.8" height="18" fill="#ffffff" />
+  <text x="1378.6" y="698.5" font-family="Helvetica, Arial, sans-serif" font-size="10.5" font-weight="bold" fill="#000000" text-anchor="middle">Gói câu hỏi đề thi và barem tiêu chí chấm điểm</text>
+  <path d="M 1170.2 725.0 L 1580.0 725.0" fill="none" stroke="#000000" stroke-width="1.3" marker-end="url(#arrow-end)" />
+  <rect x="1208.3" y="716.0" width="333.6" height="18" fill="#ffffff" />
+  <text x="1375.1" y="728.5" font-family="Helvetica, Arial, sans-serif" font-size="10.5" font-weight="bold" fill="#000000" text-anchor="middle">Dữ liệu trả lời vấn đáp cần phân tích thích ứng</text>
+  <path d="M 1580.0 755.0 L 1158.4 755.0" fill="none" stroke="#000000" stroke-width="1.3" marker-end="url(#arrow-end)" />
+  <rect x="1205.8" y="746.0" width="326.8" height="18" fill="#ffffff" />
+  <text x="1369.2" y="758.5" font-family="Helvetica, Arial, sans-serif" font-size="10.5" font-weight="bold" fill="#000000" text-anchor="middle">Câu hỏi phụ thích ứng đào sâu ngữ cảnh bài thi</text>
+  <path d="M 1141.0 785.0 L 1580.0 785.0" fill="none" stroke="#000000" stroke-width="1.3" marker-end="url(#arrow-end)" />
+  <rect x="1186.9" y="776.0" width="347.2" height="18" fill="#ffffff" />
+  <text x="1360.5" y="788.5" font-family="Helvetica, Arial, sans-serif" font-size="10.5" font-weight="bold" fill="#000000" text-anchor="middle">Dữ liệu bài thi hoàn chỉnh kèm barem và ảnh sơ đồ</text>
+  <path d="M 1580.0 815.0 L 1116.1 815.0" fill="none" stroke="#000000" stroke-width="1.3" marker-end="url(#arrow-end)" />
+  <rect x="1171.1" y="806.0" width="354.0" height="18" fill="#ffffff" />
+  <text x="1348.1" y="818.5" font-family="Helvetica, Arial, sans-serif" font-size="10.5" font-weight="bold" fill="#000000" text-anchor="middle">Điểm số từng tiêu chí barem và độ tin cậy chấm thi</text>
+  <path d="M 1070.0 850.5 L 1070.0 885.0 L 1580.0 885.0" fill="none" stroke="#000000" stroke-width="1.3" marker-end="url(#arrow-end)" />
+  <rect x="1171.8" y="876.0" width="306.4" height="18" fill="#ffffff" />
+  <text x="1325.0" y="888.5" font-family="Helvetica, Arial, sans-serif" font-size="10.5" font-weight="bold" fill="#000000" text-anchor="middle">Văn bản câu hỏi đề thi và nhận xét tiêu chí</text>
+  <path d="M 1580.0 915.0 L 1040.0 915.0 L 1040.0 864.9" fill="none" stroke="#000000" stroke-width="1.3" marker-end="url(#arrow-end)" />
+  <rect x="1129.6" y="906.0" width="360.8" height="18" fill="#ffffff" />
+  <text x="1310.0" y="918.5" font-family="Helvetica, Arial, sans-serif" font-size="10.5" font-weight="bold" fill="#000000" text-anchor="middle">Luồng âm thanh giọng đọc phát tới tai nghe thí sinh</text>
+  <path d="M 1010.0 874.2 L 1010.0 995.0 L 1580.0 995.0" fill="none" stroke="#000000" stroke-width="1.3" marker-end="url(#arrow-end)" />
+  <rect x="1169.0" y="986.0" width="252.0" height="18" fill="#ffffff" />
+  <text x="1295.0" y="998.5" font-family="Helvetica, Arial, sans-serif" font-size="10.5" font-weight="bold" fill="#000000" text-anchor="middle">Dữ liệu âm thanh giọng nói thí sinh</text>
+  <path d="M 1580.0 1025.0 L 980.0 1025.0 L 980.0 879.1" fill="none" stroke="#000000" stroke-width="1.3" marker-end="url(#arrow-end)" />
+  <rect x="1130.2" y="1016.0" width="299.6" height="18" fill="#ffffff" />
+  <text x="1280.0" y="1028.5" font-family="Helvetica, Arial, sans-serif" font-size="10.5" font-weight="bold" fill="#000000" text-anchor="middle">Văn bản bóc băng kèm mốc thời gian từng từ</text>
+  <!-- Legend Box -->
+  <rect x="60" y="1205" width="1800" height="125" fill="#ffffff" stroke="#000000" stroke-width="1.2" />
+  <text x="80" y="1228" font-family="Helvetica, Arial, sans-serif" font-size="12" font-weight="bold" fill="#000000">CHÚ THÍCH KÝ HIỆU &amp; CAM KẾT HỆ THỐNG (DFD LEVEL 0 CONTEXT DIAGRAM LEGEND — YOURDON–DEMARCO)</text>
+  <line x1="80" y1="1237" x2="1840" y2="1237" stroke="#cccccc" stroke-width="1" />
+  <text x="80" y="1257" font-family="Helvetica, Arial, sans-serif" font-size="10.5" fill="#333333">• <tspan font-weight="bold">Tiến trình 0 trung tâm (D = 440px):</tspan> Toàn bộ phạm vi Oral Exam System (FA26SE166). Các thành phần PostgreSQL 38 bảng 3NF, BoundedChannel và Worker thuộc DFD Level 1.</text>
+  <text x="80" y="1277" font-family="Helvetica, Arial, sans-serif" font-size="10.5" fill="#333333">• <tspan font-weight="bold">Tác nhân con người (6 Roles RBAC):</tspan> Sinh viên, Giảng viên, Cán bộ Khảo thí, Giám thị phòng thi, Trưởng bộ môn, Quản trị viên hệ thống.</text>
+  <text x="80" y="1297" font-family="Helvetica, Arial, sans-serif" font-size="10.5" fill="#333333">• <tspan font-weight="bold">Dịch vụ biên bên ngoài (5 Services):</tspan> Google OAuth 2.0 PKCE, Whisper STT, TTS Service, Gemini API, Cloudflare R2 Cloud Storage.</text>
+  <text x="80" y="1317" font-family="Helvetica, Arial, sans-serif" font-size="10.5" fill="#333333">• <tspan font-weight="bold">Quy chuẩn luồng dữ liệu 1 chiều:</tspan> Tách biệt rõ ràng dây đi vào hệ thống (Entity ──► System) và dây từ hệ thống về (System ──► Entity), không dùng ngoặc, song song trực giao.</text>
+</svg>
+  </div>
+  <div class="info-footer">
+    Oral Exam System (FA26SE166) — System Context Diagram (Revision 2.2 — Yourdon–DeMarco Standard)
+  </div>
+</body>
+</html>

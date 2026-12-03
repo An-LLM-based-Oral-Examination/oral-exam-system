@@ -1,0 +1,1261 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="4032" height="2321" viewBox="0 0 4032 2321">
+  <rect width="100%" height="100%" fill="#ffffff"/>
+  <path d="M 923 160 L 1038 160" fill="none" stroke="#222222" stroke-width="1.6"/>
+  <line x1="928.0" y1="153.5" x2="928.0" y2="166.5" stroke="#222222" stroke-width="1.6"/><circle cx="936.0" cy="160.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <line x1="1026.0" y1="160.0" x2="1038.0" y2="166.5" stroke="#222222" stroke-width="1.6"/><line x1="1026.0" y1="160.0" x2="1038.0" y2="153.5" stroke="#222222" stroke-width="1.6"/><circle cx="1021.0" cy="160.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <path d="M 923 2118 L 1038 2118" fill="none" stroke="#222222" stroke-width="1.6"/>
+  <line x1="929.0" y1="2111.5" x2="929.0" y2="2124.5" stroke="#222222" stroke-width="1.6"/><line x1="935.0" y1="2111.5" x2="935.0" y2="2124.5" stroke="#222222" stroke-width="1.6"/>
+  <line x1="1026.0" y1="2118.0" x2="1038.0" y2="2124.5" stroke="#222222" stroke-width="1.6"/><line x1="1026.0" y1="2118.0" x2="1038.0" y2="2111.5" stroke="#222222" stroke-width="1.6"/><circle cx="1021.0" cy="2118.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <path d="M 452 1076 L 452 1196 L 126 1196 L 126 1257" fill="none" stroke="#222222" stroke-width="1.6"/>
+  <line x1="458.5" y1="1082.0" x2="445.5" y2="1082.0" stroke="#222222" stroke-width="1.6"/><line x1="458.5" y1="1088.0" x2="445.5" y2="1088.0" stroke="#222222" stroke-width="1.6"/>
+  <line x1="126.0" y1="1245.0" x2="119.5" y2="1257.0" stroke="#222222" stroke-width="1.6"/><line x1="126.0" y1="1245.0" x2="132.5" y2="1257.0" stroke="#222222" stroke-width="1.6"/><circle cx="126.0" cy="1240.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <path d="M 126 1076 L 126 1166 L 21 1166 L 21 1623 L 289 1623 L 289 1664" fill="none" stroke="#222222" stroke-width="1.6"/>
+  <line x1="132.5" y1="1082.0" x2="119.5" y2="1082.0" stroke="#222222" stroke-width="1.6"/><line x1="132.5" y1="1088.0" x2="119.5" y2="1088.0" stroke="#222222" stroke-width="1.6"/>
+  <line x1="289.0" y1="1652.0" x2="282.5" y2="1664.0" stroke="#222222" stroke-width="1.6"/><line x1="289.0" y1="1652.0" x2="295.5" y2="1664.0" stroke="#222222" stroke-width="1.6"/><circle cx="289.0" cy="1647.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <path d="M 1199 308 L 1199 433" fill="none" stroke="#222222" stroke-width="1.6"/>
+  <line x1="1205.5" y1="314.0" x2="1192.5" y2="314.0" stroke="#222222" stroke-width="1.6"/><line x1="1205.5" y1="320.0" x2="1192.5" y2="320.0" stroke="#222222" stroke-width="1.6"/>
+  <line x1="1199.0" y1="421.0" x2="1192.5" y2="433.0" stroke="#222222" stroke-width="1.6"/><line x1="1199.0" y1="421.0" x2="1205.5" y2="433.0" stroke="#222222" stroke-width="1.6"/><circle cx="1199.0" cy="416.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <path d="M 1069 308 L 1069 392 L 452 392 L 452 433" fill="none" stroke="#222222" stroke-width="1.6"/>
+  <line x1="1075.5" y1="314.0" x2="1062.5" y2="314.0" stroke="#222222" stroke-width="1.6"/><line x1="1075.5" y1="320.0" x2="1062.5" y2="320.0" stroke="#222222" stroke-width="1.6"/>
+  <line x1="452.0" y1="421.0" x2="445.5" y2="433.0" stroke="#222222" stroke-width="1.6"/><line x1="452.0" y1="421.0" x2="458.5" y2="433.0" stroke="#222222" stroke-width="1.6"/><circle cx="452.0" cy="416.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <path d="M 1069 82 L 1069 41 L 2338 41 L 2338 82" fill="none" stroke="#222222" stroke-width="1.6"/>
+  <line x1="1062.5" y1="76.0" x2="1075.5" y2="76.0" stroke="#222222" stroke-width="1.6"/><line x1="1062.5" y1="70.0" x2="1075.5" y2="70.0" stroke="#222222" stroke-width="1.6"/>
+  <line x1="2338.0" y1="70.0" x2="2331.5" y2="82.0" stroke="#222222" stroke-width="1.6"/><line x1="2338.0" y1="70.0" x2="2344.5" y2="82.0" stroke="#222222" stroke-width="1.6"/><circle cx="2338.0" cy="65.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <path d="M 1232 82 L 1232 51 L 2841 51 L 2841 82" fill="none" stroke="#222222" stroke-width="1.6"/>
+  <line x1="1225.5" y1="76.0" x2="1238.5" y2="76.0" stroke="#222222" stroke-width="1.6"/><line x1="1225.5" y1="70.0" x2="1238.5" y2="70.0" stroke="#222222" stroke-width="1.6"/>
+  <line x1="2834.5" y1="77.0" x2="2847.5" y2="77.0" stroke="#222222" stroke-width="1.6"/><circle cx="2841.0" cy="69.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <path d="M 1330 308 L 1330 362 L 1520 362 L 1520 1216 L 1069 1216 L 1069 1257" fill="none" stroke="#222222" stroke-width="1.6"/>
+  <line x1="1336.5" y1="314.0" x2="1323.5" y2="314.0" stroke="#222222" stroke-width="1.6"/><line x1="1336.5" y1="320.0" x2="1323.5" y2="320.0" stroke="#222222" stroke-width="1.6"/>
+  <line x1="1069.0" y1="1245.0" x2="1062.5" y2="1257.0" stroke="#222222" stroke-width="1.6"/><line x1="1069.0" y1="1245.0" x2="1075.5" y2="1257.0" stroke="#222222" stroke-width="1.6"/><circle cx="1069.0" cy="1240.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <path d="M 1395 82 L 1395 61 L 3517 61 L 3517 82" fill="none" stroke="#222222" stroke-width="1.6"/>
+  <line x1="1388.5" y1="76.0" x2="1401.5" y2="76.0" stroke="#222222" stroke-width="1.6"/><line x1="1388.5" y1="70.0" x2="1401.5" y2="70.0" stroke="#222222" stroke-width="1.6"/>
+  <line x1="3517.0" y1="70.0" x2="3510.5" y2="82.0" stroke="#222222" stroke-width="1.6"/><line x1="3517.0" y1="70.0" x2="3523.5" y2="82.0" stroke="#222222" stroke-width="1.6"/><circle cx="3517.0" cy="65.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <path d="M 1134 308 L 1134 352 L 944 352 L 944 1216 L 566 1216 L 566 1257" fill="none" stroke="#222222" stroke-width="1.6"/>
+  <line x1="1140.5" y1="314.0" x2="1127.5" y2="314.0" stroke="#222222" stroke-width="1.6"/><line x1="1140.5" y1="320.0" x2="1127.5" y2="320.0" stroke="#222222" stroke-width="1.6"/>
+  <line x1="566.0" y1="1245.0" x2="559.5" y2="1257.0" stroke="#222222" stroke-width="1.6"/><line x1="566.0" y1="1245.0" x2="572.5" y2="1257.0" stroke="#222222" stroke-width="1.6"/><circle cx="566.0" cy="1240.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <path d="M 1265 308 L 1265 372 L 1500 372 L 1500 852 L 2338 852 L 2338 873" fill="none" stroke="#222222" stroke-width="1.6"/>
+  <line x1="1271.5" y1="314.0" x2="1258.5" y2="314.0" stroke="#222222" stroke-width="1.6"/><line x1="1271.5" y1="320.0" x2="1258.5" y2="320.0" stroke="#222222" stroke-width="1.6"/>
+  <line x1="2338.0" y1="861.0" x2="2331.5" y2="873.0" stroke="#222222" stroke-width="1.6"/><line x1="2338.0" y1="861.0" x2="2344.5" y2="873.0" stroke="#222222" stroke-width="1.6"/><circle cx="2338.0" cy="856.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <path d="M 1395 308 L 1395 412 L 1795 412 L 1795 433" fill="none" stroke="#222222" stroke-width="1.6"/>
+  <line x1="1401.5" y1="314.0" x2="1388.5" y2="314.0" stroke="#222222" stroke-width="1.6"/><line x1="1401.5" y1="320.0" x2="1388.5" y2="320.0" stroke="#222222" stroke-width="1.6"/>
+  <line x1="1795.0" y1="421.0" x2="1788.5" y2="433.0" stroke="#222222" stroke-width="1.6"/><line x1="1795.0" y1="421.0" x2="1801.5" y2="433.0" stroke="#222222" stroke-width="1.6"/><circle cx="1795.0" cy="416.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <path d="M 1232 613 L 1232 812 L 1069 812 L 1069 873" fill="none" stroke="#222222" stroke-width="1.6"/>
+  <line x1="1238.5" y1="618.0" x2="1225.5" y2="618.0" stroke="#222222" stroke-width="1.6"/><circle cx="1232.0" cy="626.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <line x1="1069.0" y1="861.0" x2="1062.5" y2="873.0" stroke="#222222" stroke-width="1.6"/><line x1="1069.0" y1="861.0" x2="1075.5" y2="873.0" stroke="#222222" stroke-width="1.6"/><circle cx="1069.0" cy="856.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <path d="M 1395 613 L 1395 772 L 2678 772 L 2678 751" fill="none" stroke="#222222" stroke-width="1.6"/>
+  <line x1="1401.5" y1="618.0" x2="1388.5" y2="618.0" stroke="#222222" stroke-width="1.6"/><circle cx="1395.0" cy="626.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <line x1="2678.0" y1="763.0" x2="2684.5" y2="751.0" stroke="#222222" stroke-width="1.6"/><line x1="2678.0" y1="763.0" x2="2671.5" y2="751.0" stroke="#222222" stroke-width="1.6"/><circle cx="2678.0" cy="768.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <path d="M 1069 613 L 1069 792 L 566 792 L 566 873" fill="none" stroke="#222222" stroke-width="1.6"/>
+  <line x1="1075.5" y1="618.0" x2="1062.5" y2="618.0" stroke="#222222" stroke-width="1.6"/><circle cx="1069.0" cy="626.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <line x1="566.0" y1="861.0" x2="559.5" y2="873.0" stroke="#222222" stroke-width="1.6"/><line x1="566.0" y1="861.0" x2="572.5" y2="873.0" stroke="#222222" stroke-width="1.6"/><circle cx="566.0" cy="856.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <path d="M 289 567 L 289 792 L 126 792 L 126 873" fill="none" stroke="#222222" stroke-width="1.6"/>
+  <line x1="295.5" y1="572.0" x2="282.5" y2="572.0" stroke="#222222" stroke-width="1.6"/><circle cx="289.0" cy="580.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <line x1="126.0" y1="861.0" x2="119.5" y2="873.0" stroke="#222222" stroke-width="1.6"/><line x1="126.0" y1="861.0" x2="132.5" y2="873.0" stroke="#222222" stroke-width="1.6"/><circle cx="126.0" cy="856.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <path d="M 483 489 L 504 489 L 504 488 L 535 488" fill="none" stroke="#222222" stroke-width="1.6"/>
+  <line x1="488.0" y1="482.5" x2="488.0" y2="495.5" stroke="#222222" stroke-width="1.6"/><circle cx="496.0" cy="489.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <line x1="523.0" y1="488.0" x2="535.0" y2="494.5" stroke="#222222" stroke-width="1.6"/><line x1="523.0" y1="488.0" x2="535.0" y2="481.5" stroke="#222222" stroke-width="1.6"/><circle cx="518.0" cy="488.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <path d="M 2175 285 L 2175 352 L 1510 352 L 1510 842 L 1232 842 L 1232 873" fill="none" stroke="#222222" stroke-width="1.6"/>
+  <line x1="2181.5" y1="291.0" x2="2168.5" y2="291.0" stroke="#222222" stroke-width="1.6"/><line x1="2181.5" y1="297.0" x2="2168.5" y2="297.0" stroke="#222222" stroke-width="1.6"/>
+  <line x1="1232.0" y1="861.0" x2="1225.5" y2="873.0" stroke="#222222" stroke-width="1.6"/><line x1="1232.0" y1="861.0" x2="1238.5" y2="873.0" stroke="#222222" stroke-width="1.6"/><circle cx="1232.0" cy="856.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <path d="M 2501 285 L 2501 382 L 2841 382 L 2841 433" fill="none" stroke="#222222" stroke-width="1.6"/>
+  <line x1="2507.5" y1="291.0" x2="2494.5" y2="291.0" stroke="#222222" stroke-width="1.6"/><line x1="2507.5" y1="297.0" x2="2494.5" y2="297.0" stroke="#222222" stroke-width="1.6"/>
+  <line x1="2841.0" y1="421.0" x2="2834.5" y2="433.0" stroke="#222222" stroke-width="1.6"/><line x1="2841.0" y1="421.0" x2="2847.5" y2="433.0" stroke="#222222" stroke-width="1.6"/><circle cx="2841.0" cy="416.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <path d="M 3354 613 L 3354 792 L 2841 792 L 2841 873" fill="none" stroke="#222222" stroke-width="1.6"/>
+  <line x1="3360.5" y1="618.0" x2="3347.5" y2="618.0" stroke="#222222" stroke-width="1.6"/><circle cx="3354.0" cy="626.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <line x1="2841.0" y1="861.0" x2="2834.5" y2="873.0" stroke="#222222" stroke-width="1.6"/><line x1="2841.0" y1="861.0" x2="2847.5" y2="873.0" stroke="#222222" stroke-width="1.6"/><circle cx="2841.0" cy="856.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <path d="M 1038 955 L 1018 955 L 1018 1069 L 1038 1069" fill="none" stroke="#222222" stroke-width="1.6"/>
+  <line x1="1033.0" y1="961.5" x2="1033.0" y2="948.5" stroke="#222222" stroke-width="1.6"/><circle cx="1025.0" cy="955.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <line x1="1033.0" y1="1075.5" x2="1033.0" y2="1062.5" stroke="#222222" stroke-width="1.6"/><circle cx="1025.0" cy="1069.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <path d="M 1426 963 L 1601 963" fill="none" stroke="#222222" stroke-width="1.6"/>
+  <line x1="1432.0" y1="956.5" x2="1432.0" y2="969.5" stroke="#222222" stroke-width="1.6"/><line x1="1438.0" y1="956.5" x2="1438.0" y2="969.5" stroke="#222222" stroke-width="1.6"/>
+  <line x1="1589.0" y1="963.0" x2="1601.0" y2="969.5" stroke="#222222" stroke-width="1.6"/><line x1="1589.0" y1="963.0" x2="1601.0" y2="956.5" stroke="#222222" stroke-width="1.6"/><circle cx="1584.0" cy="963.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <path d="M 1069 1145 L 1069 1166 L 1500 1166 L 1500 1633 L 2175 1633 L 2175 1664" fill="none" stroke="#222222" stroke-width="1.6"/>
+  <line x1="1075.5" y1="1151.0" x2="1062.5" y2="1151.0" stroke="#222222" stroke-width="1.6"/><line x1="1075.5" y1="1157.0" x2="1062.5" y2="1157.0" stroke="#222222" stroke-width="1.6"/>
+  <line x1="2175.0" y1="1652.0" x2="2168.5" y2="1664.0" stroke="#222222" stroke-width="1.6"/><line x1="2175.0" y1="1652.0" x2="2181.5" y2="1664.0" stroke="#222222" stroke-width="1.6"/><circle cx="2175.0" cy="1647.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <path d="M 1395 1145 L 1395 1176 L 3354 1176 L 3354 1030" fill="none" stroke="#222222" stroke-width="1.6"/>
+  <line x1="1401.5" y1="1151.0" x2="1388.5" y2="1151.0" stroke="#222222" stroke-width="1.6"/><line x1="1401.5" y1="1157.0" x2="1388.5" y2="1157.0" stroke="#222222" stroke-width="1.6"/>
+  <line x1="3354.0" y1="1042.0" x2="3360.5" y2="1030.0" stroke="#222222" stroke-width="1.6"/><line x1="3354.0" y1="1042.0" x2="3347.5" y2="1030.0" stroke="#222222" stroke-width="1.6"/><circle cx="3354.0" cy="1047.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <path d="M 1795 1053 L 1795 1166 L 2123 1166 L 2123 1623 L 2338 1623 L 2338 1664" fill="none" stroke="#222222" stroke-width="1.6"/>
+  <line x1="1801.5" y1="1058.0" x2="1788.5" y2="1058.0" stroke="#222222" stroke-width="1.6"/><circle cx="1795.0" cy="1066.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <line x1="2338.0" y1="1652.0" x2="2331.5" y2="1664.0" stroke="#222222" stroke-width="1.6"/><line x1="2338.0" y1="1652.0" x2="2344.5" y2="1664.0" stroke="#222222" stroke-width="1.6"/><circle cx="2338.0" cy="1647.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <path d="M 2175 1959 L 2175 2000 L 892 2000 L 892 2051" fill="none" stroke="#222222" stroke-width="1.6"/>
+  <line x1="2181.5" y1="1964.0" x2="2168.5" y2="1964.0" stroke="#222222" stroke-width="1.6"/><circle cx="2175.0" cy="1972.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <line x1="885.5" y1="2046.0" x2="898.5" y2="2046.0" stroke="#222222" stroke-width="1.6"/><circle cx="892.0" cy="2038.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <path d="M 2501 1959 L 2501 1990 L 3004 1990 L 3004 2051" fill="none" stroke="#222222" stroke-width="1.6"/>
+  <line x1="2507.5" y1="1964.0" x2="2494.5" y2="1964.0" stroke="#222222" stroke-width="1.6"/><circle cx="2501.0" cy="1972.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <line x1="3004.0" y1="2039.0" x2="2997.5" y2="2051.0" stroke="#222222" stroke-width="1.6"/><line x1="3004.0" y1="2039.0" x2="3010.5" y2="2051.0" stroke="#222222" stroke-width="1.6"/><circle cx="3004.0" cy="2034.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <path d="M 2532 1752 L 2552 1752 L 2552 1876 L 2532 1876" fill="none" stroke="#222222" stroke-width="1.6"/>
+  <line x1="2537.0" y1="1745.5" x2="2537.0" y2="1758.5" stroke="#222222" stroke-width="1.6"/><circle cx="2545.0" cy="1752.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <line x1="2544.0" y1="1876.0" x2="2532.0" y2="1869.5" stroke="#222222" stroke-width="1.6"/><line x1="2544.0" y1="1876.0" x2="2532.0" y2="1882.5" stroke="#222222" stroke-width="1.6"/><circle cx="2549.0" cy="1876.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <path d="M 2338 1959 L 2338 1980 L 2189 1980 L 2189 2051" fill="none" stroke="#222222" stroke-width="1.6"/>
+  <line x1="2344.5" y1="1964.0" x2="2331.5" y2="1964.0" stroke="#222222" stroke-width="1.6"/><circle cx="2338.0" cy="1972.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <line x1="2189.0" y1="2039.0" x2="2182.5" y2="2051.0" stroke="#222222" stroke-width="1.6"/><line x1="2189.0" y1="2039.0" x2="2195.5" y2="2051.0" stroke="#222222" stroke-width="1.6"/><circle cx="2189.0" cy="2034.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <path d="M 3035 951 L 3129 951 L 3129 952 L 3160 952" fill="none" stroke="#222222" stroke-width="1.6"/>
+  <line x1="3041.0" y1="944.5" x2="3041.0" y2="957.5" stroke="#222222" stroke-width="1.6"/><line x1="3047.0" y1="944.5" x2="3047.0" y2="957.5" stroke="#222222" stroke-width="1.6"/>
+  <line x1="3148.0" y1="952.0" x2="3160.0" y2="958.5" stroke="#222222" stroke-width="1.6"/><line x1="3148.0" y1="952.0" x2="3160.0" y2="945.5" stroke="#222222" stroke-width="1.6"/><circle cx="3143.0" cy="952.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <path d="M 3004 873 L 3004 812 L 3631 812 L 3631 613" fill="none" stroke="#222222" stroke-width="1.6"/>
+  <line x1="2997.5" y1="867.0" x2="3010.5" y2="867.0" stroke="#222222" stroke-width="1.6"/><line x1="2997.5" y1="861.0" x2="3010.5" y2="861.0" stroke="#222222" stroke-width="1.6"/>
+  <line x1="3631.0" y1="625.0" x2="3637.5" y2="613.0" stroke="#222222" stroke-width="1.6"/><line x1="3631.0" y1="625.0" x2="3624.5" y2="613.0" stroke="#222222" stroke-width="1.6"/><circle cx="3631.0" cy="630.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <path d="M 3004 308 L 3004 412 L 3354 412 L 3354 433" fill="none" stroke="#222222" stroke-width="1.6"/>
+  <line x1="3010.5" y1="314.0" x2="2997.5" y2="314.0" stroke="#222222" stroke-width="1.6"/><line x1="3010.5" y1="320.0" x2="2997.5" y2="320.0" stroke="#222222" stroke-width="1.6"/>
+  <line x1="3354.0" y1="421.0" x2="3347.5" y2="433.0" stroke="#222222" stroke-width="1.6"/><line x1="3354.0" y1="421.0" x2="3360.5" y2="433.0" stroke="#222222" stroke-width="1.6"/><circle cx="3354.0" cy="416.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <path d="M 2841 308 L 2841 352 L 3109 352 L 3109 842 L 2678 842 L 2678 873" fill="none" stroke="#222222" stroke-width="1.6"/>
+  <line x1="2847.5" y1="314.0" x2="2834.5" y2="314.0" stroke="#222222" stroke-width="1.6"/><line x1="2847.5" y1="320.0" x2="2834.5" y2="320.0" stroke="#222222" stroke-width="1.6"/>
+  <line x1="2678.0" y1="861.0" x2="2671.5" y2="873.0" stroke="#222222" stroke-width="1.6"/><line x1="2678.0" y1="861.0" x2="2684.5" y2="873.0" stroke="#222222" stroke-width="1.6"/><circle cx="2678.0" cy="856.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <path d="M 3035 209 L 3055 209 L 3055 276 L 3035 276" fill="none" stroke="#222222" stroke-width="1.6"/>
+  <line x1="3040.0" y1="202.5" x2="3040.0" y2="215.5" stroke="#222222" stroke-width="1.6"/><circle cx="3048.0" cy="209.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <line x1="3040.0" y1="269.5" x2="3040.0" y2="282.5" stroke="#222222" stroke-width="1.6"/><circle cx="3048.0" cy="276.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <path d="M 2678 308 L 2678 402 L 2338 402 L 2338 433" fill="none" stroke="#222222" stroke-width="1.6"/>
+  <line x1="2684.5" y1="314.0" x2="2671.5" y2="314.0" stroke="#222222" stroke-width="1.6"/><line x1="2684.5" y1="320.0" x2="2671.5" y2="320.0" stroke="#222222" stroke-width="1.6"/>
+  <line x1="2338.0" y1="421.0" x2="2331.5" y2="433.0" stroke="#222222" stroke-width="1.6"/><line x1="2338.0" y1="421.0" x2="2344.5" y2="433.0" stroke="#222222" stroke-width="1.6"/><circle cx="2338.0" cy="416.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <path d="M 3035 136 L 3160 136" fill="none" stroke="#222222" stroke-width="1.6"/>
+  <line x1="3040.0" y1="129.5" x2="3040.0" y2="142.5" stroke="#222222" stroke-width="1.6"/><circle cx="3048.0" cy="136.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <line x1="3148.0" y1="136.0" x2="3160.0" y2="142.5" stroke="#222222" stroke-width="1.6"/><line x1="3148.0" y1="136.0" x2="3160.0" y2="129.5" stroke="#222222" stroke-width="1.6"/><circle cx="3143.0" cy="136.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <path d="M 2532 534 L 2606 534 L 2606 535 L 2647 535" fill="none" stroke="#222222" stroke-width="1.6"/>
+  <line x1="2538.0" y1="527.5" x2="2538.0" y2="540.5" stroke="#222222" stroke-width="1.6"/><line x1="2544.0" y1="527.5" x2="2544.0" y2="540.5" stroke="#222222" stroke-width="1.6"/>
+  <line x1="2635.0" y1="535.0" x2="2647.0" y2="541.5" stroke="#222222" stroke-width="1.6"/><line x1="2635.0" y1="535.0" x2="2647.0" y2="528.5" stroke="#222222" stroke-width="1.6"/><circle cx="2630.0" cy="535.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <path d="M 2338 636 L 2338 782 L 2606 782 L 2606 1623 L 2678 1623 L 2678 1664" fill="none" stroke="#222222" stroke-width="1.6"/>
+  <line x1="2344.5" y1="642.0" x2="2331.5" y2="642.0" stroke="#222222" stroke-width="1.6"/><line x1="2344.5" y1="648.0" x2="2331.5" y2="648.0" stroke="#222222" stroke-width="1.6"/>
+  <line x1="2678.0" y1="1652.0" x2="2671.5" y2="1664.0" stroke="#222222" stroke-width="1.6"/><line x1="2678.0" y1="1652.0" x2="2684.5" y2="1664.0" stroke="#222222" stroke-width="1.6"/><circle cx="2678.0" cy="1647.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <path d="M 3004 751 L 3004 802 L 3354 802 L 3354 873" fill="none" stroke="#222222" stroke-width="1.6"/>
+  <line x1="3010.5" y1="756.0" x2="2997.5" y2="756.0" stroke="#222222" stroke-width="1.6"/><circle cx="3004.0" cy="764.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <line x1="3354.0" y1="861.0" x2="3347.5" y2="873.0" stroke="#222222" stroke-width="1.6"/><line x1="3354.0" y1="861.0" x2="3360.5" y2="873.0" stroke="#222222" stroke-width="1.6"/><circle cx="3354.0" cy="856.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <path d="M 3035 528 L 3055 528 L 3055 662 L 3035 662" fill="none" stroke="#222222" stroke-width="1.6"/>
+  <line x1="3040.0" y1="521.5" x2="3040.0" y2="534.5" stroke="#222222" stroke-width="1.6"/><circle cx="3048.0" cy="528.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <line x1="3047.0" y1="662.0" x2="3035.0" y2="655.5" stroke="#222222" stroke-width="1.6"/><line x1="3047.0" y1="662.0" x2="3035.0" y2="668.5" stroke="#222222" stroke-width="1.6"/><circle cx="3052.0" cy="662.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <path d="M 2841 751 L 2841 782 L 3139 782 L 3139 1623 L 3354 1623 L 3354 1664" fill="none" stroke="#222222" stroke-width="1.6"/>
+  <line x1="2847.5" y1="757.0" x2="2834.5" y2="757.0" stroke="#222222" stroke-width="1.6"/><line x1="2847.5" y1="763.0" x2="2834.5" y2="763.0" stroke="#222222" stroke-width="1.6"/>
+  <line x1="3354.0" y1="1652.0" x2="3347.5" y2="1664.0" stroke="#222222" stroke-width="1.6"/><line x1="3354.0" y1="1652.0" x2="3360.5" y2="1664.0" stroke="#222222" stroke-width="1.6"/><circle cx="3354.0" cy="1647.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <path d="M 289 1890 L 289 1980 L 126 1980 L 126 2051" fill="none" stroke="#222222" stroke-width="1.6"/>
+  <line x1="295.5" y1="1896.0" x2="282.5" y2="1896.0" stroke="#222222" stroke-width="1.6"/><line x1="295.5" y1="1902.0" x2="282.5" y2="1902.0" stroke="#222222" stroke-width="1.6"/>
+  <line x1="126.0" y1="2039.0" x2="119.5" y2="2051.0" stroke="#222222" stroke-width="1.6"/><line x1="126.0" y1="2039.0" x2="132.5" y2="2051.0" stroke="#222222" stroke-width="1.6"/><circle cx="126.0" cy="2034.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <path d="M 483 1754 L 535 1754" fill="none" stroke="#222222" stroke-width="1.6"/>
+  <line x1="489.0" y1="1747.5" x2="489.0" y2="1760.5" stroke="#222222" stroke-width="1.6"/><line x1="495.0" y1="1747.5" x2="495.0" y2="1760.5" stroke="#222222" stroke-width="1.6"/>
+  <line x1="523.0" y1="1754.0" x2="535.0" y2="1760.5" stroke="#222222" stroke-width="1.6"/><line x1="523.0" y1="1754.0" x2="535.0" y2="1747.5" stroke="#222222" stroke-width="1.6"/><circle cx="518.0" cy="1754.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <path d="M 483 2164 L 535 2164" fill="none" stroke="#222222" stroke-width="1.6"/>
+  <line x1="488.0" y1="2157.5" x2="488.0" y2="2170.5" stroke="#222222" stroke-width="1.6"/><circle cx="496.0" cy="2164.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <line x1="530.0" y1="2170.5" x2="530.0" y2="2157.5" stroke="#222222" stroke-width="1.6"/><circle cx="522.0" cy="2164.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <path d="M 95 2119 L 75 2119 L 75 2214 L 95 2214" fill="none" stroke="#222222" stroke-width="1.6"/>
+  <line x1="90.0" y1="2125.5" x2="90.0" y2="2112.5" stroke="#222222" stroke-width="1.6"/><circle cx="82.0" cy="2119.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <line x1="83.0" y1="2214.0" x2="95.0" y2="2220.5" stroke="#222222" stroke-width="1.6"/><line x1="83.0" y1="2214.0" x2="95.0" y2="2207.5" stroke="#222222" stroke-width="1.6"/><circle cx="78.0" cy="2214.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <path d="M 1989 2141 L 2144 2141" fill="none" stroke="#222222" stroke-width="1.6"/>
+  <line x1="1995.0" y1="2134.5" x2="1995.0" y2="2147.5" stroke="#222222" stroke-width="1.6"/><line x1="2001.0" y1="2134.5" x2="2001.0" y2="2147.5" stroke="#222222" stroke-width="1.6"/>
+  <line x1="2132.0" y1="2141.0" x2="2144.0" y2="2147.5" stroke="#222222" stroke-width="1.6"/><line x1="2132.0" y1="2141.0" x2="2144.0" y2="2134.5" stroke="#222222" stroke-width="1.6"/><circle cx="2127.0" cy="2141.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <path d="M 1795 1867 L 1795 1990 L 729 1990 L 729 2051" fill="none" stroke="#222222" stroke-width="1.6"/>
+  <line x1="1801.5" y1="1872.0" x2="1788.5" y2="1872.0" stroke="#222222" stroke-width="1.6"/><circle cx="1795.0" cy="1880.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <line x1="722.5" y1="2046.0" x2="735.5" y2="2046.0" stroke="#222222" stroke-width="1.6"/><circle cx="729.0" cy="2038.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <path d="M 1989 1725 L 2009 1725 L 2009 1810 L 1989 1810" fill="none" stroke="#222222" stroke-width="1.6"/>
+  <line x1="1994.0" y1="1718.5" x2="1994.0" y2="1731.5" stroke="#222222" stroke-width="1.6"/><circle cx="2002.0" cy="1725.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <line x1="2001.0" y1="1810.0" x2="1989.0" y2="1803.5" stroke="#222222" stroke-width="1.6"/><line x1="2001.0" y1="1810.0" x2="1989.0" y2="1816.5" stroke="#222222" stroke-width="1.6"/><circle cx="2006.0" cy="1810.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <path d="M 1232 1437 L 1232 1603 L 1958 1603 L 1958 1664" fill="none" stroke="#222222" stroke-width="1.6"/>
+  <line x1="1238.5" y1="1443.0" x2="1225.5" y2="1443.0" stroke="#222222" stroke-width="1.6"/><line x1="1238.5" y1="1449.0" x2="1225.5" y2="1449.0" stroke="#222222" stroke-width="1.6"/>
+  <line x1="1958.0" y1="1652.0" x2="1951.5" y2="1664.0" stroke="#222222" stroke-width="1.6"/><line x1="1958.0" y1="1652.0" x2="1964.5" y2="1664.0" stroke="#222222" stroke-width="1.6"/><circle cx="1958.0" cy="1647.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <path d="M 3794 984 L 3794 1196 L 3517 1196 L 3517 1257" fill="none" stroke="#222222" stroke-width="1.6"/>
+  <line x1="3800.5" y1="990.0" x2="3787.5" y2="990.0" stroke="#222222" stroke-width="1.6"/><line x1="3800.5" y1="996.0" x2="3787.5" y2="996.0" stroke="#222222" stroke-width="1.6"/>
+  <line x1="3510.5" y1="1252.0" x2="3523.5" y2="1252.0" stroke="#222222" stroke-width="1.6"/><circle cx="3517.0" cy="1244.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <path d="M 3300 331 L 3300 382 L 3503 382 L 3503 433" fill="none" stroke="#222222" stroke-width="1.6"/>
+  <line x1="3306.5" y1="336.0" x2="3293.5" y2="336.0" stroke="#222222" stroke-width="1.6"/><circle cx="3300.0" cy="344.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <line x1="3503.0" y1="421.0" x2="3496.5" y2="433.0" stroke="#222222" stroke-width="1.6"/><line x1="3503.0" y1="421.0" x2="3509.5" y2="433.0" stroke="#222222" stroke-width="1.6"/><circle cx="3503.0" cy="416.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <path d="M 3408 331 L 3408 352 L 3569 352 L 3569 842 L 3957 842 L 3957 873" fill="none" stroke="#222222" stroke-width="1.6"/>
+  <line x1="3414.5" y1="337.0" x2="3401.5" y2="337.0" stroke="#222222" stroke-width="1.6"/><line x1="3414.5" y1="343.0" x2="3401.5" y2="343.0" stroke="#222222" stroke-width="1.6"/>
+  <line x1="3957.0" y1="861.0" x2="3950.5" y2="873.0" stroke="#222222" stroke-width="1.6"/><line x1="3957.0" y1="861.0" x2="3963.5" y2="873.0" stroke="#222222" stroke-width="1.6"/><circle cx="3957.0" cy="856.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <path d="M 3517 331 L 3517 402 L 3794 402 L 3794 433" fill="none" stroke="#222222" stroke-width="1.6"/>
+  <line x1="3523.5" y1="337.0" x2="3510.5" y2="337.0" stroke="#222222" stroke-width="1.6"/><line x1="3523.5" y1="343.0" x2="3510.5" y2="343.0" stroke="#222222" stroke-width="1.6"/>
+  <line x1="3794.0" y1="421.0" x2="3787.5" y2="433.0" stroke="#222222" stroke-width="1.6"/><line x1="3794.0" y1="421.0" x2="3800.5" y2="433.0" stroke="#222222" stroke-width="1.6"/><circle cx="3794.0" cy="416.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <path d="M 3191 331 L 3191 362 L 3119 362 L 3119 1206 L 3004 1206 L 3004 1257" fill="none" stroke="#222222" stroke-width="1.6"/>
+  <line x1="3197.5" y1="337.0" x2="3184.5" y2="337.0" stroke="#222222" stroke-width="1.6"/><line x1="3197.5" y1="343.0" x2="3184.5" y2="343.0" stroke="#222222" stroke-width="1.6"/>
+  <line x1="3004.0" y1="1245.0" x2="2997.5" y2="1257.0" stroke="#222222" stroke-width="1.6"/><line x1="3004.0" y1="1245.0" x2="3010.5" y2="1257.0" stroke="#222222" stroke-width="1.6"/><circle cx="3004.0" cy="1240.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <path d="M 3957 613 L 3957 772 L 3579 772 L 3579 1206 L 3354 1206 L 3354 1257" fill="none" stroke="#222222" stroke-width="1.6"/>
+  <line x1="3963.5" y1="618.0" x2="3950.5" y2="618.0" stroke="#222222" stroke-width="1.6"/><circle cx="3957.0" cy="626.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <line x1="3354.0" y1="1245.0" x2="3347.5" y2="1257.0" stroke="#222222" stroke-width="1.6"/><line x1="3354.0" y1="1245.0" x2="3360.5" y2="1257.0" stroke="#222222" stroke-width="1.6"/><circle cx="3354.0" cy="1240.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <path d="M 1232 1867 L 1232 1980 L 566 1980 L 566 2051" fill="none" stroke="#222222" stroke-width="1.6"/>
+  <line x1="1238.5" y1="1872.0" x2="1225.5" y2="1872.0" stroke="#222222" stroke-width="1.6"/><circle cx="1232.0" cy="1880.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <line x1="559.5" y1="2046.0" x2="572.5" y2="2046.0" stroke="#222222" stroke-width="1.6"/><circle cx="566.0" cy="2038.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <path d="M 1426 1725 L 1446 1725 L 1446 1810 L 1426 1810" fill="none" stroke="#222222" stroke-width="1.6"/>
+  <line x1="1431.0" y1="1718.5" x2="1431.0" y2="1731.5" stroke="#222222" stroke-width="1.6"/><circle cx="1439.0" cy="1725.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <line x1="1438.0" y1="1810.0" x2="1426.0" y2="1803.5" stroke="#222222" stroke-width="1.6"/><line x1="1438.0" y1="1810.0" x2="1426.0" y2="1816.5" stroke="#222222" stroke-width="1.6"/><circle cx="1443.0" cy="1810.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <path d="M 566 1099 L 566 1166 L 504 1166 L 504 2010 L 452 2010 L 452 2051" fill="none" stroke="#222222" stroke-width="1.6"/>
+  <line x1="572.5" y1="1105.0" x2="559.5" y2="1105.0" stroke="#222222" stroke-width="1.6"/><line x1="572.5" y1="1111.0" x2="559.5" y2="1111.0" stroke="#222222" stroke-width="1.6"/>
+  <line x1="452.0" y1="2039.0" x2="445.5" y2="2051.0" stroke="#222222" stroke-width="1.6"/><line x1="452.0" y1="2039.0" x2="458.5" y2="2051.0" stroke="#222222" stroke-width="1.6"/><circle cx="452.0" cy="2034.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <path d="M 729 1099 L 729 1176 L 954 1176 L 954 1643 L 1632 1643 L 1632 1664" fill="none" stroke="#222222" stroke-width="1.6"/>
+  <line x1="735.5" y1="1105.0" x2="722.5" y2="1105.0" stroke="#222222" stroke-width="1.6"/><line x1="735.5" y1="1111.0" x2="722.5" y2="1111.0" stroke="#222222" stroke-width="1.6"/>
+  <line x1="1632.0" y1="1652.0" x2="1625.5" y2="1664.0" stroke="#222222" stroke-width="1.6"/><line x1="1632.0" y1="1652.0" x2="1638.5" y2="1664.0" stroke="#222222" stroke-width="1.6"/><circle cx="1632.0" cy="1647.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <path d="M 892 1099 L 892 1186 L 964 1186 L 964 1633 L 1395 1633 L 1395 1664" fill="none" stroke="#222222" stroke-width="1.6"/>
+  <line x1="898.5" y1="1105.0" x2="885.5" y2="1105.0" stroke="#222222" stroke-width="1.6"/><line x1="898.5" y1="1111.0" x2="885.5" y2="1111.0" stroke="#222222" stroke-width="1.6"/>
+  <line x1="1395.0" y1="1652.0" x2="1388.5" y2="1664.0" stroke="#222222" stroke-width="1.6"/><line x1="1395.0" y1="1652.0" x2="1401.5" y2="1664.0" stroke="#222222" stroke-width="1.6"/><circle cx="1395.0" cy="1647.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <path d="M 729 1437 L 729 1593 L 1069 1593 L 1069 1664" fill="none" stroke="#222222" stroke-width="1.6"/>
+  <line x1="735.5" y1="1443.0" x2="722.5" y2="1443.0" stroke="#222222" stroke-width="1.6"/><line x1="735.5" y1="1449.0" x2="722.5" y2="1449.0" stroke="#222222" stroke-width="1.6"/>
+  <line x1="1069.0" y1="1652.0" x2="1062.5" y2="1664.0" stroke="#222222" stroke-width="1.6"/><line x1="1069.0" y1="1652.0" x2="1075.5" y2="1664.0" stroke="#222222" stroke-width="1.6"/><circle cx="1069.0" cy="1647.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <path d="M 2338 1007 L 2338 1196 L 1795 1196 L 1795 1257" fill="none" stroke="#222222" stroke-width="1.6"/>
+  <line x1="2344.5" y1="1013.0" x2="2331.5" y2="1013.0" stroke="#222222" stroke-width="1.6"/><line x1="2344.5" y1="1019.0" x2="2331.5" y2="1019.0" stroke="#222222" stroke-width="1.6"/>
+  <line x1="1795.0" y1="1245.0" x2="1788.5" y2="1257.0" stroke="#222222" stroke-width="1.6"/><line x1="1795.0" y1="1245.0" x2="1801.5" y2="1257.0" stroke="#222222" stroke-width="1.6"/><circle cx="1795.0" cy="1240.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <path d="M 3035 1393 L 3160 1393" fill="none" stroke="#222222" stroke-width="1.6"/>
+  <line x1="3041.0" y1="1386.5" x2="3041.0" y2="1399.5" stroke="#222222" stroke-width="1.6"/><line x1="3047.0" y1="1386.5" x2="3047.0" y2="1399.5" stroke="#222222" stroke-width="1.6"/>
+  <line x1="3148.0" y1="1393.0" x2="3160.0" y2="1399.5" stroke="#222222" stroke-width="1.6"/><line x1="3148.0" y1="1393.0" x2="3160.0" y2="1386.5" stroke="#222222" stroke-width="1.6"/><circle cx="3143.0" cy="1393.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <path d="M 1795 590 L 1795 822 L 1395 822 L 1395 873" fill="none" stroke="#222222" stroke-width="1.6"/>
+  <line x1="1801.5" y1="596.0" x2="1788.5" y2="596.0" stroke="#222222" stroke-width="1.6"/><line x1="1801.5" y1="602.0" x2="1788.5" y2="602.0" stroke="#222222" stroke-width="1.6"/>
+  <line x1="1395.0" y1="861.0" x2="1388.5" y2="873.0" stroke="#222222" stroke-width="1.6"/><line x1="1395.0" y1="861.0" x2="1401.5" y2="873.0" stroke="#222222" stroke-width="1.6"/><circle cx="1395.0" cy="856.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <path d="M 1632 590 L 1632 802 L 892 802 L 892 873" fill="none" stroke="#222222" stroke-width="1.6"/>
+  <line x1="1638.5" y1="596.0" x2="1625.5" y2="596.0" stroke="#222222" stroke-width="1.6"/><line x1="1638.5" y1="602.0" x2="1625.5" y2="602.0" stroke="#222222" stroke-width="1.6"/>
+  <line x1="892.0" y1="861.0" x2="885.5" y2="873.0" stroke="#222222" stroke-width="1.6"/><line x1="892.0" y1="861.0" x2="898.5" y2="873.0" stroke="#222222" stroke-width="1.6"/><circle cx="892.0" cy="856.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <path d="M 1958 590 L 1958 782 L 2113 782 L 2113 1206 L 2338 1206 L 2338 1257" fill="none" stroke="#222222" stroke-width="1.6"/>
+  <line x1="1964.5" y1="596.0" x2="1951.5" y2="596.0" stroke="#222222" stroke-width="1.6"/><line x1="1964.5" y1="602.0" x2="1951.5" y2="602.0" stroke="#222222" stroke-width="1.6"/>
+  <line x1="2338.0" y1="1245.0" x2="2331.5" y2="1257.0" stroke="#222222" stroke-width="1.6"/><line x1="2338.0" y1="1245.0" x2="2344.5" y2="1257.0" stroke="#222222" stroke-width="1.6"/><circle cx="2338.0" cy="1240.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <path d="M 2175 1437 L 2175 1573 L 1510 1573 L 1510 2010 L 1232 2010 L 1232 2051" fill="none" stroke="#222222" stroke-width="1.6"/>
+  <line x1="2181.5" y1="1443.0" x2="2168.5" y2="1443.0" stroke="#222222" stroke-width="1.6"/><line x1="2181.5" y1="1449.0" x2="2168.5" y2="1449.0" stroke="#222222" stroke-width="1.6"/>
+  <line x1="1232.0" y1="2039.0" x2="1225.5" y2="2051.0" stroke="#222222" stroke-width="1.6"/><line x1="1232.0" y1="2039.0" x2="1238.5" y2="2051.0" stroke="#222222" stroke-width="1.6"/><circle cx="1232.0" cy="2034.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <path d="M 2501 1437 L 2501 1583 L 2616 1583 L 2616 2010 L 2501 2010 L 2501 2051" fill="none" stroke="#222222" stroke-width="1.6"/>
+  <line x1="2507.5" y1="1443.0" x2="2494.5" y2="1443.0" stroke="#222222" stroke-width="1.6"/><line x1="2507.5" y1="1449.0" x2="2494.5" y2="1449.0" stroke="#222222" stroke-width="1.6"/>
+  <line x1="2501.0" y1="2039.0" x2="2494.5" y2="2051.0" stroke="#222222" stroke-width="1.6"/><line x1="2501.0" y1="2039.0" x2="2507.5" y2="2051.0" stroke="#222222" stroke-width="1.6"/><circle cx="2501.0" cy="2034.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <path d="M 289 262 L 289 382 L 126 382 L 126 433" fill="none" stroke="#222222" stroke-width="1.6"/>
+  <line x1="295.5" y1="268.0" x2="282.5" y2="268.0" stroke="#222222" stroke-width="1.6"/><line x1="295.5" y1="274.0" x2="282.5" y2="274.0" stroke="#222222" stroke-width="1.6"/>
+  <line x1="126.0" y1="421.0" x2="119.5" y2="433.0" stroke="#222222" stroke-width="1.6"/><line x1="126.0" y1="421.0" x2="132.5" y2="433.0" stroke="#222222" stroke-width="1.6"/><circle cx="126.0" cy="416.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <path d="M 289 82 L 289 21 L 3191 21 L 3191 82" fill="none" stroke="#222222" stroke-width="1.6"/>
+  <line x1="282.5" y1="76.0" x2="295.5" y2="76.0" stroke="#222222" stroke-width="1.6"/><line x1="282.5" y1="70.0" x2="295.5" y2="70.0" stroke="#222222" stroke-width="1.6"/>
+  <line x1="3191.0" y1="70.0" x2="3184.5" y2="82.0" stroke="#222222" stroke-width="1.6"/><line x1="3191.0" y1="70.0" x2="3197.5" y2="82.0" stroke="#222222" stroke-width="1.6"/><circle cx="3191.0" cy="65.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <path d="M 3517 1529 L 3517 1613 L 3794 1613 L 3794 1664" fill="none" stroke="#222222" stroke-width="1.6"/>
+  <line x1="3523.5" y1="1535.0" x2="3510.5" y2="1535.0" stroke="#222222" stroke-width="1.6"/><line x1="3523.5" y1="1541.0" x2="3510.5" y2="1541.0" stroke="#222222" stroke-width="1.6"/>
+  <line x1="3794.0" y1="1652.0" x2="3787.5" y2="1664.0" stroke="#222222" stroke-width="1.6"/><line x1="3794.0" y1="1652.0" x2="3800.5" y2="1664.0" stroke="#222222" stroke-width="1.6"/><circle cx="3794.0" cy="1647.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <path d="M 3191 1529 L 3191 1593 L 2501 1593 L 2501 1664" fill="none" stroke="#222222" stroke-width="1.6"/>
+  <line x1="3197.5" y1="1535.0" x2="3184.5" y2="1535.0" stroke="#222222" stroke-width="1.6"/><line x1="3197.5" y1="1541.0" x2="3184.5" y2="1541.0" stroke="#222222" stroke-width="1.6"/>
+  <line x1="2501.0" y1="1652.0" x2="2494.5" y2="1664.0" stroke="#222222" stroke-width="1.6"/><line x1="2501.0" y1="1652.0" x2="2507.5" y2="1664.0" stroke="#222222" stroke-width="1.6"/><circle cx="2501.0" cy="1647.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <path d="M 3300 1529 L 3300 1573 L 2626 1573 L 2626 2020 L 1958 2020 L 1958 2051" fill="none" stroke="#222222" stroke-width="1.6"/>
+  <line x1="3306.5" y1="1535.0" x2="3293.5" y2="1535.0" stroke="#222222" stroke-width="1.6"/><line x1="3306.5" y1="1541.0" x2="3293.5" y2="1541.0" stroke="#222222" stroke-width="1.6"/>
+  <line x1="1951.5" y1="2046.0" x2="1964.5" y2="2046.0" stroke="#222222" stroke-width="1.6"/><circle cx="1958.0" cy="2038.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <path d="M 3408 1529 L 3408 1603 L 3004 1603 L 3004 1664" fill="none" stroke="#222222" stroke-width="1.6"/>
+  <line x1="3414.5" y1="1535.0" x2="3401.5" y2="1535.0" stroke="#222222" stroke-width="1.6"/><line x1="3414.5" y1="1541.0" x2="3401.5" y2="1541.0" stroke="#222222" stroke-width="1.6"/>
+  <line x1="2997.5" y1="1659.0" x2="3010.5" y2="1659.0" stroke="#222222" stroke-width="1.6"/><circle cx="3004.0" cy="1651.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <path d="M 3035 1766 L 3109 1766 L 3109 1765 L 3160 1765" fill="none" stroke="#222222" stroke-width="1.6"/>
+  <line x1="3041.0" y1="1759.5" x2="3041.0" y2="1772.5" stroke="#222222" stroke-width="1.6"/><line x1="3047.0" y1="1759.5" x2="3047.0" y2="1772.5" stroke="#222222" stroke-width="1.6"/>
+  <line x1="3148.0" y1="1765.0" x2="3160.0" y2="1771.5" stroke="#222222" stroke-width="1.6"/><line x1="3148.0" y1="1765.0" x2="3160.0" y2="1758.5" stroke="#222222" stroke-width="1.6"/><circle cx="3143.0" cy="1765.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <path d="M 1795 82 L 1795 31 L 729 31 L 729 82" fill="none" stroke="#222222" stroke-width="1.6"/>
+  <line x1="1788.5" y1="77.0" x2="1801.5" y2="77.0" stroke="#222222" stroke-width="1.6"/><circle cx="1795.0" cy="69.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <line x1="729.0" y1="70.0" x2="722.5" y2="82.0" stroke="#222222" stroke-width="1.6"/><line x1="729.0" y1="70.0" x2="735.5" y2="82.0" stroke="#222222" stroke-width="1.6"/><circle cx="729.0" cy="65.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <path d="M 1989 107 L 2093 107 L 2093 2030 L 2678 2030 L 2678 2051" fill="none" stroke="#222222" stroke-width="1.6"/>
+  <line x1="1995.0" y1="100.5" x2="1995.0" y2="113.5" stroke="#222222" stroke-width="1.6"/><line x1="2001.0" y1="100.5" x2="2001.0" y2="113.5" stroke="#222222" stroke-width="1.6"/>
+  <line x1="2678.0" y1="2039.0" x2="2671.5" y2="2051.0" stroke="#222222" stroke-width="1.6"/><line x1="2678.0" y1="2039.0" x2="2684.5" y2="2051.0" stroke="#222222" stroke-width="1.6"/><circle cx="2678.0" cy="2034.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <path d="M 1601 237 L 1580 237 L 1580 832 L 452 832 L 452 873" fill="none" stroke="#222222" stroke-width="1.6"/>
+  <line x1="1596.0" y1="243.5" x2="1596.0" y2="230.5" stroke="#222222" stroke-width="1.6"/><circle cx="1588.0" cy="237.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <line x1="452.0" y1="861.0" x2="445.5" y2="873.0" stroke="#222222" stroke-width="1.6"/><line x1="452.0" y1="861.0" x2="458.5" y2="873.0" stroke="#222222" stroke-width="1.6"/><circle cx="452.0" cy="856.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <path d="M 1601 159 L 1570 159 L 1570 1206 L 452 1206 L 452 1257" fill="none" stroke="#222222" stroke-width="1.6"/>
+  <line x1="1595.0" y1="165.5" x2="1595.0" y2="152.5" stroke="#222222" stroke-width="1.6"/><line x1="1589.0" y1="165.5" x2="1589.0" y2="152.5" stroke="#222222" stroke-width="1.6"/>
+  <line x1="452.0" y1="1245.0" x2="445.5" y2="1257.0" stroke="#222222" stroke-width="1.6"/><line x1="452.0" y1="1245.0" x2="458.5" y2="1257.0" stroke="#222222" stroke-width="1.6"/><circle cx="452.0" cy="1240.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <path d="M 1601 107 L 1426 107" fill="none" stroke="#222222" stroke-width="1.6"/>
+  <line x1="1596.0" y1="113.5" x2="1596.0" y2="100.5" stroke="#222222" stroke-width="1.6"/><circle cx="1588.0" cy="107.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <line x1="1438.0" y1="107.0" x2="1426.0" y2="100.5" stroke="#222222" stroke-width="1.6"/><line x1="1438.0" y1="107.0" x2="1426.0" y2="113.5" stroke="#222222" stroke-width="1.6"/><circle cx="1443.0" cy="107.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <path d="M 1632 262 L 1632 382 L 729 382 L 729 433" fill="none" stroke="#222222" stroke-width="1.6"/>
+  <line x1="1638.5" y1="268.0" x2="1625.5" y2="268.0" stroke="#222222" stroke-width="1.6"/><line x1="1638.5" y1="274.0" x2="1625.5" y2="274.0" stroke="#222222" stroke-width="1.6"/>
+  <line x1="729.0" y1="421.0" x2="722.5" y2="433.0" stroke="#222222" stroke-width="1.6"/><line x1="729.0" y1="421.0" x2="735.5" y2="433.0" stroke="#222222" stroke-width="1.6"/><circle cx="729.0" cy="416.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <path d="M 1958 262 L 1958 392 L 3191 392 L 3191 433" fill="none" stroke="#222222" stroke-width="1.6"/>
+  <line x1="1964.5" y1="268.0" x2="1951.5" y2="268.0" stroke="#222222" stroke-width="1.6"/><line x1="1964.5" y1="274.0" x2="1951.5" y2="274.0" stroke="#222222" stroke-width="1.6"/>
+  <line x1="3191.0" y1="421.0" x2="3184.5" y2="433.0" stroke="#222222" stroke-width="1.6"/><line x1="3191.0" y1="421.0" x2="3197.5" y2="433.0" stroke="#222222" stroke-width="1.6"/><circle cx="3191.0" cy="416.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <path d="M 1601 133 L 1540 133 L 1540 1623 L 729 1623 L 729 1664" fill="none" stroke="#222222" stroke-width="1.6"/>
+  <line x1="1595.0" y1="139.5" x2="1595.0" y2="126.5" stroke="#222222" stroke-width="1.6"/><line x1="1589.0" y1="139.5" x2="1589.0" y2="126.5" stroke="#222222" stroke-width="1.6"/>
+  <line x1="729.0" y1="1652.0" x2="722.5" y2="1664.0" stroke="#222222" stroke-width="1.6"/><line x1="729.0" y1="1652.0" x2="735.5" y2="1664.0" stroke="#222222" stroke-width="1.6"/><circle cx="729.0" cy="1647.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <path d="M 1795 262 L 1795 362 L 2103 362 L 2103 2010 L 1632 2010 L 1632 2051" fill="none" stroke="#222222" stroke-width="1.6"/>
+  <line x1="1801.5" y1="268.0" x2="1788.5" y2="268.0" stroke="#222222" stroke-width="1.6"/><line x1="1801.5" y1="274.0" x2="1788.5" y2="274.0" stroke="#222222" stroke-width="1.6"/>
+  <line x1="1632.0" y1="2039.0" x2="1625.5" y2="2051.0" stroke="#222222" stroke-width="1.6"/><line x1="1632.0" y1="2039.0" x2="1638.5" y2="2051.0" stroke="#222222" stroke-width="1.6"/><circle cx="1632.0" cy="2034.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <path d="M 1601 211 L 1550 211 L 1550 1236 L 1395 1236 L 1395 1257" fill="none" stroke="#222222" stroke-width="1.6"/>
+  <line x1="1595.0" y1="217.5" x2="1595.0" y2="204.5" stroke="#222222" stroke-width="1.6"/><line x1="1589.0" y1="217.5" x2="1589.0" y2="204.5" stroke="#222222" stroke-width="1.6"/>
+  <line x1="1395.0" y1="1245.0" x2="1388.5" y2="1257.0" stroke="#222222" stroke-width="1.6"/><line x1="1395.0" y1="1245.0" x2="1401.5" y2="1257.0" stroke="#222222" stroke-width="1.6"/><circle cx="1395.0" cy="1240.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <path d="M 1989 237 L 2063 237 L 2063 832 L 3631 832 L 3631 873" fill="none" stroke="#222222" stroke-width="1.6"/>
+  <line x1="1995.0" y1="230.5" x2="1995.0" y2="243.5" stroke="#222222" stroke-width="1.6"/><line x1="2001.0" y1="230.5" x2="2001.0" y2="243.5" stroke="#222222" stroke-width="1.6"/>
+  <line x1="3631.0" y1="861.0" x2="3624.5" y2="873.0" stroke="#222222" stroke-width="1.6"/><line x1="3631.0" y1="861.0" x2="3637.5" y2="873.0" stroke="#222222" stroke-width="1.6"/><circle cx="3631.0" cy="856.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <path d="M 1601 185 L 1560 185 L 1560 1226 L 892 1226 L 892 1257" fill="none" stroke="#222222" stroke-width="1.6"/>
+  <line x1="1595.0" y1="191.5" x2="1595.0" y2="178.5" stroke="#222222" stroke-width="1.6"/><line x1="1589.0" y1="191.5" x2="1589.0" y2="178.5" stroke="#222222" stroke-width="1.6"/>
+  <line x1="892.0" y1="1245.0" x2="885.5" y2="1257.0" stroke="#222222" stroke-width="1.6"/><line x1="892.0" y1="1245.0" x2="898.5" y2="1257.0" stroke="#222222" stroke-width="1.6"/><circle cx="892.0" cy="1240.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <path d="M 1989 194 L 2073 194 L 2073 1216 L 2678 1216 L 2678 1257" fill="none" stroke="#222222" stroke-width="1.6"/>
+  <line x1="1994.0" y1="187.5" x2="1994.0" y2="200.5" stroke="#222222" stroke-width="1.6"/><circle cx="2002.0" cy="194.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <line x1="2678.0" y1="1245.0" x2="2671.5" y2="1257.0" stroke="#222222" stroke-width="1.6"/><line x1="2678.0" y1="1245.0" x2="2684.5" y2="1257.0" stroke="#222222" stroke-width="1.6"/><circle cx="2678.0" cy="1240.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <path d="M 1989 150 L 2083 150 L 2083 1226 L 3191 1226 L 3191 1257" fill="none" stroke="#222222" stroke-width="1.6"/>
+  <line x1="1995.0" y1="143.5" x2="1995.0" y2="156.5" stroke="#222222" stroke-width="1.6"/><line x1="2001.0" y1="143.5" x2="2001.0" y2="156.5" stroke="#222222" stroke-width="1.6"/>
+  <line x1="3191.0" y1="1245.0" x2="3184.5" y2="1257.0" stroke="#222222" stroke-width="1.6"/><line x1="3191.0" y1="1245.0" x2="3197.5" y2="1257.0" stroke="#222222" stroke-width="1.6"/><circle cx="3191.0" cy="1240.0" r="4.2" fill="#ffffff" stroke="#222222" stroke-width="1.6"/>
+  <rect x="956.8" y="1003.0" width="55.2" height="17" fill="#ffffff"/>
+  <text x="1012.0" y="1016.5" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#111111">origin</text>
+  <rect x="2558.0" y="1805.0" width="76.8" height="17" fill="#ffffff"/>
+  <text x="2558.0" y="1818.5" text-anchor="start" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#111111">follow-up</text>
+  <rect x="3061.0" y="233.5" width="62.4" height="17" fill="#ffffff"/>
+  <text x="3061.0" y="247.0" text-anchor="start" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#111111">version</text>
+  <rect x="3061.0" y="586.0" width="91.2" height="17" fill="#ffffff"/>
+  <text x="3061.0" y="599.5" text-anchor="start" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#111111">context DAG</text>
+  <rect x="-7.8" y="2157.5" width="76.8" height="17" fill="#ffffff"/>
+  <text x="69.0" y="2171.0" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#111111">follow-up</text>
+  <rect x="2015.0" y="1758.5" width="76.8" height="17" fill="#ffffff"/>
+  <text x="2015.0" y="1772.0" text-anchor="start" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#111111">follow-up</text>
+  <rect x="1452.0" y="1758.5" width="76.8" height="17" fill="#ffffff"/>
+  <text x="1452.0" y="1772.0" text-anchor="start" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#111111">follow-up</text>
+  <rect x="1205.6" y="22.0" width="112.8" height="17" fill="#ffffff"/>
+  <text x="1262.0" y="35.5" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#111111">departmentHead</text>
+  <rect x="2274.2" y="2021.0" width="141.6" height="17" fill="#ffffff"/>
+  <text x="2345.0" y="2034.5" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#111111">assignedTo/student</text>
+  <rect x="694.2" y="823.0" width="69.6" height="17" fill="#ffffff"/>
+  <text x="729.0" y="836.5" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#111111">lecturer</text>
+  <rect x="1200.8" y="1197.0" width="62.4" height="17" fill="#ffffff"/>
+  <text x="1232.0" y="1210.5" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#111111">student</text>
+  <rect x="1457.1" y="98.0" width="112.8" height="17" fill="#ffffff"/>
+  <text x="1513.5" y="111.5" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#111111">departmentHead</text>
+  <rect x="808.7" y="373.0" width="69.6" height="17" fill="#ffffff"/>
+  <text x="843.5" y="386.5" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#111111">lecturer</text>
+  <rect x="2355.7" y="383.0" width="69.6" height="17" fill="#ffffff"/>
+  <text x="2390.5" y="396.5" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#111111">lecturer</text>
+  <rect x="1253.3" y="1614.0" width="62.4" height="17" fill="#ffffff"/>
+  <text x="1284.5" y="1627.5" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#111111">student</text>
+  <rect x="1832.7" y="2001.0" width="69.6" height="17" fill="#ffffff"/>
+  <text x="1867.5" y="2014.5" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#111111">lecturer</text>
+  <rect x="1423.3" y="1227.0" width="62.4" height="17" fill="#ffffff"/>
+  <text x="1454.5" y="1240.5" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#111111">student</text>
+  <rect x="2328.3" y="823.0" width="62.4" height="17" fill="#ffffff"/>
+  <text x="2359.5" y="836.5" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#111111">student</text>
+  <rect x="1253.3" y="1217.0" width="62.4" height="17" fill="#ffffff"/>
+  <text x="1284.5" y="1230.5" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#111111">student</text>
+  <rect x="2408.4" y="1207.0" width="127.2" height="17" fill="#ffffff"/>
+  <text x="2472.0" y="1220.5" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#111111">examiner/proctor</text>
+  <rect x="2809.8" y="1217.0" width="62.4" height="17" fill="#ffffff"/>
+  <text x="2841.0" y="1230.5" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#111111">student</text>
+  <g id="ent-Semester">
+    <rect x="95" y="82" width="388" height="180" fill="#ffffff" stroke="#222222" stroke-width="2"/>
+    <line x1="95" y1="118" x2="483" y2="118" stroke="#222222" stroke-width="1.6"/>
+    <text x="289.0" y="106.5" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="17.5" font-weight="700" fill="#111111">Semester</text>
+    <text x="104" y="134.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="700" fill="#111111">id</text>
+    <text x="323" y="134.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="474" y="134.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">PK</text>
+    <text x="104" y="157.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">code</text>
+    <text x="323" y="157.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">varchar</text>
+    <text x="104" y="180.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">name</text>
+    <text x="323" y="180.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">varchar</text>
+    <text x="104" y="203.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">startDate</text>
+    <text x="323" y="203.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">date</text>
+    <text x="104" y="226.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">endDate</text>
+    <text x="323" y="226.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">date</text>
+    <text x="104" y="249.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">isActive</text>
+    <text x="323" y="249.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">boolean</text>
+  </g>
+  <g id="ent-AcademicProgram">
+    <rect x="535" y="82" width="388" height="157" fill="#ffffff" stroke="#222222" stroke-width="2"/>
+    <line x1="535" y1="118" x2="923" y2="118" stroke="#222222" stroke-width="1.6"/>
+    <text x="729.0" y="106.5" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="17.5" font-weight="700" fill="#111111">AcademicProgram</text>
+    <text x="544" y="134.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="700" fill="#111111">id</text>
+    <text x="763" y="134.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="914" y="134.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">PK</text>
+    <text x="544" y="157.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">departmentHeadUserId</text>
+    <text x="763" y="157.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="914" y="157.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">FK</text>
+    <text x="544" y="180.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">code</text>
+    <text x="763" y="180.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">varchar</text>
+    <text x="544" y="203.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">name</text>
+    <text x="763" y="203.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">varchar</text>
+    <text x="544" y="226.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">isActive</text>
+    <text x="763" y="226.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">boolean</text>
+  </g>
+  <g id="ent-Course">
+    <rect x="1038" y="82" width="388" height="226" fill="#ffffff" stroke="#222222" stroke-width="2"/>
+    <line x1="1038" y1="118" x2="1426" y2="118" stroke="#222222" stroke-width="1.6"/>
+    <text x="1232.0" y="106.5" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="17.5" font-weight="700" fill="#111111">Course</text>
+    <text x="1047" y="134.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="700" fill="#111111">id</text>
+    <text x="1266" y="134.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="1417" y="134.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">PK</text>
+    <text x="1047" y="157.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">academicProgramId</text>
+    <text x="1266" y="157.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="1417" y="157.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">FK</text>
+    <text x="1047" y="180.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">departmentHeadUserId</text>
+    <text x="1266" y="180.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="1417" y="180.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">FK</text>
+    <text x="1047" y="203.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">code</text>
+    <text x="1266" y="203.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">varchar</text>
+    <text x="1047" y="226.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">name</text>
+    <text x="1266" y="226.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">varchar</text>
+    <text x="1047" y="249.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">credits</text>
+    <text x="1266" y="249.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">int</text>
+    <text x="1047" y="272.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">hasFollowUp</text>
+    <text x="1266" y="272.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">boolean</text>
+    <text x="1047" y="295.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">isActive</text>
+    <text x="1266" y="295.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">boolean</text>
+  </g>
+  <g id="ent-User">
+    <rect x="1601" y="82" width="388" height="180" fill="#ffffff" stroke="#222222" stroke-width="2"/>
+    <line x1="1601" y1="118" x2="1989" y2="118" stroke="#222222" stroke-width="1.6"/>
+    <text x="1795.0" y="106.5" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="17.5" font-weight="700" fill="#111111">User</text>
+    <text x="1610" y="134.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="700" fill="#111111">id</text>
+    <text x="1829" y="134.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="1980" y="134.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">PK</text>
+    <text x="1610" y="157.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">email</text>
+    <text x="1829" y="157.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">varchar</text>
+    <text x="1610" y="180.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">fullName</text>
+    <text x="1829" y="180.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">varchar</text>
+    <text x="1610" y="203.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">studentCode</text>
+    <text x="1829" y="203.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">varchar</text>
+    <text x="1610" y="226.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">role</text>
+    <text x="1829" y="226.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">varchar</text>
+    <text x="1610" y="249.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">isActive</text>
+    <text x="1829" y="249.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">boolean</text>
+  </g>
+  <g id="ent-CourseQuestionType">
+    <rect x="2144" y="82" width="388" height="203" fill="#ffffff" stroke="#222222" stroke-width="2"/>
+    <line x1="2144" y1="118" x2="2532" y2="118" stroke="#222222" stroke-width="1.6"/>
+    <text x="2338.0" y="106.5" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="17.5" font-weight="700" fill="#111111">CourseQuestionType</text>
+    <text x="2153" y="134.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="700" fill="#111111">id</text>
+    <text x="2372" y="134.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="2523" y="134.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">PK</text>
+    <text x="2153" y="157.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">courseId</text>
+    <text x="2372" y="157.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="2523" y="157.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">FK</text>
+    <text x="2153" y="180.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">code</text>
+    <text x="2372" y="180.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">varchar</text>
+    <text x="2153" y="203.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">name</text>
+    <text x="2372" y="203.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">varchar</text>
+    <text x="2153" y="226.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">archetypeCode</text>
+    <text x="2372" y="226.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">varchar</text>
+    <text x="2153" y="249.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">displayOrder</text>
+    <text x="2372" y="249.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">int</text>
+    <text x="2153" y="272.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">isActive</text>
+    <text x="2372" y="272.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">boolean</text>
+  </g>
+  <g id="ent-ExamStructure">
+    <rect x="2647" y="82" width="388" height="226" fill="#ffffff" stroke="#222222" stroke-width="2"/>
+    <line x1="2647" y1="118" x2="3035" y2="118" stroke="#222222" stroke-width="1.6"/>
+    <text x="2841.0" y="106.5" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="17.5" font-weight="700" fill="#111111">ExamStructure</text>
+    <text x="2656" y="134.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="700" fill="#111111">id</text>
+    <text x="2875" y="134.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="3026" y="134.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">PK</text>
+    <text x="2656" y="157.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">courseId</text>
+    <text x="2875" y="157.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="3026" y="157.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">FK</text>
+    <text x="2656" y="180.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">parentStructureId</text>
+    <text x="2875" y="180.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="3026" y="180.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">FK</text>
+    <text x="2656" y="203.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">name</text>
+    <text x="2875" y="203.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">varchar</text>
+    <text x="2656" y="226.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">structureKind</text>
+    <text x="2875" y="226.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">varchar</text>
+    <text x="2656" y="249.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">version</text>
+    <text x="2875" y="249.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">int</text>
+    <text x="2656" y="272.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">totalQuestions</text>
+    <text x="2875" y="272.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">int</text>
+    <text x="2656" y="295.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">durationMinutes</text>
+    <text x="2875" y="295.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">int</text>
+  </g>
+  <g id="ent-OfficialExamSession">
+    <rect x="3160" y="82" width="388" height="249" fill="#ffffff" stroke="#222222" stroke-width="2"/>
+    <line x1="3160" y1="118" x2="3548" y2="118" stroke="#222222" stroke-width="1.6"/>
+    <text x="3354.0" y="106.5" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="17.5" font-weight="700" fill="#111111">OfficialExamSession</text>
+    <text x="3169" y="134.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="700" fill="#111111">id</text>
+    <text x="3388" y="134.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="3539" y="134.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">PK</text>
+    <text x="3169" y="157.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">courseId</text>
+    <text x="3388" y="157.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="3539" y="157.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">FK</text>
+    <text x="3169" y="180.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">examStructureId</text>
+    <text x="3388" y="180.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="3539" y="180.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">FK</text>
+    <text x="3169" y="203.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">semesterId</text>
+    <text x="3388" y="203.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="3539" y="203.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">FK</text>
+    <text x="3169" y="226.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">title</text>
+    <text x="3388" y="226.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">varchar</text>
+    <text x="3169" y="249.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">examAttemptType</text>
+    <text x="3388" y="249.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">varchar</text>
+    <text x="3169" y="272.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">examDate</text>
+    <text x="3388" y="272.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">date</text>
+    <text x="3169" y="295.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">requiredSetCount</text>
+    <text x="3388" y="295.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">int</text>
+    <text x="3169" y="318.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">status</text>
+    <text x="3388" y="318.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">varchar</text>
+  </g>
+  <g id="ent-CourseOffering">
+    <rect x="95" y="433" width="388" height="134" fill="#ffffff" stroke="#222222" stroke-width="2"/>
+    <line x1="95" y1="469" x2="483" y2="469" stroke="#222222" stroke-width="1.6"/>
+    <text x="289.0" y="457.5" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="17.5" font-weight="700" fill="#111111">CourseOffering</text>
+    <text x="104" y="485.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="700" fill="#111111">id</text>
+    <text x="323" y="485.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="474" y="485.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">PK</text>
+    <text x="104" y="508.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">courseId</text>
+    <text x="323" y="508.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="474" y="508.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">FK</text>
+    <text x="104" y="531.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">semesterId</text>
+    <text x="323" y="531.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="474" y="531.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">FK</text>
+    <text x="104" y="554.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">isEnabled</text>
+    <text x="323" y="554.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">boolean</text>
+  </g>
+  <g id="ent-CourseLecturer">
+    <rect x="535" y="433" width="388" height="111" fill="#ffffff" stroke="#222222" stroke-width="2"/>
+    <line x1="535" y1="469" x2="923" y2="469" stroke="#222222" stroke-width="1.6"/>
+    <text x="729.0" y="457.5" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="17.5" font-weight="700" fill="#111111">CourseLecturer</text>
+    <text x="544" y="485.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="700" fill="#111111">id</text>
+    <text x="763" y="485.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="914" y="485.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">PK</text>
+    <text x="544" y="508.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">courseOfferingId</text>
+    <text x="763" y="508.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="914" y="508.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">FK</text>
+    <text x="544" y="531.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">lecturerUserId</text>
+    <text x="763" y="531.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="914" y="531.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">FK</text>
+  </g>
+  <g id="ent-CourseClo">
+    <rect x="1038" y="433" width="388" height="180" fill="#ffffff" stroke="#222222" stroke-width="2"/>
+    <line x1="1038" y1="469" x2="1426" y2="469" stroke="#222222" stroke-width="1.6"/>
+    <text x="1232.0" y="457.5" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="17.5" font-weight="700" fill="#111111">CourseClo</text>
+    <text x="1047" y="485.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="700" fill="#111111">id</text>
+    <text x="1266" y="485.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="1417" y="485.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">PK</text>
+    <text x="1047" y="508.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">courseId</text>
+    <text x="1266" y="508.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="1417" y="508.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">FK</text>
+    <text x="1047" y="531.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">cloCode</text>
+    <text x="1266" y="531.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">varchar</text>
+    <text x="1047" y="554.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">bloomLevel</text>
+    <text x="1266" y="554.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">varchar</text>
+    <text x="1047" y="577.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">orderIndex</text>
+    <text x="1266" y="577.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">int</text>
+    <text x="1047" y="600.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">isActive</text>
+    <text x="1266" y="600.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">boolean</text>
+  </g>
+  <g id="ent-Rubric">
+    <rect x="1601" y="433" width="388" height="157" fill="#ffffff" stroke="#222222" stroke-width="2"/>
+    <line x1="1601" y1="469" x2="1989" y2="469" stroke="#222222" stroke-width="1.6"/>
+    <text x="1795.0" y="457.5" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="17.5" font-weight="700" fill="#111111">Rubric</text>
+    <text x="1610" y="485.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="700" fill="#111111">id</text>
+    <text x="1829" y="485.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="1980" y="485.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">PK</text>
+    <text x="1610" y="508.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">courseId</text>
+    <text x="1829" y="508.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="1980" y="508.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">FK</text>
+    <text x="1610" y="531.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">name</text>
+    <text x="1829" y="531.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">varchar</text>
+    <text x="1610" y="554.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">totalMaxScore</text>
+    <text x="1829" y="554.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">numeric(4,2)</text>
+    <text x="1610" y="577.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">isActive</text>
+    <text x="1829" y="577.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">boolean</text>
+  </g>
+  <g id="ent-ExamStructureSection">
+    <rect x="2144" y="433" width="388" height="203" fill="#ffffff" stroke="#222222" stroke-width="2"/>
+    <line x1="2144" y1="469" x2="2532" y2="469" stroke="#222222" stroke-width="1.6"/>
+    <text x="2338.0" y="457.5" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="17.5" font-weight="700" fill="#111111">ExamStructureSection</text>
+    <text x="2153" y="485.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="700" fill="#111111">id</text>
+    <text x="2372" y="485.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="2523" y="485.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">PK</text>
+    <text x="2153" y="508.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">structureId</text>
+    <text x="2372" y="508.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="2523" y="508.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">FK</text>
+    <text x="2153" y="531.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">orderIndex</text>
+    <text x="2372" y="531.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">int</text>
+    <text x="2153" y="554.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">title</text>
+    <text x="2372" y="554.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">varchar</text>
+    <text x="2153" y="577.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">durationMinutes</text>
+    <text x="2372" y="577.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">int</text>
+    <text x="2153" y="600.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">hasStrictSlotTimers</text>
+    <text x="2372" y="600.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">boolean</text>
+    <text x="2153" y="623.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">allowSlotCarryOver</text>
+    <text x="2372" y="623.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">boolean</text>
+  </g>
+  <g id="ent-ExamStructureSlot">
+    <rect x="2647" y="433" width="388" height="318" fill="#ffffff" stroke="#222222" stroke-width="2"/>
+    <line x1="2647" y1="469" x2="3035" y2="469" stroke="#222222" stroke-width="1.6"/>
+    <text x="2841.0" y="457.5" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="17.5" font-weight="700" fill="#111111">ExamStructureSlot</text>
+    <text x="2656" y="485.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="700" fill="#111111">id</text>
+    <text x="2875" y="485.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="3026" y="485.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">PK</text>
+    <text x="2656" y="508.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">cloId</text>
+    <text x="2875" y="508.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="3026" y="508.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">FK</text>
+    <text x="2656" y="531.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">contextSourceSlotId</text>
+    <text x="2875" y="531.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="3026" y="531.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">FK</text>
+    <text x="2656" y="554.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">questionTypeId</text>
+    <text x="2875" y="554.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="3026" y="554.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">FK</text>
+    <text x="2656" y="577.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">sectionId</text>
+    <text x="2875" y="577.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="3026" y="577.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">FK</text>
+    <text x="2656" y="600.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">globalOrderIndex</text>
+    <text x="2875" y="600.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">int</text>
+    <text x="2656" y="623.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">maxPoints</text>
+    <text x="2875" y="623.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">numeric(4,2)</text>
+    <text x="2656" y="646.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">gradingMode</text>
+    <text x="2875" y="646.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">varchar</text>
+    <text x="2656" y="669.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">durationSeconds</text>
+    <text x="2875" y="669.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">int</text>
+    <text x="2656" y="692.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">minSubItems</text>
+    <text x="2875" y="692.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">int</text>
+    <text x="2656" y="715.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">maxSubItems</text>
+    <text x="2875" y="715.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">int</text>
+    <text x="2656" y="738.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">maxAudioPlays</text>
+    <text x="2875" y="738.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">int</text>
+  </g>
+  <g id="ent-ExamAuthoringAssignment">
+    <rect x="3160" y="433" width="388" height="180" fill="#ffffff" stroke="#222222" stroke-width="2"/>
+    <line x1="3160" y1="469" x2="3548" y2="469" stroke="#222222" stroke-width="1.6"/>
+    <text x="3354.0" y="457.5" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="17.5" font-weight="700" fill="#111111">ExamAuthoringAssignment</text>
+    <text x="3169" y="485.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="700" fill="#111111">id</text>
+    <text x="3388" y="485.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="3539" y="485.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">PK</text>
+    <text x="3169" y="508.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">lecturerId</text>
+    <text x="3388" y="508.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="3539" y="508.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">FK</text>
+    <text x="3169" y="531.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">sessionId</text>
+    <text x="3388" y="531.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="3539" y="531.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">FK</text>
+    <text x="3169" y="554.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">structureId</text>
+    <text x="3388" y="554.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="3539" y="554.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">FK</text>
+    <text x="3169" y="577.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">setCount</text>
+    <text x="3388" y="577.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">int</text>
+    <text x="3169" y="600.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">deadline</text>
+    <text x="3388" y="600.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">timestamp</text>
+  </g>
+  <g id="ent-OfficialExamSessionSet">
+    <rect x="3600" y="433" width="388" height="180" fill="#ffffff" stroke="#222222" stroke-width="2"/>
+    <line x1="3600" y1="469" x2="3988" y2="469" stroke="#222222" stroke-width="1.6"/>
+    <text x="3794.0" y="457.5" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="17.5" font-weight="700" fill="#111111">OfficialExamSessionSet</text>
+    <text x="3609" y="485.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="700" fill="#111111">id</text>
+    <text x="3828" y="485.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="3979" y="485.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">PK</text>
+    <text x="3609" y="508.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">examSetId</text>
+    <text x="3828" y="508.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="3979" y="508.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">FK</text>
+    <text x="3609" y="531.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">sessionId</text>
+    <text x="3828" y="531.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="3979" y="531.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">FK</text>
+    <text x="3609" y="554.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">sourceType</text>
+    <text x="3828" y="554.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">varchar</text>
+    <text x="3609" y="577.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">handedOverAt</text>
+    <text x="3828" y="577.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">timestamp</text>
+    <text x="3609" y="600.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">revokedAt</text>
+    <text x="3828" y="600.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">timestamp</text>
+  </g>
+  <g id="ent-Class">
+    <rect x="95" y="873" width="388" height="203" fill="#ffffff" stroke="#222222" stroke-width="2"/>
+    <line x1="95" y1="909" x2="483" y2="909" stroke="#222222" stroke-width="1.6"/>
+    <text x="289.0" y="897.5" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="17.5" font-weight="700" fill="#111111">Class</text>
+    <text x="104" y="925.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="700" fill="#111111">id</text>
+    <text x="323" y="925.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="474" y="925.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">PK</text>
+    <text x="104" y="948.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">courseOfferingId</text>
+    <text x="323" y="948.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="474" y="948.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">FK</text>
+    <text x="104" y="971.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">lecturerId</text>
+    <text x="323" y="971.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="474" y="971.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">FK</text>
+    <text x="104" y="994.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">name</text>
+    <text x="323" y="994.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">varchar</text>
+    <text x="104" y="1017.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">joinCode</text>
+    <text x="323" y="1017.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">varchar</text>
+    <text x="104" y="1040.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">maxStudents</text>
+    <text x="323" y="1040.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">int</text>
+    <text x="104" y="1063.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">isActive</text>
+    <text x="323" y="1063.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">boolean</text>
+  </g>
+  <g id="ent-PracticeQuestion">
+    <rect x="535" y="873" width="388" height="226" fill="#ffffff" stroke="#222222" stroke-width="2"/>
+    <line x1="535" y1="909" x2="923" y2="909" stroke="#222222" stroke-width="1.6"/>
+    <text x="729.0" y="897.5" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="17.5" font-weight="700" fill="#111111">PracticeQuestion</text>
+    <text x="544" y="925.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="700" fill="#111111">id</text>
+    <text x="763" y="925.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="914" y="925.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">PK</text>
+    <text x="544" y="948.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">cloId</text>
+    <text x="763" y="948.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="914" y="948.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">FK</text>
+    <text x="544" y="971.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">rubricId</text>
+    <text x="763" y="971.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="914" y="971.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">FK</text>
+    <text x="544" y="994.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">title</text>
+    <text x="763" y="994.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">varchar</text>
+    <text x="544" y="1017.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">difficulty</text>
+    <text x="763" y="1017.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">varchar</text>
+    <text x="544" y="1040.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">bloomLevel</text>
+    <text x="763" y="1040.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">varchar</text>
+    <text x="544" y="1063.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">source</text>
+    <text x="763" y="1063.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">varchar</text>
+    <text x="544" y="1086.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">approvalStatus</text>
+    <text x="763" y="1086.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">varchar</text>
+  </g>
+  <g id="ent-ExamQuestion">
+    <rect x="1038" y="873" width="388" height="272" fill="#ffffff" stroke="#222222" stroke-width="2"/>
+    <line x1="1038" y1="909" x2="1426" y2="909" stroke="#222222" stroke-width="1.6"/>
+    <text x="1232.0" y="897.5" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="17.5" font-weight="700" fill="#111111">ExamQuestion</text>
+    <text x="1047" y="925.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="700" fill="#111111">id</text>
+    <text x="1266" y="925.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="1417" y="925.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">PK</text>
+    <text x="1047" y="948.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">cloId</text>
+    <text x="1266" y="948.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="1417" y="948.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">FK</text>
+    <text x="1047" y="971.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">originQuestionId</text>
+    <text x="1266" y="971.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="1417" y="971.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">FK</text>
+    <text x="1047" y="994.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">questionTypeId</text>
+    <text x="1266" y="994.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="1417" y="994.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">FK</text>
+    <text x="1047" y="1017.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">rubricId</text>
+    <text x="1266" y="1017.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="1417" y="1017.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">FK</text>
+    <text x="1047" y="1040.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">title</text>
+    <text x="1266" y="1040.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">varchar</text>
+    <text x="1047" y="1063.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">difficulty</text>
+    <text x="1266" y="1063.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">varchar</text>
+    <text x="1047" y="1086.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">approvalStatus</text>
+    <text x="1266" y="1086.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">varchar</text>
+    <text x="1047" y="1109.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">audioObjectKey</text>
+    <text x="1266" y="1109.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">varchar</text>
+    <text x="1047" y="1132.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">bankCurationStatus</text>
+    <text x="1266" y="1132.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">varchar</text>
+  </g>
+  <g id="ent-ExamQuestionItem">
+    <rect x="1601" y="873" width="388" height="180" fill="#ffffff" stroke="#222222" stroke-width="2"/>
+    <line x1="1601" y1="909" x2="1989" y2="909" stroke="#222222" stroke-width="1.6"/>
+    <text x="1795.0" y="897.5" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="17.5" font-weight="700" fill="#111111">ExamQuestionItem</text>
+    <text x="1610" y="925.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="700" fill="#111111">id</text>
+    <text x="1829" y="925.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="1980" y="925.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">PK</text>
+    <text x="1610" y="948.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">examQuestionId</text>
+    <text x="1829" y="948.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="1980" y="948.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">FK</text>
+    <text x="1610" y="971.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">orderIndex</text>
+    <text x="1829" y="971.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">int</text>
+    <text x="1610" y="994.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">promptText</text>
+    <text x="1829" y="994.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">text</text>
+    <text x="1610" y="1017.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">internalWeight</text>
+    <text x="1829" y="1017.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">numeric(5,2)</text>
+    <text x="1610" y="1040.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">promptTtsAudioKey</text>
+    <text x="1829" y="1040.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">varchar</text>
+  </g>
+  <g id="ent-QuestionReviewRequest">
+    <rect x="2144" y="873" width="388" height="134" fill="#ffffff" stroke="#222222" stroke-width="2"/>
+    <line x1="2144" y1="909" x2="2532" y2="909" stroke="#222222" stroke-width="1.6"/>
+    <text x="2338.0" y="897.5" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="17.5" font-weight="700" fill="#111111">QuestionReviewRequest</text>
+    <text x="2153" y="925.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="700" fill="#111111">id</text>
+    <text x="2372" y="925.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="2523" y="925.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">PK</text>
+    <text x="2153" y="948.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">courseId</text>
+    <text x="2372" y="948.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="2523" y="948.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">FK</text>
+    <text x="2153" y="971.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">version</text>
+    <text x="2372" y="971.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">int</text>
+    <text x="2153" y="994.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">submittedAt</text>
+    <text x="2372" y="994.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">timestamp</text>
+  </g>
+  <g id="ent-ExamSet">
+    <rect x="2647" y="873" width="388" height="180" fill="#ffffff" stroke="#222222" stroke-width="2"/>
+    <line x1="2647" y1="909" x2="3035" y2="909" stroke="#222222" stroke-width="1.6"/>
+    <text x="2841.0" y="897.5" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="17.5" font-weight="700" fill="#111111">ExamSet</text>
+    <text x="2656" y="925.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="700" fill="#111111">id</text>
+    <text x="2875" y="925.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="3026" y="925.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">PK</text>
+    <text x="2656" y="948.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">assignmentId</text>
+    <text x="2875" y="948.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="3026" y="948.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">FK</text>
+    <text x="2656" y="971.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">structureId</text>
+    <text x="2875" y="971.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="3026" y="971.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">FK</text>
+    <text x="2656" y="994.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">setCode</text>
+    <text x="2875" y="994.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">varchar</text>
+    <text x="2656" y="1017.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">isSampleSet</text>
+    <text x="2875" y="1017.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">boolean</text>
+    <text x="2656" y="1040.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">status</text>
+    <text x="2875" y="1040.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">varchar</text>
+  </g>
+  <g id="ent-ExamSetQuestion">
+    <rect x="3160" y="873" width="388" height="157" fill="#ffffff" stroke="#222222" stroke-width="2"/>
+    <line x1="3160" y1="909" x2="3548" y2="909" stroke="#222222" stroke-width="1.6"/>
+    <text x="3354.0" y="897.5" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="17.5" font-weight="700" fill="#111111">ExamSetQuestion</text>
+    <text x="3169" y="925.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="700" fill="#111111">id</text>
+    <text x="3388" y="925.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="3539" y="925.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">PK</text>
+    <text x="3169" y="948.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">examQuestionId</text>
+    <text x="3388" y="948.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="3539" y="948.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">FK</text>
+    <text x="3169" y="971.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">examSetId</text>
+    <text x="3388" y="971.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="3539" y="971.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">FK</text>
+    <text x="3169" y="994.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">structureSlotId</text>
+    <text x="3388" y="994.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="3539" y="994.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">FK</text>
+    <text x="3169" y="1017.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">orderIndex</text>
+    <text x="3388" y="1017.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">int</text>
+  </g>
+  <g id="ent-OfficialExamCandidate">
+    <rect x="3600" y="873" width="388" height="111" fill="#ffffff" stroke="#222222" stroke-width="2"/>
+    <line x1="3600" y1="909" x2="3988" y2="909" stroke="#222222" stroke-width="1.6"/>
+    <text x="3794.0" y="897.5" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="17.5" font-weight="700" fill="#111111">OfficialExamCandidate</text>
+    <text x="3609" y="925.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="700" fill="#111111">id</text>
+    <text x="3828" y="925.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="3979" y="925.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">PK</text>
+    <text x="3609" y="948.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">sessionId</text>
+    <text x="3828" y="948.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="3979" y="948.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">FK</text>
+    <text x="3609" y="971.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">studentId</text>
+    <text x="3828" y="971.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="3979" y="971.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">FK</text>
+  </g>
+  <g id="ent-ClassEnrollment">
+    <rect x="95" y="1257" width="388" height="134" fill="#ffffff" stroke="#222222" stroke-width="2"/>
+    <line x1="95" y1="1293" x2="483" y2="1293" stroke="#222222" stroke-width="1.6"/>
+    <text x="289.0" y="1281.5" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="17.5" font-weight="700" fill="#111111">ClassEnrollment</text>
+    <text x="104" y="1309.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="700" fill="#111111">id</text>
+    <text x="323" y="1309.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="474" y="1309.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">PK</text>
+    <text x="104" y="1332.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">classId</text>
+    <text x="323" y="1332.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="474" y="1332.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">FK</text>
+    <text x="104" y="1355.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">studentId</text>
+    <text x="323" y="1355.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="474" y="1355.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">FK</text>
+    <text x="104" y="1378.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">status</text>
+    <text x="323" y="1378.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">varchar</text>
+  </g>
+  <g id="ent-PracticeSession">
+    <rect x="535" y="1257" width="388" height="180" fill="#ffffff" stroke="#222222" stroke-width="2"/>
+    <line x1="535" y1="1293" x2="923" y2="1293" stroke="#222222" stroke-width="1.6"/>
+    <text x="729.0" y="1281.5" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="17.5" font-weight="700" fill="#111111">PracticeSession</text>
+    <text x="544" y="1309.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="700" fill="#111111">id</text>
+    <text x="763" y="1309.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="914" y="1309.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">PK</text>
+    <text x="544" y="1332.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">courseId</text>
+    <text x="763" y="1332.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="914" y="1332.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">FK</text>
+    <text x="544" y="1355.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">studentId</text>
+    <text x="763" y="1355.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="914" y="1355.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">FK</text>
+    <text x="544" y="1378.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">practiceMode</text>
+    <text x="763" y="1378.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">varchar</text>
+    <text x="544" y="1401.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">status</text>
+    <text x="763" y="1401.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">varchar</text>
+    <text x="544" y="1424.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">totalScore</text>
+    <text x="763" y="1424.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">numeric(4,2)</text>
+  </g>
+  <g id="ent-MockExamSession">
+    <rect x="1038" y="1257" width="388" height="180" fill="#ffffff" stroke="#222222" stroke-width="2"/>
+    <line x1="1038" y1="1293" x2="1426" y2="1293" stroke="#222222" stroke-width="1.6"/>
+    <text x="1232.0" y="1281.5" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="17.5" font-weight="700" fill="#111111">MockExamSession</text>
+    <text x="1047" y="1309.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="700" fill="#111111">id</text>
+    <text x="1266" y="1309.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="1417" y="1309.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">PK</text>
+    <text x="1047" y="1332.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">courseId</text>
+    <text x="1266" y="1332.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="1417" y="1332.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">FK</text>
+    <text x="1047" y="1355.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">studentId</text>
+    <text x="1266" y="1355.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="1417" y="1355.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">FK</text>
+    <text x="1047" y="1378.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">hasFollowUp</text>
+    <text x="1266" y="1378.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">boolean</text>
+    <text x="1047" y="1401.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">status</text>
+    <text x="1266" y="1401.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">varchar</text>
+    <text x="1047" y="1424.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">totalScore</text>
+    <text x="1266" y="1424.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">numeric(4,2)</text>
+  </g>
+  <g id="ent-QuestionReviewRequestItem">
+    <rect x="1601" y="1257" width="388" height="157" fill="#ffffff" stroke="#222222" stroke-width="2"/>
+    <line x1="1601" y1="1293" x2="1989" y2="1293" stroke="#222222" stroke-width="1.6"/>
+    <text x="1795.0" y="1281.5" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="17.5" font-weight="700" fill="#111111">QuestionReviewRequestItem</text>
+    <text x="1610" y="1309.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="700" fill="#111111">id</text>
+    <text x="1829" y="1309.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="1980" y="1309.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">PK</text>
+    <text x="1610" y="1332.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">requestId</text>
+    <text x="1829" y="1332.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="1980" y="1332.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">FK</text>
+    <text x="1610" y="1355.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">questionId</text>
+    <text x="1829" y="1355.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="1610" y="1378.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">usageScope</text>
+    <text x="1829" y="1378.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">varchar</text>
+    <text x="1610" y="1401.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">decision</text>
+    <text x="1829" y="1401.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">varchar</text>
+  </g>
+  <g id="ent-RubricCriterion">
+    <rect x="2144" y="1257" width="388" height="180" fill="#ffffff" stroke="#222222" stroke-width="2"/>
+    <line x1="2144" y1="1293" x2="2532" y2="1293" stroke="#222222" stroke-width="1.6"/>
+    <text x="2338.0" y="1281.5" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="17.5" font-weight="700" fill="#111111">RubricCriterion</text>
+    <text x="2153" y="1309.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="700" fill="#111111">id</text>
+    <text x="2372" y="1309.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="2523" y="1309.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">PK</text>
+    <text x="2153" y="1332.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">rubricId</text>
+    <text x="2372" y="1332.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="2523" y="1332.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">FK</text>
+    <text x="2153" y="1355.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">criterionName</text>
+    <text x="2372" y="1355.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">varchar</text>
+    <text x="2153" y="1378.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">bloomLevel</text>
+    <text x="2372" y="1378.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">varchar</text>
+    <text x="2153" y="1401.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">weight</text>
+    <text x="2372" y="1401.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">numeric(3,2)</text>
+    <text x="2153" y="1424.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">maxScore</text>
+    <text x="2372" y="1424.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">numeric(4,2)</text>
+  </g>
+  <g id="ent-RealExamSessionShift">
+    <rect x="2647" y="1257" width="388" height="295" fill="#ffffff" stroke="#222222" stroke-width="2"/>
+    <line x1="2647" y1="1293" x2="3035" y2="1293" stroke="#222222" stroke-width="1.6"/>
+    <text x="2841.0" y="1281.5" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="17.5" font-weight="700" fill="#111111">RealExamSessionShift</text>
+    <text x="2656" y="1309.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="700" fill="#111111">id</text>
+    <text x="2875" y="1309.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="3026" y="1309.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">PK</text>
+    <text x="2656" y="1332.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">examinerUserId</text>
+    <text x="2875" y="1332.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="3026" y="1332.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">FK</text>
+    <text x="2656" y="1355.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">proctorUserId</text>
+    <text x="2875" y="1355.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="3026" y="1355.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">FK</text>
+    <text x="2656" y="1378.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">sessionId</text>
+    <text x="2875" y="1378.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="3026" y="1378.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">FK</text>
+    <text x="2656" y="1401.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">shiftName</text>
+    <text x="2875" y="1401.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">varchar</text>
+    <text x="2656" y="1424.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">roomLab</text>
+    <text x="2875" y="1424.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">varchar</text>
+    <text x="2656" y="1447.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">maxSeats</text>
+    <text x="2875" y="1447.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">int</text>
+    <text x="2656" y="1470.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">startTime</text>
+    <text x="2875" y="1470.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">timestamp</text>
+    <text x="2656" y="1493.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">endTime</text>
+    <text x="2875" y="1493.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">timestamp</text>
+    <text x="2656" y="1516.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">isExamPublished</text>
+    <text x="2875" y="1516.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">boolean</text>
+    <text x="2656" y="1539.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">status</text>
+    <text x="2875" y="1539.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">varchar</text>
+  </g>
+  <g id="ent-StudentExamTicket">
+    <rect x="3160" y="1257" width="388" height="272" fill="#ffffff" stroke="#222222" stroke-width="2"/>
+    <line x1="3160" y1="1293" x2="3548" y2="1293" stroke="#222222" stroke-width="1.6"/>
+    <text x="3354.0" y="1281.5" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="17.5" font-weight="700" fill="#111111">StudentExamTicket</text>
+    <text x="3169" y="1309.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="700" fill="#111111">id</text>
+    <text x="3388" y="1309.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="3539" y="1309.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">PK</text>
+    <text x="3169" y="1332.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">candidateId</text>
+    <text x="3388" y="1332.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="3539" y="1332.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">FK</text>
+    <text x="3169" y="1355.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">sessionSetId</text>
+    <text x="3388" y="1355.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="3539" y="1355.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">FK</text>
+    <text x="3169" y="1378.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">shiftId</text>
+    <text x="3388" y="1378.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="3539" y="1378.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">FK</text>
+    <text x="3169" y="1401.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">studentId</text>
+    <text x="3388" y="1401.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="3539" y="1401.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">FK</text>
+    <text x="3169" y="1424.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">seatNumber</text>
+    <text x="3388" y="1424.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">int</text>
+    <text x="3169" y="1447.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">deviceId</text>
+    <text x="3388" y="1447.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">varchar</text>
+    <text x="3169" y="1470.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">examDeadlineUtc</text>
+    <text x="3388" y="1470.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">timestamp</text>
+    <text x="3169" y="1493.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">status</text>
+    <text x="3388" y="1493.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">varchar</text>
+    <text x="3169" y="1516.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">isLocked</text>
+    <text x="3388" y="1516.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">boolean</text>
+  </g>
+  <g id="ent-InClassExamShift">
+    <rect x="95" y="1664" width="388" height="226" fill="#ffffff" stroke="#222222" stroke-width="2"/>
+    <line x1="95" y1="1700" x2="483" y2="1700" stroke="#222222" stroke-width="1.6"/>
+    <text x="289.0" y="1688.5" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="17.5" font-weight="700" fill="#111111">InClassExamShift</text>
+    <text x="104" y="1716.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="700" fill="#111111">id</text>
+    <text x="323" y="1716.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="474" y="1716.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">PK</text>
+    <text x="104" y="1739.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">classId</text>
+    <text x="323" y="1739.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="474" y="1739.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">FK</text>
+    <text x="104" y="1762.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">shiftName</text>
+    <text x="323" y="1762.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">varchar</text>
+    <text x="104" y="1785.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">questionPoolMode</text>
+    <text x="323" y="1785.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">varchar</text>
+    <text x="104" y="1808.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">totalQuestionsPerStudent</text>
+    <text x="323" y="1808.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">int</text>
+    <text x="104" y="1831.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">hasFollowUp</text>
+    <text x="323" y="1831.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">boolean</text>
+    <text x="104" y="1854.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">status</text>
+    <text x="323" y="1854.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">varchar</text>
+    <text x="104" y="1877.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">isLocked</text>
+    <text x="323" y="1877.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">boolean</text>
+  </g>
+  <g id="ent-InClassShiftParticipant">
+    <rect x="535" y="1664" width="388" height="180" fill="#ffffff" stroke="#222222" stroke-width="2"/>
+    <line x1="535" y1="1700" x2="923" y2="1700" stroke="#222222" stroke-width="1.6"/>
+    <text x="729.0" y="1688.5" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="17.5" font-weight="700" fill="#111111">InClassShiftParticipant</text>
+    <text x="544" y="1716.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="700" fill="#111111">id</text>
+    <text x="763" y="1716.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="914" y="1716.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">PK</text>
+    <text x="544" y="1739.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">shiftId</text>
+    <text x="763" y="1739.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="914" y="1739.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">FK</text>
+    <text x="544" y="1762.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">studentId</text>
+    <text x="763" y="1762.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="914" y="1762.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">FK</text>
+    <text x="544" y="1785.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">status</text>
+    <text x="763" y="1785.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">varchar</text>
+    <text x="544" y="1808.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">totalAiScore</text>
+    <text x="763" y="1808.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">numeric(4,2)</text>
+    <text x="544" y="1831.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">totalFinalScore</text>
+    <text x="763" y="1831.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">numeric(4,2)</text>
+  </g>
+  <g id="ent-PracticeAnswer">
+    <rect x="1038" y="1664" width="388" height="203" fill="#ffffff" stroke="#222222" stroke-width="2"/>
+    <line x1="1038" y1="1700" x2="1426" y2="1700" stroke="#222222" stroke-width="1.6"/>
+    <text x="1232.0" y="1688.5" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="17.5" font-weight="700" fill="#111111">PracticeAnswer</text>
+    <text x="1047" y="1716.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="700" fill="#111111">id</text>
+    <text x="1266" y="1716.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="1417" y="1716.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">PK</text>
+    <text x="1047" y="1739.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">parentAnswerId</text>
+    <text x="1266" y="1739.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="1417" y="1739.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">FK</text>
+    <text x="1047" y="1762.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">questionId</text>
+    <text x="1266" y="1762.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="1417" y="1762.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">FK</text>
+    <text x="1047" y="1785.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">sessionId</text>
+    <text x="1266" y="1785.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="1417" y="1785.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">FK</text>
+    <text x="1047" y="1808.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">isFollowUp</text>
+    <text x="1266" y="1808.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">boolean</text>
+    <text x="1047" y="1831.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">orderIndex</text>
+    <text x="1266" y="1831.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">int</text>
+    <text x="1047" y="1854.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">status</text>
+    <text x="1266" y="1854.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">varchar</text>
+  </g>
+  <g id="ent-MockExamAnswer">
+    <rect x="1601" y="1664" width="388" height="203" fill="#ffffff" stroke="#222222" stroke-width="2"/>
+    <line x1="1601" y1="1700" x2="1989" y2="1700" stroke="#222222" stroke-width="1.6"/>
+    <text x="1795.0" y="1688.5" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="17.5" font-weight="700" fill="#111111">MockExamAnswer</text>
+    <text x="1610" y="1716.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="700" fill="#111111">id</text>
+    <text x="1829" y="1716.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="1980" y="1716.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">PK</text>
+    <text x="1610" y="1739.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">parentAnswerId</text>
+    <text x="1829" y="1739.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="1980" y="1739.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">FK</text>
+    <text x="1610" y="1762.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">questionId</text>
+    <text x="1829" y="1762.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="1980" y="1762.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">FK</text>
+    <text x="1610" y="1785.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">sessionId</text>
+    <text x="1829" y="1785.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="1980" y="1785.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">FK</text>
+    <text x="1610" y="1808.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">isFollowUp</text>
+    <text x="1829" y="1808.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">boolean</text>
+    <text x="1610" y="1831.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">orderIndex</text>
+    <text x="1829" y="1831.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">int</text>
+    <text x="1610" y="1854.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">status</text>
+    <text x="1829" y="1854.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">varchar</text>
+  </g>
+  <g id="ent-ExamQuestionSubmission">
+    <rect x="2144" y="1664" width="388" height="295" fill="#ffffff" stroke="#222222" stroke-width="2"/>
+    <line x1="2144" y1="1700" x2="2532" y2="1700" stroke="#222222" stroke-width="1.6"/>
+    <text x="2338.0" y="1688.5" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="17.5" font-weight="700" fill="#111111">ExamQuestionSubmission</text>
+    <text x="2153" y="1716.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="700" fill="#111111">id</text>
+    <text x="2372" y="1716.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="2523" y="1716.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">PK</text>
+    <text x="2153" y="1739.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">examQuestionId</text>
+    <text x="2372" y="1739.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="2523" y="1739.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">FK</text>
+    <text x="2153" y="1762.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">parentSubmissionId</text>
+    <text x="2372" y="1762.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="2523" y="1762.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">FK</text>
+    <text x="2153" y="1785.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">questionItemId</text>
+    <text x="2372" y="1785.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="2523" y="1785.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">FK</text>
+    <text x="2153" y="1808.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">ticketId</text>
+    <text x="2372" y="1808.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="2523" y="1808.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">FK</text>
+    <text x="2153" y="1831.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">isFollowUp</text>
+    <text x="2372" y="1831.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">boolean</text>
+    <text x="2153" y="1854.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">writtenAnswerText</text>
+    <text x="2372" y="1854.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">text</text>
+    <text x="2153" y="1877.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">draftVersion</text>
+    <text x="2372" y="1877.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">int</text>
+    <text x="2153" y="1900.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">aiScore</text>
+    <text x="2372" y="1900.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">numeric(4,2)</text>
+    <text x="2153" y="1923.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">finalScore</text>
+    <text x="2372" y="1923.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">numeric(4,2)</text>
+    <text x="2153" y="1946.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">gradingStatus</text>
+    <text x="2372" y="1946.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">varchar</text>
+  </g>
+  <g id="ent-TicketSectionState">
+    <rect x="2647" y="1664" width="388" height="203" fill="#ffffff" stroke="#222222" stroke-width="2"/>
+    <line x1="2647" y1="1700" x2="3035" y2="1700" stroke="#222222" stroke-width="1.6"/>
+    <text x="2841.0" y="1688.5" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="17.5" font-weight="700" fill="#111111">TicketSectionState</text>
+    <text x="2656" y="1716.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="700" fill="#111111">id</text>
+    <text x="2875" y="1716.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="3026" y="1716.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">PK</text>
+    <text x="2656" y="1739.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">sectionId</text>
+    <text x="2875" y="1739.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="3026" y="1739.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">FK</text>
+    <text x="2656" y="1762.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">ticketId</text>
+    <text x="2875" y="1762.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="3026" y="1762.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">FK</text>
+    <text x="2656" y="1785.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">sectionOrderIndex</text>
+    <text x="2875" y="1785.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">int</text>
+    <text x="2656" y="1808.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">status</text>
+    <text x="2875" y="1808.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">varchar</text>
+    <text x="2656" y="1831.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">allocatedSeconds</text>
+    <text x="2875" y="1831.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">int</text>
+    <text x="2656" y="1854.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">deadlineUtc</text>
+    <text x="2875" y="1854.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">timestamp</text>
+  </g>
+  <g id="ent-TicketSlotState">
+    <rect x="3160" y="1664" width="388" height="249" fill="#ffffff" stroke="#222222" stroke-width="2"/>
+    <line x1="3160" y1="1700" x2="3548" y2="1700" stroke="#222222" stroke-width="1.6"/>
+    <text x="3354.0" y="1688.5" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="17.5" font-weight="700" fill="#111111">TicketSlotState</text>
+    <text x="3169" y="1716.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="700" fill="#111111">id</text>
+    <text x="3388" y="1716.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="3539" y="1716.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">PK</text>
+    <text x="3169" y="1739.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">sectionStateId</text>
+    <text x="3388" y="1739.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="3539" y="1739.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">FK</text>
+    <text x="3169" y="1762.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">slotId</text>
+    <text x="3388" y="1762.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="3539" y="1762.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">FK</text>
+    <text x="3169" y="1785.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">slotOrderInSection</text>
+    <text x="3388" y="1785.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">int</text>
+    <text x="3169" y="1808.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">status</text>
+    <text x="3388" y="1808.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">varchar</text>
+    <text x="3169" y="1831.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">allocatedSeconds</text>
+    <text x="3388" y="1831.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">int</text>
+    <text x="3169" y="1854.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">deadlineUtc</text>
+    <text x="3388" y="1854.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">timestamp</text>
+    <text x="3169" y="1877.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">audioPlayCount</text>
+    <text x="3388" y="1877.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">int</text>
+    <text x="3169" y="1900.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">maxAudioPlays</text>
+    <text x="3388" y="1900.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">int</text>
+  </g>
+  <g id="ent-ExamAntiCheatLog">
+    <rect x="3600" y="1664" width="388" height="157" fill="#ffffff" stroke="#222222" stroke-width="2"/>
+    <line x1="3600" y1="1700" x2="3988" y2="1700" stroke="#222222" stroke-width="1.6"/>
+    <text x="3794.0" y="1688.5" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="17.5" font-weight="700" fill="#111111">ExamAntiCheatLog</text>
+    <text x="3609" y="1716.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="700" fill="#111111">id</text>
+    <text x="3828" y="1716.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="3979" y="1716.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">PK</text>
+    <text x="3609" y="1739.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">ticketId</text>
+    <text x="3828" y="1739.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="3979" y="1739.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">FK</text>
+    <text x="3609" y="1762.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">eventType</text>
+    <text x="3828" y="1762.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">varchar</text>
+    <text x="3609" y="1785.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">severity</text>
+    <text x="3828" y="1785.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">varchar</text>
+    <text x="3609" y="1808.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">occurredAt</text>
+    <text x="3828" y="1808.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">timestamp</text>
+  </g>
+  <g id="ent-InClassExamSubmission">
+    <rect x="95" y="2051" width="388" height="226" fill="#ffffff" stroke="#222222" stroke-width="2"/>
+    <line x1="95" y1="2087" x2="483" y2="2087" stroke="#222222" stroke-width="1.6"/>
+    <text x="289.0" y="2075.5" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="17.5" font-weight="700" fill="#111111">InClassExamSubmission</text>
+    <text x="104" y="2103.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="700" fill="#111111">id</text>
+    <text x="323" y="2103.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="474" y="2103.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">PK</text>
+    <text x="104" y="2126.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">parentSubmissionId</text>
+    <text x="323" y="2126.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="474" y="2126.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">FK</text>
+    <text x="104" y="2149.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">questionId</text>
+    <text x="323" y="2149.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="474" y="2149.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">FK</text>
+    <text x="104" y="2172.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">shiftId</text>
+    <text x="323" y="2172.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="474" y="2172.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">FK</text>
+    <text x="104" y="2195.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">isFollowUp</text>
+    <text x="323" y="2195.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">boolean</text>
+    <text x="104" y="2218.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">aiScore</text>
+    <text x="323" y="2218.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">numeric(4,2)</text>
+    <text x="104" y="2241.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">finalScore</text>
+    <text x="323" y="2241.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">numeric(4,2)</text>
+    <text x="104" y="2264.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">status</text>
+    <text x="323" y="2264.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">varchar</text>
+  </g>
+  <g id="ent-AiEvaluation">
+    <rect x="535" y="2051" width="388" height="226" fill="#ffffff" stroke="#222222" stroke-width="2"/>
+    <line x1="535" y1="2087" x2="923" y2="2087" stroke="#222222" stroke-width="1.6"/>
+    <text x="729.0" y="2075.5" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="17.5" font-weight="700" fill="#111111">AiEvaluation</text>
+    <text x="544" y="2103.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="700" fill="#111111">id</text>
+    <text x="763" y="2103.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="914" y="2103.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">PK</text>
+    <text x="544" y="2126.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">examSubmissionId</text>
+    <text x="763" y="2126.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="914" y="2126.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">FK</text>
+    <text x="544" y="2149.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">inClassSubmissionId</text>
+    <text x="763" y="2149.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="914" y="2149.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">FK</text>
+    <text x="544" y="2172.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">mockExamAnswerId</text>
+    <text x="763" y="2172.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="914" y="2172.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">FK</text>
+    <text x="544" y="2195.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">practiceAnswerId</text>
+    <text x="763" y="2195.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="914" y="2195.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">FK</text>
+    <text x="544" y="2218.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">answerType</text>
+    <text x="763" y="2218.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">varchar</text>
+    <text x="544" y="2241.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">totalScore</text>
+    <text x="763" y="2241.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">numeric(4,2)</text>
+    <text x="544" y="2264.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">confidenceScore</text>
+    <text x="763" y="2264.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">numeric(3,2)</text>
+  </g>
+  <g id="ent-AiEvaluationDetail">
+    <rect x="1038" y="2051" width="388" height="134" fill="#ffffff" stroke="#222222" stroke-width="2"/>
+    <line x1="1038" y1="2087" x2="1426" y2="2087" stroke="#222222" stroke-width="1.6"/>
+    <text x="1232.0" y="2075.5" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="17.5" font-weight="700" fill="#111111">AiEvaluationDetail</text>
+    <text x="1047" y="2103.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="700" fill="#111111">id</text>
+    <text x="1266" y="2103.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="1417" y="2103.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">PK</text>
+    <text x="1047" y="2126.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">criterionId</text>
+    <text x="1266" y="2126.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="1417" y="2126.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">FK</text>
+    <text x="1047" y="2149.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">evaluationId</text>
+    <text x="1266" y="2149.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="1417" y="2149.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">FK</text>
+    <text x="1047" y="2172.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">score</text>
+    <text x="1266" y="2172.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">numeric(4,2)</text>
+  </g>
+  <g id="ent-LecturerAudit">
+    <rect x="1601" y="2051" width="388" height="180" fill="#ffffff" stroke="#222222" stroke-width="2"/>
+    <line x1="1601" y1="2087" x2="1989" y2="2087" stroke="#222222" stroke-width="1.6"/>
+    <text x="1795.0" y="2075.5" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="17.5" font-weight="700" fill="#111111">LecturerAudit</text>
+    <text x="1610" y="2103.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="700" fill="#111111">id</text>
+    <text x="1829" y="2103.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="1980" y="2103.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">PK</text>
+    <text x="1610" y="2126.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">lecturerId</text>
+    <text x="1829" y="2126.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="1980" y="2126.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">FK</text>
+    <text x="1610" y="2149.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">ticketId</text>
+    <text x="1829" y="2149.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="1980" y="2149.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">FK</text>
+    <text x="1610" y="2172.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">originalAiScore</text>
+    <text x="1829" y="2172.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">numeric(4,2)</text>
+    <text x="1610" y="2195.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">auditedScore</text>
+    <text x="1829" y="2195.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">numeric(4,2)</text>
+    <text x="1610" y="2218.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">isLocked</text>
+    <text x="1829" y="2218.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">boolean</text>
+  </g>
+  <g id="ent-LecturerAuditDetail">
+    <rect x="2144" y="2051" width="388" height="180" fill="#ffffff" stroke="#222222" stroke-width="2"/>
+    <line x1="2144" y1="2087" x2="2532" y2="2087" stroke="#222222" stroke-width="1.6"/>
+    <text x="2338.0" y="2075.5" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="17.5" font-weight="700" fill="#111111">LecturerAuditDetail</text>
+    <text x="2153" y="2103.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="700" fill="#111111">id</text>
+    <text x="2372" y="2103.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="2523" y="2103.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">PK</text>
+    <text x="2153" y="2126.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">auditId</text>
+    <text x="2372" y="2126.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="2523" y="2126.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">FK</text>
+    <text x="2153" y="2149.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">criterionId</text>
+    <text x="2372" y="2149.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="2523" y="2149.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">FK</text>
+    <text x="2153" y="2172.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">submissionId</text>
+    <text x="2372" y="2172.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="2523" y="2172.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">FK</text>
+    <text x="2153" y="2195.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">aiScore</text>
+    <text x="2372" y="2195.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">numeric(4,2)</text>
+    <text x="2153" y="2218.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">auditedScore</text>
+    <text x="2372" y="2218.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">numeric(4,2)</text>
+  </g>
+  <g id="ent-AppealRequest">
+    <rect x="2647" y="2051" width="388" height="226" fill="#ffffff" stroke="#222222" stroke-width="2"/>
+    <line x1="2647" y1="2087" x2="3035" y2="2087" stroke="#222222" stroke-width="1.6"/>
+    <text x="2841.0" y="2075.5" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="17.5" font-weight="700" fill="#111111">AppealRequest</text>
+    <text x="2656" y="2103.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="700" fill="#111111">id</text>
+    <text x="2875" y="2103.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="3026" y="2103.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">PK</text>
+    <text x="2656" y="2126.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">assignedTo</text>
+    <text x="2875" y="2126.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="3026" y="2126.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">FK</text>
+    <text x="2656" y="2149.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">studentId</text>
+    <text x="2875" y="2149.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="3026" y="2149.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">FK</text>
+    <text x="2656" y="2172.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">submissionId</text>
+    <text x="2875" y="2172.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">uuid</text>
+    <text x="3026" y="2172.6" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#111111">FK</text>
+    <text x="2656" y="2195.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">originalScore</text>
+    <text x="2875" y="2195.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">numeric(4,2)</text>
+    <text x="2656" y="2218.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">proposedScore</text>
+    <text x="2875" y="2218.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">numeric(4,2)</text>
+    <text x="2656" y="2241.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">decision</text>
+    <text x="2875" y="2241.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">varchar</text>
+    <text x="2656" y="2264.6" font-family="Helvetica, Arial, sans-serif" font-size="14.0" font-weight="400" fill="#111111">status</text>
+    <text x="2875" y="2264.6" font-family="Helvetica, Arial, sans-serif" font-size="13.0" fill="#333333">varchar</text>
+  </g>
+</svg>
