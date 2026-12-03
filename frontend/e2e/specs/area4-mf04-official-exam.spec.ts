@@ -37,6 +37,8 @@ test.describe('Area 4 — MF-04 Official Exam End-to-End Flows', () => {
       },
     ])
     await apiMocks.mockJson('GET', '/api/v1/official-exams/shifts*', 200, [])
+    await apiMocks.mockJson('GET', '/api/v1/official-exams/preparations*', 200, [])
+    await apiMocks.mockJson('GET', '/api/v1/official-exams/exam-sets*', 200, [])
     await apiMocks.mockJson(
       'GET',
       `/api/v1/official-exams/sessions/${sessionId}/enrollment-estimate`,
@@ -139,6 +141,7 @@ test.describe('Area 4 — MF-04 Official Exam End-to-End Flows', () => {
     await page.goto(`/examination-officer/exams/${sessionId}`, { waitUntil: 'domcontentloaded' })
     await expect(page.getByText(/PRN231 · Fall 2026 · FE/)).toBeVisible()
 
+    await page.getByRole('tab', { name: /Yêu cầu & Nhận đề/ }).click()
     await page.getByRole('button', { name: /Yêu cầu chuẩn bị đề/ }).click()
     const prepDialog = page.getByRole('dialog')
     await expect(prepDialog).toBeVisible()
@@ -159,7 +162,7 @@ test.describe('Area 4 — MF-04 Official Exam End-to-End Flows', () => {
       notes: 'Chuẩn bị 4 bộ đề thi FE.',
     })
 
-    await page.getByRole('tab', { name: /^(?:2\s*)?Thí sinh\b/ }).click()
+    await page.getByRole('tab', { name: /DSSV dự thi/ }).click()
     await expect(page.getByText(/Danh sách thí sinh dự thi · Thi lần 1/)).toBeVisible()
   })
 
@@ -487,6 +490,17 @@ test.describe('Area 4 — MF-04 Official Exam End-to-End Flows', () => {
       })
     })
 
+    await apiMocks.mockJson('POST', `/api/v1/official-exams/tickets/${ticketId}/heartbeat`, 200, {
+      ticketId,
+      shiftId,
+      status: 'IN_PROGRESS',
+      shiftStatus: 'in_progress',
+      isLocked: false,
+      deviceUnlockRequired: false,
+      shouldTerminateExam: false,
+      remainingShiftSeconds: 4800,
+      serverNowUtc: '2026-11-20T08:05:00.000Z',
+    })
     await apiMocks.mockJson('POST', '/api/v1/speech/stt', 200, {
       transcript: 'Dependency Inversion Principle giúp giảm phụ thuộc trực tiếp.',
       timestampsJson: null,
@@ -562,6 +576,7 @@ test.describe('Area 4 — MF-04 Official Exam End-to-End Flows', () => {
     ).toBeVisible()
 
     await page.getByRole('button', { name: /Nộp bài và niêm phong/ }).click()
+    await page.getByRole('button', { name: 'Xác nhận nộp bài', exact: true }).click()
     await expect(
       page.getByText(/Toàn bộ các lượt trả lời & câu phụ đã được chốt sổ và niêm phong an toàn/),
     ).toBeVisible()
@@ -657,6 +672,17 @@ test.describe('Area 4 — MF-04 Official Exam End-to-End Flows', () => {
         },
       ],
     })
+    await apiMocks.mockJson('POST', `/api/v1/official-exams/tickets/${ticketId}/heartbeat`, 200, {
+      ticketId,
+      shiftId,
+      status: 'IN_PROGRESS',
+      shiftStatus: 'in_progress',
+      isLocked: false,
+      deviceUnlockRequired: false,
+      shouldTerminateExam: false,
+      remainingShiftSeconds: 4800,
+      serverNowUtc: '2026-11-20T08:05:00.000Z',
+    })
     await apiMocks.mockProblem(
       'PUT',
       `/api/v1/official-exams/tickets/${ticketId}/submission`,
@@ -672,6 +698,7 @@ test.describe('Area 4 — MF-04 Official Exam End-to-End Flows', () => {
     await page.getByRole('button', { name: /Bắt đầu ghi âm/ }).click()
 
     await page.getByRole('button', { name: /Nộp bài và niêm phong/ }).click()
+    await page.getByRole('button', { name: 'Xác nhận nộp bài', exact: true }).click()
     await expect(page.getByText('Vé thi đã bị khóa do vi phạm quy chế phòng thi.')).toBeVisible()
     await expect(page.getByRole('button', { name: /Nộp bài và niêm phong/ })).toHaveCount(0)
   })
