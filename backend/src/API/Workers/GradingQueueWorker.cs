@@ -26,6 +26,7 @@ public class GradingQueueWorker : BackgroundService
     private readonly IServiceProvider _serviceProvider;
     private readonly IHubContext<PracticeHub, IPracticeClient> _hubContext;
     private readonly IHubContext<InClassShiftHub, IInClassShiftClient>? _inClassHubContext;
+    private readonly IInClassGradingCompletionTracker? _inClassGradingTracker;
     private readonly ILogger<GradingQueueWorker> _logger;
     private readonly int _maxDegreeOfParallelism;
     private readonly ConcurrentDictionary<(bool IsInClass, Guid ItemId), byte> _inFlightTasks = new();
@@ -39,12 +40,14 @@ public class GradingQueueWorker : BackgroundService
         IHubContext<PracticeHub, IPracticeClient> hubContext,
         ILogger<GradingQueueWorker> logger,
         IConfiguration? configuration = null,
-        IHubContext<InClassShiftHub, IInClassShiftClient>? inClassHubContext = null)
+        IHubContext<InClassShiftHub, IInClassShiftClient>? inClassHubContext = null,
+        IInClassGradingCompletionTracker? inClassGradingTracker = null)
     {
         _queueChannel = queueChannel;
         _serviceProvider = serviceProvider;
         _hubContext = hubContext;
         _inClassHubContext = inClassHubContext;
+        _inClassGradingTracker = inClassGradingTracker;
         _logger = logger;
 
         var configuredParallelism = configuration?["GradingQueue:MaxDegreeOfParallelism"]
@@ -126,22 +129,22 @@ public class GradingQueueWorker : BackgroundService
                     var isInClass = task.InClassSubmissionId.HasValue;
                     var inFlightKeyId = isInClass ? task.InClassSubmissionId!.Value : task.AnswerId;
                     var claimedInFlight = false;
-                    if (inFlightKeyId != Guid.Empty)
-                    {
-                        if (!_inFlightTasks.TryAdd((isInClass, inFlightKeyId), 0))
-                        {
-                            _logger.LogInformation(
-                                "Bỏ qua tác vụ chấm trùng lặp đang được xử lý trong bộ nhớ: IsInClass={IsInClass}, ItemId={ItemId}.",
-                                isInClass,
-                                inFlightKeyId);
-                            return;
-                        }
-
-                        claimedInFlight = true;
-                    }
-
                     try
                     {
+                        if (inFlightKeyId != Guid.Empty)
+                        {
+                            if (!_inFlightTasks.TryAdd((isInClass, inFlightKeyId), 0))
+                            {
+                                _logger.LogInformation(
+                                    "Bỏ qua tác vụ chấm trùng lặp đang được xử lý trong bộ nhớ: IsInClass={IsInClass}, ItemId={ItemId}.",
+                                    isInClass,
+                                    inFlightKeyId);
+                                return;
+                            }
+
+                            claimedInFlight = true;
+                        }
+
                         await ExecuteQueuedTaskAsync(task, stoppingToken, workerToken);
                     }
                     finally
@@ -149,6 +152,11 @@ public class GradingQueueWorker : BackgroundService
                         if (claimedInFlight)
                         {
                             _inFlightTasks.TryRemove((isInClass, inFlightKeyId), out _);
+                        }
+
+                        if (isInClass)
+                        {
+                            _inClassGradingTracker?.MarkSettled(task.InClassSubmissionId!.Value);
                         }
                     }
                 });

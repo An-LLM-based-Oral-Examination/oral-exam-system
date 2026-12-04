@@ -787,7 +787,7 @@ public sealed class SwarmAuditLane2Mf01Mf02Mf05ResilienceRegressionTests
     // 6. Gemini STT default model + body timeout, Gemini Grading 400 API_KEY_INVALID rotation, TTS 401/403 break + timeout
     // =========================================================================
 
-    [Fact(DisplayName = "L2-06A: GeminiSpeechToTextService bỏ mặc định 404 gemini-3.5-transcribe và truyền timeoutCts.Token khi đọc response body")]
+    [Fact(DisplayName = "L2-06A: GeminiSpeechToTextService dùng mặc định GA gemini-3.5-transcribe qua /v1beta/interactions (không gọi 404 :generateContent) và truyền timeoutCts.Token khi đọc response body")]
     public async Task GeminiSpeechToTextService_Skips404DefaultModel_AndPassesTimeoutTokenToBodyRead()
     {
         var config = BuildConfig(new Dictionary<string, string?>
@@ -796,16 +796,18 @@ public sealed class SwarmAuditLane2Mf01Mf02Mf05ResilienceRegressionTests
         });
 
         string? requestedUrl = null;
+        string? requestBody = null;
         bool bodyReadReceivedCancellableToken = false;
 
-        var handler = new StubHttpHandler((req, ct) =>
+        var handler = new StubHttpHandler(async (req, ct) =>
         {
             requestedUrl = req.RequestUri!.ToString();
-            var payload = "{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"Clean Architecture và MediatR\"}]}}]}";
-            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            requestBody = await req.Content!.ReadAsStringAsync(ct);
+            var payload = "{\"steps\":[{\"type\":\"model_output\",\"content\":[{\"type\":\"text\",\"text\":\"Clean Architecture và MediatR\"}]}]}";
+            return new HttpResponseMessage(HttpStatusCode.OK)
             {
                 Content = new TokenCapturingHttpContent(payload, readCt => bodyReadReceivedCancellableToken = readCt.CanBeCanceled)
-            });
+            };
         });
 
         var service = new GeminiSpeechToTextService(new HttpClient(handler), config);
@@ -813,8 +815,10 @@ public sealed class SwarmAuditLane2Mf01Mf02Mf05ResilienceRegressionTests
 
         var result = await service.TranscribeDetailedAsync(stream, "answer.webm", null, CancellationToken.None);
 
-        requestedUrl.Should().Contain("gemini-flash-lite-latest:generateContent");
-        requestedUrl.Should().NotContain("gemini-3.5-transcribe");
+        requestedUrl.Should().Be(GeminiSpeechToTextService.InteractionsApiUrl);
+        requestedUrl.Should().NotContain("gemini-3.5-transcribe:generateContent");
+        requestBody.Should().Contain("\"model\":\"gemini-3.5-transcribe\"");
+        requestBody.Should().Contain("\"custom_vocabulary\"");
         bodyReadReceivedCancellableToken.Should().BeTrue("ReadAsStringAsync phải nhận timeoutCts.Token thay vì CancellationToken.None của caller");
         result.Text.Should().Contain("Clean Architecture");
     }

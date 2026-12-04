@@ -2,7 +2,13 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { RouterProvider, createMemoryRouter, useLocation } from 'react-router-dom'
 import { InClassExamSessionPage } from '../InClassExamSessionPage'
+import { toast } from '@/components/common/toastStore'
 import { inClassShiftService } from '@/services/inClassShift.service'
+import {
+  getTtsVoiceForCourse,
+  isSpeechPlaybackCancellation,
+  playNaturalSpeech,
+} from '@/services/speech.service'
 import {
   clearInClassExamDrafts,
   clearInClassExamSession,
@@ -102,10 +108,10 @@ vi.mock('@/hooks/useAudioRecorder', async () => {
 
 vi.mock('@/services/speech.service', () => ({
   getSpeechRecognitionLangForCourse: () => 'vi-VN',
-  getTtsVoiceForCourse: () => 'vi-VN-HoaiMyNeural',
+  getTtsVoiceForCourse: vi.fn(() => 'vi-VN-HoaiMyNeural'),
   playNaturalSpeech: vi.fn().mockResolvedValue(undefined),
   stopSpeechPlayback: vi.fn(),
-  isSpeechPlaybackCancellation: () => false,
+  isSpeechPlaybackCancellation: vi.fn(() => false),
   transcribeSpeech: vi.fn(),
 }))
 
@@ -519,5 +525,142 @@ describe('InClassExamSessionPage M3 UX hardening', () => {
     ).toBeInTheDocument()
     const fuTextarea = screen.getByLabelText(/Nội dung câu trả lời phụ #1/i) as HTMLTextAreaElement
     expect(fuTextarea.disabled).toBe(false)
+  })
+
+  it('reads question with courseName (not className), speed 0.96, warns via toast on TTS error, and stays silent on user cancellation', async () => {
+    const warnSpy = vi.spyOn(toast, 'warning').mockImplementation(() => {})
+    vi.mocked(isSpeechPlaybackCancellation).mockReturnValue(false)
+    vi.mocked(playNaturalSpeech).mockResolvedValueOnce(undefined)
+
+    renderInClassExam({
+      courseCode: 'SWT301',
+      courseName: 'Software Testing',
+      className: 'SE1801-ClassLabel',
+    })
+    await screen.findByText(/Phân vùng tương đương là gì/i)
+
+    // Bấm Đọc câu hỏi -> truyền courseName (không phải className) và tốc độ 0.96
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Đọc câu hỏi/i }))
+    })
+    await waitFor(() => {
+      expect(getTtsVoiceForCourse).toHaveBeenCalledWith(
+        'SWT301',
+        'Software Testing',
+        'Phân vùng tương đương là gì?',
+      )
+      expect(playNaturalSpeech).toHaveBeenCalledWith(
+        'Phân vùng tương đương là gì?',
+        'vi-VN-HoaiMyNeural',
+        0.96,
+      )
+    })
+    expect(warnSpy).not.toHaveBeenCalled()
+
+    // Lỗi phát TTS thật -> hiện toast.warning nhẹ, không đổ lỗi chặn vào answerError
+    vi.mocked(playNaturalSpeech).mockRejectedValueOnce(new Error('TTS network error'))
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Đọc câu hỏi/i }))
+    })
+    await waitFor(() => {
+      expect(warnSpy).toHaveBeenCalledWith(
+        expect.stringMatching(/Không thể phát giọng đọc câu hỏi/i),
+      )
+    })
+
+    // Người dùng chủ động hủy đọc (cancellation) -> không hiện toast.warning
+    warnSpy.mockClear()
+    vi.mocked(isSpeechPlaybackCancellation).mockReturnValueOnce(true)
+    vi.mocked(playNaturalSpeech).mockRejectedValueOnce(new Error('Cancelled'))
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Đọc câu hỏi/i }))
+    })
+    await waitFor(() => {
+      expect(playNaturalSpeech).toHaveBeenCalledTimes(3)
+    })
+    expect(warnSpy).not.toHaveBeenCalled()
+    warnSpy.mockRestore()
+  })
+
+  it('renders readable 4-to-9-line transcript textarea synced with MF-02 sizing', async () => {
+    renderInClassExam()
+    await screen.findByText(/Phân vùng tương đương là gì/i)
+
+    const textarea = screen.getByLabelText(
+      /Nội dung trả lời để kiểm tra và chỉnh sửa/i,
+    ) as HTMLTextAreaElement
+    expect(textarea.rows).toBe(4)
+    expect(textarea.className).toContain('min-h-[112px]')
+    expect(textarea.className).toContain('text-[15px]')
+    expect(textarea.className).toContain('leading-7')
+    expect(textarea.className).toContain('resize-y')
+
+    // Kiểm tra fitTranscriptTextarea giãn từ tối thiểu 4 dòng tới tối đa 9 dòng
+    const computedSpy = vi.spyOn(window, 'getComputedStyle').mockReturnValue({
+      lineHeight: '28px',
+      paddingTop: '12px',
+      paddingBottom: '12px',
+    } as CSSStyleDeclaration)
+    Object.defineProperty(textarea, 'scrollHeight', { configurable: true, value: 40 })
+    fireEvent.change(textarea, { target: { value: 'Ngắn 1 dòng' } })
+    expect(textarea.style.height).toBe('136px') // max(112, 28*4 + 24)
+    expect(textarea.style.overflowY).toBe('hidden')
+
+    Object.defineProperty(textarea, 'scrollHeight', { configurable: true, value: 500 })
+    fireEvent.change(textarea, { target: { value: 'Nội dung rất dài vượt quá 9 dòng...' } })
+    expect(textarea.style.height).toBe('276px') // 28*9 + 24
+    expect(textarea.style.overflowY).toBe('auto')
+    computedSpy.mockRestore()
+  })
+
+  it('prioritizes Câu tiếp / Gửi & Câu phụ as primary CTA and promotes Nộp bài only on last question or when all main questions are answered without pending follow-up', async () => {
+    renderInClassExam({ hasFollowUp: true, maxFollowUpQuestions: 1 })
+    await screen.findByText(/Phân vùng tương đương là gì/i)
+
+    const submitBtn = screen.getByRole('button', { name: /^Nộp bài$/i })
+    // Câu 1/2 chưa trả lời hết -> Nộp bài phải là kiểu phụ (bg-white border)
+    expect(submitBtn.className).toContain('bg-white')
+    expect(submitBtn.className).toContain('border')
+    expect(submitBtn.className).not.toContain('bg-[#1C4D8D]')
+
+    // Nhập đáp án Câu 1/2 -> nút Gửi & Câu phụ nổi chính (bg-[#1C4D8D] text-white), Nộp bài vẫn phụ
+    const textarea = screen.getByLabelText(
+      /Nội dung trả lời để kiểm tra và chỉnh sửa/i,
+    ) as HTMLTextAreaElement
+    fireEvent.change(textarea, { target: { value: 'Đáp án câu 1' } })
+    const nextActionBtn = screen.getByRole('button', { name: /Gửi & Câu phụ \(1\/1\)/i })
+    expect(nextActionBtn.className).toContain('bg-[#1C4D8D]')
+    expect(nextActionBtn.className).toContain('text-white')
+    expect(submitBtn.className).toContain('bg-white')
+
+    // Sang Câu 2/2 (câu cuối), chưa nhập đáp án -> không còn nút tiếp, Nộp bài nổi chính
+    fireEvent.click(screen.getByRole('button', { name: 'Chuyển tới câu 2' }))
+    await screen.findByText(/Khi nào cần thực hiện kiểm thử hồi quy/i)
+    expect(screen.getByRole('button', { name: /^Nộp bài$/i }).className).toContain('bg-[#1C4D8D]')
+
+    // Nhập đáp án Câu 2/2 có câu phụ chờ xử lý -> Gửi & Câu phụ nổi chính, Nộp bài lùi về phụ
+    const q2Textarea = screen.getByLabelText(
+      /Nội dung trả lời để kiểm tra và chỉnh sửa/i,
+    ) as HTMLTextAreaElement
+    fireEvent.change(q2Textarea, { target: { value: 'Đáp án câu 2' } })
+    const lastFollowUpBtn = screen.getByRole('button', { name: /^Gửi & Câu phụ$/i })
+    expect(lastFollowUpBtn.className).toContain('bg-[#1C4D8D]')
+    expect(lastFollowUpBtn.className).toContain('text-white')
+    expect(screen.getByRole('button', { name: /^Nộp bài$/i }).className).toContain('bg-white')
+
+    // Ca không có câu phụ: quay về Câu 1 khi cả 2 câu đã có nội dung -> Nộp bài nổi chính
+    cleanup()
+    clearInClassExamSession()
+    clearInClassExamDrafts('shift-m3-1')
+    saveInClassExamDrafts('shift-m3-1', {
+      drafts: { 'iq-1': 'Đáp án 1', 'iq-2': 'Đáp án 2' },
+      questionIndex: 0,
+    })
+    renderInClassExam({ hasFollowUp: false, maxFollowUpQuestions: 0 })
+    await screen.findByText(/Phân vùng tương đương là gì/i)
+    const nextOnlyBtn = screen.getByRole('button', { name: /^Câu tiếp$/i })
+    expect(nextOnlyBtn.className).toContain('bg-[#1C4D8D]')
+    expect(nextOnlyBtn.className).toContain('text-white')
+    expect(screen.getByRole('button', { name: /^Nộp bài$/i }).className).toContain('bg-[#1C4D8D]')
   })
 })

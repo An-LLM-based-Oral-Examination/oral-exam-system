@@ -14,8 +14,11 @@ public class BoundedGradingQueueChannel : IGradingQueueChannel
     private const int MaxMessagesInChannel = 1000;
     private readonly Channel<GradingTask> _channel;
     private readonly ILogger<BoundedGradingQueueChannel> _logger;
+    private readonly IInClassGradingCompletionTracker? _inClassGradingTracker;
 
-    public BoundedGradingQueueChannel(ILogger<BoundedGradingQueueChannel> logger)
+    public BoundedGradingQueueChannel(
+        ILogger<BoundedGradingQueueChannel> logger,
+        IInClassGradingCompletionTracker? inClassGradingTracker = null)
     {
         var options = new BoundedChannelOptions(MaxMessagesInChannel)
         {
@@ -24,6 +27,7 @@ public class BoundedGradingQueueChannel : IGradingQueueChannel
         
         _channel = Channel.CreateBounded<GradingTask>(options);
         _logger = logger;
+        _inClassGradingTracker = inClassGradingTracker;
     }
 
     public int Count => _channel.Reader.Count;
@@ -32,8 +36,28 @@ public class BoundedGradingQueueChannel : IGradingQueueChannel
     public async ValueTask EnqueueAsync(GradingTask task, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(task);
-        
-        await _channel.Writer.WriteAsync(task, cancellationToken);
+
+        // Đánh dấu worker sở hữu bài nộp MF-05 TRƯỚC khi ghi vào channel để luồng next-followup không gọi LLM song song.
+        var inClassSubmissionId = task.InClassSubmissionId;
+        if (inClassSubmissionId.HasValue)
+        {
+            _inClassGradingTracker?.MarkQueued(inClassSubmissionId.Value);
+        }
+
+        try
+        {
+            await _channel.Writer.WriteAsync(task, cancellationToken);
+        }
+        catch
+        {
+            if (inClassSubmissionId.HasValue)
+            {
+                _inClassGradingTracker?.MarkSettled(inClassSubmissionId.Value);
+            }
+
+            throw;
+        }
+
         _logger.LogInformation("Đã đẩy GradingTask {AnswerId} vào hàng đợi. Hiện có {Count} tác vụ đang chờ.", task.AnswerId, _channel.Reader.Count);
     }
 

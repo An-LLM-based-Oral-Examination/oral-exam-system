@@ -766,11 +766,12 @@ function OfficialExamLivePage() {
     questionSegmentPromisesRef.current.push(segmentPromise)
   }, [])
 
-  const audioRecorder = useAudioRecorder()
+  const audioRecorder = useAudioRecorder({ requireWebm: true })
   const questionRecorder = useAudioRecorder({
     segmentDurationMs: 20_000,
     onSegment: handleQuestionSegment,
     preserveFullTurnAudio: true,
+    requireWebm: true,
   })
 
   const ticketRef = useRef<KioskWorkstationTicket | null>(null)
@@ -1232,10 +1233,10 @@ function OfficialExamLivePage() {
       let timestampsJson: string | null = null
       let hadSegmentDegradation = segmentHadErrorBeforeStop
       if (preTranscribedPromises.length > 0 && !segmentHadErrorBeforeStop) {
-        const effectiveTail = tailAudio ?? fullTurnAudio
+        const effectiveTail = tailAudio === undefined ? fullTurnAudio : tailAudio
         let tailFailed = false
         const tailPromise =
-          effectiveTail.size >= 2_048
+          effectiveTail && effectiveTail.size >= 2_048
             ? transcribeSpeech(effectiveTail, { fileName, vocabularyHint })
                 .then((res) => {
                   timestampsJson = res.timestampsJson ?? null
@@ -3761,6 +3762,12 @@ function OfficialExamLivePage() {
   const handleStartRecording = async () => {
     if (!ticket || !isInProgress || isSubmitted || busy || kiosk.isLocked) return
     if (hasAnyOralQuestion) {
+      if (isWebmUnsupportedBrowser) {
+        setError(
+          'Trình duyệt hiện tại không hỗ trợ ghi âm định dạng WebM (audio/webm) bắt buộc cho phòng thi thật. Vui lòng mở lại bằng Desktop Kiosk hoặc Chrome/Edge.',
+        )
+        return
+      }
       const AudioContextCtor = getBrowserAudioContextCtor()
       if (!AudioContextCtor || !navigator.mediaDevices?.getUserMedia) {
         setError(
@@ -5215,7 +5222,7 @@ function OfficialExamLivePage() {
                   )}
                   <button
                     type="button"
-                    disabled={busy || isDisciplinaryLocked}
+                    disabled={busy || isDisciplinaryLocked || (hasAnyOralQuestion && isWebmUnsupportedBrowser)}
                     onClick={() => void handleStartRecording()}
                     className="inline-flex h-10 items-center gap-2 rounded-xl bg-[#1C4D8D] px-4 text-sm font-bold text-white transition duration-200 hover:-translate-y-0.5 hover:bg-[#0F2854] hover:shadow-[0_12px_22px_rgba(15,40,84,0.28)] disabled:opacity-50 motion-reduce:transform-none"
                   >

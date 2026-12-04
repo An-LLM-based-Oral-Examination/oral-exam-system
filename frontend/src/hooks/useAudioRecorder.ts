@@ -7,7 +7,13 @@ import {
   type MicrophoneIssueKind,
 } from '@/utils/microphoneDiagnostics'
 
-const AUDIO_MIME_TYPES = ['audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus'] as const
+const WEBM_ONLY_MIME_TYPES = ['audio/webm;codecs=opus', 'audio/webm'] as const
+const AUDIO_MIME_TYPES = [
+  'audio/webm;codecs=opus',
+  'audio/webm',
+  'audio/ogg;codecs=opus',
+  'audio/mp4',
+] as const
 const OPUS_VOICE_BITRATE_BPS = 64_000
 const VAD_POLL_INTERVAL_MS = 100
 const VAD_SPEECH_RMS_THRESHOLD = 0.011
@@ -50,9 +56,10 @@ function detachRecorderHandlers(recorder: MediaRecorder) {
   recorder.onerror = null
 }
 
-function getSupportedMimeType() {
+function getSupportedMimeType(requireWebm = false) {
   if (typeof MediaRecorder === 'undefined') return ''
-  return AUDIO_MIME_TYPES.find((mimeType) => MediaRecorder.isTypeSupported(mimeType)) ?? ''
+  const candidates = requireWebm ? WEBM_ONLY_MIME_TYPES : AUDIO_MIME_TYPES
+  return candidates.find((mimeType) => MediaRecorder.isTypeSupported(mimeType)) ?? ''
 }
 
 interface AudioBridgeGraph {
@@ -115,6 +122,8 @@ export interface UseAudioRecorderOptions {
   onSegment?: (segment: Blob, segmentIndex: number) => void
   /** Giữ thêm 1 MediaRecorder liên tục trên cùng MediaStream để stopRecording() luôn trả trọn audio cả lượt (MF-04 R2 evidence). */
   preserveFullTurnAudio?: boolean
+  /** Bắt buộc trình duyệt hỗ trợ audio/webm (MF-04 thi thật niêm phong STT_MSSV.webm); chặn fallback MP4/OGG. */
+  requireWebm?: boolean
 }
 
 function createMediaRecorder(stream: MediaStream, mimeType: string): MediaRecorder {
@@ -165,6 +174,7 @@ export function useAudioRecorder(options?: UseAudioRecorderOptions) {
   const bindRecorderOnStreamRef = useRef<((stream: MediaStream) => MediaRecorder) | null>(null)
   const segmentDurationMs = options?.segmentDurationMs ?? 0
   const preserveFullTurnAudio = Boolean(options?.preserveFullTurnAudio)
+  const requireWebm = Boolean(options?.requireWebm)
 
   useEffect(() => {
     onSegmentRef.current = options?.onSegment
@@ -379,6 +389,21 @@ export function useAudioRecorder(options?: UseAudioRecorderOptions) {
           (!activeRecorder || activeRecorder.state === 'inactive') &&
           bindRecorderOnStreamRef.current
         ) {
+          // Không có AudioContext.destination → nhánh fullRecorder cũ gắn vào stream đã hỏng,
+          // vô hiệu hóa ngay để stopRecording không trả về nửa đầu bị cụt.
+          if (fullRecorder) {
+            activeRecordersRef.current.delete(fullRecorder)
+            detachRecorderHandlers(fullRecorder)
+            if (fullRecorder.state !== 'inactive') {
+              try {
+                fullRecorder.stop()
+              } catch {
+                // Bỏ qua khi fullRecorder đã dừng do mất thiết bị
+              }
+            }
+            fullTurnRecorderRef.current = null
+          }
+          fullTurnChunksRef.current = []
           recordingStreamRef.current = nextHardwareStream
           bindRecorderOnStreamRef.current(nextHardwareStream)
         }
@@ -453,6 +478,13 @@ export function useAudioRecorder(options?: UseAudioRecorderOptions) {
       setError(message)
       throw new Error(message)
     }
+    if (requireWebm && !getSupportedMimeType(true)) {
+      const message =
+        'Trình duyệt hiện tại không hỗ trợ ghi âm định dạng WebM (audio/webm) bắt buộc cho phòng thi thật. Vui lòng sử dụng Desktop Kiosk hoặc Chrome/Edge.'
+      setMicIssue('unsupported')
+      setError(message)
+      throw new Error(message)
+    }
 
     if (
       isSessionActiveRef.current &&
@@ -485,7 +517,7 @@ export function useAudioRecorder(options?: UseAudioRecorderOptions) {
     }
 
     try {
-      const mimeType = getSupportedMimeType()
+      const mimeType = getSupportedMimeType(requireWebm)
       mimeTypeRef.current = mimeType
       segmentIndexRef.current = 0
       lastEmittedSegmentRef.current = null
@@ -618,41 +650,52 @@ export function useAudioRecorder(options?: UseAudioRecorderOptions) {
       bindAndStartRecorder(recordingStream)
 
       if (preserveFullTurnAudio && segmentDurationMs >= 5_000 && onSegmentRef.current) {
-        const fullChunks: BlobPart[] = []
-        fullTurnChunksRef.current = fullChunks
-        const fullRecorder = createMediaRecorder(recordingStream, mimeType)
-        activeRecordersRef.current.add(fullRecorder)
-        fullTurnRecorderRef.current = fullRecorder
+        try {
+          const fullChunks: BlobPart[] = []
+          fullTurnChunksRef.current = fullChunks
+          const fullRecorder = createMediaRecorder(recordingStream, mimeType)
+          activeRecordersRef.current.add(fullRecorder)
+          fullTurnRecorderRef.current = fullRecorder
 
-        fullRecorder.ondataavailable = (event) => {
-          if (sessionId !== recordingSessionIdRef.current) return
-          if (event.data.size > 0) fullChunks.push(event.data)
-        }
+          fullRecorder.ondataavailable = (event) => {
+            if (sessionId !== recordingSessionIdRef.current) return
+            if (event.data.size > 0) fullChunks.push(event.data)
+          }
 
-        fullRecorder.onerror = () => {
-          activeRecordersRef.current.delete(fullRecorder)
-          detachRecorderHandlers(fullRecorder)
-          if (fullTurnRecorderRef.current === fullRecorder) {
+          fullRecorder.onerror = () => {
+            activeRecordersRef.current.delete(fullRecorder)
+            detachRecorderHandlers(fullRecorder)
+            if (fullTurnRecorderRef.current === fullRecorder) {
+              fullTurnRecorderRef.current = null
+            }
+            if (sessionId === recordingSessionIdRef.current && pendingStopRef.current?.onFullTurnStopped) {
+              pendingStopRef.current.onFullTurnStopped(
+                new Blob(fullChunks, { type: fullRecorder.mimeType || mimeType || 'audio/webm' }),
+              )
+            }
+          }
+
+          fullRecorder.onstop = () => {
+            activeRecordersRef.current.delete(fullRecorder)
+            detachRecorderHandlers(fullRecorder)
+            if (sessionId !== recordingSessionIdRef.current) return
+            const fullBlob = new Blob(fullChunks, {
+              type: fullRecorder.mimeType || mimeType || 'audio/webm',
+            })
+            pendingStopRef.current?.onFullTurnStopped?.(fullBlob)
+          }
+
+          fullRecorder.start(250)
+        } catch {
+          // Một số trình duyệt (Safari/WebKit cũ) không cho chạy 2 MediaRecorder đồng thời trên cùng MediaStream;
+          // tự hạ cấp an toàn về 1 recorder chính để không làm sập phiên ghi âm.
+          if (fullTurnRecorderRef.current) {
+            activeRecordersRef.current.delete(fullTurnRecorderRef.current)
+            detachRecorderHandlers(fullTurnRecorderRef.current)
             fullTurnRecorderRef.current = null
           }
-          if (sessionId === recordingSessionIdRef.current && pendingStopRef.current?.onFullTurnStopped) {
-            pendingStopRef.current.onFullTurnStopped(
-              new Blob(fullChunks, { type: fullRecorder.mimeType || mimeType || 'audio/webm' }),
-            )
-          }
+          fullTurnChunksRef.current = []
         }
-
-        fullRecorder.onstop = () => {
-          activeRecordersRef.current.delete(fullRecorder)
-          detachRecorderHandlers(fullRecorder)
-          if (sessionId !== recordingSessionIdRef.current) return
-          const fullBlob = new Blob(fullChunks, {
-            type: fullRecorder.mimeType || mimeType || 'audio/webm',
-          })
-          pendingStopRef.current?.onFullTurnStopped?.(fullBlob)
-        }
-
-        fullRecorder.start(250)
       }
 
       if (segmentTimerRef.current !== null) {
@@ -747,7 +790,7 @@ export function useAudioRecorder(options?: UseAudioRecorderOptions) {
       setError(message)
       throw recordingError
     }
-  }, [preserveFullTurnAudio, releaseRecorder, segmentDurationMs, updateConnectionState])
+  }, [preserveFullTurnAudio, releaseRecorder, requireWebm, segmentDurationMs, updateConnectionState])
 
   const stopRecording = useCallback(async () => {
     if (segmentTimerRef.current !== null) {
@@ -766,7 +809,8 @@ export function useAudioRecorder(options?: UseAudioRecorderOptions) {
         const salvaged = new Blob(salvagedChunks, {
           type: mimeTypeRef.current || 'audio/webm',
         })
-        lastTailBlobRef.current = salvaged
+        // Nếu đã emit >= 1 phân đoạn qua onSegment thì không gắn full/salvaged làm tail để tránh bóc băng lặp đôi.
+        lastTailBlobRef.current = segmentIndexRef.current === 0 ? salvaged : null
         releaseRecorder()
         return salvaged
       }
@@ -776,7 +820,7 @@ export function useAudioRecorder(options?: UseAudioRecorderOptions) {
         lastEmittedSegmentRef.current.size > 0
       ) {
         const fallback = lastEmittedSegmentRef.current
-        lastTailBlobRef.current = fallback
+        lastTailBlobRef.current = segmentIndexRef.current === 0 ? fallback : null
         releaseRecorder()
         return fallback
       }
@@ -796,8 +840,14 @@ export function useAudioRecorder(options?: UseAudioRecorderOptions) {
         const pending = pendingStopRef.current
         pendingStopRef.current = null
         const fallbackSegment = lastEmittedSegmentRef.current
+        // Khi đã có phân đoạn trước đó (segmentIndex > 0) và đoạn đuôi rỗng (bấm Dừng ngay sau khi cắt 20s),
+        // đặt lastTailBlobRef = null để caller KHÔNG bóc băng lặp lại phân đoạn cuối đã gửi qua onSegment.
         lastTailBlobRef.current =
-          segmentAudio && segmentAudio.size > 0 ? segmentAudio : fallbackSegment
+          segmentAudio && segmentAudio.size > 0
+            ? segmentAudio
+            : segmentIndexRef.current === 0
+              ? fallbackSegment
+              : null
         releaseRecorder()
 
         if (!pending) return

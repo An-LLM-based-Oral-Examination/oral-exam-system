@@ -96,12 +96,12 @@ public class CloudflareWhisperService : ISpeechToTextService
             return string.Empty;
         }
 
-        var responseString = await SendWhisperTurboWithVadAsync(audioBytes, null, cancellationToken);
+        var responseString = await SendWhisperTurboWithVadAsync(audioBytes, null, null, cancellationToken);
         var (rawText, _, _, allSegmentsConfirmedSilence) = ParseWhisperResponse(responseString);
         var sanitized = SeTerminologyNormalizer.SanitizeHallucinations(rawText);
         if (string.IsNullOrWhiteSpace(sanitized) && audioBytes.Count >= 4_096 && audioBytes.Count <= 250_000)
         {
-            var retryResponse = await SendWhisperTurboWithVadAsync(audioBytes, null, cancellationToken, useVadFilter: false);
+            var retryResponse = await SendWhisperTurboWithVadAsync(audioBytes, null, null, cancellationToken, useVadFilter: false);
             (rawText, _, _, allSegmentsConfirmedSilence) = ParseWhisperResponse(retryResponse);
             sanitized = SeTerminologyNormalizer.SanitizeHallucinations(rawText);
             if (string.IsNullOrWhiteSpace(sanitized) && !allSegmentsConfirmedSilence)
@@ -169,12 +169,13 @@ public class CloudflareWhisperService : ISpeechToTextService
         }
 
         var sanitizedHint = SpeechVocabularyHintSanitizer.Sanitize(vocabularyHint);
-        var responseString = await SendWhisperTurboWithVadAsync(audioBytes, sanitizedHint, cancellationToken);
+        var safeContextHint = SpeechVocabularyHintSanitizer.SanitizeForAsr(vocabularyHint);
+        var responseString = await SendWhisperTurboWithVadAsync(audioBytes, sanitizedHint, safeContextHint, cancellationToken);
         var (rawText, timestampsJson, confidenceScore, allSegmentsConfirmedSilence) = ParseWhisperResponse(responseString);
         var sanitizedRaw = SeTerminologyNormalizer.SanitizeHallucinations(rawText);
         if (string.IsNullOrWhiteSpace(sanitizedRaw) && audioBytes.Count >= 4_096 && audioBytes.Count <= 250_000)
         {
-            var retryResponse = await SendWhisperTurboWithVadAsync(audioBytes, sanitizedHint, cancellationToken, useVadFilter: false);
+            var retryResponse = await SendWhisperTurboWithVadAsync(audioBytes, sanitizedHint, safeContextHint, cancellationToken, useVadFilter: false);
             (rawText, timestampsJson, confidenceScore, allSegmentsConfirmedSilence) = ParseWhisperResponse(retryResponse);
             sanitizedRaw = SeTerminologyNormalizer.SanitizeHallucinations(rawText);
             if (string.IsNullOrWhiteSpace(sanitizedRaw) && !allSegmentsConfirmedSilence)
@@ -184,7 +185,7 @@ public class CloudflareWhisperService : ISpeechToTextService
                 sanitizedRaw = SeTerminologyNormalizer.SanitizeHallucinations(rawText);
             }
         }
-        var normalizedText = SeTerminologyNormalizer.NormalizeWithContext(sanitizedRaw, sanitizedHint);
+        var normalizedText = SeTerminologyNormalizer.NormalizeWithContext(sanitizedRaw, safeContextHint);
 
         var finalConfidence = string.IsNullOrWhiteSpace(sanitizedRaw) ? 0.0 : confidenceScore;
 
@@ -219,13 +220,14 @@ public class CloudflareWhisperService : ISpeechToTextService
     /// </summary>
     private async Task<string> SendWhisperTurboWithVadAsync(
         ArraySegment<byte> audioBytes,
-        string? vocabularyHint,
+        string? sanitizedPromptHint,
+        string? safeContextHint,
         CancellationToken cancellationToken,
         bool useVadFilter = true)
     {
         var turboUrl = $"https://api.cloudflare.com/client/v4/accounts/{_accountId}/ai/run/{_whisperModel}";
-        var language = DetectLanguage(vocabularyHint);
-        var contextualPrompt = SeTerminologyNormalizer.BuildContextualWhisperPrompt(vocabularyHint);
+        var language = DetectLanguage(safeContextHint);
+        var contextualPrompt = SeTerminologyNormalizer.BuildContextualWhisperPrompt(sanitizedPromptHint);
         var prompt = !string.IsNullOrWhiteSpace(contextualPrompt)
             ? contextualPrompt
             : (language == "en" ? "English vocabulary: clear pronunciation, academic and technical terms." : SeTerminologyNormalizer.DefaultSeWhisperPrompt);

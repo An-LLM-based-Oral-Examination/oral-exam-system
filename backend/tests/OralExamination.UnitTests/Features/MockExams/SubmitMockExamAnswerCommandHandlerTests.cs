@@ -7,7 +7,9 @@ using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
 using Moq;
 using OralExamination.Application.Common.Interfaces;
+using OralExamination.Application.Common.Models;
 using OralExamination.Application.Features.MockExams.Commands.SubmitMockExamAnswer;
+using OralExamination.Application.Features.Speech.Commands.TranscribeSpeech;
 using OralExamination.Domain.Entities;
 using OralExamination.Infrastructure.Persistence;
 using Xunit;
@@ -501,11 +503,13 @@ public class SubmitMockExamAnswerCommandHandlerTests
 
         result.IsSuccess.Should().BeTrue();
         result.Value.Transcript.Should().Be("Kết quả fallback từ TranscribeAudioAsync qua loose Moq");
-        sttMock.Verify(x => x.TranscribeDetailedAsync(It.IsAny<Stream>(), "loose_moq.webm", null, It.IsAny<CancellationToken>()), Times.Once);
+        sttMock.Verify(
+            x => x.TranscribeDetailedAsync(It.IsAny<Stream>(), "loose_moq.webm", "PRN231 - Mock Exam Test Course", It.IsAny<CancellationToken>()),
+            Times.Once);
         sttMock.Verify(x => x.TranscribeAudioAsync(It.IsAny<Stream>(), "loose_moq.webm", It.IsAny<CancellationToken>()), Times.Once);
     }
 
-    [Fact(DisplayName = "10. Không truyền Title/Content làm vocabularyHint (tránh STT bịa đáp án khi im lặng)")]
+    [Fact(DisplayName = "10. Chỉ truyền mã môn + tên môn (tối đa 160 ký tự) làm vocabularyHint, tuyệt đối không truyền Title/Content đề bài")]
     public async Task Handle_DoesNotPassQuestionContentAsVocabularyHint()
     {
         using var context = CreateDbContext();
@@ -582,12 +586,14 @@ public class SubmitMockExamAnswerCommandHandlerTests
         var result = await handler.Handle(command, CancellationToken.None);
 
         result.IsSuccess.Should().BeTrue();
-        capturedHint.Should().BeNull();
+        capturedHint.Should().Be("PRN231 - Mock Exam Test Course");
+        capturedHint.Should().NotContain(practiceQuestion.Title);
+        capturedHint.Should().NotContain("một lý do để thay đổi");
         sttMock.Verify(x => x.TranscribeAudioAsync(It.IsAny<Stream>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
-    [Fact(DisplayName = "11. Stress test: nộp câu trả lời liên tục 10 lần với null vocabulary hint và audio stream độc lập không bị memory leak hay lỗi vị trí stream")]
-    public async Task Handle_StressTest_RepeatedSubmissionsWithNullHint_AllSucceed()
+    [Fact(DisplayName = "11. Stress test: nộp câu trả lời liên tục 10 lần với course vocabulary hint và audio stream độc lập không bị memory leak hay lỗi vị trí stream")]
+    public async Task Handle_StressTest_RepeatedSubmissionsWithCourseHint_AllSucceed()
     {
         using var context = CreateDbContext();
         var studentId = Guid.NewGuid();
@@ -625,7 +631,7 @@ public class SubmitMockExamAnswerCommandHandlerTests
         sttMock.Setup(x => x.TranscribeDetailedAsync(
                 It.IsAny<Stream>(),
                 It.IsAny<string>(),
-                null,
+                "PRN231 - Mock Exam Test Course",
                 It.IsAny<CancellationToken>()))
             .ReturnsAsync((Stream s, string fn, string? h, CancellationToken ct) =>
                 new OralExamination.Application.Common.Models.SpeechTranscriptionResult(
@@ -655,7 +661,9 @@ public class SubmitMockExamAnswerCommandHandlerTests
             result.Value.Transcript.Should().Be("Bóc băng câu hỏi tại vị trí 0");
         }
 
-        sttMock.Verify(x => x.TranscribeDetailedAsync(It.IsAny<Stream>(), It.IsAny<string>(), null, It.IsAny<CancellationToken>()), Times.Exactly(10));
+        sttMock.Verify(
+            x => x.TranscribeDetailedAsync(It.IsAny<Stream>(), It.IsAny<string>(), "PRN231 - Mock Exam Test Course", It.IsAny<CancellationToken>()),
+            Times.Exactly(10));
         sttMock.Verify(x => x.TranscribeAudioAsync(It.IsAny<Stream>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
 
         var updatedAnswers = await context.MockExamAnswers.Where(a => a.SessionId == session.Id).ToListAsync();
@@ -826,8 +834,8 @@ public class SubmitMockExamAnswerCommandHandlerTests
         result.Error.Should().Contain("Không nhận diện được giọng nói rõ ràng");
     }
 
-    [Fact(DisplayName = "15. Môn Tiếng Anh ENTxxx truyền duy nhất mã môn 6 ký tự làm vocabularyHint (không lộ đề bài)")]
-    public async Task Handle_ForEntCourse_PassesOnlyCourseCodeAsVocabularyHint()
+    [Fact(DisplayName = "15. Môn Tiếng Anh ENTxxx truyền mã môn + tên môn làm vocabularyHint (không lộ đề bài)")]
+    public async Task Handle_ForEntCourse_PassesCourseCodeAndNameAsVocabularyHintWithoutQuestionLeak()
     {
         using var context = CreateDbContext();
         var studentId = Guid.NewGuid();
@@ -904,6 +912,167 @@ public class SubmitMockExamAnswerCommandHandlerTests
         var result = await handler.Handle(command, CancellationToken.None);
 
         result.IsSuccess.Should().BeTrue();
-        capturedHint.Should().Be("ENT104");
+        capturedHint.Should().Be("ENT104 - English 1");
+        capturedHint.Should().NotContain("Daily Routine");
+        capturedHint.Should().NotContain("weekday");
+    }
+
+    [Fact(DisplayName = "16. Ghép transcript nhiều đoạn 20s bị cắt giữa câu vẫn vượt xác thực server, không bóc băng đè mất phần đầu")]
+    public async Task Handle_MultiSegment20sMidSentenceSplit_ReusesVerifiedTranscript_WithoutOverwritingWithTail()
+    {
+        using var context = CreateDbContext();
+        var studentId = Guid.NewGuid();
+        var courseId = Guid.NewGuid();
+        var questionId = Guid.NewGuid();
+
+        SeedCourse(context, courseId);
+        var session = new MockExamSession
+        {
+            Id = Guid.NewGuid(),
+            StudentId = studentId,
+            CourseId = courseId,
+            StartedAt = DateTime.UtcNow.AddMinutes(-5),
+            ExpiresAt = DateTime.UtcNow.AddMinutes(25),
+            Status = "in_progress"
+        };
+        session.Answers.Add(new MockExamAnswer
+        {
+            Id = Guid.NewGuid(),
+            SessionId = session.Id,
+            QuestionId = questionId,
+            Status = "pending",
+            TimeTakenSeconds = 0
+        });
+        context.MockExamSessions.Add(session);
+        await context.SaveChangesAsync();
+
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var seg0 = $"Nguyên lý Dependency Inversion {tag} giúp các module cấp cao";
+        var tail = $"không phụ thuộc trực tiếp vào chi tiết cài đặt mà phụ thuộc vào abstraction {tag}.";
+        var joined = $"{seg0} {tail}";
+
+        var segSttMock = new Mock<ISpeechToTextService>();
+        segSttMock.SetupSequence(x => x.TranscribeDetailedAsync(
+                It.IsAny<Stream>(),
+                It.IsAny<string>(),
+                It.IsAny<string?>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new SpeechTranscriptionResult(seg0, seg0, "GeminiDedicatedTranscribe", false, null, 0.96))
+            .ReturnsAsync(new SpeechTranscriptionResult(tail, tail, "GeminiDedicatedTranscribe", false, null, 0.95));
+        segSttMock.Setup(x => x.NormalizeTranscript(It.IsAny<string>())).Returns<string>(s => s);
+
+        var transcribeHandler = new TranscribeSpeechCommandHandler(segSttMock.Object);
+        var validWebm = new byte[300];
+        validWebm[0] = 0x1A;
+        validWebm[1] = 0x45;
+        validWebm[2] = 0xDF;
+        validWebm[3] = 0xA3;
+
+        using (var s0 = new MemoryStream(validWebm))
+        {
+            var r0 = await transcribeHandler.Handle(new TranscribeSpeechCommand(s0, "seg0.webm", "PRN231 - Mock Exam Test Course", null, studentId), CancellationToken.None);
+            r0.IsSuccess.Should().BeTrue();
+        }
+        using (var s1 = new MemoryStream(validWebm))
+        {
+            var r1 = await transcribeHandler.Handle(new TranscribeSpeechCommand(s1, "tail.webm", "PRN231 - Mock Exam Test Course", null, studentId), CancellationToken.None);
+            r1.IsSuccess.Should().BeTrue();
+        }
+
+        // Mock STT cho SubmitMockExamAnswer nếu bị gọi lại sẽ chỉ trả về phần đuôi — xác minh handler KHÔNG gọi lại!
+        var submitSttMock = new Mock<ISpeechToTextService>();
+        submitSttMock.Setup(x => x.NormalizeTranscript(It.IsAny<string>())).Returns<string>(s => s);
+        submitSttMock.Setup(x => x.TranscribeDetailedAsync(
+                It.IsAny<Stream>(),
+                It.IsAny<string>(),
+                It.IsAny<string?>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new SpeechTranscriptionResult(tail, tail, "CloudflareWhisper", false, null, 0.9));
+
+        var handler = new SubmitMockExamAnswerCommandHandler(context, submitSttMock.Object);
+        using var uploadStream = new MemoryStream(validWebm);
+        var result = await handler.Handle(new SubmitMockExamAnswerCommand(
+            SessionId: session.Id,
+            StudentId: studentId,
+            QuestionId: questionId,
+            AudioStream: uploadStream,
+            FileName: "answer.webm",
+            ContentType: "audio/webm",
+            TimeTakenSeconds: 32,
+            DirectTranscript: joined), CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue(result.Error);
+        result.Value!.Transcript.Should().Be(joined);
+        submitSttMock.Verify(
+            x => x.TranscribeDetailedAsync(It.IsAny<Stream>(), It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+    }
+
+    [Fact(DisplayName = "17. Khi tên môn chứa từ khóa bị bộ lọc từ chối (vd: Operating System), BE vẫn fallback an toàn về mã môn OSG202")]
+    public async Task Handle_WhenCourseNameMatchesInjectionKeyword_FallsBackToSafeCourseCode()
+    {
+        using var context = CreateDbContext();
+        var studentId = Guid.NewGuid();
+        var courseId = Guid.NewGuid();
+        var questionId = Guid.NewGuid();
+
+        context.Courses.Add(new Course
+        {
+            Id = courseId,
+            Code = "osg202",
+            Name = "Operating System",
+            Credits = 3,
+            SemesterId = Guid.NewGuid(),
+            IsActive = true
+        });
+        var session = new MockExamSession
+        {
+            Id = Guid.NewGuid(),
+            StudentId = studentId,
+            CourseId = courseId,
+            StartedAt = DateTime.UtcNow.AddMinutes(-5),
+            ExpiresAt = DateTime.UtcNow.AddMinutes(25),
+            Status = "in_progress"
+        };
+        session.Answers.Add(new MockExamAnswer
+        {
+            Id = Guid.NewGuid(),
+            SessionId = session.Id,
+            QuestionId = questionId,
+            Status = "pending",
+            TimeTakenSeconds = 0
+        });
+        context.MockExamSessions.Add(session);
+        await context.SaveChangesAsync();
+
+        string? capturedHint = "sentinel";
+        var sttMock = new Mock<ISpeechToTextService>();
+        sttMock.Setup(x => x.TranscribeDetailedAsync(
+                It.IsAny<Stream>(),
+                It.IsAny<string>(),
+                It.IsAny<string?>(),
+                It.IsAny<CancellationToken>()))
+            .Callback<Stream, string, string?, CancellationToken>((_, _, hint, _) => capturedHint = hint)
+            .ReturnsAsync(new SpeechTranscriptionResult(
+                "Deadlock xảy ra khi bốn điều kiện Coffman cùng thỏa mãn.",
+                "Deadlock xảy ra khi bốn điều kiện Coffman cùng thỏa mãn.",
+                "CloudflareWhisper",
+                false,
+                null,
+                0.95));
+
+        var handler = new SubmitMockExamAnswerCommandHandler(context, sttMock.Object);
+        using var audioStream = new MemoryStream(Encoding.UTF8.GetBytes("osg-voice-bytes"));
+        var result = await handler.Handle(new SubmitMockExamAnswerCommand(
+            SessionId: session.Id,
+            StudentId: studentId,
+            QuestionId: questionId,
+            AudioStream: audioStream,
+            FileName: "osg202.webm",
+            ContentType: "audio/webm",
+            TimeTakenSeconds: 20), CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+        capturedHint.Should().Be("OSG202");
     }
 }

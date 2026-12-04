@@ -35,9 +35,19 @@ public class ResilientTextToSpeechService : ITextToSpeechService
     public const string DefaultEnglishMaleVoice = "en-US-GuyNeural";
 
     private const string EdgeTrustedClientToken = "6A5AA1D4EAFF4E9FB37E23D68491D6F4";
-    private const int MaxCacheEntries = 250;
-    public const long MaxSharedCacheTotalBytes = 64L * 1024 * 1024;
-    private static readonly TimeSpan CacheTtl = TimeSpan.FromHours(6);
+    private const string GeminiInteractionsApiUrl = "https://generativelanguage.googleapis.com/v1beta/interactions";
+    public const string DefaultGeminiTtsModel = "gemini-3.8-flash-lite-tts";
+    private const string FallbackGeminiTtsGenerateContentUrl =
+        "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent";
+    private const int DefaultMaxCacheEntries = 500;
+    private const int MaxConfiguredCacheEntries = 2000;
+    public const long MaxSharedCacheTotalBytes = 96L * 1024 * 1024;
+    private const int DefaultCacheTtlHours = 12;
+    private const int MaxConfiguredCacheTtlHours = 48;
+    private const int DefaultGeminiTtsCooldownSeconds = 60;
+    private const int MaxGeminiTtsCooldownSeconds = 600;
+
+    private readonly record struct GeminiTtsCandidate(string ApiUrl, string? InteractionsModel);
 
     private static readonly IReadOnlyList<TtsVoiceOptionDto> SupportedVoices =
     [
@@ -57,6 +67,7 @@ public class ResilientTextToSpeechService : ITextToSpeechService
 
     private static readonly TtsCacheStore SharedProductionCache = new();
     private static long _edgeCooldownUntilUtcTicks;
+    private static long _geminiTtsCooldownUntilUtcTicks;
 
     private readonly HttpClient _httpClient;
     private readonly IConfiguration _configuration;
@@ -65,7 +76,9 @@ public class ResilientTextToSpeechService : ITextToSpeechService
     private readonly bool _useCustomPrimarySynthesizer;
     private readonly bool _trackCooldown;
     private readonly TtsCacheStore _cache;
+    private readonly int _maxCacheEntries;
     private readonly long _maxCacheTotalBytes;
+    private readonly TimeSpan _cacheTtl;
     private readonly TimeSpan _googleTtsDefensiveTimeout;
     private readonly TimeSpan _geminiDefensiveTimeout;
 
@@ -103,15 +116,28 @@ public class ResilientTextToSpeechService : ITextToSpeechService
         _cache = primaryEdgeSynthOverride is null
             ? SharedProductionCache
             : new TtsCacheStore();
+        _maxCacheEntries = ResolveMaxCacheEntries(configuration);
         _maxCacheTotalBytes = ResolveMaxCacheTotalBytes(configuration);
+        _cacheTtl = ResolveCacheTtl(configuration);
         _googleTtsDefensiveTimeout = OralExamination.Infrastructure.Resilience.ExternalDependencyResilience
             .ResolveOuterDefensiveTimeout(configuration, OralExamination.Infrastructure.Resilience.ExternalDependency.GoogleTts);
         _geminiDefensiveTimeout = OralExamination.Infrastructure.Resilience.ExternalDependencyResilience
-            .ResolveOuterDefensiveTimeout(configuration, OralExamination.Infrastructure.Resilience.ExternalDependency.Gemini);
+            .ResolveOuterDefensiveTimeout(configuration, OralExamination.Infrastructure.Resilience.ExternalDependency.GeminiTts);
     }
 
     public long CurrentCacheTotalBytes => _cache.TotalBytes;
     public int CurrentCacheEntryCount => _cache.Count;
+
+    private static int ResolveMaxCacheEntries(IConfiguration configuration)
+    {
+        if (int.TryParse(configuration["Speech:MaxCacheEntries"], NumberStyles.Integer, CultureInfo.InvariantCulture, out var configuredEntries) &&
+            configuredEntries > 0)
+        {
+            return Math.Min(configuredEntries, MaxConfiguredCacheEntries);
+        }
+
+        return DefaultMaxCacheEntries;
+    }
 
     private static long ResolveMaxCacheTotalBytes(IConfiguration configuration)
     {
@@ -122,6 +148,66 @@ public class ResilientTextToSpeechService : ITextToSpeechService
         }
 
         return MaxSharedCacheTotalBytes;
+    }
+
+    private static TimeSpan ResolveCacheTtl(IConfiguration configuration)
+    {
+        if (int.TryParse(configuration["Speech:CacheTtlHours"], NumberStyles.Integer, CultureInfo.InvariantCulture, out var configuredHours) &&
+            configuredHours > 0)
+        {
+            return TimeSpan.FromHours(Math.Min(configuredHours, MaxConfiguredCacheTtlHours));
+        }
+
+        return TimeSpan.FromHours(DefaultCacheTtlHours);
+    }
+
+    private static int ResolveGeminiTtsCooldownSeconds(IConfiguration configuration)
+    {
+        if (int.TryParse(configuration["Speech:GeminiTtsCooldownSeconds"], NumberStyles.Integer, CultureInfo.InvariantCulture, out var configuredSeconds) &&
+            configuredSeconds > 0)
+        {
+            return Math.Min(configuredSeconds, MaxGeminiTtsCooldownSeconds);
+        }
+
+        return DefaultGeminiTtsCooldownSeconds;
+    }
+
+    /// <summary>
+    /// Đặt lại thời gian đóng băng (cooldown) của Gemini Audio TTS về 0.
+    /// </summary>
+    public static void ResetGeminiTtsCooldown()
+    {
+        Interlocked.Exchange(ref _geminiTtsCooldownUntilUtcTicks, 0);
+    }
+
+    /// <summary>
+    /// Kiểm tra xem Gemini Audio TTS có đang trong thời gian đóng băng (429/503 cooldown) hay không.
+    /// </summary>
+    public static bool IsGeminiTtsInCooldown =>
+        Interlocked.Read(ref _geminiTtsCooldownUntilUtcTicks) > DateTimeOffset.UtcNow.UtcTicks;
+
+    /// <summary>
+    /// Thiết lập thủ công thời gian đóng băng Gemini Audio TTS (phục vụ viết unit test).
+    /// </summary>
+    public static void SetGeminiTtsCooldown(TimeSpan duration)
+    {
+        Interlocked.Exchange(
+            ref _geminiTtsCooldownUntilUtcTicks,
+            DateTimeOffset.UtcNow.Add(duration).UtcTicks);
+    }
+
+    /// <summary>
+    /// Lấy thời điểm kết thúc thời gian đóng băng Gemini Audio TTS theo UTC.
+    /// </summary>
+    public static DateTimeOffset? GeminiTtsCooldownUntilUtc
+    {
+        get
+        {
+            var ticks = Interlocked.Read(ref _geminiTtsCooldownUntilUtcTicks);
+            return ticks > DateTimeOffset.UtcNow.UtcTicks
+                ? new DateTimeOffset(ticks, TimeSpan.Zero)
+                : null;
+        }
     }
 
     /// <summary>
@@ -181,7 +267,7 @@ public class ResilientTextToSpeechService : ITextToSpeechService
         var cacheKey = ComputeCacheKeySha256(resolvedVoice, clampedRate, cleanedText);
 
         // Kiểm tra bộ nhớ đệm SHA-256
-        if (_cache.TryGetValid(cacheKey, CacheTtl, out var cachedEntry) && cachedEntry is not null)
+        if (_cache.TryGetValid(cacheKey, _cacheTtl, out var cachedEntry) && cachedEntry is not null)
         {
             return new SpeechSynthesisResult(
                 AudioBytes: cachedEntry.AudioBytes,
@@ -202,7 +288,8 @@ public class ResilientTextToSpeechService : ITextToSpeechService
                 cleanedText,
                 resolvedVoice,
                 apiKeys,
-                cancellationToken);
+                cancellationToken,
+                respectCooldown: false);
 
             if (officialResult is not null)
             {
@@ -460,9 +547,9 @@ public class ResilientTextToSpeechService : ITextToSpeechService
             provider: provider,
             usedFallback: usedFallback,
             contentType: contentType,
-            maxEntries: MaxCacheEntries,
+            maxEntries: _maxCacheEntries,
             maxTotalBytes: _maxCacheTotalBytes,
-            ttl: CacheTtl);
+            ttl: _cacheTtl);
     }
 
     private static async Task<byte[]> SynthesizeWithEdgeNeuralWebSocketAsync(
@@ -825,16 +912,40 @@ public class ResilientTextToSpeechService : ITextToSpeechService
         string cleanedText,
         string resolvedVoice,
         IReadOnlyList<string> apiKeys,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool respectCooldown = true)
     {
+        if (_trackCooldown &&
+            respectCooldown &&
+            Interlocked.Read(ref _geminiTtsCooldownUntilUtcTicks) > DateTimeOffset.UtcNow.UtcTicks)
+        {
+            _logger?.LogInformation("Bỏ qua Gemini Audio TTS vì đang trong thời gian cooldown sau lỗi 429/503/408.");
+            return null;
+        }
+
+        var sawRateLimitOrOutage = false;
+        using var multiKeyBudgetCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        multiKeyBudgetCts.CancelAfter(_geminiDefensiveTimeout);
+
         foreach (var apiKey in apiKeys)
         {
+            if (multiKeyBudgetCts.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+            {
+                sawRateLimitOrOutage = true;
+                break;
+            }
+
             try
             {
                 var (audioBytes, contentType) = await SynthesizeWithGeminiAudioFallbackAsync(
-                    cleanedText, resolvedVoice, apiKey, cancellationToken);
+                    cleanedText, resolvedVoice, apiKey, multiKeyBudgetCts.Token);
                 if (audioBytes.Length > 0)
                 {
+                    if (_trackCooldown && Interlocked.Read(ref _geminiTtsCooldownUntilUtcTicks) > 0)
+                    {
+                        Interlocked.Exchange(ref _geminiTtsCooldownUntilUtcTicks, 0);
+                    }
+
                     return (audioBytes, contentType);
                 }
             }
@@ -842,10 +953,40 @@ public class ResilientTextToSpeechService : ITextToSpeechService
             {
                 throw;
             }
+            catch (OperationCanceledException)
+            {
+                sawRateLimitOrOutage = true;
+                _logger?.LogWarning("Gemini TTS vượt tổng ngân sách thời gian qua danh sách khóa ({TimeoutSeconds}s).", (int)_geminiDefensiveTimeout.TotalSeconds);
+                break;
+            }
+            catch (HttpRequestException ex)
+            {
+                if (ex.StatusCode is System.Net.HttpStatusCode.TooManyRequests
+                    or System.Net.HttpStatusCode.ServiceUnavailable
+                    or System.Net.HttpStatusCode.RequestTimeout
+                    or System.Net.HttpStatusCode.BadGateway
+                    or System.Net.HttpStatusCode.GatewayTimeout)
+                {
+                    sawRateLimitOrOutage = true;
+                }
+
+                _logger?.LogWarning(ex, "Gemini TTS key failed; trying next configured key.");
+            }
             catch (Exception ex)
             {
                 _logger?.LogWarning(ex, "Gemini TTS key failed; trying next configured key.");
             }
+        }
+
+        if (_trackCooldown && respectCooldown && sawRateLimitOrOutage)
+        {
+            var cooldownSeconds = ResolveGeminiTtsCooldownSeconds(_configuration);
+            Interlocked.Exchange(
+                ref _geminiTtsCooldownUntilUtcTicks,
+                DateTimeOffset.UtcNow.AddSeconds(cooldownSeconds).UtcTicks);
+            _logger?.LogWarning(
+                "Gemini Audio TTS đạt giới hạn 429/503/timeout trên toàn bộ khóa cấu hình. Bật cooldown {CooldownSeconds}s.",
+                cooldownSeconds);
         }
 
         return null;
@@ -857,50 +998,16 @@ public class ResilientTextToSpeechService : ITextToSpeechService
         string apiKey,
         CancellationToken cancellationToken)
     {
-        var candidateUrls = new List<string>();
-        var configuredUrl = _configuration["Gemini:TtsApiUrl"] ?? _configuration["Gemini__TtsApiUrl"];
-        if (!string.IsNullOrWhiteSpace(configuredUrl))
-        {
-            candidateUrls.Add(configuredUrl.Trim());
-        }
-
-        var configuredModel = _configuration["Gemini:TtsModel"] ?? _configuration["Gemini__TtsModel"];
-        if (!string.IsNullOrWhiteSpace(configuredModel))
-        {
-            var trimmedModel = configuredModel.Trim();
-            var modelUrl = trimmedModel.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
-                           trimmedModel.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
-                ? trimmedModel
-                : $"https://generativelanguage.googleapis.com/v1beta/models/{trimmedModel}:generateContent";
-
-            if (!candidateUrls.Contains(modelUrl, StringComparer.OrdinalIgnoreCase))
-            {
-                candidateUrls.Add(modelUrl);
-            }
-        }
-
-        string[] defaultGeminiTtsUrls =
-        [
-            "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent",
-            "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-pro-preview-tts:generateContent"
-        ];
-
-        foreach (var url in defaultGeminiTtsUrls)
-        {
-            if (!candidateUrls.Contains(url, StringComparer.OrdinalIgnoreCase))
-            {
-                candidateUrls.Add(url);
-            }
-        }
-
+        var candidates = BuildGeminiTtsCandidates();
         var geminiVoiceName = string.Equals(resolvedVoice, DefaultMaleVoice, StringComparison.OrdinalIgnoreCase) ||
                               string.Equals(resolvedVoice, DefaultEnglishMaleVoice, StringComparison.OrdinalIgnoreCase)
             ? "Puck"
             : "Kore";
 
+        // Payload cổ điển cho :generateContent (dự phòng gemini-2.5-flash-preview-tts hoặc model 2.5 cấu hình thủ công)
         // Gemini TTS accepts only the spoken text in contents. Do not add unsupported
         // speech_metadata or set multiple voice_config oneof fields.
-        var payload = new
+        var generateContentPayload = new
         {
             contents = new[]
             {
@@ -928,15 +1035,51 @@ public class ResilientTextToSpeechService : ITextToSpeechService
             }
         };
 
-        var serializedPayload = JsonSerializer.Serialize(payload);
+        var serializedGenerateContentPayload = JsonSerializer.Serialize(generateContentPayload);
         HttpRequestException? lastException = null;
 
-        foreach (var apiUrl in candidateUrls)
+        foreach (var candidate in candidates)
         {
-            using var request = new HttpRequestMessage(HttpMethod.Post, apiUrl)
+            var serializedPayload = candidate.InteractionsModel is not null
+                ? JsonSerializer.Serialize(new
+                {
+                    model = candidate.InteractionsModel,
+                    input = new[]
+                    {
+                        new
+                        {
+                            type = "user_input",
+                            content = new[]
+                            {
+                                new
+                                {
+                                    type = "text",
+                                    text = cleanedText
+                                }
+                            }
+                        }
+                    },
+                    response_format = new
+                    {
+                        type = "audio"
+                    },
+                    generation_config = new
+                    {
+                        speech_config = new[]
+                        {
+                            new { voice = geminiVoiceName }
+                        }
+                    }
+                })
+                : serializedGenerateContentPayload;
+
+            using var request = new HttpRequestMessage(HttpMethod.Post, candidate.ApiUrl)
             {
                 Content = new StringContent(serializedPayload, Encoding.UTF8, "application/json")
             };
+            request.Options.Set(
+                OralExamination.Infrastructure.Resilience.ExternalDependencyHttpHandler.DependencyOptionKey,
+                OralExamination.Infrastructure.Resilience.ExternalDependency.GeminiTts);
             request.Headers.TryAddWithoutValidation("x-goog-api-key", apiKey);
 
             using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -972,35 +1115,9 @@ public class ResilientTextToSpeechService : ITextToSpeechService
                 break;
             }
 
-            using var document = JsonDocument.Parse(body);
-            if (document.RootElement.TryGetProperty("candidates", out var candidates) &&
-                candidates.ValueKind == JsonValueKind.Array &&
-                candidates.GetArrayLength() > 0)
+            if (TryExtractGeminiAudioPayload(body, out var rawAudioBytes, out var inlineMimeType))
             {
-                var first = candidates[0];
-                if (first.TryGetProperty("content", out var content) &&
-                    content.TryGetProperty("parts", out var parts) &&
-                    parts.ValueKind == JsonValueKind.Array &&
-                    parts.GetArrayLength() > 0)
-                {
-                    var part = parts[0];
-                    if (part.TryGetProperty("inlineData", out var inlineData) &&
-                        inlineData.TryGetProperty("data", out var dataProp) &&
-                        dataProp.ValueKind == JsonValueKind.String)
-                    {
-                        var base64 = dataProp.GetString();
-                        if (!string.IsNullOrWhiteSpace(base64))
-                        {
-                            var rawAudioBytes = Convert.FromBase64String(base64);
-                            var inlineMimeType = inlineData.TryGetProperty("mimeType", out var mimeProp) &&
-                                                 mimeProp.ValueKind == JsonValueKind.String
-                                ? mimeProp.GetString()
-                                : null;
-
-                            return NormalizeGeminiAudioOutput(rawAudioBytes, inlineMimeType);
-                        }
-                    }
-                }
+                return NormalizeGeminiAudioOutput(rawAudioBytes, inlineMimeType);
             }
         }
 
@@ -1010,6 +1127,241 @@ public class ResilientTextToSpeechService : ITextToSpeechService
         }
 
         return ([], "audio/wav");
+    }
+
+    private List<GeminiTtsCandidate> BuildGeminiTtsCandidates()
+    {
+        var candidates = new List<GeminiTtsCandidate>();
+
+        void AddUnique(string url, string? interactionsModel)
+        {
+            var normalizedUrl = url.Trim();
+            var normalizedModel = string.IsNullOrWhiteSpace(interactionsModel) ? null : interactionsModel.Trim();
+            if (!candidates.Any(existing =>
+                    string.Equals(existing.ApiUrl, normalizedUrl, StringComparison.OrdinalIgnoreCase) &&
+                    string.Equals(existing.InteractionsModel, normalizedModel, StringComparison.OrdinalIgnoreCase)))
+            {
+                candidates.Add(new GeminiTtsCandidate(normalizedUrl, normalizedModel));
+            }
+        }
+
+        var configuredUrl = _configuration["Gemini:TtsApiUrl"] ?? _configuration["Gemini__TtsApiUrl"];
+        var configuredModel = _configuration["Gemini:TtsModel"] ?? _configuration["Gemini__TtsModel"];
+        var trimmedModel = string.IsNullOrWhiteSpace(configuredModel) ? null : configuredModel.Trim();
+
+        if (!string.IsNullOrWhiteSpace(configuredUrl))
+        {
+            var url = configuredUrl.Trim();
+            var modelForInteractions = IsInteractionsApiUrl(url)
+                ? (trimmedModel is not null &&
+                   !trimmedModel.StartsWith("http://", StringComparison.OrdinalIgnoreCase) &&
+                   !trimmedModel.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
+                    ? trimmedModel
+                    : DefaultGeminiTtsModel)
+                : null;
+            AddUnique(url, modelForInteractions);
+        }
+
+        if (trimmedModel is not null)
+        {
+            if (trimmedModel.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+                trimmedModel.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+            {
+                AddUnique(trimmedModel, IsInteractionsApiUrl(trimmedModel) ? DefaultGeminiTtsModel : null);
+            }
+            else if (IsInteractionsNativeTtsModel(trimmedModel))
+            {
+                AddUnique(GeminiInteractionsApiUrl, trimmedModel);
+            }
+            else
+            {
+                AddUnique(
+                    $"https://generativelanguage.googleapis.com/v1beta/models/{trimmedModel}:generateContent",
+                    null);
+            }
+        }
+
+        // Mặc định Phương án A+: GA gemini-3.8-flash-lite-tts (Interactions API) -> dự phòng gemini-2.5-flash-preview-tts
+        AddUnique(GeminiInteractionsApiUrl, DefaultGeminiTtsModel);
+        AddUnique(FallbackGeminiTtsGenerateContentUrl, null);
+
+        return candidates;
+    }
+
+    private static bool IsInteractionsApiUrl(string url)
+    {
+        if (Uri.TryCreate(url.Trim(), UriKind.Absolute, out var uri))
+        {
+            return uri.AbsolutePath.TrimEnd('/').EndsWith("/interactions", StringComparison.OrdinalIgnoreCase);
+        }
+
+        var pathOnly = url.Trim().Split('?', '#')[0].TrimEnd('/');
+        return pathOnly.EndsWith("/interactions", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool IsInteractionsNativeTtsModel(string modelName) =>
+        modelName.StartsWith("gemini-3.", StringComparison.OrdinalIgnoreCase) ||
+        modelName.StartsWith("gemini-4", StringComparison.OrdinalIgnoreCase);
+
+    private static bool TryExtractGeminiAudioPayload(string body, out byte[] rawAudioBytes, out string? inlineMimeType)
+    {
+        rawAudioBytes = [];
+        inlineMimeType = null;
+        if (string.IsNullOrWhiteSpace(body))
+        {
+            return false;
+        }
+
+        JsonDocument document;
+        try
+        {
+            document = JsonDocument.Parse(body);
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+
+        using (document)
+        {
+            var root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object)
+            {
+                return false;
+            }
+
+            // 1. Interactions API v1beta: steps[] -> type="model_output" -> content[] -> type="audio" (lấy block cuối cùng)
+            if (root.TryGetProperty("steps", out var steps) && steps.ValueKind == JsonValueKind.Array)
+            {
+                string? lastBase64 = null;
+                string? lastMime = null;
+                foreach (var step in steps.EnumerateArray())
+                {
+                    if (step.ValueKind != JsonValueKind.Object)
+                    {
+                        continue;
+                    }
+
+                    if (step.TryGetProperty("type", out var stepType) &&
+                        stepType.ValueKind == JsonValueKind.String &&
+                        !string.Equals(stepType.GetString(), "model_output", StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+
+                    if (step.TryGetProperty("content", out var contentBlocks) && contentBlocks.ValueKind == JsonValueKind.Array)
+                    {
+                        ExtractLastAudioBlock(contentBlocks, ref lastBase64, ref lastMime);
+                    }
+                }
+
+                if (TryDecodeBase64(lastBase64, out rawAudioBytes))
+                {
+                    inlineMimeType = lastMime;
+                    return true;
+                }
+            }
+
+            // 2. Interactions API tương thích ngược: outputs[] -> type="audio"
+            if (root.TryGetProperty("outputs", out var outputs) && outputs.ValueKind == JsonValueKind.Array)
+            {
+                string? lastBase64 = null;
+                string? lastMime = null;
+                ExtractLastAudioBlock(outputs, ref lastBase64, ref lastMime);
+                if (TryDecodeBase64(lastBase64, out rawAudioBytes))
+                {
+                    inlineMimeType = lastMime;
+                    return true;
+                }
+            }
+
+            // 3. Classic generateContent: candidates[0].content.parts[0].inlineData
+            if (root.TryGetProperty("candidates", out var candidates) &&
+                candidates.ValueKind == JsonValueKind.Array &&
+                candidates.GetArrayLength() > 0)
+            {
+                var first = candidates[0];
+                if (first.ValueKind == JsonValueKind.Object &&
+                    first.TryGetProperty("content", out var content) &&
+                    content.ValueKind == JsonValueKind.Object &&
+                    content.TryGetProperty("parts", out var parts) &&
+                    parts.ValueKind == JsonValueKind.Array &&
+                    parts.GetArrayLength() > 0)
+                {
+                    var part = parts[0];
+                    if (part.ValueKind == JsonValueKind.Object &&
+                        part.TryGetProperty("inlineData", out var inlineData) &&
+                        inlineData.ValueKind == JsonValueKind.Object &&
+                        inlineData.TryGetProperty("data", out var dataProp) &&
+                        dataProp.ValueKind == JsonValueKind.String &&
+                        TryDecodeBase64(dataProp.GetString(), out rawAudioBytes))
+                    {
+                        inlineMimeType = inlineData.TryGetProperty("mimeType", out var mimeProp) &&
+                                         mimeProp.ValueKind == JsonValueKind.String
+                            ? mimeProp.GetString()
+                            : null;
+                        return true;
+                    }
+                }
+            }
+
+            return false;
+        }
+    }
+
+    private static bool TryDecodeBase64(string? base64, out byte[] decoded)
+    {
+        decoded = [];
+        if (string.IsNullOrWhiteSpace(base64))
+        {
+            return false;
+        }
+
+        var trimmed = base64.Trim();
+        var buffer = new byte[(trimmed.Length * 3 / 4) + 3];
+        if (!Convert.TryFromBase64String(trimmed, buffer, out var bytesWritten) || bytesWritten <= 0)
+        {
+            return false;
+        }
+
+        decoded = buffer.AsSpan(0, bytesWritten).ToArray();
+        return true;
+    }
+
+    private static void ExtractLastAudioBlock(JsonElement blocks, ref string? lastBase64, ref string? lastMime)
+    {
+        foreach (var block in blocks.EnumerateArray())
+        {
+            if (block.ValueKind != JsonValueKind.Object)
+            {
+                continue;
+            }
+
+            if (block.TryGetProperty("type", out var blockType) &&
+                blockType.ValueKind == JsonValueKind.String &&
+                !string.Equals(blockType.GetString(), "audio", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            if (block.TryGetProperty("data", out var dataProp) && dataProp.ValueKind == JsonValueKind.String)
+            {
+                var candidateData = dataProp.GetString();
+                if (!string.IsNullOrWhiteSpace(candidateData))
+                {
+                    lastBase64 = candidateData;
+                    lastMime = null;
+                    if (block.TryGetProperty("mime_type", out var mimeSnake) && mimeSnake.ValueKind == JsonValueKind.String)
+                    {
+                        lastMime = mimeSnake.GetString();
+                    }
+                    else if (block.TryGetProperty("mimeType", out var mimeCamel) && mimeCamel.ValueKind == JsonValueKind.String)
+                    {
+                        lastMime = mimeCamel.GetString();
+                    }
+                }
+            }
+        }
     }
 
     public static (byte[] AudioBytes, string ContentType) NormalizeGeminiAudioOutput(byte[] rawAudioBytes, string? inlineMimeType)
