@@ -276,6 +276,10 @@ public static class TranscriptHelper
     public const int MaxVerifiedTranscriptLength = 16_384;
     private const int MaxVerifiedSentenceSegments = 50;
     private const int MinVerifiedSegmentLength = 20;
+    private const int MaxVerifiedSegmentsPerUser = 20;
+    private const int MaxVerifiedSegmentUsers = 512;
+    private const int MinComposedSegmentLength = 4;
+    private const int MaxComposedSegmentLength = 2_048;
 
     private sealed class VerifiedTranscriptEntry
     {
@@ -289,10 +293,26 @@ public static class TranscriptHelper
         public DateTime ExpiresAtUtc { get; set; }
     }
 
+    private sealed record VerifiedSegmentRecord(string NormalizedText, DateTime ExpiresAtUtc);
+
+    private sealed class UserVerifiedSegmentBucket
+    {
+        public UserVerifiedSegmentBucket(string scopeKey)
+        {
+            ScopeKey = scopeKey;
+        }
+
+        public string ScopeKey { get; }
+        public LinkedList<VerifiedSegmentRecord> Segments { get; } = new();
+    }
+
     private static readonly object VerifiedTranscriptLock = new();
     private static readonly Dictionary<string, LinkedListNode<VerifiedTranscriptEntry>> VerifiedServerTranscripts =
         new(StringComparer.Ordinal);
     private static readonly LinkedList<VerifiedTranscriptEntry> VerifiedTranscriptLru = new();
+    private static readonly Dictionary<string, LinkedListNode<UserVerifiedSegmentBucket>> VerifiedUserSegments =
+        new(StringComparer.Ordinal);
+    private static readonly LinkedList<UserVerifiedSegmentBucket> VerifiedUserSegmentsLru = new();
     private static readonly TimeSpan VerifiedTranscriptTtl = TimeSpan.FromMinutes(15);
     private static readonly Regex WhitespaceNormalizeRegex = new(
         @"\s+",
@@ -322,17 +342,20 @@ public static class TranscriptHelper
         }
     }
 
-    private static string ComputeScopedTranscriptHash(Guid? userId, string normalizedTranscript)
-    {
-        var scopeKey = userId is Guid uid && uid != Guid.Empty
+    private static string ResolveScopeKey(Guid? userId) =>
+        userId is Guid uid && uid != Guid.Empty
             ? uid.ToString("N")
             : "anon";
+
+    private static string ComputeScopedTranscriptHash(Guid? userId, string normalizedTranscript)
+    {
+        var scopeKey = ResolveScopeKey(userId);
         var payload = $"{scopeKey}\n{normalizedTranscript}";
         var hashBytes = SHA256.HashData(Encoding.UTF8.GetBytes(payload));
         return Convert.ToHexString(hashBytes);
     }
 
-    private static List<string> SplitBoundedSentences(string normalized)
+    private static bool TrySplitBoundedSentences(string normalized, out List<string> sentences)
     {
         string[] rawParts;
         try
@@ -341,7 +364,8 @@ public static class TranscriptHelper
         }
         catch (RegexMatchTimeoutException)
         {
-            return [];
+            sentences = [];
+            return false;
         }
 
         var result = new List<string>(Math.Min(rawParts.Length, MaxVerifiedSentenceSegments + 1));
@@ -356,11 +380,178 @@ public static class TranscriptHelper
             result.Add(cleaned);
             if (result.Count > MaxVerifiedSentenceSegments)
             {
-                return [];
+                sentences = [];
+                return false;
             }
         }
 
-        return result;
+        sentences = result;
+        return true;
+    }
+
+    private static void UpsertVerifiedUserSegmentLocked(string scopeKey, string normalizedSegment, DateTime now)
+    {
+        if (normalizedSegment.Length < MinComposedSegmentLength || normalizedSegment.Length > MaxComposedSegmentLength)
+        {
+            return;
+        }
+
+        var expiresAt = now.Add(VerifiedTranscriptTtl);
+        if (!VerifiedUserSegments.TryGetValue(scopeKey, out var bucketNode))
+        {
+            while (VerifiedUserSegments.Count >= MaxVerifiedSegmentUsers && VerifiedUserSegmentsLru.Last is { } oldestUser)
+            {
+                VerifiedUserSegmentsLru.RemoveLast();
+                VerifiedUserSegments.Remove(oldestUser.Value.ScopeKey);
+            }
+
+            bucketNode = new LinkedListNode<UserVerifiedSegmentBucket>(new UserVerifiedSegmentBucket(scopeKey));
+            VerifiedUserSegmentsLru.AddFirst(bucketNode);
+            VerifiedUserSegments[scopeKey] = bucketNode;
+        }
+        else
+        {
+            VerifiedUserSegmentsLru.Remove(bucketNode);
+            VerifiedUserSegmentsLru.AddFirst(bucketNode);
+        }
+
+        var segments = bucketNode.Value.Segments;
+        while (segments.First is { } head && head.Value.ExpiresAtUtc <= now)
+        {
+            segments.RemoveFirst();
+        }
+
+        segments.AddLast(new VerifiedSegmentRecord(normalizedSegment, expiresAt));
+        while (segments.Count > MaxVerifiedSegmentsPerUser)
+        {
+            segments.RemoveFirst();
+        }
+    }
+
+    private static Dictionary<string, int>? SnapshotVerifiedUserSegmentCapsLocked(string scopeKey, DateTime now)
+    {
+        if (!VerifiedUserSegments.TryGetValue(scopeKey, out var bucketNode))
+        {
+            return null;
+        }
+
+        var segments = bucketNode.Value.Segments;
+        while (segments.First is { } head && head.Value.ExpiresAtUtc <= now)
+        {
+            segments.RemoveFirst();
+        }
+
+        if (segments.Count == 0)
+        {
+            VerifiedUserSegmentsLru.Remove(bucketNode);
+            VerifiedUserSegments.Remove(scopeKey);
+            return null;
+        }
+
+        VerifiedUserSegmentsLru.Remove(bucketNode);
+        VerifiedUserSegmentsLru.AddFirst(bucketNode);
+
+        // Sao chép bản chụp ngắn (<= 20 đoạn) trong lock để giải phóng VerifiedTranscriptLock trước khi chạy IndexOf.
+        var segmentCaps = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        foreach (var entry in segments)
+        {
+            if (entry.ExpiresAtUtc <= now)
+            {
+                continue;
+            }
+
+            segmentCaps[entry.NormalizedText] = segmentCaps.TryGetValue(entry.NormalizedText, out var count)
+                ? count + 1
+                : 1;
+        }
+
+        return segmentCaps.Count > 0 ? segmentCaps : null;
+    }
+
+    private static bool MatchesComposedVerifiedSegments(Dictionary<string, int> segmentCaps, string normalized)
+    {
+        var orderedSegments = segmentCaps
+            .OrderByDescending(kvp => kvp.Key.Length)
+            .ToList();
+
+        var covered = new bool[normalized.Length];
+        var matchedSegments = 0;
+
+        foreach (var (segmentText, maxUses) in orderedSegments)
+        {
+            if (segmentText.Length > normalized.Length)
+            {
+                continue;
+            }
+
+            var used = 0;
+            var searchFrom = 0;
+            while (used < maxUses && searchFrom <= normalized.Length - segmentText.Length)
+            {
+                var foundAt = normalized.IndexOf(segmentText, searchFrom, StringComparison.OrdinalIgnoreCase);
+                if (foundAt < 0)
+                {
+                    break;
+                }
+
+                var endExclusive = foundAt + segmentText.Length;
+                var leftBoundaryOk = foundAt == 0 || !char.IsLetterOrDigit(normalized[foundAt - 1]);
+                var rightBoundaryOk = endExclusive == normalized.Length || !char.IsLetterOrDigit(normalized[endExclusive]);
+
+                if (leftBoundaryOk && rightBoundaryOk)
+                {
+                    var addsCoverage = false;
+                    for (var i = foundAt; i < endExclusive; i++)
+                    {
+                        if (!covered[i] && !char.IsWhiteSpace(normalized[i]))
+                        {
+                            addsCoverage = true;
+                            break;
+                        }
+                    }
+
+                    if (addsCoverage)
+                    {
+                        for (var i = foundAt; i < endExclusive; i++)
+                        {
+                            covered[i] = true;
+                        }
+
+                        used++;
+                        matchedSegments++;
+                        searchFrom = endExclusive;
+                        continue;
+                    }
+                }
+
+                searchFrom = foundAt + 1;
+            }
+        }
+
+        // Chỉ áp dụng cho chuỗi ghép từ >= 2 đoạn đã được server bóc băng của chính SV này
+        // (bản 1 đoạn đã đi nhánh fullHash khớp tuyệt đối ở trên, tránh chỉnh sửa thêm chữ trên 1 đoạn đơn lẻ).
+        if (matchedSegments < 2)
+        {
+            return false;
+        }
+
+        var totalNonSpace = 0;
+        var coveredNonSpace = 0;
+        for (var i = 0; i < normalized.Length; i++)
+        {
+            if (char.IsWhiteSpace(normalized[i]))
+            {
+                continue;
+            }
+
+            totalNonSpace++;
+            if (covered[i])
+            {
+                coveredNonSpace++;
+            }
+        }
+
+        return totalNonSpace > 0 && coveredNonSpace >= (int)Math.Ceiling(totalNonSpace * 0.95);
     }
 
     private static void UpsertVerifiedHashLocked(string hashKey, DateTime now)
@@ -426,10 +617,11 @@ public static class TranscriptHelper
         }
 
         var fullHash = ComputeScopedTranscriptHash(userId, normalized);
+        var scopeKey = ResolveScopeKey(userId);
         List<string>? sentenceHashes = null;
 
-        var sentences = SplitBoundedSentences(normalized);
-        if (sentences.Count is >= 2 and <= MaxVerifiedSentenceSegments)
+        if (TrySplitBoundedSentences(normalized, out var sentences) &&
+            sentences.Count is >= 2 and <= MaxVerifiedSentenceSegments)
         {
             sentenceHashes = new List<string>(sentences.Count);
             foreach (var sentence in sentences)
@@ -453,6 +645,7 @@ public static class TranscriptHelper
             }
 
             UpsertVerifiedHashLocked(fullHash, now);
+            UpsertVerifiedUserSegmentLocked(scopeKey, normalized, now);
         }
     }
 
@@ -470,6 +663,7 @@ public static class TranscriptHelper
         }
 
         var fullHash = ComputeScopedTranscriptHash(userId, normalized);
+        var scopeKey = ResolveScopeKey(userId);
         var now = DateTime.UtcNow;
 
         lock (VerifiedTranscriptLock)
@@ -480,41 +674,52 @@ public static class TranscriptHelper
             }
         }
 
-        var sentences = SplitBoundedSentences(normalized);
-        if (sentences.Count is < 2 or > MaxVerifiedSentenceSegments)
+        if (!TrySplitBoundedSentences(normalized, out var sentences))
         {
             return false;
         }
 
-        var sentenceChecks = new List<(int Length, string Hash)>(sentences.Count);
-        var totalChars = 0;
-        foreach (var sentence in sentences)
+        if (sentences.Count is >= 2 and <= MaxVerifiedSentenceSegments)
         {
-            totalChars += sentence.Length;
-            if (sentence.Length >= MinVerifiedSegmentLength)
+            var sentenceChecks = new List<(int Length, string Hash)>(sentences.Count);
+            var totalChars = 0;
+            foreach (var sentence in sentences)
             {
-                sentenceChecks.Add((sentence.Length, ComputeScopedTranscriptHash(userId, sentence)));
-            }
-        }
-
-        if (totalChars == 0 || sentenceChecks.Count == 0)
-        {
-            return false;
-        }
-
-        var coveredChars = 0;
-        lock (VerifiedTranscriptLock)
-        {
-            foreach (var (length, hash) in sentenceChecks)
-            {
-                if (TryMatchVerifiedHashLocked(hash, now))
+                totalChars += sentence.Length;
+                if (sentence.Length >= MinVerifiedSegmentLength)
                 {
-                    coveredChars += length;
+                    sentenceChecks.Add((sentence.Length, ComputeScopedTranscriptHash(userId, sentence)));
+                }
+            }
+
+            if (totalChars > 0 && sentenceChecks.Count > 0)
+            {
+                var coveredChars = 0;
+                lock (VerifiedTranscriptLock)
+                {
+                    foreach (var (length, hash) in sentenceChecks)
+                    {
+                        if (TryMatchVerifiedHashLocked(hash, now))
+                        {
+                            coveredChars += length;
+                        }
+                    }
+                }
+
+                if (coveredChars >= (int)Math.Ceiling(totalChars * 0.8))
+                {
+                    return true;
                 }
             }
         }
 
-        return coveredChars >= (int)Math.Ceiling(totalChars * 0.8);
+        Dictionary<string, int>? segmentCaps;
+        lock (VerifiedTranscriptLock)
+        {
+            segmentCaps = SnapshotVerifiedUserSegmentCapsLocked(scopeKey, now);
+        }
+
+        return segmentCaps is not null && MatchesComposedVerifiedSegments(segmentCaps, normalized);
     }
 
     public static bool HasRealAudioContainerHeader(ReadOnlySpan<byte> headerBytes)
@@ -532,6 +737,21 @@ public static class SpeechVocabularyHintSanitizer
     private static readonly Regex SafeHintAllowlistRegex = new(
         @"^[A-Za-z0-9 ,._:/-]{1,80}$",
         RegexOptions.Compiled | RegexOptions.CultureInvariant,
+        TimeSpan.FromMilliseconds(100));
+
+    private static readonly Regex SafeTechnicalContextAllowlistRegex = new(
+        @"^[\p{L}\p{N} ,._:/&()+#-]{1,200}$",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant,
+        TimeSpan.FromMilliseconds(100));
+
+    private static readonly Regex CourseCodePrefixRegex = new(
+        @"^([A-Za-z]{2,6}\d{2,4}[A-Za-z]?)(?:\s*-\s*.+)?$",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant,
+        TimeSpan.FromMilliseconds(100));
+
+    private static readonly Regex HardPromptInjectionRegex = new(
+        @"(?<![A-Za-z])(?:ignore|previous|instructions?|prompt|assistant)(?![A-Za-z])",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled | RegexOptions.CultureInvariant,
         TimeSpan.FromMilliseconds(100));
 
     private static readonly Regex InjectionKeywordRegex = new(
@@ -582,9 +802,76 @@ public static class SpeechVocabularyHintSanitizer
             return null;
         }
 
-        var stripped = StripControlCharacters(rawHint, 200);
-        return stripped.Length == 0 ? null : stripped;
+        // Không cắt ngầm chuỗi > 200 ký tự — từ chối hoàn toàn nếu dài quá 200 sau khi lọc control chars.
+        var stripped = StripControlCharacters(rawHint, MaxRawInspectLength);
+        if (stripped.Length == 0 || stripped.Length > 200)
+        {
+            return null;
+        }
+
+        try
+        {
+            if (!SafeTechnicalContextAllowlistRegex.IsMatch(stripped))
+            {
+                return null;
+            }
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            return null;
+        }
+
+        return stripped;
     }
+
+    /// <summary>
+    /// Dự phòng trích riêng mã môn (vd: OSG202 từ "OSG202 - Operating System" hoặc ENT104 từ "ENT104 - Academic Writing")
+    /// khi tên môn vô tình trùng từ khóa nhạy cảm (system/write/answer/translate/output) nhưng chuỗi hoàn toàn sạch allowlist
+    /// và không chứa mẫu tiêm lệnh nghiêm trọng (ignore/previous/instruction/prompt/assistant).
+    /// </summary>
+    public static string? ExtractSafeCourseCodePrefix(string? rawHint)
+    {
+        if (string.IsNullOrWhiteSpace(rawHint) || rawHint.Length > MaxRawInspectLength)
+        {
+            return null;
+        }
+
+        var stripped = StripControlCharacters(rawHint, MaxRawInspectLength);
+        if (stripped.Length == 0 || stripped.Length > 200)
+        {
+            return null;
+        }
+
+        try
+        {
+            if (!SafeTechnicalContextAllowlistRegex.IsMatch(stripped) ||
+                HardPromptInjectionRegex.IsMatch(stripped))
+            {
+                return null;
+            }
+
+            var match = CourseCodePrefixRegex.Match(stripped);
+            if (!match.Success)
+            {
+                return null;
+            }
+
+            return Sanitize(match.Groups[1].Value.ToUpperInvariant());
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Chuẩn hóa vocabularyHint thống nhất cho tuyến ASR (SpeechController / TranscribeSpeech / Whisper / Gemini custom_vocabulary):
+    /// ưu tiên Sanitize (<= 80 ASCII) → SanitizeTechnicalContext (<= 200 Unicode an toàn) → ExtractSafeCourseCodePrefix (mã môn).
+    /// </summary>
+    public static string? SanitizeForAsr(string? rawHint) =>
+        Sanitize(rawHint)
+        ?? SanitizeTechnicalContext(rawHint)
+        ?? ExtractSafeCourseCodePrefix(rawHint);
 
     private static string StripControlCharacters(string input, int maxLength)
     {

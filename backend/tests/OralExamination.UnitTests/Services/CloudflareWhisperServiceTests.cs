@@ -382,6 +382,37 @@ public class CloudflareWhisperServiceTests
         capturedGeminiBody.Should().NotContain("Clean Architecture");
         capturedGeminiBody.Should().NotContain("OneWayLockInterceptor");
     }
+
+    [Theory(DisplayName = "13. Môn ENTxxx có tên tiếng Việt, dấu ngoặc hoặc dài > 80 ký tự vẫn nhận diện language = en và không bị nhồi prompt SE tiếng Việt")]
+    [InlineData("ENT104 - Tiếng Anh 1")]
+    [InlineData("ENT104 - English 1 (Elementary & Listening)")]
+    [InlineData("ENT201 - Academic English Communication and Practical Presentation Skills for Software Engineering Students")]
+    public async Task TranscribeDetailedAsync_WithUnicodeOrLongEntCourseHint_StillDetectsEnglishWithoutSePrompt(string courseHint)
+    {
+        var audioBytes = Encoding.UTF8.GetBytes("english-speaking-audio");
+        using var stream = new MemoryStream(audioBytes);
+        string? capturedBody = null;
+
+        var handler = new MockHttpMessageHandler(async (req, ct) =>
+        {
+            capturedBody = await req.Content!.ReadAsStringAsync(ct);
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("{\"result\":{\"text\":\"I practice speaking English every day.\"}}", Encoding.UTF8, "application/json")
+            };
+        });
+
+        var service = new CloudflareWhisperService(new HttpClient(handler), _validConfig);
+        var result = await service.TranscribeDetailedAsync(stream, "ent.webm", courseHint, CancellationToken.None);
+
+        result.Text.Should().Be("I practice speaking English every day.");
+        capturedBody.Should().NotBeNull();
+        using var document = System.Text.Json.JsonDocument.Parse(capturedBody!);
+        document.RootElement.GetProperty("language").GetString().Should().Be("en");
+        var prompt = document.RootElement.GetProperty("initial_prompt").GetString()!;
+        prompt.Should().NotContain("Thuật ngữ Kỹ thuật phần mềm");
+        prompt.Should().NotContain("Clean Architecture");
+    }
 }
 
 public class MockHttpMessageHandler : HttpMessageHandler

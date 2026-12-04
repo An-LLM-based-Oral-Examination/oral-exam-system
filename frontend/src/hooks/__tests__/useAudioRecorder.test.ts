@@ -294,6 +294,47 @@ describe('useAudioRecorder (M2 R4 regression guards)', () => {
 
     expect(finalBlob.size).toBeGreaterThan(0)
     expect(await finalBlob.text()).toBe('ValidSeg0')
+    // Không trả lại lastEmittedSegment làm tailBlob vì segment 0 đã được phát qua onSegment
+    expect(result.current.getLastTailBlob()).toBeNull()
+  })
+
+  it('preserveFullTurnAudio: degrades gracefully to single recorder when browser rejects a second concurrent MediaRecorder', async () => {
+    const OriginalMock = globalThis.MediaRecorder as unknown as new (
+      stream: MediaStream,
+      options?: { mimeType?: string },
+    ) => MockMediaRecorderInstance
+    let created = 0
+    class SingleRecorderOnlyMock extends OriginalMock {
+      constructor(stream: MediaStream, options?: { mimeType?: string }) {
+        created += 1
+        if (created >= 2) {
+          throw new Error('Dual MediaRecorder unsupported')
+        }
+        super(stream, options)
+      }
+    }
+    ;(SingleRecorderOnlyMock as unknown as { isTypeSupported: ReturnType<typeof vi.fn> }).isTypeSupported =
+      vi.fn(() => true)
+    globalThis.MediaRecorder = SingleRecorderOnlyMock as unknown as typeof MediaRecorder
+
+    const onSegment = vi.fn()
+    const { result } = renderHook(() =>
+      useAudioRecorder({ segmentDurationMs: 20_000, onSegment, preserveFullTurnAudio: true }),
+    )
+
+    await act(async () => {
+      await result.current.startRecording()
+    })
+    expect(result.current.isRecording).toBe(true)
+    expect(instances).toHaveLength(1)
+
+    instances[0].ondataavailable?.({ data: new Blob(['SingleRecAudio'], { type: 'audio/webm' }) })
+    let finalBlob!: Blob
+    await act(async () => {
+      finalBlob = await result.current.stopRecording()
+    })
+    expect(await finalBlob.text()).toBe('SingleRecAudio')
+    expect(await result.current.getLastTailBlob()?.text()).toBe('SingleRecAudio')
   })
 
   it('closes AudioContext cleanly if MediaRecorder creation fails inside startRecording', async () => {
@@ -331,5 +372,47 @@ describe('useAudioRecorder (M2 R4 regression guards)', () => {
 
     expect(closeSpy).toHaveBeenCalledTimes(1)
     expect(mockTracks[0].stop).toHaveBeenCalled()
+  })
+
+  it('falls back to audio/mp4 on Safari when webm and ogg MIME types are unsupported', async () => {
+    const isTypeSupportedSpy = vi.fn((mimeType: string) => mimeType === 'audio/mp4')
+    ;(globalThis.MediaRecorder as unknown as { isTypeSupported: typeof isTypeSupportedSpy }).isTypeSupported =
+      isTypeSupportedSpy
+
+    const { result } = renderHook(() => useAudioRecorder())
+
+    await act(async () => {
+      await result.current.startRecording()
+    })
+
+    expect(instances).toHaveLength(1)
+    expect(instances[0].mimeType).toBe('audio/mp4')
+
+    instances[0].ondataavailable?.({ data: new Blob(['Mp4Payload'], { type: 'audio/mp4' }) })
+
+    let finalBlob!: Blob
+    await act(async () => {
+      finalBlob = await result.current.stopRecording()
+    })
+
+    expect(finalBlob.type).toBe('audio/mp4')
+    expect(await finalBlob.text()).toBe('Mp4Payload')
+  })
+
+  it('rejects startRecording before requesting microphone when requireWebm=true on Safari (mp4-only)', async () => {
+    const isTypeSupportedSpy = vi.fn((mimeType: string) => mimeType === 'audio/mp4')
+    ;(globalThis.MediaRecorder as unknown as { isTypeSupported: typeof isTypeSupportedSpy }).isTypeSupported =
+      isTypeSupportedSpy
+
+    const { result } = renderHook(() => useAudioRecorder({ requireWebm: true }))
+
+    await expect(
+      act(async () => {
+        await result.current.startRecording()
+      }),
+    ).rejects.toThrow(/audio\/webm/i)
+
+    expect(navigator.mediaDevices.getUserMedia).not.toHaveBeenCalled()
+    expect(instances).toHaveLength(0)
   })
 })

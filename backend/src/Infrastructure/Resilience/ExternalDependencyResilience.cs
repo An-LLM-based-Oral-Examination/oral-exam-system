@@ -11,7 +11,7 @@ using Polly.Timeout;
 
 namespace OralExamination.Infrastructure.Resilience;
 
-public enum ExternalDependency { Gemini, Whisper, CloudflareAi, R2, GoogleTts }
+public enum ExternalDependency { Gemini, Whisper, CloudflareAi, R2, GoogleTts, GeminiTts, GeminiStt }
 
 /// <summary>One circuit per dependency for the lifetime of the application, shared by every client/scope.</summary>
 public sealed class ExternalDependencyResilience : IDisposable
@@ -181,16 +181,18 @@ public sealed record DependencyResilienceSettings
                 && parsed > 0 && parsed <= 1 ? parsed
                 : throw new InvalidOperationException($"Invalid resilience setting {dependency}:FailureRatio.");
         var isGoogleTts = dependency == ExternalDependency.GoogleTts;
+        var isGeminiTts = dependency == ExternalDependency.GeminiTts;
+        var isGeminiStt = dependency == ExternalDependency.GeminiStt;
         return new DependencyResilienceSettings
         {
             RetryCount = Integer(nameof(RetryCount), isGoogleTts ? 2 : 1, 0, 5),
-            RetryDelayMilliseconds = Integer(nameof(RetryDelayMilliseconds), isGoogleTts ? 1000 : 400, 0, 5000),
-            MinimumThroughput = Integer(nameof(MinimumThroughput), isGoogleTts ? 20 : 6, 2, 10000),
+            RetryDelayMilliseconds = Integer(nameof(RetryDelayMilliseconds), isGoogleTts ? 1000 : ((isGeminiTts || isGeminiStt) ? 500 : 400), 0, 5000),
+            MinimumThroughput = Integer(nameof(MinimumThroughput), isGoogleTts ? 20 : ((isGeminiTts || isGeminiStt) ? 10 : 6), 2, 10000),
             FailureRatio = failureRatio,
             SamplingDurationSeconds = Integer(nameof(SamplingDurationSeconds), 30, 1, 3600),
-            BreakDurationSeconds = Integer(nameof(BreakDurationSeconds), isGoogleTts ? 15 : 30, 1, 600),
-            AttemptTimeoutSeconds = Integer(nameof(AttemptTimeoutSeconds), dependency == ExternalDependency.R2 ? 15 : 10, 1, 120),
-            TotalTimeoutSeconds = Integer(nameof(TotalTimeoutSeconds), dependency == ExternalDependency.R2 ? 35 : (isGoogleTts ? 30 : 25), 1, 300)
+            BreakDurationSeconds = Integer(nameof(BreakDurationSeconds), (isGoogleTts || isGeminiStt) ? 15 : 30, 1, 600),
+            AttemptTimeoutSeconds = Integer(nameof(AttemptTimeoutSeconds), (dependency == ExternalDependency.R2 || isGeminiStt) ? 15 : 10, 1, 120),
+            TotalTimeoutSeconds = Integer(nameof(TotalTimeoutSeconds), (dependency == ExternalDependency.R2 || isGeminiStt) ? 35 : (isGoogleTts ? 30 : 25), 1, 300)
         };
     }
 }

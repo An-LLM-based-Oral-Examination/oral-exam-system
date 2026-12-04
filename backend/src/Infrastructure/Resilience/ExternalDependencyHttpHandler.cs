@@ -5,6 +5,9 @@ public sealed class ExternalDependencyHttpHandler(
     ExternalDependencyResilience resilience,
     ExternalDependency dependency) : DelegatingHandler
 {
+    public static readonly HttpRequestOptionsKey<ExternalDependency> DependencyOptionKey =
+        new("OralExamination.ExternalDependency");
+
     public static ExternalDependency ResolveDependency(ExternalDependency defaultDependency, Uri? requestUri)
     {
         var host = requestUri?.Host;
@@ -16,6 +19,19 @@ public sealed class ExternalDependencyHttpHandler(
         if (string.Equals(host, "translate.googleapis.com", StringComparison.OrdinalIgnoreCase))
         {
             return ExternalDependency.GoogleTts;
+        }
+
+        var path = requestUri?.AbsolutePath ?? string.Empty;
+        if (defaultDependency is ExternalDependency.GoogleTts or ExternalDependency.GeminiTts
+            || path.Contains("-tts:", StringComparison.OrdinalIgnoreCase)
+            || path.Contains("-tts/", StringComparison.OrdinalIgnoreCase))
+        {
+            return ExternalDependency.GeminiTts;
+        }
+
+        if (defaultDependency == ExternalDependency.GeminiStt)
+        {
+            return ExternalDependency.GeminiStt;
         }
 
         if (string.Equals(host, "generativelanguage.googleapis.com", StringComparison.OrdinalIgnoreCase))
@@ -35,8 +51,10 @@ public sealed class ExternalDependencyHttpHandler(
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
         var body = request.Content is null ? null : await request.Content.ReadAsByteArrayAsync(cancellationToken);
-        // Route strictly by target host so Google Translate TTS or Cloudflare Llama failures never trip the Gemini circuit.
-        var selected = ResolveDependency(dependency, request.RequestUri);
+        // Route strictly by explicit request option or target host/service so Google Translate TTS, Gemini Preview TTS (including custom proxy hosts), or Cloudflare Llama failures never trip the primary Gemini grading circuit.
+        var selected = request.Options.TryGetValue(DependencyOptionKey, out var explicitDependency)
+            ? explicitDependency
+            : ResolveDependency(dependency, request.RequestUri);
         return await resilience.ExecuteAsync(selected, async ct =>
         {
             using var replay = new HttpRequestMessage(request.Method, request.RequestUri)

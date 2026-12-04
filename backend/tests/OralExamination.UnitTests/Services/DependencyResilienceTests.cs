@@ -187,10 +187,13 @@ public sealed class DependencyResilienceTests
         await Assert.ThrowsAsync<HttpRequestException>(() => generation.GetAsync("https://generativelanguage.googleapis.com/test"));
         using var stt = clients.CreateClient(nameof(GeminiSpeechToTextService));
         await Assert.ThrowsAsync<HttpRequestException>(() => stt.GetAsync("https://generativelanguage.googleapis.com/test"));
+        // Lượt gọi thứ 2 trên GeminiSpeechToTextService phải bị ngắt ngay bởi cầu dao cô lập GeminiStt (không tăng Calls)
+        await Assert.ThrowsAsync<HttpRequestException>(() => stt.GetAsync("https://generativelanguage.googleapis.com/test"));
         using var whisper = clients.CreateClient(nameof(CloudflareWhisperService));
         await Assert.ThrowsAsync<HttpRequestException>(() => whisper.GetAsync("https://api.cloudflare.com/test"));
         Assert.Equal(4, transports.Count);
-        Assert.Equal(new[] { 2, 0, 0, 2 }, transports.Select(t => t.Calls));
+        // Gemini (grading + question generation) dùng chung cầu dao [2, 0]; GeminiSpeechToTextService cô lập trên cầu dao GeminiStt [2]; Whisper độc lập [2]
+        Assert.Equal(new[] { 2, 0, 2, 2 }, transports.Select(t => t.Calls));
         using var firstScope = provider.CreateScope();
         using var secondScope = provider.CreateScope();
         Assert.Same(firstScope.ServiceProvider.GetRequiredService<ExternalDependencyResilience>(),

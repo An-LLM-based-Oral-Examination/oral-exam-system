@@ -983,10 +983,10 @@ public class P2HardeningMf01Mf02AndCoreStabilityTests
         markAllForbidden.StatusCode.Should().Be(StatusCodes.Status403Forbidden);
     }
 
-    [Fact(DisplayName = "Hardening 🟡: ResilientTextToSpeechService ép trần RAM 64MB và đuổi mục cũ nhất khi vượt trần byte")]
+    [Fact(DisplayName = "Hardening 🟡: ResilientTextToSpeechService ép trần RAM 96MB và đuổi mục cũ nhất khi vượt trần byte")]
     public async Task Hardening_ResilientTextToSpeechService_EnforcesByteBudgetAndEvictsOldestEntries()
     {
-        ResilientTextToSpeechService.MaxSharedCacheTotalBytes.Should().Be(64L * 1024 * 1024);
+        ResilientTextToSpeechService.MaxSharedCacheTotalBytes.Should().Be(96L * 1024 * 1024);
 
         var config = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
