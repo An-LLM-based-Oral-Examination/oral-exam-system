@@ -1,11 +1,12 @@
 import { DialogScope } from '@/design/DialogContext'
+import { normalizeMicrophoneLevel, readMicrophoneLevel } from '@/utils/microphoneDiagnostics'
 import { StatusTabs } from '@/components/common/StatusTabs'
 import { BackLink } from '@/components/common/BackLink'
 import { classService } from '@/services/class.service'
 import type { StudentClassItem } from '@/types/class.types'
 import { useCallback, useEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent } from 'react'
 import { useLocation, useNavigate, useParams } from 'react-router-dom'
-import { Clock3, ClipboardCheck, KeyRound, Layers3, LoaderCircle, Lock, Mic2, RefreshCw, TimerReset, UserRound, Users, UsersRound } from 'lucide-react'
+import { Clock3, ClipboardCheck, KeyRound, LoaderCircle, Lock, Mic2, RefreshCw, TimerReset, UserRound, Users, UsersRound } from 'lucide-react'
 import { EmptyState } from '@/components/common/EmptyState'
 import { MicrophoneRecoveryBanner } from '@/components/audio/MicrophoneRecoveryBanner'
 import { FieldError } from '@/components/common/formField'
@@ -29,7 +30,6 @@ import {
   reconcileCompletedInClassShifts,
   saveInClassExamSession,
 } from '@/utils/inClassExamSessionStorage'
-import { formatDifficultyListLabel, formatPoolModeLabel } from '@/utils/inClassShiftPool'
 
 type MicState = 'idle' | 'checking' | 'testing' | 'ready' | 'error' | 'unsupported'
 type MicIssue = '' | 'permission' | 'silent'
@@ -41,15 +41,6 @@ const OTP_LENGTH = 6
 
 function sanitizeOtp(value: string) {
   return value.replace(/\D/g, '').slice(0, OTP_LENGTH)
-}
-
-function readMicrophoneLevel(samples: Uint8Array) {
-  let squareSum = 0
-  for (const sample of samples) {
-    const normalized = (sample - 128) / 128
-    squareSum += normalized * normalized
-  }
-  return Math.sqrt(squareSum / samples.length)
 }
 
 const MIC_STATUS: Record<MicState, { title: string; helper: string; color: string; dot: string }> = {
@@ -542,7 +533,7 @@ export function StudentInClassExamPage() {
         analyser.getByteTimeDomainData(samples)
         const level = readMicrophoneLevel(samples)
         peak = Math.max(peak, level)
-        setMicLevel(Math.min(1, level / 0.08))
+        setMicLevel(normalizeMicrophoneLevel(level))
         if (level >= MIC_VOICE_THRESHOLD && heardAt === 0) heardAt = performance.now()
         if (heardAt > 0 && performance.now() - heardAt >= MIC_VOICE_HOLD_MS) break
         await new Promise((resolve) => window.setTimeout(resolve, 80))
@@ -792,7 +783,7 @@ export function StudentInClassExamPage() {
 
       {routeClassId && (
         <section className={cn(ds.section, 'overflow-hidden')}>
-          <div className={cn(ds.sectionHeader, 'space-y-3')}>
+          <div className={cn(ds.sectionHeader, 'space-y-3 p-5 sm:p-5')}>
             <div className={ds.sectionHeading}>
               <div className={ds.sectionTitleRow}>
                 <span className={ds.sectionIconWrap}>
@@ -844,7 +835,7 @@ export function StudentInClassExamPage() {
       />
 
       <section className={ds.section}>
-        <div className={cn(ds.sectionHeader, 'flex flex-wrap items-center justify-between gap-3')}>
+        <div className={cn(ds.sectionHeader, 'flex flex-wrap items-center justify-between gap-3 p-5 sm:p-5')}>
           <div className={ds.sectionHeading}>
             <div className={ds.sectionTitleRow}>
               <span className={ds.sectionIconWrap}>
@@ -861,12 +852,12 @@ export function StudentInClassExamPage() {
         </div>
 
         <div className="bg-white">
-          <div className="px-4 pt-3 sm:px-6">
+          <div className="px-5 pt-3">
             <StatusTabs label="Lọc trạng thái ca" value={statusFilter} options={STATUS_FILTERS.map(tab => ({ ...tab, count: tab.value === 'ALL' ? orderedShifts.length : orderedShifts.filter(shift => shift.status === tab.value).length }))} onChange={setStatusFilter} />
           </div>
         </div>
 
-        <div className={cn(ds.sectionBody, 'space-y-4 border-t-0 pt-4')}>
+        <div className={cn(ds.sectionBody, 'space-y-4 border-t-0', (loading || filteredShifts.length > 0) && 'pt-3')}>
           {loading ? (
             <div className="flex items-center gap-2 text-sm font-semibold text-[#1E3A5F]">
               <LoaderCircle className="size-4 animate-spin text-[#1C4D8D]" />
@@ -890,9 +881,9 @@ export function StudentInClassExamPage() {
                     : myStatus ?? SHIFT_STATUS[shift.status]
                 const inProgress = myStatusKey === 'JOINED' || myStatusKey === 'IN_PROGRESS'
                 const canSeeScores = canViewPublishedResults(shift)
-                const factClass = 'inline-flex items-center gap-1.5 rounded-lg bg-[#D1EFF8] px-2.5 py-1.5 text-xs font-semibold text-[#1C4D8D]'
+                const factClass = 'inline-flex items-center gap-1.5 rounded-lg border border-[#9EB7D2] bg-[#D1EFF8] px-2.5 py-1.5 text-xs font-semibold text-[#1C4D8D]'
                 return (
-                  <li key={shift.id} className="flex flex-col gap-3 bg-white px-4 py-4 transition hover:bg-[#F8FBFD] sm:flex-row sm:items-center sm:justify-between sm:px-5">
+                  <li key={shift.id} className="flex flex-col gap-3 bg-white px-4 py-4 transition hover:bg-[#F8FBFD] sm:flex-row sm:items-center sm:justify-between">
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className={cn('inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-bold', status.chip)}>
@@ -906,12 +897,6 @@ export function StudentInClassExamPage() {
                         <span className={factClass}><Clock3 className="size-3.5 shrink-0" aria-hidden="true" />{formatExamWindow(shift)}</span>
                         <span className={factClass}>Làm bài {examDurationMinutesOf(shift)} phút</span>
                         <span className={factClass}>{questionLabel(shift)}</span>
-                        <span className={factClass}>
-                          <Layers3 className="size-3.5 shrink-0" aria-hidden="true" />
-                          {formatPoolModeLabel(shift.questionPoolMode, shift.selectedCloCodes, shift.selectedCloIds.length)}
-                          {' · '}
-                          {formatDifficultyListLabel(shift.selectedDifficulties)}
-                        </span>
                       </div>
                     </div>
                     <div className="flex shrink-0 flex-wrap items-center gap-2">
@@ -1204,7 +1189,7 @@ export function StudentInClassExamPage() {
                             : `Câu ${mainNo}`}
                         </p>
                         <div className="flex items-center gap-2">
-                          <span className="rounded-full bg-[#F4FBFD] px-2 py-0.5 text-[11px] font-semibold text-[#1E3A5F]">
+                          <span className="rounded-full border border-[#9EB7D2] bg-[#F4FBFD] px-2 py-0.5 text-[11px] font-semibold text-[#1E3A5F]">
                             {resultRowStatusLabel(
                               item.status,
                               resultsShift.status === 'FINALIZED' || Boolean(resultsShift.isLocked),

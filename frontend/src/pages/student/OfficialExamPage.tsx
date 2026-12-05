@@ -30,6 +30,7 @@ import { EmptyState } from '@/components/common/EmptyState'
 import { BannerFact, PageBanner } from '@/design/ui'
 import { ds } from '@/design/system'
 import { kioskExamService } from '@/services/kioskExam.service'
+import { ENGLISH_STT_HINT } from '@/lib/speechCourseLanguage'
 import { transcribeSpeech } from '@/services/speech.service'
 import type { KioskWorkstationTicket, WorkstationFollowUpItem } from '@/types/kiosk.types'
 
@@ -423,6 +424,8 @@ function OfficialExamLivePage() {
       const targetQuestion = questionId
         ? questions.find((q) => q.questionId === questionId)
         : questions[0]
+      if (targetQuestion?.englishStt) return ENGLISH_STT_HINT
+
       const parts = [
         ticket?.sessionTitle?.trim(),
         ticket?.examSetCode?.trim(),
@@ -1580,7 +1583,7 @@ function OfficialExamLivePage() {
                       : 'Để mở đề thi, vui lòng thực hiện bước Kiểm tra Microphone (≥ 60dB), sau đó bấm "Bắt đầu ghi âm & Vào chế độ làm bài toàn màn hình".'}
               </p>
               {isInProgress && !requiresByodCheckIn && !isTicketLocked && (
-                <div className="mt-4 inline-flex items-center gap-2 rounded-full bg-white px-4 py-1.5 text-xs font-semibold text-[#1C4D8D] shadow-xs">
+                <div className="mt-4 inline-flex items-center gap-2 rounded-full border border-[#9EB7D2] bg-white px-4 py-1.5 text-xs font-semibold text-[#1C4D8D] shadow-xs">
                   <Volume2 className="size-3.5" />
                   Trạng thái Microphone:{' '}
                   {micTested

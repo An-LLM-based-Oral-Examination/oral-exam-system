@@ -308,7 +308,7 @@ public class CloudflareWhisperServiceTests
     }
 
     [Fact(DisplayName = "11. Môn Tiếng Anh ENTxxx gửi language = en và initial_prompt tiếng Anh sạch không lẫn thuật ngữ SE tiếng Việt")]
-    public async Task TranscribeDetailedAsync_WithEntCourseHint_UsesCleanEnglishPromptWithoutVietnameseSeJargon()
+    public async Task TranscribeDetailedAsync_WithEnglishLanguageHint_UsesCleanEnglishPrompt()
     {
         var audioBytes = Encoding.UTF8.GetBytes("english-speaking-audio");
         using var stream = new MemoryStream(audioBytes);
@@ -327,7 +327,7 @@ public class CloudflareWhisperServiceTests
         var result = await service.TranscribeDetailedAsync(
             stream,
             "ent.webm",
-            "ENT104 - English 1 - Describe your daily routine",
+            "lang:en",
             CancellationToken.None);
 
         result.Text.Should().Be("I usually wake up at six in the morning.");
@@ -335,7 +335,7 @@ public class CloudflareWhisperServiceTests
         using var document = System.Text.Json.JsonDocument.Parse(capturedBody!);
         document.RootElement.GetProperty("language").GetString().Should().Be("en");
         var prompt = document.RootElement.GetProperty("initial_prompt").GetString()!;
-        prompt.Should().Contain("ENT104");
+        prompt.Should().StartWith("English vocabulary:");
         prompt.Should().NotContain("Thuật ngữ Kỹ thuật phần mềm");
         prompt.Should().NotContain("Clean Architecture");
         prompt.Should().NotContain("Câu hỏi hiện tại");
@@ -375,12 +375,16 @@ public class CloudflareWhisperServiceTests
 
         var geminiStt = new GeminiSpeechToTextService(new HttpClient(geminiHandler), geminiConfig);
         using var audioStream = new MemoryStream(Encoding.UTF8.GetBytes("english-audio-bytes"));
-        var sttResult = await geminiStt.TranscribeDetailedAsync(audioStream, "ent104.webm", "ENT104", CancellationToken.None);
+        var sttResult = await geminiStt.TranscribeDetailedAsync(audioStream, "ent104.webm", "lang:en", CancellationToken.None);
 
         sttResult.Text.Should().Be("I enjoy jogging every morning.");
         capturedGeminiBody.Should().NotBeNull();
         capturedGeminiBody.Should().NotContain("Clean Architecture");
         capturedGeminiBody.Should().NotContain("OneWayLockInterceptor");
+        using var payload = System.Text.Json.JsonDocument.Parse(capturedGeminiBody!);
+        var languages = payload.RootElement.GetProperty("generationConfig")
+            .GetProperty("audioTranscriptionConfig").GetProperty("languageCodes");
+        languages.EnumerateArray().Select(language => language.GetString()).Should().Equal("en-US");
     }
 }
 

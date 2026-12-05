@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Security;
+using OralExamination.Application.Common.Models;
 using OralExamination.Domain.Entities;
 using OralExamination.Domain.Enums;
 using OralExamination.Infrastructure.Authentication;
@@ -522,6 +523,20 @@ public static partial class DevelopmentDataSeeder
         Guid seProgramId,
         CancellationToken cancellationToken)
     {
+        var englishProgram = await context.AcademicPrograms
+            .FirstOrDefaultAsync(p => p.Code == SpeechCourseLanguage.EnglishProgramCode, cancellationToken);
+        if (englishProgram is null)
+        {
+            englishProgram = new AcademicProgram
+            {
+                Code = SpeechCourseLanguage.EnglishProgramCode,
+                Name = "Chương trình Tiếng Anh",
+                CreatedAt = SeedTimestampUtc,
+                UpdatedAt = SeedTimestampUtc
+            };
+            context.AcademicPrograms.Add(englishProgram);
+        }
+
         var targetCourses = new List<(Course Course, Guid OfferingId)>
         {
             (new Course
@@ -546,6 +561,7 @@ public static partial class DevelopmentDataSeeder
                 Code = "ENT001",
                 Name = "English Preparation 1",
                 Credits = 3,
+                AcademicProgramId = englishProgram.Id,
                 SemesterId = semesterId,
                 HasFollowUp = true,
                 TranscriptBufferSeconds = 60,
@@ -561,6 +577,7 @@ public static partial class DevelopmentDataSeeder
                 Code = "ENT104",
                 Name = "English Preparation 2",
                 Credits = 3,
+                AcademicProgramId = englishProgram.Id,
                 SemesterId = semesterId,
                 HasFollowUp = true,
                 TranscriptBufferSeconds = 60,
@@ -576,6 +593,7 @@ public static partial class DevelopmentDataSeeder
                 Code = "ENT203",
                 Name = "English Intermediate 1",
                 Credits = 3,
+                AcademicProgramId = englishProgram.Id,
                 SemesterId = semesterId,
                 HasFollowUp = true,
                 TranscriptBufferSeconds = 60,
@@ -591,6 +609,7 @@ public static partial class DevelopmentDataSeeder
                 Code = "ENT303",
                 Name = "English Intermediate 2",
                 Credits = 3,
+                AcademicProgramId = englishProgram.Id,
                 SemesterId = semesterId,
                 HasFollowUp = true,
                 TranscriptBufferSeconds = 60,
@@ -606,6 +625,7 @@ public static partial class DevelopmentDataSeeder
                 Code = "ENT403",
                 Name = "English Advanced 1",
                 Credits = 3,
+                AcademicProgramId = englishProgram.Id,
                 SemesterId = semesterId,
                 HasFollowUp = true,
                 TranscriptBufferSeconds = 60,
@@ -621,6 +641,7 @@ public static partial class DevelopmentDataSeeder
                 Code = "ENT503",
                 Name = "English Advanced 2",
                 Credits = 3,
+                AcademicProgramId = englishProgram.Id,
                 SemesterId = semesterId,
                 HasFollowUp = true,
                 TranscriptBufferSeconds = 60,

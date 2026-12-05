@@ -7,6 +7,8 @@ interface MockSpeechInstance {
   continuous: boolean
   interimResults: boolean
   onstart: (() => void) | null
+  onspeechstart: (() => void) | null
+  onspeechend: (() => void) | null
   onresult: ((event: unknown) => void) | null
   onerror: ((event: { error: string }) => void) | null
   onend: (() => void) | null
@@ -27,6 +29,8 @@ describe('useSpeechRecognition double-start guard (M2 R2)', () => {
       continuous = false
       interimResults = false
       onstart: (() => void) | null = null
+      onspeechstart: (() => void) | null = null
+      onspeechend: (() => void) | null = null
       onresult: ((event: unknown) => void) | null = null
       onerror: ((event: { error: string }) => void) | null = null
       onend: (() => void) | null = null
@@ -45,6 +49,26 @@ describe('useSpeechRecognition double-start guard (M2 R2)', () => {
     ;(window as unknown as { SpeechRecognition?: unknown }).SpeechRecognition = originalSpeech
     ;(window as unknown as { webkitSpeechRecognition?: unknown }).webkitSpeechRecognition = originalWebkitSpeech
     vi.restoreAllMocks()
+  })
+
+  it('tracks detected speech separately from listening and ignores speech events after stopping', () => {
+    const { result } = renderHook(() => useSpeechRecognition())
+
+    act(() => result.current.startListening())
+    const [recognition] = createdInstances
+    const onSpeechStart = recognition.onspeechstart
+    act(() => recognition.onstart?.())
+    expect(result.current.isSpeechDetected).toBe(false)
+
+    act(() => recognition.onspeechstart?.())
+    expect(result.current.isSpeechDetected).toBe(true)
+    act(() => recognition.onspeechend?.())
+    expect(result.current.isSpeechDetected).toBe(false)
+
+    act(() => result.current.stopListening())
+    act(() => onSpeechStart?.())
+    expect(result.current.isSpeechDetected).toBe(false)
+    expect(recognition.onspeechstart).toBeNull()
   })
 
   it('stops and detaches handlers of a pending SpeechRecognition instance before starting a new one', () => {

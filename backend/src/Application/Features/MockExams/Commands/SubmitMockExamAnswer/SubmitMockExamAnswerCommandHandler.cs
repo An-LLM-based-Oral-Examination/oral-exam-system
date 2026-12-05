@@ -52,6 +52,7 @@ public sealed class SubmitMockExamAnswerCommandHandler
         var sessionSnapshot = await _context.MockExamSessions
             .AsNoTracking()
             .Include(s => s.Course)
+                .ThenInclude(c => c.AcademicProgram)
             .Include(s => s.Answers)
                 .ThenInclude(a => a.AiEvaluations)
                     .ThenInclude(e => e.Details)
@@ -101,7 +102,7 @@ public sealed class SubmitMockExamAnswerCommandHandler
             request,
             answerSnapshot,
             wasAlreadyAnswered,
-            sessionSnapshot.Course?.Code,
+            sessionSnapshot.Course?.AcademicProgram?.Code,
             cancellationToken);
         if (!transcriptResult.IsSuccess)
         {
@@ -334,7 +335,7 @@ public sealed class SubmitMockExamAnswerCommandHandler
         SubmitMockExamAnswerCommand request,
         MockExamAnswer targetAnswer,
         bool wasAlreadyAnswered,
-        string? courseCode,
+        string? academicProgramCode,
         CancellationToken cancellationToken)
     {
         if (request.AudioStream != null && (!request.AudioStream.CanSeek || request.AudioStream.Length > 0))
@@ -352,12 +353,8 @@ public sealed class SubmitMockExamAnswerCommandHandler
             double? serverConfidence = null;
             // Không truyền Title/Content làm vocabularyHint — tránh STT bịa đáp án khi im lặng.
             // Riêng môn Tiếng Anh (ENTxxx), chỉ truyền mã môn 6 ký tự (không kèm đề bài) để Cloudflare Whisper chuyển đúng language="en" và không chèn prompt SE tiếng Việt.
-            string? sttHint = !string.IsNullOrWhiteSpace(courseCode) &&
-                System.Text.RegularExpressions.Regex.IsMatch(
-                    courseCode.Trim(),
-                    @"^ENT\d{3}$",
-                    System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant)
-                ? courseCode.Trim().ToUpperInvariant()
+            var sttHint = SpeechCourseLanguage.UsesEnglishStt(academicProgramCode)
+                ? SpeechCourseLanguage.EnglishHint
                 : null;
             var hasRealAudioHeader = false;
             System.IO.MemoryStream? bufferedStream = null;
@@ -401,7 +398,7 @@ public sealed class SubmitMockExamAnswerCommandHandler
                     return Result<string>.Success(normalizedClient);
                 }
 
-                // Chỉ truyền mã môn 6 ký tự (ENTxxx) cho môn Tiếng Anh hoặc null cho môn SE — không bao giờ truyền Title/Content đề bài.
+                // Chỉ truyền gợi ý ngôn ngữ cho môn tiếng Anh.
                 detailed = await _speechToTextService.TranscribeDetailedAsync(
                     streamToTranscribe,
                     fileName,

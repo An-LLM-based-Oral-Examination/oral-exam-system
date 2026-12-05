@@ -20,6 +20,19 @@ public sealed record SpeechTranscriptionResult(
     double? ConfidenceScore = null
 );
 
+public static class SpeechCourseLanguage
+{
+    public const string EnglishHint = "lang:en";
+
+    public const string EnglishProgramCode = "ENT";
+
+    public static bool UsesEnglishStt(string? academicProgramCode) =>
+        string.Equals(academicProgramCode, EnglishProgramCode, StringComparison.OrdinalIgnoreCase);
+
+    public static bool IsEnglishHint(string? vocabularyHint) =>
+        string.Equals(vocabularyHint?.Trim(), EnglishHint, StringComparison.OrdinalIgnoreCase);
+}
+
 /// <summary>
 /// Kết quả tổng hợp giọng đọc AI (Text-to-Speech) từ Backend.
 /// Hỗ trợ Option 1 (Edge Neural TTS) và tự động chuyển đổi sang Option 2 (Gemini / Google Neural TTS) khi gặp lỗi.

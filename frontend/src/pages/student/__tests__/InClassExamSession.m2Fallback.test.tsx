@@ -23,13 +23,6 @@ const mockSpeechState = vi.hoisted(() => ({
   listeners: new Set<() => void>(),
 }))
 
-function updateMockSpeech(
-  patch: Partial<Pick<typeof mockSpeechState, 'isSupported' | 'isListening' | 'transcript' | 'error'>>,
-) {
-  Object.assign(mockSpeechState, patch)
-  mockSpeechState.listeners.forEach((notify) => notify())
-}
-
 const mockRecorderState = vi.hoisted(() => ({
   error: null as string | null,
   startRecording: vi.fn<() => Promise<void>>(),
@@ -197,9 +190,7 @@ describe('InClassExamSessionPage M2 cross-device fallback & question images', ()
     mockSpeechState.error = null
     mockSpeechState.startListening = vi.fn()
     mockSpeechState.stopListening = vi.fn()
-    mockSpeechState.resetTranscript = vi.fn(() => {
-      updateMockSpeech({ transcript: '' })
-    })
+    mockSpeechState.resetTranscript = vi.fn()
 
     mockRecorderState.error = null
     mockRecorderState.startRecording = vi.fn(async () => undefined)
@@ -217,7 +208,12 @@ describe('InClassExamSessionPage M2 cross-device fallback & question images', ()
     vi.restoreAllMocks()
   })
 
-  it('keeps textarea visible and editable when Web Speech API is unsupported and allows typing + submitting', async () => {
+  it('restores an existing transcript and allows editing and submitting', async () => {
+    saveInClassExamDrafts('shift-m2-1', {
+      drafts: { 'q-safari-1': 'Bản chép lời trước khi tải lại' },
+      submittedKeys: {},
+      questionIndex: 0,
+    })
     const { router } = setupSession([
       {
         questionId: 'q-safari-1',
@@ -255,7 +251,8 @@ describe('InClassExamSessionPage M2 cross-device fallback & question images', ()
     expect(await screen.findByText('Danh sách ca thi')).toBeInTheDocument()
   })
 
-  it('records via useAudioRecorder + /speech/stt fallback when !speech.isSupported, preserves Safari blob type, and keeps textarea editable', async () => {
+  it('uses /speech/stt even when browser recognition is supported and only shows the API transcript after it resolves', async () => {
+    mockSpeechState.isSupported = true
     const { router } = setupSession([
       {
         questionId: 'q-rec-1',
@@ -263,13 +260,8 @@ describe('InClassExamSessionPage M2 cross-device fallback & question images', ()
         content: 'Vai trò của Domain Layer là gì?',
       },
     ])
-    vi.mocked(transcribeSpeech).mockResolvedValue({
-      transcript: 'Domain chứa entity và business rules cốt lõi.',
-      rawText: 'Domain chứa entity và business rules cốt lõi.',
-      provider: 'CloudflareWhisper',
-      usedFallback: false,
-      confidenceScore: 0.94,
-    })
+    let resolveTranscript!: (result: Awaited<ReturnType<typeof transcribeSpeech>>) => void
+    vi.mocked(transcribeSpeech).mockReturnValue(new Promise((resolve) => { resolveTranscript = resolve }))
 
     render(<RouterProvider router={router} />)
 
@@ -279,6 +271,8 @@ describe('InClassExamSessionPage M2 cross-device fallback & question images', ()
     })
     expect(mockRecorderState.startRecording).toHaveBeenCalledTimes(1)
     expect(mockSpeechState.startListening).not.toHaveBeenCalled()
+    expect(transcribeSpeech).not.toHaveBeenCalled()
+    expect(screen.queryByLabelText(/Nội dung trả lời để kiểm tra và chỉnh sửa/i)).toBeNull()
 
     const stopBtn = await screen.findByRole('button', { name: 'Dừng ghi âm' })
     await act(async () => {
@@ -296,6 +290,18 @@ describe('InClassExamSessionPage M2 cross-device fallback & question images', ()
     expect(sentOptions?.fileName).toBeUndefined()
     expect(sentOptions?.vocabularyHint).toContain('PRN231')
 
+    expect(screen.getByRole('status')).toHaveTextContent('Đang nhận diện giọng nói')
+    const processingMic = screen.getByRole('button', { name: 'Đang nhận diện giọng nói' })
+    expect(processingMic).toHaveTextContent('Đang xử lý…')
+    expect(processingMic).toBeDisabled()
+    expect(screen.queryByLabelText(/Nội dung trả lời để kiểm tra và chỉnh sửa/i)).toBeNull()
+    await act(async () => resolveTranscript({
+      transcript: 'Domain chứa entity và business rules cốt lõi.',
+      rawText: 'Domain chứa entity và business rules cốt lõi.',
+      provider: 'CloudflareWhisper',
+      usedFallback: false,
+      confidenceScore: 0.94,
+    }))
     const textarea = screen.getByLabelText(/Nội dung trả lời để kiểm tra và chỉnh sửa/i) as HTMLTextAreaElement
     expect(textarea.value).toBe('Domain chứa entity và business rules cốt lõi.')
     expect(textarea.disabled).toBe(false)
@@ -320,7 +326,11 @@ describe('InClassExamSessionPage M2 cross-device fallback & question images', ()
     render(<RouterProvider router={router} />)
 
     // Bấm ghi âm lại khi quyền micro bị từ chối
-    const reRecordBtn = await screen.findByRole('button', { name: /Ghi âm lại câu trả lời/i })
+    const reRecordBtn = await screen.findByRole('button', { name: 'Ghi âm lại' })
+    const transcript = screen.getByRole('textbox', { name: /Nội dung trả lời để kiểm tra và chỉnh sửa/i })
+    const saveHint = screen.getByText('Nội dung chỉnh sửa được lưu khi chuyển câu hoặc nộp bài.')
+    expect(reRecordBtn.compareDocumentPosition(transcript) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(transcript.nextElementSibling).toBe(saveHint)
     fireEvent.click(reRecordBtn)
 
     await act(async () => {
@@ -343,7 +353,7 @@ describe('InClassExamSessionPage M2 cross-device fallback & question images', ()
       confidenceScore: 0.9,
     })
 
-    fireEvent.click(screen.getByRole('button', { name: /Ghi âm lại câu trả lời/i }))
+    fireEvent.click(screen.getByRole('button', { name: 'Ghi âm lại' }))
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Bắt đầu ghi âm' }))
     })
@@ -355,8 +365,9 @@ describe('InClassExamSessionPage M2 cross-device fallback & question images', ()
     expect(
       await screen.findByText(/Không nhận diện được giọng nói rõ ràng/i),
     ).toBeInTheDocument()
-    expect(textarea.value).toBe('Bản nháp cũ cần được bảo toàn')
-    expect(textarea.disabled).toBe(false)
+    const restoredTextarea = screen.getByLabelText(/Nội dung trả lời để kiểm tra và chỉnh sửa/i)
+    expect(restoredTextarea).toHaveValue('Bản nháp cũ cần được bảo toàn')
+    expect(restoredTextarea).toBeEnabled()
   })
 
   it('unlocks textarea immediately after STT HTTP error during re-record while preserving draft', async () => {
@@ -378,7 +389,7 @@ describe('InClassExamSessionPage M2 cross-device fallback & question images', ()
 
     render(<RouterProvider router={router} />)
 
-    fireEvent.click(await screen.findByRole('button', { name: /Ghi âm lại câu trả lời/i }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Ghi âm lại' }))
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Bắt đầu ghi âm' }))
     })
@@ -569,44 +580,6 @@ describe('InClassExamSessionPage M2 cross-device fallback & question images', ()
     })
   })
 
-  it('preserves existing draft on empty Web Speech re-record', async () => {
-    mockSpeechState.isSupported = true
-    mockSpeechState.startListening = vi.fn(() => {
-      updateMockSpeech({ isListening: true, transcript: '' })
-    })
-    mockSpeechState.stopListening = vi.fn(() => {
-      updateMockSpeech({ isListening: false, transcript: '' })
-    })
-
-    saveInClassExamDrafts('shift-m2-1', {
-      drafts: { 'q-ws-1': 'Câu trả lời cũ đã chuẩn bị kỹ' },
-      questionIndex: 0,
-    })
-    const { router } = setupSession([
-      {
-        questionId: 'q-ws-1',
-        title: 'CLO1 · Web Speech Re-record',
-        content: 'Phân biệt Value Object và Entity?',
-      },
-    ])
-
-    render(<RouterProvider router={router} />)
-
-    fireEvent.click(await screen.findByRole('button', { name: /Ghi âm lại câu trả lời/i }))
-    act(() => {
-      fireEvent.click(screen.getByRole('button', { name: 'Bắt đầu ghi âm' }))
-    })
-    act(() => {
-      fireEvent.click(screen.getByRole('button', { name: 'Dừng ghi âm' }))
-    })
-
-    const textarea = (await screen.findByLabelText(/Nội dung trả lời để kiểm tra và chỉnh sửa/i)) as HTMLTextAreaElement
-    expect(textarea.value).toBe('Câu trả lời cũ đã chuẩn bị kỹ')
-    await waitFor(() => {
-      expect(textarea.disabled).toBe(false)
-    })
-  })
-
   it('locks navigation and submit while getUserMedia is pending and cancels acquired stream on unmount', async () => {
     let resolveStart!: () => void
     mockRecorderState.startRecording.mockImplementationOnce(
@@ -651,6 +624,11 @@ describe('InClassExamSessionPage M2 cross-device fallback & question images', ()
   })
 
   it('records follow-up answer into separate turnKey without overwriting main question draft and renders QuestionImage when imageUrl exists', async () => {
+    saveInClassExamDrafts('shift-m2-1', {
+      drafts: { 'q-fu-img': 'Bản chép lời của câu chính' },
+      submittedKeys: {},
+      questionIndex: 0,
+    })
     const { router } = setupSession(
       [
         {
@@ -712,241 +690,6 @@ describe('InClassExamSessionPage M2 cross-device fallback & question images', ()
     await waitFor(() => {
       expect(fuTextarea.value).toBe('Vì Infrastructure dễ thay đổi nên phụ thuộc vào Domain.')
     })
-  })
-
-  it('6a: preserves manual textarea edits after stopping Web Speech even if stopListening kept stale transcript', async () => {
-    mockSpeechState.isSupported = true
-    mockSpeechState.startListening = vi.fn(() => {
-      updateMockSpeech({ isListening: true, transcript: '' })
-    })
-    // Giả lập hook Web Speech thật: stopListening chỉ tắt isListening, KHÔNG tự xóa transcript nếu quên resetTranscript
-    mockSpeechState.stopListening = vi.fn(() => {
-      updateMockSpeech({ isListening: false })
-    })
-
-    const { router } = setupSession([
-      {
-        questionId: 'q-ws-6a',
-        title: 'CLO1 · SOLID',
-        content: 'Nêu 5 nguyên lý SOLID?',
-      },
-    ])
-
-    render(<RouterProvider router={router} />)
-
-    const startBtn = await screen.findByRole('button', { name: 'Bắt đầu ghi âm' })
-    await act(async () => {
-      fireEvent.click(startBtn)
-    })
-    await act(async () => {
-      updateMockSpeech({ transcript: 'Bản gốc chưa chỉnh sửa' })
-    })
-    const stopBtn = await screen.findByRole('button', { name: 'Dừng ghi âm' })
-    await act(async () => {
-      fireEvent.click(stopBtn)
-    })
-
-    expect(mockSpeechState.resetTranscript).toHaveBeenCalled()
-
-    const textarea = (await screen.findByLabelText(/Nội dung trả lời để kiểm tra và chỉnh sửa/i)) as HTMLTextAreaElement
-    expect(textarea.value).toBe('Bản gốc chưa chỉnh sửa')
-
-    fireEvent.change(textarea, {
-      target: { value: 'Bản gốc chưa chỉnh sửa + bổ sung SRP OCP LSP ISP DIP' },
-    })
-    expect(textarea.value).toBe('Bản gốc chưa chỉnh sửa + bổ sung SRP OCP LSP ISP DIP')
-
-    fireEvent.click(screen.getByRole('button', { name: /^Nộp bài$/i }))
-    const submitButtons = await screen.findAllByRole('button', { name: /^Nộp bài$/i })
-    fireEvent.click(submitButtons[submitButtons.length - 1])
-
-    await waitFor(() => {
-      expect(inClassShiftService.submitStudentAnswer).toHaveBeenCalledWith(
-        'shift-m2-1',
-        'q-ws-6a',
-        'Bản gốc chưa chỉnh sửa + bổ sung SRP OCP LSP ISP DIP',
-        { isFollowUp: false, parentSubmissionId: null, followUpIndex: 0 },
-      )
-      expect(inClassShiftService.finishStudentExam).toHaveBeenCalledWith('shift-m2-1')
-    })
-  })
-
-  it('flushes final Web Speech phrase synchronously when isListening turns false in the same macrotask as transcript update', async () => {
-    mockSpeechState.isSupported = true
-    mockSpeechState.startListening = vi.fn(() => {
-      updateMockSpeech({ isListening: true, transcript: '' })
-    })
-    mockSpeechState.stopListening = vi.fn(() => {
-      updateMockSpeech({ isListening: false })
-    })
-
-    const { router } = setupSession([
-      {
-        questionId: 'q-ws-flush',
-        title: 'CLO1 · Web Speech Final Flush',
-        content: 'Trình bày Open/Closed Principle?',
-      },
-    ])
-
-    render(<RouterProvider router={router} />)
-
-    const startBtn = await screen.findByRole('button', { name: 'Bắt đầu ghi âm' })
-    await act(async () => {
-      fireEvent.click(startBtn)
-    })
-    // Giả lập onresult + onend xảy ra cùng macrotask (isListening thành false ngay khi có cụm từ cuối)
-    await act(async () => {
-      updateMockSpeech({
-        isListening: false,
-        transcript: 'Mở rộng nhưng đóng với sửa đổi mã nguồn cũ',
-      })
-    })
-
-    const textarea = (await screen.findByLabelText(/Nội dung trả lời để kiểm tra và chỉnh sửa/i)) as HTMLTextAreaElement
-    expect(textarea.value).toBe('Mở rộng nhưng đóng với sửa đổi mã nguồn cũ')
-
-    fireEvent.click(screen.getByRole('button', { name: /^Nộp bài$/i }))
-    const submitButtons = await screen.findAllByRole('button', { name: /^Nộp bài$/i })
-    fireEvent.click(submitButtons[submitButtons.length - 1])
-
-    await waitFor(() => {
-      expect(inClassShiftService.submitStudentAnswer).toHaveBeenCalledWith(
-        'shift-m2-1',
-        'q-ws-flush',
-        'Mở rộng nhưng đóng với sửa đổi mã nguồn cũ',
-        { isFollowUp: false, parentSubmissionId: null, followUpIndex: 0 },
-      )
-    })
-  })
-
-  it('6b: does not leak Q1 Web Speech transcript onto unanswered Q2 when navigating and submitting', async () => {
-    mockSpeechState.isSupported = true
-    mockSpeechState.startListening = vi.fn(() => {
-      updateMockSpeech({ isListening: true, transcript: '' })
-    })
-    mockSpeechState.stopListening = vi.fn(() => {
-      updateMockSpeech({ isListening: false })
-    })
-
-    const { router } = setupSession([
-      {
-        questionId: 'q-1',
-        title: 'CLO1 · Câu 1',
-        content: 'Giải thích Dependency Inversion?',
-      },
-      {
-        questionId: 'q-2',
-        title: 'CLO2 · Câu 2',
-        content: 'Giải thích Liskov Substitution?',
-      },
-    ])
-
-    render(<RouterProvider router={router} />)
-
-    const startBtn = await screen.findByRole('button', { name: 'Bắt đầu ghi âm' })
-    await act(async () => {
-      fireEvent.click(startBtn)
-    })
-    await act(async () => {
-      updateMockSpeech({ transcript: 'Đáp án riêng của Câu 1' })
-    })
-    const stopBtn = await screen.findByRole('button', { name: 'Dừng ghi âm' })
-    await act(async () => {
-      fireEvent.click(stopBtn)
-    })
-
-    const nextBtn = await screen.findByRole('button', { name: 'Câu tiếp' })
-    await act(async () => {
-      fireEvent.click(nextBtn)
-    })
-
-    expect(await screen.findByText(/Giải thích Liskov Substitution\?/i)).toBeInTheDocument()
-
-    fireEvent.click(screen.getByRole('button', { name: /^Nộp bài$/i }))
-    const submitButtons = await screen.findAllByRole('button', { name: /^Nộp bài$/i })
-    fireEvent.click(submitButtons[submitButtons.length - 1])
-
-    await waitFor(() => {
-      expect(inClassShiftService.finishStudentExam).toHaveBeenCalledWith('shift-m2-1')
-    })
-
-    const q2Calls = vi
-      .mocked(inClassShiftService.submitStudentAnswer)
-      .mock.calls.filter(([, questionId]) => questionId === 'q-2')
-    expect(q2Calls).toHaveLength(0)
-    expect(inClassShiftService.submitStudentAnswer).toHaveBeenCalledTimes(1)
-    expect(inClassShiftService.submitStudentAnswer).toHaveBeenCalledWith(
-      'shift-m2-1',
-      'q-1',
-      'Đáp án riêng của Câu 1',
-      { isFollowUp: false, parentSubmissionId: null, followUpIndex: 0 },
-    )
-  })
-
-  it('6c: does not leak Q1 main Web Speech transcript into unanswered follow-up #1 on submit', async () => {
-    mockSpeechState.isSupported = true
-    mockSpeechState.startListening = vi.fn(() => {
-      updateMockSpeech({ isListening: true, transcript: '' })
-    })
-    mockSpeechState.stopListening = vi.fn(() => {
-      updateMockSpeech({ isListening: false })
-    })
-
-    const { router } = setupSession(
-      [
-        {
-          questionId: 'q-fu-ws',
-          title: 'CLO3 · Follow-up Isolation',
-          content: 'Trình bày Clean Architecture?',
-        },
-      ],
-      { hasFollowUp: true, maxFollowUpQuestions: 1 },
-    )
-    vi.mocked(inClassShiftService.requestNextFollowUp).mockResolvedValue({
-      hasMoreFollowUp: true,
-      followUpIndex: 1,
-      maxFollowUpQuestions: 1,
-      parentSubmissionId: 'sub-1',
-      questionId: 'q-fu-ws',
-      followUpPrompt: 'Vì sao Domain không được phụ thuộc Infrastructure?',
-    })
-
-    render(<RouterProvider router={router} />)
-
-    const startBtn = await screen.findByRole('button', { name: 'Bắt đầu ghi âm' })
-    await act(async () => {
-      fireEvent.click(startBtn)
-    })
-    await act(async () => {
-      updateMockSpeech({ transcript: 'Đáp án câu chính' })
-    })
-    const stopBtn = await screen.findByRole('button', { name: 'Dừng ghi âm' })
-    await act(async () => {
-      fireEvent.click(stopBtn)
-    })
-
-    const sendFollowUpBtn = await screen.findByRole('button', { name: 'Gửi & Câu phụ' })
-    await act(async () => {
-      fireEvent.click(sendFollowUpBtn)
-    })
-
-    expect(
-      await screen.findByText('Vì sao Domain không được phụ thuộc Infrastructure?'),
-    ).toBeInTheDocument()
-
-    fireEvent.click(screen.getByRole('button', { name: /^Nộp bài$/i }))
-    const submitButtons = await screen.findAllByRole('button', { name: /^Nộp bài$/i })
-    fireEvent.click(submitButtons[submitButtons.length - 1])
-
-    await waitFor(() => {
-      expect(inClassShiftService.finishStudentExam).toHaveBeenCalledWith('shift-m2-1')
-    })
-
-    const followUpCalls = vi
-      .mocked(inClassShiftService.submitStudentAnswer)
-      .mock.calls.filter(([, , , opts]) => Boolean(opts?.isFollowUp))
-    expect(followUpCalls).toHaveLength(0)
-    expect(inClassShiftService.submitStudentAnswer).toHaveBeenCalledTimes(1)
   })
 
   it('guards 20s segment promises with recordingGenerationRef so cancelled session segments cannot bleed into later recordings', async () => {
@@ -1040,42 +783,4 @@ describe('InClassExamSessionPage M2 cross-device fallback & question images', ()
     })
   })
 
-  it('calls stopListening on submit even when Web Speech startListening is still in pre-onstart window', async () => {
-    mockSpeechState.isSupported = true
-    // startListening đã gọi nhưng browser chưa kịp bắn onstart -> isListening vẫn là false
-    mockSpeechState.startListening = vi.fn()
-    mockSpeechState.stopListening = vi.fn(() => {
-      updateMockSpeech({ isListening: false })
-    })
-
-    const { router } = setupSession([
-      {
-        questionId: 'q-pre-onstart',
-        title: 'CLO1 · Pre-onstart Submit',
-        content: 'Giải thích Dependency Injection?',
-      },
-    ])
-
-    render(<RouterProvider router={router} />)
-
-    const startBtn = await screen.findByRole('button', { name: 'Bắt đầu ghi âm' })
-    await act(async () => {
-      fireEvent.click(startBtn)
-    })
-    expect(mockSpeechState.startListening).toHaveBeenCalledTimes(1)
-    expect(mockSpeechState.isListening).toBe(false)
-
-    // Nộp bài ngay trong cửa sổ trước khi onstart bắn
-    fireEvent.click(screen.getByRole('button', { name: /^Nộp bài$/i }))
-    const submitButtons = await screen.findAllByRole('button', { name: /^Nộp bài$/i })
-    await act(async () => {
-      fireEvent.click(submitButtons[submitButtons.length - 1])
-    })
-
-    await waitFor(() => {
-      expect(mockSpeechState.stopListening).toHaveBeenCalledTimes(1)
-      expect(mockSpeechState.resetTranscript).toHaveBeenCalled()
-      expect(inClassShiftService.finishStudentExam).toHaveBeenCalledWith('shift-m2-1')
-    })
-  })
 })

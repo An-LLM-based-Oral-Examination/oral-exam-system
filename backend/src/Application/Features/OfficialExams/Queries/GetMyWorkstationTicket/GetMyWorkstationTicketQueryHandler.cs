@@ -136,7 +136,11 @@ public sealed class GetMyWorkstationTicketQueryHandler : IRequestHandler<GetMyWo
                     esq.ExamQuestion.BloomLevel,
                     esq.ExamQuestion.Difficulty,
                     esq.ExamQuestion.ImageUrl,
-                    esq.ExamQuestion.ImageDescription))
+                    esq.ExamQuestion.ImageDescription,
+                    SpeechCourseLanguage.UsesEnglishStt(
+                        esq.ExamQuestion.Course == null || esq.ExamQuestion.Course.AcademicProgram == null
+                            ? null
+                            : esq.ExamQuestion.Course.AcademicProgram.Code)))
                 .ToListAsync(cancellationToken);
         }
 

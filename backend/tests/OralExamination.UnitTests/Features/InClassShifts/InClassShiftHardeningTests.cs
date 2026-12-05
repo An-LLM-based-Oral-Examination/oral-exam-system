@@ -307,11 +307,11 @@ public sealed class InClassShiftHardeningTests
         var missingShiftRes = await client.GetAsync($"/api/v1/student/in-class-shifts/{Guid.NewGuid()}/my-submissions");
         missingShiftRes.StatusCode.Should().Be(HttpStatusCode.NotFound);
 
-        // 3. P1-06: Số CLO đã chọn vượt quá TotalQuestionsPerStudent phải trả 422 Unprocessable Entity và không thay đổi ca thi.
+        // 3. Cập nhật ca giữ 2 CLO và giảm còn 1 câu/SV.
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", IssueJwt(ownerLecturer));
         var fewerQuestionsUpdate = new
         {
-            shiftName = "Ca RC-3 Lỗi",
+            shiftName = "Ca RC-3 Một Câu",
             startTime = DateTime.UtcNow.AddHours(3),
             endTime = DateTime.UtcNow.AddHours(4),
             questionPoolMode = "SELECTED_CLOS",
@@ -321,12 +321,13 @@ public sealed class InClassShiftHardeningTests
             examDurationMinutes = 20
         };
         var fewerQuestionsRes = await client.PutAsJsonAsync($"/api/v1/lecturer/in-class-shifts/{shiftId}", fewerQuestionsUpdate);
-        fewerQuestionsRes.StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity);
+        fewerQuestionsRes.StatusCode.Should().Be(HttpStatusCode.NoContent);
         using (var verifyScope = server.Services.CreateScope())
         {
             var verifyDb = verifyScope.ServiceProvider.GetRequiredService<OralExamDbContext>();
-            var unchangedShift = await verifyDb.InClassExamShifts.AsNoTracking().FirstAsync(s => s.Id == shiftId);
-            unchangedShift.ShiftName.Should().NotBe("Ca RC-3 Lỗi");
+            var updatedShift = await verifyDb.InClassExamShifts.AsNoTracking().FirstAsync(s => s.Id == shiftId);
+            updatedShift.TotalQuestionsPerStudent.Should().Be(1);
+            InClassShiftPoolConfig.ParseGuidList(updatedShift.SelectedCloIdsJson).Should().Equal(clo1Id, clo2Id);
         }
 
         // Requesting more questions than the selected pool contains must still return 422.

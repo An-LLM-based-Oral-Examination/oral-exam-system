@@ -425,7 +425,7 @@ export function StudentClassPanel({ onClassCount, renderBanner }: { onClassCount
         </button>
       )}
         <section className={cn(ds.section, 'overflow-visible')}>
-          <div className={cn(ds.sectionHeader, 'relative z-20 flex flex-wrap items-center justify-between gap-3')}>
+          <div className={cn(ds.sectionHeader, 'relative z-20 flex flex-wrap items-center justify-between gap-3 p-5 sm:p-5')}>
             <div className={ds.sectionHeading}>
               <div className={ds.sectionTitleRow}>
                 <span className={ds.sectionIconWrap}><UsersRound className={ds.sectionIcon} /></span>
@@ -456,7 +456,7 @@ export function StudentClassPanel({ onClassCount, renderBanner }: { onClassCount
 
           </div>
 
-          <div className={cn(ds.sectionBody, 'space-y-4 p-5')}>
+          <div className={cn(ds.sectionBody, 'space-y-4')}>
             <StatusToast
               notice={notice}
               error={error && !searched ? error : ''}

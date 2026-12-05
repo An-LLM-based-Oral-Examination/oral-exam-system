@@ -177,7 +177,7 @@ export const ScorecardModal: React.FC<ScorecardModalProps> = ({
                 <p className="text-xs font-bold tracking-[0.06em] text-[#1C4D8D] uppercase">
                   Tổng hợp điểm câu hỏi sau câu phụ
                 </p>
-                <span className="rounded-full bg-[#eefbf4] px-2.5 py-0.5 text-xs font-bold text-[#14765e]">
+                <span className="rounded-full border border-[#b7e4cf] bg-[#eefbf4] px-2.5 py-0.5 text-xs font-bold text-[#14765e]">
                   Trước hỏi phụ: {scorecard.previousTotalScore!.toFixed(1)}/10 → Sau cập nhật:{' '}
                   {scorecard.totalScore.toFixed(1)}/10
                 </span>

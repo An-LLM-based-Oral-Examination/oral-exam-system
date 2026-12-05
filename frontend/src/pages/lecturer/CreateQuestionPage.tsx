@@ -1336,7 +1336,7 @@ export function CreatePracticeQuestionForm({
                 <div className="flex shrink-0 items-center gap-2 whitespace-nowrap">
                   <span
                     className={cn(
-                      'inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-bold tabular-nums',
+                      'inline-flex items-center gap-1 rounded-full border border-current/25 px-2.5 py-1 text-xs font-bold tabular-nums',
                       rubricIsValid ? 'bg-[#eaf9f4] text-[#14765c]' : 'bg-[#fff0f1] text-[#ae3945]',
                     )}
                   >
@@ -1749,17 +1749,17 @@ export function CreatePracticeQuestionForm({
                           />
                           <div className="min-w-0">
                             <div className="flex flex-wrap items-center gap-2">
-                              <span className="rounded-full bg-[#4988C4]/16 px-2 py-1 text-xs font-bold text-[#1C4D8D]">
+                              <span className="rounded-full border border-[#9EB7D2] bg-[#4988C4]/16 px-2 py-1 text-xs font-bold text-[#1C4D8D]">
                                 {findGeneratedClo(question)?.cloCode ?? 'Cần chọn CLO'}
                               </span>
-                              <span className="rounded-full bg-[#4988C4]/16 px-2 py-1 text-xs font-bold text-[#1C4D8D]">
+                              <span className="rounded-full border border-[#9EB7D2] bg-[#4988C4]/16 px-2 py-1 text-xs font-bold text-[#1C4D8D]">
                                 {question.bloomLevel}
                               </span>
-                              <span className="rounded-full bg-white px-2 py-1 text-xs font-bold text-[#1E3A5F] shadow-sm">
+                              <span className="rounded-full border border-[#9EB7D2] bg-white px-2 py-1 text-xs font-bold text-[#1E3A5F] shadow-sm">
                                 {getDifficultyLabel(question.difficulty)}
                               </span>
                               {alreadySaved && (
-                                <span className="rounded-full bg-[#eaf9f4] px-2 py-1 text-xs font-bold text-[#17745b]">
+                                <span className="rounded-full border border-[#b7e4cf] bg-[#eaf9f4] px-2 py-1 text-xs font-bold text-[#17745b]">
                                   Đã lưu
                                 </span>
                               )}

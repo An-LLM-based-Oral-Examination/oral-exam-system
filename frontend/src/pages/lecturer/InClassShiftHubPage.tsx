@@ -39,8 +39,6 @@ import { InClassShiftProjectorDialog } from '@/pages/lecturer/InClassShiftProjec
 import {
   IN_CLASS_DIFFICULTIES,
   evaluateInClassPoolSelection,
-  formatDifficultyListLabel,
-  formatPoolModeLabel,
   sumCountsForDifficulties,
 } from '@/utils/inClassShiftPool'
 import type {
@@ -254,6 +252,7 @@ function CreateInClassShiftDialog({
   const [selectedCloIds, setSelectedCloIds] = useState<string[]>([])
   const [cloExpanded, setCloExpanded] = useState(false)
   const [draftCloIds, setDraftCloIds] = useState<string[]>([])
+  const [showDraftCloWarning, setShowDraftCloWarning] = useState(false)
   const [poolStats, setPoolStats] = useState<InClassShiftPoolStats | null>(null)
   const [poolLoading, setPoolLoading] = useState(false)
   const [poolLoadError, setPoolLoadError] = useState<ProblemAlertState | null>(null)
@@ -485,13 +484,24 @@ function CreateInClassShiftDialog({
   }
 
   const toggleDraftClo = (cloId: string) => {
+    setShowDraftCloWarning(false)
     setDraftCloIds((current) => current.includes(cloId) ? current.filter((id) => id !== cloId) : [...current, cloId])
   }
   const openCloPicker = () => {
     setDraftCloIds([...selectedCloIds])
+    setShowDraftCloWarning(false)
     setCloExpanded(true)
   }
+  const dismissCloPicker = () => {
+    const { pool } = validateStep2()
+    setFieldErrors((current) => ({ ...current, pool }))
+    setCloExpanded(false)
+  }
   const confirmCloSelection = () => {
+    if (!draftCloEvaluation.isValid) {
+      setShowDraftCloWarning(true)
+      return
+    }
     setSelectedCloIds(poolStats?.clos.filter((clo) => draftCloIds.includes(clo.cloId)).map((clo) => clo.cloId) ?? [])
     clearFieldError('pool')
     setCloExpanded(false)
@@ -591,8 +601,10 @@ function CreateInClassShiftDialog({
     !poolLoading &&
     !poolLoadError &&
     Boolean(poolStats) &&
-    poolEvaluation.isValid &&
-    examMinutesValid
+    (poolMode === 'SELECTED_CLOS' || (poolEvaluation.isValid && examMinutesValid))
+
+  const showPoolErrors = poolMode !== 'SELECTED_CLOS' || Boolean(fieldErrors.pool)
+  const hasCloError = poolMode === 'SELECTED_CLOS' && Boolean(fieldErrors.pool)
 
   const questionCountInvalid =
     Boolean(fieldErrors.questionCount) ||
@@ -620,9 +632,6 @@ function CreateInClassShiftDialog({
         : questionCountInvalid
           ? 'Số câu mỗi đề phải từ 1 đến 10.'
           : [
-              uniqueDraftCloCount > parsedQuestionCount
-                ? `Số CLO đã chọn (${uniqueDraftCloCount}) không được lớn hơn số câu hỏi mỗi sinh viên (${parsedQuestionCount})`
-                : '',
               draftCloEvaluation.totalAvailable < parsedQuestionCount
                 ? `Chỉ có ${draftCloEvaluation.totalAvailable}/${parsedQuestionCount} câu phù hợp`
                 : '',
@@ -657,7 +666,7 @@ function CreateInClassShiftDialog({
                     {clo.cloCode}
                   </span>
                   <span className={cn(
-                    'inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-semibold tabular-nums',
+                    'inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-current/25 px-2 py-0.5 text-xs font-semibold tabular-nums',
                     availableQuestions > 0 ? 'bg-[#E8F8F3] text-[#14765e]' : 'bg-[#FFF1F2] text-[#b23c50]',
                   )}>
                     <span aria-hidden="true" className="size-1.5 rounded-full bg-current" />
@@ -747,15 +756,15 @@ function CreateInClassShiftDialog({
     >
       {cloExpanded && createPortal(
         <FormDialog titleId="expanded-clo-title" title="Chọn CLO" eyebrow={selectedClass?.courseCode || 'Cấu hình đề'} icon={Layers}
-          size="lg" nested maxHeight="max-h-[min(90dvh,760px)]" bodyClassName="bg-[#F8FBFD] p-0" onClose={() => setCloExpanded(false)}
-          headerExtra={<span className={cn(ds.sectionBadge, 'shrink-0 whitespace-nowrap', draftCloIds.length === 0 && 'border-[#efc8cc] bg-[#fff2f3] text-[#a93d48]')}>{draftCloIds.length}/{poolStats?.clos.length ?? 0} CLO</span>}
+          size="lg" nested maxHeight="max-h-[min(90dvh,760px)]" bodyClassName="bg-[#F8FBFD] p-0" onClose={dismissCloPicker}
+          headerExtra={<span className={cn(ds.sectionBadge, 'shrink-0 whitespace-nowrap', showDraftCloWarning && !draftCloEvaluation.isValid && 'border-[#efc8cc] bg-[#fff2f3] text-[#a93d48]')}>{draftCloIds.length}/{poolStats?.clos.length ?? 0} CLO</span>}
           beforeBody={<div className="shrink-0 space-y-1 border-b border-[#9EB7D2] bg-[#F4FBFD] p-3.5">
             <p className="text-sm font-semibold text-[#0F2854]">Chọn CLO để giới hạn phạm vi câu hỏi của đề.</p>
-            {cloSelectionWarning && <div role="alert"><FieldError message={cloSelectionWarning} /></div>}
+            {showDraftCloWarning && cloSelectionWarning && <div role="alert"><FieldError message={cloSelectionWarning} /></div>}
           </div>}
           footer={<DialogFooter className="bg-white">
-            <button type="button" className={ds.outlineButton} onClick={() => setCloExpanded(false)}>Hủy</button>
-            <button type="button" className={ds.primaryButton} disabled={!draftCloEvaluation.isValid} onClick={confirmCloSelection}>Xác nhận lựa chọn</button>
+            <button type="button" className={ds.outlineButton} onClick={dismissCloPicker}>Hủy</button>
+            <button type="button" className={ds.primaryButton} onClick={confirmCloSelection}>Xác nhận lựa chọn</button>
           </DialogFooter>}>
           {renderCloList()}
         </FormDialog>, document.body)}
@@ -1085,7 +1094,7 @@ function CreateInClassShiftDialog({
                 />
               </div>
 
-              <div className="border-t border-[#CBD8E6] pt-3.5">
+              <div className="border-t border-[#CBD8E6] pt-2.5 mb-0">
                 <span className={fieldLabelClass(false)}>
                   Nguồn câu hỏi <span className="text-[#9f1239]">*</span>
                 </span>
@@ -1183,9 +1192,9 @@ function CreateInClassShiftDialog({
               ) : poolStats ? (
                 <div>
                   {poolMode === 'SELECTED_CLOS' && (
-                    <section aria-labelledby="shift-clo-heading" aria-describedby={selectedCloIds.length === 0 ? 'shift-pool-errors' : undefined}
-                      aria-invalid={selectedCloIds.length === 0 || undefined}
-                      className={cn('rounded-xl border bg-[#F4FBFD] p-4', selectedCloIds.length === 0 ? 'border-[#c2415b]' : 'border-[#9EB7D2]')}>
+                    <section aria-labelledby="shift-clo-heading" aria-describedby={hasCloError && poolEvaluation.errors.length > 0 ? 'shift-pool-errors' : undefined}
+                      aria-invalid={hasCloError || undefined}
+                      className={cn('rounded-xl border bg-[#F4FBFD] p-4', hasCloError ? 'border-[#c2415b]' : 'border-[#9EB7D2]')}>
                       <div className="flex flex-wrap items-center justify-between gap-3">
                         <div>
                           <h3 id="shift-clo-heading" className="text-sm font-bold text-[#0F2854]">Đã chọn {selectedCloIds.length} CLO</h3>
@@ -1210,7 +1219,7 @@ function CreateInClassShiftDialog({
                     </section>
                   )}
 
-                  {!poolEvaluation.isValid && poolEvaluation.errors.length > 0 && (
+                  {showPoolErrors && !poolEvaluation.isValid && poolEvaluation.errors.length > 0 && (
                     <div id="shift-pool-errors" data-testid="pool-allocation-preview" aria-live="polite">
                       {[...new Set(poolEvaluation.errors)].map((error) => <FieldError key={error} message={error} />)}
                     </div>
@@ -1218,7 +1227,7 @@ function CreateInClassShiftDialog({
                 </div>
               ) : null}
 
-              <FieldError message={fieldErrors.pool && !poolEvaluation.errors.includes(fieldErrors.pool) ? fieldErrors.pool : undefined} />
+              <FieldError message={fieldErrors.pool && (!poolStats || !poolEvaluation.errors.includes(fieldErrors.pool)) ? fieldErrors.pool : undefined} />
             </section>
           </div>
         )}
@@ -1359,7 +1368,7 @@ export function InClassShiftHubPage({
     <div lang="vi" className={embedded ? 'space-y-3' : cn(ds.page, 'pb-8')}>
 
       <section className={cn(ds.section, 'overflow-hidden')}>
-        <div className={cn(ds.sectionHeader, 'flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between')}>
+        <div className={cn(ds.sectionHeader, 'flex flex-col gap-3 p-5 sm:p-5 lg:flex-row lg:items-center lg:justify-between')}>
             <div className={ds.sectionHeading}>
               <div className={ds.sectionTitleRow}>
                 <span className={ds.sectionIconWrap}>
@@ -1415,12 +1424,12 @@ export function InClassShiftHubPage({
         </div>
 
         <div className="bg-white">
-          <div className="px-4 pt-3 sm:px-6">
+          <div className="px-5 pt-3">
             <StatusTabs label="Lọc trạng thái ca" value={statusFilter} options={STATUS_FILTERS.map(tab => ({ ...tab, count: statusCounts[tab.value] }))} onChange={setStatusFilter} />
           </div>
         </div>
 
-        <div className={cn(ds.sectionBody, 'border-t-0 pt-4')}>
+        <div className={cn(ds.sectionBody, 'border-t-0', (loading || filtered.length > 0) && 'pt-3')}>
           {loading ? (
             <div className="flex min-h-40 flex-col items-center justify-center gap-3 text-sm text-[#1E3A5F]">
               <LoaderCircle className="size-7 animate-spin text-[#1C4D8D] motion-reduce:animate-none" />
@@ -1454,11 +1463,11 @@ export function InClassShiftHubPage({
                     ? formatShiftClock(start)
                     : ''
                 const factClass =
-                  'inline-flex items-center gap-1.5 rounded-lg bg-[#D1EFF8] px-2.5 py-1.5 text-xs font-semibold text-[#1C4D8D]'
+                  'inline-flex items-center gap-1.5 rounded-lg border border-[#9EB7D2] bg-[#D1EFF8] px-2.5 py-1.5 text-xs font-semibold text-[#1C4D8D]'
                 return (
                 <li
                   key={shift.id}
-                  className="flex flex-col gap-3 bg-white px-4 py-4 transition hover:bg-[#F8FBFD] sm:flex-row sm:items-center sm:justify-between sm:px-5"
+                  className="flex flex-col gap-3 bg-white px-4 py-4 transition hover:bg-[#F8FBFD] sm:flex-row sm:items-center sm:justify-between"
                 >
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
@@ -1505,18 +1514,6 @@ export function InClassShiftHubPage({
                               </span>
                             </>
                           ) : null}
-                        </span>
-                      </span>
-                      <span className={factClass}>
-                        <Layers className="size-3.5 shrink-0 text-[#1C4D8D]" />
-                        <span>
-                          {formatPoolModeLabel(
-                            shift.questionPoolMode,
-                            shift.selectedCloCodes,
-                            shift.selectedCloIds.length,
-                          )}
-                          {' · '}
-                          {formatDifficultyListLabel(shift.selectedDifficulties)}
                         </span>
                       </span>
                       <span className={factClass}>

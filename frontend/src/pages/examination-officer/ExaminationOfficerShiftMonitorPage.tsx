@@ -361,7 +361,7 @@ export function ExaminationOfficerShiftMonitorPage() {
                     </strong>
                     <div className="flex items-center gap-1">
                       {liveViolations > 0 ? (
-                        <span className="rounded-full bg-[#fdecec] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#a43d4b]">
+                        <span className="rounded-full border border-[#f3c2c8] bg-[#fdecec] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#a43d4b]">
                           VP: {liveViolations}
                         </span>
                       ) : null}

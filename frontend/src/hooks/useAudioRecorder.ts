@@ -3,6 +3,7 @@ import {
   classifyMicrophoneError,
   getMicrophoneIssueMessage,
   hasAvailableAudioInputDevice,
+  normalizeMicrophoneLevel,
   type MicrophoneConnectionState,
   type MicrophoneIssueKind,
 } from '@/utils/microphoneDiagnostics'
@@ -107,6 +108,7 @@ interface PendingStop {
 }
 
 export interface UseAudioRecorderOptions {
+  monitorInputLevel?: boolean
   /** Thời lượng mỗi phân đoạn (ms) để bóc băng cuốn chiếu ngầm khi nói dài (ví dụ: 20_000ms = 20 giây) */
   segmentDurationMs?: number
   /** Callback nhận từng phân đoạn WebM hoàn chỉnh ngay trong lúc sinh viên đang nói */
@@ -129,6 +131,8 @@ function createMediaRecorder(stream: MediaStream, mimeType: string): MediaRecord
 
 export function useAudioRecorder(options?: UseAudioRecorderOptions) {
   const [isRecording, setIsRecording] = useState(false)
+  const [inputLevel, setInputLevel] = useState(0)
+  const [inputSpectrum, setInputSpectrum] = useState<number[]>([])
   const [error, setError] = useState<string | null>(null)
   const [micIssue, setMicIssue] = useState<MicrophoneIssueKind | null>(null)
   const [connectionState, setConnectionState] = useState<MicrophoneConnectionState>('idle')
@@ -157,6 +161,7 @@ export function useAudioRecorder(options?: UseAudioRecorderOptions) {
   const onSegmentRef = useRef(options?.onSegment)
   const bindRecorderOnStreamRef = useRef<((stream: MediaStream) => MediaRecorder) | null>(null)
   const segmentDurationMs = options?.segmentDurationMs ?? 0
+  const monitorInputLevel = options?.monitorInputLevel ?? false
 
   useEffect(() => {
     onSegmentRef.current = options?.onSegment
@@ -215,6 +220,8 @@ export function useAudioRecorder(options?: UseAudioRecorderOptions) {
     bindRecorderOnStreamRef.current = null
     preservedChunksRef.current = []
     setIsRecording(false)
+    setInputLevel(0)
+    setInputSpectrum([])
     updateConnectionState('idle')
   }, [clearTimers, updateConnectionState])
 
@@ -592,6 +599,9 @@ export function useAudioRecorder(options?: UseAudioRecorderOptions) {
 
         if (hasVadAnalyser && graph?.analyser && graph.buffer) {
           const analyser = graph.analyser
+          const frequencyBins = monitorInputLevel && typeof analyser.getByteFrequencyData === 'function'
+            ? new Uint8Array(analyser.frequencyBinCount)
+            : null
           const buffer = graph.buffer
           let segmentStartedAt = Date.now()
           let consecutiveSilenceMs = 0
@@ -613,6 +623,17 @@ export function useAudioRecorder(options?: UseAudioRecorderOptions) {
             }
 
             const rms = computeRmsEnergy(analyser, buffer)
+            if (monitorInputLevel) {
+              setInputLevel(normalizeMicrophoneLevel(rms))
+              if (frequencyBins) {
+                analyser.getByteFrequencyData(frequencyBins)
+                setInputSpectrum(Array.from({ length: 36 }, (_, index) => {
+                  const position = index <= 18 ? index : 36 - index
+                  const bin = Math.round(2 * 28 ** (position / 18))
+                  return (frequencyBins[bin] ?? 0) / 255
+                }))
+              }
+            }
             if (rms >= VAD_SPEECH_RMS_THRESHOLD) {
               recorderVoicedMapRef.current.set(activeRecorder, true)
               consecutiveSilenceMs = 0
@@ -652,7 +673,7 @@ export function useAudioRecorder(options?: UseAudioRecorderOptions) {
       setError(message)
       throw recordingError
     }
-  }, [releaseRecorder, segmentDurationMs, updateConnectionState])
+  }, [monitorInputLevel, releaseRecorder, segmentDurationMs, updateConnectionState])
 
   const stopRecording = useCallback(async () => {
     if (segmentTimerRef.current !== null) {
@@ -714,6 +735,8 @@ export function useAudioRecorder(options?: UseAudioRecorderOptions) {
 
   return {
     isRecording,
+    inputLevel: isRecording && connectionState !== 'disconnected' && connectionState !== 'reconnecting' ? inputLevel : 0,
+    inputSpectrum,
     error,
     micIssue,
     connectionState,

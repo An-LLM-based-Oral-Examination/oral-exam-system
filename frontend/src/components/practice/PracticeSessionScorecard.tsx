@@ -331,10 +331,10 @@ export function PracticeSessionScorecard({ session }: { session: PracticeSession
                 Bảng điểm & nhận xét phiên luyện tập
               </p>
               <div className="mt-3 flex flex-wrap items-center gap-2">
-                <span className="inline-flex rounded-full bg-white/15 px-2.5 py-1 text-xs font-bold">
+                <span className="inline-flex rounded-full border border-white/40 bg-white/15 px-2.5 py-1 text-xs font-bold">
                   {session.courseCode}
                 </span>
-                <span className="inline-flex items-center gap-1 rounded-full bg-[#BDE8F5]/20 px-2.5 py-1 text-xs font-semibold text-white">
+                <span className="inline-flex items-center gap-1 rounded-full border border-white/40 bg-[#BDE8F5]/20 px-2.5 py-1 text-xs font-semibold text-white">
                   <Sparkles className="size-3" />
                   {session.practiceMode === 'full_session'
                     ? 'Luyện trọn gói'
@@ -358,7 +358,7 @@ export function PracticeSessionScorecard({ session }: { session: PracticeSession
               </div>
               <span
                 className={cn(
-                  'rounded-full px-3 py-1 text-xs font-bold',
+                  'rounded-full border border-current/25 px-3 py-1 text-xs font-bold',
                   classificationClassName,
                 )}
               >

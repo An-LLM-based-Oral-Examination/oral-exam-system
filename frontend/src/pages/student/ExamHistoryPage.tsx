@@ -214,10 +214,10 @@ export function OfficialExamScorecardView({
                 Bảng điểm kỳ thi chính thức · Phòng Lab
               </p>
               <div className="mt-3 flex flex-wrap items-center gap-2">
-                <span className="inline-flex rounded-full bg-white/15 px-2.5 py-1 text-xs font-bold">
+                <span className="inline-flex rounded-full border border-white/40 bg-white/15 px-2.5 py-1 text-xs font-bold">
                   {grade.courseCode || ticket.courseCode}
                 </span>
-                <span className="inline-flex rounded-full bg-[#BDE8F5]/20 px-2.5 py-1 text-xs font-semibold text-white">
+                <span className="inline-flex rounded-full border border-white/40 bg-[#BDE8F5]/20 px-2.5 py-1 text-xs font-semibold text-white">
                   {ticket.shiftName} · Phòng {ticket.roomLab} · Máy {ticket.seatNumber}
                 </span>
               </div>
@@ -240,7 +240,7 @@ export function OfficialExamScorecardView({
                 </div>
                 <span
                   className={cn(
-                    'rounded-full px-3 py-1 text-xs font-bold',
+                    'rounded-full border border-current/25 px-3 py-1 text-xs font-bold',
                     grade.studentAcknowledgementStatus === 'ACKNOWLEDGED'
                       ? 'bg-[#edfbf6] text-[#0f765b]'
                       : 'bg-[#fff8eb] text-[#8a5511]',
@@ -536,11 +536,11 @@ export function InClassHistoryDetailView({
               </p>
               <div className="mt-3 flex flex-wrap items-center gap-2">
                 {shift.courseCode && (
-                  <span className="inline-flex rounded-full bg-white/15 px-2.5 py-1 text-xs font-bold">
+                  <span className="inline-flex rounded-full border border-white/40 bg-white/15 px-2.5 py-1 text-xs font-bold">
                     {shift.courseCode}
                   </span>
                 )}
-                <span className="inline-flex rounded-full bg-[#BDE8F5]/20 px-2.5 py-1 text-xs font-semibold text-white">
+                <span className="inline-flex rounded-full border border-white/40 bg-[#BDE8F5]/20 px-2.5 py-1 text-xs font-semibold text-white">
                   {shift.className}
                 </span>
               </div>
@@ -567,7 +567,7 @@ export function InClassHistoryDetailView({
               </div>
               <span
                 className={cn(
-                  'rounded-full px-3 py-1 text-xs font-bold',
+                  'rounded-full border border-current/25 px-3 py-1 text-xs font-bold',
                   isFinalized
                     ? 'bg-[#edfbf6] text-[#0f765b]'
                     : 'bg-[#fff8eb] text-[#8a5511]',
@@ -1513,7 +1513,7 @@ function LiveExamHistoryPage() {
               Đang tải toàn bộ lịch sử luyện tập, thi thử, kiểm tra trên lớp và thi chính thức...
             </div>
           ) : filteredRows.length === 0 ? (
-            <div className="p-4 sm:p-5">
+            <div className="px-4 py-5 sm:px-5">
               <EmptyState
                 icon={History}
                 title="Chưa có bản ghi nào trong danh mục đã chọn"

@@ -108,7 +108,7 @@ function formatConfidence(value: number | null) {
 function StatusBadge({ status }: { status: ExamTicketStatus }) {
   const meta = STATUS_META[status]
   return (
-    <span className={cn('rounded-full px-2 py-1 text-xs font-bold', meta.className)}>
+    <span className={cn('rounded-full border border-current/25 px-2 py-1 text-xs font-bold', meta.className)}>
       {meta.label}
     </span>
   )

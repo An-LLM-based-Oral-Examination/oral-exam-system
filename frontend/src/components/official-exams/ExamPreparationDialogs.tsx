@@ -339,7 +339,7 @@ export function ExamBlueprintDialog({
                   <span className="text-sm font-semibold text-[#5b6b84]">Câu hỏi phụ</span>
                   <span
                     className={cn(
-                      'rounded-full px-3 py-1 text-xs font-bold',
+                      'rounded-full border border-current/25 px-3 py-1 text-xs font-bold',
                       session.hasFollowUp
                         ? 'bg-[#E8F8F3] text-[#16836a]'
                         : 'bg-[#eef2f6] text-[#5b6b84]',

@@ -40,7 +40,7 @@ export const ds = {
   section:
     `overflow-hidden rounded-2xl border border-[#9EB7D2] bg-white ${panelShadow}`,
   sectionHeader:
-    'rounded-t-2xl border-b border-[#9EB7D2] bg-[linear-gradient(180deg,#CCE9F6_0%,#F4FBFD_100%)] px-5 py-3 sm:px-6',
+    'rounded-t-2xl border-b border-[#9EB7D2] bg-[linear-gradient(180deg,#BDE8F5_0%,#E7F3FC_100%)] p-5',
   /** Khối heading: hàng icon+title+badge, hint bên dưới căn theo icon. */
   sectionHeading: 'min-w-0',
   sectionMeta: 'min-w-0',
@@ -52,7 +52,7 @@ export const ds = {
   sectionBadge:
     'rounded-full border border-[#9EB7D2] bg-white px-2.5 py-0.5 text-xs font-bold text-[#1C4D8D]',
   sectionHint: 'mt-0.5 text-sm text-[#1E3A5F]',
-  sectionBody: 'rounded-b-2xl bg-white p-4 sm:p-5',
+  sectionBody: 'rounded-b-2xl bg-white p-5',
   primaryButton:
     'inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-[#1C4D8D] px-4 text-sm font-bold text-white shadow-[0_8px_16px_rgba(28,77,141,0.22)] transition duration-200 hover:-translate-y-0.5 hover:bg-[#0F2854] hover:shadow-[0_12px_22px_rgba(15,40,84,0.28)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] disabled:pointer-events-none disabled:opacity-45 motion-reduce:transform-none',
   outlineButton:

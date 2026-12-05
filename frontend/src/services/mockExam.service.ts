@@ -192,6 +192,7 @@ function normalizeStart(value: unknown): StartMockExamResponse {
     sessionId: requireGuid(record, 'sessionId', 'Ca thi thử thiếu mã phiên.'),
     courseId: requireGuid(record, 'courseId', 'Ca thi thử thiếu mã môn học.'),
     courseCode: requireString(record, 'courseCode', 'Ca thi thử thiếu mã môn.'),
+    englishStt: record.englishStt === true,
     courseName: requireString(record, 'courseName', 'Ca thi thử thiếu tên môn.'),
     hasFollowUp: requireBoolean(record, 'hasFollowUp', 'Ca thi thử thiếu tùy chọn câu hỏi phụ.'),
     durationMinutes: requireInteger(record, 'durationMinutes', 'Ca thi thử thiếu thời lượng.'),

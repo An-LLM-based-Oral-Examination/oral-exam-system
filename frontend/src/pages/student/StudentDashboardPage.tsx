@@ -597,7 +597,7 @@ export function StudentDashboardPage() {
             hint="Các ca đang mở và lịch kiểm tra gần nhất"
             className="flex flex-wrap items-center justify-between gap-2"
           />
-          <div className={cn(ds.sectionBody, 'flex flex-1 flex-col', upcomingShifts.length > 0 && 'pt-1 pb-3 sm:pt-1 sm:pb-3')}>
+          <div className={cn(ds.sectionBody, 'flex flex-1 flex-col', upcomingShifts.length > 0 && 'pb-3 sm:pb-3')}>
             {upcomingShifts.length ? (
               <div className="flex min-h-[180px] flex-1 flex-col gap-3">
                 <ul className="grid flex-1 grid-rows-2">
@@ -655,7 +655,7 @@ export function StudentDashboardPage() {
         </section>
         <section className={cn(ds.section, 'flex flex-col')}>
           <SectionHeader icon={Mic2} title="Tiếp tục học" hint="Mở lại phiên đang dở" className="flex flex-wrap items-center justify-between gap-2" />
-          <div className={cn(ds.sectionBody, 'flex flex-1 flex-col', resumeActivities.length > 0 && 'pt-1 pb-3 sm:pt-1 sm:pb-3')}>
+          <div className={cn(ds.sectionBody, 'flex flex-1 flex-col', resumeActivities.length > 0 && 'pb-3 sm:pb-3')}>
             {resumeActivities.length > 0 ? (
               <div className="flex flex-1 flex-col">
                 <div className="grid min-h-[180px] flex-1 grid-rows-2">
@@ -673,7 +673,7 @@ export function StudentDashboardPage() {
                       <div className="min-w-0">
                         <p title={resumeActivity.title} className="truncate text-sm font-bold leading-snug text-[#0F2854]">{resumeActivity.title}</p>
                         <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                          <span className={cn('inline-flex rounded-full px-2.5 py-0.5 text-[11px] font-bold', getActivityBadgeClass(resumeActivity.type))}>
+                          <span className={cn('inline-flex rounded-full border border-current/25 px-2.5 py-0.5 text-[11px] font-bold', getActivityBadgeClass(resumeActivity.type))}>
                             {resumeActivity.typeLabel}
                           </span>
                           {resumeRemainingSeconds !== null && (
@@ -748,7 +748,7 @@ export function StudentDashboardPage() {
 
         </div>
 
-        <div className={displayedActivities.length ? "divide-y divide-[#CBD8E6] px-4 sm:px-6" : ds.sectionBody}>
+        <div className={displayedActivities.length ? "divide-y divide-[#CBD8E6] px-4 pt-5 sm:px-6" : ds.sectionBody}>
           {!isLoading && displayedActivities.length === 0 && (
             <EmptyState
               compact

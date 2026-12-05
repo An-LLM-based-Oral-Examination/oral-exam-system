@@ -521,9 +521,9 @@ public sealed class P1HardeningMf05AndMf04WorkersAndScheduleTests
             .Should().ThrowAsync<HubException>().WithMessage("*FORBIDDEN*");
     }
 
-    // 6. P1-06: UpdateInClassShift chặn CLO > TotalQuestions (HTTP 422) và chặn chuyển sang SELECTED_POOL
-    [Fact(DisplayName = "P1-06: UpdateInClassShift trả UNPROCESSABLE (HTTP 422) khi số CLO vượt quá số câu/SV và chặn legacy SELECTED_POOL")]
-    public async Task P1_06_UpdateInClassShift_RejectsExcessClosWith422_AndBlocksLegacySelectedPool()
+    // 6. P1-06: UpdateInClassShift giữ cấu hình CLO khi giảm số câu và chặn SELECTED_POOL.
+    [Fact(DisplayName = "P1-06: UpdateInClassShift giữ nhiều CLO hơn số câu/SV và chặn legacy SELECTED_POOL")]
+    public async Task P1_06_UpdateInClassShift_StoresSelectedClos_AndBlocksLegacySelectedPool()
     {
         await using var db = CreateDbContext();
         var lecturer = new User { Id = Guid.NewGuid(), Email = "gv-p106@fpt.edu.vn", FullName = "GV", Role = UserRole.Lecturer, IsActive = true };
@@ -555,17 +555,15 @@ public sealed class P1HardeningMf05AndMf04WorkersAndScheduleTests
 
         var handler = new UpdateInClassShiftCommandHandler(db);
 
-        // 1. 2 CLO > 1 câu/SV -> UNPROCESSABLE + HTTP 422
-        var excessCloRes = await handler.Handle(new UpdateInClassShiftCommand(
+        // 1. Giữ cả 2 CLO khi đề có 1 câu/SV.
+        var selectedCloRes = await handler.Handle(new UpdateInClassShiftCommand(
             lecturer.Id, shift.Id, "Ca vượt CLO", shift.StartTime, shift.EndTime,
             QuestionPoolMode: "SELECTED_CLOS", TotalQuestionsPerStudent: 1,
             SelectedDifficulties: ["easy"], SelectedCloIds: [clo1.Id, clo2.Id]), CancellationToken.None);
 
-        excessCloRes.IsSuccess.Should().BeFalse();
-        excessCloRes.Error.Should().StartWith("UNPROCESSABLE:");
-        InClassShiftErrors.IsUnprocessablePoolError(excessCloRes.Error).Should().BeTrue();
-        var problem = ShiftMutationProblem.Create(excessCloRes.Error);
-        problem.StatusCode.Should().Be(StatusCodes.Status422UnprocessableEntity);
+        selectedCloRes.IsSuccess.Should().BeTrue();
+        shift.TotalQuestionsPerStudent.Should().Be(1);
+        InClassShiftPoolConfig.ParseGuidList(shift.SelectedCloIdsJson).Should().Equal(clo1.Id, clo2.Id);
 
         // 2. Chuyển sang SELECTED_POOL legacy -> bị chặn
         var legacyRes = await handler.Handle(new UpdateInClassShiftCommand(

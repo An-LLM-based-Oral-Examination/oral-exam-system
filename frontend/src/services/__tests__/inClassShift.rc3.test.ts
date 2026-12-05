@@ -107,7 +107,7 @@ describe('MF-05 RC-3 pool selection & service contract', () => {
     expect(validSelectedClos.cloPreview.map((c) => c.allocatedCount)).toEqual([2, 1])
   })
 
-  it('rejects selecting more CLOs than totalQuestionsPerStudent and rejects pools lacking eligible questions', () => {
+  it('accepts more CLOs than questions and rejects pools lacking eligible questions', () => {
     const moreClosThanQuestions = evaluateInClassPoolSelection({
       poolStats: samplePoolStats,
       poolMode: 'SELECTED_CLOS',
@@ -115,24 +115,17 @@ describe('MF-05 RC-3 pool selection & service contract', () => {
       selectedDifficulties: ['easy', 'medium'],
       selectedCloIds: ['clo-1', 'clo-2'],
     })
-    expect(moreClosThanQuestions.isValid).toBe(false)
-    expect(
-      moreClosThanQuestions.errors.some((e) =>
-        e.includes(
-          'Số CLO đã chọn (2) không được lớn hơn số câu hỏi mỗi sinh viên (1). Hãy tăng số câu/SV hoặc giảm bớt CLO.',
-        ),
-      ),
-    ).toBe(true)
-    const tooManyClos = evaluateInClassPoolSelection({
+    expect(moreClosThanQuestions.isValid).toBe(true)
+    expect(moreClosThanQuestions.errors).toEqual([])
+    const poolWithEmptyClo = evaluateInClassPoolSelection({
       poolStats: samplePoolStats,
       poolMode: 'SELECTED_CLOS',
       totalQuestionsPerStudent: 2,
       selectedDifficulties: ['easy', 'medium'],
       selectedCloIds: ['clo-1', 'clo-2', 'clo-3'],
     })
-    expect(tooManyClos.isValid).toBe(false)
-    expect(tooManyClos.errors.some((e) => e.includes('Số CLO đã chọn'))).toBe(true)
-    expect(tooManyClos.errors.some((e) => e.includes('CLO3'))).toBe(true)
+    expect(poolWithEmptyClo.isValid).toBe(false)
+    expect(poolWithEmptyClo.errors.some((e) => e.includes('CLO3'))).toBe(true)
 
     const missingHard = evaluateInClassPoolSelection({
       poolStats: samplePoolStats,

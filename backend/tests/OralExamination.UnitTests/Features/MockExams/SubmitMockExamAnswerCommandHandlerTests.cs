@@ -838,18 +838,24 @@ public class SubmitMockExamAnswerCommandHandlerTests
         result.Error.Should().Contain("Không nhận diện được giọng nói rõ ràng");
     }
 
-    [Fact(DisplayName = "15. Môn Tiếng Anh ENTxxx truyền duy nhất mã môn 6 ký tự làm vocabularyHint (không lộ đề bài)")]
-    public async Task Handle_ForEntCourse_PassesOnlyCourseCodeAsVocabularyHint()
+    [Theory]
+    [InlineData("ENT", "SPK101", "lang:en")]
+    [InlineData("SE", "ENT104", null)]
+    public async Task Handle_UsesAcademicProgramToSetEnglishTranscriptionHint(
+        string programCode, string courseCode, string? expectedHint)
     {
         using var context = CreateDbContext();
         var studentId = Guid.NewGuid();
         var courseId = Guid.NewGuid();
         var questionId = Guid.NewGuid();
 
+        var program = new AcademicProgram { Code = programCode, Name = programCode };
+        context.AcademicPrograms.Add(program);
         context.Courses.Add(new Course
         {
             Id = courseId,
-            Code = "ent104",
+            Code = courseCode,
+            AcademicProgramId = program.Id,
             Name = "English 1",
             IsActive = true
         });
@@ -917,6 +923,6 @@ public class SubmitMockExamAnswerCommandHandlerTests
         var result = await handler.Handle(command, CancellationToken.None);
 
         result.IsSuccess.Should().BeTrue();
-        capturedHint.Should().Be("ENT104");
+        capturedHint.Should().Be(expectedHint);
     }
 }

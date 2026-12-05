@@ -813,7 +813,7 @@ export function PracticePage() {
                 <p className={ds.sectionHint}>{practiceHistory.length > 4 ? `4 phiên gần nhất trong ${practiceHistory.length} lượt` : 'Các phiên luyện tập gần nhất'}</p>
               </div>
             </div>
-            <div className={cn(ds.sectionBody, 'flex min-h-0 flex-1 flex-col gap-4', !isLoadingData && practiceHistory.length > 0 && 'gap-2.5 pt-2 pb-3 sm:pt-2 sm:pb-3')}>
+            <div className={cn(ds.sectionBody, 'flex min-h-0 flex-1 flex-col gap-4', !isLoadingData && practiceHistory.length > 0 && 'gap-2.5 pb-3 sm:pb-3')}>
               {isLoadingData ? (
                 <LoadingState label="Đang tải lịch sử…" className="flex-1" />
               ) : practiceHistory.length === 0 ? (

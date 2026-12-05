@@ -407,7 +407,8 @@ public sealed record WorkstationExamQuestionDto(
     string BloomLevel,
     string Difficulty,
     string? ImageUrl = null,
-    string? ImageDescription = null);
+    string? ImageDescription = null,
+    bool EnglishStt = false);
 
 public sealed record ExamTicketResponse(
     Guid Id,

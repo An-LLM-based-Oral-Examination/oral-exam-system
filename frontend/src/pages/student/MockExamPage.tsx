@@ -829,7 +829,7 @@ export function MockExamPage() {
           {historyError && (
             <div className="px-5 py-4 text-xs text-[#ae3d50] sm:px-6">{historyError}</div>
           )}
-          <div className={cn(ds.sectionBody, 'flex min-h-0 flex-1 flex-col gap-4', !isLoadingHistory && historyItems.length > 0 && 'gap-2.5 pt-2 pb-3 sm:pt-2 sm:pb-3')}>
+          <div className={cn(ds.sectionBody, 'flex min-h-0 flex-1 flex-col gap-4', !isLoadingHistory && historyItems.length > 0 && 'gap-2.5 pb-3 sm:pb-3')}>
             {isLoadingHistory ? (
               <div className="flex flex-1 items-center gap-2 text-sm font-semibold text-[#1E3A5F]">
                 <LoaderCircle className="size-4 animate-spin text-[#1C4D8D]" />
@@ -1084,7 +1084,7 @@ export function MockExamPage() {
                             </div>
                             <span
                               className={cn(
-                                'inline-flex w-fit whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-bold',
+                                'inline-flex w-fit whitespace-nowrap rounded-full border border-current/25 px-2.5 py-1 text-xs font-bold',
                                 statusChipClass(item.status),
                               )}
                             >

@@ -376,7 +376,8 @@ export default function QuestionReviewRequestsPage() {
             !loading &&
               !error &&
               Boolean(requestId ? detail?.items.length : data?.items.length) &&
-              'p-0 sm:p-0',
+              'px-0 pb-0',
+            !requestId && (loading || (!error && Boolean(data?.items.length))) && 'pt-3',
           )}
         >
           {error ? (

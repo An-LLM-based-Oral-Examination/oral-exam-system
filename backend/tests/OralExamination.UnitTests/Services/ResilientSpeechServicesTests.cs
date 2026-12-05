@@ -2005,8 +2005,8 @@ public class ResilientSpeechServicesTests
         reloadedSession!.Status.Should().Be("graded");
     }
 
-    [Fact(DisplayName = "47. STT Song ngữ Việt-Anh cho môn ENT & Bóc băng câu trả lời dài (> 2 phút): giữ language='vi' chống dịch ép tiếng Việt sang tiếng Anh và tự động tắt vad_filter khi audio lớn")]
-    public async Task BilingualEntStt_AndLongAudioVadBypass_WorksAndEliminatesDoubleSttInMockExam()
+    [Fact(DisplayName = "47. STT tiếng Anh cho môn ENT và tự động tắt vad_filter khi audio lớn")]
+    public async Task EnglishEntStt_AndLongAudioVadBypass_UseExpectedWhisperSettings()
     {
         var config = BuildConfig(new Dictionary<string, string?>
         {
@@ -2023,13 +2023,13 @@ public class ResilientSpeechServicesTests
             var body = req.Content != null ? await req.Content.ReadAsStringAsync(ct) : string.Empty;
             capturedPayloads.Add(body);
 
-            // Lần 1: Môn ENT203 nói tiếng Việt kết hợp tiếng Anh -> language phải là "vi", task = "transcribe"
+            // Lần 1: Audio tiếng Anh của môn ENT203.
             if (callCount == 1)
             {
                 return new HttpResponseMessage(HttpStatusCode.OK)
                 {
                     Content = new StringContent(
-                        "{\"result\":{\"text\":\"Dạ theo em trong bức tranh này có một gia đình đang picnic ở park.\"}}",
+                        "{\"result\":{\"text\":\"A family is having a picnic in the park.\"}}",
                         Encoding.UTF8,
                         "application/json")
                 };
@@ -2047,13 +2047,13 @@ public class ResilientSpeechServicesTests
 
         var whisperService = new CloudflareWhisperService(new HttpClient(whisperHandler), config, CreateFastNoRetryPipeline());
 
-        // 1. Kiểm tra môn ENT (hint lang:en) vẫn dùng language = "vi" để nhận diện cả Tiếng Việt lẫn Tiếng Anh
-        using var entStream = new MemoryStream(Encoding.UTF8.GetBytes("ent-bilingual-voice-bytes"));
+        // 1. Môn ENT dùng language = "en".
+        using var entStream = new MemoryStream(Encoding.UTF8.GetBytes("ent-english-voice-bytes"));
         var entResult = await whisperService.TranscribeDetailedAsync(entStream, "ent.webm", "lang:en");
-        entResult.Text.Should().Be("Dạ theo em trong bức tranh này có một gia đình đang picnic ở park.");
+        entResult.Text.Should().Be("A family is having a picnic in the park.");
         using (var doc1 = System.Text.Json.JsonDocument.Parse(capturedPayloads[0]))
         {
-            doc1.RootElement.GetProperty("language").GetString().Should().Be("vi");
+            doc1.RootElement.GetProperty("language").GetString().Should().Be("en");
             doc1.RootElement.GetProperty("task").GetString().Should().Be("transcribe");
             doc1.RootElement.GetProperty("vad_filter").GetBoolean().Should().BeTrue();
         }
@@ -2143,14 +2143,14 @@ public class ResilientSpeechServicesTests
         isHallucination.Should().BeTrue();
     }
 
-    [Fact(DisplayName = "53. CloudflareWhisperService.DetectLanguage tự động nhận diện môn tiếng Anh ENTxxx và mặc định vi cho các môn khác")]
-    public void CloudflareWhisperService_DetectLanguage_IdentifiesEnglishSubjectsAndDefaultsToVietnamese()
+    [Fact(DisplayName = "53. Whisper chỉ chuyển sang tiếng Anh khi có gợi ý ngôn ngữ tường minh")]
+    public void CloudflareWhisperService_DetectLanguage_RequiresExplicitEnglishHint()
     {
-        CloudflareWhisperService.DetectLanguage("ENT001 - Speaking Part 2").Should().Be("en");
-        CloudflareWhisperService.DetectLanguage("ENT104").Should().Be("en");
+        CloudflareWhisperService.DetectLanguage("ENT001 - Speaking Part 2").Should().Be("vi");
+        CloudflareWhisperService.DetectLanguage("ENT104").Should().Be("vi");
         CloudflareWhisperService.DetectLanguage("DBI202 - Database Systems").Should().Be("vi");
         CloudflareWhisperService.DetectLanguage("CSD201").Should().Be("vi");
-        CloudflareWhisperService.DetectLanguage("lang:en").Should().Be("vi", "lang:en dùng chế độ song ngữ vi cho Whisper để nhận diện cả tiếng Việt và thuật ngữ");
+        CloudflareWhisperService.DetectLanguage("lang:en").Should().Be("en");
         CloudflareWhisperService.DetectLanguage(null).Should().Be("vi");
         CloudflareWhisperService.DetectLanguage("").Should().Be("vi");
     }

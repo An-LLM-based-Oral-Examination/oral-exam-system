@@ -53,7 +53,8 @@ public record StartMockExamResponse(
     int MaxDailyQuota,
     List<MockExamQuestionDto> Questions,
     int TranscriptBufferSeconds = 60,
-    int MaxFollowUps = 0
+    int MaxFollowUps = 0,
+    bool EnglishStt = false
 );
 
 /// <summary>
@@ -102,5 +103,6 @@ public record ResumeMockExamResponse(
     List<MockExamStoredAnswerDto> Answers,
     MockExamActiveFollowUpDto? ActiveFollowUp = null,
     int TranscriptBufferSeconds = 60,
-    int MaxFollowUps = 0
+    int MaxFollowUps = 0,
+    bool EnglishStt = false
 );

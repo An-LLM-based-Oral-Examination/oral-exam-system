@@ -28,6 +28,7 @@ public sealed class ResumeMockExamSessionQueryHandler(
         {
             var session = await context.MockExamSessions
                 .Include(s => s.Course)
+                    .ThenInclude(c => c.AcademicProgram)
                 .Include(s => s.ExamSet)
                     .ThenInclude(es => es!.Structure)
                 .Include(s => s.Answers)
@@ -302,7 +303,8 @@ public sealed class ResumeMockExamSessionQueryHandler(
             Answers: answeredDtos,
             ActiveFollowUp: activeFollowUp,
             TranscriptBufferSeconds: transcriptBufferSeconds,
-            MaxFollowUps: maxFollowUps
+            MaxFollowUps: maxFollowUps,
+            EnglishStt: SpeechCourseLanguage.UsesEnglishStt(course?.AcademicProgram?.Code)
         );
 
         return Result<ResumeMockExamResponse>.Success(response);

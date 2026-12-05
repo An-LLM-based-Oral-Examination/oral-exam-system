@@ -306,6 +306,7 @@ export interface BulkExamTicketImportCommitResult {
 }
 
 export interface WorkstationExamQuestion {
+  englishStt?: boolean
   questionId: string
   orderIndex: number
   title: string

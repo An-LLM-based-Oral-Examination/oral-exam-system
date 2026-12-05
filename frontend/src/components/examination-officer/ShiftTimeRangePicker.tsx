@@ -316,7 +316,7 @@ export function ShiftTimeRangePicker({
         </div>
 
         {summaryText ? (
-          <span className="inline-flex items-center gap-1.5 rounded-lg bg-[#f3f8fd] px-2.5 py-1 font-semibold text-[#0F2854]">
+          <span className="inline-flex items-center gap-1.5 rounded-lg border border-[#9EB7D2] bg-[#f3f8fd] px-2.5 py-1 font-semibold text-[#0F2854]">
             <CalendarClock className="size-3.5 text-[#1C4D8D]" aria-hidden="true" />
             {summaryText}
           </span>

@@ -13,6 +13,7 @@ import {
   VolumeX,
   X,
 } from 'lucide-react'
+import { ENGLISH_STT_HINT } from '@/lib/speechCourseLanguage'
 import { shouldIgnoreSpaceShortcut } from '@/lib/keyboardShortcuts'
 import {
   classifySegmentError,
@@ -36,6 +37,7 @@ import { AutoFitQuestionText } from '@/components/question/AutoFitQuestionText'
 import { QuestionImage } from '@/components/question/QuestionImage'
 import { useAudioRecorder } from '@/hooks/useAudioRecorder'
 import { MicrophoneRecoveryBanner } from '@/components/audio/MicrophoneRecoveryBanner'
+import { RecordingMicButton } from '@/components/audio/RecordingMicButton'
 import {
   getMockExamErrorDetail,
   getMockExamErrorStatus,
@@ -116,12 +118,14 @@ function difficultyLabel(difficulty: string) {
   return difficulty
 }
 
-/** Không ép lang:en để Gemini 3.5 Transcribe & Whisper nhận diện song ngữ Việt - Anh cho mọi môn học (kể cả ENT và SE). */
 function buildVocabularyHint(
   question: { title: string; content?: string },
   courseCode?: string | null,
   courseName?: string | null,
+  englishStt?: boolean,
 ): string | undefined {
+  if (englishStt) return ENGLISH_STT_HINT
+
   const parts = [
     courseCode?.trim(),
     courseName?.trim(),
@@ -280,6 +284,8 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
   }, [])
   const {
     isRecording,
+    inputLevel,
+    inputSpectrum,
     startRecording,
     stopRecording,
     error: recorderError,
@@ -290,6 +296,7 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
   } = useAudioRecorder({
     segmentDurationMs: 20_000,
     onSegment: handleRecorderSegment,
+    monitorInputLevel: true,
   })
   const [phase, setPhase] = useState<RoomPhase>('exam')
   const [questionIndex, setQuestionIndex] = useState(() => initialQuestionIndex(session))
@@ -631,9 +638,10 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
           { title: question.title, content: displayPrompt || question.content },
           session.courseCode,
           session.courseName,
+          session.englishStt,
         )
       : undefined
-  }, [displayPrompt, question, session.courseCode, session.courseName])
+  }, [displayPrompt, question, session.courseCode, session.courseName, session.englishStt])
 
   const toggleReadQuestion = useCallback(() => {
     if (!displayPrompt.trim()) return
@@ -1057,7 +1065,7 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
           blob,
           questionId,
           currentQuestion
-            ? buildVocabularyHint(currentQuestion, session.courseCode, session.courseName)
+            ? buildVocabularyHint(currentQuestion, session.courseCode, session.courseName, session.englishStt)
             : undefined,
         )
 
@@ -1136,6 +1144,7 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
       replacePlayback,
       session.courseCode,
       session.courseName,
+      session.englishStt,
       session.questions,
       transcribeAudioWithSegments,
       uploadAnswer,
@@ -1313,7 +1322,7 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
           blob,
           questionId,
           currentQuestion
-            ? buildVocabularyHint(currentQuestion, session.courseCode, session.courseName)
+            ? buildVocabularyHint(currentQuestion, session.courseCode, session.courseName, session.englishStt)
             : undefined,
         )
         const transcript = speech.transcript.trim()
@@ -1442,6 +1451,7 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
       navigate,
       session.courseCode,
       session.courseName,
+      session.englishStt,
       session.questions,
       session.sessionId,
       transcribeAudioWithSegments,
@@ -2247,36 +2257,19 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
                   )}
                   {isMicOpenForMain && (
                     <div className="flex flex-col items-center gap-2 pt-1">
-                      <button
-                        type="button"
-                        disabled={isSendingAnswer}
-                        aria-pressed={isRecording}
-                        aria-label={isRecording ? 'Dừng ghi âm' : 'Bắt đầu ghi âm'}
+                      <RecordingMicButton
+                        recording={isRecording}
+                        processing={isSendingAnswer}
+                        elapsedLabel={formatClock(recordingSeconds)}
+                        level={inputLevel}
+                        spectrum={inputSpectrum}
                         onClick={toggleRecording}
-                        className={cn(
-                          'flex size-[7.5rem] flex-col items-center justify-center gap-1 rounded-full border text-sm font-bold shadow-[0_12px_28px_rgba(28,77,141,0.16)] transition select-none disabled:opacity-60',
-                          isRecording
-                            ? 'border-[#881337] bg-[#b4233c] text-white shadow-[0_12px_28px_rgba(180,35,60,0.24)]'
-                            : 'border-[#7290B0] bg-[#F4FBFD] text-[#0F2854] hover:border-[#1C4D8D] hover:bg-[#BDE8F5]',
-                        )}
-                      >
-                        <Mic
-                          className={cn(
-                            'size-7',
-                            isRecording && 'animate-pulse motion-reduce:animate-none',
-                          )}
-                        />
-                        <span className="text-xs font-bold">
-                          {isRecording ? formatClock(recordingSeconds) : 'Ghi âm'}
-                        </span>
-                      </button>
-                      <p className="text-center text-sm font-bold text-[#0F2854]">
-                        {isRecording
-                          ? 'Nhấn để dừng ghi âm'
-                          : isSendingAnswer
-                            ? 'Đang nhận diện giọng nói…'
-                            : 'Ghi âm lại câu trả lời chính'}
-                      </p>
+                      />
+                      {!isSendingAnswer && (
+                        <p className="text-center text-sm font-bold text-[#0F2854]">
+                          {isRecording ? 'Nhấn để dừng ghi âm' : 'Ghi âm lại câu trả lời chính'}
+                        </p>
+                      )}
                       {!isRecording && !isSendingAnswer && (
                         <button
                           type="button"
@@ -2372,36 +2365,19 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
                           )}
                           {micOpen && (
                             <div className="flex flex-col items-center gap-2 pt-1">
-                              <button
-                                type="button"
-                                disabled={isSendingAnswer}
-                                aria-pressed={isRecording}
-                                aria-label={isRecording ? 'Dừng ghi âm' : 'Bắt đầu ghi âm'}
+                              <RecordingMicButton
+                                recording={isRecording}
+                                processing={isSendingAnswer}
+                                elapsedLabel={formatClock(recordingSeconds)}
+                                level={inputLevel}
+                                spectrum={inputSpectrum}
                                 onClick={toggleRecording}
-                                className={cn(
-                                  'flex size-[7.5rem] flex-col items-center justify-center gap-1 rounded-full border text-sm font-bold shadow-[0_12px_28px_rgba(28,77,141,0.16)] transition select-none disabled:opacity-60',
-                                  isRecording
-                                    ? 'border-[#881337] bg-[#b4233c] text-white shadow-[0_12px_28px_rgba(180,35,60,0.24)]'
-                                    : 'border-[#7290B0] bg-[#F4FBFD] text-[#0F2854] hover:border-[#1C4D8D] hover:bg-[#BDE8F5]',
-                                )}
-                              >
-                                <Mic
-                                  className={cn(
-                                    'size-7',
-                                    isRecording && 'animate-pulse motion-reduce:animate-none',
-                                  )}
-                                />
-                                <span className="text-xs font-bold">
-                                  {isRecording ? formatClock(recordingSeconds) : 'Ghi âm'}
-                                </span>
-                              </button>
-                              <p className="text-center text-sm font-bold text-[#0F2854]">
-                                {isRecording
-                                  ? 'Nhấn để dừng ghi âm'
-                                  : isSendingAnswer
-                                    ? 'Đang nhận diện câu trả lời phụ…'
-                                    : 'Ghi âm lại câu trả lời phụ'}
-                              </p>
+                              />
+                              {!isSendingAnswer && (
+                                <p className="text-center text-sm font-bold text-[#0F2854]">
+                                  {isRecording ? 'Nhấn để dừng ghi âm' : 'Ghi âm lại câu trả lời phụ'}
+                                </p>
+                              )}
                               {!isRecording && !isSendingAnswer && (
                                 <button
                                   type="button"
@@ -2506,32 +2482,19 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
                       )}
                     {isMicOpenForFollowUp(activeFollowUp.answerId) && (
                       <div className="flex flex-col items-center gap-2 pt-1">
-                        <button
-                          type="button"
-                          disabled={isSendingAnswer}
-                          aria-pressed={isRecording}
-                          aria-label={isRecording ? 'Dừng ghi âm' : 'Bắt đầu ghi âm'}
+                        <RecordingMicButton
+                          recording={isRecording}
+                          processing={isSendingAnswer}
+                          elapsedLabel={formatClock(recordingSeconds)}
+                          level={inputLevel}
+                          spectrum={inputSpectrum}
                           onClick={toggleRecording}
-                          className={cn(
-                            'flex size-[7.5rem] flex-col items-center justify-center gap-1 rounded-full border text-sm font-bold shadow-[0_12px_28px_rgba(28,77,141,0.16)] transition select-none disabled:opacity-60',
-                            isRecording
-                              ? 'border-[#881337] bg-[#b4233c] text-white shadow-[0_12px_28px_rgba(180,35,60,0.24)]'
-                              : 'border-[#7290B0] bg-[#F4FBFD] text-[#0F2854] hover:border-[#1C4D8D] hover:bg-[#BDE8F5]',
-                          )}
-                        >
-                          <Mic
-                            className={cn(
-                              'size-7',
-                              isRecording && 'animate-pulse motion-reduce:animate-none',
-                            )}
-                          />
-                          <span className="text-xs font-bold">
-                            {isRecording ? formatClock(recordingSeconds) : 'Ghi âm'}
-                          </span>
-                        </button>
-                        <p className="text-center text-sm font-bold text-[#0F2854]">
-                          {isRecording ? 'Nhấn để dừng ghi âm' : 'Ghi âm lại câu trả lời phụ'}
-                        </p>
+                        />
+                        {!isSendingAnswer && (
+                          <p className="text-center text-sm font-bold text-[#0F2854]">
+                            {isRecording ? 'Nhấn để dừng ghi âm' : 'Ghi âm lại câu trả lời phụ'}
+                          </p>
+                        )}
                         {!isRecording && !isSendingAnswer && (
                           <button
                             type="button"
@@ -2552,38 +2515,19 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
             {/* Lần ghi đầu (chưa có đáp án): mic dưới câu hỏi */}
             {showFirstPassMic && (
               <div className="flex flex-col items-center gap-2">
-                <button
-                  type="button"
-                  disabled={isSendingAnswer}
-                  aria-pressed={isRecording}
-                  aria-label={isRecording ? 'Dừng ghi âm' : 'Bắt đầu ghi âm'}
+                <RecordingMicButton
+                  recording={isRecording}
+                  processing={isSendingAnswer}
+                  elapsedLabel={formatClock(recordingSeconds)}
+                  level={inputLevel}
+                  spectrum={inputSpectrum}
                   onClick={toggleRecording}
-                  className={cn(
-                    'flex size-[7.5rem] flex-col items-center justify-center gap-1 rounded-full border text-sm font-bold shadow-[0_12px_28px_rgba(28,77,141,0.16)] transition select-none disabled:opacity-60',
-                    isRecording
-                      ? 'border-[#881337] bg-[#b4233c] text-white shadow-[0_12px_28px_rgba(180,35,60,0.24)]'
-                      : 'border-[#7290B0] bg-[#F4FBFD] text-[#0F2854] hover:border-[#1C4D8D] hover:bg-[#BDE8F5]',
-                  )}
-                >
-                  <Mic
-                    className={cn(
-                      'size-7',
-                      isRecording && 'animate-pulse motion-reduce:animate-none',
-                    )}
-                  />
-                  <span className="text-xs font-bold">
-                    {isRecording ? formatClock(recordingSeconds) : 'Ghi âm'}
-                  </span>
-                </button>
-                <p className="text-center text-sm font-bold text-[#0F2854]">
-                  {isRecording
-                    ? 'Nhấn để dừng ghi âm'
-                    : isSendingAnswer
-                      ? activeFollowUp
-                        ? 'Đang nhận diện câu trả lời phụ…'
-                        : 'Đang nhận diện giọng nói …'
-                      : 'Nhấn để bắt đầu ghi âm'}
-                </p>
+                />
+                {!isSendingAnswer && (
+                  <p className="text-center text-sm font-bold text-[#0F2854]">
+                    {isRecording ? 'Nhấn để dừng ghi âm' : 'Nhấn để bắt đầu ghi âm'}
+                  </p>
+                )}
                 <p className="text-center text-xs leading-relaxed text-[#1E3A5F]">
                   Nhấn nút hoặc phím{' '}
                   <kbd className="rounded bg-[#F4FBFD] px-1.5 py-0.5 font-bold text-[#0F2854]">
@@ -2670,28 +2614,14 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
                     )}
                   {isMicOpenForMain && (
                     <div className="flex flex-col items-center gap-2 pt-1">
-                      <button
-                        type="button"
-                        disabled={isSendingAnswer}
-                        aria-pressed={isRecording}
+                      <RecordingMicButton
+                        recording={isRecording}
+                        processing={isSendingAnswer}
+                        elapsedLabel={formatClock(recordingSeconds)}
+                        level={inputLevel}
+                        spectrum={inputSpectrum}
                         onClick={toggleRecording}
-                        className={cn(
-                          'flex size-[7.5rem] flex-col items-center justify-center gap-1 rounded-full border text-sm font-bold shadow-[0_12px_28px_rgba(28,77,141,0.16)] transition select-none disabled:opacity-60',
-                          isRecording
-                            ? 'border-[#881337] bg-[#b4233c] text-white shadow-[0_12px_28px_rgba(180,35,60,0.24)]'
-                            : 'border-[#7290B0] bg-[#F4FBFD] text-[#0F2854] hover:border-[#1C4D8D] hover:bg-[#BDE8F5]',
-                        )}
-                      >
-                        <Mic
-                          className={cn(
-                            'size-7',
-                            isRecording && 'animate-pulse motion-reduce:animate-none',
-                          )}
-                        />
-                        <span className="text-xs font-bold">
-                          {isRecording ? formatClock(recordingSeconds) : 'Ghi âm'}
-                        </span>
-                      </button>
+                      />
                       {!isRecording && !isSendingAnswer && (
                         <button
                           type="button"

@@ -1242,7 +1242,7 @@ function CreateShiftWizardContent({
                         {selectedCourse.courseCode} · {selectedCourse.courseName}
                       </strong>
                       {selectedCourseSessions.length > 0 ? (
-                        <span className="rounded-full bg-[#eef7fd] px-2.5 py-0.5 text-[11px] font-bold text-[#1C4D8D]">
+                        <span className="rounded-full border border-[#9EB7D2] bg-[#eef7fd] px-2.5 py-0.5 text-[11px] font-bold text-[#1C4D8D]">
                           {selectedCourseSessions.length} đợt thi đã mở
                         </span>
                       ) : null}
@@ -1330,7 +1330,7 @@ function CreateShiftWizardContent({
                         <div>
                           <div className="flex flex-wrap items-center gap-2">
                             <p className="font-bold text-[#0F2854]">Danh sách thí sinh dự thi</p>
-                            <span className="rounded-full bg-[#eef7fd] px-2 py-0.5 text-[10px] font-bold text-[#1C4D8D]">
+                            <span className="rounded-full border border-[#9EB7D2] bg-[#eef7fd] px-2 py-0.5 text-[10px] font-bold text-[#1C4D8D]">
                               Tùy chọn
                             </span>
                           </div>
@@ -1438,7 +1438,7 @@ function CreateShiftWizardContent({
               <div className="flex flex-wrap items-center gap-2">
                 <span className="font-black text-[#0F2854]">{selectedSemester?.code}</span>
                 <span>·</span>
-                <span className="rounded-full bg-[#eef7fd] px-2 py-0.5 font-bold text-[#1C4D8D]">
+                <span className="rounded-full border border-[#9EB7D2] bg-[#eef7fd] px-2 py-0.5 font-bold text-[#1C4D8D]">
                   {attemptLabel} · {waveBlockLabel}
                 </span>
                 <span>·</span>
@@ -1489,7 +1489,7 @@ function CreateShiftWizardContent({
                         <AlertCircle className="size-3.5 text-[#855209]" aria-hidden="true" />
                       )}
                       <span>{tabTitle}</span>
-                      <span className="rounded-full bg-[#eef6fd] px-1.5 py-0.5 text-[10px] font-bold text-[#1C4D8D]">
+                      <span className="rounded-full border border-[#9EB7D2] bg-[#eef6fd] px-1.5 py-0.5 text-[10px] font-bold text-[#1C4D8D]">
                         {shift.rooms.length} phòng · {analysis.seatsTotal} ghế
                       </span>
                     </button>

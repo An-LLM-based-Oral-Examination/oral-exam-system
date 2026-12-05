@@ -20,8 +20,9 @@ import {
 import { toast } from '@/components/common/toastStore'
 import { QuestionImage } from '@/components/question/QuestionImage'
 import { useAudioRecorder } from '@/hooks/useAudioRecorder'
-import { useSpeechRecognition } from '@/hooks/useSpeechRecognition'
 import { MicrophoneRecoveryBanner } from '@/components/audio/MicrophoneRecoveryBanner'
+import { RecordingMicButton } from '@/components/audio/RecordingMicButton'
+import { ENGLISH_STT_HINT } from '@/lib/speechCourseLanguage'
 import { shouldIgnoreSpaceShortcut } from '@/lib/keyboardShortcuts'
 import { scheduleUi } from '@/lib/scheduleUi'
 import {
@@ -34,7 +35,6 @@ import { userMessage } from '@/lib/userMessage'
 import { cn } from '@/lib/utils'
 import { inClassShiftService } from '@/services/inClassShift.service'
 import {
-  getSpeechRecognitionLangForCourse,
   getTtsVoiceForCourse,
   isSpeechPlaybackCancellation,
   playNaturalSpeech,
@@ -129,15 +129,6 @@ function isParticipationCompleted(status?: string | null) {
 
 const STOP_RECORDING_TIMEOUT_MS = 5_000
 
-function getLatestWebSpeechTranscript(speechNow: {
-  transcript: string
-  getCurrentTranscript?: () => string
-}) {
-  const live =
-    typeof speechNow.getCurrentTranscript === 'function' ? speechNow.getCurrentTranscript() : ''
-  return live.trim() ? live : speechNow.transcript
-}
-
 export function InClassExamSessionPage() {
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
@@ -189,7 +180,6 @@ export function InClassExamSessionPage() {
   } | null>(null)
   const [isTranscribing, setIsTranscribing] = useState(false)
   const [isStartingRecording, setIsStartingRecording] = useState(false)
-  const [speechFallbackActive, setSpeechFallbackActive] = useState(false)
   const segmentPromisesRef = useRef<Array<Promise<SttSegmentOutcome>>>([])
   const lastSegmentBlobRef = useRef<Blob | null>(null)
   const vocabularyHintRef = useRef('')
@@ -198,10 +188,6 @@ export function InClassExamSessionPage() {
   const stopTranscribePromiseRef = useRef<Promise<boolean> | null>(null)
   const recorderStartAttemptRef = useRef(0)
   const recordingGenerationRef = useRef(0)
-  const webSpeechActiveRef = useRef(false)
-  const webSpeechFlushedRef = useRef(false)
-  const webSpeechActiveTurnKeyRef = useRef('')
-  const manualEditSeqRef = useRef(0)
   const isMountedRef = useRef(true)
   const remoteCloseHandledRef = useRef(false)
   const handleRecorderSegment = useCallback((segmentBlob: Blob) => {
@@ -233,16 +219,13 @@ export function InClassExamSessionPage() {
       segmentPromisesRef.current.push(segmentPromise)
     }
   }, [])
-  const speech = useSpeechRecognition()
-  const recorder = useAudioRecorder({ segmentDurationMs: 20_000, onSegment: handleRecorderSegment })
+  const recorder = useAudioRecorder({ segmentDurationMs: 20_000, onSegment: handleRecorderSegment, monitorInputLevel: true })
   const transcriptAreaRef = useRef<HTMLTextAreaElement | null>(null)
   const settingsRef = useRef<HTMLDivElement | null>(null)
   const endedRef = useRef(false)
   const shiftRef = useRef(shift)
   const startedAtRef = useRef(startedAt)
-  const speechRef = useRef(speech)
   const recorderRef = useRef(recorder)
-  const useRecorderFallbackRef = useRef(!speech.isSupported)
   const draftsRef = useRef(drafts)
   const submittedRef = useRef(submitted)
   const questionsRef = useRef(questions)
@@ -256,7 +239,6 @@ export function InClassExamSessionPage() {
       isMountedRef.current = false
       recorderStartAttemptRef.current += 1
       recordingGenerationRef.current += 1
-      webSpeechActiveRef.current = false
     }
   }, [])
 
@@ -278,16 +260,16 @@ export function InClassExamSessionPage() {
       ? currentTurn.followUpPrompt
       : question?.content || question?.title || ''
   const isUrgent = secondsLeft <= 60
-  const useRecorderFallback = !speech.isSupported || speechFallbackActive
-  const isRecordingNow = useRecorderFallback ? recorder.isRecording : speech.isListening
+  const isRecordingNow = recorder.isRecording
   const isInteractionLocked = isRecordingNow || isStartingRecording || isTranscribing || busy
-  const hasTranscript = Boolean(draft.trim()) || Boolean(turnKey && submitted[turnKey])
-  const showTranscript = !isRecordingNow && hasTranscript
+  const hasTranscript = Boolean(turnKey && (Object.hasOwn(drafts, turnKey) || submitted[turnKey]))
+  const showTranscript = hasTranscript && !isRecordingNow && !isTranscribing && !reRecording
   const showFirstMic =
     Boolean(question) &&
     !submitted[turnKey] &&
     !reRecording &&
     (isRecordingNow || isTranscribing || !hasTranscript)
+
 
   const leaveWithMessage = useCallback(
     (message: string, finishedShiftId?: string) => {
@@ -352,25 +334,9 @@ export function InClassExamSessionPage() {
     [shift],
   )
 
-  const getActiveTurnKey = useCallback(() => {
-    const currentQuestion = questionsRef.current[questionIndexRef.current]
-    if (!currentQuestion) return ''
-    const turn = followUpTurnsRef.current[currentQuestion.questionId]
-    return getTurnKey(currentQuestion.questionId, turn?.followUpIndex ?? 0)
-  }, [])
-
   const collectPendingAnswers = useCallback(() => {
     const pendingDrafts = { ...draftsRef.current }
-    const speechNow = speechRef.current
     const currentQuestion = questionsRef.current[questionIndexRef.current]
-    if (!useRecorderFallbackRef.current && speechNow.isListening && currentQuestion) {
-      const liveTranscript = getLatestWebSpeechTranscript(speechNow)
-      if (liveTranscript.trim()) {
-        const turn = followUpTurnsRef.current[currentQuestion.questionId]
-        const key = getTurnKey(currentQuestion.questionId, turn?.followUpIndex ?? 0)
-        pendingDrafts[key] = liveTranscript
-      }
-    }
     draftsRef.current = pendingDrafts
 
     const pendingMainAnswers: PendingAnswer[] = questionsRef.current
@@ -409,16 +375,6 @@ export function InClassExamSessionPage() {
   const persistDrafts = useCallback(() => {
     if (!shift || endedRef.current) return
     const pendingDrafts = { ...draftsRef.current }
-    const speechNow = speechRef.current
-    const currentQuestion = questionsRef.current[questionIndexRef.current]
-    if (!useRecorderFallbackRef.current && speechNow.isListening && currentQuestion) {
-      const liveTranscript = getLatestWebSpeechTranscript(speechNow)
-      if (liveTranscript.trim()) {
-        const turn = followUpTurnsRef.current[currentQuestion.questionId]
-        const key = getTurnKey(currentQuestion.questionId, turn?.followUpIndex ?? 0)
-        pendingDrafts[key] = liveTranscript
-      }
-    }
     saveInClassExamDrafts(shift.id, {
       drafts: pendingDrafts,
       submittedKeys: submittedRef.current,
@@ -530,7 +486,7 @@ export function InClassExamSessionPage() {
     [],
   )
 
-  const startRecorderFallback = useCallback(async () => {
+  const startAnswerRecording = useCallback(async () => {
     if (recordingActionInFlightRef.current) return
     const attemptId = ++recorderStartAttemptRef.current
     const generation = ++recordingGenerationRef.current
@@ -563,7 +519,7 @@ export function InClassExamSessionPage() {
     }
   }, [])
 
-  const stopAndTranscribeFallback = useCallback(() => {
+  const stopAndTranscribeRecording = useCallback(() => {
     if (stopTranscribePromiseRef.current) return stopTranscribePromiseRef.current
     if (recordingActionInFlightRef.current) return Promise.resolve(false)
     const targetShift = shiftRef.current
@@ -665,49 +621,11 @@ export function InClassExamSessionPage() {
     return task
   }, [transcribeAudioWithSegments])
 
-  const startWebSpeechListening = useCallback(
-    (lang: string) => {
-      webSpeechFlushedRef.current = false
-      webSpeechActiveRef.current = true
-      webSpeechActiveTurnKeyRef.current = getActiveTurnKey()
-      speechRef.current.startListening(lang)
-    },
-    [getActiveTurnKey],
-  )
-
-  const stopWebSpeechAndCommit = useCallback(() => {
-    const speechNow = speechRef.current
-    const activeKey = webSpeechActiveTurnKeyRef.current || getActiveTurnKey()
-    const liveTranscript = getLatestWebSpeechTranscript(speechNow)
-    if (!useRecorderFallbackRef.current && activeKey && liveTranscript.trim()) {
-      const nextDrafts = { ...draftsRef.current, [activeKey]: liveTranscript }
-      draftsRef.current = nextDrafts
-      setDrafts(nextDrafts)
-    }
-    const wasActive = speechNow.isListening || webSpeechActiveRef.current
-    webSpeechFlushedRef.current = true
-    webSpeechActiveRef.current = false
-    webSpeechActiveTurnKeyRef.current = ''
-    if (wasActive) {
-      speechNow.stopListening()
-    }
-    speechNow.resetTranscript()
-  }, [getActiveTurnKey])
-
   const cancelActiveRecorder = useCallback(() => {
     recorderStartAttemptRef.current += 1
     recordingGenerationRef.current += 1
     if (recorderRef.current.isRecording) {
       recorderRef.current.cancelRecording()
-    }
-    if (!useRecorderFallbackRef.current) {
-      webSpeechFlushedRef.current = true
-      webSpeechActiveTurnKeyRef.current = ''
-      if (speechRef.current.isListening || webSpeechActiveRef.current) {
-        webSpeechActiveRef.current = false
-        speechRef.current.stopListening()
-      }
-      speechRef.current.resetTranscript()
     }
     segmentPromisesRef.current = []
     lastSegmentBlobRef.current = null
@@ -718,28 +636,20 @@ export function InClassExamSessionPage() {
     const activeShift = shiftRef.current
     if (!activeShift) return false
     stopReadingQuestion()
-    const speechNow = speechRef.current
-    if (useRecorderFallbackRef.current) {
-      if (stopTranscribePromiseRef.current) {
-        try {
-          await stopTranscribePromiseRef.current
-        } catch {
-          // Không chặn nộp bài khi hết giờ nếu bóc băng cuối ca gặp lỗi.
-        }
-      } else if (recorderRef.current.isRecording) {
-        try {
-          await stopAndTranscribeFallback()
-        } catch {
-          // Không chặn nộp bài khi hết giờ nếu bóc băng cuối ca gặp lỗi.
-        }
-      } else {
-        cancelActiveRecorder()
+    if (stopTranscribePromiseRef.current) {
+      try {
+        await stopTranscribePromiseRef.current
+      } catch {
+        // Không chặn nộp bài khi hết giờ nếu bóc băng cuối ca gặp lỗi.
       }
-    } else if (speechNow.isListening || webSpeechActiveRef.current) {
-      stopWebSpeechAndCommit()
+    } else if (recorderRef.current.isRecording) {
+      try {
+        await stopAndTranscribeRecording()
+      } catch {
+        // Không chặn nộp bài khi hết giờ nếu bóc băng cuối ca gặp lỗi.
+      }
     } else {
-      webSpeechActiveTurnKeyRef.current = ''
-      speechNow.resetTranscript()
+      cancelActiveRecorder()
     }
     const answers = collectPendingAnswers()
     for (const item of answers) {
@@ -786,9 +696,8 @@ export function InClassExamSessionPage() {
   }, [
     cancelActiveRecorder,
     collectPendingAnswers,
-    stopAndTranscribeFallback,
+    stopAndTranscribeRecording,
     stopReadingQuestion,
-    stopWebSpeechAndCommit,
   ])
 
   const flushPendingDraftsBestEffort = useCallback(
@@ -820,28 +729,20 @@ export function InClassExamSessionPage() {
       }
 
       stopReadingQuestion()
-      const speechNow = speechRef.current
-      if (useRecorderFallbackRef.current) {
-        if (stopTranscribePromiseRef.current) {
-          try {
-            await stopTranscribePromiseRef.current
-          } catch {
-            // Giữ các bản nháp còn lại nếu quá trình dừng ghi âm gặp lỗi.
-          }
-        } else if (recorderRef.current.isRecording) {
-          try {
-            await stopAndTranscribeFallback()
-          } catch {
-            // Giữ các bản nháp còn lại nếu quá trình dừng ghi âm gặp lỗi.
-          }
-        } else {
-          cancelActiveRecorder()
+      if (stopTranscribePromiseRef.current) {
+        try {
+          await stopTranscribePromiseRef.current
+        } catch {
+          // Giữ các bản nháp còn lại nếu quá trình dừng ghi âm gặp lỗi.
         }
-      } else if (speechNow.isListening || webSpeechActiveRef.current) {
-        stopWebSpeechAndCommit()
+      } else if (recorderRef.current.isRecording) {
+        try {
+          await stopAndTranscribeRecording()
+        } catch {
+          // Giữ các bản nháp còn lại nếu quá trình dừng ghi âm gặp lỗi.
+        }
       } else {
-        webSpeechActiveTurnKeyRef.current = ''
-        speechNow.resetTranscript()
+        cancelActiveRecorder()
       }
 
       const pending = collectPendingAnswers()
@@ -903,9 +804,8 @@ export function InClassExamSessionPage() {
     [
       cancelActiveRecorder,
       collectPendingAnswers,
-      stopAndTranscribeFallback,
+      stopAndTranscribeRecording,
       stopReadingQuestion,
-      stopWebSpeechAndCommit,
     ],
   )
 
@@ -1151,9 +1051,7 @@ export function InClassExamSessionPage() {
   useEffect(() => {
     shiftRef.current = shift
     startedAtRef.current = startedAt
-    speechRef.current = speech
     recorderRef.current = recorder
-    useRecorderFallbackRef.current = useRecorderFallback
     draftsRef.current = drafts
     submittedRef.current = submitted
     questionsRef.current = questions
@@ -1162,20 +1060,13 @@ export function InClassExamSessionPage() {
     endExamRef.current = endExam
     submitExamForGradingRef.current = submitExamForGrading
     persistDraftsRef.current = persistDrafts
-    vocabularyHintRef.current = [shift?.courseCode, shift?.className, question?.title, activePromptText]
-      .filter((item): item is string => Boolean(item && item.trim()))
-      .join(' - ')
-      .slice(0, 320)
+    vocabularyHintRef.current = shift?.englishStt
+      ? ENGLISH_STT_HINT
+      : [shift?.courseCode, shift?.className, question?.title, activePromptText]
+          .filter((item): item is string => Boolean(item && item.trim()))
+          .join(' - ')
+          .slice(0, 320)
   })
-
-  useEffect(() => {
-    if (!speech.isSupported) return
-    if (speech.error !== 'network' && speech.error !== 'service-not-allowed') return
-    const timer = window.setTimeout(() => {
-      setSpeechFallbackActive(true)
-    }, 0)
-    return () => window.clearTimeout(timer)
-  }, [speech.error, speech.isSupported])
 
   const shiftId = shift?.id
 
@@ -1336,61 +1227,6 @@ export function InClassExamSessionPage() {
   }, [isRecordingNow])
 
   useEffect(() => {
-    if (useRecorderFallback || !speech.isListening || !turnKey) return
-    const latestTranscript = speech.transcript
-    if (!latestTranscript.trim()) return
-    const targetKey = webSpeechActiveTurnKeyRef.current || turnKey
-    const editSeq = manualEditSeqRef.current
-    const timer = window.setTimeout(() => {
-      if (manualEditSeqRef.current !== editSeq) return
-      draftsRef.current = { ...draftsRef.current, [targetKey]: latestTranscript }
-      setDrafts((current) => ({ ...current, [targetKey]: latestTranscript }))
-    }, 0)
-    return () => window.clearTimeout(timer)
-  }, [speech.isListening, speech.transcript, turnKey, useRecorderFallback])
-
-  const wasListeningRef = useRef(false)
-  useEffect(() => {
-    if (useRecorderFallback) {
-      wasListeningRef.current = false
-      return
-    }
-    const shouldExitReRecording = wasListeningRef.current && !speech.isListening
-    wasListeningRef.current = speech.isListening
-    if (!shouldExitReRecording) return
-
-    webSpeechActiveRef.current = false
-    const speechNow = speechRef.current
-    const latestTranscript = getLatestWebSpeechTranscript(speechNow)
-    const targetKey = webSpeechActiveTurnKeyRef.current || getActiveTurnKey()
-    const shouldFlushFinalTranscript =
-      !webSpeechFlushedRef.current && Boolean(targetKey) && Boolean(latestTranscript.trim())
-    if (shouldFlushFinalTranscript) {
-      draftsRef.current = { ...draftsRef.current, [targetKey]: latestTranscript }
-    }
-    webSpeechFlushedRef.current = true
-    webSpeechActiveTurnKeyRef.current = ''
-    speechNow.resetTranscript()
-
-    const editSeq = manualEditSeqRef.current
-    const timer = window.setTimeout(() => {
-      if (shouldFlushFinalTranscript && manualEditSeqRef.current === editSeq) {
-        setDrafts((current) => ({ ...current, [targetKey]: latestTranscript }))
-      }
-      setReRecording(false)
-    }, 0)
-    return () => window.clearTimeout(timer)
-  }, [getActiveTurnKey, speech.isListening, useRecorderFallback])
-
-  useEffect(() => {
-    if (useRecorderFallbackRef.current) return
-    if (!speechRef.current.isListening && !webSpeechActiveRef.current) {
-      webSpeechActiveTurnKeyRef.current = ''
-      speechRef.current.resetTranscript()
-    }
-  }, [turnKey])
-
-  useEffect(() => {
     if (!question || !autoRead) return
     const text = activePromptText
     const timer = window.setTimeout(() => startReadingQuestion(text), 0)
@@ -1424,29 +1260,18 @@ export function InClassExamSessionPage() {
       event.preventDefault()
       if (busy || isStartingRecording || isTranscribing || !question || submitted[turnKey]) return
       if (isRecordingNow) {
-        if (useRecorderFallback) {
-          void stopAndTranscribeFallback()
-        } else {
-          stopWebSpeechAndCommit()
-        }
+        void stopAndTranscribeRecording()
         return
       }
       if (!showFirstMic && hasTranscript && !reRecording) {
         setReRecording(true)
         return
       }
-      if (useRecorderFallback) {
-        void startRecorderFallback()
-        return
-      }
-      startWebSpeechListening(
-        getSpeechRecognitionLangForCourse(shift.courseCode, shift.className, activePromptText),
-      )
+      void startAnswerRecording()
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [
-    activePromptText,
     blocker.state,
     busy,
     confirmSubmit,
@@ -1460,13 +1285,10 @@ export function InClassExamSessionPage() {
     settingsOpen,
     shift,
     showFirstMic,
-    startRecorderFallback,
-    startWebSpeechListening,
-    stopAndTranscribeFallback,
-    stopWebSpeechAndCommit,
+    startAnswerRecording,
+    stopAndTranscribeRecording,
     submitted,
     turnKey,
-    useRecorderFallback,
   ])
 
   const toggleReadQuestion = () => {
@@ -1482,21 +1304,11 @@ export function InClassExamSessionPage() {
     if (!shift || !question || submitted[turnKey] || busy || isStartingRecording || isTranscribing) return
     setAnswerError('')
     setSegmentWarning('')
-    if (useRecorderFallback) {
-      if (recorder.isRecording) {
-        void stopAndTranscribeFallback()
-      } else {
-        void startRecorderFallback()
-      }
-      return
+    if (recorder.isRecording) {
+      void stopAndTranscribeRecording()
+    } else {
+      void startAnswerRecording()
     }
-    if (speech.isListening) {
-      stopWebSpeechAndCommit()
-      return
-    }
-    startWebSpeechListening(
-      getSpeechRecognitionLangForCourse(shift.courseCode, shift.className, activePromptText),
-    )
   }
 
   const beginReRecord = () => {
@@ -1517,13 +1329,7 @@ export function InClassExamSessionPage() {
     if (!shift || !question || submitted[turnKey]) return 'DONE'
     const transcript = (drafts[turnKey] ?? '').trim()
     if (!transcript) return 'FAILED'
-    if (useRecorderFallback) {
-      cancelActiveRecorder()
-    } else if (speech.isListening || webSpeechActiveRef.current) {
-      stopWebSpeechAndCommit()
-    } else {
-      speech.resetTranscript()
-    }
+    cancelActiveRecorder()
     setBusy(true)
     setAnswerError('')
     try {
@@ -1555,10 +1361,6 @@ export function InClassExamSessionPage() {
           const nextFu = await inClassShiftService.requestNextFollowUp(shift.id, response.submissionId)
           if (nextFu.hasMoreFollowUp && nextFu.followUpPrompt) {
             recordingGenerationRef.current += 1
-            webSpeechActiveTurnKeyRef.current = ''
-            if (!useRecorderFallbackRef.current) {
-              speechRef.current.resetTranscript()
-            }
             setFollowUpTurns((current) => ({
               ...current,
               [question.questionId]: {
@@ -1830,66 +1632,63 @@ export function InClassExamSessionPage() {
 
               {showFirstMic && (
                 <div className="flex flex-col items-center gap-2 py-1">
-                  <button
-                    type="button"
+                  <RecordingMicButton
+                    recording={isRecordingNow}
+                    processing={isTranscribing}
+                    elapsedLabel={formatClock(recordingSeconds)}
+                    level={recorder.inputLevel}
+                    spectrum={recorder.inputSpectrum}
                     disabled={busy || isStartingRecording || isTranscribing || (!isRecordingNow && secondsLeft <= 0)}
-                    aria-pressed={isRecordingNow}
-                    aria-label={isRecordingNow ? 'Dừng ghi âm' : 'Bắt đầu ghi âm'}
                     onClick={toggleRecording}
-                    className={cn(
-                      'flex size-[7.5rem] flex-col items-center justify-center gap-1 rounded-full border text-sm font-bold shadow-[0_12px_28px_rgba(28,77,141,0.16)] transition select-none disabled:opacity-60',
-                      isRecordingNow
-                        ? 'border-[#881337] bg-[#b4233c] text-white shadow-[0_12px_28px_rgba(180,35,60,0.24)]'
-                        : 'border-[#7290B0] bg-[#F4FBFD] text-[#0F2854] hover:border-[#1C4D8D] hover:bg-[#BDE8F5]',
-                    )}
-                  >
-                    <Mic className={cn('size-7', isRecordingNow && 'animate-pulse motion-reduce:animate-none')} />
-                    <span className="text-xs font-bold">
-                      {isRecordingNow ? formatClock(recordingSeconds) : 'Ghi âm'}
-                    </span>
-                  </button>
-                  <p className="text-center text-sm font-bold text-[#0F2854]">
-                    {isTranscribing
-                      ? 'Đang nhận diện giọng nói...'
-                      : isRecordingNow
+                  />
+                  {!isTranscribing && (
+                    <p className="text-center text-sm font-bold text-[#0F2854]">
+                      {isRecordingNow
                         ? 'Nhấn để dừng ghi âm'
                         : currentTurn.followUpIndex > 0
                           ? `Nhấn để ghi âm câu trả lời phụ #${currentTurn.followUpIndex}`
                           : 'Nhấn để bắt đầu ghi âm'}
-                  </p>
+                    </p>
+                  )}
                   {!isRecordingNow && !isTranscribing && (
                     <p className="text-center text-xs leading-relaxed text-[#1E3A5F]">
                       Nhấn nút hoặc phím{' '}
                       <kbd className="rounded bg-[#F4FBFD] px-1.5 py-0.5 font-bold text-[#0F2854]">Space</kbd>{' '}
-                      để bật/tắt. Dừng để xem nội dung đã ghi.
+                      để bật/tắt. Dừng ghi âm để hệ thống nhận diện giọng nói.
                     </p>
                   )}
                 </div>
               )}
 
-              {(showTranscript || reRecording || useRecorderFallback) && (
+              <span role="status" className="sr-only">
+                {isTranscribing ? 'Đang nhận diện giọng nói' : ''}
+              </span>
+
+              {showTranscript && (
                 <div className="flex flex-col gap-2">
-                  <label htmlFor="in-class-transcript" className="text-sm font-semibold text-[#0F2854]">
-                    {currentTurn.followUpIndex > 0
-                      ? `Nội dung câu trả lời phụ #${currentTurn.followUpIndex}`
-                      : 'Nội dung trả lời để kiểm tra và chỉnh sửa'}
-                  </label>
-                  <p className="text-xs leading-relaxed text-[#1E3A5F]">
-                    Nội dung chỉnh sửa được lưu khi chuyển câu hoặc nộp bài.
-                  </p>
-                  {isTranscribing && (
-                    <div
-                      role="status"
-                      aria-live="polite"
-                      className="flex items-center gap-2 text-xs font-semibold text-[#1C4D8D]"
-                    >
-                      <LoaderCircle className="size-4 animate-spin motion-reduce:animate-none" />
-                      <span>Đang nhận diện giọng nói...</span>
-                    </div>
-                  )}
-                  {(showTranscript || reRecording || useRecorderFallback) && (
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label htmlFor="in-class-transcript" className="text-sm font-semibold text-[#0F2854]">
+                      {currentTurn.followUpIndex > 0
+                        ? `Nội dung câu trả lời phụ #${currentTurn.followUpIndex}`
+                        : 'Nội dung trả lời để kiểm tra và chỉnh sửa'}
+                    </label>
+                    {!submitted[turnKey] &&
+                      secondsLeft > 0 && (
+                        <button
+                          type="button"
+                          data-space-ignore="true"
+                          onClick={beginReRecord}
+                          disabled={busy || isStartingRecording || isTranscribing}
+                          className="ml-auto inline-flex min-h-10 w-fit shrink-0 items-center gap-2 rounded-xl border border-[#4988C4] bg-white px-3.5 text-sm font-bold text-[#1C4D8D] transition hover:-translate-y-0.5 hover:border-[#1C4D8D] hover:bg-[#E7F3FB] hover:shadow-[0_8px_16px_rgba(15,40,84,0.14)] disabled:opacity-50 motion-reduce:transform-none"
+                        >
+                          <Mic className="size-4" aria-hidden="true" />
+                          Ghi âm lại
+                        </button>
+                      )}
+                  </div>
                     <textarea
                       id="in-class-transcript"
+                      aria-describedby="in-class-transcript-hint"
                       ref={transcriptAreaRef}
                       data-transcript-fit
                       data-space-ignore="true"
@@ -1907,68 +1706,40 @@ export function InClassExamSessionPage() {
                       onChange={(event) => {
                         fitTranscriptTextarea(event.currentTarget)
                         const nextValue = event.target.value
-                        manualEditSeqRef.current += 1
                         const nextDrafts = { ...draftsRef.current, [turnKey]: nextValue }
                         draftsRef.current = nextDrafts
                         setDrafts(nextDrafts)
                       }}
                       className="min-h-10 w-full resize-none rounded-2xl border border-[#4988C4] bg-white px-3.5 py-2 text-sm leading-relaxed text-[#0F2854] outline-none focus:ring-2 focus:ring-[#4988C4]/30 disabled:opacity-60"
                     />
-                  )}
 
-                  {showTranscript &&
-                    !reRecording &&
-                    !submitted[turnKey] &&
-                    secondsLeft > 0 && (
-                      <button
-                        type="button"
-                        data-space-ignore="true"
-                        onClick={beginReRecord}
-                        disabled={busy || isStartingRecording || isTranscribing}
-                        className="inline-flex min-h-10 w-fit items-center gap-2 rounded-xl border border-[#4988C4] bg-white px-3.5 text-sm font-bold text-[#1C4D8D] transition hover:-translate-y-0.5 hover:border-[#1C4D8D] hover:bg-[#E7F3FB] hover:shadow-[0_8px_16px_rgba(15,40,84,0.14)] disabled:opacity-50 motion-reduce:transform-none"
-                      >
-                        <Mic className="size-4" />
-                        Ghi âm lại câu trả lời
-                      </button>
-                    )}
+                  <p id="in-class-transcript-hint" className="text-xs leading-relaxed text-[#1E3A5F]">
+                    Nội dung chỉnh sửa được lưu khi chuyển câu hoặc nộp bài.
+                  </p>
+                </div>
+              )}
 
                   {reRecording && (
                     <div className="flex flex-col items-center gap-2 pt-1">
-                      <button
-                        type="button"
+                      <RecordingMicButton
+                        recording={isRecordingNow}
+                        processing={isTranscribing}
+                        elapsedLabel={formatClock(recordingSeconds)}
+                        level={recorder.inputLevel}
+                        spectrum={recorder.inputSpectrum}
                         disabled={
                           busy ||
                           isStartingRecording ||
                           isTranscribing ||
                           (!isRecordingNow && secondsLeft <= 0)
                         }
-                        aria-pressed={isRecordingNow}
-                        aria-label={isRecordingNow ? 'Dừng ghi âm' : 'Bắt đầu ghi âm'}
                         onClick={toggleRecording}
-                        className={cn(
-                          'flex size-[7.5rem] flex-col items-center justify-center gap-1 rounded-full border text-sm font-bold shadow-[0_12px_28px_rgba(28,77,141,0.16)] transition select-none disabled:opacity-60',
-                          isRecordingNow
-                            ? 'border-[#881337] bg-[#b4233c] text-white shadow-[0_12px_28px_rgba(180,35,60,0.24)]'
-                            : 'border-[#7290B0] bg-[#F4FBFD] text-[#0F2854] hover:border-[#1C4D8D] hover:bg-[#BDE8F5]',
-                        )}
-                      >
-                        <Mic
-                          className={cn(
-                            'size-7',
-                            isRecordingNow && 'animate-pulse motion-reduce:animate-none',
-                          )}
-                        />
-                        <span className="text-xs font-bold">
-                          {isRecordingNow ? formatClock(recordingSeconds) : 'Ghi âm'}
-                        </span>
-                      </button>
-                      <p className="text-center text-sm font-bold text-[#0F2854]">
-                        {isTranscribing
-                          ? 'Đang nhận diện giọng nói...'
-                          : isRecordingNow
-                            ? 'Nhấn để dừng ghi âm'
-                            : 'Ghi âm lại câu trả lời'}
-                      </p>
+                      />
+                      {!isTranscribing && (
+                        <p className="text-center text-sm font-bold text-[#0F2854]">
+                          {isRecordingNow ? 'Nhấn để dừng ghi âm' : 'Ghi âm lại câu trả lời'}
+                        </p>
+                      )}
                       {!isRecordingNow && !isTranscribing && (
                         <button
                           type="button"
@@ -1981,8 +1752,6 @@ export function InClassExamSessionPage() {
                       )}
                     </div>
                   )}
-                </div>
-              )}
 
               {segmentWarning && (
                 <div
@@ -1995,23 +1764,15 @@ export function InClassExamSessionPage() {
                 </div>
               )}
               <MicrophoneRecoveryBanner
-                issue={useRecorderFallback ? recorder.micIssue : speech.micIssue}
-                connectionState={
-                  useRecorderFallback ? recorder.connectionState : speech.connectionState
-                }
-                deviceLabel={useRecorderFallback ? recorder.activeDeviceLabel : undefined}
+                issue={recorder.micIssue}
+                connectionState={recorder.connectionState}
+                deviceLabel={recorder.activeDeviceLabel}
                 preserveWorkNotice
-                onRetry={async () => {
-                  if (useRecorderFallback) {
-                    return recorder.reconnectMicrophone()
-                  }
-                  await speech.reconnectListening()
-                  return true
-                }}
+                onRetry={recorder.reconnectMicrophone}
               />
-              {(answerError || (useRecorderFallback ? recorder.error : speech.error)) && (
+              {(answerError || recorder.error) && (
                 <p className="text-sm leading-relaxed text-[#9f1239]">
-                  {answerError || (useRecorderFallback ? recorder.error : speech.error)}
+                  {answerError || recorder.error}
                 </p>
               )}
 

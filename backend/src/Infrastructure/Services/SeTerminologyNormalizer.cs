@@ -1,5 +1,6 @@
 using System;
 using System.Text.RegularExpressions;
+using OralExamination.Application.Common.Models;
 
 namespace OralExamination.Infrastructure.Services;
 
@@ -100,12 +101,13 @@ public static class SeTerminologyNormalizer
         TimeSpan.FromMilliseconds(100));
 
     public static bool IsEnglishCourseHint(string? vocabularyHint) =>
-        !string.IsNullOrWhiteSpace(vocabularyHint) && EnglishSubjectCodeRegex.IsMatch(vocabularyHint);
+        !string.IsNullOrWhiteSpace(vocabularyHint) &&
+        (string.Equals(vocabularyHint.Trim(), SpeechCourseLanguage.EnglishHint, StringComparison.OrdinalIgnoreCase) ||
+         EnglishSubjectCodeRegex.IsMatch(vocabularyHint));
 
     public static System.Collections.Generic.IReadOnlyList<string> BuildCustomVocabularyList(string? vocabularyHint, int maxTerms = 100)
     {
         if (string.IsNullOrWhiteSpace(vocabularyHint) ||
-            string.Equals(vocabularyHint.Trim(), "lang:en", StringComparison.OrdinalIgnoreCase) ||
             IsEnglishCourseHint(vocabularyHint))
         {
             return Array.Empty<string>();
@@ -354,7 +356,7 @@ public static class SeTerminologyNormalizer
         }
 
         var trimmed = vocabularyHint.Trim();
-        if (string.Equals(trimmed, "lang:en", StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(trimmed, SpeechCourseLanguage.EnglishHint, StringComparison.OrdinalIgnoreCase))
         {
             return string.Empty;
         }

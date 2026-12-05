@@ -517,7 +517,7 @@ describe('InClassExamSessionPage M3 UX hardening', () => {
     expect(
       await screen.findByText('Hãy cho một ví dụ áp dụng phân vùng tương đương cho tuổi từ 18–60?'),
     ).toBeInTheDocument()
-    const fuTextarea = screen.getByLabelText(/Nội dung câu trả lời phụ #1/i) as HTMLTextAreaElement
-    expect(fuTextarea.disabled).toBe(false)
+    expect(screen.queryByLabelText(/Nội dung câu trả lời phụ #1/i)).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Bắt đầu ghi âm' })).toBeEnabled()
   })
 })

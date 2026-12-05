@@ -452,6 +452,7 @@ function normalizeWorkstationQuestion(value: unknown): WorkstationExamQuestion {
     difficulty: requiredString(record, 'difficulty', 'Câu hỏi thi thật thiếu độ khó.'),
     imageUrl: readNullableString(record, 'imageUrl'),
     imageDescription: readNullableString(record, 'imageDescription', 'imageAlt'),
+    englishStt: record.englishStt === true,
   }
 }
 

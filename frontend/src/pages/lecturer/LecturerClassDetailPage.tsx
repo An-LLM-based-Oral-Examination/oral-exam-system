@@ -189,7 +189,7 @@ export function LecturerClassDetailPage() {
       {detail ? (
         <>
           <section className={cn(ds.section, 'overflow-hidden')}>
-            <div className={cn(ds.sectionHeader, 'space-y-3')}>
+            <div className={cn(ds.sectionHeader, 'space-y-3 p-5 sm:p-5')}>
               <div className={ds.sectionHeading}>
                 <div className={ds.sectionTitleRow}>
                   <span className={ds.sectionIconWrap}>
@@ -400,7 +400,7 @@ function StudentRoster({
         title="Danh sách sinh viên"
         badge={`${students.length} sinh viên`}
         hint="Sinh viên đang tham gia lớp này"
-        className="flex-row flex-wrap items-center justify-between"
+        className="flex-row flex-wrap items-center justify-between p-5 sm:p-5"
         action={
           <div className="flex flex-wrap items-center gap-2">
           <label className={cn('relative', ds.searchControl)}>
@@ -420,7 +420,7 @@ function StudentRoster({
         </div>
         }
       />
-      <div className={cn(ds.sectionBody, students.length > 0 && 'py-0 sm:py-0')}>
+      <div className={cn(ds.sectionBody, students.length > 0 && 'p-0')}>
         {detail.students.length === 0 ? (
           <EmptyState
             icon={Users}
@@ -438,7 +438,7 @@ function StudentRoster({
         ) : (
           <ul aria-label="Danh sách sinh viên trong lớp" className="divide-y divide-[#CBD8E6]">
             {students.map((student) => (
-              <li key={student.studentId} className="flex flex-wrap items-center gap-x-4 gap-y-2 py-3 transition-colors hover:bg-[#F4FBFD] lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)_15rem_auto_auto]">
+              <li key={student.studentId} className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-4 transition-colors sm:px-5 hover:bg-[#F4FBFD] lg:grid lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)_10rem_auto_auto]">
                 <div className="flex min-w-0 basis-full items-center gap-3">
                   <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-[#E7F3FB] text-sm font-bold text-[#1C4D8D]" aria-hidden="true">
                     {nameInitial(student.fullName)}

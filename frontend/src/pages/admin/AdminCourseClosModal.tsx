@@ -489,7 +489,7 @@ export function AdminCourseClosModal({ course, onClose }: AdminCourseClosModalPr
             {loading ? (
               <LoadingState label="Đang tải danh sách CLO…" className="min-h-48" />
             ) : problem && clos.length === 0 ? null : clos.length === 0 ? (
-              <div className="p-4">
+              <div className="px-4 py-5">
                 <EmptyState
                   compact
                   icon={BookOpenCheck}

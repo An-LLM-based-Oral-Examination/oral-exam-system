@@ -51,7 +51,6 @@ public static class InClassShiftErrors
             || error == EmptySelectedClos
             || error == EmptySelectedDifficulties
             || error == InvalidDifficultyValue
-            || error.StartsWith("Số CLO đã chọn (", System.StringComparison.Ordinal)
             || error.StartsWith("Thiếu câu hỏi hợp lệ", System.StringComparison.Ordinal)
             || error.StartsWith("Ngân hàng môn không đủ câu hỏi hợp lệ", System.StringComparison.Ordinal)
             || error.StartsWith("Các CLO đã chọn chưa có câu hỏi hợp lệ", System.StringComparison.Ordinal)

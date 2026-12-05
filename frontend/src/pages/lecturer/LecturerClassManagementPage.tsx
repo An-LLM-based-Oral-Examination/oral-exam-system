@@ -165,7 +165,7 @@ export function LecturerClassManagementPage() {
       />
 
       <section className={ds.section}>
-        <div className={cn(ds.sectionHeader, 'flex items-center justify-between gap-4 overflow-x-auto')}>
+        <div className={cn(ds.sectionHeader, 'flex items-center justify-between gap-4 overflow-x-auto p-5 sm:p-5')}>
             <div className={cn(ds.sectionHeading, 'shrink-0')}>
               <div className={cn(ds.sectionTitleRow, 'flex-nowrap whitespace-nowrap')}>
                 <span className={ds.sectionIconWrap}>
@@ -237,7 +237,7 @@ export function LecturerClassManagementPage() {
               )}
             />
           ) : (
-            <div className="space-y-4">
+            <div className="space-y-5">
               <ul className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
                 {pageClasses.map((item) => (
                   <li key={item.id}>
@@ -317,7 +317,7 @@ function LecturerClassCard({
           <div className="flex min-w-0 flex-wrap items-center gap-1.5">
             <span
               className={cn(
-                'inline-flex h-7 items-center rounded-lg px-2.5 text-xs font-black tracking-[0.05em]',
+                'inline-flex h-7 items-center rounded-lg border border-current/25 px-2.5 text-xs font-black tracking-[0.05em]',
                 courseCodeTone(item.courseCode),
               )}
             >
