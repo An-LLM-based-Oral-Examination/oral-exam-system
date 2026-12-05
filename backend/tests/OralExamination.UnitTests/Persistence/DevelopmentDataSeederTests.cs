@@ -603,6 +603,37 @@ public class DevelopmentDataSeederTests
             .Should()
             .OnlyContain(group => group.Count() == 1,
                 "uq_tickets_shift_session_set cấm hai sinh viên trong cùng ca nhận cùng một bộ đề");
+        var readySessionSet = await context.OfficialExamSessionSets
+            .AsNoTracking()
+            .SingleAsync(item => item.Id == hoangTicket.SessionSetId);
+        readySessionSet.StructureId.Should().Be(DevelopmentDataSeeder.StructurePrn231V41Id);
+        var readyStructureSlots = await context.ExamStructureSlots
+            .AsNoTracking()
+            .Include(item => item.QuestionType)
+            .Where(item => item.StructureId == readySessionSet.StructureId)
+            .OrderBy(item => item.GlobalOrderIndex)
+            .ToListAsync();
+        readyStructureSlots.Should().HaveCount(2);
+        readyStructureSlots[0].QuestionType.ArchetypeCode.Should().Be(QuestionArchetype.StimulusMultiOral);
+        readyStructureSlots[0].MinSubItems.Should().Be(3);
+        readyStructureSlots[0].MaxSubItems.Should().Be(3);
+        readyStructureSlots[1].QuestionType.ArchetypeCode.Should().Be(QuestionArchetype.TextWriting);
+        readyStructureSlots[1].GradingMode.Should().Be(SlotGradingMode.TextRubric);
+        var readySetQuestions = await context.ExamSetQuestions
+            .AsNoTracking()
+            .Include(item => item.ExamQuestion)
+                .ThenInclude(question => question.QuestionType)
+            .Include(item => item.ExamQuestion)
+                .ThenInclude(question => question.Items)
+            .Where(item => item.ExamSetId == readySessionSet.ExamSetId)
+            .OrderBy(item => item.OrderIndex)
+            .ToListAsync();
+
+        readySetQuestions.Should().HaveCount(2);
+        readySetQuestions[0].ExamQuestion.QuestionType.ArchetypeCode.Should().Be(QuestionArchetype.StimulusMultiOral);
+        readySetQuestions[0].ExamQuestion.AudioObjectKey.Should().NotBeNullOrWhiteSpace();
+        readySetQuestions[0].ExamQuestion.Items.Should().HaveCount(3);
+        readySetQuestions[1].ExamQuestion.QuestionType.ArchetypeCode.Should().Be(QuestionArchetype.TextWriting);
     }
 
     [Fact(DisplayName = "8. SeedAsync seeds the PRN231 in-class shift with static and dynamic OTP")]

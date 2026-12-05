@@ -50,6 +50,8 @@ public interface IApplicationDbContext
     DbSet<StudentExamTicket> StudentExamTickets { get; }
     DbSet<ExamQuestionSubmission> ExamQuestionSubmissions { get; }
     DbSet<ExamAntiCheatLog> ExamAntiCheatLogs { get; }
+    DbSet<KioskEmergencyExitChallenge> KioskEmergencyExitChallenges =>
+        throw new NotSupportedException("This context does not expose kiosk emergency exit challenges.");
     DbSet<LecturerAudit> LecturerAudits { get; }
     DbSet<LecturerAuditDetail> LecturerAuditDetails { get; }
     DbSet<AppealRequest> AppealRequests { get; }

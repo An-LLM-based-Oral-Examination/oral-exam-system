@@ -1162,8 +1162,13 @@ public sealed class Mf04V4GradingPrecisionAndEvidenceTests
         await using var seederDb = CreateInMemoryDb();
         await DevelopmentDataSeeder.SeedAsync(seederDb);
 
-        var anySlot = await seederDb.ExamStructureSlots.AsNoTracking().FirstAsync();
         var readyTicket = await seederDb.StudentExamTickets.SingleAsync(t => t.Id == DevelopmentDataSeeder.TicketReadyToTestHoangId);
+        var readySessionSet = await seederDb.OfficialExamSessionSets
+            .AsNoTracking()
+            .SingleAsync(s => s.Id == readyTicket.SessionSetId);
+        var anySlot = await seederDb.ExamStructureSlots
+            .AsNoTracking()
+            .FirstAsync(s => s.StructureId == readySessionSet.StructureId);
         readyTicket.Status = ExamTicketStatus.InProgress;
         readyTicket.AudioObjectKey = "official-exams/stale.webm";
         readyTicket.AudioR2Url = "https://r2.example.test/stale.webm";

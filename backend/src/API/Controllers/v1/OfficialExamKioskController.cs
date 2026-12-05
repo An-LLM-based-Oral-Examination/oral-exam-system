@@ -13,6 +13,7 @@ using OralExamination.Application.Features.OfficialExams.Commands.CompleteTicket
 using OralExamination.Application.Features.OfficialExams.Commands.CompleteTicketSlot;
 using OralExamination.Application.Features.OfficialExams.Commands.ConsumeSlotAudioPlay;
 using OralExamination.Application.Features.OfficialExams.Commands.KioskHeartbeat;
+using OralExamination.Application.Features.OfficialExams.Commands.KioskEmergencyExit;
 using OralExamination.Application.Features.OfficialExams.Commands.RefreshTicketMediaUrls;
 using OralExamination.Application.Features.OfficialExams.Commands.SaveWritingDraft;
 using OralExamination.Application.Features.OfficialExams.Common;
@@ -28,6 +29,11 @@ public sealed class KioskHeartbeatRequest
     public int? DisplayCount { get; set; }
     public string? DeviceId { get; set; }
     public string? KioskVersion { get; set; }
+}
+
+public sealed class ConsumeKioskEmergencyExitChallengeRequest
+{
+    public string? Challenge { get; set; }
 }
 
 /// <summary>
@@ -263,6 +269,31 @@ public sealed class OfficialExamKioskController(ISender sender) : ControllerBase
                 ResolveHeader(OfficialExamDeviceGuard.DeviceIdHeaderName),
                 ResolveHeader(OfficialExamDeviceGuard.SessionTokenHeaderName)),
             cancellationToken);
+
+        return result.IsSuccess ? Ok(result.Value) : KioskProblem(result.Error);
+    }
+
+    [HttpPost("tickets/{ticketId:guid}/emergency-exit/consume")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    [ProducesResponseType(typeof(ConsumeKioskEmergencyExitChallengeResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> ConsumeEmergencyExitChallenge(
+        Guid ticketId,
+        [FromBody] ConsumeKioskEmergencyExitChallengeRequest? request,
+        CancellationToken cancellationToken = default)
+    {
+        var actorId = GetActorId();
+        if (actorId is null) return Unauthorized();
+
+        var result = await sender.Send(new ConsumeKioskEmergencyExitChallengeCommand(
+            actorId.Value,
+            ticketId,
+            ResolveHeader(OfficialExamDeviceGuard.DeviceIdHeaderName),
+            ResolveHeader(OfficialExamDeviceGuard.SessionTokenHeaderName),
+            request?.Challenge), cancellationToken);
 
         return result.IsSuccess ? Ok(result.Value) : KioskProblem(result.Error);
     }

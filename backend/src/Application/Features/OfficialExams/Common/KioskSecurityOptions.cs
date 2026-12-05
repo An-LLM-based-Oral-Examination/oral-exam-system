@@ -3,9 +3,11 @@ namespace OralExamination.Application.Features.OfficialExams.Common;
 public sealed class KioskSecurityOptions
 {
     public const string DefaultMinimumSupportedVersion = "0.1.0";
+    public const int DefaultEmergencyExitLifetimeSeconds = 120;
 
     public string MinimumSupportedVersion { get; init; } = DefaultMinimumSupportedVersion;
     public bool EnforceMinimumVersion { get; init; }
+    public int EmergencyExitLifetimeSeconds { get; init; } = DefaultEmergencyExitLifetimeSeconds;
 }
 
 public static class KioskVersionPolicy
