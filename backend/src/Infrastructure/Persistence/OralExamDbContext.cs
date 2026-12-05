@@ -55,6 +55,7 @@ public partial class OralExamDbContext : DbContext, IApplicationDbContext
     public virtual DbSet<StudentExamTicket> StudentExamTickets { get; set; }
     public virtual DbSet<ExamQuestionSubmission> ExamQuestionSubmissions { get; set; }
     public virtual DbSet<ExamAntiCheatLog> ExamAntiCheatLogs { get; set; }
+    public DbSet<KioskEmergencyExitChallenge> KioskEmergencyExitChallenges => Set<KioskEmergencyExitChallenge>();
     public virtual DbSet<LecturerAudit> LecturerAudits { get; set; }
     public virtual DbSet<LecturerAuditDetail> LecturerAuditDetails { get; set; }
     public virtual DbSet<AppealRequest> AppealRequests { get; set; }

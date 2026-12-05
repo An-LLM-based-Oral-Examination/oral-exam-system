@@ -34,8 +34,8 @@ public class DomainEntitiesAndDbContextTests
         using var context = CreateDbContext();
         var entityTypes = context.Model.GetEntityTypes().ToList();
 
-        entityTypes.Should().HaveCount(52,
-            "52 clean 3NF entities in MF-04 v4.1 (50 v3 entities + ExamQuestionItem + TicketSlotState)");
+        entityTypes.Should().HaveCount(53,
+            "53 clean 3NF entities including the single-use Kiosk emergency-exit challenge");
 
         var expectedEntities = new[]
         {
@@ -70,6 +70,7 @@ public class DomainEntitiesAndDbContextTests
             typeof(OfficialExamSessionSet),
             typeof(TicketSectionState),
             typeof(TicketSlotState),
+            typeof(KioskEmergencyExitChallenge),
             typeof(MockExamQuota),
             typeof(MockExamSession),
             typeof(MockExamAnswer),
@@ -137,6 +138,7 @@ public class DomainEntitiesAndDbContextTests
             (typeof(OfficialExamSessionSet), "official_exam_session_sets"),
             (typeof(TicketSectionState), "ticket_section_states"),
             (typeof(TicketSlotState), "ticket_slot_states"),
+            (typeof(KioskEmergencyExitChallenge), "kiosk_emergency_exit_challenges"),
             (typeof(MockExamQuota), "mock_exam_quotas"),
             (typeof(MockExamSession), "mock_exam_sessions"),
             (typeof(MockExamAnswer), "mock_exam_answers"),
