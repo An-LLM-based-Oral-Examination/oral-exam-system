@@ -42,7 +42,6 @@ public class GetMockExamHistoryQueryHandlerTests
                 Id = Guid.NewGuid(),
                 StudentId = studentId,
                 CourseId = course.Id,
-                ExamSetId = Guid.NewGuid(),
                 StartedAt = DateTime.UtcNow.AddDays(-i),
                 ExpiresAt = DateTime.UtcNow.AddDays(-i).AddMinutes(30),
                 Status = "graded",
@@ -90,7 +89,6 @@ public class GetMockExamHistoryQueryHandlerTests
             Id = Guid.NewGuid(),
             StudentId = studentId,
             CourseId = course1.Id,
-            ExamSetId = Guid.NewGuid(),
             StartedAt = DateTime.UtcNow.AddDays(-1),
             Status = "graded",
             TotalScore = 8.5m
@@ -100,7 +98,6 @@ public class GetMockExamHistoryQueryHandlerTests
             Id = Guid.NewGuid(),
             StudentId = studentId,
             CourseId = course2.Id,
-            ExamSetId = Guid.NewGuid(),
             StartedAt = DateTime.UtcNow,
             Status = "graded",
             TotalScore = 7.0m
@@ -133,7 +130,6 @@ public class GetMockExamHistoryQueryHandlerTests
             Id = Guid.NewGuid(),
             StudentId = studentA,
             CourseId = course.Id,
-            ExamSetId = Guid.NewGuid(),
             StartedAt = DateTime.UtcNow,
             Status = "graded"
         });
@@ -142,7 +138,6 @@ public class GetMockExamHistoryQueryHandlerTests
             Id = Guid.NewGuid(),
             StudentId = studentB,
             CourseId = course.Id,
-            ExamSetId = Guid.NewGuid(),
             StartedAt = DateTime.UtcNow,
             Status = "graded"
         });

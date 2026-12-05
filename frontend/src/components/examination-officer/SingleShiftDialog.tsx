@@ -4,16 +4,17 @@ import {
   AlertTriangle,
   ArrowLeft,
   ArrowRight,
-  BookOpen,
   CalendarDays,
   CheckCircle2,
   ClipboardCheck,
   Copy,
   DoorOpen,
+  FileCheck2,
   FileSpreadsheet,
   GraduationCap,
   LoaderCircle,
   Plus,
+  Send,
   Trash2,
   Upload,
   Wand2,
@@ -21,14 +22,15 @@ import {
 } from 'lucide-react'
 import { type ShiftStaffCandidate } from '@/services/course.service'
 import type { SemesterCourseOffering, SemesterOption } from '@/types/class.types'
+import type { ExamPreparation } from '@/types/examPreparation.types'
 import type {
   CandidateImportPreviewResponse,
-  ExamShift,
   OfficialExamSession,
   SemesterEligibleExamCourse,
 } from '@/types/officialExam.types'
 import { DialogFooter, FormDialog } from '@/design/overlays'
 import { ds } from '@/design/system'
+import { preparationError } from '@/lib/examPreparation'
 import {
   DEFAULT_SHIFT_CAPACITY,
   MAX_SHIFT_CAPACITY,
@@ -39,6 +41,7 @@ import {
   buildShiftRoomRecommendation,
   formatAttemptTypeLabel,
   formatExamWaveBlockLabel,
+  formatPreparationStatusLabel,
   type ShiftPlanItem,
   type ShiftRoomRecommendation,
 } from './eoFormatters'
@@ -54,7 +57,6 @@ import {
   type CreateShiftGroupRow,
   type CreateShiftRoomRow,
   type CreatedShiftNotice,
-  type EditShiftFormState,
 } from './shiftStaffHelpers'
 import { ShiftTimeRangePicker } from './ShiftTimeRangePicker'
 
@@ -83,6 +85,22 @@ function suggestRoomName(existingLabs: string[], startIndex: number): string {
   return `Phòng ${roomNumber}`
 }
 
+function buildInlinePrepDeadlineLocal(referenceStart?: string): string {
+  const now = new Date()
+  let target = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000)
+  if (referenceStart) {
+    const parsed = new Date(`${referenceStart.slice(0, 10)}T17:00:00`)
+    if (!Number.isNaN(parsed.getTime())) {
+      const oneDayBefore = new Date(parsed.getTime() - 24 * 60 * 60 * 1000)
+      if (oneDayBefore.getTime() > now.getTime() + 60 * 60 * 1000) {
+        target = oneDayBefore
+      }
+    }
+  }
+  const pad = (value: number) => String(value).padStart(2, '0')
+  return `${target.getFullYear()}-${pad(target.getMonth() + 1)}-${pad(target.getDate())}T${pad(target.getHours())}:${pad(target.getMinutes())}`
+}
+
 interface CreateSingleShiftDialogProps {
   open: boolean
   busy: boolean
@@ -95,6 +113,8 @@ interface CreateSingleShiftDialogProps {
   selectedCourse: SemesterCourseOffering | undefined
   selectedEligibleCourse?: SemesterEligibleExamCourse | undefined
   selectedCourseSessions: OfficialExamSession[]
+  existingAttemptActiveShiftCount?: number
+  existingPreparation?: ExamPreparation | null
   proctorOptions: ShiftStaffCandidate[]
   examinerOptions: ShiftStaffCandidate[]
   shiftForm: CreateShiftFormState
@@ -106,6 +126,11 @@ interface CreateSingleShiftDialogProps {
   candidateImportBusy?: boolean
   candidateImportError?: string
   onSelectCandidateFile?: (file: File | null) => void
+  onRequestPreparation?: (input: {
+    requiredSetCount: number
+    deadline: string
+    notes: string | null
+  }) => Promise<void>
   onClose: () => void
   onSubmit: (event: FormEvent<HTMLFormElement>) => void
   onSemesterChange: (semesterId: string) => void
@@ -133,6 +158,8 @@ function CreateShiftWizardContent({
   selectedCourse,
   selectedEligibleCourse,
   selectedCourseSessions,
+  existingAttemptActiveShiftCount,
+  existingPreparation = null,
   proctorOptions,
   examinerOptions,
   shiftForm,
@@ -144,6 +171,7 @@ function CreateShiftWizardContent({
   candidateImportBusy = false,
   candidateImportError = '',
   onSelectCandidateFile,
+  onRequestPreparation,
   onClose,
   onSubmit,
   onSemesterChange,
@@ -154,12 +182,20 @@ function CreateShiftWizardContent({
   const [stepError, setStepError] = useState('')
   const [autoFillNotice, setAutoFillNotice] = useState('')
   const [hasUserCustomizedShifts, setHasUserCustomizedShifts] = useState(false)
+  const [inlinePrepOpen, setInlinePrepOpen] = useState(false)
+  const [inlinePrepSets, setInlinePrepSets] = useState('')
+  const [inlinePrepDeadline, setInlinePrepDeadline] = useState('')
+  const [inlinePrepNotes, setInlinePrepNotes] = useState('')
+  const [inlinePrepError, setInlinePrepError] = useState('')
+  const [inlinePrepBusy, setInlinePrepBusy] = useState(false)
+  const inlinePrepPendingRef = useRef(false)
   const candidateContextKey = `${shiftForm.semesterId}|${shiftForm.courseId}|${shiftForm.examAttemptType}|${candidateFile ? `${candidateFile.name}:${candidateFile.size}:${candidateFile.lastModified}` : ''}`
   const [prevCandidateContextKey, setPrevCandidateContextKey] = useState(candidateContextKey)
   if (prevCandidateContextKey !== candidateContextKey) {
     setPrevCandidateContextKey(candidateContextKey)
     setHasUserCustomizedShifts(false)
     setAutoFillNotice('')
+    setInlinePrepOpen(false)
   }
   const candidateFileInputRef = useRef<HTMLInputElement | null>(null)
   const shifts = shiftForm.shifts.length > 0 ? shiftForm.shifts : [FALLBACK_EMPTY_SHIFT]
@@ -686,6 +722,113 @@ function CreateShiftWizardContent({
 
   const recommendation = buildShiftRoomRecommendation(effectiveStudentCount)
 
+  const plannedRoomMaxSeats = shifts.reduce((maxVal, shift) => {
+    for (const room of shift.rooms) {
+      const parsed = validateShiftCapacityInput(room.maxSeats, {
+        defaultWhenEmpty: DEFAULT_SHIFT_CAPACITY,
+      })
+      if (parsed.value && parsed.value > maxVal) {
+        maxVal = parsed.value
+      }
+    }
+    return maxVal
+  }, 0)
+
+  const recommendedRoomMaxSeats =
+    recommendation.shifts.length > 0
+      ? Math.max(...recommendation.shifts.map((item) => item.maxStudentsPerRoom))
+      : DEFAULT_SHIFT_CAPACITY
+
+  const requiredSetsNeeded = Math.max(
+    1,
+    Math.min(
+      50,
+      step === 1 && !hasUserCustomizedShifts
+        ? recommendedRoomMaxSeats
+        : plannedRoomMaxSeats || recommendedRoomMaxSeats,
+    ),
+  )
+  const handedOverSetCount = selectedEligibleCourse?.handedOverExamSetCount ?? 0
+  const hasInsufficientExamSets =
+    Boolean(selectedCourse && selectedEligibleCourse) && handedOverSetCount < requiredSetsNeeded
+
+  const matchingAttemptSession = selectedCourseSessions.find(
+    (session) =>
+      session.status.trim().toLowerCase() === 'scheduled' &&
+      (session.examAttemptType ?? 'FE') === shiftForm.examAttemptType,
+  )
+  const effectiveActiveShiftCount =
+    typeof existingAttemptActiveShiftCount === 'number'
+      ? existingAttemptActiveShiftCount
+      : typeof matchingAttemptSession?.activeShiftCount === 'number'
+        ? matchingAttemptSession.activeShiftCount
+        : 0
+  const canRequestInlinePreparation = Boolean(
+    matchingAttemptSession && effectiveActiveShiftCount > 0,
+  )
+  const q7GateGuidance =
+    'Hãy tạo ít nhất 1 ca thi trước, sau đó gửi yêu cầu chuẩn bị đề tại Bước 3 của trang Chi tiết kỳ thi.'
+
+  const openInlinePrepDialog = () => {
+    if (!canRequestInlinePreparation) return
+    setInlinePrepSets(String(requiredSetsNeeded))
+    setInlinePrepDeadline(
+      buildInlinePrepDeadlineLocal(shifts[0]?.startTime || selectedSemester?.startDate),
+    )
+    setInlinePrepNotes('')
+    setInlinePrepError('')
+    setInlinePrepOpen(true)
+  }
+
+  const handleInlinePrepSubmit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    if (!onRequestPreparation || inlinePrepPendingRef.current) return
+    if (!canRequestInlinePreparation) {
+      setInlinePrepError(q7GateGuidance)
+      return
+    }
+    const parsedCount = Number(inlinePrepSets)
+    const parsedDeadline = new Date(inlinePrepDeadline)
+    const trimmedNotes = inlinePrepNotes.trim()
+
+    if (!Number.isInteger(parsedCount) || parsedCount < 1 || parsedCount > 50) {
+      setInlinePrepError('Số bộ đề cần chuẩn bị phải là số nguyên từ 1 đến 50.')
+      return
+    }
+    if (
+      !inlinePrepDeadline ||
+      Number.isNaN(parsedDeadline.getTime()) ||
+      parsedDeadline.getTime() <= Date.now()
+    ) {
+      setInlinePrepError('Hạn bàn giao bộ đề phải nằm ở thời điểm tương lai.')
+      return
+    }
+    if (trimmedNotes.length > 2000) {
+      setInlinePrepError('Ghi chú không được vượt quá 2000 ký tự.')
+      return
+    }
+
+    inlinePrepPendingRef.current = true
+    setInlinePrepBusy(true)
+    setInlinePrepError('')
+    try {
+      await onRequestPreparation({
+        requiredSetCount: parsedCount,
+        deadline: parsedDeadline.toISOString(),
+        notes: trimmedNotes || null,
+      })
+      setInlinePrepOpen(false)
+    } catch (requestFailure) {
+      const detail = preparationError(requestFailure)
+      setInlinePrepError(
+        /SHIFTS_REQUIRED_BEFORE_PREPARATION/i.test(detail) ? q7GateGuidance : detail,
+      )
+    } finally {
+      inlinePrepPendingRef.current = false
+      setInlinePrepBusy(false)
+    }
+  }
+
   const resolveStaffName = (userId: string, pool: ShiftStaffCandidate[]) => {
     if (!userId) return 'Chưa chọn'
     const matched = pool.find((item) => item.userId === userId)
@@ -930,6 +1073,7 @@ function CreateShiftWizardContent({
   })()
 
   return (
+    <>
     <FormDialog
       open={open}
       align="center"
@@ -938,8 +1082,8 @@ function CreateShiftWizardContent({
       eyebrow="TẠO CA THI CHÍNH THỨC"
       title="Tạo ca thi"
       icon={CalendarDays}
-      busy={busy}
-      onClose={onClose}
+      busy={busy || inlinePrepBusy}
+      onClose={() => !busy && !inlinePrepBusy && onClose()}
       footer={
         <DialogFooter className="flex-wrap items-center justify-between gap-3 bg-white">
           <div className="text-xs font-semibold text-[#1E3A5F]">
@@ -1098,22 +1242,16 @@ function CreateShiftWizardContent({
           })}
         </nav>
 
-        <div
-          role="status"
-          aria-live="polite"
-          className={
-            readinessBanner.tone === 'green'
-              ? 'flex items-center gap-2 rounded-xl border border-[#b7e4cf] bg-[#effaf6] px-3.5 py-2 text-xs font-semibold text-[#146c54]'
-              : 'flex items-center gap-2 rounded-xl border border-[#f2d091] bg-[#fff9eb] px-3.5 py-2 text-xs font-semibold text-[#8c5a00]'
-          }
-        >
-          {readinessBanner.tone === 'green' ? (
-            <CheckCircle2 className="size-4 shrink-0" aria-hidden="true" />
-          ) : (
+        {readinessBanner.tone === 'amber' ? (
+          <div
+            role="status"
+            aria-live="polite"
+            className="flex items-center gap-2 rounded-xl border border-[#f2d091] bg-[#fff9eb] px-3.5 py-2 text-xs font-semibold text-[#8c5a00]"
+          >
             <AlertCircle className="size-4 shrink-0" aria-hidden="true" />
-          )}
-          <span>{readinessBanner.text}</span>
-        </div>
+            <span>{readinessBanner.text}</span>
+          </div>
+        ) : null}
 
         {combinedError ? (
           <div
@@ -1130,12 +1268,7 @@ function CreateShiftWizardContent({
               <span className="grid size-8 shrink-0 place-items-center rounded-xl bg-[#dbeefa] text-[#1C4D8D]">
                 <GraduationCap className="size-4" aria-hidden="true" />
               </span>
-              <div>
-                <h3 className="text-sm font-black text-[#0F2854]">Chọn môn thi &amp; Đợt thi</h3>
-                <p className="text-xs font-medium text-[#1E3A5F]">
-                  Chọn học kỳ, đợt thi và môn thi — hệ thống tự gợi ý số ca và phòng phù hợp.
-                </p>
-              </div>
+              <h3 className="text-sm font-black text-[#0F2854]">Chọn môn thi &amp; Đợt thi</h3>
             </div>
 
             <div className="grid items-start gap-3 lg:grid-cols-3">
@@ -1273,15 +1406,62 @@ function CreateShiftWizardContent({
                         ) : null}
                       </strong>
                     </div>
-                    <div className="rounded-lg border border-[#dbe8f5] bg-[#F8FBFD] px-3 py-2">
-                      <span className="block text-[11px] font-bold text-[#1E3A5F]">
-                        Bộ đề đã bàn giao
-                      </span>
-                      <strong className="mt-0.5 block text-sm font-black text-[#0F2854]">
-                        {selectedEligibleCourse
-                          ? `${selectedEligibleCourse.handedOverExamSetCount} bộ đề`
-                          : 'Theo kho đề của môn'}
-                      </strong>
+                    <div
+                      className={
+                        hasInsufficientExamSets && !existingPreparation
+                          ? 'rounded-lg border border-[#edd08b] bg-[#fffaf0] px-3 py-2'
+                          : 'rounded-lg border border-[#dbe8f5] bg-[#F8FBFD] px-3 py-2'
+                      }
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <span className="block text-[11px] font-bold text-[#1E3A5F]">
+                            Bộ đề đã bàn giao
+                          </span>
+                          <strong
+                            className={
+                              hasInsufficientExamSets && !existingPreparation
+                                ? 'mt-0.5 block text-sm font-black text-[#8c5a00]'
+                                : 'mt-0.5 block text-sm font-black text-[#0F2854]'
+                            }
+                          >
+                            {selectedEligibleCourse
+                              ? `${handedOverSetCount} / ${requiredSetsNeeded} bộ đề`
+                              : `${handedOverSetCount} bộ đề`}
+                          </strong>
+                        </div>
+                        {hasInsufficientExamSets && !existingPreparation && onRequestPreparation ? (
+                          <button
+                            type="button"
+                            disabled={
+                              busy ||
+                              inlinePrepBusy ||
+                              candidateImportBusy ||
+                              !canRequestInlinePreparation
+                            }
+                            title={!canRequestInlinePreparation ? q7GateGuidance : undefined}
+                            onClick={openInlinePrepDialog}
+                            className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-[#4988C4] bg-white px-2.5 py-1 text-[11px] font-bold text-[#1C4D8D] transition hover:bg-[#E7F3FB] disabled:cursor-not-allowed disabled:opacity-50"
+                          >
+                            <Send className="size-3" aria-hidden="true" />
+                            Yêu cầu TBM
+                          </button>
+                        ) : null}
+                      </div>
+                      {hasInsufficientExamSets &&
+                      !existingPreparation &&
+                      onRequestPreparation &&
+                      !canRequestInlinePreparation ? (
+                        <span className="mt-1 block text-[11px] font-medium text-[#8c5a00]">
+                          {q7GateGuidance}
+                        </span>
+                      ) : null}
+                      {existingPreparation ? (
+                        <span className="mt-1 block text-[11px] font-semibold text-[#146c54]">
+                          Đã yêu cầu {existingPreparation.requiredSetCount} đề ·{' '}
+                          {formatPreparationStatusLabel(existingPreparation.status)}
+                        </span>
+                      ) : null}
                     </div>
                     <div className="rounded-lg border border-[#dbe8f5] bg-[#F8FBFD] px-3 py-2">
                       <span className="block text-[11px] font-bold text-[#1E3A5F]">
@@ -1323,21 +1503,14 @@ function CreateShiftWizardContent({
                 {onSelectCandidateFile ? (
                   <div className="rounded-xl border border-[#cfe2f3] bg-white px-4 py-3 text-xs text-[#0F2854]">
                     <div className="flex flex-wrap items-center justify-between gap-3">
-                      <div className="flex items-start gap-2.5">
-                        <span className="mt-0.5 grid size-8 shrink-0 place-items-center rounded-lg bg-[#eef7fd] text-[#1C4D8D]">
+                      <div className="flex items-center gap-2.5">
+                        <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-[#eef7fd] text-[#1C4D8D]">
                           <FileSpreadsheet className="size-4" aria-hidden="true" />
                         </span>
-                        <div>
-                          <div className="flex flex-wrap items-center gap-2">
-                            <p className="font-bold text-[#0F2854]">Danh sách thí sinh dự thi</p>
-                            <span className="rounded-full border border-[#9EB7D2] bg-[#eef7fd] px-2 py-0.5 text-[10px] font-bold text-[#1C4D8D]">
-                              Tùy chọn
-                            </span>
-                          </div>
-                          <p className="mt-0.5 text-[11px] font-medium text-[#1E3A5F]">
-                            Tùy chọn — có thể bỏ qua để mở phòng trước và thêm thí sinh sau.
-                          </p>
-                        </div>
+                        <p className="font-bold text-[#0F2854]">
+                          Danh sách thí sinh dự thi{' '}
+                          <span className="font-medium text-[#1E3A5F]">(tùy chọn)</span>
+                        </p>
                       </div>
                       <div className="flex flex-wrap items-center gap-2">
                         <input
@@ -1410,7 +1583,7 @@ function CreateShiftWizardContent({
                       >
                         <p className="font-bold">
                           {candidatePreview.canCommit
-                            ? `Hợp lệ: ${candidatePreview.validCount} thí sinh · 0 dòng lỗi (sẽ tự động chia ngẫu nhiên vào các phòng sau khi tạo ca).`
+                            ? `Hợp lệ: ${candidatePreview.validCount} thí sinh · Tự chia phòng sau khi tạo.`
                             : `Đọc được ${candidatePreview.totalRows} dòng: ${candidatePreview.validCount} hợp lệ · ${candidatePreview.invalidCount} dòng lỗi${candidatePreview.duplicateCount > 0 ? ` · ${candidatePreview.duplicateCount} trùng lặp` : ''}.`}
                         </p>
                         {candidatePreview.issues.length > 0 ? (
@@ -1433,147 +1606,128 @@ function CreateShiftWizardContent({
         ) : null}
 
         {step === 2 ? (
-          <div className="space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#bcd6ef] bg-[#F8FBFD] px-3.5 py-2 text-xs text-[#0F2854]">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="font-black text-[#0F2854]">{selectedSemester?.code}</span>
-                <span>·</span>
-                <span className="rounded-full border border-[#9EB7D2] bg-[#eef7fd] px-2 py-0.5 font-bold text-[#1C4D8D]">
-                  {attemptLabel} · {waveBlockLabel}
-                </span>
-                <span>·</span>
-                <strong className="text-[#0F2854]">{selectedCourse?.courseCode}</strong>
-                {effectiveStudentCount > 0 ? (
-                  <>
-                    <span>·</span>
-                    <span>
-                      <strong className="text-[#0F2854]">{effectiveStudentCount} SV</strong>
-                    </span>
-                  </>
-                ) : null}
-              </div>
-              {recommendation.recommendedShifts > 0 ? (
-                <button
-                  type="button"
-                  onClick={() => applyAllRecommendedShifts(recommendation)}
-                  className="rounded-lg border border-[#4988C4] bg-white px-2.5 py-1 text-[11px] font-bold text-[#1C4D8D] transition hover:bg-[#eef7fd]"
-                >
-                  Đặt lại theo đề xuất ({recommendation.recommendedShifts} ca ·{' '}
-                  {recommendation.totalRooms} phòng)
-                </button>
-              ) : null}
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[#9EB7D2] bg-[#F4F9FD] p-1.5">
-              {shifts.map((shift, idx) => {
-                const analysis = shiftAnalyses[idx]
-                const isActive = shift.id === activeShift.id
-                const tabTitle = shift.shiftName.trim() || `Ca ${idx + 1}`
-                return (
-                  <div
-                    key={shift.id}
-                    className={
-                      isActive
-                        ? 'inline-flex items-center gap-1.5 rounded-lg border border-[#1C4D8D] bg-white px-2.5 py-1 text-xs font-bold text-[#0F2854] shadow-xs'
-                        : 'inline-flex items-center gap-1.5 rounded-lg border border-transparent bg-transparent px-2.5 py-1 text-xs font-semibold text-[#1E3A5F] hover:bg-white'
-                    }
-                  >
-                    <button
-                      type="button"
-                      onClick={() => onChangeField('activeShiftId', shift.id)}
-                      className="inline-flex items-center gap-1.5"
+          <div className="space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#9EB7D2] bg-[#F4F9FD] px-2.5 py-1.5">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {shifts.map((shift, idx) => {
+                  const analysis = shiftAnalyses[idx]
+                  const isActive = shift.id === activeShift.id
+                  const tabTitle = shift.shiftName.trim() || `Ca ${idx + 1}`
+                  return (
+                    <div
+                      key={shift.id}
+                      className={
+                        isActive
+                          ? 'inline-flex items-center gap-1.5 rounded-lg border border-[#1C4D8D] bg-white px-2.5 py-1 text-xs font-bold text-[#0F2854] shadow-xs'
+                          : 'inline-flex items-center gap-1.5 rounded-lg border border-transparent bg-transparent px-2.5 py-1 text-xs font-semibold text-[#1E3A5F] hover:bg-white'
+                      }
                     >
-                      {analysis.isComplete ? (
-                        <CheckCircle2 className="size-3.5 text-[#146c54]" aria-hidden="true" />
-                      ) : (
-                        <AlertCircle className="size-3.5 text-[#855209]" aria-hidden="true" />
-                      )}
-                      <span>{tabTitle}</span>
-                      <span className="rounded-full border border-[#9EB7D2] bg-[#eef6fd] px-1.5 py-0.5 text-[10px] font-bold text-[#1C4D8D]">
-                        {shift.rooms.length} phòng · {analysis.seatsTotal} ghế
-                      </span>
-                    </button>
-                    {shifts.length > 1 ? (
                       <button
                         type="button"
-                        onClick={() => removeShiftTab(shift.id)}
-                        disabled={busy}
-                        aria-label={`Xóa ${tabTitle}`}
-                        className="ml-0.5 rounded-md p-0.5 text-[#1E3A5F] transition hover:bg-[#fdecec] hover:text-[#a43d4b]"
+                        onClick={() => onChangeField('activeShiftId', shift.id)}
+                        className="inline-flex items-center gap-1.5"
                       >
-                        <X className="size-3.5" />
+                        {analysis.isComplete ? (
+                          <CheckCircle2 className="size-3.5 text-[#146c54]" aria-hidden="true" />
+                        ) : (
+                          <AlertCircle className="size-3.5 text-[#855209]" aria-hidden="true" />
+                        )}
+                        <span>{tabTitle}</span>
+                        <span className="rounded-full bg-[#eef6fd] px-1.5 py-0.5 text-[10px] font-bold text-[#1C4D8D]">
+                          {shift.rooms.length} phòng · {analysis.seatsTotal} ghế
+                        </span>
                       </button>
-                    ) : null}
-                  </div>
-                )
-              })}
-              <button
-                type="button"
-                onClick={addShiftTab}
-                disabled={busy}
-                className="inline-flex items-center gap-1 rounded-lg border border-dashed border-[#4988C4] bg-white px-2.5 py-1 text-xs font-bold text-[#1C4D8D] transition hover:bg-[#e6f3fc] disabled:opacity-50"
-              >
-                <Plus className="size-3.5" /> Thêm ca
-              </button>
-            </div>
-
-            <section className="rounded-2xl border border-[#9EB7D2] bg-white p-3.5">
-              <div className="mb-2.5 flex items-center gap-2.5">
-                <span className="grid size-8 shrink-0 place-items-center rounded-xl bg-[#dbeefa] text-[#1C4D8D]">
-                  <BookOpen className="size-4" aria-hidden="true" />
-                </span>
-                <h3 className="text-sm font-black text-[#0F2854]">
-                  Lịch của {activeShift.shiftName.trim() || `Ca ${activeShiftIndex + 1}`}
-                </h3>
+                      {shifts.length > 1 ? (
+                        <button
+                          type="button"
+                          onClick={() => removeShiftTab(shift.id)}
+                          disabled={busy}
+                          aria-label={`Xóa ${tabTitle}`}
+                          className="ml-0.5 rounded-md p-0.5 text-[#1E3A5F] transition hover:bg-[#fdecec] hover:text-[#a43d4b]"
+                        >
+                          <X className="size-3.5" />
+                        </button>
+                      ) : null}
+                    </div>
+                  )
+                })}
+                <button
+                  type="button"
+                  onClick={addShiftTab}
+                  disabled={busy}
+                  className="inline-flex items-center gap-1 rounded-lg border border-dashed border-[#4988C4] bg-white px-2.5 py-1 text-xs font-bold text-[#1C4D8D] transition hover:bg-[#e6f3fc] disabled:opacity-50"
+                >
+                  <Plus className="size-3.5" /> Thêm ca
+                </button>
               </div>
 
+              <div className="flex flex-wrap items-center gap-2 text-xs text-[#1E3A5F]">
+                <span>
+                  <strong className="text-[#0F2854]">{selectedCourse?.courseCode}</strong> ·{' '}
+                  {attemptLabel}
+                  {effectiveStudentCount > 0 ? ` · ${effectiveStudentCount} SV` : ''}
+                </span>
+                {recommendation.recommendedShifts > 0 ? (
+                  <button
+                    type="button"
+                    onClick={() => applyAllRecommendedShifts(recommendation)}
+                    className="rounded-lg border border-[#4988C4] bg-white px-2.5 py-1 text-[11px] font-bold text-[#1C4D8D] transition hover:bg-[#eef7fd]"
+                  >
+                    Theo đề xuất
+                  </button>
+                ) : null}
+              </div>
+            </div>
+
+            <section className="space-y-2.5 rounded-2xl border border-[#9EB7D2] bg-white p-3">
               {overlappingShiftLabels.length > 0 ? (
                 <div
                   role="alert"
-                  className="mb-2.5 flex items-start gap-2 rounded-xl border border-[#f2d091] bg-[#fff9eb] px-3 py-2 text-xs font-semibold text-[#8c5a00]"
+                  className="flex items-start gap-2 rounded-xl border border-[#f2d091] bg-[#fff9eb] px-3 py-2 text-xs font-semibold text-[#8c5a00]"
                 >
                   <AlertTriangle className="mt-0.5 size-4 shrink-0" />
                   <p>
-                    Khung giờ của ca này đang chồng lấn với{' '}
-                    <strong>{overlappingShiftLabels.join(', ')}</strong>. Hãy đảm bảo hai ca chạy
-                    song song không dùng trùng phòng hoặc Giám thị.
+                    Trùng khung giờ với <strong>{overlappingShiftLabels.join(', ')}</strong> — không
+                    dùng trùng phòng hoặc Giám thị.
                   </p>
                 </div>
               ) : null}
 
-              <div className="space-y-2.5">
-                <label className="grid gap-1 text-xs font-bold text-[#1E3A5F]" htmlFor="shift-name">
-                  Tên ca *
-                  <input
-                    id="shift-name"
-                    required
-                    placeholder={`Ví dụ: Ca ${activeShiftIndex + 1}`}
-                    className={ds.field}
-                    value={activeShift.shiftName}
-                    onChange={(event) => updateActiveShiftField('shiftName', event.target.value)}
-                  />
-                </label>
-                <ShiftTimeRangePicker
-                  startId="shift-start"
-                  endId="shift-end"
-                  startLabel="Bắt đầu *"
-                  endLabel="Kết thúc *"
-                  startTime={activeShift.startTime}
-                  endTime={activeShift.endTime}
-                  mode="create"
-                  semesterBounds={
-                    selectedSemester
-                      ? {
-                          startDate: selectedSemester.startDate,
-                          endDate: selectedSemester.endDate,
-                          code: selectedSemester.code,
-                        }
-                      : undefined
-                  }
-                  disabled={busy}
-                  onChange={updateActiveShiftTimes}
+              <label
+                className="grid max-w-xs gap-1 text-xs font-bold text-[#1E3A5F]"
+                htmlFor="shift-name"
+              >
+                Tên ca *
+                <input
+                  id="shift-name"
+                  required
+                  placeholder={`VD: Ca ${activeShiftIndex + 1}`}
+                  className={ds.field}
+                  value={activeShift.shiftName}
+                  onChange={(event) => updateActiveShiftField('shiftName', event.target.value)}
                 />
-              </div>
+              </label>
+
+              <ShiftTimeRangePicker
+                startId="shift-start"
+                endId="shift-end"
+                startLabel="Bắt đầu *"
+                endLabel="Kết thúc *"
+                startTime={activeShift.startTime}
+                endTime={activeShift.endTime}
+                mode="create"
+                semesterBounds={
+                  selectedSemester
+                    ? {
+                        startDate: selectedSemester.startDate,
+                        endDate: selectedSemester.endDate,
+                        code: selectedSemester.code,
+                      }
+                    : undefined
+                }
+                disabled={busy}
+                onChange={updateActiveShiftTimes}
+              />
             </section>
 
             <section className="rounded-2xl border border-[#9EB7D2] bg-white p-3.5">
@@ -1870,20 +2024,16 @@ function CreateShiftWizardContent({
                 })}
               </div>
 
-              <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px] font-semibold text-[#1E3A5F]">
-                <span>
-                  Chuẩn {DEFAULT_SHIFT_CAPACITY} ghế/phòng (từ {MIN_SHIFT_CAPACITY} đến{' '}
-                  {MAX_SHIFT_CAPACITY} ghế).
-                </span>
-                {selectedCourse ? (
+              {selectedCourse ? (
+                <div className="mt-2 flex justify-end text-[11px] font-semibold text-[#1E3A5F]">
                   <span role={lecturersError ? 'alert' : undefined}>
                     {isLoadingLecturers
                       ? 'Đang tải nhân sự…'
                       : lecturersError ||
                         `Khả dụng: ${proctorOptions.length} Giám thị · ${examinerOptions.length} Giám khảo`}
                   </span>
-                ) : null}
-              </div>
+                </div>
+              ) : null}
             </section>
           </div>
         ) : null}
@@ -1895,14 +2045,9 @@ function CreateShiftWizardContent({
                 <span className="grid size-8 shrink-0 place-items-center rounded-xl bg-[#dbeefa] text-[#1C4D8D]">
                   <ClipboardCheck className="size-4" aria-hidden="true" />
                 </span>
-                <div>
-                  <h3 className="text-sm font-black text-[#0F2854]">
-                    Xác nhận thông tin trước khi tạo
-                  </h3>
-                  <p className="text-xs font-medium text-[#1E3A5F]">
-                    Kiểm tra nhanh lịch ca, phòng thi và phân công nhân sự.
-                  </p>
-                </div>
+                <h3 className="text-sm font-black text-[#0F2854]">
+                  Xác nhận thông tin trước khi tạo
+                </h3>
               </div>
 
               <dl className="grid gap-3 rounded-xl border border-[#CBD8E6] bg-white p-3.5 text-xs sm:grid-cols-2 lg:grid-cols-4">
@@ -1934,8 +2079,46 @@ function CreateShiftWizardContent({
                 </div>
               </dl>
 
+              {hasInsufficientExamSets && onRequestPreparation ? (
+                existingPreparation ? (
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#b9e7d5] bg-[#effbf5] px-3.5 py-2.5 text-xs font-semibold text-[#146c54]">
+                    <span>
+                      Đã gửi yêu cầu TBM chuẩn bị {existingPreparation.requiredSetCount} bộ đề (
+                      {formatPreparationStatusLabel(existingPreparation.status)}).
+                    </span>
+                  </div>
+                ) : (
+                  <div className="mt-3 space-y-1.5 rounded-xl border border-[#edd08b] bg-[#fffaf0] px-3.5 py-2.5 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-semibold text-[#8c5a00]">
+                        Hiện có {handedOverSetCount}/{requiredSetsNeeded} bộ đề đã bàn giao (tối đa{' '}
+                        {requiredSetsNeeded} SV/phòng).
+                      </span>
+                      <button
+                        type="button"
+                        disabled={
+                          busy ||
+                          inlinePrepBusy ||
+                          candidateImportBusy ||
+                          !canRequestInlinePreparation
+                        }
+                        title={!canRequestInlinePreparation ? q7GateGuidance : undefined}
+                        onClick={openInlinePrepDialog}
+                        className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-[#1C4D8D] px-3 py-1.5 text-xs font-bold text-white transition hover:bg-[#163f75] disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        <Send className="size-3.5" aria-hidden="true" />
+                        Yêu cầu TBM làm đề
+                      </button>
+                    </div>
+                    {!canRequestInlinePreparation ? (
+                      <p className="text-[11px] font-medium text-[#8c5a00]">{q7GateGuidance}</p>
+                    ) : null}
+                  </div>
+                )
+              ) : null}
+
               {candidateFile && candidatePreview?.canCommit ? (
-                <label className="mt-3 flex cursor-pointer items-start gap-2.5 rounded-xl border border-[#7290B0] bg-white px-3.5 py-2.5 text-xs text-[#0F2854]">
+                <label className="mt-3 flex cursor-pointer items-center gap-2.5 rounded-xl border border-[#7290B0] bg-white px-3.5 py-2.5 text-xs font-bold text-[#0F2854]">
                   <input
                     type="checkbox"
                     checked={shiftForm.assignHandedOverExamSets}
@@ -1943,17 +2126,9 @@ function CreateShiftWizardContent({
                     onChange={(event) =>
                       onChangeField('assignHandedOverExamSets', event.target.checked)
                     }
-                    className="mt-0.5 size-4 shrink-0 accent-[#1C4D8D]"
+                    className="size-4 shrink-0 accent-[#1C4D8D]"
                   />
-                  <span>
-                    <strong className="block text-[#0F2854]">
-                      Phát bộ đề đã bàn giao không trùng ngay khi chia phòng
-                    </strong>
-                    <span className="mt-0.5 block text-[11px] font-medium text-[#1E3A5F]">
-                      Mặc định bật để cấp luôn mã bộ đề cho từng thí sinh. Bỏ chọn nếu muốn xếp ghế
-                      trước và phát đề sau.
-                    </span>
-                  </span>
+                  <span>Phát bộ đề đã bàn giao không trùng ngay khi chia phòng</span>
                 </label>
               ) : null}
             </section>
@@ -2025,6 +2200,120 @@ function CreateShiftWizardContent({
         ) : null}
       </form>
     </FormDialog>
+    {inlinePrepOpen && selectedCourse ? (
+      <FormDialog
+        open
+        nested
+        align="center"
+        size="md"
+        variant="calm"
+        icon={FileCheck2}
+        eyebrow={`${selectedCourse.courseCode} · ${attemptLabel}`}
+        title="Yêu cầu Trưởng Bộ môn làm đề"
+        busy={inlinePrepBusy}
+        onClose={() => !inlinePrepBusy && setInlinePrepOpen(false)}
+        footer={
+          <DialogFooter variant="calm">
+            <button
+              type="button"
+              className={ds.outlineButton}
+              disabled={inlinePrepBusy}
+              onClick={() => setInlinePrepOpen(false)}
+            >
+              Hủy
+            </button>
+            <button
+              type="submit"
+              form="inline-request-prep-form"
+              className={ds.primaryButton}
+              disabled={inlinePrepBusy}
+            >
+              {inlinePrepBusy ? (
+                <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />
+              ) : (
+                <Send className="size-4" aria-hidden="true" />
+              )}
+              {inlinePrepBusy ? 'Đang gửi…' : 'Gửi yêu cầu cho Trưởng BM'}
+            </button>
+          </DialogFooter>
+        }
+      >
+        <form
+          id="inline-request-prep-form"
+          noValidate
+          onSubmit={(event) => void handleInlinePrepSubmit(event)}
+          className="grid gap-3.5"
+        >
+          {inlinePrepError ? (
+            <div
+              role="alert"
+              className="rounded-xl border border-[#f3c2c8] bg-[#fdecec] px-3.5 py-2.5 text-xs font-semibold text-[#a43d4b]"
+            >
+              {inlinePrepError}
+            </div>
+          ) : null}
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label
+              htmlFor="inline-prep-sets"
+              className="grid gap-1.5 text-xs font-bold text-[#0F2854]"
+            >
+              Số bộ đề cần chuẩn bị *
+              <input
+                id="inline-prep-sets"
+                type="number"
+                min={1}
+                max={50}
+                step={1}
+                disabled={inlinePrepBusy}
+                className={ds.field}
+                value={inlinePrepSets}
+                onChange={(event) => {
+                  setInlinePrepSets(event.target.value)
+                  if (inlinePrepError) setInlinePrepError('')
+                }}
+              />
+            </label>
+            <label
+              htmlFor="inline-prep-deadline"
+              className="grid gap-1.5 text-xs font-bold text-[#0F2854]"
+            >
+              Hạn bàn giao bộ đề *
+              <input
+                id="inline-prep-deadline"
+                type="datetime-local"
+                disabled={inlinePrepBusy}
+                className={ds.field}
+                value={inlinePrepDeadline}
+                onChange={(event) => {
+                  setInlinePrepDeadline(event.target.value)
+                  if (inlinePrepError) setInlinePrepError('')
+                }}
+              />
+            </label>
+          </div>
+          <label
+            htmlFor="inline-prep-notes"
+            className="grid gap-1.5 text-xs font-bold text-[#0F2854]"
+          >
+            Ghi chú cho Trưởng Bộ môn (tùy chọn)
+            <textarea
+              id="inline-prep-notes"
+              rows={3}
+              maxLength={2000}
+              disabled={inlinePrepBusy}
+              className={`${ds.field} min-h-20 py-2`}
+              placeholder={`Cần ${requiredSetsNeeded} bộ đề không trùng cho mỗi phòng thi...`}
+              value={inlinePrepNotes}
+              onChange={(event) => {
+                setInlinePrepNotes(event.target.value)
+                if (inlinePrepError) setInlinePrepError('')
+              }}
+            />
+          </label>
+        </form>
+      </FormDialog>
+    ) : null}
+    </>
   )
 }
 
@@ -2113,204 +2402,6 @@ export function CreatedShiftSuccessDialog({ notice, onClose }: CreatedShiftSucce
           </div>
         </dl>
       </div>
-    </FormDialog>
-  )
-}
-
-interface EditSingleShiftDialogProps {
-  shift: ExamShift | null
-  form: EditShiftFormState
-  proctorOptions: ShiftStaffCandidate[]
-  examinerOptions: ShiftStaffCandidate[]
-  busy: boolean
-  error: string
-  onClose: () => void
-  onSubmit: (event: FormEvent<HTMLFormElement>) => void
-  onChangeField: <K extends keyof EditShiftFormState>(
-    key: K,
-    value: EditShiftFormState[K],
-  ) => void
-}
-
-export function EditSingleShiftDialog({
-  shift,
-  form,
-  proctorOptions,
-  examinerOptions,
-  busy,
-  error,
-  onClose,
-  onSubmit,
-  onChangeField,
-}: EditSingleShiftDialogProps) {
-  if (!shift) return null
-  const editCapacityValidation = validateShiftCapacityInput(form.maxSeats, {
-    defaultWhenEmpty: shift.maxSeats ?? DEFAULT_SHIFT_CAPACITY,
-  })
-
-  return (
-    <FormDialog
-      open
-      align="center"
-      size="lg"
-      eyebrow="CẬP NHẬT CA THI"
-      title="Cập nhật ca thi"
-      icon={CalendarDays}
-      busy={busy}
-      onClose={onClose}
-      footer={
-        <DialogFooter className="justify-end bg-white">
-          <button type="button" className={ds.outlineButton} onClick={onClose} disabled={busy}>
-            Hủy
-          </button>
-          <button
-            type="submit"
-            form="update-official-shift-form"
-            disabled={busy}
-            className={ds.primaryButton}
-          >
-            {busy ? <LoaderCircle className="size-4 animate-spin" /> : null}
-            {busy ? 'Đang lưu…' : 'Lưu cập nhật ca thi'}
-          </button>
-        </DialogFooter>
-      }
-    >
-      <form id="update-official-shift-form" onSubmit={onSubmit} className="grid gap-3">
-        {error ? (
-          <div
-            role="alert"
-            className="rounded-xl border border-[#f3c2c8] bg-[#fdecec] px-4 py-3 text-sm font-semibold text-[#a43d4b]"
-          >
-            {error}
-          </div>
-        ) : null}
-
-        <div className="grid gap-3 sm:grid-cols-2">
-          <label className="grid gap-1.5 text-xs font-bold text-[#1E3A5F]" htmlFor="edit-shift-name">
-            Tên ca *
-            <input
-              id="edit-shift-name"
-              required
-              className={ds.field}
-              value={form.shiftName}
-              onChange={(event) => onChangeField('shiftName', event.target.value)}
-            />
-          </label>
-          <label className="grid gap-1.5 text-xs font-bold text-[#1E3A5F]" htmlFor="edit-shift-room">
-            Tên phòng *
-            <input
-              id="edit-shift-room"
-              required
-              className={ds.field}
-              value={form.roomLab}
-              onChange={(event) => onChangeField('roomLab', event.target.value)}
-            />
-          </label>
-          <label
-            className="grid gap-1.5 text-xs font-bold text-[#1E3A5F] sm:col-span-2"
-            htmlFor="edit-shift-max-seats"
-          >
-            Sức chứa tối đa *
-            <input
-              id="edit-shift-max-seats"
-              type="number"
-              min={MIN_SHIFT_CAPACITY}
-              max={MAX_SHIFT_CAPACITY}
-              step={1}
-              className={ds.field}
-              value={form.maxSeats}
-              onChange={(event) => onChangeField('maxSeats', event.target.value)}
-            />
-            <span className="text-[11px] font-medium text-[#1E3A5F]">
-              Sức chứa hiện tại: {shift.maxSeats ?? DEFAULT_SHIFT_CAPACITY} · Đã phát:{' '}
-              {shift.assignedTicketsCount ?? 0} vé · Tối đa: {MAX_SHIFT_CAPACITY} ghế
-            </span>
-            {form.maxSeats.trim() !== '' && editCapacityValidation.error ? (
-              <span role="alert" className="text-[11px] font-semibold text-[#a43d4b]">
-                {editCapacityValidation.error}
-              </span>
-            ) : null}
-          </label>
-          <div className="sm:col-span-2">
-            <ShiftTimeRangePicker
-              startId="edit-shift-start"
-              endId="edit-shift-end"
-              startLabel="Bắt đầu *"
-              endLabel="Kết thúc *"
-              startTime={form.startTime}
-              endTime={form.endTime}
-              mode="edit"
-              disabled={busy}
-              onChange={(nextStart, nextEnd) => {
-                onChangeField('startTime', nextStart)
-                onChangeField('endTime', nextEnd)
-              }}
-            />
-          </div>
-          <label
-            className="grid gap-1.5 text-xs font-bold text-[#1E3A5F]"
-            htmlFor="edit-shift-proctor"
-          >
-            Giám thị *
-            <select
-              id="edit-shift-proctor"
-              required
-              className={ds.field}
-              value={form.proctorUserId}
-              onChange={(event) => onChangeField('proctorUserId', event.target.value)}
-            >
-              <option value="">Chọn Giám thị</option>
-              {shift.proctorUserId &&
-              !proctorOptions.some((item) => item.userId === shift.proctorUserId) ? (
-                <option value={shift.proctorUserId}>
-                  {shift.proctorName || shift.proctorUserId}
-                </option>
-              ) : null}
-              {proctorOptions.map((candidate) => (
-                <option
-                  key={`edit-proctor-${candidate.userId}`}
-                  value={candidate.userId}
-                  disabled={candidate.userId === form.examinerUserId}
-                >
-                  {candidate.fullName}
-                  {candidate.detail ? ` · ${candidate.detail}` : ''}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label
-            className="grid gap-1.5 text-xs font-bold text-[#1E3A5F]"
-            htmlFor="edit-shift-examiner"
-          >
-            Giám khảo *
-            <select
-              id="edit-shift-examiner"
-              required
-              className={ds.field}
-              value={form.examinerUserId}
-              onChange={(event) => onChangeField('examinerUserId', event.target.value)}
-            >
-              <option value="">Chọn Giám khảo</option>
-              {shift.examinerUserId &&
-              !examinerOptions.some((item) => item.userId === shift.examinerUserId) ? (
-                <option value={shift.examinerUserId}>
-                  {shift.examinerName || shift.examinerUserId}
-                </option>
-              ) : null}
-              {examinerOptions.map((candidate) => (
-                <option
-                  key={`edit-examiner-${candidate.userId}`}
-                  value={candidate.userId}
-                  disabled={candidate.userId === form.proctorUserId}
-                >
-                  {candidate.fullName}
-                  {candidate.detail ? ` · ${candidate.detail}` : ''}
-                </option>
-              ))}
-            </select>
-          </label>
-        </div>
-      </form>
     </FormDialog>
   )
 }

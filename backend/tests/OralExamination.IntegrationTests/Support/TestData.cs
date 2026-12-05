@@ -31,38 +31,123 @@ internal static class TestData
     public static async Task<OfficialData> OfficialAsync(OralExamDbContext context, bool locked = false)
     {
         var academic = await AcademicAsync(context);
+        var questionType = new CourseQuestionType
+        {
+            CourseId = academic.Course.Id,
+            Code = "THEORY",
+            Name = "Lý thuyết chuẩn",
+            DisplayOrder = 1,
+            IsActive = true,
+            CreatedBy = academic.Lecturer.Id
+        };
         var structure = new ExamStructure
         {
-            CourseId = academic.Course.Id, Name = "Integration structure", TotalQuestions = 1,
-            CreatedBy = academic.Lecturer.Id
+            CourseId = academic.Course.Id,
+            Name = "Integration structure",
+            StructureKind = ExamStructureKind.Official,
+            Version = 1,
+            TotalQuestions = 1,
+            DurationMinutes = 30,
+            CreatedBy = academic.Lecturer.Id,
+            IsActive = true
+        };
+        var section = new ExamStructureSection
+        {
+            Structure = structure,
+            OrderIndex = 1,
+            Title = "Phần 1",
+            DurationMinutes = 30
+        };
+        var slot = new ExamStructureSlot
+        {
+            Section = section,
+            Structure = structure,
+            SlotOrderInSection = 1,
+            GlobalOrderIndex = 1,
+            QuestionType = questionType,
+            CloId = academic.Clo.Id,
+            Difficulty = QuestionDifficulty.Medium,
+            BloomLevel = BloomLevel.Understand,
+            MaxPoints = 10.00m,
+            InputMode = ExamInputMode.VoiceWithTranscriptEdit,
+            TranscriptBufferSeconds = 60,
+            HasFollowUp = false,
+            MaxFollowUpQuestions = 0
         };
         var session = new OfficialExamSession
         {
-            CourseId = academic.Course.Id, SemesterId = academic.Course.SemesterId, ExamStructure = structure,
-            Title = "Integration official session", ExamDate = new DateOnly(2026, 11, 14)
+            CourseId = academic.Course.Id,
+            SemesterId = academic.Course.SemesterId,
+            ExamStructure = structure,
+            Title = "Integration official session",
+            ExamDate = new DateOnly(2026, 11, 14)
         };
         var question = new ExamQuestion
         {
-            CourseId = academic.Course.Id, RubricId = academic.Rubric.Id, CloId = academic.Clo.Id,
-            Structure = structure, Title = "Integration question", Content = "Explain a transaction."
+            CourseId = academic.Course.Id,
+            RubricId = academic.Rubric.Id,
+            CloId = academic.Clo.Id,
+            QuestionType = questionType,
+            Structure = structure,
+            Title = "Integration question",
+            Content = "Explain a transaction."
         };
         var set = new ExamSet
         {
-            CourseId = academic.Course.Id, Structure = structure, SetCode = "IT-SET", Status = "HANDED_OVER"
+            CourseId = academic.Course.Id,
+            Structure = structure,
+            SetCode = "IT-SET",
+            Status = ExamSetStatus.Official,
+            IsActive = true
+        };
+        var sessionSet = new OfficialExamSessionSet
+        {
+            Session = session,
+            SemesterId = academic.Course.SemesterId,
+            CourseId = academic.Course.Id,
+            ExamSet = set,
+            Structure = structure,
+            SourceType = SessionSetSourceType.NewAuthored,
+            HandedOverBy = academic.Lecturer.Id,
+            HandedOverAt = DateTime.UtcNow
+        };
+        var candidate = new OfficialExamCandidate
+        {
+            Session = session,
+            StudentId = academic.Student.Id,
+            ImportedBy = academic.Lecturer.Id,
+            ImportedAt = DateTime.UtcNow
         };
         var shift = new RealExamSessionShift
         {
-            Session = session, ShiftName = "Integration shift", RoomLab = "IT-LAB",
-            StartTime = DateTime.UtcNow.AddHours(-1), EndTime = DateTime.UtcNow.AddHours(1)
+            Session = session,
+            ShiftName = "Integration shift",
+            RoomLab = "IT-LAB",
+            StartTime = DateTime.UtcNow.AddHours(-1),
+            EndTime = DateTime.UtcNow.AddHours(1)
         };
         var ticket = new StudentExamTicket
         {
-            Shift = shift, StudentId = academic.Student.Id, ExamSet = set, SeatNumber = 1,
-            IpAddress = "127.0.0.1", Status = locked ? ExamTicketStatus.Locked : ExamTicketStatus.InProgress,
-            IsLocked = locked, AudioVerifiedAt = DateTime.UtcNow,
-            AudioObjectKey = "integration/test.webm", AudioHashSha256 = new string('a', 64)
+            Shift = shift,
+            StudentId = academic.Student.Id,
+            Candidate = candidate,
+            SessionSet = sessionSet,
+            SeatNumber = 1,
+            IpAddress = "127.0.0.1",
+            Status = locked ? ExamTicketStatus.Locked : ExamTicketStatus.InProgress,
+            IsLocked = locked,
+            AudioVerifiedAt = DateTime.UtcNow,
+            AudioObjectKey = "integration/test.webm",
+            AudioHashSha256 = new string('a', 64)
         };
-        context.AddRange(ticket, new ExamSetQuestion { ExamSet = set, ExamQuestion = question, OrderIndex = 1 });
+        context.AddRange(
+            questionType,
+            section,
+            slot,
+            sessionSet,
+            candidate,
+            ticket,
+            new ExamSetQuestion { ExamSet = set, ExamQuestion = question, StructureSlot = slot, OrderIndex = 1 });
         await context.SaveChangesAsync();
         return new(academic, ticket, question);
     }

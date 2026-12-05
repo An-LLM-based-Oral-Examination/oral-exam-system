@@ -38,7 +38,12 @@ describe('deadLetterQueueService ownership contract', () => {
     expect(get).toHaveBeenCalledWith('/examination-officer/dlq/tasks', {
       params: { status: 'PENDING' },
     })
-    expect(post).toHaveBeenNthCalledWith(1, '/examination-officer/dlq/tasks/dlq-1/replay')
+    expect(post).toHaveBeenNthCalledWith(
+      1,
+      '/examination-officer/dlq/tasks/dlq-1/replay',
+      undefined,
+      { timeout: 60_000 },
+    )
     expect(post).toHaveBeenNthCalledWith(2, '/examination-officer/dlq/tasks/dlq-1/resolve', {
       resolutionNotes: 'Verified after replay',
     })
@@ -50,12 +55,13 @@ describe('deadLetterQueueService ownership contract', () => {
     const post = vi.spyOn(apiClient, 'post').mockResolvedValue({
       data: { id: 'task-2', dlqId: 'dlq-1', status: 'resolved', message: 'Resolved.' },
     } as never)
+    const signal = new AbortController().signal
 
     await deadLetterQueueService.listForAdmin('pending', 'ALL')
     await deadLetterQueueService.listForAdmin('pending', 'PRACTICE')
-    await deadLetterQueueService.listForAdmin('pending', 'IN_CLASS_EXAM')
-    await deadLetterQueueService.replayForAdmin('dlq-1')
-    await deadLetterQueueService.resolveForAdmin('dlq-1', 'Checked manually')
+    await deadLetterQueueService.listForAdmin('pending', 'IN_CLASS_EXAM', signal)
+    await deadLetterQueueService.replayForAdmin('dlq/1')
+    await deadLetterQueueService.resolveForAdmin('dlq/1', 'Checked manually')
 
     expect(get).toHaveBeenNthCalledWith(1, '/admin/dlq/tasks', {
       params: { status: 'pending' },
@@ -65,9 +71,12 @@ describe('deadLetterQueueService ownership contract', () => {
     })
     expect(get).toHaveBeenNthCalledWith(3, '/admin/dlq/tasks', {
       params: { status: 'pending', flowType: 'IN_CLASS_EXAM' },
+      signal,
     })
-    expect(post).toHaveBeenNthCalledWith(1, '/admin/dlq/tasks/dlq-1/replay')
-    expect(post).toHaveBeenNthCalledWith(2, '/admin/dlq/tasks/dlq-1/resolve', {
+    expect(post).toHaveBeenNthCalledWith(1, '/admin/dlq/tasks/dlq%2F1/replay', undefined, {
+      timeout: 60_000,
+    })
+    expect(post).toHaveBeenNthCalledWith(2, '/admin/dlq/tasks/dlq%2F1/resolve', {
       resolutionNotes: 'Checked manually',
     })
   })

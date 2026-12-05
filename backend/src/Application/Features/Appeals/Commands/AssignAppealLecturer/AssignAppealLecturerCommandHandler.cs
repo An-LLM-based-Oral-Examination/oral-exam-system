@@ -55,7 +55,7 @@ public sealed class AssignAppealLecturerCommandHandler
 
         if (appeal.Status != AppealStatus.SubmittedToExamOffice)
         {
-            return Result<AppealResponseDto>.Failure("Chỉ đơn phúc khảo đang ở trạng thái PENDING mới được phân công.");
+            return Result<AppealResponseDto>.Failure("Chỉ đơn phúc khảo đang ở trạng thái SUBMITTED_TO_EXAM_OFFICE mới được phân công.");
         }
 
         // Ràng buộc độc lập: Giảng viên chấm lại không được trùng Giám khảo ca thi (shift.ExaminerUserId)

@@ -136,16 +136,61 @@ public sealed class OfficialExamGradingWorkerWhisperAndR2Tests
         var seedContext = provider.GetRequiredService<OralExamDbContext>();
 
         var student = new User { Id = Guid.NewGuid(), Email = "sv.worker@fpt.edu.vn", StudentCode = "SE174001", FullName = "SV Worker", Role = UserRole.Student, IsActive = true };
-        var course = new Course { Id = Guid.NewGuid(), Code = "SWD392", Name = "Architecture", Credits = 3, IsActive = true };
-        var session = new OfficialExamSession
+        var semester = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = new DateOnly(2026, 12, 31), IsActive = true };
+        var course = new Course { Id = Guid.NewGuid(), SemesterId = semester.Id, Code = "SWD392", Name = "Architecture", Credits = 3, IsActive = true };
+        var questionType = new CourseQuestionType
         {
             Id = Guid.NewGuid(),
             CourseId = course.Id,
-            Title = "FE SWD392",
-            ExamDate = new DateOnly(2026, 11, 20),
-            ExamInputMode = examInputMode,
+            Code = "CONCEPT",
+            Name = "Lý thuyết trọng tâm",
+            DisplayOrder = 1,
+            IsActive = true,
+            CreatedBy = student.Id
+        };
+        var structure = new ExamStructure
+        {
+            Id = Guid.NewGuid(),
+            CourseId = course.Id,
+            CreatedBy = student.Id,
+            Name = "Worker Struct",
+            StructureKind = ExamStructureKind.Official,
+            TotalQuestions = 1,
+            MediumCount = 1,
+            DurationMinutes = 30,
+            IsActive = true
+        };
+        var section = new ExamStructureSection
+        {
+            Id = Guid.NewGuid(),
+            StructureId = structure.Id,
+            OrderIndex = 1,
+            Title = "Phần 1",
+            DurationMinutes = 30
+        };
+        var slot = new ExamStructureSlot
+        {
+            Id = Guid.NewGuid(),
+            SectionId = section.Id,
+            StructureId = structure.Id,
+            SlotOrderInSection = 1,
+            GlobalOrderIndex = 1,
+            QuestionTypeId = questionType.Id,
+            Difficulty = "medium",
+            MaxPoints = 10.00m,
+            InputMode = examInputMode,
+            TranscriptBufferSeconds = string.Equals(examInputMode, ExamInputMode.VoiceOnly, StringComparison.OrdinalIgnoreCase) ? null : 60,
             HasFollowUp = true,
             MaxFollowUpQuestions = 2
+        };
+        var session = new OfficialExamSession
+        {
+            Id = Guid.NewGuid(),
+            SemesterId = semester.Id,
+            CourseId = course.Id,
+            ExamStructureId = structure.Id,
+            Title = "FE SWD392",
+            ExamDate = new DateOnly(2026, 11, 20)
         };
         var shift = new RealExamSessionShift
         {
@@ -159,16 +204,69 @@ public sealed class OfficialExamGradingWorkerWhisperAndR2Tests
         };
         var rubric = new Rubric { Id = Guid.NewGuid(), CourseId = course.Id, Name = "Rubric", TotalMaxScore = 10m };
         var criterion = new RubricCriterion { Id = Guid.NewGuid(), RubricId = rubric.Id, CriterionName = "Accuracy", MaxScore = 10m, Weight = 1m, OrderIndex = 1 };
-        var question = new ExamQuestion { Id = Guid.NewGuid(), CourseId = course.Id, RubricId = rubric.Id, Title = "Q1", Content = "Explain SOLID", SampleAnswer = new string('a', 60), ApprovalStatus = "APPROVED", IsActive = true };
-        var ticket = new StudentExamTicket { Id = Guid.NewGuid(), ShiftId = shift.Id, StudentId = student.Id, SeatNumber = 1, Status = ExamTicketStatus.Submitted };
+        var question = new ExamQuestion { Id = Guid.NewGuid(), CourseId = course.Id, QuestionTypeId = questionType.Id, RubricId = rubric.Id, Title = "Q1", Content = "Explain SOLID", SampleAnswer = new string('a', 60), ApprovalStatus = "APPROVED", IsActive = true };
+        var examSet = new ExamSet
+        {
+            Id = Guid.NewGuid(),
+            CourseId = course.Id,
+            StructureId = structure.Id,
+            SetCode = "SET-WORKER-01",
+            Status = ExamSetStatus.Official,
+            IsActive = true
+        };
+        var sessionSet = new OfficialExamSessionSet
+        {
+            Id = Guid.NewGuid(),
+            SessionId = session.Id,
+            SemesterId = semester.Id,
+            CourseId = course.Id,
+            ExamSetId = examSet.Id,
+            StructureId = structure.Id,
+            SourceType = SessionSetSourceType.FromBank,
+            HandedOverBy = student.Id,
+            HandedOverAt = DateTime.UtcNow.AddHours(-2)
+        };
+        var candidate = new OfficialExamCandidate
+        {
+            Id = Guid.NewGuid(),
+            SessionId = session.Id,
+            StudentId = student.Id,
+            ImportedBy = student.Id
+        };
+        var ticket = new StudentExamTicket
+        {
+            Id = Guid.NewGuid(),
+            ShiftId = shift.Id,
+            StudentId = student.Id,
+            CandidateId = candidate.Id,
+            SessionSetId = sessionSet.Id,
+            SeatNumber = 1,
+            Status = ExamTicketStatus.Submitted
+        };
 
         seedContext.Users.Add(student);
+        seedContext.Semesters.Add(semester);
         seedContext.Courses.Add(course);
+        seedContext.CourseQuestionTypes.Add(questionType);
+        seedContext.ExamStructures.Add(structure);
+        seedContext.ExamStructureSections.Add(section);
+        seedContext.ExamStructureSlots.Add(slot);
         seedContext.OfficialExamSessions.Add(session);
         seedContext.RealExamSessionShifts.Add(shift);
         seedContext.Rubrics.Add(rubric);
         seedContext.RubricCriteria.Add(criterion);
         seedContext.ExamQuestions.Add(question);
+        seedContext.ExamSets.Add(examSet);
+        seedContext.ExamSetQuestions.Add(new ExamSetQuestion
+        {
+            Id = Guid.NewGuid(),
+            ExamSetId = examSet.Id,
+            StructureSlotId = slot.Id,
+            ExamQuestionId = question.Id,
+            OrderIndex = 1
+        });
+        seedContext.OfficialExamSessionSets.Add(sessionSet);
+        seedContext.OfficialExamCandidates.Add(candidate);
         seedContext.StudentExamTickets.Add(ticket);
 
         Guid? parentId = null;

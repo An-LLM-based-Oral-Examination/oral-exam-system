@@ -2,6 +2,7 @@ using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
 using OralExamination.Application.Features.AcademicCatalog.Commands.AssignProgramDepartmentHead;
 using OralExamination.Application.Features.AcademicCatalog.Commands.SyncSemesterCourseOfferings;
+using OralExamination.Application.Features.AcademicCatalog.Queries.GetAcademicPrograms;
 using OralExamination.Application.Features.AcademicCatalog.Queries.GetSemesterCourseCatalog;
 using OralExamination.Application.Features.Semesters.Commands.CreateSemester;
 using OralExamination.Domain.Entities;
@@ -19,6 +20,69 @@ public sealed class AcademicCatalogTests
             .UseInMemoryDatabase(Guid.NewGuid().ToString())
             .Options;
         return new OralExamDbContext(options);
+    }
+
+    [Fact]
+    public async Task Get_Academic_Programs_Should_Filter_Order_And_Project_Head_And_Course_Count()
+    {
+        await using var context = CreateDbContext();
+        var head = new User
+        {
+            Id = Guid.NewGuid(),
+            Email = "head.catalog@fpt.edu.vn",
+            FullName = "Catalog Department Head",
+            Role = UserRole.DepartmentHead,
+            IsActive = true
+        };
+        var activeB = NewProgram();
+        activeB.Code = "SE";
+        activeB.DepartmentHeadUserId = head.Id;
+        var activeA = NewProgram();
+        activeA.Code = "AI";
+        var inactive = NewProgram();
+        inactive.Code = "GD";
+        inactive.IsActive = false;
+        context.AddRange(
+            head,
+            activeB,
+            activeA,
+            inactive,
+            NewCourse("CSD201", activeB.Id),
+            NewCourse("PRN231", activeB.Id),
+            NewCourse("AIG201", activeA.Id));
+        await context.SaveChangesAsync();
+
+        var handler = new GetAcademicProgramsQueryHandler(context);
+        var result = await handler.Handle(new GetAcademicProgramsQuery(IsActive: true), CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+        result.Value.Select(program => program.Code).Should().Equal("AI", "SE");
+        result.Value.Should().OnlyContain(program => program.IsActive);
+        var softwareEngineering = result.Value.Single(program => program.Code == "SE");
+        softwareEngineering.DepartmentHeadUserId.Should().Be(head.Id);
+        softwareEngineering.DepartmentHeadName.Should().Be(head.FullName);
+        softwareEngineering.CoursesCount.Should().Be(2);
+    }
+
+    [Fact]
+    public async Task Get_Academic_Programs_Without_Filter_Should_Return_Active_And_Inactive_Programs()
+    {
+        await using var context = CreateDbContext();
+        var active = NewProgram();
+        active.Code = "SE";
+        var inactive = NewProgram();
+        inactive.Code = "GD";
+        inactive.IsActive = false;
+        context.AddRange(active, inactive);
+        await context.SaveChangesAsync();
+
+        var result = await new GetAcademicProgramsQueryHandler(context).Handle(
+            new GetAcademicProgramsQuery(),
+            CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+        result.Value.Select(program => program.Code).Should().Equal("GD", "SE");
+        result.Value.Select(program => program.IsActive).Should().BeEquivalentTo(new[] { false, true });
     }
 
     [Fact]

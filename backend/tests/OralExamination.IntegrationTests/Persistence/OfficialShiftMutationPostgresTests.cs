@@ -8,6 +8,7 @@ using OralExamination.Application.Features.OfficialExams.Commands.DeleteExamTick
 using OralExamination.Application.Features.OfficialExams.Commands.DeleteOfficialExamSession;
 using OralExamination.Application.Features.OfficialExams.Commands.PublishExamShift;
 using OralExamination.Application.Features.OfficialExams.Commands.UpdateExamShift;
+using OralExamination.Application.Features.OfficialExams.Commands.UpdateExamTicket;
 using OralExamination.Domain.Entities;
 using OralExamination.Domain.Enums;
 using OralExamination.IntegrationTests.Support;
@@ -63,7 +64,7 @@ public class OfficialShiftMutationPostgresTests(PostgresFixture fixture)
         (await context.RealExamSessionShifts.CountAsync(s => s.Id == data.Ticket.ShiftId)).Should().Be(0);
         (await context.OfficialExamSessions.CountAsync(s => s.Id == data.Ticket.Shift.SessionId)).Should().Be(1);
         (await context.ExamQuestions.CountAsync(q => q.Id == data.Question.Id)).Should().Be(1);
-        (await context.ExamSets.CountAsync(s => s.Id == data.Ticket.ExamSetId)).Should().Be(1);
+        (await context.ExamSets.CountAsync(s => s.Id == data.Ticket.SessionSet!.ExamSetId)).Should().Be(1);
     }
 
     [Fact]
@@ -76,7 +77,7 @@ public class OfficialShiftMutationPostgresTests(PostgresFixture fixture)
         result.Error.Should().Be(ShiftMutationErrors.HasTickets);
         (await context.RealExamSessionShifts.CountAsync(s => s.Id == data.Ticket.ShiftId)).Should().Be(1);
         (await context.StudentExamTickets.CountAsync(t => t.Id == data.Ticket.Id)).Should().Be(1);
-        (await context.ExamSets.CountAsync(s => s.Id == data.Ticket.ExamSetId)).Should().Be(1);
+        (await context.ExamSets.CountAsync(s => s.Id == data.Ticket.SessionSet!.ExamSetId)).Should().Be(1);
     }
 
     [Fact]
@@ -87,7 +88,7 @@ public class OfficialShiftMutationPostgresTests(PostgresFixture fixture)
         await using var inserting = database.CreateContext();
         await using var transaction = await inserting.Database.BeginTransactionAsync();
         inserting.StudentExamTickets.Add(new StudentExamTicket { ShiftId = data.Ticket.ShiftId,
-            StudentId = data.Academic.Student.Id, SeatNumber = 2 });
+            StudentId = data.Academic.Student.Id, CandidateId = data.Ticket.CandidateId, SeatNumber = 2 });
         await inserting.SaveChangesAsync(); // FK key-share stays held until commit.
         await using var deleting = database.CreateContext();
         await deleting.Database.OpenConnectionAsync();
@@ -211,17 +212,141 @@ public class OfficialShiftMutationPostgresTests(PostgresFixture fixture)
             .Handle(new DeleteExamTicketCommand(officer.Id, officer.Role, data.Ticket.Id), default);
         deleteTicketResult.IsSuccess.Should().BeTrue(deleteTicketResult.Error);
         (await context.StudentExamTickets.CountAsync(t => t.Id == data.Ticket.Id)).Should().Be(0);
-        (await context.ExamSets.CountAsync(es => es.Id == data.Ticket.ExamSetId)).Should().Be(1);
+        (await context.ExamSets.CountAsync(es => es.Id == data.Ticket.SessionSet!.ExamSetId)).Should().Be(1);
 
         // Delete empty shift, then empty scheduled session succeeds cleanly
         var deleteShiftResult = await new DeleteExamShiftCommandHandler(context)
             .Handle(new DeleteExamShiftCommand(officer.Id, officer.Role, data.Ticket.ShiftId), default);
         deleteShiftResult.IsSuccess.Should().BeTrue(deleteShiftResult.Error);
 
+        // Deleting session while imported candidate still exists must fail with 409 CONFLICT; removing candidate lets empty scheduled session delete cleanly
+        var blockedByCandidate = await new DeleteOfficialExamSessionCommandHandler(context).Handle(new DeleteOfficialExamSessionCommand(officer.Id, officer.Role, data.Ticket.Shift.SessionId), default);
+        blockedByCandidate.IsSuccess.Should().BeFalse();
+        blockedByCandidate.Error.Should().StartWith("CONFLICT:");
+        var remainingCandidates = await context.OfficialExamCandidates.Where(c => c.SessionId == data.Ticket.Shift.SessionId).ToListAsync();
+        context.OfficialExamCandidates.RemoveRange(remainingCandidates);
+        await context.SaveChangesAsync();
+        var blockedBySessionSets = await new DeleteOfficialExamSessionCommandHandler(context).Handle(new DeleteOfficialExamSessionCommand(officer.Id, officer.Role, data.Ticket.Shift.SessionId), default);
+        blockedBySessionSets.IsSuccess.Should().BeFalse();
+        blockedBySessionSets.Error.Should().StartWith("CONFLICT:");
+        var remainingSessionSets = await context.OfficialExamSessionSets.Where(ss => ss.SessionId == data.Ticket.Shift.SessionId).ToListAsync();
+        context.OfficialExamSessionSets.RemoveRange(remainingSessionSets);
+        await context.SaveChangesAsync();
         var deleteSessionResult = await new DeleteOfficialExamSessionCommandHandler(context)
             .Handle(new DeleteOfficialExamSessionCommand(officer.Id, officer.Role, data.Ticket.Shift.SessionId), default);
         deleteSessionResult.IsSuccess.Should().BeTrue(deleteSessionResult.Error);
         (await context.OfficialExamSessions.CountAsync(s => s.Id == data.Ticket.Shift.SessionId)).Should().Be(0);
+    }
+
+    [Fact]
+    public async Task PublishWins_UpdateExamTicketWaitsThenReturnsPublishedConflict()
+    {
+        await using var database = await fixture.CreateDatabaseAsync();
+        var (data, officer) = await Seed(database, false);
+        var barrier = new SavingBarrier();
+        await using var publishing = database.CreateContext(barrier);
+        var publish = new PublishExamShiftCommandHandler(publishing)
+            .Handle(new(data.Ticket.ShiftId, officer.Id, officer.Role), default);
+        await barrier.Entered.Task.WaitAsync(TimeSpan.FromSeconds(20));
+
+        await using var updating = database.CreateContext();
+        await updating.Database.OpenConnectionAsync();
+        var pid = ((NpgsqlConnection)updating.Database.GetDbConnection()).ProcessID;
+        var update = new UpdateExamTicketCommandHandler(updating).Handle(
+            new UpdateExamTicketCommand(officer.Id, officer.Role, data.Ticket.Id, data.Ticket.ShiftId, 3),
+            default);
+
+        try { await AssertBlocked(database, pid); }
+        finally { barrier.Release.TrySetResult(); }
+
+        (await publish.WaitAsync(TimeSpan.FromSeconds(20))).IsSuccess.Should().BeTrue();
+        var updateResult = await update.WaitAsync(TimeSpan.FromSeconds(20));
+        updateResult.IsSuccess.Should().BeFalse();
+        updateResult.Error.Should().StartWith("CONFLICT:");
+
+        await using var verify = database.CreateContext();
+        (await verify.StudentExamTickets.SingleAsync(t => t.Id == data.Ticket.Id)).SeatNumber.Should().Be(data.Ticket.SeatNumber);
+    }
+
+    [Fact]
+    public async Task UpdateExamTicket_CrossRoomTransferWithExamSetConflict_EnforcesUniqueIndexesOnPostgres()
+    {
+        await using var database = await fixture.CreateDatabaseAsync();
+        var (data, officer) = await Seed(database, false);
+
+        Guid targetShiftId;
+        await using (var seed = database.CreateContext())
+        {
+            var student2 = new User
+            {
+                Email = $"{Guid.NewGuid():N}@student2.test",
+                FullName = "Student Two",
+                StudentCode = "SE991002",
+                Role = UserRole.Student,
+                IsActive = true
+            };
+            var targetShift = new RealExamSessionShift
+            {
+                SessionId = data.Ticket.Shift.SessionId,
+                ShiftName = "Integration shift 2",
+                RoomLab = "Lab 202",
+                StartTime = DateTime.UtcNow.AddDays(2),
+                EndTime = DateTime.UtcNow.AddDays(2).AddHours(1),
+                ProctorUserId = officer.Id,
+                ExaminerUserId = data.Academic.Lecturer.Id,
+                MaxSeats = 24,
+                Status = "scheduled",
+                IsExamPublished = false
+            };
+            var candidate2 = new OfficialExamCandidate
+            {
+                SessionId = data.Ticket.Shift.SessionId,
+                StudentId = student2.Id,
+                ImportedBy = officer.Id,
+                ImportedAt = DateTime.UtcNow
+            };
+            seed.Users.Add(student2);
+            seed.OfficialExamCandidates.Add(candidate2);
+            seed.RealExamSessionShifts.Add(targetShift);
+            // Occupy seat #1 AND the same SessionSetId in targetShift to trigger uq_tickets_shift_session_set handling on PG16
+            seed.StudentExamTickets.Add(new StudentExamTicket
+            {
+                ShiftId = targetShift.Id,
+                StudentId = student2.Id,
+                Candidate = candidate2,
+                SessionSetId = data.Ticket.SessionSetId,
+                SeatNumber = 1,
+                Status = ExamTicketStatus.Scheduled
+            });
+            await seed.SaveChangesAsync();
+            targetShiftId = targetShift.Id;
+        }
+
+        await using var context = database.CreateContext();
+        var handler = new UpdateExamTicketCommandHandler(context);
+
+        // Moving to occupied seat #1 in targetShift must fail cleanly with CONFLICT
+        var occupied = await handler.Handle(
+            new UpdateExamTicketCommand(officer.Id, officer.Role, data.Ticket.Id, targetShiftId, 1),
+            default);
+        occupied.IsSuccess.Should().BeFalse();
+        occupied.Error.Should().StartWith("CONFLICT:");
+
+        // Auto-seat transfer picks #2 and clears/reassigns conflicting SessionSetId cleanly on real PG16
+        var moved = await handler.Handle(
+            new UpdateExamTicketCommand(officer.Id, officer.Role, data.Ticket.Id, targetShiftId, null),
+            default);
+        moved.IsSuccess.Should().BeTrue(moved.Error);
+        moved.Value.ShiftId.Should().Be(targetShiftId);
+        moved.Value.SeatNumber.Should().Be(2);
+        moved.Value.SessionSetId.Should().NotBe(data.Ticket.SessionSetId!.Value);
+
+        await using var verify = database.CreateContext();
+        var saved = await verify.StudentExamTickets.AsNoTracking().SingleAsync(t => t.Id == data.Ticket.Id);
+        saved.ShiftId.Should().Be(targetShiftId);
+        saved.SeatNumber.Should().Be(2);
+        (await verify.AuditLogs.CountAsync(a => a.Action == "OFFICIAL_EXAM_TICKET_UPDATED" && a.EntityId == data.Ticket.Id))
+            .Should().Be(1);
     }
 
     private static async Task AssertBlocked(TestDatabase database, int pid)

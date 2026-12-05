@@ -187,6 +187,10 @@ function normalizeStart(value: unknown): StartMockExamResponse {
     .sort((left, right) => left.orderIndex - right.orderIndex)
   const rawBuffer = readOptionalInteger(record, 'transcriptBufferSeconds')
   const rawMaxFollowUps = readOptionalInteger(record, 'maxFollowUps')
+  const rawServerNowUtc = readOptionalString(record, 'serverNowUtc')
+  const serverNowUtc =
+    rawServerNowUtc && !Number.isNaN(Date.parse(rawServerNowUtc)) ? rawServerNowUtc : null
+  const rawRemainingSeconds = readOptionalInteger(record, 'remainingSeconds')
 
   return {
     sessionId: requireGuid(record, 'sessionId', 'Ca thi thử thiếu mã phiên.'),
@@ -200,6 +204,10 @@ function normalizeStart(value: unknown): StartMockExamResponse {
     maxFollowUps: rawMaxFollowUps !== null && rawMaxFollowUps >= 0 ? rawMaxFollowUps : 0,
     startedAt: requireDateString(record, 'startedAt', 'Ca thi thử thiếu thời điểm bắt đầu.'),
     expiresAt: requireDateString(record, 'expiresAt', 'Ca thi thử thiếu thời điểm hết giờ.'),
+    ...(serverNowUtc !== null ? { serverNowUtc } : {}),
+    ...(rawRemainingSeconds !== null && rawRemainingSeconds >= 0
+      ? { remainingSeconds: rawRemainingSeconds }
+      : {}),
     usedQuota: requireInteger(record, 'usedQuota', 'Ca thi thử thiếu số lượt đã dùng.'),
     remainingQuota: requireInteger(record, 'remainingQuota', 'Ca thi thử thiếu số lượt còn lại.'),
     maxDailyQuota: requireInteger(record, 'maxDailyQuota', 'Ca thi thử thiếu hạn ngạch tối đa.'),

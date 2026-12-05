@@ -255,7 +255,6 @@ public class ResolveDlqTaskCommandHandlerTests
             Id = Guid.NewGuid(),
             StudentId = studentId,
             CourseId = course.Id,
-            ExamSetId = Guid.NewGuid(),
             StartedAt = DateTime.UtcNow.AddMinutes(-25),
             ExpiresAt = DateTime.UtcNow.AddMinutes(5),
             Status = "submitted"

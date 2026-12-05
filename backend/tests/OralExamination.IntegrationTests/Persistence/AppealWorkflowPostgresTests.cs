@@ -38,11 +38,11 @@ public sealed class AppealWorkflowPostgresTests(PostgresFixture fixture)
 
             for (var index = 0; index < 23; index++)
             {
-                seed.AppealRequests.Add(NewAppeal(data, lecturerId, AppealStatus.AssignedToLecturer, index));
+                seed.AppealRequests.Add(NewAppeal(data.Ticket.Id, data.Academic.Student.Id, data.Ticket.Shift.SessionId, lecturerId, AppealStatus.AssignedToLecturer, index));
             }
 
-            var first = NewAppeal(data, officerId, AppealStatus.SubmittedToExamOffice, 24);
-            var second = NewAppeal(data, officerId, AppealStatus.SubmittedToExamOffice, 25);
+            var first = NewAppeal(data.Ticket.Id, data.Academic.Student.Id, data.Ticket.Shift.SessionId, officerId, AppealStatus.SubmittedToExamOffice, 24);
+            var second = NewAppeal(data.Ticket.Id, data.Academic.Student.Id, data.Ticket.Shift.SessionId, officerId, AppealStatus.SubmittedToExamOffice, 25);
             firstAppealId = first.Id;
             secondAppealId = second.Id;
             seed.AppealRequests.AddRange(first, second);
@@ -84,8 +84,7 @@ public sealed class AppealWorkflowPostgresTests(PostgresFixture fixture)
 
         await using (var seed = database.CreateContext())
         {
-            var data = await TestData.OfficialAsync(seed, locked: false);
-            ticketId = data.Ticket.Id;
+            var academic = await TestData.AcademicAsync(seed);
             var officer = new User
             {
                 Email = $"{Guid.NewGuid():N}@officer.example.test",
@@ -93,51 +92,63 @@ public sealed class AppealWorkflowPostgresTests(PostgresFixture fixture)
                 Role = UserRole.ExaminationOfficer,
                 IsActive = true
             };
-            var firstSubmission = new ExamQuestionSubmission
+            var questionType = new CourseQuestionType
             {
-                TicketId = ticketId,
-                ExamQuestionId = data.Question.Id,
-                AiScore = 5m,
-                FinalScore = 5m,
-                GradingStatus = "audited"
+                CourseId = academic.Course.Id,
+                Code = "THEORY",
+                Name = "Lý thuyết",
+                DisplayOrder = 1,
+                IsActive = true,
+                CreatedBy = academic.Lecturer.Id
             };
-            var secondQuestion = new ExamQuestion
+            var structure = new ExamStructure
             {
-                CourseId = data.Academic.Course.Id,
-                RubricId = data.Academic.Rubric.Id,
-                CloId = data.Academic.Clo.Id,
-                StructureId = data.Question.StructureId,
-                Title = "Second integration question",
-                Content = "Explain isolation.",
-                KeyPoints = "[]"
+                CourseId = academic.Course.Id,
+                Name = "Two-slot weighted blueprint",
+                StructureKind = ExamStructureKind.Official,
+                Version = 1,
+                TotalQuestions = 2,
+                DurationMinutes = 30,
+                CreatedBy = academic.Lecturer.Id,
+                IsActive = true
             };
-            var secondSubmission = new ExamQuestionSubmission
-            {
-                TicketId = ticketId,
-                ExamQuestion = secondQuestion,
-                AiScore = 5m,
-                FinalScore = 5m,
-                GradingStatus = "audited"
-            };
-            data.Ticket.Status = ExamTicketStatus.Locked;
-            data.Ticket.IsLocked = true;
-            seed.AddRange(officer, firstSubmission, secondSubmission,
+            var section = new ExamStructureSection { Structure = structure, OrderIndex = 1, Title = "Phần 1", DurationMinutes = 30 };
+            var slot1 = new ExamStructureSlot { Structure = structure, Section = section, SlotOrderInSection = 1, GlobalOrderIndex = 1, QuestionType = questionType, CloId = academic.Clo.Id, Difficulty = QuestionDifficulty.Medium, MaxPoints = 5.00m };
+            var slot2 = new ExamStructureSlot { Structure = structure, Section = section, SlotOrderInSection = 2, GlobalOrderIndex = 2, QuestionType = questionType, CloId = academic.Clo.Id, Difficulty = QuestionDifficulty.Medium, MaxPoints = 5.00m };
+            var firstQuestion = new ExamQuestion { CourseId = academic.Course.Id, RubricId = academic.Rubric.Id, CloId = academic.Clo.Id, QuestionType = questionType, Structure = structure, Title = "First question", Content = "Explain atomicity." };
+            var secondQuestion = new ExamQuestion { CourseId = academic.Course.Id, RubricId = academic.Rubric.Id, CloId = academic.Clo.Id, QuestionType = questionType, Structure = structure, Title = "Second integration question", Content = "Explain isolation.", KeyPoints = "[]" };
+            var examSet = new ExamSet { CourseId = academic.Course.Id, Structure = structure, SetCode = "APPEAL-2Q", Status = ExamSetStatus.Official, IsActive = true };
+            var session = new OfficialExamSession { CourseId = academic.Course.Id, SemesterId = academic.Course.SemesterId, ExamStructure = structure, Title = "Appeal 2Q Session", ExamDate = new DateOnly(2026, 11, 14) };
+            var sessionSet = new OfficialExamSessionSet { Session = session, SemesterId = academic.Course.SemesterId, CourseId = academic.Course.Id, ExamSet = examSet, Structure = structure, HandedOverBy = academic.Lecturer.Id };
+            var candidate = new OfficialExamCandidate { Session = session, StudentId = academic.Student.Id, ImportedBy = academic.Lecturer.Id };
+            var shift = new RealExamSessionShift { Session = session, ShiftName = "Appeal shift", RoomLab = "Lab 1", StartTime = DateTime.UtcNow.AddHours(-2), EndTime = DateTime.UtcNow.AddHours(-1) };
+            var ticket = new StudentExamTicket { Shift = shift, StudentId = academic.Student.Id, Candidate = candidate, SessionSet = sessionSet, SeatNumber = 1, Status = ExamTicketStatus.Locked, IsLocked = true };
+            var firstSubmission = new ExamQuestionSubmission { Ticket = ticket, ExamQuestion = firstQuestion, AiScore = 5m, FinalScore = 5m, GradingStatus = "audited" };
+            var secondSubmission = new ExamQuestionSubmission { Ticket = ticket, ExamQuestion = secondQuestion, AiScore = 5m, FinalScore = 5m, GradingStatus = "audited" };
+
+            seed.AddRange(
+                officer, questionType, structure, section, slot1, slot2, firstQuestion, secondQuestion,
+                examSet, session, sessionSet, candidate, shift, ticket, firstSubmission, secondSubmission,
+                new ExamSetQuestion { ExamSet = examSet, ExamQuestion = firstQuestion, StructureSlot = slot1, OrderIndex = 1 },
+                new ExamSetQuestion { ExamSet = examSet, ExamQuestion = secondQuestion, StructureSlot = slot2, OrderIndex = 2 },
                 new LecturerAudit
                 {
-                    TicketId = ticketId,
-                    LecturerId = data.Academic.Lecturer.Id,
+                    Ticket = ticket,
+                    LecturerId = academic.Lecturer.Id,
                     OriginalAiScore = 5m,
                     AuditedScore = 5m,
                     OverrideReason = "Initial locked grade.",
                     IsLocked = true
                 });
             await seed.SaveChangesAsync();
+
+            ticketId = ticket.Id;
             officerId = officer.Id;
 
-            var first = NewAppeal(data, data.Academic.Lecturer.Id, AppealStatus.RegradedByLecturer, 1);
+            var first = NewAppeal(ticket.Id, academic.Student.Id, session.Id, academic.Lecturer.Id, AppealStatus.RegradedByLecturer, 1);
             first.SubmissionId = firstSubmission.Id;
             first.ProposedScore = 7m;
-            var second = NewAppeal(data, data.Academic.Lecturer.Id, AppealStatus.RegradedByLecturer, 2);
+            var second = NewAppeal(ticket.Id, academic.Student.Id, session.Id, academic.Lecturer.Id, AppealStatus.RegradedByLecturer, 2);
             second.SubmissionId = secondSubmission.Id;
             second.ProposedScore = 9m;
             firstAppealId = first.Id;
@@ -165,11 +176,11 @@ public sealed class AppealWorkflowPostgresTests(PostgresFixture fixture)
             (log.EntityId == firstAppealId || log.EntityId == secondAppealId))).Should().Be(2);
     }
 
-    private static AppealRequest NewAppeal(OfficialData data, Guid assignedTo, string status, int index) => new()
+    private static AppealRequest NewAppeal(Guid ticketId, Guid studentId, Guid sessionId, Guid assignedTo, string status, int index) => new()
     {
-        TicketId = data.Ticket.Id,
-        StudentId = data.Academic.Student.Id,
-        SessionId = data.Ticket.Shift.SessionId,
+        TicketId = ticketId,
+        StudentId = studentId,
+        SessionId = sessionId,
         Reason = $"Integration appeal {index}",
         Status = status,
         AssignedTo = assignedTo,

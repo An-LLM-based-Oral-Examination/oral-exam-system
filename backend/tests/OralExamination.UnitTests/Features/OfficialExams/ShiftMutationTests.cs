@@ -91,7 +91,7 @@ public class ShiftMutationTests
         await using var context = Context();
         var (actor, shift) = await Seed(context);
         var sessionId = shift.SessionId;
-        var ticket = new StudentExamTicket { ShiftId = shift.Id, StudentId = Guid.NewGuid(), SeatNumber = 7, ExamSetId = Guid.NewGuid() };
+        var ticket = new StudentExamTicket { ShiftId = shift.Id, StudentId = Guid.NewGuid(), SeatNumber = 7, SessionSetId = Guid.NewGuid() };
         context.StudentExamTickets.Add(ticket);
         await context.SaveChangesAsync();
         var command = Update(actor, shift);

@@ -28,11 +28,6 @@ export function AdminPageHeader({
         className,
       )}
     >
-      <span
-        aria-hidden="true"
-        data-testid="admin-page-header-accent"
-        className="absolute inset-x-0 top-0 h-1 bg-[linear-gradient(90deg,#0F2854_0%,#1C4D8D_60%,#4988C4_100%)]"
-      />
       <div className="flex min-w-0 items-start gap-3.5">
         <span
           data-testid="admin-page-header-icon"

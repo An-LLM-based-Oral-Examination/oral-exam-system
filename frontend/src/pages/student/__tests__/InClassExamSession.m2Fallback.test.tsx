@@ -29,6 +29,7 @@ const mockRecorderState = vi.hoisted(() => ({
   stopRecording: vi.fn<() => Promise<Blob>>(),
   cancelRecording: vi.fn(),
   clearError: vi.fn(),
+  getLastTailBlob: vi.fn<() => Blob | null>(),
   onSegment: undefined as ((blob: Blob, index: number) => void) | undefined,
 }))
 
@@ -85,7 +86,11 @@ vi.mock('@/hooks/useAudioRecorder', async () => {
         },
         stopRecording: async () => {
           try {
-            return await mockRecorderState.stopRecording()
+            const blob = await mockRecorderState.stopRecording()
+            if (mockRecorderState.getLastTailBlob.getMockImplementation() === undefined) {
+              mockRecorderState.getLastTailBlob.mockReturnValue(blob)
+            }
+            return blob
           } finally {
             setIsRecording(false)
           }
@@ -95,6 +100,7 @@ vi.mock('@/hooks/useAudioRecorder', async () => {
           setIsRecording(false)
         },
         clearError: mockRecorderState.clearError,
+        getLastTailBlob: () => mockRecorderState.getLastTailBlob(),
       }
     },
   }
@@ -102,7 +108,8 @@ vi.mock('@/hooks/useAudioRecorder', async () => {
 
 vi.mock('@/services/speech.service', () => ({
   getSpeechRecognitionLangForCourse: () => 'vi-VN',
-  getTtsVoiceForCourse: () => 'vi-VN',
+  getTtsVoiceForCourse: vi.fn(() => 'vi-VN-HoaiMyNeural'),
+  isSpeechPlaybackCancellation: vi.fn(() => false),
   playNaturalSpeech: vi.fn().mockResolvedValue(undefined),
   stopSpeechPlayback: vi.fn(),
   transcribeSpeech: vi.fn(),
@@ -197,7 +204,9 @@ describe('InClassExamSessionPage M2 cross-device fallback & question images', ()
     mockRecorderState.stopRecording = vi.fn(async () => new Blob(['mp4-audio'], { type: 'audio/mp4' }))
     mockRecorderState.cancelRecording = vi.fn()
     mockRecorderState.clearError = vi.fn()
+    mockRecorderState.getLastTailBlob = vi.fn<() => Blob | null>()
     mockRecorderState.onSegment = undefined
+    vi.mocked(transcribeSpeech).mockReset()
   })
 
   afterEach(() => {

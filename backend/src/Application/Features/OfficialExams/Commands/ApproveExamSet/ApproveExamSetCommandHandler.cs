@@ -7,6 +7,7 @@ using MediatR;
 using Microsoft.EntityFrameworkCore;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
+using OralExamination.Application.Features.Notifications;
 using OralExamination.Application.Features.OfficialExams;
 using OralExamination.Application.Features.OfficialExams.DTOs;
 using OralExamination.Domain.Enums;
@@ -16,8 +17,17 @@ namespace OralExamination.Application.Features.OfficialExams.Commands.ApproveExa
 public sealed class ApproveExamSetCommandHandler(IApplicationDbContext context)
     : IRequestHandler<ApproveExamSetCommand, Result<ApproveExamSetResultDto>>
 {
-    public Task<Result<ApproveExamSetResultDto>> Handle(ApproveExamSetCommand request, CancellationToken cancellationToken) =>
-        context.ExecuteOfficialSemesterBatchAsync(Guid.Empty, ct => Approve(request, ct), cancellationToken);
+    public async Task<Result<ApproveExamSetResultDto>> Handle(ApproveExamSetCommand request, CancellationToken cancellationToken)
+    {
+        var courseId = await context.ExamSets.AsNoTracking()
+            .Where(es => es.Id == request.ExamSetId)
+            .Select(es => (Guid?)es.CourseId)
+            .FirstOrDefaultAsync(cancellationToken);
+
+        return courseId.HasValue
+            ? await context.ExecuteCourseBlueprintLockAsync(courseId.Value, ct => Approve(request, ct), cancellationToken)
+            : await Approve(request, cancellationToken);
+    }
 
     private async Task<Result<ApproveExamSetResultDto>> Approve(ApproveExamSetCommand request, CancellationToken cancellationToken)
     {
@@ -31,6 +41,8 @@ public sealed class ApproveExamSetCommandHandler(IApplicationDbContext context)
             return Result<ApproveExamSetResultDto>.Failure("VALIDATION: Nhận xét tối đa 2000 ký tự.");
 
         var examSet = await context.ExamSets
+            .Include(es => es.Course)
+            .Include(es => es.Assignment)
             .Include(es => es.ExamSetQuestions)
                 .ThenInclude(esq => esq.ExamQuestion).ThenInclude(q => q.Rubric).ThenInclude(r => r.Criteria)
             .FirstOrDefaultAsync(es => es.Id == request.ExamSetId, cancellationToken);
@@ -45,60 +57,105 @@ public sealed class ApproveExamSetCommandHandler(IApplicationDbContext context)
             return Result<ApproveExamSetResultDto>.Failure(OfficialExamErrors.Forbidden);
         }
 
-        if (!examSet.AssignmentId.HasValue)
-        {
-            if (examSet.SessionId.HasValue && await context.ExamPreparations.AsNoTracking().AnyAsync(x => x.SessionId == examSet.SessionId, cancellationToken))
-                return Result<ApproveExamSetResultDto>.Failure("CONFLICT: Kỳ thi đã dùng luồng phân công chuẩn bị đề. Bộ đề cần gắn phân công hợp lệ.");
-            return await new LegacyApproveExamSetCommandHandler(context).Handle(request, cancellationToken);
-        }
-        if (!examSet.IsActive || examSet.IsSampleSet)
-            return Result<ApproveExamSetResultDto>.Failure(OfficialExamErrors.ExamSetStatusInvalid);
+        if (!examSet.IsActive)
+            return Result<ApproveExamSetResultDto>.Failure("CONFLICT: Bộ đề đã bị xóa mềm, không thể phê duyệt.");
+        if (examSet.IsSampleSet)
+            return Result<ApproveExamSetResultDto>.Failure("UNPROCESSABLE: Bộ đề mẫu không đi qua quy trình phê duyệt.");
         if (examSet.CreatedBy == request.ActorUserId)
-            return Result<ApproveExamSetResultDto>.Failure(OfficialExamErrors.Forbidden);
+            return Result<ApproveExamSetResultDto>.Failure("FORBIDDEN: Trưởng Bộ Môn không được tự phê duyệt bộ đề do chính mình tạo.");
 
         if (examSet.Status == ExamSetStatus.Official)
         {
             return Result<ApproveExamSetResultDto>.Failure(OfficialExamErrors.ExamSetAlreadyApproved);
         }
 
-        if (examSet.Status == ExamSetStatus.HandedOver)
+        if (examSet.Status != ExamSetStatus.SubmittedForReview)
+            return Result<ApproveExamSetResultDto>.Failure("CONFLICT: Bộ đề chưa ở trạng thái chờ duyệt.");
+
+        if (examSet.ExamSetQuestions.Count == 0)
+            return Result<ApproveExamSetResultDto>.Failure("UNPROCESSABLE: Bộ đề phải có ít nhất một câu hỏi.");
+
+        // Chặn câu hỏi nguồn đã bị xóa mềm / EXCLUDED_FROM_BANK / thuộc SampleSet / tự duyệt câu hỏi lẻ chưa duyệt
+        var allSourceIds = examSet.ExamSetQuestions
+            .Select(esq => esq.SourceQuestionId ?? esq.ExamQuestion?.OriginQuestionId ?? esq.ExamQuestionId)
+            .Distinct()
+            .ToList();
+        var sourceQuestions = allSourceIds.Count > 0
+            ? await context.ExamQuestions
+                .Where(q => allSourceIds.Contains(q.Id))
+                .ToListAsync(cancellationToken)
+            : [];
+        if (sourceQuestions.Any(q => q.IsDeleted))
         {
-            return Result<ApproveExamSetResultDto>.Failure(OfficialExamErrors.ExamSetAlreadyHandedOver);
+            return Result<ApproveExamSetResultDto>.Failure("CONFLICT: Bộ đề chứa câu hỏi nguồn đã bị xóa mềm, không thể phê duyệt.");
         }
 
-        if (examSet.Status != ExamSetStatus.SubmittedForReview)
-            return Result<ApproveExamSetResultDto>.Failure(OfficialExamErrors.ExamSetStatusInvalid);
+        if (sourceQuestions.Any(q => !q.IsPaperCopy && q.BankCurationStatus == BankCurationStatus.ExcludedFromBank)
+            || examSet.ExamSetQuestions.Any(esq => esq.ExamQuestion is not null && !esq.ExamQuestion.IsPaperCopy && esq.ExamQuestion.BankCurationStatus == BankCurationStatus.ExcludedFromBank))
+        {
+            return Result<ApproveExamSetResultDto>.Failure("CONFLICT: Bộ đề chứa câu hỏi đã bị loại khỏi kho (EXCLUDED_FROM_BANK), không thể phê duyệt.");
+        }
+
+        if (sourceQuestions.Any(q => !q.IsPaperCopy && q.ApprovalStatus == ApprovalStatus.Approved && q.BankCurationStatus != BankCurationStatus.PendingCuration && !q.IsActive)
+            || examSet.ExamSetQuestions.Any(esq => esq.ExamQuestion is not null && !esq.ExamQuestion.IsPaperCopy && esq.ExamQuestion.ApprovalStatus == ApprovalStatus.Approved && esq.ExamQuestion.BankCurationStatus != BankCurationStatus.PendingCuration && !esq.ExamQuestion.IsActive))
+        {
+            return Result<ApproveExamSetResultDto>.Failure("CONFLICT: Bộ đề chứa câu hỏi ngân hàng đã bị vô hiệu hóa (IsActive = false), không thể phê duyệt.");
+        }
+
+        if (allSourceIds.Count > 0 && await context.ExamSetQuestions.AsNoTracking().AnyAsync(esq =>
+                esq.ExamSet.CourseId == examSet.CourseId &&
+                esq.ExamSet.IsSampleSet &&
+                esq.ExamSet.IsActive &&
+                esq.ExamSet.Status != ExamSetStatus.Rejected &&
+                allSourceIds.Contains(esq.SourceQuestionId ?? esq.ExamQuestion.OriginQuestionId ?? esq.ExamQuestionId), cancellationToken))
+        {
+            return Result<ApproveExamSetResultDto>.Failure("CONFLICT: Bộ đề chứa câu hỏi thuộc Đề mẫu đang hoạt động. Vui lòng thay thế.");
+        }
+
+        var hasSelfAuthoredPendingQuestion = examSet.ExamSetQuestions.Any(esq =>
+            esq.ExamQuestion is not null
+            && esq.ExamQuestion.ApprovalStatus != ApprovalStatus.Approved
+            && esq.ExamQuestion.SubmittedBy == request.ActorUserId)
+            || sourceQuestions.Any(q =>
+                !q.IsPaperCopy
+                && q.ApprovalStatus != ApprovalStatus.Approved
+                && q.SubmittedBy == request.ActorUserId);
+        if (hasSelfAuthoredPendingQuestion)
+        {
+            return Result<ApproveExamSetResultDto>.Failure("FORBIDDEN: Trưởng Bộ Môn không được tự phê duyệt câu hỏi do chính mình soạn.");
+        }
+
         var validation = await ExamPaperRules.Validate(context, examSet, cancellationToken);
         if (validation is not null) return Result<ApproveExamSetResultDto>.Failure(validation);
+
         var duplicates = await ExamPaperRules.Duplicates(context, examSet, cancellationToken);
         var similarity = await Common.ExamSimilarityRules.Report(context, examSet.Id, cancellationToken);
         var groupedDuplicates = duplicates.GroupBy(x => x.QuestionId).ToList();
         var duplicateWarnings = duplicates.Select(x => $"Câu {x.QuestionTitle} ({x.QuestionId}): bộ đề {x.SetCode} · {x.SessionTitle} · {x.SemesterCode}").ToList();
 
-        // Cascade contained questions to APPROVED
         var cascadedCount = 0;
         var approvedAt = DateTime.UtcNow;
+        var newlyApprovedQuestionIds = new HashSet<Guid>();
         foreach (var esq in examSet.ExamSetQuestions)
         {
-            if (esq.ExamQuestion != null)
+            if (esq.ExamQuestion != null && esq.ExamQuestion.ApprovalStatus != ApprovalStatus.Approved)
             {
                 esq.ExamQuestion.ApprovalStatus = ApprovalStatus.Approved;
                 esq.ExamQuestion.ApprovedBy = request.ActorUserId;
                 esq.ExamQuestion.ApprovedAt = approvedAt;
+                esq.ExamQuestion.IsActive = true;
+                newlyApprovedQuestionIds.Add(esq.ExamQuestion.Id);
                 cascadedCount++;
             }
         }
 
-        // Đồng bộ trạng thái APPROVED cho câu hỏi nguồn tạo riêng trong bộ đề (IsPaperPrivate / PENDING_CURATION)
-        // nhưng vẫn giữ IsActive = false cho đến khi TBM lọc kho ở màn Tổng hợp lọc kho kỳ sau.
         var privateSourceIds = examSet.ExamSetQuestions
             .Where(esq => !esq.IsBankQuestion && esq.SourceQuestionId.HasValue)
             .Select(esq => esq.SourceQuestionId!.Value)
-            .Distinct()
-            .ToList();
+            .ToHashSet();
         if (privateSourceIds.Count > 0)
         {
-            var privateSources = await context.ExamQuestions
+            var privateSources = sourceQuestions
                 .Where(q =>
                     privateSourceIds.Contains(q.Id)
                     && q.CourseId == examSet.CourseId
@@ -106,12 +163,36 @@ public sealed class ApproveExamSetCommandHandler(IApplicationDbContext context)
                     && !q.IsDeleted
                     && q.BankCurationStatus == BankCurationStatus.PendingCuration
                     && (q.ApprovalStatus == ApprovalStatus.Draft || q.ApprovalStatus == ApprovalStatus.SubmittedForReview || q.ApprovalStatus == ApprovalStatus.NeedsRevision))
-                .ToListAsync(cancellationToken);
+                .ToList();
             foreach (var sourceQuestion in privateSources)
             {
                 sourceQuestion.ApprovalStatus = ApprovalStatus.Approved;
                 sourceQuestion.ApprovedBy = request.ActorUserId;
                 sourceQuestion.ApprovedAt = approvedAt;
+                newlyApprovedQuestionIds.Add(sourceQuestion.Id);
+            }
+        }
+
+        if (newlyApprovedQuestionIds.Count > 0)
+        {
+            var pendingReviewItems = await context.QuestionReviewRequestItems
+                .Include(i => i.Request)
+                .Where(i => newlyApprovedQuestionIds.Contains(i.QuestionId)
+                    && i.UsageScope == "exam"
+                    && i.Decision == "PENDING")
+                .ToListAsync(cancellationToken);
+
+            var touchedRequests = new HashSet<Guid>();
+            foreach (var reviewItem in pendingReviewItems)
+            {
+                reviewItem.Decision = ApprovalStatus.Approved;
+                reviewItem.ReviewedBy = request.ActorUserId;
+                reviewItem.ReviewedAt = approvedAt;
+                reviewItem.ReviewNotes = string.IsNullOrWhiteSpace(request.ReviewNotes) ? null : request.ReviewNotes.Trim();
+                if (reviewItem.Request is not null && touchedRequests.Add(reviewItem.Request.Id))
+                {
+                    reviewItem.Request.Version += 1;
+                }
             }
         }
 
@@ -124,6 +205,26 @@ public sealed class ApproveExamSetCommandHandler(IApplicationDbContext context)
         }
 
         await ExamPaperRules.Record(context, examSet, request.ActorUserId, "OFFICIAL", request.ReviewNotes, cancellationToken);
+        if (examSet.CreatedBy.HasValue && examSet.CreatedBy.Value != Guid.Empty && examSet.CreatedBy.Value != request.ActorUserId &&
+            await context.Users.AsNoTracking().AnyAsync(u => u.Id == examSet.CreatedBy.Value && u.IsActive, cancellationToken))
+        {
+            var courseCode = examSet.Course?.Code ?? string.Empty;
+            context.Notifications.Add(WorkflowNotificationFactory.Create(
+                examSet.CreatedBy.Value,
+                WorkflowNotificationTypes.ExamSetApproved,
+                $"Bộ đề {examSet.SetCode} đã được duyệt",
+                $"Trưởng Bộ môn đã phê duyệt bộ đề {examSet.SetCode}{(string.IsNullOrEmpty(courseCode) ? "" : $" ({courseCode})")}. Bộ đề đã sẵn sàng trong Ngân hàng môn.",
+                "exam_set",
+                examSet.Id,
+                new Dictionary<string, string?>
+                {
+                    ["examSetId"] = examSet.Id.ToString(),
+                    ["sessionId"] = examSet.Assignment?.SessionId?.ToString(),
+                    ["assignmentId"] = examSet.AssignmentId?.ToString(),
+                    ["courseCode"] = courseCode
+                }));
+        }
+
         try { await context.SaveChangesAsync(cancellationToken); }
         catch (DbUpdateConcurrencyException) { return Result<ApproveExamSetResultDto>.Failure("CONFLICT: Bộ đề vừa được xử lý đồng thời. Vui lòng tải lại."); }
 

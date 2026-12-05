@@ -303,8 +303,10 @@ public sealed class PadesPdfSigningAndCertificateLookupTests
 
         var tamperVerify = await new VerifyGradeCertificateQueryHandler(tamperDb)
             .Handle(new VerifyGradeCertificateQuery(originalHash), CancellationToken.None);
-        tamperVerify.IsSuccess.Should().BeFalse();
-        tamperVerify.Error.Should().Contain("TAMPERED");
+        tamperVerify.IsSuccess.Should().BeTrue();
+        tamperVerify.Value.Status.Should().Be("TAMPERED");
+        tamperVerify.Value.IsTampered.Should().BeTrue();
+        tamperVerify.Value.IsValid.Should().BeFalse();
     }
 
     [Fact]

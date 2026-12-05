@@ -839,4 +839,60 @@ describe('AdminUsersPage', () => {
     })
     await waitFor(() => expect(adminService.getUsers).toHaveBeenCalledTimes(2))
   })
+
+  it('Wave 1.5: enforces >= 2 words for student fullName, maxLength=128 on password, and trims password edges', async () => {
+    vi.mocked(adminService.createUser).mockResolvedValueOnce({
+      ...sampleUser,
+      id: 'user-trim',
+      email: 'sv.trim@fpt.edu.vn',
+      fullName: 'Nguyễn Minh',
+      studentCode: 'SE189999',
+    })
+
+    render(
+      <MemoryRouter>
+        <AdminUsersPage />
+      </MemoryRouter>,
+    )
+
+    await screen.findAllByText('Nguyễn Văn A')
+    fireEvent.click(screen.getByRole('button', { name: /Tạo tài khoản mới/i }))
+
+    const passwordInput = screen.getByLabelText(/Mật khẩu tạm thời \(tối thiểu 8 ký tự\)/i)
+    expect(passwordInput).toHaveAttribute('maxLength', '128')
+
+    fireEvent.change(screen.getByLabelText(/Email đăng nhập/i), {
+      target: { value: 'sv.trim@fpt.edu.vn' },
+    })
+    fireEvent.change(screen.getByLabelText(/Họ và tên/i), {
+      target: { value: 'Minh' },
+    })
+    fireEvent.change(passwordInput, {
+      target: { value: '   Temp#2026   ' },
+    })
+    fireEvent.change(screen.getByLabelText(/Mã sinh viên/i), {
+      target: { value: 'SE189999' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Tạo tài khoản' }))
+
+    expect(
+      await screen.findByText(/Họ và tên sinh viên phải có ít nhất 2 từ/i),
+    ).toBeInTheDocument()
+    expect(adminService.createUser).not.toHaveBeenCalled()
+
+    fireEvent.change(screen.getByLabelText(/Họ và tên/i), {
+      target: { value: '  Nguyễn Minh  ' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Tạo tài khoản' }))
+
+    await waitFor(() => {
+      expect(adminService.createUser).toHaveBeenCalledWith({
+        email: 'sv.trim@fpt.edu.vn',
+        fullName: 'Nguyễn Minh',
+        password: 'Temp#2026',
+        role: 'student',
+        studentCode: 'SE189999',
+      })
+    })
+  })
 })

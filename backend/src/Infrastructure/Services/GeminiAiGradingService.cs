@@ -26,14 +26,17 @@ public partial class GeminiAiGradingService : IAiGradingService
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
     };
 
-    private const string DefaultGeminiModel = "gemini-flash-lite-latest";
-    private const string DefaultGeminiApiUrl = "https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-lite-latest:generateContent";
+    // Pin the default grading provider. A floating `*-latest` alias can change
+    // behavior without a deployment and makes official-exam follow-up output
+    // impossible to reproduce across test runs.
+    private const string DefaultGeminiModel = "gemini-2.5-flash";
+    private const string DefaultGeminiApiUrl = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent";
 
     private static readonly string[] FallbackApiUrls =
     [
+        "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",
         "https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-lite-latest:generateContent",
         "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent",
-        "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",
         "https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent"
     ];
 
@@ -445,10 +448,10 @@ BẮT BUỘC TRẢ VỀ ĐỊNH DẠNG JSON THUẦN TÚY (KHÔNG DÙNG MARKDOWN 
                 response?.Dispose();
                 response = null;
 
+                using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
                 await AiGradingBulkhead.WaitAsync(cancellationToken);
                 try
                 {
-                    using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
                     timeoutCts.CancelAfter(_geminiDefensiveTimeout);
                     using var requestMessage = new HttpRequestMessage(HttpMethod.Post, targetUrl)
                     {
@@ -485,6 +488,18 @@ BẮT BUỘC TRẢ VỀ ĐỊNH DẠNG JSON THUẦN TÚY (KHÔNG DÙNG MARKDOWN 
                 {
                     skipCurrentKey = true;
                     break;
+                }
+
+                if (response.StatusCode == System.Net.HttpStatusCode.BadRequest)
+                {
+                    var errorBody = await response.Content.ReadAsStringAsync(timeoutCts.Token);
+                    if (errorBody.Contains("API_KEY_INVALID", StringComparison.OrdinalIgnoreCase)
+                        || errorBody.Contains("API key not valid", StringComparison.OrdinalIgnoreCase))
+                    {
+                        lastError = $"Gemini API HTTP Error {response.StatusCode} (API_KEY_INVALID)";
+                        skipCurrentKey = true;
+                        break;
+                    }
                 }
             }
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)

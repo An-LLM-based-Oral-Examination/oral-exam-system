@@ -15,7 +15,7 @@ public sealed class GetCurrentUserQueryHandler(IApplicationDbContext context)
             .Where(user => user.Id == request.UserId)
             .Select(user => new CurrentUserDto(
                 user.Id, user.Email, user.Username, user.FullName, user.StudentCode,
-                user.Role, user.IsActive, user.MustChangePassword))
+                user.Role, user.IsActive, user.MustChangePassword, user.CreatedAt))
             .SingleOrDefaultAsync(cancellationToken);
 
         if (user is null)

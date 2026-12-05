@@ -17,8 +17,13 @@ describe('DepartmentHeadDashboardPage', () => {
       expect.arrayContaining([
         '/department-head/question-review',
         '/department-head/exam-structures',
+        '/department-head/exam-structures?view=curation',
+        '/department-head/question-bank',
         '/department-head/courses',
       ]),
+    )
+    expect(document.getElementById('department-head-workspace-title')).toHaveTextContent(
+      'Không gian nghiệp vụ',
     )
   })
 })

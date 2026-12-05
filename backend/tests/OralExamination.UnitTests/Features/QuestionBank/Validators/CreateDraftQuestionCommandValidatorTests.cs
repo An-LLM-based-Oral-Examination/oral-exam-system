@@ -249,4 +249,61 @@ public class CreateDraftQuestionCommandValidatorTests
         result.IsValid.Should().BeFalse();
         result.Errors.Should().Contain(e => e.PropertyName == "Rubric.Name");
     }
+
+    [Fact(DisplayName = "16. Fail khi không chọn RubricId và cũng không gửi Barem Rubric mới")]
+    public void Validate_Should_Fail_When_RubricId_And_Rubric_Are_Missing()
+    {
+        var command = CreateValidCommand() with { RubricId = null, Rubric = null! };
+
+        var result = _validator.Validate(command);
+
+        result.IsValid.Should().BeFalse();
+        result.Errors.Should().Contain(e => e.PropertyName == nameof(CreateDraftQuestionCommand.Rubric));
+    }
+
+    [Fact(DisplayName = "17. Pass khi đã chọn RubricId hợp lệ mà không gửi Barem Rubric mới")]
+    public void Validate_Should_Pass_When_Existing_RubricId_Is_Provided()
+    {
+        var command = CreateValidCommand() with { RubricId = Guid.NewGuid(), Rubric = null! };
+
+        var result = _validator.Validate(command);
+
+        result.IsValid.Should().BeTrue();
+    }
+
+    [Fact(DisplayName = "18. Fail khi danh sách Barem Rubric chứa tiêu chí null")]
+    public void Validate_Should_Fail_When_Rubric_Contains_Null_Criterion()
+    {
+        var valid = CreateValidCommand();
+        var criteria = new List<RubricCriterionDraftDto>
+        {
+            new("Tiêu chí hợp lệ", 10m, 100m, "understand", "Mô tả", 1),
+            null!
+        };
+        var command = valid with { Rubric = valid.Rubric! with { Criteria = criteria } };
+
+        var result = _validator.Validate(command);
+
+        result.IsValid.Should().BeFalse();
+        result.Errors.Should().Contain(e => e.PropertyName == "Rubric.Criteria");
+    }
+
+    [Theory(DisplayName = "19. Fail khi thuộc tính bắt buộc của tiêu chí Barem Rubric không hợp lệ")]
+    [InlineData("", 5, 50)]
+    [InlineData("Tiêu chí", 0, 50)]
+    [InlineData("Tiêu chí", 5, 0)]
+    public void Validate_Should_Fail_When_Criterion_Fields_Are_Invalid(string name, decimal maxScore, decimal weight)
+    {
+        var valid = CreateValidCommand();
+        var criteria = new List<RubricCriterionDraftDto>
+        {
+            new(name, maxScore, weight, "understand", "Mô tả", 1),
+            new("Tiêu chí còn lại", 10m - maxScore, 100m - weight, "analyze", "Mô tả", 2)
+        };
+        var command = valid with { Rubric = valid.Rubric! with { Criteria = criteria } };
+
+        var result = _validator.Validate(command);
+
+        result.IsValid.Should().BeFalse();
+    }
 }

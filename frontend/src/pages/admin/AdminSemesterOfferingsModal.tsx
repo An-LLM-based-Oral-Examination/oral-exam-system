@@ -32,6 +32,7 @@ export function AdminSemesterOfferingsModal({
   const [saving, setSaving] = useState(false)
   const [problem, setProblem] = useState<NormalizedProblem | null>(null)
   const requestIdRef = useRef(0)
+  const savePendingRef = useRef(false)
 
   const loadCatalog = useCallback(async () => {
     const requestId = ++requestIdRef.current
@@ -73,7 +74,8 @@ export function AdminSemesterOfferingsModal({
 
   const handleSave = async (event: FormEvent) => {
     event.preventDefault()
-    if (saving || loading) return
+    if (saving || loading || savePendingRef.current) return
+    savePendingRef.current = true
     setSaving(true)
     setProblem(null)
     try {
@@ -91,6 +93,7 @@ export function AdminSemesterOfferingsModal({
       setProblem(parsed)
       toast.error(parsed.detail)
     } finally {
+      savePendingRef.current = false
       setSaving(false)
     }
   }

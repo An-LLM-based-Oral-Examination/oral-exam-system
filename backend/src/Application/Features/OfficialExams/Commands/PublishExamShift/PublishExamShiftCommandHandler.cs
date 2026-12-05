@@ -48,7 +48,7 @@ public sealed class PublishExamShiftCommandHandler(IApplicationDbContext context
             .AsNoTracking()
             .Where(t => t.ShiftId == shift.Id)
             .GroupBy(_ => 1)
-            .Select(g => new { Total = g.Count(), Unassigned = g.Count(t => t.ExamSetId == null) })
+            .Select(g => new { Total = g.Count(), Unassigned = g.Count(t => t.SessionSetId == null) })
             .FirstOrDefaultAsync(cancellationToken);
 
         if (ticketStats is null || ticketStats.Total == 0)
@@ -59,6 +59,18 @@ public sealed class PublishExamShiftCommandHandler(IApplicationDbContext context
         if (ticketStats.Unassigned > 0)
         {
             return Result.Failure("CONFLICT: Không thể công bố đề thi khi vẫn còn vé thi trong ca chưa được gán bộ đề.");
+        }
+
+        var maxBlueprintDuration = await context.StudentExamTickets
+            .AsNoTracking()
+            .Where(t => t.ShiftId == shift.Id && t.SessionSetId.HasValue)
+            .Select(t => (int?)t.SessionSet!.Structure.DurationMinutes)
+            .MaxAsync(cancellationToken);
+        var shiftDurationMinutes = (shift.EndTime - shift.StartTime).TotalMinutes;
+        if (maxBlueprintDuration.HasValue && shiftDurationMinutes < maxBlueprintDuration.Value)
+        {
+            return Result.Failure(
+                $"UNPROCESSABLE: SHIFT_DURATION_SHORTER_THAN_BLUEPRINT: Độ dài ca thi ({(int)Math.Floor(shiftDurationMinutes)} phút) ngắn hơn thời lượng Khung đề thi ({maxBlueprintDuration.Value} phút). Vui lòng điều chỉnh giờ ca thi trước khi công bố.");
         }
 
         shift.IsExamPublished = true;

@@ -96,9 +96,14 @@ public sealed class GetMyInClassShiftsQueryHandler(
                         p.TotalAiScore
                     })
                     .FirstOrDefault(),
-                MyMainScores = s.Submissions
-                    .Where(sub => sub.StudentId == request.StudentUserId && !sub.IsFollowUp)
-                    .Select(sub => sub.FinalScore ?? sub.AiScore ?? 0m)
+                MySubmissions = s.Submissions
+                    .Where(sub => sub.StudentId == request.StudentUserId)
+                    .Select(sub => new
+                    {
+                        sub.QuestionId,
+                        sub.IsFollowUp,
+                        Score = sub.FinalScore ?? sub.AiScore
+                    })
                     .ToList()
             })
             .ToListAsync(cancellationToken);
@@ -152,13 +157,27 @@ public sealed class GetMyInClassShiftsQueryHandler(
                     {
                         myFinalScore = Math.Round(mine.TotalAiScore.Value, 2, MidpointRounding.AwayFromZero);
                     }
-                    else if (s.MyMainScores.Count > 0)
+                    else if (s.MySubmissions.Count > 0)
                     {
-                        var sumScores = s.MyMainScores.Sum();
-                        myFinalScore = Math.Round(
-                            sumScores / Math.Max(1, s.TotalQuestionsPerStudent),
-                            2,
-                            MidpointRounding.AwayFromZero);
+                        var relevantSubmissions = s.HasFollowUp
+                            ? s.MySubmissions
+                            : s.MySubmissions.Where(sub => !sub.IsFollowUp).ToList();
+
+                        if (relevantSubmissions.Count > 0)
+                        {
+                            var sumScores = relevantSubmissions
+                                .GroupBy(sub => sub.QuestionId)
+                                .Sum(group => group
+                                    .Select(sub => sub.Score)
+                                    .Where(score => score.HasValue)
+                                    .Select(score => score!.Value)
+                                    .DefaultIfEmpty(0m)
+                                    .Max());
+                            myFinalScore = Math.Round(
+                                sumScores / Math.Max(1, s.TotalQuestionsPerStudent),
+                                2,
+                                MidpointRounding.AwayFromZero);
+                        }
                     }
                 }
 

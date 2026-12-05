@@ -1,6 +1,19 @@
 import { DialogScope } from '@/design/DialogContext'
-import { useRef, useState } from 'react'
-import { BookOpenCheck, Check, X, Clock3, FilePenLine, Plus, Send, Settings2 } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import {
+  AlertTriangle,
+  BookOpenCheck,
+  Check,
+  Clock3,
+  FileCheck2,
+  FilePenLine,
+  Layers,
+  Plus,
+  Send,
+  Settings2,
+  Trash2,
+  X,
+} from 'lucide-react'
 import { useParams } from 'react-router-dom'
 import { useAuth } from '@/hooks/useAuth'
 import { useExamPreparationDetail } from '@/hooks/useExamPreparationDetail'
@@ -20,9 +33,30 @@ import { ExamPaperRows } from '@/components/official-exams/ExamPreparationLists'
 import { ExamPaperReviewDrawer } from '@/components/official-exams/ExamPaperReviewDrawer'
 import { ExamPaperAuthoringDialog } from '@/components/official-exams/ExamPaperAuthoringDialog'
 import { ExamBlueprintDialog } from '@/components/official-exams/ExamPreparationDialogs'
-import { PAPER_LABELS, preparationDate, preparationError } from '@/lib/examPreparation'
-import { paperReady } from '@/lib/examPaperAuthoring'
+import { SamplePaperViewerDialog } from '@/components/official-exams/SamplePaperDialogs'
+import {
+  DIFFICULTY_LABELS,
+  getHandedOverSetIds,
+  isPaperHandedOver,
+  PAPER_LABELS,
+  preparationDate,
+  preparationError,
+} from '@/lib/examPreparation'
+import {
+  formatSectionHeading,
+  paperReady,
+  resolveBlueprintActiveClos,
+} from '@/lib/examPaperAuthoring'
+import {
+  getArchetypeMeta,
+  getGradingModeMeta,
+  normalizeQuestionArchetype,
+} from '@/lib/mf04V4Archetypes'
 import { examPreparationService as service } from '@/services/examPreparation.service'
+import { courseQuestionTypeService } from '@/services/courseQuestionType.service'
+import { officialBlueprintService } from '@/services/officialBlueprint.service'
+import type { AvailablePaperQuestion, ExamPaper } from '@/types/examPreparation.types'
+import type { CourseQuestionTypeDto, OfficialBlueprintDto } from '@/types/mf04V3.types'
 export function ExamAuthoringDetailPage() {
   const { sessionId = '', assignmentId = '' } = useParams()
   const { user } = useAuth()
@@ -33,11 +67,108 @@ export function ExamAuthoringDetailPage() {
   const [selectedId, setSelectedId] = useState<string>()
   const [editing, setEditing] = useState<string | null>()
   const [showBlueprint, setShowBlueprint] = useState(false)
+  const [showSample, setShowSample] = useState(false)
   const [checkedIds, setCheckedIds] = useState<string[]>([])
   const [submitIds, setSubmitIds] = useState<string[]>()
   const [submitError, setSubmitError] = useState('')
+  const [deletingPaper, setDeletingPaper] = useState<ExamPaper>()
+  const [deleteError, setDeleteError] = useState('')
   const [busy, setBusy] = useState(false)
+  const [availableUsageState, setAvailableUsageState] = useState<{
+    scopeKey: string
+    rows: AvailablePaperQuestion[]
+  }>({ scopeKey: '', rows: [] })
+  const [metaState, setMetaState] = useState<{
+    scopeKey: string
+    officialBlueprint: OfficialBlueprintDto | null
+    questionTypes: CourseQuestionTypeDto[]
+  }>({ scopeKey: '', officialBlueprint: null, questionTypes: [] })
   const pending = useRef(false)
+  const loadedCourseId = data?.preparation?.courseId
+  const loadedAssignment = data?.preparation
+    ? data.preparation.assignments.find((a) => a.id === assignmentId && a.lecturerId === user?.id)
+    : undefined
+  const loadedStructureId = loadedAssignment?.structureId
+  const metaScopeKey =
+    loadedCourseId && loadedStructureId ? `${loadedCourseId}:${loadedStructureId}` : ''
+  const metaLoading = Boolean(metaScopeKey) && metaState.scopeKey !== metaScopeKey
+  const officialBlueprint =
+    metaScopeKey && metaState.scopeKey === metaScopeKey ? metaState.officialBlueprint : null
+  const questionTypes =
+    metaScopeKey && metaState.scopeKey === metaScopeKey ? metaState.questionTypes : []
+  useEffect(() => {
+    if (!loadedCourseId || !loadedStructureId || !metaScopeKey) return
+    const controller = new AbortController()
+    void Promise.all([
+      typeof officialBlueprintService.getVersion === 'function'
+        ? officialBlueprintService
+            .getVersion(loadedCourseId, loadedStructureId, controller.signal)
+            .catch(() => null)
+        : Promise.resolve(null),
+      typeof courseQuestionTypeService.list === 'function'
+        ? courseQuestionTypeService.list(loadedCourseId, false, controller.signal).catch(() => [])
+        : Promise.resolve([]),
+    ]).then(([bp, qts]) => {
+      if (!controller.signal.aborted) {
+        setMetaState({
+          scopeKey: metaScopeKey,
+          officialBlueprint: bp,
+          questionTypes: qts.filter((qt) => qt.isActive),
+        })
+      }
+    })
+    return () => controller.abort()
+  }, [loadedCourseId, loadedStructureId, metaScopeKey])
+  const firstDraftId = loadedAssignment
+    ? data?.papers.find(
+        (p) =>
+          !p.isSampleSet &&
+          p.assignmentId === loadedAssignment.id &&
+          p.isActive &&
+          ['DRAFT', 'NEEDS_REVISION'].includes(p.status),
+      )?.id
+    : undefined
+  const usageScopeKey =
+    sessionId && loadedStructureId && firstDraftId
+      ? `${sessionId}:${loadedStructureId}:${firstDraftId}`
+      : ''
+  useEffect(() => {
+    if (
+      !sessionId ||
+      !loadedStructureId ||
+      !firstDraftId ||
+      !usageScopeKey ||
+      typeof service.availableQuestions !== 'function'
+    ) {
+      return
+    }
+    let active = true
+    void service
+      .availableQuestions(loadedStructureId, sessionId, undefined, firstDraftId)
+      .then((rows) => {
+        if (active && Array.isArray(rows)) {
+          setAvailableUsageState({ scopeKey: usageScopeKey, rows })
+        }
+      })
+      .catch(() => {
+        // Không chặn trang danh sách nếu kiểm tra câu vàng tạm thời thất bại
+      })
+    return () => {
+      active = false
+    }
+  }, [firstDraftId, loadedStructureId, sessionId, usageScopeKey])
+  const yellowUsageMap = useMemo(() => {
+    const map = new Map<string, AvailablePaperQuestion>()
+    const rows =
+      usageScopeKey && availableUsageState.scopeKey === usageScopeKey
+        ? availableUsageState.rows
+        : []
+    for (const row of rows) {
+      map.set(row.questionId, row)
+      if (row.sourceQuestionId) map.set(row.sourceQuestionId, row)
+    }
+    return map
+  }, [availableUsageState, usageScopeKey])
   const back = (
     <BackLink to="/lecturer/exam-authoring" className="mb-3">
       Về danh sách
@@ -76,23 +207,88 @@ export function ExamAuthoringDetailPage() {
       </div>
     )
   const blueprint = { ...assignment.blueprint, id: assignment.structureId }
-  const clos = data.clos.filter((c) => blueprint.cloIds.includes(c.id))
-  const locked = prep.status === 'HANDED_OVER' || data.session?.status !== 'scheduled'
-  const papers = data.papers.filter((p) => p.assignmentId === assignment.id && p.isActive)
-  const approved = papers.filter((p) => ['OFFICIAL', 'HANDED_OVER'].includes(p.status)).length
-  const committed = papers.filter((p) =>
-    ['OFFICIAL', 'HANDED_OVER', 'SUBMITTED_FOR_REVIEW'].includes(p.status),
+  const clos = resolveBlueprintActiveClos(data.clos, blueprint, officialBlueprint)
+  const hasOpenCloSlot =
+    (officialBlueprint?.sections?.some((sec) => sec.slots.some((sl) => !sl.cloId)) ?? false) ||
+    blueprint.cloIds.length === 0
+  const handedOverSetIds = getHandedOverSetIds(prep)
+  const papers = data.papers.filter(
+    (p) => !p.isSampleSet && p.assignmentId === assignment.id && p.isActive,
+  )
+  const approved = papers.filter(
+    (p) => p.status === 'OFFICIAL' || isPaperHandedOver(p, handedOverSetIds),
   ).length
-  const ready = papers.filter((p) => p.status === 'DRAFT' && paperReady(p, blueprint, clos))
+  const locked =
+    data.session?.status !== 'scheduled' ||
+    (prep.status === 'HANDED_OVER' && approved >= assignment.setCount)
+  const samplePaper = data.papers.find(
+    (p) =>
+      Boolean(p.isSampleSet) &&
+      p.structureId === assignment.structureId &&
+      p.isActive &&
+      p.status !== 'REJECTED',
+  )
+  const committed = papers.filter(
+    (p) =>
+      ['OFFICIAL', 'SUBMITTED_FOR_REVIEW'].includes(p.status) ||
+      isPaperHandedOver(p, handedOverSetIds),
+  ).length
+  const ready = papers.filter(
+    (p) => p.status === 'DRAFT' && paperReady(p, blueprint, clos, officialBlueprint),
+  )
   const checkedReady = ready.filter((p) => checkedIds.includes(p.id))
   const sendable = status === 'DRAFT' ? checkedReady : ready
   const canSubmit =
-    !locked && !loading && sendable.length > 0 && committed + sendable.length >= assignment.setCount
-  const filtered = papers.filter((p) => !status || p.status === status)
+    !locked &&
+    !loading &&
+    !metaLoading &&
+    sendable.length > 0 &&
+    committed + sendable.length >= assignment.setCount
+  const matchesStatusTab = (p: ExamPaper, tabValue: string) =>
+    !tabValue
+      ? true
+      : tabValue === 'HANDED_OVER'
+        ? isPaperHandedOver(p, handedOverSetIds)
+        : p.status === tabValue
+  const filtered = papers.filter((p) => matchesStatusTab(p, status))
   const pageCount = Math.max(1, Math.ceil(filtered.length / 8))
   const currentPage = Math.min(page, pageCount)
   const selected = papers.find((p) => p.id === selectedId)
   const selectedIndex = filtered.findIndex((p) => p.id === selectedId)
+  function paperYellowSummary(p: ExamPaper) {
+    const total = blueprint.totalQuestions || p.questions.length
+    const matchedYellowCount = p.questions.filter((q) => {
+      const originKey = q.sourceQuestionId ?? q.questionId
+      return Boolean(
+        yellowUsageMap.get(originKey)?.isYellowPendingByOtherLecturer ||
+          yellowUsageMap.get(q.questionId)?.isYellowPendingByOtherLecturer,
+      )
+    }).length
+    const yellowCount =
+      yellowUsageMap.size > 0
+        ? matchedYellowCount
+        : (p.yellowOverlapQuestionCount ??
+          (typeof p.yellowOverlapRatio === 'number'
+            ? Math.round(p.yellowOverlapRatio * total)
+            : 0))
+    const ratio = total > 0 ? yellowCount / total : 0
+    return {
+      setCode: p.setCode,
+      yellowCount,
+      total,
+      ratio,
+      percent: Math.round(ratio * 100),
+    }
+  }
+  const exceedingDraftPapers = papers
+    .filter((p) => ['DRAFT', 'NEEDS_REVISION'].includes(p.status))
+    .map(paperYellowSummary)
+    .filter((summary) => summary.ratio > 0.7)
+  const selectedSubmitYellowWarnings = (submitIds ?? [])
+    .map((id) => papers.find((p) => p.id === id))
+    .filter((p): p is ExamPaper => Boolean(p))
+    .map(paperYellowSummary)
+    .filter((summary) => summary.yellowCount > 0 && (summary.ratio > 0.7 || summary.ratio >= 0.5))
   async function submit() {
     if (pending.current || !submitIds?.length) return
     pending.current = true
@@ -106,6 +302,23 @@ export function ExamAuthoringDetailPage() {
       refresh()
     } catch (failure) {
       setSubmitError(preparationError(failure))
+    } finally {
+      pending.current = false
+      setBusy(false)
+    }
+  }
+  async function archiveDraft() {
+    if (pending.current || !deletingPaper) return
+    pending.current = true
+    setBusy(true)
+    setDeleteError('')
+    try {
+      await service.archiveDraftPaper(deletingPaper.id)
+      toast.success(`Đã xóa bản nháp ${deletingPaper.setCode}.`)
+      setDeletingPaper(undefined)
+      refresh()
+    } catch (failure) {
+      setDeleteError(preparationError(failure))
     } finally {
       pending.current = false
       setBusy(false)
@@ -128,14 +341,14 @@ export function ExamAuthoringDetailPage() {
                   <span className={ds.dangerChip}>Cấu trúc cũ</span>
                 )}
               </div>
-              <p className="mt-2 text-sm wrap-anywhere text-[#5b6b84]">
+              <p className="mt-2 text-sm wrap-anywhere text-[#1E3A5F]">
                 {data.course?.name ?? prep.courseCode} · <strong>{prep.courseCode}</strong> ·{' '}
                 {prep.semesterCode}
               </p>
               <p className="mt-2 text-sm leading-relaxed font-semibold text-[#1C4D8D]">
                 {blueprint.totalQuestions} câu · {blueprint.durationMinutes} phút · Dễ{' '}
                 {blueprint.easyCount} / TB {blueprint.mediumCount} / Khó {blueprint.hardCount} ·{' '}
-                {blueprint.cloIds.length} CLO
+                {hasOpenCloSlot ? 'Tất cả CLO hoạt động' : `${blueprint.cloIds.length} CLO`}
               </p>
               <div className="mt-3 flex flex-wrap gap-2">
                 <span className={ds.infoChip}>Được giao {assignment.setCount} bộ đề</span>
@@ -147,14 +360,26 @@ export function ExamAuthoringDetailPage() {
               </div>
             </div>
             <div className="flex w-full max-w-xs flex-col gap-3 lg:w-56">
-              <button
-                type="button"
-                className={cn(ds.outlineButton, 'self-end')}
-                onClick={() => setShowBlueprint(true)}
-              >
-                <Settings2 className="size-4" />
-                Xem cấu trúc
-              </button>
+              <div className="flex flex-wrap justify-end gap-2">
+                {samplePaper && (
+                  <button
+                    type="button"
+                    className={ds.outlineButton}
+                    onClick={() => setShowSample(true)}
+                  >
+                    <FileCheck2 className="size-4" />
+                    Xem đề mẫu tham khảo
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className={ds.outlineButton}
+                  onClick={() => setShowBlueprint(true)}
+                >
+                  <Settings2 className="size-4" />
+                  Xem cấu trúc
+                </button>
+              </div>
               <div>
                 <ProgressBar
                   value={approved}
@@ -168,7 +393,7 @@ export function ExamAuthoringDetailPage() {
             </div>
           </div>
           {assignment.notes && (
-            <p className="mt-3 text-sm wrap-anywhere whitespace-pre-wrap text-[#5b6b84]">
+            <p className="mt-3 text-sm wrap-anywhere whitespace-pre-wrap text-[#1E3A5F]">
               <strong>Ghi chú trưởng bộ môn:</strong> {assignment.notes}
             </p>
           )}
@@ -237,7 +462,7 @@ export function ExamAuthoringDetailPage() {
             ].map((value) => ({
               value,
               label: value ? PAPER_LABELS[value] : 'Tất cả',
-              count: papers.filter((p) => !value || p.status === value).length,
+              count: papers.filter((p) => matchesStatusTab(p, value)).length,
               dotClass: ['OFFICIAL', 'HANDED_OVER'].includes(value)
                 ? 'bg-[#16836a]'
                 : ['NEEDS_REVISION', 'REJECTED'].includes(value)
@@ -247,14 +472,14 @@ export function ExamAuthoringDetailPage() {
           />
         </div>
         {!locked && status === 'DRAFT' && ready.length > 0 && (
-          <div className="mt-3 flex flex-wrap items-center gap-2 border-y border-[#82aedb]/55 bg-[#F4FBFD] px-5 py-3">
+          <div className="mt-3 flex flex-wrap items-center gap-2 border-y border-[#9EB7D2] bg-[#F4FBFD] px-5 py-3">
             <button
               type="button"
               disabled={loading}
               onClick={() =>
                 setCheckedIds(checkedReady.length === ready.length ? [] : ready.map((p) => p.id))
               }
-              className="inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-[#4988C4] bg-white px-3 text-xs font-bold text-[#5b6b84] transition duration-200 hover:-translate-y-0.5 hover:bg-white disabled:opacity-45 motion-reduce:transform-none"
+              className="inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-[#4988C4] bg-white px-3 text-xs font-bold text-[#1E3A5F] transition duration-200 hover:-translate-y-0.5 hover:bg-white disabled:opacity-45 motion-reduce:transform-none"
             >
               {checkedReady.length === ready.length ? (
                 <X className="size-3.5" />
@@ -263,16 +488,31 @@ export function ExamAuthoringDetailPage() {
               )}
               {checkedReady.length === ready.length ? 'Bỏ chọn' : 'Chọn tất cả'}
             </button>
-            <span className="text-xs font-semibold text-[#5b6b84]">
+            <span className="text-xs font-semibold text-[#1E3A5F]">
               Đã chọn {checkedReady.length} bộ đề hoàn chỉnh
             </span>
           </div>
         )}
         {!locked && (
-          <p className="px-5 pt-3 text-xs text-[#5b6b84]">
+          <p className="px-5 pt-3 text-xs text-[#1E3A5F]">
             Đã có {committed + ready.length}/{assignment.setCount} bộ đề hợp lệ. Có thể soạn thêm;
             chỉ gửi các bản nháp hoàn chỉnh.
           </p>
+        )}
+        {!locked && exceedingDraftPapers.length > 0 && (
+          <div
+            role="alert"
+            className="mx-5 mt-3 flex items-start gap-2.5 rounded-xl border border-[#e7b45c] bg-[#fff4df] px-4 py-3 text-xs leading-relaxed font-semibold text-[#8c5206]"
+          >
+            <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+            <div>
+              <strong>Cảnh báo vượt ngưỡng 70% câu hỏi trùng chờ duyệt:</strong>{' '}
+              {exceedingDraftPapers
+                .map((item) => `${item.setCode} (${item.yellowCount}/${item.total} câu · ${item.percent}%)`)
+                .join(', ')}
+              . Vui lòng thay thế bớt câu hỏi trùng chờ duyệt trước khi gửi Trưởng bộ môn.
+            </div>
+          </div>
         )}
         {loading ? (
           <LoadingState />
@@ -291,6 +531,7 @@ export function ExamAuthoringDetailPage() {
                   <button
                     type="button"
                     className={ds.primaryButton}
+                    disabled={loading}
                     onClick={() => setEditing(null)}
                   >
                     <Plus className="size-4" />
@@ -303,12 +544,23 @@ export function ExamAuthoringDetailPage() {
         ) : (
           <>
             <ExamPaperRows
-              papers={filtered.slice((currentPage - 1) * 8, currentPage * 8)}
+              papers={filtered.slice((currentPage - 1) * 8, currentPage * 8).map((paper) => ({
+                ...paper,
+                status: isPaperHandedOver(paper, handedOverSetIds) ? 'HANDED_OVER' : paper.status,
+              }))}
               structureId={assignment.structureId}
               authorName={() => user?.fullName ?? 'Bạn'}
               selectedId={selectedId}
               onSelect={setSelectedId}
               onEdit={locked ? undefined : setEditing}
+              onDelete={
+                locked
+                  ? undefined
+                  : (paper) => {
+                      setDeletingPaper(paper)
+                      setDeleteError('')
+                    }
+              }
               selection={
                 !locked && status === 'DRAFT'
                   ? {
@@ -331,28 +583,180 @@ export function ExamAuthoringDetailPage() {
           </>
         )}
       </section>
-      {showBlueprint && (
-        <ExamBlueprintDialog
-          sessionId={sessionId}
-          session={data.session}
-          current={blueprint}
-          clos={data.clos}
-          locked
-          onClose={() => setShowBlueprint(false)}
-          onSaved={() => {}}
-        />
-      )}
+      {showBlueprint &&
+        (metaLoading ? (
+          <FormDialog
+            title={`Khung đề: ${blueprint.name}`}
+            eyebrow={prep.courseCode}
+            icon={Layers}
+            size="lg"
+            onClose={() => setShowBlueprint(false)}
+          >
+            <LoadingState label="Đang tải chi tiết Khung đề thi thật…" />
+          </FormDialog>
+        ) : officialBlueprint ? (
+          <FormDialog
+            title={`Khung đề v${officialBlueprint.version}: ${officialBlueprint.name}`}
+            eyebrow={prep.courseCode}
+            icon={Layers}
+            size="lg"
+            onClose={() => setShowBlueprint(false)}
+            footer={
+              <DialogFooter>
+                <button
+                  type="button"
+                  className={ds.outlineButton}
+                  onClick={() => setShowBlueprint(false)}
+                >
+                  Đóng
+                </button>
+              </DialogFooter>
+            }
+          >
+            <div className="space-y-4">
+              <div className="flex flex-wrap gap-2">
+                <span className={ds.infoChip}>Phiên bản v{officialBlueprint.version}</span>
+                <span className={ds.infoChip}>
+                  <Clock3 className="size-3.5" aria-hidden="true" />
+                  {officialBlueprint.durationMinutes} phút
+                </span>
+                <span className={ds.infoChip}>{officialBlueprint.totalQuestions} câu hỏi</span>
+                <span className={ds.infoChip}>
+                  Dễ {officialBlueprint.easyCount} / TB {officialBlueprint.mediumCount} / Khó{' '}
+                  {officialBlueprint.hardCount}
+                </span>
+                <span className={ds.infoChip}>
+                  Mục tiêu {officialBlueprint.requiredSetCount} bộ đề
+                </span>
+              </div>
+              {officialBlueprint.sections.map((sec) => (
+                <div
+                  key={sec.id}
+                  className="rounded-xl border border-[#CBD8E6] bg-[#F8FBFD] p-3.5"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h4 className="font-bold text-[#0F2854]">
+                      {formatSectionHeading(sec.orderIndex, sec.title)}
+                    </h4>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className={ds.infoChip}>{sec.durationMinutes} phút</span>
+                      {sec.hasStrictSlotTimers && (
+                        <span className={ds.infoChip}>Đồng hồ cứng theo vị trí</span>
+                      )}
+                      {sec.allowSlotCarryOver && (
+                        <span className={ds.mutedChip}>Chuyển giờ dư trong phần</span>
+                      )}
+                    </div>
+                  </div>
+                  {sec.description && (
+                    <p className="mt-1 text-xs text-[#1E3A5F]">{sec.description}</p>
+                  )}
+                  <div className="mt-2.5 divide-y divide-[#E2ECF5]">
+                    {sec.slots.map((slot) => {
+                      const slotArchetype = normalizeQuestionArchetype(slot.archetypeCode)
+                      const slotMeta = getArchetypeMeta(slotArchetype)
+                      return (
+                        <div
+                          key={slot.id}
+                          className="flex flex-wrap items-center justify-between gap-2 py-2 text-xs text-[#1E3A5F]"
+                        >
+                          <div>
+                            <strong className="text-[#0F2854]">Câu {slot.globalOrderIndex}:</strong>{' '}
+                            {slot.questionTypeName} ·{' '}
+                            {DIFFICULTY_LABELS[slot.difficulty] ?? slot.difficulty} ·{' '}
+                            {slot.bloomLevel ?? 'Mức Bloom linh hoạt'} ·{' '}
+                            {slot.cloCode ?? 'Bất kỳ CLO'}
+                          </div>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className={ds.successChip}>{slot.maxPoints.toFixed(2)} đ</span>
+                            {!slotMeta.isSimpleStandard && (
+                              <span className={ds.infoChip}>{slotMeta.shortLabel}</span>
+                            )}
+                            {slot.gradingMode && slot.gradingMode !== 'TRANSCRIPT_RUBRIC' && (
+                              <span className={ds.mutedChip}>
+                                {getGradingModeMeta(slot.gradingMode).shortLabel}
+                              </span>
+                            )}
+                            {typeof slot.prepSeconds === 'number' && slot.prepSeconds > 0 && (
+                              <span className={ds.mutedChip}>Chuẩn bị {slot.prepSeconds}s</span>
+                            )}
+                            {typeof slot.durationSeconds === 'number' &&
+                              slot.durationSeconds > 0 && (
+                                <span className={ds.mutedChip}>
+                                  Thời lượng {slot.durationSeconds}s
+                                </span>
+                              )}
+                            {(slot.maxSubItems ?? 0) > 0 && (
+                              <span className={ds.infoChip}>
+                                {slot.minSubItems ?? 0}–{slot.maxSubItems} câu con
+                              </span>
+                            )}
+                            {typeof slot.maxAudioPlays === 'number' && slot.maxAudioPlays > 0 && (
+                              <span className={ds.infoChip}>
+                                Audio tối đa {slot.maxAudioPlays} lượt
+                              </span>
+                            )}
+                            {slot.allowNotepad && <span className={ds.mutedChip}>Bảng nháp</span>}
+                            {slot.contextSourceGlobalOrderIndex != null && (
+                              <span className={ds.infoChip}>
+                                Đối chiếu Câu {slot.contextSourceGlobalOrderIndex}
+                              </span>
+                            )}
+                            <span className={ds.mutedChip}>
+                              {slot.inputMode === 'VoiceOnly'
+                                ? 'Chỉ ghi âm'
+                                : `Sửa nhận diện ${slot.transcriptBufferSeconds ?? 60}s`}
+                            </span>
+                            <span className={ds.mutedChip}>
+                              {slot.hasFollowUp
+                                ? `Hỏi phụ tối đa ${slot.maxFollowUpQuestions} câu`
+                                : 'Không hỏi phụ'}
+                            </span>
+                          </div>
+                        </div>
+                      )
+                    })}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </FormDialog>
+        ) : (
+          <ExamBlueprintDialog
+            sessionId={sessionId}
+            session={data.session}
+            current={blueprint}
+            clos={data.clos}
+            locked
+            onClose={() => setShowBlueprint(false)}
+            onSaved={() => {}}
+          />
+        ))}
       {editing !== undefined && !locked && (
-        <ExamPaperAuthoringDialog
-          key={editing ?? 'new'}
-          preparation={prep}
-          assignment={assignment}
-          blueprint={blueprint}
-          clos={data.clos}
-          paper={editing ? papers.find((p) => p.id === editing) : undefined}
-          onClose={() => setEditing(undefined)}
-          onSaved={refresh}
-        />
+        metaLoading ? (
+          <FormDialog
+            title={editing ? 'Chỉnh sửa bộ đề' : 'Tạo bộ đề mới'}
+            eyebrow={prep.courseCode}
+            icon={FilePenLine}
+            size="md"
+            onClose={() => setEditing(undefined)}
+          >
+            <LoadingState label="Đang tải Khung đề thi và danh sách loại câu hỏi…" />
+          </FormDialog>
+        ) : (
+          <ExamPaperAuthoringDialog
+            key={`${editing ?? 'new'}-${officialBlueprint?.id ?? 'legacy'}`}
+            preparation={prep}
+            assignment={assignment}
+            blueprint={blueprint}
+            officialBlueprint={officialBlueprint}
+            questionTypes={questionTypes}
+            clos={data.clos}
+            paper={editing ? papers.find((p) => p.id === editing) : undefined}
+            onClose={() => setEditing(undefined)}
+            onSaved={refresh}
+          />
+        )
       )}
       {selected && (
         <ExamPaperReviewDrawer
@@ -411,12 +815,12 @@ export function ExamAuthoringDetailPage() {
               {
                 label: 'Được giao',
                 count: assignment.setCount,
-                tone: 'border-[#82aedb]/55 bg-[#E7F3FB] text-[#1C4D8D]',
+                tone: 'border-[#9EB7D2] bg-[#E7F3FB] text-[#1C4D8D]',
               },
               {
                 label: 'Đã gửi / duyệt',
                 count: committed,
-                tone: 'border-[#a9dfc7] bg-[#eaf8f1] text-[#16836a]',
+                tone: 'border-[#a9dfc7] bg-[#eaf8f1] text-[#14765e]',
               },
               {
                 label: 'Đang chọn',
@@ -436,8 +840,8 @@ export function ExamAuthoringDetailPage() {
             <h3 className="text-sm font-bold text-[#0F2854]">Bản nháp hoàn chỉnh</h3>
             <span className={ds.infoChip}>{ready.length} bộ đề</span>
           </div>
-          <p className="mb-3 text-sm text-[#5b6b84]">Chọn bộ đề để gửi trưởng bộ môn duyệt.</p>
-          <div className="divide-y divide-[#82aedb]/40 overflow-hidden rounded-xl border border-[#82aedb]/55 bg-white">
+          <p className="mb-3 text-sm text-[#1E3A5F]">Chọn bộ đề để gửi trưởng bộ môn duyệt.</p>
+          <div className="divide-y divide-[#CBD8E6] overflow-hidden rounded-xl border border-[#9EB7D2] bg-white">
             {ready.map((p) => (
               <label
                 key={p.id}
@@ -468,11 +872,11 @@ export function ExamAuthoringDetailPage() {
             ))}
           </div>
           <div
-            className="mt-3 space-y-2 rounded-xl border border-[#82aedb]/55 bg-[#F4FBFD] p-3"
+            className="mt-3 space-y-2 rounded-xl border border-[#9EB7D2] bg-[#F4FBFD] p-3"
             aria-live="polite"
           >
             <div className="flex items-center justify-between gap-2 text-sm">
-              <span className="font-semibold text-[#5b6b84]">Sau khi gửi</span>
+              <span className="font-semibold text-[#1E3A5F]">Sau khi gửi</span>
               <strong className="text-[#1C4D8D]">
                 {committed + submitIds.length}/{assignment.setCount} bộ đề
               </strong>
@@ -489,8 +893,8 @@ export function ExamAuthoringDetailPage() {
               className={cn(
                 'text-xs',
                 committed + submitIds.length >= assignment.setCount
-                  ? 'text-[#16836a]'
-                  : 'text-[#a5660e]',
+                  ? 'text-[#0f765b]'
+                  : 'text-[#945808]',
               )}
             >
               {committed + submitIds.length >= assignment.setCount
@@ -498,11 +902,83 @@ export function ExamAuthoringDetailPage() {
                 : `Chọn thêm ${assignment.setCount - committed - submitIds.length} bộ đề để đủ số lượng phân công.`}
             </p>
           </div>
+          {selectedSubmitYellowWarnings.length > 0 && (
+            <div
+              role={selectedSubmitYellowWarnings.some((w) => w.ratio > 0.7) ? 'alert' : 'status'}
+              className="mt-3 flex items-start gap-2.5 rounded-xl border border-[#e7b45c] bg-[#fff4df] px-4 py-3 text-xs leading-relaxed text-[#8c5206]"
+            >
+              <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+              <div className="space-y-1">
+                <p className="font-bold">
+                  {selectedSubmitYellowWarnings.some((w) => w.ratio > 0.7)
+                    ? 'Cảnh báo vượt ngưỡng trùng chờ duyệt (> 70%)'
+                    : 'Lưu ý tỷ lệ câu hỏi trùng chờ duyệt'}
+                </p>
+                {selectedSubmitYellowWarnings.map((item) => (
+                  <p key={item.setCode}>
+                    Bộ đề <strong>{item.setCode}</strong>: {item.yellowCount}/{item.total} câu (
+                    {item.percent}%) đang được giảng viên khác chọn chờ duyệt
+                    {item.ratio > 0.7
+                      ? ' — vượt ngưỡng 70%, hệ thống sẽ từ chối khi gửi duyệt. Hãy thay thế câu hỏi trước.'
+                      : '.'}
+                  </p>
+                ))}
+              </div>
+            </div>
+          )}
           {submitError && (
             <div className="mt-3">
               <ExamLoadError message={submitError} />
             </div>
           )}
+        </FormDialog>
+      )}
+      {showSample && samplePaper && (
+        <SamplePaperViewerDialog
+          paper={samplePaper}
+          clos={data.clos}
+          onClose={() => setShowSample(false)}
+        />
+      )}
+      {deletingPaper && (
+        <FormDialog
+          title="Xóa bản nháp bộ đề"
+          eyebrow={deletingPaper.setCode}
+          icon={Trash2}
+          size="sm"
+          busy={busy}
+          onClose={() => {
+            if (!pending.current) setDeletingPaper(undefined)
+          }}
+          footer={
+            <DialogFooter>
+              <button
+                type="button"
+                className={ds.outlineButton}
+                disabled={busy}
+                onClick={() => setDeletingPaper(undefined)}
+              >
+                Hủy
+              </button>
+              <button
+                type="button"
+                className={cn(ds.primaryButton, 'bg-[#c2415b] hover:bg-[#a83249]')}
+                disabled={busy}
+                onClick={() => void archiveDraft()}
+              >
+                <Trash2 className="size-4" />
+                {busy ? 'Đang xóa…' : 'Xác nhận xóa nháp'}
+              </button>
+            </DialogFooter>
+          }
+        >
+          <div className="space-y-3">
+            <p className="text-sm leading-relaxed text-[#1E3A5F]">
+              Bản nháp <strong>{deletingPaper.setCode}</strong> sẽ được hủy kích hoạt và giải phóng
+              lượt sử dụng câu hỏi đã chọn. Lịch sử phiên bản vẫn được lưu giữ để đối soát.
+            </p>
+            {deleteError && <ExamLoadError message={deleteError} />}
+          </div>
         </FormDialog>
       )}
     </div>

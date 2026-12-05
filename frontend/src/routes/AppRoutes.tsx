@@ -1,4 +1,3 @@
-import { StudentClassesPage } from '@/pages/student/StudentClassesPage'
 import { Suspense } from 'react'
 import { Navigate, Outlet, Route, createRoutesFromElements } from 'react-router-dom'
 import { AdminDashboardRouteEntry } from '@/routes/AdminDashboardRouteEntry'
@@ -41,7 +40,6 @@ import {
   ExaminationOfficerDashboardPage,
   ExaminationOfficerExamListPage,
   ExaminationOfficerExamDetailPage,
-  ExaminationOfficerTicketAssignmentPage,
   ExaminationOfficerRosterImportPage,
   ExaminationOfficerMonitorSelectorPage,
   ExaminationOfficerShiftMonitorPage,
@@ -49,22 +47,24 @@ import {
   ExaminationOfficerGradePublicationPage,
   ExaminationOfficerDlqPage,
   GradeVerificationPage,
+  ProfilePage,
+  StudentDashboardPage,
+  StudentClassesPage,
+  StudentInClassExamPage,
+  InClassExamSessionPage,
+  PracticePage,
+  PracticeSessionPage,
+  MockExamPage,
+  MockExamSessionPage,
+  OfficialExamPage,
+  ExamHistoryPage,
 } from '@/routes/AppRoutePages'
 import { ROUTE_PATHS } from '@/routes/routePaths'
 
 import { LoginPage } from '@/pages/auth/LoginPage'
 import { ChangePasswordPage } from '@/pages/auth/ChangePasswordPage'
 import { UnauthorizedPage } from '@/pages/auth/UnauthorizedPage'
-import { StudentDashboardPage } from '@/pages/student/StudentDashboardPage'
-import { PracticePage } from '@/pages/student/PracticePage'
-import { PracticeSessionPage } from '@/pages/student/PracticeSessionPage'
-import { MockExamPage } from '@/pages/student/MockExamPage'
-import { MockExamSessionPage } from '@/pages/student/MockExamSessionPage'
-import { OfficialExamPage } from '@/pages/student/OfficialExamPage'
-import { ExamHistoryPage } from '@/pages/student/ExamHistoryPage'
-import { StudentInClassExamPage } from '@/pages/student/StudentInClassExamPage'
-import { InClassExamSessionPage } from '@/pages/student/InClassExamSessionPage'
-import { ProfilePage } from '@/pages/profile/ProfilePage'
+import { PortalSuspenseOutlet } from '@/routes/PortalSuspenseOutlet'
 
 export const appRoutes = createRoutesFromElements(
   <Route errorElement={<RouterErrorElement />}>
@@ -93,19 +93,41 @@ export const appRoutes = createRoutesFromElements(
       <Route path="/" element={<RoleBasedRedirect />} />
       <Route path="/change-password" element={<ChangePasswordPage />} />
       <Route element={<ProfileRouteLayout />}>
-        <Route element={<RoleRouteErrorBoundary portalLabel="Hồ sơ cá nhân" />}>
+        <Route
+          element={
+            <RoleRouteErrorBoundary portalLabel="Hồ sơ cá nhân">
+              <Suspense fallback={<PortalPageFallback label="Đang tải hồ sơ cá nhân…" />}>
+                <Outlet />
+              </Suspense>
+            </RoleRouteErrorBoundary>
+          }
+        >
           <Route path="/profile" element={<ProfilePage />} />
         </Route>
       </Route>
 
       {/* Student Portal */}
       <Route element={<ProtectedRoute allowedRoles={['Student']} />}>
-        <Route element={<RoleRouteErrorBoundary scope="app" portalLabel="Cổng Sinh viên" />}>
+        <Route
+          element={
+            <RoleRouteErrorBoundary scope="app" portalLabel="Cổng Sinh viên">
+              <Suspense fallback={<PortalPageFallback label="Đang tải phòng thi…" />}>
+                <Outlet />
+              </Suspense>
+            </RoleRouteErrorBoundary>
+          }
+        >
           <Route path="/mock-exam/session" element={<MockExamSessionPage />} />
           <Route path="/in-class-exam/session" element={<InClassExamSessionPage />} />
         </Route>
         <Route element={<AppLayout />}>
-          <Route element={<RoleRouteErrorBoundary portalLabel="Cổng Sinh viên" />}>
+          <Route
+            element={
+              <RoleRouteErrorBoundary portalLabel="Cổng Sinh viên">
+                <PortalSuspenseOutlet label="Đang tải cổng Sinh viên…" />
+              </RoleRouteErrorBoundary>
+            }
+          >
             <Route path="/student/overview" element={<StudentDashboardPage />} />
             <Route path="/classes" element={<StudentClassesPage />} />
             <Route path="/classes/:classId" element={<StudentInClassExamPage />} />
@@ -114,6 +136,7 @@ export const appRoutes = createRoutesFromElements(
             <Route path="/practice/session" element={<PracticeSessionPage />} />
             <Route path="/mock-exam" element={<MockExamPage />} />
             <Route path="/exam" element={<OfficialExamPage />} />
+            <Route path="/student/official-exam" element={<Navigate to="/exam" replace />} />
             <Route path="/results" element={<ExamHistoryPage />} />
           </Route>
         </Route>
@@ -142,7 +165,7 @@ export const appRoutes = createRoutesFromElements(
             />
             <Route
               path="/examination-officer/tickets/assign"
-              element={<ExaminationOfficerTicketAssignmentPage />}
+              element={<Navigate to="/examination-officer/exams" replace />}
             />
             <Route
               path="/examination-officer/shifts/:shiftId/tickets/import"

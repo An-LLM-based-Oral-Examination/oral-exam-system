@@ -54,9 +54,11 @@ public sealed class RemoveSessionCandidateCommandHandler(IApplicationDbContext c
             return Result<bool>.Failure($"NOT_FOUND: {OfficialExamErrors.SessionNotFound}");
         }
 
-        if (string.Equals(session.Status, "concluded", StringComparison.OrdinalIgnoreCase))
+        var normalizedSessionStatus = session.Status?.Trim().ToLowerInvariant() ?? "scheduled";
+        if (normalizedSessionStatus is "concluded" or "cancelled" or "grading" or "auditing")
         {
-            return Result<bool>.Failure("CONFLICT: Không thể xóa thí sinh khỏi kỳ thi đã kết thúc.");
+            return Result<bool>.Failure(
+                "CONFLICT: Không thể xóa thí sinh khỏi kỳ thi đã kết thúc, đã hủy hoặc đang trong giai đoạn chấm/hậu kiểm.");
         }
 
         var candidate = await context.OfficialExamCandidates

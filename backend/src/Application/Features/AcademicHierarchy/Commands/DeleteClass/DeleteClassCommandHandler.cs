@@ -22,50 +22,54 @@ public sealed class DeleteClassCommandHandler(IApplicationDbContext context)
             return Result.Failure("VALIDATION: Mã lớp học không hợp lệ.");
         }
 
-        var targetClass = await context.Classes
-            .Include(c => c.Course)
-                .ThenInclude(c => c.AcademicProgram)
-            .Include(c => c.InClassExamShifts)
-            .FirstOrDefaultAsync(c => c.Id == request.ClassId, cancellationToken);
-
-        if (targetClass is null)
+        return await context.ExecuteClassEnrollmentAsync(request.ClassId, async lockToken =>
         {
-            return Result.Failure("NOT_FOUND: Không tìm thấy lớp học phần.");
-        }
+            var targetClass = await context.Classes
+                .AsTracking()
+                .Include(c => c.Course)
+                    .ThenInclude(c => c.AcademicProgram)
+                .Include(c => c.InClassExamShifts)
+                .FirstOrDefaultAsync(c => c.Id == request.ClassId, lockToken);
 
-        if (!ClassRosterAccess.CanManage(targetClass, request.ActorUserId, request.ActorRole))
-        {
-            return Result.Failure(
-                "FORBIDDEN: Chỉ Giảng viên phụ trách lớp học hoặc Trưởng bộ môn của môn học mới có quyền xóa lớp học phần.");
-        }
+            if (targetClass is null)
+            {
+                return Result.Failure("NOT_FOUND: Không tìm thấy lớp học phần.");
+            }
 
-        if (targetClass.InClassExamShifts.Any(s =>
-                s.IsLocked ||
-                string.Equals(s.Status, "IN_PROGRESS", StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(s.Status, "ACTIVE", StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(s.Status, "FINALIZED", StringComparison.OrdinalIgnoreCase)))
-        {
-            return Result.Failure(
-                "CONFLICT: Không thể xóa/vô hiệu hóa lớp học phần đang có ca kiểm tra hoạt động, đã khóa hoặc đã chốt điểm.");
-        }
+            if (!ClassRosterAccess.CanManage(targetClass, request.ActorUserId, request.ActorRole))
+            {
+                return Result.Failure(
+                    "FORBIDDEN: Chỉ Giảng viên phụ trách lớp học hoặc Trưởng bộ môn của môn học mới có quyền xóa lớp học phần.");
+            }
 
-        var oldValues = $"IsActive={targetClass.IsActive};IsJoinEnabled={targetClass.IsJoinEnabled}";
-        targetClass.IsActive = false;
-        targetClass.IsJoinEnabled = false;
+            if (targetClass.InClassExamShifts.Any(s =>
+                    s.IsLocked ||
+                    string.Equals(s.Status, "IN_PROGRESS", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(s.Status, "ACTIVE", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(s.Status, "FINALIZED", StringComparison.OrdinalIgnoreCase)))
+            {
+                return Result.Failure(
+                    "CONFLICT: Không thể xóa/vô hiệu hóa lớp học phần đang có ca kiểm tra hoạt động, đã khóa hoặc đã chốt điểm.");
+            }
 
-        context.AuditLogs.Add(new AuditLog
-        {
-            Id = Guid.NewGuid(),
-            UserId = request.ActorUserId == Guid.Empty ? null : request.ActorUserId,
-            Action = "CLASS_DELETED",
-            EntityName = "classes",
-            EntityId = targetClass.Id,
-            OldValues = oldValues,
-            NewValues = "IsActive=False;IsJoinEnabled=False",
-            CreatedAt = DateTime.UtcNow
-        });
+            var oldValues = $"IsActive={targetClass.IsActive};IsJoinEnabled={targetClass.IsJoinEnabled}";
+            targetClass.IsActive = false;
+            targetClass.IsJoinEnabled = false;
 
-        await context.SaveChangesAsync(cancellationToken);
-        return Result.Success();
+            context.AuditLogs.Add(new AuditLog
+            {
+                Id = Guid.NewGuid(),
+                UserId = request.ActorUserId == Guid.Empty ? null : request.ActorUserId,
+                Action = "CLASS_DELETED",
+                EntityName = "classes",
+                EntityId = targetClass.Id,
+                OldValues = oldValues,
+                NewValues = "IsActive=False;IsJoinEnabled=False",
+                CreatedAt = DateTime.UtcNow
+            });
+
+            await context.SaveChangesAsync(lockToken);
+            return Result.Success();
+        }, cancellationToken);
     }
 }

@@ -10,12 +10,31 @@ namespace OralExamination.Application.Features.OfficialExams.Commands;
 public sealed record PromotePaperQuestionsCommand(Guid ExamSetId, List<Guid>? QuestionIds, Guid ActorId, string? ActorRole) : IRequest<Result<object>>;
 public sealed class PromotePaperQuestionsCommandHandler(IApplicationDbContext db) : IRequestHandler<PromotePaperQuestionsCommand, Result<object>>
 {
-    public Task<Result<object>> Handle(PromotePaperQuestionsCommand c, CancellationToken ct) =>
-        db.ExecuteOfficialSemesterBatchAsync(Guid.Empty, token => Promote(c, token), ct);
+    public async Task<Result<object>> Handle(PromotePaperQuestionsCommand c, CancellationToken ct)
+    {
+        var courseId = await db.ExamSets.AsNoTracking()
+            .Where(x => x.Id == c.ExamSetId)
+            .Select(x => (Guid?)x.CourseId)
+            .FirstOrDefaultAsync(ct);
+        if (!courseId.HasValue)
+        {
+            return await Promote(c, ct);
+        }
+
+        return await db.ExecuteCourseBlueprintLockAsync(courseId.Value, token => Promote(c, token), ct);
+    }
     private async Task<Result<object>> Promote(PromotePaperQuestionsCommand c, CancellationToken ct)
     {
         if (!await OfficialExamAuthorization.IsActiveClaimedActorAsync(db, c.ActorId, c.ActorRole, UserRole.DepartmentHead, ct)) return Fail(OfficialExamErrors.Forbidden);
-        var paper = await db.ExamSets.Include(x => x.ExamSetQuestions).ThenInclude(x => x.ExamQuestion).ThenInclude(x => x.Rubric).ThenInclude(x => x.Criteria)
+        var paper = await db.ExamSets
+            .Include(x => x.ExamSetQuestions)
+                .ThenInclude(x => x.ExamQuestion)
+                    .ThenInclude(x => x.Rubric)
+                        .ThenInclude(x => x.Criteria)
+            .Include(x => x.ExamSetQuestions)
+                .ThenInclude(x => x.ExamQuestion)
+                    .ThenInclude(x => x.Items)
+            .AsSplitQuery()
             .SingleOrDefaultAsync(x => x.Id == c.ExamSetId, ct);
         if (paper is null) return Fail(OfficialExamErrors.ExamSetNotFound);
         if (!await OfficialExamAuthorization.OwnsAcademicCourseAsync(db, paper.CourseId, c.ActorId, ct)) return Fail(OfficialExamErrors.Forbidden);
@@ -59,9 +78,22 @@ public sealed class PromotePaperQuestionsCommandHandler(IApplicationDbContext db
             var rubric = new Rubric { CourseId = q.CourseId, Name = q.Rubric.Name, Description = q.Rubric.Description, TotalMaxScore = q.Rubric.TotalMaxScore,
                 Criteria = q.Rubric.Criteria.Select(r => new RubricCriterion { CriterionName = r.CriterionName, Description = r.Description, MaxScore = r.MaxScore,
                     Weight = r.Weight, BloomLevel = r.BloomLevel, OrderIndex = r.OrderIndex }).ToList() };
-            var bank = new ExamQuestion { OriginQuestionId = source, CourseId = q.CourseId, CloId = q.CloId, RubricId = rubric.Id, Rubric = rubric,
+            var bankId = Guid.NewGuid();
+            var bank = new ExamQuestion { Id = bankId, OriginQuestionId = source, CourseId = q.CourseId, CloId = q.CloId, QuestionTypeId = q.QuestionTypeId, RubricId = rubric.Id, Rubric = rubric,
                 Title = q.Title, Content = q.Content, SampleAnswer = q.SampleAnswer, KeyPoints = q.KeyPoints, Difficulty = q.Difficulty, BloomLevel = q.BloomLevel,
-                ImageUrl = q.ImageUrl, ImageDescription = q.ImageDescription, Source = q.Source, SubmittedBy = q.SubmittedBy,
+                ImageUrl = q.ImageUrl, ImageDescription = q.ImageDescription, AudioObjectKey = q.AudioObjectKey, AuthoringConfigJson = q.AuthoringConfigJson,
+                Items = (q.Items ?? []).OrderBy(i => i.OrderIndex).Select(i => new ExamQuestionItem
+                {
+                    Id = Guid.NewGuid(),
+                    ExamQuestionId = bankId,
+                    OrderIndex = i.OrderIndex,
+                    PromptText = i.PromptText,
+                    ExpectedAnswer = i.ExpectedAnswer,
+                    ScoringNotes = i.ScoringNotes,
+                    InternalWeight = i.InternalWeight,
+                    PromptTtsAudioKey = i.PromptTtsAudioKey
+                }).ToList(),
+                Source = q.Source, SubmittedBy = q.SubmittedBy,
                 ApprovalStatus = ApprovalStatus.Approved, ApprovedBy = c.ActorId, ApprovedAt = now,
                 BankCurationStatus = BankCurationStatus.CuratedIntoBank, CuratedBy = c.ActorId, CuratedAt = now, IsActive = true };
             db.ExamQuestions.Add(bank);

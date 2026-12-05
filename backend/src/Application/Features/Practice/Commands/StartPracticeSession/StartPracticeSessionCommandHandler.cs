@@ -276,12 +276,12 @@ public sealed class StartPracticeSessionCommandHandler : IRequestHandler<StartPr
             ))
             .ToList();
 
-        // Tạo phiên luyện tập mới (hỗ trợ cả Per-Question và Full-Session)
+        // Chế độ tăng dần (Progressive) luôn bắt buộc là full_session để cấm follow-up & cấm /next-question
         var session = new PracticeSession
         {
             StudentId = request.StudentId,
             CourseId = request.CourseId,
-            PracticeMode = request.IsFullSession ? "full_session" : "per_question",
+            PracticeMode = "full_session",
             StartedAt = DateTime.UtcNow,
             LastActivityAt = DateTime.UtcNow,
             SelectedDifficulties = PracticeSession.SerializeDifficulties(new List<string> { "easy", "medium", "hard" }),

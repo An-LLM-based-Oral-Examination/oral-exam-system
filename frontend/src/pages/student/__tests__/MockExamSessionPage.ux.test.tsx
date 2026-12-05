@@ -3,7 +3,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { RouterProvider, createMemoryRouter } from 'react-router-dom'
 import { MockExamSessionPage } from '../MockExamSessionPage'
 import { mockExamService } from '@/services/mockExam.service'
-import { transcribeSpeech } from '@/services/speech.service'
+import {
+  isSpeechPlaybackCancellation,
+  playNaturalSpeech,
+  transcribeSpeech,
+} from '@/services/speech.service'
 import { toast } from '@/components/common/toastStore'
 import { clearMockExamSession, saveMockExamSession } from '@/utils/mockExamSessionStorage'
 import type { StoredMockExamSession } from '@/types/mockExam.types'
@@ -12,9 +16,11 @@ const mockRecorderState = vi.hoisted(() => ({
   error: null as string | null,
   startRecording: vi.fn<() => Promise<void>>(),
   stopRecording: vi.fn<() => Promise<Blob>>(),
+  getLastTailBlob: vi.fn<() => Blob | null>(() => null),
   cancelRecording: vi.fn(),
   clearError: vi.fn(),
   onSegment: undefined as ((blob: Blob, index: number) => void) | undefined,
+  preserveFullTurnAudio: undefined as boolean | undefined,
 }))
 
 vi.mock('@/services/mockExam.service', () => ({
@@ -44,11 +50,15 @@ vi.mock('@/services/mockExam.service', () => ({
 vi.mock('@/hooks/useAudioRecorder', async () => {
   const React = await import('react')
   return {
-    useAudioRecorder: (options?: { onSegment?: (blob: Blob, index: number) => void }) => {
+    useAudioRecorder: (options?: {
+      onSegment?: (blob: Blob, index: number) => void
+      preserveFullTurnAudio?: boolean
+    }) => {
       const [isRecording, setIsRecording] = React.useState(false)
       React.useEffect(() => {
         mockRecorderState.onSegment = options?.onSegment
-      }, [options?.onSegment])
+        mockRecorderState.preserveFullTurnAudio = options?.preserveFullTurnAudio
+      }, [options?.onSegment, options?.preserveFullTurnAudio])
       return {
         isRecording,
         error: mockRecorderState.error,
@@ -63,6 +73,7 @@ vi.mock('@/hooks/useAudioRecorder', async () => {
             setIsRecording(false)
           }
         },
+        getLastTailBlob: mockRecorderState.getLastTailBlob,
         cancelRecording: () => {
           mockRecorderState.cancelRecording()
           setIsRecording(false)
@@ -77,7 +88,7 @@ vi.mock('@/services/speech.service', () => ({
   getTtsVoiceForCourse: () => 'vi-VN-HoaiMyNeural',
   playNaturalSpeech: vi.fn().mockResolvedValue(undefined),
   stopSpeechPlayback: vi.fn(),
-  isSpeechPlaybackCancellation: () => false,
+  isSpeechPlaybackCancellation: vi.fn(() => false),
   transcribeSpeech: vi.fn(),
 }))
 
@@ -158,11 +169,17 @@ describe('MockExamSessionPage UX hardening (M3)', () => {
     sessionStorage.clear()
     localStorage.clear()
     vi.mocked(transcribeSpeech).mockReset()
+    vi.mocked(playNaturalSpeech).mockReset()
+    vi.mocked(playNaturalSpeech).mockResolvedValue(undefined)
+    vi.mocked(isSpeechPlaybackCancellation).mockReset()
+    vi.mocked(isSpeechPlaybackCancellation).mockReturnValue(false)
     mockRecorderState.error = null
+    mockRecorderState.preserveFullTurnAudio = undefined
+    const defaultAudioBlob = new Blob([new Uint8Array(3000)], { type: 'audio/webm' })
+    mockRecorderState.getLastTailBlob.mockReset()
+    mockRecorderState.getLastTailBlob.mockReturnValue(defaultAudioBlob)
     mockRecorderState.startRecording.mockResolvedValue(undefined)
-    mockRecorderState.stopRecording.mockResolvedValue(
-      new Blob([new Uint8Array(3000)], { type: 'audio/webm' }),
-    )
+    mockRecorderState.stopRecording.mockResolvedValue(defaultAudioBlob)
   })
 
   afterEach(() => {
@@ -255,7 +272,11 @@ describe('MockExamSessionPage UX hardening (M3)', () => {
     // Leaving room must still pauseSession (answerError was NOT polluted)
     fireEvent.click(screen.getByRole('button', { name: /Rời phòng thi/i }))
     expect(await screen.findByText(/Thời gian làm bài sẽ được tạm dừng/i)).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: /^Rời phòng$/i }))
+    const leaveDialog = screen.getByRole('alertdialog', { name: /Rời phòng thi\?/i })
+    expect(leaveDialog.parentElement?.parentElement).toBe(document.body)
+    expect(leaveDialog.parentElement).toHaveClass('z-[200]')
+    expect(screen.getByRole('button', { name: /^Tiếp tục thi$/i })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /^Tạm dừng & Rời phòng$/i }))
 
     await waitFor(() => {
       expect(mockExamService.pauseSession).toHaveBeenCalledWith('mock-sess-1')
@@ -362,7 +383,7 @@ describe('MockExamSessionPage UX hardening (M3)', () => {
     )
     render(<RouterProvider router={router} />)
 
-    expect(await screen.findByText(/CLO2 · Understand · Trung bình/i)).toBeInTheDocument()
+    expect(await screen.findByText(/CLO2 · Hiểu · Trung bình/i)).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: /Bắt đầu ghi âm/i }))
     await waitFor(() => expect(mockRecorderState.startRecording).toHaveBeenCalledTimes(1))
@@ -374,5 +395,212 @@ describe('MockExamSessionPage UX hardening (M3)', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /^Câu hỏi phụ$/i }))
     expect(await screen.findByText('Câu hỏi phụ 1/3')).toBeInTheDocument()
+  })
+
+  it('uses monotonic clock resistant to wall-clock jumps and passes short courseCode vocabularyHint to STT', async () => {
+    const base = buildSession()
+    const anchoredSession: StoredMockExamSession = {
+      ...base,
+      remainingSeconds: 600,
+    }
+    saveMockExamSession(anchoredSession)
+    vi.mocked(mockExamService.resumeSession).mockResolvedValue({
+      ...anchoredSession,
+      answers: [],
+      activeFollowUp: null,
+    })
+    vi.mocked(transcribeSpeech).mockResolvedValueOnce({
+      transcript: 'Boundary values test edge conditions of equivalence classes.',
+    })
+
+    const dateNowSpy = vi.spyOn(Date, 'now')
+    const baseWallMs = Date.now()
+    dateNowSpy.mockReturnValue(baseWallMs)
+
+    const router = createMemoryRouter(
+      [
+        { path: '/mock-exam/session', element: <MockExamSessionPage /> },
+        { path: '/mock-exam', element: <div>Phòng chờ thi thử</div> },
+      ],
+      { initialEntries: ['/mock-exam/session?session=mock-sess-1'] },
+    )
+    render(<RouterProvider router={router} />)
+    await screen.findByText(/Giải thích kỹ thuật Boundary Value Analysis/i)
+
+    // Giả lập đồng hồ máy tính nhảy vọt +20 phút — đồng hồ monotonic vẫn không tự nộp bài sớm!
+    dateNowSpy.mockReturnValue(baseWallMs + 20 * 60_000)
+
+    fireEvent.click(screen.getByRole('button', { name: /Bắt đầu ghi âm/i }))
+    await waitFor(() => expect(mockRecorderState.startRecording).toHaveBeenCalledTimes(1))
+    fireEvent.click(screen.getByRole('button', { name: /Dừng ghi âm/i }))
+
+    await waitFor(() => {
+      expect(transcribeSpeech).toHaveBeenCalledWith(
+        expect.any(Blob),
+        expect.objectContaining({
+          vocabularyHint: 'SWT301 - Software Testing',
+        }),
+      )
+    })
+    const sentHint = vi.mocked(transcribeSpeech).mock.calls[0]?.[1]?.vocabularyHint ?? ''
+    expect(sentHint).not.toContain('Boundary Value Analysis')
+    expect(sentHint.length).toBeLessThanOrEqual(160)
+    expect(mockExamService.submitSession).not.toHaveBeenCalled()
+    dateNowSpy.mockRestore()
+  })
+
+  it('shows warning toast when TTS question playback fails, but stays silent when user cancels playback', async () => {
+    const warnSpy = vi.spyOn(toast, 'warning').mockImplementation(() => '')
+    vi.mocked(playNaturalSpeech).mockRejectedValueOnce(new Error('TTS upstream unavailable'))
+
+    renderMockExam()
+    await screen.findByText(/Giải thích kỹ thuật Boundary Value Analysis/i)
+
+    fireEvent.click(screen.getByRole('button', { name: /Đọc câu hỏi/i }))
+
+    await waitFor(() => {
+      expect(warnSpy).toHaveBeenCalledWith(
+        expect.stringContaining('Không thể phát giọng đọc câu hỏi lúc này'),
+      )
+    })
+
+    warnSpy.mockClear()
+    vi.mocked(isSpeechPlaybackCancellation).mockReturnValueOnce(true)
+    vi.mocked(playNaturalSpeech).mockRejectedValueOnce(new Error('AbortError'))
+    fireEvent.click(screen.getByRole('button', { name: /Đọc câu hỏi/i }))
+    await waitFor(() => expect(playNaturalSpeech).toHaveBeenCalledTimes(2))
+    expect(warnSpy).not.toHaveBeenCalled()
+  })
+
+  it('does not re-transcribe fullTurnBlob or duplicate transcript when getLastTailBlob returns null right after a 20s segment cut', async () => {
+    const fullTurnBlob = new Blob([new Uint8Array(6400)], { type: 'audio/webm' })
+    mockRecorderState.stopRecording.mockResolvedValueOnce(fullTurnBlob)
+    mockRecorderState.getLastTailBlob.mockReturnValueOnce(null)
+    vi.mocked(transcribeSpeech).mockResolvedValueOnce({
+      transcript: 'Boundary Value kiểm tra cận trên và cận dưới.',
+    })
+
+    renderMockExam()
+    await screen.findByText(/Giải thích kỹ thuật Boundary Value Analysis/i)
+
+    fireEvent.click(screen.getByRole('button', { name: /Bắt đầu ghi âm/i }))
+    await waitFor(() => expect(mockRecorderState.startRecording).toHaveBeenCalledTimes(1))
+
+    act(() => {
+      mockRecorderState.onSegment?.(new Blob([new Uint8Array(2500)], { type: 'audio/webm' }), 0)
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: /Dừng ghi âm/i }))
+
+    const textarea = (await screen.findByLabelText(/Câu trả lời chính/i)) as HTMLTextAreaElement
+    expect(textarea.value).toBe('Boundary Value kiểm tra cận trên và cận dưới.')
+    expect(vi.mocked(transcribeSpeech)).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(mockExamService.submitAnswer)).toHaveBeenCalledWith(
+      'mock-sess-1',
+      expect.objectContaining({
+        questionId: 'mq-1',
+        file: fullTurnBlob,
+        transcript: 'Boundary Value kiểm tra cận trên và cận dưới.',
+      }),
+    )
+  })
+
+  it('renders single Vietnamese STT status without (Việt / Anh), preserves full-turn audio with tail STT, and enforces expanded textarea & footer button hierarchy', async () => {
+    let resolveTailStt!: (value: { transcript: string }) => void
+    const tailBlob = new Blob([new Uint8Array(2600)], { type: 'audio/webm' })
+    const fullTurnBlob = new Blob([new Uint8Array(7200)], { type: 'audio/webm' })
+    mockRecorderState.stopRecording.mockResolvedValueOnce(fullTurnBlob)
+    mockRecorderState.getLastTailBlob.mockReturnValueOnce(tailBlob)
+
+    vi.mocked(transcribeSpeech)
+      .mockResolvedValueOnce({ transcript: 'Boundary Value kiểm tra giá trị tại' })
+      .mockImplementationOnce(
+        () =>
+          new Promise<{ transcript: string }>((resolve) => {
+            resolveTailStt = resolve
+          }),
+      )
+
+    renderMockExam()
+    await screen.findByText(/Giải thích kỹ thuật Boundary Value Analysis/i)
+    expect(mockRecorderState.preserveFullTurnAudio).toBe(true)
+
+    // Trên câu 1 (chưa ở câu cuối): nút Nộp bài phải mang kiểu phụ (nền trắng, không tô màu chính)
+    const submitBeforeAnswer = screen.getByRole('button', { name: /^Nộp bài$/i })
+    expect(submitBeforeAnswer).toHaveClass('bg-white')
+    expect(submitBeforeAnswer).not.toHaveClass('bg-[#1C4D8D]')
+
+    fireEvent.click(screen.getByRole('button', { name: /Bắt đầu ghi âm/i }))
+    await waitFor(() => expect(mockRecorderState.startRecording).toHaveBeenCalledTimes(1))
+
+    act(() => {
+      mockRecorderState.onSegment?.(new Blob([new Uint8Array(2500)], { type: 'audio/webm' }), 0)
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: /Dừng ghi âm/i }))
+
+    // Trong lúc chờ STT: chỉ hiện ĐÚNG 1 dòng "Đang nhận diện giọng nói…", không có "(Việt / Anh)"
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Đang nhận diện giọng nói' })).toHaveTextContent('Đang xử lý…')
+    })
+    expect(screen.queryByText(/Việt \/ Anh/i)).not.toBeInTheDocument()
+
+    // Hoàn tất STT phần đuôi
+    act(() => {
+      resolveTailStt({ transcript: 'cận trên, cận dưới.' })
+    })
+
+    const textarea = (await screen.findByLabelText(
+      /Câu trả lời chính/i,
+    )) as HTMLTextAreaElement
+    expect(textarea.value).toBe('Boundary Value kiểm tra giá trị tại cận trên, cận dưới.')
+    expect(textarea).toHaveAttribute('rows', '4')
+    expect(textarea).toHaveClass('min-h-[112px]', 'resize-y', 'text-[15px]', 'leading-7')
+
+    // Segment tail đi qua transcribeSpeech, còn toàn bộ fullTurnBlob gửi lên submitAnswer
+    expect(vi.mocked(transcribeSpeech).mock.calls[1]?.[0]).toBe(tailBlob)
+    expect(vi.mocked(mockExamService.submitAnswer)).toHaveBeenCalledWith(
+      'mock-sess-1',
+      expect.objectContaining({
+        questionId: 'mq-1',
+        file: fullTurnBlob,
+        transcript: 'Boundary Value kiểm tra giá trị tại cận trên, cận dưới.',
+      }),
+    )
+
+    // Nút "Ghi âm lại" nằm gọn cùng hàng tiêu đề với label "Câu trả lời chính"
+    const reRecordBtn = screen.getByRole('button', { name: /^Ghi âm lại$/i })
+    const labelEl = screen.getByText(/^Câu trả lời chính$/i)
+    expect(reRecordBtn.parentElement).toBe(labelEl.parentElement)
+
+    // Trên câu 1 đã trả lời: "Câu tiếp" là nút chính nổi bật, "Nộp bài" vẫn là nút phụ
+    const nextBtn = screen.getByRole('button', { name: /^Câu tiếp$/i })
+    expect(nextBtn).toHaveClass('bg-[#1C4D8D]')
+    expect(screen.getByRole('button', { name: /^Nộp bài$/i })).toHaveClass('bg-white')
+
+    // Chuyển sang câu cuối (Câu 2 — Bloom "Apply" -> "Vận dụng"): "Nộp bài" chuyển thành nút chính nổi bật
+    fireEvent.click(nextBtn)
+    expect(await screen.findByText(/Vận dụng · Trung bình/i)).toBeInTheDocument()
+    const submitOnLastQuestion = screen.getByRole('button', { name: /^Nộp bài$/i })
+    expect(submitOnLastQuestion).toHaveClass('bg-[#1C4D8D]')
+    expect(submitOnLastQuestion).toHaveClass('text-white')
+  })
+
+  it('exits cleanly to /mock-exam and clears local storage when pauseSession returns 409 or 410', async () => {
+    const warnSpy = vi.spyOn(toast, 'warning').mockImplementation(() => '')
+    renderMockExam()
+    await screen.findByText(/Giải thích kỹ thuật Boundary Value Analysis/i)
+
+    vi.mocked(mockExamService.pauseSession).mockRejectedValueOnce({
+      status: 410,
+      detail: 'Phiên thi thử đã hết hạn trên máy chủ.',
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: /Rời phòng thi/i }))
+    expect(await screen.findByText(/Thời gian làm bài sẽ được tạm dừng/i)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /^Tạm dừng & Rời phòng$/i }))
+
+    expect(await screen.findByText(/Phòng chờ thi thử/i)).toBeInTheDocument()
+    expect(warnSpy).toHaveBeenCalledTimes(1)
   })
 })

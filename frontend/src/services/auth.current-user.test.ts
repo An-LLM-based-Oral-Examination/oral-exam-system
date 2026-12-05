@@ -73,4 +73,20 @@ describe('current server profile synchronization', () => {
     expect(await authService.synchronizeCurrentUser(() => false)).toBeNull()
     expect(JSON.parse(sessionStorage.getItem('user_profile')!)).toEqual(cached)
   })
+
+  it('Wave 1.5: maps valid createdAt from /auth/me and ignores default 0001-01-01 DateTime', async () => {
+    const get = vi
+      .spyOn(apiClient, 'get')
+      .mockResolvedValueOnce({ data: { ...profile, createdAt: '2026-10-15T08:00:00Z' } })
+      .mockResolvedValueOnce({ data: { ...profile, createdAt: '0001-01-01T00:00:00' } })
+
+    const synced = await authService.synchronizeCurrentUser()
+    expect(synced?.createdAt).toBe('2026-10-15T08:00:00Z')
+    expect(authService.getCurrentUser()?.createdAt).toBe('2026-10-15T08:00:00Z')
+
+    sessionStorage.setItem('user_profile', JSON.stringify(cached))
+    const fallbackSynced = await authService.synchronizeCurrentUser()
+    expect(fallbackSynced?.createdAt).toBeUndefined()
+    expect(get).toHaveBeenCalledTimes(2)
+  })
 })

@@ -55,6 +55,11 @@ public static class ExamShiftWindow
             return "CONFLICT: Ca thi đã kết thúc hoặc bị hủy, không thể tiếp tục nộp bài.";
         }
 
+        if (!string.Equals(shift.Status, InProgress, StringComparison.OrdinalIgnoreCase))
+        {
+            return "CONFLICT: Ca thi chưa mở sang trạng thái đang diễn ra (in_progress), không thể thực hiện thao tác làm bài.";
+        }
+
         if (shift.EndTime != default && AsUtc(utcNow) > AsUtc(shift.EndTime).Add(SubmissionGracePeriod))
         {
             return "CONFLICT: Đã hết thời gian làm bài của ca thi (bao gồm 2 phút ân hạn).";

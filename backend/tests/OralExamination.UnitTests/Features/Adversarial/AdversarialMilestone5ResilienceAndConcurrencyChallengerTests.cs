@@ -234,6 +234,7 @@ public sealed class AdversarialMilestone5ResilienceAndConcurrencyChallengerTests
             Id = Guid.NewGuid(),
             CourseId = course.Id,
             Course = course,
+            SemesterId = semester.Id,
             ExamStructureId = Guid.NewGuid(),
             Title = "Ca thi Res",
             ExamDate = new DateOnly(2026, 10, 1)

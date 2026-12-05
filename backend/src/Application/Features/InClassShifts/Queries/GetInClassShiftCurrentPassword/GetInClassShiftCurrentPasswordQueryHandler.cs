@@ -82,7 +82,7 @@ public sealed class GetInClassShiftCurrentPasswordQueryHandler(
                 PasswordHash = passwordHasher.Hash(details.Password),
                 ValidFrom = details.ValidFrom,
                 ValidTo = details.ValidTo,
-                GraceUntil = details.ValidTo.AddSeconds(45),
+                GraceUntil = details.ValidTo.AddSeconds(TotpPasswordHelper.DefaultGracePeriodSeconds),
                 CreatedAt = DateTime.UtcNow
             };
 
@@ -103,7 +103,7 @@ public sealed class GetInClassShiftCurrentPasswordQueryHandler(
             details.RemainingSeconds,
             details.ValidFrom,
             details.ValidTo,
-            45
+            TotpPasswordHelper.DefaultGracePeriodSeconds
         );
 
         return Result<ActiveShiftPasswordResponse>.Success(response);

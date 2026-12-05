@@ -582,16 +582,40 @@ public sealed class P1HardeningMf05AndMf04WorkersAndScheduleTests
         var proxy = new TrackingDbContextProxy(db, orderLog.Add);
 
         var student = new User { Id = Guid.NewGuid(), Email = "sv-p107@fpt.edu.vn", FullName = "SV", StudentCode = "SE170107", Role = UserRole.Student, IsActive = true };
-        var session = new OfficialExamSession { Id = Guid.NewGuid(), CourseId = Guid.NewGuid(), ExamStructureId = Guid.NewGuid(), Title = "FE", ExamDate = new DateOnly(2026, 11, 20), ExamInputMode = ExamInputMode.VoiceWithTranscriptEdit, CreatedBy = Guid.NewGuid() };
+        var courseId = Guid.NewGuid();
+        var semesterId = Guid.NewGuid();
+        var qType = new CourseQuestionType { Id = Guid.NewGuid(), CourseId = courseId, Code = "THEORY", Name = "Lý thuyết", DisplayOrder = 1, IsActive = true, CreatedBy = student.Id };
+        var structure = new ExamStructure { Id = Guid.NewGuid(), CourseId = courseId, Name = "Struct 107", StructureKind = ExamStructureKind.Official, TotalQuestions = 1, DurationMinutes = 30, IsActive = true };
+        var section = new ExamStructureSection { Id = Guid.NewGuid(), StructureId = structure.Id, OrderIndex = 1, Title = "Phần 1", DurationMinutes = 30 };
+        var slot = new ExamStructureSlot
+        {
+            Id = Guid.NewGuid(),
+            SectionId = section.Id,
+            StructureId = structure.Id,
+            SlotOrderInSection = 1,
+            GlobalOrderIndex = 1,
+            QuestionTypeId = qType.Id,
+            Difficulty = QuestionDifficulty.Medium,
+            BloomLevel = BloomLevel.Understand,
+            MaxPoints = 10m,
+            InputMode = ExamInputMode.VoiceWithTranscriptEdit,
+            TranscriptBufferSeconds = 60,
+            HasFollowUp = false,
+            MaxFollowUpQuestions = 0
+        };
+        var session = new OfficialExamSession { Id = Guid.NewGuid(), CourseId = courseId, SemesterId = semesterId, ExamStructureId = structure.Id, Title = "FE", ExamDate = new DateOnly(2026, 11, 20), CreatedBy = Guid.NewGuid() };
         var shift = new RealExamSessionShift { Id = Guid.NewGuid(), SessionId = session.Id, ShiftName = "Ca P107", RoomLab = "Lab 1", StartTime = DateTime.UtcNow.AddMinutes(-10), EndTime = DateTime.UtcNow.AddMinutes(30), Status = ExamShiftWindow.InProgress, IsExamPublished = true };
-        var examSet = new ExamSet { Id = Guid.NewGuid(), CourseId = session.CourseId, StructureId = session.ExamStructureId!.Value, SetCode = "SET-107", IsActive = true };
-        var question = new ExamQuestion { Id = Guid.NewGuid(), CourseId = session.CourseId, RubricId = Guid.NewGuid(), Title = "Q1", Content = "Q1", ApprovalStatus = "APPROVED", IsActive = true };
+        var examSet = new ExamSet { Id = Guid.NewGuid(), CourseId = courseId, StructureId = structure.Id, SetCode = "SET-107", Status = ExamSetStatus.Official, IsActive = true };
+        var sessionSet = new OfficialExamSessionSet { Id = Guid.NewGuid(), SessionId = session.Id, SemesterId = semesterId, CourseId = courseId, ExamSetId = examSet.Id, StructureId = structure.Id, SourceType = SessionSetSourceType.FromBank, HandedOverBy = Guid.NewGuid(), HandedOverAt = DateTime.UtcNow };
+        var candidate = new OfficialExamCandidate { Id = Guid.NewGuid(), SessionId = session.Id, StudentId = student.Id, ImportedBy = Guid.NewGuid(), ImportedAt = DateTime.UtcNow };
+        var question = new ExamQuestion { Id = Guid.NewGuid(), CourseId = courseId, QuestionTypeId = qType.Id, RubricId = Guid.NewGuid(), Title = "Q1", Content = "Q1", ApprovalStatus = "APPROVED", IsActive = true };
         var ticket = new StudentExamTicket
         {
             Id = Guid.NewGuid(),
             ShiftId = shift.Id,
             StudentId = student.Id,
-            ExamSetId = examSet.Id,
+            CandidateId = candidate.Id,
+            SessionSetId = sessionSet.Id,
             SeatNumber = 3,
             Status = ExamTicketStatus.InProgress,
             DeviceId = DeviceId,
@@ -600,11 +624,17 @@ public sealed class P1HardeningMf05AndMf04WorkersAndScheduleTests
         };
 
         db.Users.Add(student);
+        db.CourseQuestionTypes.Add(qType);
+        db.ExamStructures.Add(structure);
+        db.ExamStructureSections.Add(section);
+        db.ExamStructureSlots.Add(slot);
         db.OfficialExamSessions.Add(session);
         db.RealExamSessionShifts.Add(shift);
         db.ExamSets.Add(examSet);
+        db.OfficialExamSessionSets.Add(sessionSet);
+        db.OfficialExamCandidates.Add(candidate);
         db.ExamQuestions.Add(question);
-        db.ExamSetQuestions.Add(new ExamSetQuestion { Id = Guid.NewGuid(), ExamSetId = examSet.Id, ExamQuestionId = question.Id, OrderIndex = 1 });
+        db.ExamSetQuestions.Add(new ExamSetQuestion { Id = Guid.NewGuid(), ExamSetId = examSet.Id, StructureSlotId = slot.Id, ExamQuestionId = question.Id, OrderIndex = 1 });
         db.StudentExamTickets.Add(ticket);
         await db.SaveChangesAsync();
 
@@ -664,16 +694,40 @@ public sealed class P1HardeningMf05AndMf04WorkersAndScheduleTests
     {
         await using var db = CreateDbContext();
         var student = new User { Id = Guid.NewGuid(), Email = "sv-p107b@fpt.edu.vn", FullName = "SV", StudentCode = "SE170108", Role = UserRole.Student, IsActive = false };
-        var session = new OfficialExamSession { Id = Guid.NewGuid(), CourseId = Guid.NewGuid(), ExamStructureId = Guid.NewGuid(), Title = "FE", ExamDate = new DateOnly(2026, 11, 20), HasFollowUp = true, MaxFollowUpQuestions = 2, CreatedBy = Guid.NewGuid() };
+        var courseId = Guid.NewGuid();
+        var semesterId = Guid.NewGuid();
+        var qType = new CourseQuestionType { Id = Guid.NewGuid(), CourseId = courseId, Code = "THEORY", Name = "Lý thuyết", DisplayOrder = 1, IsActive = true, CreatedBy = student.Id };
+        var structure = new ExamStructure { Id = Guid.NewGuid(), CourseId = courseId, Name = "Struct 107B", StructureKind = ExamStructureKind.Official, TotalQuestions = 1, DurationMinutes = 30, IsActive = true };
+        var section = new ExamStructureSection { Id = Guid.NewGuid(), StructureId = structure.Id, OrderIndex = 1, Title = "Phần 1", DurationMinutes = 30 };
+        var slot = new ExamStructureSlot
+        {
+            Id = Guid.NewGuid(),
+            SectionId = section.Id,
+            StructureId = structure.Id,
+            SlotOrderInSection = 1,
+            GlobalOrderIndex = 1,
+            QuestionTypeId = qType.Id,
+            Difficulty = QuestionDifficulty.Medium,
+            BloomLevel = BloomLevel.Understand,
+            MaxPoints = 10m,
+            InputMode = ExamInputMode.VoiceWithTranscriptEdit,
+            TranscriptBufferSeconds = 60,
+            HasFollowUp = true,
+            MaxFollowUpQuestions = 2
+        };
+        var session = new OfficialExamSession { Id = Guid.NewGuid(), CourseId = courseId, SemesterId = semesterId, ExamStructureId = structure.Id, Title = "FE", ExamDate = new DateOnly(2026, 11, 20), CreatedBy = Guid.NewGuid() };
         var shift = new RealExamSessionShift { Id = Guid.NewGuid(), SessionId = session.Id, ShiftName = "Ca P107B", RoomLab = "Lab 2", StartTime = DateTime.UtcNow.AddMinutes(-30), EndTime = DateTime.UtcNow.AddMinutes(20), Status = ExamShiftWindow.InProgress, IsExamPublished = true };
-        var examSet = new ExamSet { Id = Guid.NewGuid(), CourseId = session.CourseId, StructureId = session.ExamStructureId!.Value, SetCode = "SET-107B", IsActive = true };
-        var q1 = new ExamQuestion { Id = Guid.NewGuid(), CourseId = session.CourseId, RubricId = Guid.NewGuid(), Title = "Q1", Content = "Q1", ApprovalStatus = "APPROVED", IsActive = true };
+        var examSet = new ExamSet { Id = Guid.NewGuid(), CourseId = courseId, StructureId = structure.Id, SetCode = "SET-107B", Status = ExamSetStatus.Official, IsActive = true };
+        var sessionSet = new OfficialExamSessionSet { Id = Guid.NewGuid(), SessionId = session.Id, SemesterId = semesterId, CourseId = courseId, ExamSetId = examSet.Id, StructureId = structure.Id, SourceType = SessionSetSourceType.FromBank, HandedOverBy = Guid.NewGuid(), HandedOverAt = DateTime.UtcNow };
+        var candidate = new OfficialExamCandidate { Id = Guid.NewGuid(), SessionId = session.Id, StudentId = student.Id, ImportedBy = Guid.NewGuid(), ImportedAt = DateTime.UtcNow };
+        var q1 = new ExamQuestion { Id = Guid.NewGuid(), CourseId = courseId, QuestionTypeId = qType.Id, RubricId = Guid.NewGuid(), Title = "Q1", Content = "Q1", ApprovalStatus = "APPROVED", IsActive = true };
         var ticket = new StudentExamTicket
         {
             Id = Guid.NewGuid(),
             ShiftId = shift.Id,
             StudentId = student.Id,
-            ExamSetId = examSet.Id,
+            CandidateId = candidate.Id,
+            SessionSetId = sessionSet.Id,
             SeatNumber = 1,
             Status = ExamTicketStatus.InProgress,
             DeviceId = DeviceId,
@@ -683,11 +737,17 @@ public sealed class P1HardeningMf05AndMf04WorkersAndScheduleTests
         var sub = new ExamQuestionSubmission { Id = Guid.NewGuid(), TicketId = ticket.Id, ExamQuestionId = q1.Id, TranscriptWhisper = "Valid answer", GradingStatus = "pending" };
 
         db.Users.Add(student);
+        db.CourseQuestionTypes.Add(qType);
+        db.ExamStructures.Add(structure);
+        db.ExamStructureSections.Add(section);
+        db.ExamStructureSlots.Add(slot);
         db.OfficialExamSessions.Add(session);
         db.RealExamSessionShifts.Add(shift);
         db.ExamSets.Add(examSet);
+        db.OfficialExamSessionSets.Add(sessionSet);
+        db.OfficialExamCandidates.Add(candidate);
         db.ExamQuestions.Add(q1);
-        db.ExamSetQuestions.Add(new ExamSetQuestion { Id = Guid.NewGuid(), ExamSetId = examSet.Id, ExamQuestionId = q1.Id, OrderIndex = 1 });
+        db.ExamSetQuestions.Add(new ExamSetQuestion { Id = Guid.NewGuid(), ExamSetId = examSet.Id, StructureSlotId = slot.Id, ExamQuestionId = q1.Id, OrderIndex = 1 });
         db.StudentExamTickets.Add(ticket);
         db.ExamQuestionSubmissions.Add(sub);
         await db.SaveChangesAsync();
@@ -943,7 +1003,7 @@ public sealed class P1HardeningMf05AndMf04WorkersAndScheduleTests
         var proctor2 = new User { Id = Guid.NewGuid(), Email = "p2@fpt.edu.vn", FullName = "Proctor 2", Role = UserRole.Proctor, IsActive = true };
         var examiner1 = new User { Id = Guid.NewGuid(), Email = "e1@fpt.edu.vn", FullName = "Examiner 1", Role = UserRole.Lecturer, IsActive = true };
         var examiner2 = new User { Id = Guid.NewGuid(), Email = "e2@fpt.edu.vn", FullName = "Examiner 2", Role = UserRole.Lecturer, IsActive = true };
-        var session = new OfficialExamSession { Id = Guid.NewGuid(), CourseId = Guid.NewGuid(), ExamStructureId = Guid.NewGuid(), Title = "FE", ExamDate = new DateOnly(2026, 12, 1), CreatedBy = officer.Id };
+        var session = new OfficialExamSession { Id = Guid.NewGuid(), CourseId = Guid.NewGuid(), SemesterId = Guid.NewGuid(), ExamStructureId = Guid.NewGuid(), Title = "FE", ExamDate = new DateOnly(2026, 12, 1), CreatedBy = officer.Id };
 
         var baseStart = DateTime.UtcNow.AddDays(3);
         var baseEnd = baseStart.AddHours(2);
@@ -1038,7 +1098,14 @@ public sealed class P1HardeningMf05AndMf04WorkersAndScheduleTests
             Status = ExamShiftWindow.InProgress,
             IsExamPublished = true
         };
+        var courseId = Guid.NewGuid();
+        var structure = new ExamStructure { Id = Guid.NewGuid(), CourseId = courseId, Name = "Struct P109B", StructureKind = ExamStructureKind.Official, TotalQuestions = 1, DurationMinutes = 30, IsActive = true };
+        var examSet = new ExamSet { Id = Guid.NewGuid(), CourseId = courseId, StructureId = structure.Id, SetCode = "P109B-SET", Status = ExamSetStatus.Official, IsActive = true };
+        var sessionSet = new OfficialExamSessionSet { Id = Guid.NewGuid(), SessionId = shift.SessionId, SemesterId = Guid.NewGuid(), CourseId = courseId, ExamSetId = examSet.Id, StructureId = structure.Id, SourceType = SessionSetSourceType.FromBank, HandedOverBy = officer.Id, HandedOverAt = DateTime.UtcNow };
         db.Users.Add(officer);
+        db.ExamStructures.Add(structure);
+        db.ExamSets.Add(examSet);
+        db.OfficialExamSessionSets.Add(sessionSet);
         db.RealExamSessionShifts.AddRange(shift, lockedShift);
         db.StudentExamTickets.AddRange(
             new StudentExamTicket
@@ -1047,7 +1114,7 @@ public sealed class P1HardeningMf05AndMf04WorkersAndScheduleTests
                 ShiftId = shift.Id,
                 StudentId = Guid.NewGuid(),
                 SeatNumber = 1,
-                ExamSetId = Guid.NewGuid(),
+                SessionSetId = sessionSet.Id,
                 Status = ExamTicketStatus.Scheduled
             },
             new StudentExamTicket
@@ -1105,16 +1172,23 @@ public sealed class P1HardeningMf05AndMf04WorkersAndScheduleTests
             Status = ExamShiftWindow.Scheduled,
             IsExamPublished = false
         };
+        var courseId = Guid.NewGuid();
+        var structure = new ExamStructure { Id = Guid.NewGuid(), CourseId = courseId, Name = "Struct P109C", StructureKind = ExamStructureKind.Official, TotalQuestions = 1, DurationMinutes = 30, IsActive = true };
+        var examSet = new ExamSet { Id = Guid.NewGuid(), CourseId = courseId, StructureId = structure.Id, SetCode = "P109C-SET", Status = ExamSetStatus.Official, IsActive = true };
+        var sessionSet = new OfficialExamSessionSet { Id = Guid.NewGuid(), SessionId = shift.SessionId, SemesterId = Guid.NewGuid(), CourseId = courseId, ExamSetId = examSet.Id, StructureId = structure.Id, SourceType = SessionSetSourceType.FromBank, HandedOverBy = officer.Id, HandedOverAt = DateTime.UtcNow };
         var ticket = new StudentExamTicket
         {
             Id = Guid.NewGuid(),
             ShiftId = shift.Id,
             StudentId = Guid.NewGuid(),
             SeatNumber = 1,
-            ExamSetId = null,
+            SessionSetId = null,
             Status = ExamTicketStatus.Scheduled
         };
         db.Users.Add(officer);
+        db.ExamStructures.Add(structure);
+        db.ExamSets.Add(examSet);
+        db.OfficialExamSessionSets.Add(sessionSet);
         db.RealExamSessionShifts.Add(shift);
         db.StudentExamTickets.Add(ticket);
         await db.SaveChangesAsync();
@@ -1126,7 +1200,7 @@ public sealed class P1HardeningMf05AndMf04WorkersAndScheduleTests
         blocked.Error.Should().StartWith("CONFLICT:");
         (await db.RealExamSessionShifts.AsNoTracking().SingleAsync(s => s.Id == shift.Id)).IsExamPublished.Should().BeFalse();
 
-        ticket.ExamSetId = Guid.NewGuid();
+        ticket.SessionSetId = sessionSet.Id;
         await db.SaveChangesAsync();
 
         var allowed = await handler.Handle(new PublishExamShiftCommand(shift.Id, officer.Id, officer.Role), CancellationToken.None);
@@ -1598,13 +1672,17 @@ public sealed class P1HardeningMf05AndMf04WorkersAndScheduleTests
             Status = ExamShiftWindow.Scheduled,
             IsExamPublished = false
         };
+        var courseId = Guid.NewGuid();
+        var structure = new ExamStructure { Id = Guid.NewGuid(), CourseId = courseId, Name = "Struct B5", StructureKind = ExamStructureKind.Official, TotalQuestions = 1, DurationMinutes = 30, IsActive = true };
+        var examSet = new ExamSet { Id = Guid.NewGuid(), CourseId = courseId, StructureId = structure.Id, SetCode = "B5-SET", Status = ExamSetStatus.Official, IsActive = true };
+        var sessionSet = new OfficialExamSessionSet { Id = Guid.NewGuid(), SessionId = shift1.SessionId, SemesterId = Guid.NewGuid(), CourseId = courseId, ExamSetId = examSet.Id, StructureId = structure.Id, SourceType = SessionSetSourceType.FromBank, HandedOverBy = officer.Id, HandedOverAt = DateTime.UtcNow };
         var ticketWithoutSet = new StudentExamTicket
         {
             Id = Guid.NewGuid(),
             ShiftId = shift1.Id,
             StudentId = Guid.NewGuid(),
             SeatNumber = 1,
-            ExamSetId = null,
+            SessionSetId = null,
             Status = ExamTicketStatus.Scheduled
         };
         var shift2Unpublished = new RealExamSessionShift
@@ -1620,13 +1698,16 @@ public sealed class P1HardeningMf05AndMf04WorkersAndScheduleTests
         };
 
         db.Users.Add(officer);
+        db.ExamStructures.Add(structure);
+        db.ExamSets.Add(examSet);
+        db.OfficialExamSessionSets.Add(sessionSet);
         db.RealExamSessionShifts.AddRange(shift1, shift2Unpublished);
         db.StudentExamTickets.Add(ticketWithoutSet);
         await db.SaveChangesAsync();
 
         var handler = new UpdateExamShiftStatusCommandHandler(db);
 
-        // 1. Chặn chuyển scheduled -> in_progress khi còn vé có ExamSetId == null
+        // 1. Chặn chuyển scheduled -> in_progress khi còn vé có SessionSetId == null
         var blocked = await handler.Handle(
             new UpdateExamShiftStatusCommand(officer.Id, officer.Role, shift1.Id, ExamShiftWindow.InProgress),
             CancellationToken.None);
@@ -1636,8 +1717,8 @@ public sealed class P1HardeningMf05AndMf04WorkersAndScheduleTests
         shift1AfterBlock.Status.Should().Be(ExamShiftWindow.Scheduled);
         shift1AfterBlock.IsExamPublished.Should().BeFalse();
 
-        // 2. Sau khi gán đủ ExamSetId -> cho phép chuyển sang in_progress
-        ticketWithoutSet.ExamSetId = Guid.NewGuid();
+        // 2. Sau khi gán đủ SessionSetId -> cho phép chuyển sang in_progress
+        ticketWithoutSet.SessionSetId = sessionSet.Id;
         await db.SaveChangesAsync();
         var allowed = await handler.Handle(
             new UpdateExamShiftStatusCommand(officer.Id, officer.Role, shift1.Id, ExamShiftWindow.InProgress),
@@ -1645,15 +1726,50 @@ public sealed class P1HardeningMf05AndMf04WorkersAndScheduleTests
         allowed.IsSuccess.Should().BeTrue();
         (await db.RealExamSessionShifts.AsNoTracking().SingleAsync(s => s.Id == shift1.Id)).IsExamPublished.Should().BeTrue();
 
-        // 3. Chuyển scheduled (chưa công bố) -> completed KHÔNG tự ép IsExamPublished = true
-        var completed = await handler.Handle(
+        // 3a. Chặn chuyển tắt scheduled (chưa công bố) -> completed theo FSM chặt và giữ nguyên trạng thái chưa công bố
+        var directComplete = await handler.Handle(
             new UpdateExamShiftStatusCommand(officer.Id, officer.Role, shift2Unpublished.Id, ExamShiftWindow.Completed),
             CancellationToken.None);
+        directComplete.IsSuccess.Should().BeFalse();
+        directComplete.Error.Should().StartWith("CONFLICT:");
+        var shift2AfterBlocked = await db.RealExamSessionShifts.AsNoTracking().SingleAsync(s => s.Id == shift2Unpublished.Id);
+        shift2AfterBlocked.Status.Should().Be(ExamShiftWindow.Scheduled);
+        shift2AfterBlocked.IsExamPublished.Should().BeFalse();
+        shift2AfterBlocked.PublishedAt.Should().BeNull();
+
+        // 3b. Hủy ca scheduled chưa công bố (scheduled -> cancelled) KHÔNG tự ép IsExamPublished = true
+        var cancelled = await handler.Handle(
+            new UpdateExamShiftStatusCommand(officer.Id, officer.Role, shift2Unpublished.Id, ExamShiftWindow.Cancelled),
+            CancellationToken.None);
+        cancelled.IsSuccess.Should().BeTrue();
+        var shift2AfterCancel = await db.RealExamSessionShifts.AsNoTracking().SingleAsync(s => s.Id == shift2Unpublished.Id);
+        shift2AfterCancel.Status.Should().Be(ExamShiftWindow.Cancelled);
+        shift2AfterCancel.IsExamPublished.Should().BeFalse("Hủy ca chưa công bố đề không được tự bật IsExamPublished = true");
+        shift2AfterCancel.PublishedAt.Should().BeNull();
+
+        // 3c. Đóng ca in_progress chưa công bố (in_progress -> completed) KHÔNG tự ép IsExamPublished = true
+        var shift3InProgressUnpublished = new RealExamSessionShift
+        {
+            Id = Guid.NewGuid(),
+            SessionId = shift1.SessionId,
+            ShiftName = "Ca B5 đang diễn ra chưa công bố",
+            RoomLab = "Lab 503",
+            StartTime = DateTime.UtcNow.AddMinutes(-5),
+            EndTime = DateTime.UtcNow.AddHours(1),
+            Status = ExamShiftWindow.InProgress,
+            IsExamPublished = false
+        };
+        db.RealExamSessionShifts.Add(shift3InProgressUnpublished);
+        await db.SaveChangesAsync();
+
+        var completed = await handler.Handle(
+            new UpdateExamShiftStatusCommand(officer.Id, officer.Role, shift3InProgressUnpublished.Id, ExamShiftWindow.Completed),
+            CancellationToken.None);
         completed.IsSuccess.Should().BeTrue();
-        var shift2After = await db.RealExamSessionShifts.AsNoTracking().SingleAsync(s => s.Id == shift2Unpublished.Id);
-        shift2After.Status.Should().Be(ExamShiftWindow.Completed);
-        shift2After.IsExamPublished.Should().BeFalse("Đóng ca chưa từng công bố đề không được tự bật IsExamPublished = true");
-        shift2After.PublishedAt.Should().BeNull();
+        var shift3After = await db.RealExamSessionShifts.AsNoTracking().SingleAsync(s => s.Id == shift3InProgressUnpublished.Id);
+        shift3After.Status.Should().Be(ExamShiftWindow.Completed);
+        shift3After.IsExamPublished.Should().BeFalse("Đóng ca chưa từng công bố đề không được tự bật IsExamPublished = true");
+        shift3After.PublishedAt.Should().BeNull();
     }
 
     // 19. Remediation 🟡 Panel B: SealAudio R2 ngoài lock, chặn ABSENT ở Enter/Resume và AppealsController truyền CancellationToken
@@ -1847,7 +1963,7 @@ public sealed class P1HardeningMf05AndMf04WorkersAndScheduleTests
         var rubric = new Rubric { Id = Guid.NewGuid(), CourseId = course.Id, Name = "R", TotalMaxScore = 10m };
         var criterion = new RubricCriterion { Id = Guid.NewGuid(), RubricId = rubric.Id, CriterionName = "Core", MaxScore = 10m, Weight = 1m, OrderIndex = 1 };
         var question = new ExamQuestion { Id = Guid.NewGuid(), CourseId = course.Id, RubricId = rubric.Id, Title = "Q1", Content = "Explain ACID", SampleAnswer = new string('s', 60), ApprovalStatus = "APPROVED", IsActive = true };
-        var session = new OfficialExamSession { Id = Guid.NewGuid(), CourseId = course.Id, ExamStructureId = Guid.NewGuid(), Title = "FE", ExamDate = new DateOnly(2026, 11, 20), ExamInputMode = ExamInputMode.VoiceWithTranscriptEdit, CreatedBy = Guid.NewGuid() };
+        var session = new OfficialExamSession { Id = Guid.NewGuid(), CourseId = course.Id, SemesterId = Guid.NewGuid(), ExamStructureId = Guid.NewGuid(), Title = "FE", ExamDate = new DateOnly(2026, 11, 20), CreatedBy = Guid.NewGuid() };
         var shift = new RealExamSessionShift { Id = Guid.NewGuid(), SessionId = session.Id, ShiftName = "Ca 1", RoomLab = "Lab 1", StartTime = DateTime.UtcNow.AddMinutes(-30), EndTime = DateTime.UtcNow.AddMinutes(30), Status = ExamShiftWindow.InProgress, IsExamPublished = true };
         var ticket = new StudentExamTicket { Id = Guid.NewGuid(), ShiftId = shift.Id, StudentId = Guid.NewGuid(), SeatNumber = 1, Status = ExamTicketStatus.Submitted };
         var submission = new ExamQuestionSubmission
@@ -1900,6 +2016,7 @@ public sealed class P1HardeningMf05AndMf04WorkersAndScheduleTests
         public DbSet<Course> Courses => inner.Courses;
         public DbSet<CourseOffering> CourseOfferings => inner.CourseOfferings;
         public DbSet<CourseClo> CourseClos => inner.CourseClos;
+        public DbSet<CourseQuestionType> CourseQuestionTypes => inner.CourseQuestionTypes;
         public DbSet<QuestionReviewRequest> QuestionReviewRequests => inner.QuestionReviewRequests;
         public DbSet<QuestionReviewRequestItem> QuestionReviewRequestItems => inner.QuestionReviewRequestItems;
         public DbSet<CourseLecturer> CourseLecturers => inner.CourseLecturers;
@@ -1909,24 +2026,27 @@ public sealed class P1HardeningMf05AndMf04WorkersAndScheduleTests
         public DbSet<RubricCriterion> RubricCriteria => inner.RubricCriteria;
         public DbSet<PracticeQuestion> PracticeQuestions => inner.PracticeQuestions;
         public DbSet<ExamQuestion> ExamQuestions => inner.ExamQuestions;
+        public DbSet<ExamQuestionItem> ExamQuestionItems => inner.ExamQuestionItems;
         public DbSet<PracticeSession> PracticeSessions => inner.PracticeSessions;
         public DbSet<PracticeAnswer> PracticeAnswers => inner.PracticeAnswers;
         public DbSet<AiEvaluation> AiEvaluations => inner.AiEvaluations;
         public DbSet<AiEvaluationDetail> AiEvaluationDetails => inner.AiEvaluationDetails;
         public DbSet<ExamStructure> ExamStructures => inner.ExamStructures;
+        public DbSet<ExamStructureSection> ExamStructureSections => inner.ExamStructureSections;
+        public DbSet<ExamStructureSlot> ExamStructureSlots => inner.ExamStructureSlots;
         public DbSet<ExamSet> ExamSets => inner.ExamSets;
-        public DbSet<ExamPreparation> ExamPreparations => inner.ExamPreparations;
         public DbSet<ExamAuthoringAssignment> ExamAuthoringAssignments => inner.ExamAuthoringAssignments;
-        public DbSet<ExamStructureClo> ExamStructureClos => inner.ExamStructureClos;
-        public DbSet<ExamSetRevision> ExamSetRevisions => inner.ExamSetRevisions;
         public DbSet<ExamSetQuestion> ExamSetQuestions => inner.ExamSetQuestions;
         public DbSet<MockExamQuota> MockExamQuotas => inner.MockExamQuotas;
         public DbSet<MockExamSession> MockExamSessions => inner.MockExamSessions;
         public DbSet<MockExamAnswer> MockExamAnswers => inner.MockExamAnswers;
         public DbSet<OfficialExamSession> OfficialExamSessions => inner.OfficialExamSessions;
+        public DbSet<OfficialExamSessionSet> OfficialExamSessionSets => inner.OfficialExamSessionSets;
         public DbSet<OfficialExamCandidate> OfficialExamCandidates => inner.OfficialExamCandidates;
         public DbSet<RealExamSessionShift> RealExamSessionShifts => inner.RealExamSessionShifts;
         public DbSet<StudentExamTicket> StudentExamTickets => inner.StudentExamTickets;
+        public DbSet<TicketSectionState> TicketSectionStates => inner.TicketSectionStates;
+        public DbSet<TicketSlotState> TicketSlotStates => inner.TicketSlotStates;
         public DbSet<ExamQuestionSubmission> ExamQuestionSubmissions => inner.ExamQuestionSubmissions;
         public DbSet<ExamAntiCheatLog> ExamAntiCheatLogs => inner.ExamAntiCheatLogs;
         public DbSet<LecturerAudit> LecturerAudits => inner.LecturerAudits;
@@ -2067,5 +2187,11 @@ public sealed class P1HardeningMf05AndMf04WorkersAndScheduleTests
 
         public Task<IRefreshTokenLockScope> BeginRefreshTokenLockScopeAsync(string tokenHash, CancellationToken cancellationToken = default) =>
             inner.BeginRefreshTokenLockScopeAsync(tokenHash, cancellationToken);
+
+        public Task<T> ExecuteCourseBlueprintLockAsync<T>(Guid courseId, Func<CancellationToken, Task<T>> action, CancellationToken cancellationToken = default) =>
+            inner.ExecuteCourseBlueprintLockAsync(courseId, action, cancellationToken);
+
+        public Task<T> ExecuteCourseSemesterHandoverLockAsync<T>(Guid courseId, Guid semesterId, Func<CancellationToken, Task<T>> action, CancellationToken cancellationToken = default) =>
+            inner.ExecuteCourseSemesterHandoverLockAsync(courseId, semesterId, action, cancellationToken);
     }
 }

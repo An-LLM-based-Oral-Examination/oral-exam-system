@@ -115,4 +115,24 @@ internal static class ExamSetStructureValidator
 
         return Result.Success();
     }
+
+    public static Result ValidateSlotCompatibility(
+        ExamStructureSlot slot,
+        int itemCount,
+        string? audioObjectKey)
+    {
+        if (itemCount < slot.MinSubItems || itemCount > slot.MaxSubItems)
+        {
+            return Result.Failure(
+                $"UNPROCESSABLE:SUB_ITEMS_COUNT_OUT_OF_RANGE: Câu hỏi ở vị trí #{slot.GlobalOrderIndex} có {itemCount} câu hỏi con, ngoài hành lang cho phép [{slot.MinSubItems}..{slot.MaxSubItems}] của Slot.");
+        }
+
+        if (slot.MaxAudioPlays.HasValue && string.IsNullOrWhiteSpace(audioObjectKey))
+        {
+            return Result.Failure(
+                $"UNPROCESSABLE:QUESTION_AUDIO_REQUIRED_FOR_SLOT: Vị trí #{slot.GlobalOrderIndex} yêu cầu tệp âm thanh ngữ liệu (audioObjectKey) vì Slot giới hạn lượt nghe Audio (maxAudioPlays={slot.MaxAudioPlays.Value}).");
+        }
+
+        return Result.Success();
+    }
 }

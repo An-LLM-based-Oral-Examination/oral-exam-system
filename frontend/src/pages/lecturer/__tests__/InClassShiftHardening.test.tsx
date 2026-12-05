@@ -22,6 +22,7 @@ vi.mock('@/services/signalr.service', () => ({
     on: vi.fn(),
     off: vi.fn(),
     onreconnected: vi.fn(),
+    onclose: vi.fn(),
     start: vi.fn().mockResolvedValue(undefined),
     stop: vi.fn().mockResolvedValue(undefined),
     invoke: vi.fn().mockResolvedValue(undefined),
@@ -313,8 +314,9 @@ describe('MF-05 End-to-End Frontend Hardening (Follow-up Ordering, Score Compens
     const viewBtn = await screen.findByRole('button', { name: /Xem kết quả chốt/i })
     fireEvent.click(viewBtn)
 
-    // Điểm bù chuẩn: (max(5.0, 8.0) + 9.0) / 2 = 8.5 (KHÔNG phải trung bình phẳng (5+8+9)/3 = 7.3)
-    expect(await screen.findByText('8.5')).toBeInTheDocument()
+    // Điểm bù chuẩn: (max(5.0, 8.0) + 9.0) / 2 = 8.50 (KHÔNG phải trung bình phẳng (5+8+9)/3 = 7.33)
+    expect(await screen.findByText('8.50')).toBeInTheDocument()
+    expect(screen.queryByText('7.33')).not.toBeInTheDocument()
     expect(screen.queryByText('7.3')).not.toBeInTheDocument()
     expect(screen.queryByText(/Công bố thời gian thực/i)).not.toBeInTheDocument()
     const headingMain1 = screen.getByText('Câu 1')

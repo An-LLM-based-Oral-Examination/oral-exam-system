@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useRef, useState, type FormEvent } from 'react'
 import { Ban, LoaderCircle, ShieldAlert } from 'lucide-react'
 import { proctorService } from '@/services/proctor.service'
 import type { TicketProctorActionResponse } from '@/types/proctor.types'
@@ -26,24 +26,36 @@ interface SuspendTicketDialogProps {
   onSuspended: (result: TicketProctorActionResponse) => Promise<void> | void
 }
 
-export function SuspendTicketDialog({
+export function SuspendTicketDialog(props: SuspendTicketDialogProps) {
+  if (!props.open || !props.target) return null
+  return (
+    <SuspendTicketDialogContent
+      key={props.target.ticketId}
+      open={props.open}
+      target={props.target}
+      onClose={props.onClose}
+      onSuspended={props.onSuspended}
+    />
+  )
+}
+
+function SuspendTicketDialogContent({
   open,
   target,
   onClose,
   onSuspended,
-}: SuspendTicketDialogProps) {
+}: Omit<SuspendTicketDialogProps, 'target'> & { target: SuspendTicketTarget }) {
   const [reason, setReason] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-
-  if (!open || !target) return null
+  const pendingRef = useRef(false)
 
   const trimmedLength = reason.trim().length
   const isLengthInvalid =
     trimmedLength < MIN_SUSPEND_REASON_LENGTH || trimmedLength > MAX_SUSPEND_REASON_LENGTH
 
   const handleClose = () => {
-    if (busy) return
+    if (pendingRef.current || busy) return
     setReason('')
     setError('')
     onClose()
@@ -51,6 +63,7 @@ export function SuspendTicketDialog({
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
+    if (pendingRef.current || busy) return
     const trimmed = reason.trim()
     if (trimmed.length < MIN_SUSPEND_REASON_LENGTH) {
       setError(`Lý do đình chỉ thi cần ít nhất ${MIN_SUSPEND_REASON_LENGTH} ký tự.`)
@@ -61,6 +74,7 @@ export function SuspendTicketDialog({
       return
     }
 
+    pendingRef.current = true
     setBusy(true)
     setError('')
     try {
@@ -77,6 +91,7 @@ export function SuspendTicketDialog({
       setError(message)
       toast.error(message)
     } finally {
+      pendingRef.current = false
       setBusy(false)
     }
   }

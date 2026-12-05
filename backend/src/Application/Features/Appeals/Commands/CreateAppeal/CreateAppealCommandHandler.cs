@@ -32,11 +32,25 @@ public sealed class CreateAppealCommandHandler : IRequestHandler<CreateAppealCom
     private async Task<Result<AppealResponseDto>> HandleLocked(CreateAppealCommand request, CancellationToken cancellationToken)
     {
         var ticket = await _context.StudentExamTickets
+            .AsSplitQuery()
             .Include(t => t.Shift)
                 .ThenInclude(s => s.Session)
             .Include(t => t.Student)
+            .Include(t => t.SessionSet)
+                .ThenInclude(ss => ss!.ExamSet)
+                    .ThenInclude(es => es.ExamSetQuestions)
+                        .ThenInclude(esq => esq.StructureSlot)
+            .Include(t => t.SessionSet)
+                .ThenInclude(ss => ss!.ExamSet)
+                    .ThenInclude(es => es.ExamSetQuestions)
+                        .ThenInclude(esq => esq.ExamQuestion)
+                            .ThenInclude(q => q.Items)
+            .Include(t => t.Submissions)
+                .ThenInclude(s => s.QuestionItem)
             .Include(t => t.Submissions)
                 .ThenInclude(s => s.AiEvaluations)
+                    .ThenInclude(e => e.Details)
+                        .ThenInclude(d => d.Criterion)
             .Include(t => t.LecturerAudit)
             .FirstOrDefaultAsync(t => t.Id == request.TicketId, cancellationToken);
 
@@ -57,12 +71,21 @@ public sealed class CreateAppealCommandHandler : IRequestHandler<CreateAppealCom
             return Result<AppealResponseDto>.Failure("Chỉ được phép nộp đơn phúc khảo sau khi điểm thi đã được công bố chính thức (PUBLISHED hoặc LOCKED).");
         }
 
+        ExamQuestionSubmission? targetSubmission = null;
         if (request.SubmissionId.HasValue)
         {
-            var submissionExists = ticket.Submissions.Any(s => s.Id == request.SubmissionId.Value);
-            if (!submissionExists)
+            targetSubmission = ticket.Submissions.FirstOrDefault(s =>
+                s.Id == request.SubmissionId.Value
+                && !string.Equals(s.GradingStatus, "draft", StringComparison.OrdinalIgnoreCase));
+            if (targetSubmission is null)
             {
                 return Result<AppealResponseDto>.Failure("NOT_FOUND: Bản nộp câu hỏi không tồn tại hoặc không thuộc vé thi này.");
+            }
+
+            if (targetSubmission.IsFollowUp)
+            {
+                return Result<AppealResponseDto>.Failure(
+                    "UNPROCESSABLE: Không thể gửi đơn phúc khảo trực tiếp cho lượt câu hỏi phụ (follow-up); vui lòng chọn bài nộp câu hỏi chính tương ứng.");
             }
         }
 
@@ -70,31 +93,81 @@ public sealed class CreateAppealCommandHandler : IRequestHandler<CreateAppealCom
         if (restriction != null)
             return Result<AppealResponseDto>.Failure("CONFLICT: " + restriction);
 
-        // Kiểm tra xem đã có đơn phúc khảo cho vé / câu này đang chờ hoặc đang xử lý chưa
-        var hasPendingAppeal = await _context.AppealRequests.AnyAsync(a =>
-            a.TicketId == request.TicketId &&
-            a.SubmissionId == request.SubmissionId &&
-            (a.Status == AppealStatus.SubmittedToExamOffice ||
-             a.Status == AppealStatus.AssignedToLecturer ||
-             a.Status == AppealStatus.RegradedByLecturer),
-            cancellationToken);
+        var existingTicketAppeals = await _context.AppealRequests
+            .AsNoTracking()
+            .Where(a => a.TicketId == request.TicketId)
+            .Select(a => new { a.SubmissionId, a.Status })
+            .ToListAsync(cancellationToken);
+
+        // 1. Chặn mở đơn mới nếu đã có BẤT KỲ đơn nào đang chờ / đang xử lý trên cùng TicketId
+        // (nhất quán 100% với GetOfficialExamGrade & AcknowledgeOfficialGrade).
+        var hasPendingAppeal = existingTicketAppeals.Any(a =>
+            a.Status == AppealStatus.SubmittedToExamOffice ||
+            a.Status == AppealStatus.AssignedToLecturer ||
+            a.Status == AppealStatus.RegradedByLecturer);
 
         if (hasPendingAppeal)
         {
             return Result<AppealResponseDto>.Failure("CONFLICT: Đơn phúc khảo cho bài thi này đã tồn tại và đang chờ xử lý.");
         }
 
-        // Xác định OriginalScore
-        decimal? originalScore = null;
-        if (request.SubmissionId.HasValue)
+        // 2. Chặn nộp lặp lại cùng phạm vi (toàn vé hoặc cùng SubmissionId) sau khi đã có quyết định cuối (APPROVED / REJECTED).
+        var hasResolvedSameScopeAppeal = existingTicketAppeals.Any(a =>
+            a.SubmissionId == request.SubmissionId &&
+            (a.Status == AppealStatus.Approved || a.Status == AppealStatus.Rejected));
+
+        if (hasResolvedSameScopeAppeal)
         {
-            var sub = ticket.Submissions.First(s => s.Id == request.SubmissionId.Value);
-            originalScore = sub.FinalScore ?? sub.AiScore;
+            return Result<AppealResponseDto>.Failure("CONFLICT: Đơn phúc khảo cho phạm vi bài thi này đã có quyết định xử lý trước đó nên không thể nộp lại.");
+        }
+
+        // 3. Chặn xung đột chéo giữa đơn toàn vé (SubmissionId == null) và đơn đích danh theo câu (SubmissionId != null) đã APPROVED
+        // để tránh duyệt đơn theo câu ghi đè phá hỏng điểm toàn vé đã phê duyệt (hoặc ngược lại).
+        var hasConflictingApprovedScope = existingTicketAppeals.Any(a =>
+            a.Status == AppealStatus.Approved &&
+            (request.SubmissionId.HasValue ? !a.SubmissionId.HasValue : a.SubmissionId.HasValue));
+
+        if (hasConflictingApprovedScope)
+        {
+            return Result<AppealResponseDto>.Failure(
+                "CONFLICT: Vé thi đã có đơn phúc khảo khác phạm vi (toàn vé / từng câu) được phê duyệt trước đó nên không thể tạo thêm đơn gây xung đột điểm.");
+        }
+
+        // Xác định OriginalScore đồng bộ 100% với Student Portal (kèm follow-up của câu/ý tương ứng)
+        decimal? originalScore = null;
+        if (targetSubmission is not null)
+        {
+            var relatedFollowUps = ticket.Submissions
+                .Where(s =>
+                    s.Id != targetSubmission.Id
+                    && s.IsFollowUp
+                    && !string.Equals(s.GradingStatus, "draft", StringComparison.OrdinalIgnoreCase)
+                    && s.ExamQuestionId == targetSubmission.ExamQuestionId
+                    && s.QuestionItemId == targetSubmission.QuestionItemId)
+                .OrderBy(s => s.FollowUpIndex)
+                .ThenBy(s => s.SubmittedAt)
+                .ToList();
+
+            var hasAnyScore = targetSubmission.FinalScore.HasValue
+                || targetSubmission.AiScore.HasValue
+                || (targetSubmission.AiEvaluations is { Count: > 0 })
+                || relatedFollowUps.Any(fu => fu.FinalScore.HasValue || fu.AiScore.HasValue || (fu.AiEvaluations is { Count: > 0 }));
+
+            if (hasAnyScore)
+            {
+                var rawScore = targetSubmission.QuestionItemId.HasValue
+                    ? OfficialExamScoreAggregator.ComputeSubItemEffectiveScore(targetSubmission, relatedFollowUps, useFinalScore: true)
+                    : OfficialExamScoreAggregator.ComputeQuestionEffectiveScore(targetSubmission, relatedFollowUps, useFinalScore: true);
+                originalScore = Math.Clamp(Math.Round(rawScore, 2, MidpointRounding.AwayFromZero), 0m, 10m);
+            }
         }
         else
         {
             originalScore = ticket.LecturerAudit?.AuditedScore
-                ?? OfficialExamScoreAggregator.ComputeTicketFinalScore(ticket.Submissions);
+                ?? OfficialExamScoreAggregator.ComputeWeightedTicketFinalScore(
+                    ticket.Submissions,
+                    ticket.SessionSet?.ExamSet?.ExamSetQuestions?.ToList(),
+                    treatEmptyAsZero: true);
         }
 
         var sessionId = ticket.Shift?.SessionId ?? Guid.Empty;
@@ -131,18 +204,12 @@ public sealed class CreateAppealCommandHandler : IRequestHandler<CreateAppealCom
 
         foreach (var officer in examOfficers)
         {
-            _context.Notifications.Add(new Notification
-            {
-                Id = Guid.NewGuid(),
-                UserId = officer.Id,
-                Title = "Đơn phúc khảo mới",
-                Message = $"Sinh viên {studentName} ({studentCode}) đã nộp đơn phúc khảo cho kỳ thi \"{sessionTitle}\". Lý do: {appeal.Reason}",
-                Type = "APPEAL_SUBMITTED",
-                IsRead = false,
-                CreatedAt = DateTime.UtcNow,
-                RelatedEntityName = "AppealRequest",
-                RelatedEntityId = appeal.Id
-            });
+            _context.Notifications.Add(AppealWorkflowEffects.CreateNotification(
+                officer.Id,
+                appeal,
+                "APPEAL_SUBMITTED",
+                "Đơn phúc khảo mới",
+                $"Sinh viên {studentName} ({studentCode}) đã nộp đơn phúc khảo cho kỳ thi \"{sessionTitle}\". Lý do: {appeal.Reason}"));
         }
 
         Course? course = null;
@@ -161,18 +228,12 @@ public sealed class CreateAppealCommandHandler : IRequestHandler<CreateAppealCom
                 .FirstOrDefaultAsync(cancellationToken);
         if (deptHeadTargetId.HasValue && examOfficers.All(officer => officer.Id != deptHeadTargetId.Value))
         {
-            _context.Notifications.Add(new Notification
-            {
-                Id = Guid.NewGuid(),
-                UserId = deptHeadTargetId.Value,
-                Title = "Đơn phúc khảo mới",
-                Message = $"Sinh viên {studentName} ({studentCode}) đã nộp đơn phúc khảo cho môn \"{course?.Name ?? sessionTitle}\". Lý do: {appeal.Reason}",
-                Type = "APPEAL_SUBMITTED",
-                IsRead = false,
-                CreatedAt = DateTime.UtcNow,
-                RelatedEntityName = "AppealRequest",
-                RelatedEntityId = appeal.Id
-            });
+            _context.Notifications.Add(AppealWorkflowEffects.CreateNotification(
+                deptHeadTargetId.Value,
+                appeal,
+                "APPEAL_SUBMITTED",
+                "Đơn phúc khảo mới",
+                $"Sinh viên {studentName} ({studentCode}) đã nộp đơn phúc khảo cho môn \"{course?.Name ?? sessionTitle}\". Lý do: {appeal.Reason}"));
         }
 
         AppealWorkflowEffects.AddTransitionAudit(_context, request.StudentId, appeal, null, appeal.Status);

@@ -81,7 +81,51 @@ public sealed class TranscriptEditCapAndVoiceOnlyTests
         var student = new User { Id = Guid.NewGuid(), Email = "sv.cap@fpt.edu.vn", StudentCode = "SE172001", FullName = "SV", Role = UserRole.Student, IsActive = true };
         var semester = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = new DateOnly(2026, 12, 31), IsActive = true };
         var course = new Course { Id = Guid.NewGuid(), Code = "PRN231", Name = ".NET", Credits = 3, SemesterId = semester.Id, IsActive = true };
-        var structure = new ExamStructure { Id = Guid.NewGuid(), CourseId = course.Id, CreatedBy = officer.Id, Name = "S1", IsActive = true };
+        var questionType = new CourseQuestionType
+        {
+            Id = Guid.NewGuid(),
+            CourseId = course.Id,
+            Code = "ORAL_STD",
+            Name = "Vấn đáp chuẩn",
+            DisplayOrder = 1,
+            IsActive = true,
+            CreatedBy = officer.Id
+        };
+        var structure = new ExamStructure
+        {
+            Id = Guid.NewGuid(),
+            CourseId = course.Id,
+            CreatedBy = officer.Id,
+            Name = "S1",
+            StructureKind = ExamStructureKind.Official,
+            TotalQuestions = 1,
+            DurationMinutes = 30,
+            IsActive = true
+        };
+        var section = new ExamStructureSection
+        {
+            Id = Guid.NewGuid(),
+            StructureId = structure.Id,
+            OrderIndex = 1,
+            Title = "Phần 1",
+            DurationMinutes = 30
+        };
+        var slot = new ExamStructureSlot
+        {
+            Id = Guid.NewGuid(),
+            SectionId = section.Id,
+            StructureId = structure.Id,
+            SlotOrderInSection = 1,
+            GlobalOrderIndex = 1,
+            QuestionTypeId = questionType.Id,
+            Difficulty = QuestionDifficulty.Medium,
+            BloomLevel = BloomLevel.Understand,
+            MaxPoints = 10m,
+            InputMode = examInputMode,
+            TranscriptBufferSeconds = examInputMode == ExamInputMode.VoiceOnly ? null : 60,
+            HasFollowUp = true,
+            MaxFollowUpQuestions = 2
+        };
         var session = new OfficialExamSession
         {
             Id = Guid.NewGuid(),
@@ -90,9 +134,6 @@ public sealed class TranscriptEditCapAndVoiceOnlyTests
             ExamStructureId = structure.Id,
             Title = "FE PRN231",
             ExamDate = new DateOnly(2026, 11, 20),
-            ExamInputMode = examInputMode,
-            HasFollowUp = true,
-            MaxFollowUpQuestions = 2,
             CreatedBy = officer.Id
         };
         var shift = new RealExamSessionShift
@@ -107,8 +148,20 @@ public sealed class TranscriptEditCapAndVoiceOnlyTests
             IsExamPublished = true
         };
         var rubric = new Rubric { Id = Guid.NewGuid(), CourseId = course.Id, Name = "R", TotalMaxScore = 10m };
-        var question = new ExamQuestion { Id = Guid.NewGuid(), CourseId = course.Id, RubricId = rubric.Id, Title = "Q1", Content = "Explain DI", ApprovalStatus = "APPROVED", IsActive = true };
-        var examSet = new ExamSet { Id = Guid.NewGuid(), CourseId = course.Id, StructureId = structure.Id, SetCode = "SET-CAP-01", Status = ExamSetStatus.HandedOver, IsActive = true };
+        var question = new ExamQuestion { Id = Guid.NewGuid(), CourseId = course.Id, QuestionTypeId = questionType.Id, RubricId = rubric.Id, Title = "Q1", Content = "Explain DI", ApprovalStatus = "APPROVED", IsActive = true };
+        var examSet = new ExamSet { Id = Guid.NewGuid(), CourseId = course.Id, StructureId = structure.Id, SetCode = "SET-CAP-01", Status = ExamSetStatus.Official, IsActive = true };
+        var sessionSet = new OfficialExamSessionSet
+        {
+            Id = Guid.NewGuid(),
+            SessionId = session.Id,
+            SemesterId = semester.Id,
+            CourseId = course.Id,
+            ExamSetId = examSet.Id,
+            StructureId = structure.Id,
+            SourceType = SessionSetSourceType.FromBank,
+            HandedOverBy = officer.Id,
+            HandedOverAt = DateTime.UtcNow.AddMinutes(-30)
+        };
 
         var ticketId = Guid.NewGuid();
         var perTurnKey = OfficialExamAudioObjectKey.CreateForQuestion(shift.Id, ticketId, 1, student.StudentCode!, 1, 0);
@@ -119,7 +172,7 @@ public sealed class TranscriptEditCapAndVoiceOnlyTests
             Id = ticketId,
             ShiftId = shift.Id,
             StudentId = student.Id,
-            ExamSetId = examSet.Id,
+            SessionSetId = sessionSet.Id,
             SeatNumber = 1,
             Status = ExamTicketStatus.InProgress,
             DeviceId = DeviceId,
@@ -133,13 +186,17 @@ public sealed class TranscriptEditCapAndVoiceOnlyTests
         context.Users.AddRange(officer, student);
         context.Semesters.Add(semester);
         context.Courses.Add(course);
+        context.CourseQuestionTypes.Add(questionType);
         context.ExamStructures.Add(structure);
+        context.ExamStructureSections.Add(section);
+        context.ExamStructureSlots.Add(slot);
         context.OfficialExamSessions.Add(session);
         context.RealExamSessionShifts.Add(shift);
         context.Rubrics.Add(rubric);
         context.ExamQuestions.Add(question);
         context.ExamSets.Add(examSet);
-        context.ExamSetQuestions.Add(new ExamSetQuestion { Id = Guid.NewGuid(), ExamSetId = examSet.Id, ExamQuestionId = question.Id, OrderIndex = 1 });
+        context.OfficialExamSessionSets.Add(sessionSet);
+        context.ExamSetQuestions.Add(new ExamSetQuestion { Id = Guid.NewGuid(), ExamSetId = examSet.Id, ExamQuestionId = question.Id, StructureSlotId = slot.Id, OrderIndex = 1 });
         context.StudentExamTickets.Add(ticket);
         await context.SaveChangesAsync();
 

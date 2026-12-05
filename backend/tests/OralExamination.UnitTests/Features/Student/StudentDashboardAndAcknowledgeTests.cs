@@ -161,7 +161,6 @@ public class StudentDashboardAndAcknowledgeTests
             Id = Guid.NewGuid(),
             StudentId = student.Id,
             CourseId = course.Id,
-            ExamSetId = Guid.NewGuid(),
             Status = "completed",
             TotalScore = 7.5m,
             ExpiresAt = DateTime.UtcNow.AddMinutes(30)
@@ -172,6 +171,7 @@ public class StudentDashboardAndAcknowledgeTests
             Id = Guid.NewGuid(),
             CourseId = course.Id,
             Course = course,
+            SemesterId = semester.Id,
             ExamStructureId = Guid.NewGuid(),
             Title = "Thi Vấn Đáp Cuối Kỳ SWD392",
             ExamDate = today.AddDays(5)
@@ -467,7 +467,6 @@ public class StudentDashboardAndAcknowledgeTests
             Id = Guid.NewGuid(),
             StudentId = student.Id,
             CourseId = course.Id,
-            ExamSetId = Guid.NewGuid(),
             Status = "in_progress",
             StartedAt = DateTime.UtcNow.AddMinutes(-40),
             ExpiresAt = DateTime.UtcNow.AddMinutes(-10),

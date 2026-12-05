@@ -18,6 +18,41 @@ export default defineConfig(({ mode }) => {
         '@': path.resolve(import.meta.dirname, './src'),
       },
     },
+    build: {
+      rolldownOptions: {
+        output: {
+          codeSplitting: {
+            groups: [
+              {
+                name: 'react-vendor',
+                test: /[\\/]node_modules[\\/](react|react-dom|scheduler)[\\/]/,
+                priority: 40,
+              },
+              {
+                name: 'router',
+                test: /[\\/]node_modules[\\/](react-router|react-router-dom|@remix-run)[\\/]/,
+                priority: 30,
+              },
+              {
+                name: 'signalr',
+                test: /[\\/]node_modules[\\/]@microsoft[\\/]signalr[\\/]/,
+                priority: 25,
+              },
+              {
+                name: 'axios',
+                test: /[\\/]node_modules[\\/]axios[\\/]/,
+                priority: 25,
+              },
+              {
+                name: 'ui-icons',
+                test: /[\\/]node_modules[\\/]lucide-react[\\/]/,
+                priority: 20,
+              },
+            ],
+          },
+        },
+      },
+    },
     server: {
       port: 5173,
       host: true,

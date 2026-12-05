@@ -28,7 +28,11 @@ function withChunkRetry<T>(factory: () => Promise<T>): () => Promise<T> {
       }
       return loaded
     } catch (error) {
-      if (typeof window !== 'undefined' && isDynamicImportError(error)) {
+      if (
+        typeof window !== 'undefined' &&
+        (typeof navigator === 'undefined' || navigator.onLine !== false) &&
+        isDynamicImportError(error)
+      ) {
         try {
           const alreadyAttempted = window.sessionStorage.getItem(CHUNK_RELOAD_STORAGE_KEY)
           if (!alreadyAttempted) {
@@ -36,7 +40,6 @@ function withChunkRetry<T>(factory: () => Promise<T>): () => Promise<T> {
             window.location.reload()
             return new Promise<T>(() => {})
           }
-          window.sessionStorage.removeItem(CHUNK_RELOAD_STORAGE_KEY)
         } catch {
           // Ignore storage access errors and rethrow
         }
@@ -45,6 +48,84 @@ function withChunkRetry<T>(factory: () => Promise<T>): () => Promise<T> {
     }
   }
 }
+
+export const ProfilePage = lazy(
+  withChunkRetry(() =>
+    import('@/pages/profile/ProfilePage').then((module) => ({
+      default: module.ProfilePage,
+    })),
+  ),
+)
+export const StudentDashboardPage = lazy(
+  withChunkRetry(() =>
+    import('@/pages/student/StudentDashboardPage').then((module) => ({
+      default: module.StudentDashboardPage,
+    })),
+  ),
+)
+export const StudentClassesPage = lazy(
+  withChunkRetry(() =>
+    import('@/pages/student/StudentClassesPage').then((module) => ({
+      default: module.StudentClassesPage,
+    })),
+  ),
+)
+export const StudentInClassExamPage = lazy(
+  withChunkRetry(() =>
+    import('@/pages/student/StudentInClassExamPage').then((module) => ({
+      default: module.StudentInClassExamPage,
+    })),
+  ),
+)
+export const InClassExamSessionPage = lazy(
+  withChunkRetry(() =>
+    import('@/pages/student/InClassExamSessionPage').then((module) => ({
+      default: module.InClassExamSessionPage,
+    })),
+  ),
+)
+export const PracticePage = lazy(
+  withChunkRetry(() =>
+    import('@/pages/student/PracticePage').then((module) => ({
+      default: module.PracticePage,
+    })),
+  ),
+)
+export const PracticeSessionPage = lazy(
+  withChunkRetry(() =>
+    import('@/pages/student/PracticeSessionPage').then((module) => ({
+      default: module.PracticeSessionPage,
+    })),
+  ),
+)
+export const MockExamPage = lazy(
+  withChunkRetry(() =>
+    import('@/pages/student/MockExamPage').then((module) => ({
+      default: module.MockExamPage,
+    })),
+  ),
+)
+export const MockExamSessionPage = lazy(
+  withChunkRetry(() =>
+    import('@/pages/student/MockExamSessionPage').then((module) => ({
+      default: module.MockExamSessionPage,
+    })),
+  ),
+)
+export const OfficialExamPage = lazy(
+  withChunkRetry(() =>
+    import('@/pages/student/OfficialExamPage').then((module) => ({
+      default: module.OfficialExamPage,
+    })),
+  ),
+)
+export const ExamHistoryPage = lazy(
+  withChunkRetry(() =>
+    import('@/pages/student/ExamHistoryPage').then((module) => ({
+      default: module.ExamHistoryPage,
+    })),
+  ),
+)
 
 export const QuestionReviewRequestsPage = lazy(
   withChunkRetry(() => import('@/pages/department-head/QuestionReviewRequestsPage')),
@@ -87,13 +168,6 @@ export const AuditEvidencePage = lazy(
   withChunkRetry(() =>
     import('@/pages/lecturer/AuditEvidencePage').then((module) => ({
       default: module.AuditEvidencePage,
-    })),
-  ),
-)
-export const OfficialExamManagementPage = lazy(
-  withChunkRetry(() =>
-    import('@/pages/lecturer/OfficialExamManagementPage').then((module) => ({
-      default: module.OfficialExamManagementPage,
     })),
   ),
 )
@@ -217,13 +291,6 @@ export const ExaminationOfficerExamDetailPage = lazy(
     })),
   ),
 )
-export const ExaminationOfficerTicketAssignmentPage = lazy(
-  withChunkRetry(() =>
-    import('@/pages/examination-officer/ExaminationOfficerTicketAssignmentPage').then((module) => ({
-      default: module.ExaminationOfficerTicketAssignmentPage,
-    })),
-  ),
-)
 export const ExaminationOfficerRosterImportPage = lazy(
   withChunkRetry(() =>
     import('@/pages/examination-officer/ExaminationOfficerRosterImportPage').then((module) => ({
@@ -290,16 +357,31 @@ export function InClassLiveRedirect() {
   return <Navigate to={`/in-class-shifts/${shiftId}/results`} replace />
 }
 
-export const ExamPreparationPage = lazy(() =>
-  import('@/pages/department-head/ExamPreparationPage').then((module) => ({
-    default: module.ExamPreparationPage,
-  })),
+export const ExamPreparationPage = lazy(
+  withChunkRetry(() =>
+    import('@/pages/department-head/ExamPreparationPage').then((module) => ({
+      default: module.ExamPreparationPage,
+    })),
+  ),
 )
-export const ExamPreparationDetailPage = lazy(() =>
-  import('@/pages/department-head/ExamPreparationDetailPage').then((module) => ({
-    default: module.ExamPreparationDetailPage,
-  })),
+export const ExamPreparationDetailPage = lazy(
+  withChunkRetry(() =>
+    import('@/pages/department-head/ExamPreparationDetailPage').then((module) => ({
+      default: module.ExamPreparationDetailPage,
+    })),
+  ),
 )
-
-export const ExamAuthoringPage = lazy(() => import('@/pages/lecturer/ExamAuthoringPage').then(module => ({ default: module.ExamAuthoringPage })))
-export const ExamAuthoringDetailPage = lazy(() => import('@/pages/lecturer/ExamAuthoringDetailPage').then(module => ({ default: module.ExamAuthoringDetailPage })))
+export const ExamAuthoringPage = lazy(
+  withChunkRetry(() =>
+    import('@/pages/lecturer/ExamAuthoringPage').then((module) => ({
+      default: module.ExamAuthoringPage,
+    })),
+  ),
+)
+export const ExamAuthoringDetailPage = lazy(
+  withChunkRetry(() =>
+    import('@/pages/lecturer/ExamAuthoringDetailPage').then((module) => ({
+      default: module.ExamAuthoringDetailPage,
+    })),
+  ),
+)

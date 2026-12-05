@@ -3,6 +3,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
+using OralExamination.Application.Common.Authorization;
 using OralExamination.Application.Features.AcademicCatalog.Commands.CreateAcademicProgram;
 using OralExamination.Application.Features.AcademicCatalog.Commands.UpdateAcademicProgram;
 using OralExamination.Application.Features.Courses.Commands.CreateCourse;
@@ -139,7 +140,7 @@ public sealed class AcademicProgramManagementTests
         missingUser.Error.Should().StartWith("NOT_FOUND:");
     }
 
-    [Fact(DisplayName = "AP-03: UpdateAcademicProgram đồng bộ Trưởng BM mới xuống các môn thuộc ngành và cho phép tháo Trưởng BM qua Guid.Empty")]
+    [Fact(DisplayName = "AP-03: UpdateAcademicProgram đồng bộ Trưởng BM mới xuống các môn thuộc ngành và gỡ quyền thừa kế khi tháo Trưởng BM qua Guid.Empty")]
     public async Task UpdateAcademicProgram_SyncsDepartmentHeadToCourses_AndSupportsUnassign()
     {
         await using var context = CreateDbContext();
@@ -156,7 +157,18 @@ public sealed class AcademicProgramManagementTests
             DepartmentHeadUserId = headSe.Id,
             IsActive = true
         };
-        context.Courses.Add(course);
+        var independentCourse = new Course
+        {
+            Id = Guid.NewGuid(),
+            Code = "SWD392",
+            Name = "Software Architecture",
+            Credits = 3,
+            SemesterId = semester.Id,
+            AcademicProgramId = seProgram.Id,
+            DepartmentHeadUserId = headSe.Id,
+            IsActive = true
+        };
+        context.Courses.AddRange(course, independentCourse);
         await context.SaveChangesAsync();
 
         var handler = new UpdateAcademicProgramCommandHandler(context);
@@ -166,10 +178,15 @@ public sealed class AcademicProgramManagementTests
             CancellationToken.None);
         reassigned.IsSuccess.Should().BeTrue();
         reassigned.Value!.DepartmentHeadUserId.Should().Be(headEnt.Id);
-        reassigned.Value.CoursesCount.Should().Be(1);
+        reassigned.Value.CoursesCount.Should().Be(2);
 
         var reloadedCourse = await context.Courses.FirstAsync(c => c.Id == course.Id);
         reloadedCourse.DepartmentHeadUserId.Should().Be(headEnt.Id);
+
+        // Giả lập một môn học khác trong cùng ngành được gán riêng cho headSe (khác previousHeadId = headEnt)
+        var trackedIndependent = await context.Courses.FirstAsync(c => c.Id == independentCourse.Id);
+        trackedIndependent.DepartmentHeadUserId = headSe.Id;
+        await context.SaveChangesAsync();
 
         var unassigned = await handler.Handle(
             new UpdateAcademicProgramCommand(admin.Id, seProgram.Id, "SE", "Kỹ thuật phần mềm", true, Guid.Empty),
@@ -178,8 +195,13 @@ public sealed class AcademicProgramManagementTests
         unassigned.Value!.DepartmentHeadUserId.Should().BeNull();
         unassigned.Value.DepartmentHeadName.Should().BeNull();
 
-        // Tháo Trưởng BM ở ngành không tự ý xóa quyền môn đang vận hành
-        (await context.Courses.FirstAsync(c => c.Id == course.Id)).DepartmentHeadUserId.Should().Be(headEnt.Id);
+        // Tháo Trưởng BM ở ngành phải xóa luôn course.DepartmentHeadUserId đang trỏ tới previousHeadId để thu hồi quyền thực sự
+        var afterUnassignCourse = await context.Courses.Include(c => c.AcademicProgram).FirstAsync(c => c.Id == course.Id);
+        afterUnassignCourse.DepartmentHeadUserId.Should().BeNull();
+        AcademicCourseOwnership.IsOwnedBy(afterUnassignCourse, headEnt.Id).Should().BeFalse();
+
+        // Môn học trỏ tới Trưởng BM khác với previousHeadId vẫn được giữ nguyên
+        (await context.Courses.FirstAsync(c => c.Id == independentCourse.Id)).DepartmentHeadUserId.Should().Be(headSe.Id);
     }
 
     [Fact(DisplayName = "AP-04: CreateCourse chọn ngành ENT sẽ gắn đúng ENT & kế thừa headent (không hardcode SE); Guid.Empty gắn null; ngành tạm khóa bị từ chối")]

@@ -13,4 +13,5 @@ public partial class OfficialExamCandidate
     public virtual OfficialExamSession Session { get; set; } = null!;
     public virtual User Student { get; set; } = null!;
     public virtual User? ImportedByUser { get; set; }
+    public virtual StudentExamTicket? Ticket { get; set; }
 }

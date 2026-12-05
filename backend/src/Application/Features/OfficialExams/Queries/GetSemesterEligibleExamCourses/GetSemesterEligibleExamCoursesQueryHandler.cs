@@ -88,9 +88,11 @@ public sealed class GetSemesterEligibleExamCoursesQueryHandler(IApplicationDbCon
 
         var activeStructures = await context.ExamStructures
             .AsNoTracking()
-            .Where(structure => courseIds.Contains(structure.CourseId) && structure.IsActive)
-            .OrderByDescending(structure => structure.CreatedAt)
-            .ThenBy(structure => structure.Id)
+            .Where(structure => courseIds.Contains(structure.CourseId)
+                && structure.StructureKind == ExamStructureKind.Official
+                && structure.IsActive)
+            .OrderByDescending(structure => structure.Version)
+            .ThenByDescending(structure => structure.CreatedAt)
             .Select(structure => new { structure.Id, structure.CourseId, structure.Name })
             .ToListAsync(cancellationToken);
 
@@ -159,15 +161,14 @@ public sealed class GetSemesterEligibleExamCoursesQueryHandler(IApplicationDbCon
             .GroupBy(s => s.CourseId)
             .ToDictionary(g => g.Key, g => g.First());
 
-        var handedOverSets = await context.ExamSets
-            .AsNoTracking()
-            .Where(set =>
-                courseIds.Contains(set.CourseId)
-                && set.IsActive
-                && !set.IsSampleSet
-                && set.Status == ExamSetStatus.HandedOver)
-            .Select(set => new { set.Id, set.CourseId, set.SessionId })
-            .ToListAsync(cancellationToken);
+        var handedOverBySession = sessionIds.Count == 0
+            ? new Dictionary<Guid, int>()
+            : await context.OfficialExamSessionSets
+                .AsNoTracking()
+                .Where(ss => sessionIds.Contains(ss.SessionId) && ss.RevokedAt == null)
+                .GroupBy(ss => ss.SessionId)
+                .Select(g => new { g.Key, Count = g.Count() })
+                .ToDictionaryAsync(x => x.Key, x => x.Count, cancellationToken);
 
         var results = new List<SemesterEligibleExamCourseDto>(eligibleCourses.Count);
         foreach (var course in eligibleCourses)
@@ -199,10 +200,8 @@ public sealed class GetSemesterEligibleExamCoursesQueryHandler(IApplicationDbCon
                     candidateCountsBySession.GetValueOrDefault(reSessionEntity.Id, 0),
                     allocatedCountsBySession.GetValueOrDefault(reSessionEntity.Id, 0));
 
-            var handedOverCount = handedOverSets.Count(set =>
-                set.CourseId == course.Id
-                && ((feSessionEntity is not null && set.SessionId == feSessionEntity.Id)
-                    || (reSessionEntity is not null && set.SessionId == reSessionEntity.Id)));
+            var handedOverCount = (feSessionEntity is not null ? handedOverBySession.GetValueOrDefault(feSessionEntity.Id) : 0)
+                + (reSessionEntity is not null ? handedOverBySession.GetValueOrDefault(reSessionEntity.Id) : 0);
 
             var clampedMaxFollowUp = Math.Clamp(
                 course.MaxFollowUpQuestions,

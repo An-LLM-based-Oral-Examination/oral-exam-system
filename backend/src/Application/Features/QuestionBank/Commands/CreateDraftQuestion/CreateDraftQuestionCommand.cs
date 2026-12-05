@@ -27,5 +27,9 @@ public sealed record CreateDraftQuestionCommand(
     Guid? CloId = null,
     Guid? StructureId = null,
     Guid? ActorUserId = null,
-    bool IsPaperPrivate = false
+    bool IsPaperPrivate = false,
+    Guid? QuestionTypeId = null,
+    string? AudioObjectKey = null,
+    string? AuthoringConfigJson = null,
+    List<ExamQuestionItemInput>? Items = null
 ) : IRequest<Result<Guid>>;

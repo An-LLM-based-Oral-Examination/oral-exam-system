@@ -1,6 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { OfficialExamManagementPage } from './OfficialExamManagementPage'
 import { AppealManagementPage } from './AppealManagementPage'
 import { DeadLetterQueuePage } from './DeadLetterQueuePage'
 import { ProctorAttendancePage } from '../proctor/ProctorAttendancePage'
@@ -116,169 +115,6 @@ beforeEach(() => {
   window.history.replaceState({}, '', '/')
 })
 
-describe('Task 09 official exam action boundaries', () => {
-  it.each(['Admin', 'Instructor', 'Proctor', 'Student', 'ExaminationOfficer'])('%s cannot open DepartmentHead academic/follow-up page or load its data', async (role) => {
-    mocks.role = role
-    render(<OfficialExamManagementPage />)
-    expect(screen.queryByRole('button', { name: 'Tạo kỳ thi' })).toBeNull()
-    expect(screen.queryByRole('button', { name: 'Tạo cấu trúc' })).toBeNull()
-    await waitFor(() => expect(screen.getByRole('alert')).toBeTruthy())
-    expect(mocks.sessions).not.toHaveBeenCalled()
-    expect(mocks.shifts).not.toHaveBeenCalled()
-  })
-
-  it('DH manages academic structures, Bloom distribution, and exclusive official exam Follow-up config without EO shift forms', async () => {
-    mocks.role = 'DepartmentHead'
-    mocks.sessions.mockResolvedValue([
-      {
-        id: 'session-1',
-        courseId: 'course-1',
-        title: 'PRN231 FE',
-        examDate: '2026-11-20',
-        examAttemptType: 'FE',
-        hasFollowUp: false,
-        maxFollowUpQuestions: 2,
-        examInputMode: 'VoiceWithTranscriptEdit',
-        transcriptBufferSeconds: 60,
-        status: 'scheduled',
-      },
-    ])
-    render(<OfficialExamManagementPage />)
-    await screen.findByRole('option', { name: /PRN231 · Backend/ })
-    expect(mocks.shifts).not.toHaveBeenCalled()
-    expect(mocks.lecturerCourses).toHaveBeenCalledTimes(1)
-    expect(screen.queryByRole('button', { name: 'Tạo kỳ thi' })).toBeNull()
-    expect(screen.queryByRole('button', { name: 'Mở ca thi' })).toBeNull()
-    expect(screen.queryByRole('button', { name: 'Cấp vé thi' })).toBeNull()
-
-    fireEvent.click(screen.getByLabelText('Bật câu hỏi phụ cho PRN231 FE'))
-    fireEvent.change(screen.getByLabelText('Số câu hỏi phụ cho PRN231 FE'), {
-      target: { value: '3' },
-    })
-    fireEvent.click(screen.getByRole('button', { name: 'Lưu cấu hình câu hỏi phụ' }))
-    await waitFor(() =>
-      expect(mocks.configureFollowUp).toHaveBeenCalledWith('session-1', {
-        hasFollowUp: true,
-        maxFollowUpQuestions: 3,
-      }),
-    )
-
-    const courseSelect = screen.getByLabelText('Môn học') as HTMLSelectElement
-    expect(screen.getByRole('option', { name: /PRN231 · Backend/ })).toBeTruthy()
-    expect(courseSelect.value).toBe('course-1')
-
-    fireEvent.change(screen.getByPlaceholderText('Tên cấu trúc'), { target: { value: 'Midterm Oral' } })
-    fireEvent.change(screen.getByPlaceholderText('Số câu'), { target: { value: '5' } })
-    fireEvent.change(screen.getByPlaceholderText('Phút'), { target: { value: '30' } })
-    fireEvent.change(screen.getByLabelText('Bloom Remember'), { target: { value: '3' } })
-    fireEvent.change(screen.getByLabelText('Bloom Understand'), { target: { value: '3' } })
-    fireEvent.submit(screen.getByRole('button', { name: 'Tạo cấu trúc' }).closest('form')!)
-
-    expect(await screen.findByRole('alert')).toHaveTextContent('Tổng số câu phân bổ theo bậc Bloom không được vượt quá tổng số câu hỏi.')
-    expect(mocks.createStructure).not.toHaveBeenCalled()
-
-    fireEvent.change(screen.getByLabelText('Bloom Understand'), { target: { value: '2' } })
-    fireEvent.submit(screen.getByRole('button', { name: 'Tạo cấu trúc' }).closest('form')!)
-
-    await waitFor(() =>
-      expect(mocks.createStructure).toHaveBeenCalledWith({
-        courseId: 'course-1',
-        name: 'Midterm Oral',
-        totalQuestions: 5,
-        durationMinutes: 30,
-        bloomDistribution: JSON.stringify({ Remember: 3, Understand: 2 }),
-        isActive: true,
-      }),
-    )
-  })
-  it('DH loads both active and inactive structures without duplicate rows and renders Bloom chips', async () => {
-    mocks.role = 'DepartmentHead'
-    const active = { id: 'active', name: 'Active structure', courseCode: 'PRN231', totalQuestions: 5, durationMinutes: 30, bloomDistribution: '{"Remember":2,"Apply":1}', isActive: true }
-    const inactive = { id: 'inactive', name: 'Inactive structure', courseCode: 'PRN231', totalQuestions: 4, durationMinutes: 20, bloomDistribution: '{}', isActive: false }
-    mocks.structures.mockImplementation(({ isActive }) => Promise.resolve(isActive ? [active] : [active, inactive]))
-    render(<OfficialExamManagementPage />)
-    expect(await screen.findByRole('button', { name: 'Tắt cấu trúc' })).toBeTruthy()
-    expect(screen.getAllByRole('button', { name: 'Tắt cấu trúc' })).toHaveLength(1)
-    expect(screen.getByRole('button', { name: 'Bật cấu trúc' })).toBeTruthy()
-    expect(screen.getByText('Remember: 2')).toBeTruthy()
-    expect(screen.getByText('Apply: 1')).toBeTruthy()
-    expect(screen.getByText('Phân bổ linh hoạt')).toBeTruthy()
-    expect(mocks.structures).toHaveBeenCalledWith({ isActive: true })
-    expect(mocks.structures).toHaveBeenCalledWith({ isActive: false })
-  })
-
-  it('DH strips leading VALIDATION prefix when structure creation fails', async () => {
-    mocks.role = 'DepartmentHead'
-    mocks.createStructure.mockRejectedValueOnce({
-      status: 422,
-      detail: 'VALIDATION: Tên cấu trúc đề thi đã tồn tại trong môn học.',
-    })
-    render(<OfficialExamManagementPage />)
-    await screen.findByRole('option', { name: /PRN231 · Backend/ })
-
-    fireEvent.change(screen.getByPlaceholderText('Tên cấu trúc'), { target: { value: 'Midterm Oral' } })
-    fireEvent.submit(screen.getByRole('button', { name: 'Tạo cấu trúc' }).closest('form')!)
-
-    const alert = await screen.findByRole('alert')
-    expect(alert).toHaveTextContent('Tên cấu trúc đề thi đã tồn tại trong môn học.')
-    expect(alert).not.toHaveTextContent('VALIDATION:')
-  })
-
-  it('DH filters out all sessions when owned courses list is empty (BUG-2) and preserves requiredSetCount/slotDefinitions on toggleStructure (BUG-3)', async () => {
-    mocks.role = 'DepartmentHead'
-    mocks.lecturerCourses.mockResolvedValueOnce([])
-    mocks.sessions.mockResolvedValueOnce([
-      {
-        id: 'session-other',
-        courseId: 'course-other',
-        title: 'SWD392 FE',
-        examDate: '2026-11-20',
-        examAttemptType: 'FE',
-        hasFollowUp: false,
-        maxFollowUpQuestions: 2,
-        examInputMode: 'VoiceWithTranscriptEdit',
-        transcriptBufferSeconds: 60,
-        status: 'scheduled',
-      },
-    ])
-    mocks.structures.mockResolvedValueOnce([
-      {
-        id: 'struct-3',
-        courseId: 'course-1',
-        courseCode: 'PRN231',
-        createdBy: 'actor',
-        name: 'Structure 3 Sets',
-        totalQuestions: 5,
-        durationMinutes: 30,
-        bloomDistribution: '{"Remember":2}',
-        isActive: true,
-        createdAt: '2026-11-18T00:00:00Z',
-        requiredSetCount: 4,
-        slotDefinitions: '[{"slotIndex":1}]',
-      },
-    ])
-    mocks.structures.mockResolvedValueOnce([])
-
-    render(<OfficialExamManagementPage />)
-
-    await waitFor(() => expect(mocks.sessions).toHaveBeenCalled())
-    expect(screen.queryByText('SWD392 FE')).toBeNull()
-
-    fireEvent.click(await screen.findByRole('button', { name: 'Tắt cấu trúc' }))
-    await waitFor(() =>
-      expect(mocks.updateStructure).toHaveBeenCalledWith('struct-3', {
-        name: 'Structure 3 Sets',
-        totalQuestions: 5,
-        durationMinutes: 30,
-        bloomDistribution: '{"Remember":2}',
-        isActive: false,
-        requiredSetCount: 4,
-        slotDefinitions: '[{"slotIndex":1}]',
-      }),
-    )
-  })
-})
-
 describe('Task 09 appeal action boundaries', () => {
   it('EO can assign a submitted appeal to a lecturer', async () => {
     mocks.appeals.mockResolvedValue([{ ...appeal, status: 'SUBMITTED_TO_EXAM_OFFICE' }])
@@ -329,14 +165,14 @@ describe('Task 09 proctor actions', () => {
     expect(screen.getByRole('alert')).toBeTruthy()
     expect(mocks.attendance).not.toHaveBeenCalled()
   })
-  it.each([['Proctor', true, false], ['ExaminationOfficer', false, true]])('%s has only its authorized controls', async (role, attendance, suspension) => {
+  it.each([['Proctor', true], ['ExaminationOfficer', false]])('%s has only its authorized controls', async (role, attendance) => {
     mocks.role = role
     window.history.replaceState({}, '', '/?shiftId=shift-1')
     render(<ProctorAttendancePage />)
     fireEvent.click(await screen.findByRole('button', { name: /#01/ }))
     expect(Boolean(screen.queryByRole('button', { name: 'Điểm danh có mặt' }))).toBe(attendance)
     expect(Boolean(screen.queryByRole('button', { name: 'Báo cáo vi phạm' }))).toBe(attendance)
-    expect(Boolean(screen.queryByRole('button', { name: 'Đình chỉ vé' }))).toBe(suspension)
+    expect(screen.queryByRole('button', { name: 'Đình chỉ vé' })).toBeNull()
   })
 })
 
@@ -575,7 +411,7 @@ describe('Task 09 publish controls', () => {
 
 describe('Task 09 sidebar portal boundaries', () => {
   it.each([
-    ['Instructor', 'Quản lý lớp học', 'Câu hỏi luyện tập', ['Lỗi chấm ca lớp', 'Phúc khảo được giao', 'Hậu kiểm điểm']],
+    ['Instructor', 'Quản lý lớp học', 'Ngân hàng câu hỏi', ['Lỗi chấm ca lớp', 'Phúc khảo được giao', 'Hậu kiểm điểm']],
     ['Instructor', 'Hậu kiểm thi thật', 'Chấm phúc khảo', ['Lỗi chấm ca lớp', 'Quản lý phúc khảo']],
     ['DepartmentHead', 'Quản lý câu hỏi', 'Chuẩn bị đề thi', ['Quản lý phúc khảo']],
     ['Admin', 'Bài chấm cần xử lý', null, ['Quản lý phúc khảo']],

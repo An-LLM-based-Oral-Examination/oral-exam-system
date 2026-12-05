@@ -125,6 +125,8 @@ public class StartPracticeSessionCommandHandlerTests
         sessionInDb.Should().NotBeNull();
         sessionInDb!.Status.Should().Be("in_progress");
         sessionInDb.PracticeMode.Should().Be("per_question");
+        sessionInDb.StudentId.Should().Be(student.Id);
+        sessionInDb.CourseId.Should().Be(course.Id);
     }
 
     [Fact(DisplayName = "2. (Edge Case Thiếu Đề) Báo lỗi tiếng Việt chính xác và không tạo phiên rác khi kho đề thiếu câu hỏi")]
@@ -407,7 +409,7 @@ public class StartPracticeSessionCommandHandlerTests
 
         var sessionInDb = await context.PracticeSessions.FirstOrDefaultAsync(s => s.Id == result.Value.SessionId);
         sessionInDb.Should().NotBeNull();
-        sessionInDb!.PracticeMode.Should().Be("per_question");
+        sessionInDb!.PracticeMode.Should().Be("full_session");
     }
 
     [Theory(DisplayName = "11. Progressive: Phân bổ đúng số lượng Dễ, Trung bình, Khó cho các kích thước 3, 4, 5, 7, 8, 10")]
@@ -562,8 +564,8 @@ public class StartPracticeSessionCommandHandlerTests
         sessionCount.Should().Be(0);
     }
 
-    [Theory(DisplayName = "15. Progressive: Hỗ trợ cả 2 chế độ làm bài [Per-Question] và [Full-Session]")]
-    [InlineData(false, "per_question")]
+    [Theory(DisplayName = "15. Progressive: Luôn ép lưu PracticeMode = full_session kể cả khi IsFullSession = false")]
+    [InlineData(false, "full_session")]
     [InlineData(true, "full_session")]
     public async Task Handle_Should_Support_Both_Modes_In_Progressive(bool isFullSession, string expectedPracticeMode)
     {

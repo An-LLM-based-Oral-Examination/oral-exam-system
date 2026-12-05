@@ -3,6 +3,7 @@ using System.Linq;
 using System.Net.Mail;
 using System.Text.RegularExpressions;
 using FluentValidation;
+using OralExamination.Application.Common.Auth;
 using OralExamination.Domain.Enums;
 using OralExamination.Domain.Identity;
 
@@ -33,7 +34,10 @@ public sealed partial class CreateUserCommandValidator : AbstractValidator<Creat
 
         RuleFor(x => x.Password)
             .NotEmpty().WithMessage("Mật khẩu không được để trống.")
-            .MinimumLength(8).WithMessage("Mật khẩu phải có độ dài tối thiểu 8 ký tự.");
+            .MinimumLength(AuthTokenDefaults.PasswordMinimumLength)
+            .WithMessage($"Mật khẩu phải có độ dài tối thiểu {AuthTokenDefaults.PasswordMinimumLength} ký tự.")
+            .MaximumLength(AuthTokenDefaults.PasswordMaximumLength)
+            .WithMessage($"Mật khẩu không được vượt quá {AuthTokenDefaults.PasswordMaximumLength} ký tự.");
 
         RuleFor(x => x.Role)
             .NotEmpty().WithMessage("Vai trò (Role) không được để trống.")

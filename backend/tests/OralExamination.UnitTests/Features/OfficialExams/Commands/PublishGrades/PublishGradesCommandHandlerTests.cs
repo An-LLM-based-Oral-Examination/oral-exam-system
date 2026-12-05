@@ -5,7 +5,9 @@ using System.Threading;
 using System.Threading.Tasks;
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
+using OralExamination.Application.Features.OfficialExams.Commands.LockExamTicket;
 using OralExamination.Application.Features.OfficialExams.Commands.PublishGrades;
+using OralExamination.Application.Features.Proctor.Commands.SuspendExamTicket;
 using OralExamination.Domain.Entities;
 using OralExamination.Domain.Enums;
 using OralExamination.Infrastructure.Persistence;
@@ -62,6 +64,7 @@ public class PublishGradesCommandHandlerTests
         {
             Id = Guid.NewGuid(),
             CourseId = course.Id,
+            SemesterId = semester.Id,
             ExamStructureId = Guid.NewGuid(),
             Title = "Kỳ thi Vấn đáp Chính thức Lab PRN231",
             ExamDate = new DateOnly(2026, 10, 20),
@@ -380,5 +383,327 @@ public class PublishGradesCommandHandlerTests
         result.IsSuccess.Should().BeTrue();
         result.Value.Should().NotBeNull();
         result.Value.TotalPublished.Should().Be(2);
+    }
+
+    [Fact(DisplayName = "10. UT-DEF-001 (TH1): Chặn công bố điểm toàn ca khi còn vé LOCKED do vi phạm Kiosk (IsLocked=false) dù đã có điểm AI")]
+    public async Task Handle_Should_Block_When_Violation_Locked_Ticket_Has_Not_Been_Suspended()
+    {
+        using var context = CreateDbContext();
+        var (officer, shift, tickets) = await SeedShiftDataAsync(context, ticketCount: 2, allScored: true);
+
+        var violatingTicket = tickets[1];
+        violatingTicket.Status = ExamTicketStatus.Locked;
+        violatingTicket.IsLocked = false;
+        violatingTicket.Submissions.First().GradingStatus = "ai_graded";
+        violatingTicket.Submissions.First().AiScore = 8.0m;
+        violatingTicket.Submissions.First().FinalScore = null;
+        await context.SaveChangesAsync();
+
+        var handler = new PublishGradesCommandHandler(context);
+        var result = await handler.Handle(new PublishGradesCommand(shift.Id, officer.Id), CancellationToken.None);
+
+        result.IsSuccess.Should().BeFalse();
+        result.Error.Should().Be(PublishGradesErrors.IncompleteGrades);
+
+        var persistedTickets = await context.StudentExamTickets
+            .AsNoTracking()
+            .Where(t => t.ShiftId == shift.Id)
+            .OrderBy(t => t.SeatNumber)
+            .ToListAsync();
+
+        persistedTickets.Should().HaveCount(2);
+        persistedTickets.Should().OnlyContain(t => t.GradesPublishedAt == null);
+        persistedTickets[0].Status.Should().Be(ExamTicketStatus.Audited);
+        persistedTickets[0].IsLocked.Should().BeFalse();
+        persistedTickets[1].Status.Should().Be(ExamTicketStatus.Locked);
+        persistedTickets[1].IsLocked.Should().BeFalse();
+
+        var persistedShift = await context.RealExamSessionShifts.AsNoTracking().SingleAsync(s => s.Id == shift.Id);
+        persistedShift.CertificateHash.Should().BeNull();
+    }
+
+    [Fact(DisplayName = "11. UT-DEF-001 (TH2): Sau khi Khảo thí gọi SuspendExamTicket (AUDITED, 0đ), PublishGrades thành công và công bố toàn ca")]
+    public async Task Handle_Should_Publish_After_Violation_Locked_Ticket_Is_Suspended_By_ExamOfficer()
+    {
+        using var context = CreateDbContext();
+        var (officer, shift, tickets) = await SeedShiftDataAsync(context, ticketCount: 2, allScored: true);
+
+        var violatingTicket = tickets[1];
+        violatingTicket.Status = ExamTicketStatus.Locked;
+        violatingTicket.IsLocked = false;
+        violatingTicket.Submissions.First().GradingStatus = "ai_graded";
+        violatingTicket.Submissions.First().AiScore = 8.0m;
+        violatingTicket.Submissions.First().FinalScore = null;
+        await context.SaveChangesAsync();
+
+        var suspendHandler = new SuspendExamTicketCommandHandler(context);
+        var suspendResult = await suspendHandler.Handle(
+            new SuspendExamTicketCommand(
+                officer.Id,
+                violatingTicket.Id,
+                "Vi phạm rời cửa sổ Kiosk quá 3 lần trong ca thi chính thức.",
+                BlurViolationCount: 4),
+            CancellationToken.None);
+
+        suspendResult.IsSuccess.Should().BeTrue(because: suspendResult.Error);
+        suspendResult.Value.Status.Should().Be(ExamTicketStatus.Audited);
+        suspendResult.Value.IsSuspended.Should().BeTrue();
+
+        var publishHandler = new PublishGradesCommandHandler(context);
+        var publishResult = await publishHandler.Handle(
+            new PublishGradesCommand(shift.Id, officer.Id),
+            CancellationToken.None);
+
+        publishResult.IsSuccess.Should().BeTrue(because: publishResult.Error);
+        publishResult.Value.TotalPublished.Should().Be(2);
+
+        var persistedTickets = await context.StudentExamTickets
+            .AsNoTracking()
+            .Include(t => t.LecturerAudit)
+            .Include(t => t.Submissions)
+            .Where(t => t.ShiftId == shift.Id)
+            .OrderBy(t => t.SeatNumber)
+            .ToListAsync();
+
+        persistedTickets.Should().OnlyContain(t => t.Status == ExamTicketStatus.Published && t.IsLocked);
+        persistedTickets[1].LecturerAudit.Should().NotBeNull();
+        persistedTickets[1].LecturerAudit!.AuditedScore.Should().Be(0.00m);
+        persistedTickets[1].LecturerAudit!.OverrideReason.Should().Contain("[SUSPENDED - Blur=4]");
+        persistedTickets[1].LecturerAudit!.IsLocked.Should().BeTrue();
+        persistedTickets[1].Submissions.Should().OnlyContain(s => s.FinalScore == 0.00m && s.IsSuspicious);
+    }
+
+    [Fact(DisplayName = "12. P0-02 Guard: Vé khóa điểm tay hợp lệ (Status=LOCKED, IsLocked=true) vẫn được PublishGrades nâng lên PUBLISHED")]
+    public async Task Handle_Should_Allow_Manually_Locked_Ticket_With_IsLocked_True()
+    {
+        using var context = CreateDbContext();
+        var (officer, shift, tickets) = await SeedShiftDataAsync(context, ticketCount: 2, allScored: true);
+
+        var manuallyLockedTicket = tickets[1];
+        manuallyLockedTicket.Status = ExamTicketStatus.Locked;
+        manuallyLockedTicket.IsLocked = true;
+        await context.SaveChangesAsync();
+
+        var handler = new PublishGradesCommandHandler(context);
+        var result = await handler.Handle(new PublishGradesCommand(shift.Id, officer.Id), CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue(because: result.Error);
+        result.Value.TotalPublished.Should().Be(2);
+
+        var persistedTickets = await context.StudentExamTickets
+            .AsNoTracking()
+            .Where(t => t.ShiftId == shift.Id)
+            .ToListAsync();
+        persistedTickets.Should().OnlyContain(t =>
+            t.Status == ExamTicketStatus.Published
+            && t.IsLocked
+            && t.GradesPublishedAt == result.Value.PublishedAt);
+
+        var persistedShift = await context.RealExamSessionShifts.AsNoTracking().SingleAsync(s => s.Id == shift.Id);
+        persistedShift.CertificateHash.Should().NotBeNullOrWhiteSpace();
+        persistedShift.CertificateHash!.Length.Should().Be(64);
+    }
+
+    [Fact(DisplayName = "13. UT-DEF-001 (Edge): Chặn công bố điểm khi vé LOCKED (IsLocked=false) dù đã có LecturerAudit trước đó")]
+    public async Task Handle_Should_Block_Violation_Locked_Ticket_Even_When_Unsealed_LecturerAudit_Exists()
+    {
+        using var context = CreateDbContext();
+        var (officer, shift, tickets) = await SeedShiftDataAsync(context, ticketCount: 2, allScored: true);
+
+        var violatingTicket = tickets[1];
+        violatingTicket.Status = ExamTicketStatus.Locked;
+        violatingTicket.IsLocked = false;
+        var audit = new LecturerAudit
+        {
+            Id = Guid.NewGuid(),
+            TicketId = violatingTicket.Id,
+            LecturerId = officer.Id,
+            OriginalAiScore = 7.0m,
+            AuditedScore = 7.5m,
+            OverrideReason = "Bản hậu kiểm cũ trước khi vé bị khóa vi phạm.",
+            IsLocked = false
+        };
+        context.LecturerAudits.Add(audit);
+        violatingTicket.LecturerAudit = audit;
+        await context.SaveChangesAsync();
+
+        var result = await new PublishGradesCommandHandler(context)
+            .Handle(new PublishGradesCommand(shift.Id, officer.Id), CancellationToken.None);
+
+        result.IsSuccess.Should().BeFalse();
+        result.Error.Should().Be(PublishGradesErrors.IncompleteGrades);
+    }
+
+    [Fact(DisplayName = "14. P0-02 Negative Guard: Vé LOCKED (IsLocked=true) nhưng thiếu điểm hoàn chỉnh vẫn bị PublishGrades chặn")]
+    public async Task Handle_Should_Block_Manually_Locked_Ticket_When_Submission_Is_Incomplete()
+    {
+        using var context = CreateDbContext();
+        var (officer, shift, tickets) = await SeedShiftDataAsync(context, ticketCount: 2, allScored: false);
+
+        var incompleteLockedTicket = tickets[1];
+        incompleteLockedTicket.Status = ExamTicketStatus.Locked;
+        incompleteLockedTicket.IsLocked = true;
+        await context.SaveChangesAsync();
+
+        var result = await new PublishGradesCommandHandler(context)
+            .Handle(new PublishGradesCommand(shift.Id, officer.Id), CancellationToken.None);
+
+        result.IsSuccess.Should().BeFalse();
+        result.Error.Should().Be(PublishGradesErrors.IncompleteGrades);
+    }
+
+    [Fact(DisplayName = "15. UT-DEF-001 Bypass Guard: LockExamTicket chặn khóa tay vé vi phạm Kiosk (Status=LOCKED, IsLocked=false) để không vô hiệu hóa SuspendExamTicket")]
+    public async Task LockExamTicket_Should_Reject_Violation_Locked_Ticket_And_Keep_SuspendExamTicket_Available()
+    {
+        using var context = CreateDbContext();
+        var (officer, shift, tickets) = await SeedShiftDataAsync(context, ticketCount: 2, allScored: true);
+
+        var examiner = new User
+        {
+            Id = Guid.NewGuid(),
+            Email = "examiner.guard@fpt.edu.vn",
+            FullName = "Giám khảo ca thi",
+            Role = UserRole.Lecturer,
+            IsActive = true
+        };
+        context.Users.Add(examiner);
+        shift.ExaminerUserId = examiner.Id;
+
+        var violatingTicket = tickets[1];
+        violatingTicket.Status = ExamTicketStatus.Locked;
+        violatingTicket.IsLocked = false;
+        violatingTicket.Submissions.First().GradingStatus = "ai_graded";
+        violatingTicket.Submissions.First().AiScore = 8.0m;
+        violatingTicket.Submissions.First().FinalScore = null;
+        await context.SaveChangesAsync();
+
+        var lockResult = await new LockExamTicketCommandHandler(context)
+            .Handle(new LockExamTicketCommand(examiner.Id, violatingTicket.Id), CancellationToken.None);
+
+        lockResult.IsSuccess.Should().BeFalse();
+        lockResult.Error.Should().StartWith("CONFLICT:");
+
+        var reloaded = await context.StudentExamTickets.AsNoTracking().SingleAsync(t => t.Id == violatingTicket.Id);
+        reloaded.Status.Should().Be(ExamTicketStatus.Locked);
+        reloaded.IsLocked.Should().BeFalse();
+
+        // Phòng Khảo thí vẫn đình chỉ 0đ được bình thường
+        var suspendResult = await new SuspendExamTicketCommandHandler(context).Handle(
+            new SuspendExamTicketCommand(officer.Id, violatingTicket.Id, "Xác nhận vi phạm quy chế rời cửa sổ phòng thi.", 4),
+            CancellationToken.None);
+        suspendResult.IsSuccess.Should().BeTrue(because: suspendResult.Error);
+        suspendResult.Value.Status.Should().Be(ExamTicketStatus.Audited);
+    }
+
+    [Fact(DisplayName = "16. Ca thi chưa kết thúc thì báo lỗi và không thay đổi vé thi")]
+    public async Task Handle_Should_Fail_Without_Mutation_When_Shift_Has_Not_Ended()
+    {
+        using var context = CreateDbContext();
+        var (officer, shift, tickets) = await SeedShiftDataAsync(context, ticketCount: 1, allScored: true);
+        shift.Status = "in_progress";
+        shift.EndTime = DateTime.UtcNow.AddMinutes(30);
+        await context.SaveChangesAsync();
+
+        var result = await new PublishGradesCommandHandler(context)
+            .Handle(new PublishGradesCommand(shift.Id, officer.Id), CancellationToken.None);
+
+        result.IsSuccess.Should().BeFalse();
+        result.Error.Should().Be(PublishGradesErrors.ShiftNotEnded);
+        tickets[0].IsLocked.Should().BeFalse();
+        tickets[0].Status.Should().Be(ExamTicketStatus.Audited);
+        tickets[0].GradesPublishedAt.Should().BeNull();
+        shift.Status.Should().Be("in_progress");
+        shift.CertificateHash.Should().BeNull();
+    }
+
+    [Fact(DisplayName = "17. LecturerAudit thiếu lý do override thì chưa đủ điều kiện công bố")]
+    public async Task Handle_Should_Fail_When_LecturerAudit_Has_No_OverrideReason()
+    {
+        using var context = CreateDbContext();
+        var (officer, shift, tickets) = await SeedShiftDataAsync(context, ticketCount: 1, allScored: false);
+        var auditor = new User { Email = "auditor.no-reason@test", FullName = "Auditor", Role = UserRole.Lecturer, IsActive = true };
+        var audit = new LecturerAudit
+        {
+            TicketId = tickets[0].Id,
+            LecturerId = auditor.Id,
+            OriginalAiScore = 0m,
+            AuditedScore = 8m,
+            OverrideReason = "   "
+        };
+        context.Users.Add(auditor);
+        context.LecturerAudits.Add(audit);
+        tickets[0].LecturerAudit = audit;
+        await context.SaveChangesAsync();
+
+        var result = await new PublishGradesCommandHandler(context)
+            .Handle(new PublishGradesCommand(shift.Id, officer.Id), CancellationToken.None);
+
+        result.IsSuccess.Should().BeFalse();
+        result.Error.Should().Be(PublishGradesErrors.IncompleteGrades);
+        tickets[0].IsLocked.Should().BeFalse();
+        audit.IsLocked.Should().BeFalse();
+    }
+
+    [Fact(DisplayName = "18. AI score hợp lệ được đồng bộ sang FinalScore khi công bố")]
+    public async Task Handle_Should_Copy_AiScore_To_FinalScore_When_Publishing()
+    {
+        using var context = CreateDbContext();
+        var (officer, shift, tickets) = await SeedShiftDataAsync(context, ticketCount: 1, allScored: true);
+        var ticket = tickets[0];
+        var submission = ticket.Submissions.Single();
+        ticket.Status = ExamTicketStatus.AiGraded;
+        submission.GradingStatus = "ai_graded";
+        submission.AiScore = 8.5m;
+        submission.FinalScore = null;
+        await context.SaveChangesAsync();
+
+        var result = await new PublishGradesCommandHandler(context)
+            .Handle(new PublishGradesCommand(shift.Id, officer.Id), CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+        submission.FinalScore.Should().Be(8.5m);
+        ticket.IsLocked.Should().BeTrue();
+        ticket.Status.Should().Be(ExamTicketStatus.Published);
+    }
+
+    [Theory(DisplayName = "19. Điểm ngoài khoảng 0-10 không được công bố")]
+    [InlineData(-0.01)]
+    [InlineData(10.01)]
+    public async Task Handle_Should_Fail_When_Score_Is_Outside_Valid_Range(double invalidScore)
+    {
+        using var context = CreateDbContext();
+        var (officer, shift, tickets) = await SeedShiftDataAsync(context, ticketCount: 1, allScored: true);
+        var submission = tickets[0].Submissions.Single();
+        submission.AiScore = (decimal)invalidScore;
+        submission.FinalScore = (decimal)invalidScore;
+        await context.SaveChangesAsync();
+
+        var result = await new PublishGradesCommandHandler(context)
+            .Handle(new PublishGradesCommand(shift.Id, officer.Id), CancellationToken.None);
+
+        result.IsSuccess.Should().BeFalse();
+        result.Error.Should().Be(PublishGradesErrors.IncompleteGrades);
+        tickets[0].IsLocked.Should().BeFalse();
+    }
+
+    [Theory(DisplayName = "20. Grading job chưa completed thì chưa được công bố")]
+    [InlineData("pending")]
+    [InlineData("failed")]
+    public async Task Handle_Should_Fail_When_GradingJob_Is_Not_Completed(string jobStatus)
+    {
+        using var context = CreateDbContext();
+        var (officer, shift, tickets) = await SeedShiftDataAsync(context, ticketCount: 1, allScored: true);
+        var submission = tickets[0].Submissions.Single();
+        var job = new GradingJob { SubmissionId = submission.Id, Status = jobStatus, Submission = submission };
+        submission.GradingJob = job;
+        context.GradingJobs.Add(job);
+        await context.SaveChangesAsync();
+
+        var result = await new PublishGradesCommandHandler(context)
+            .Handle(new PublishGradesCommand(shift.Id, officer.Id), CancellationToken.None);
+
+        result.IsSuccess.Should().BeFalse();
+        result.Error.Should().Be(PublishGradesErrors.IncompleteGrades);
+        tickets[0].IsLocked.Should().BeFalse();
     }
 }

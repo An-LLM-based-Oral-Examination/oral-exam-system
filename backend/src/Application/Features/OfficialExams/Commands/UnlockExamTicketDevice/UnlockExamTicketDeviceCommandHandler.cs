@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -6,15 +7,20 @@ using MediatR;
 using Microsoft.EntityFrameworkCore;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
+using OralExamination.Application.Features.OfficialExams.Common;
 using OralExamination.Application.Features.OfficialExams.DTOs;
 using OralExamination.Domain.Entities;
 using OralExamination.Domain.Enums;
 
 namespace OralExamination.Application.Features.OfficialExams.Commands.UnlockExamTicketDevice;
 
-public sealed class UnlockExamTicketDeviceCommandHandler(IApplicationDbContext context)
+public sealed class UnlockExamTicketDeviceCommandHandler(
+    IApplicationDbContext context,
+    TimeProvider? clock = null)
     : IRequestHandler<UnlockExamTicketDeviceCommand, Result<UnlockExamTicketDeviceResponse>>
 {
+    private readonly TimeProvider _clock = clock ?? TimeProvider.System;
+
     public async Task<Result<UnlockExamTicketDeviceResponse>> Handle(
         UnlockExamTicketDeviceCommand request,
         CancellationToken cancellationToken)
@@ -43,11 +49,25 @@ public sealed class UnlockExamTicketDeviceCommandHandler(IApplicationDbContext c
             {
                 var ticket = await context.StudentExamTickets
                     .Include(t => t.Student)
+                    .Include(t => t.Shift)
                     .FirstOrDefaultAsync(t => t.Id == request.TicketId, ct);
 
                 if (ticket is null)
                 {
                     return Result<UnlockExamTicketDeviceResponse>.Failure($"NOT_FOUND: {OfficialExamErrors.TicketNotFound}");
+                }
+
+                if (ticket.Shift is null || !ExamShiftWindow.IsOpenStatus(ticket.Shift.Status))
+                {
+                    return Result<UnlockExamTicketDeviceResponse>.Failure(
+                        "CONFLICT: Ca thi đã kết thúc hoặc bị hủy, không thể mở khóa thiết bị BYOD.");
+                }
+
+                var currentUtc = _clock.GetUtcNow().UtcDateTime;
+                if (!ExamShiftWindow.ContainsWithSubmissionGrace(ticket.Shift, currentUtc))
+                {
+                    return Result<UnlockExamTicketDeviceResponse>.Failure(
+                        "CONFLICT: Ca thi không còn trong khung giờ mở hoặc đã quá 2 phút ân hạn, không thể mở khóa thiết bị BYOD.");
                 }
 
                 if (ticket.IsLocked
@@ -70,7 +90,14 @@ public sealed class UnlockExamTicketDeviceCommandHandler(IApplicationDbContext c
 
                 var previousDeviceId = ticket.DeviceId;
                 var previousStatus = ticket.Status;
-                var nowUtc = DateTime.UtcNow;
+                var latestAntiCheatOccurredAt = await context.ExamAntiCheatLogs
+                    .AsNoTracking()
+                    .Where(l => l.TicketId == ticket.Id)
+                    .Select(l => (DateTime?)l.OccurredAt)
+                    .MaxAsync(ct);
+                var nowUtc = OfficialExamAntiCheatHelper.ResolveUnlockTimestampUtc(
+                    currentUtc,
+                    latestAntiCheatOccurredAt);
 
                 ticket.DeviceId = null;
                 ticket.DeviceLockedAt = null;

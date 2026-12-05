@@ -194,4 +194,36 @@ describe('PracticePage — Dynamic Runtime Config Bounds (M1-3)', () => {
     expect(fallbackSlider).toHaveValue('10')
     expect(screen.getByText(/10 câu hỏi · khoảng/i)).toBeInTheDocument()
   })
+
+  it('shows inline error with retry button on course load failure and allows clearing numeric count input via Backspace', async () => {
+    vi.mocked(practiceService.getRuntimeConfig).mockResolvedValue({
+      minMixedPracticeQuestions: 3,
+      maxMixedPracticeQuestions: 10,
+      maxPracticeQuestionsPerSession: 20,
+      maxPracticeFollowUpQuestions: 2,
+      sessionInactivityTimeoutMinutes: 5,
+      transcriptBufferSeconds: 60,
+      courseId: '11111111-1111-4111-8111-111111111111',
+    })
+    vi.mocked(courseService.getEnrolledCourses).mockRejectedValueOnce(new Error('500 Server Error'))
+
+    render(
+      <MemoryRouter>
+        <PracticePage />
+      </MemoryRouter>,
+    )
+
+    expect(await screen.findByRole('alert')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /Thử lại/i }))
+
+    expect(await screen.findByRole('button', { name: 'Chọn môn học' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('radio', { name: /Luyện trọn gói/i }))
+
+    const countInput = screen.getByLabelText(/Số câu hỏi luyện trọn gói/i) as HTMLInputElement
+    fireEvent.change(countInput, { target: { value: '' } })
+    expect(countInput.value).toBe('')
+    fireEvent.change(countInput, { target: { value: '8' } })
+    expect(countInput.value).toBe('8')
+    expect(screen.getByText(/8 câu hỏi · khoảng 24 phút/i)).toBeInTheDocument()
+  })
 })

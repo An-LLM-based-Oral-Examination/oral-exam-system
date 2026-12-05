@@ -23,17 +23,17 @@ public class NonDuplicateExamSetAssignmentTests
         return new OralExamDbContext(options);
     }
 
-    [Fact(DisplayName = "SET-ASSIGN-01: Model DbContext cấu hình Unique Index uq_tickets_shift_exam_set")]
-    public void DbContext_Must_Configure_Unique_Index_On_ShiftId_And_ExamSetId()
+    [Fact(DisplayName = "SET-ASSIGN-01: Model DbContext cấu hình Unique Index uq_tickets_shift_session_set")]
+    public void DbContext_Must_Configure_Unique_Index_On_ShiftId_And_SessionSetId()
     {
         using var context = CreateDbContext();
         var ticketType = context.Model.FindEntityType(typeof(StudentExamTicket))!;
-        var uniqueIndex = ticketType.GetIndexes().FirstOrDefault(i => i.GetDatabaseName() == "uq_tickets_shift_exam_set");
+        var uniqueIndex = ticketType.GetIndexes().FirstOrDefault(i => i.GetDatabaseName() == "uq_tickets_shift_session_set");
 
-        uniqueIndex.Should().NotBeNull("Bảng student_exam_tickets phải có Unique Index uq_tickets_shift_exam_set");
+        uniqueIndex.Should().NotBeNull("Bảng student_exam_tickets phải có Unique Index uq_tickets_shift_session_set");
         uniqueIndex!.IsUnique.Should().BeTrue();
         uniqueIndex.Properties.Select(p => p.Name).Should().Contain("ShiftId");
-        uniqueIndex.Properties.Select(p => p.Name).Should().Contain("ExamSetId");
+        uniqueIndex.Properties.Select(p => p.Name).Should().Contain("SessionSetId");
     }
 
     [Fact(DisplayName = "SET-ASSIGN-02: Hai sinh viên trong cùng một ca thi không bị gán trùng bộ đề")]
@@ -41,8 +41,9 @@ public class NonDuplicateExamSetAssignmentTests
     {
         await using var context = CreateDbContext();
 
-        var course = new Course { Id = Guid.NewGuid(), Code = "PRN231", Name = "Cross-Platform", IsActive = true };
-        var structure = new ExamStructure { Id = Guid.NewGuid(), CourseId = course.Id, Name = "Structure 1", IsActive = true };
+        var semester = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = new DateOnly(2026, 12, 31), IsActive = true };
+        var course = new Course { Id = Guid.NewGuid(), Code = "PRN231", Name = "Cross-Platform", SemesterId = semester.Id, IsActive = true };
+        var structure = new ExamStructure { Id = Guid.NewGuid(), CourseId = course.Id, Name = "Structure 1", StructureKind = ExamStructureKind.Official, IsActive = true };
         var head = new User { Id = Guid.NewGuid(), Email = "officer@fe.edu.vn", FullName = "Khảo thí", Role = UserRole.ExaminationOfficer, IsActive = true };
         var student1 = new User { Id = Guid.NewGuid(), Email = "sv1@fe.edu.vn", FullName = "Sinh viên 1", StudentCode = "SE180001", Role = UserRole.Student, IsActive = true };
         var student2 = new User { Id = Guid.NewGuid(), Email = "sv2@fe.edu.vn", FullName = "Sinh viên 2", StudentCode = "SE180002", Role = UserRole.Student, IsActive = true };
@@ -50,6 +51,7 @@ public class NonDuplicateExamSetAssignmentTests
         var session = new OfficialExamSession
         {
             Id = Guid.NewGuid(),
+            SemesterId = semester.Id,
             CourseId = course.Id,
             ExamStructureId = structure.Id,
             Title = "Kỳ thi PRN231",
@@ -70,15 +72,19 @@ public class NonDuplicateExamSetAssignmentTests
             Status = "scheduled"
         };
 
-        var set1 = new ExamSet { Id = Guid.NewGuid(), CourseId = course.Id, StructureId = structure.Id, SetCode = "PRN231-SET01", Status = ExamSetStatus.HandedOver, SessionId = session.Id, IsActive = true };
-        var set2 = new ExamSet { Id = Guid.NewGuid(), CourseId = course.Id, StructureId = structure.Id, SetCode = "PRN231-SET02", Status = ExamSetStatus.HandedOver, SessionId = session.Id, IsActive = true };
+        var set1 = new ExamSet { Id = Guid.NewGuid(), CourseId = course.Id, StructureId = structure.Id, SetCode = "PRN231-SET01", Status = ExamSetStatus.Official, IsActive = true };
+        var set2 = new ExamSet { Id = Guid.NewGuid(), CourseId = course.Id, StructureId = structure.Id, SetCode = "PRN231-SET02", Status = ExamSetStatus.Official, IsActive = true };
+        var sessionSet1 = new OfficialExamSessionSet { Id = Guid.NewGuid(), SessionId = session.Id, SemesterId = semester.Id, CourseId = course.Id, ExamSetId = set1.Id, StructureId = structure.Id, SourceType = SessionSetSourceType.FromBank, HandedOverBy = head.Id, HandedOverAt = DateTime.UtcNow.AddMinutes(-2) };
+        var sessionSet2 = new OfficialExamSessionSet { Id = Guid.NewGuid(), SessionId = session.Id, SemesterId = semester.Id, CourseId = course.Id, ExamSetId = set2.Id, StructureId = structure.Id, SourceType = SessionSetSourceType.FromBank, HandedOverBy = head.Id, HandedOverAt = DateTime.UtcNow.AddMinutes(-1) };
 
+        context.Semesters.Add(semester);
         context.Courses.Add(course);
         context.ExamStructures.Add(structure);
         context.Users.AddRange(head, student1, student2);
         context.OfficialExamSessions.Add(session);
         context.RealExamSessionShifts.Add(shift);
         context.ExamSets.AddRange(set1, set2);
+        context.OfficialExamSessionSets.AddRange(sessionSet1, sessionSet2);
         await context.SaveChangesAsync();
 
         var handler = new AssignExamTicketCommandHandler(context, new AssignExamTicketCommandValidator());
@@ -90,7 +96,7 @@ public class NonDuplicateExamSetAssignmentTests
         result1.IsSuccess.Should().BeTrue();
         var ticket1 = await context.StudentExamTickets.FindAsync(result1.Value.Id);
         ticket1.Should().NotBeNull();
-        ticket1!.ExamSetId.Should().NotBeNull();
+        ticket1!.SessionSetId.Should().NotBeNull();
 
         // Assign ticket 2 for student 2 at Seat 2 in same shift
         var command2 = new AssignExamTicketCommand(head.Id, shift.Id, student2.Id, 2, "192.168.1.102");
@@ -99,10 +105,13 @@ public class NonDuplicateExamSetAssignmentTests
         result2.IsSuccess.Should().BeTrue();
         var ticket2 = await context.StudentExamTickets.FindAsync(result2.Value.Id);
         ticket2.Should().NotBeNull();
-        ticket2!.ExamSetId.Should().NotBeNull();
+        ticket2!.SessionSetId.Should().NotBeNull();
 
-        // Bất biến: ticket1 và ticket2 phải có ExamSetId khác nhau trong cùng ca thi
-        ticket1.ExamSetId!.Value.Should().NotBe(ticket2.ExamSetId!.Value, "Trong cùng 1 ca thi, hai thí sinh không được dùng chung một bộ đề");
+        // Bất biến: ticket1 và ticket2 phải có SessionSetId / ExamSetId khác nhau trong cùng ca thi
+        ticket1.SessionSetId!.Value.Should().NotBe(ticket2.SessionSetId!.Value, "Trong cùng 1 ca thi, hai thí sinh không được dùng chung một bộ đề");
+        result1.Value.ExamSetId.Should().NotBeNull();
+        result2.Value.ExamSetId.Should().NotBeNull();
+        result1.Value.ExamSetId!.Value.Should().NotBe(result2.Value.ExamSetId!.Value);
     }
 
     [Fact(DisplayName = "SET-ASSIGN-03: Hai ca thi khác nhau có thể sử dụng lại cùng một bộ đề")]
@@ -110,25 +119,29 @@ public class NonDuplicateExamSetAssignmentTests
     {
         await using var context = CreateDbContext();
 
-        var course = new Course { Id = Guid.NewGuid(), Code = "CSD201", Name = "Algorithms", IsActive = true };
-        var structure = new ExamStructure { Id = Guid.NewGuid(), CourseId = course.Id, Name = "Structure 1", IsActive = true };
+        var semester = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = new DateOnly(2026, 12, 31), IsActive = true };
+        var course = new Course { Id = Guid.NewGuid(), Code = "CSD201", Name = "Algorithms", SemesterId = semester.Id, IsActive = true };
+        var structure = new ExamStructure { Id = Guid.NewGuid(), CourseId = course.Id, Name = "Structure 1", StructureKind = ExamStructureKind.Official, IsActive = true };
         var head = new User { Id = Guid.NewGuid(), Email = "officer@fe.edu.vn", FullName = "Khảo thí", Role = UserRole.ExaminationOfficer, IsActive = true };
         var student1 = new User { Id = Guid.NewGuid(), Email = "sv1@fe.edu.vn", FullName = "Sinh viên 1", StudentCode = "SE180001", Role = UserRole.Student, IsActive = true };
         var student2 = new User { Id = Guid.NewGuid(), Email = "sv2@fe.edu.vn", FullName = "Sinh viên 2", StudentCode = "SE180002", Role = UserRole.Student, IsActive = true };
 
-        var session = new OfficialExamSession { Id = Guid.NewGuid(), CourseId = course.Id, ExamStructureId = structure.Id, Title = "Kỳ thi CSD201", ExamDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(2)), Status = "scheduled", CreatedBy = head.Id };
+        var session = new OfficialExamSession { Id = Guid.NewGuid(), SemesterId = semester.Id, CourseId = course.Id, ExamStructureId = structure.Id, Title = "Kỳ thi CSD201", ExamDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(2)), Status = "scheduled", CreatedBy = head.Id };
 
         var shift1 = new RealExamSessionShift { Id = Guid.NewGuid(), SessionId = session.Id, ShiftName = "Ca Sáng", RoomLab = "AL-L201", StartTime = DateTime.UtcNow.AddHours(1), EndTime = DateTime.UtcNow.AddHours(3), ProctorUserId = head.Id, Status = "scheduled" };
         var shift2 = new RealExamSessionShift { Id = Guid.NewGuid(), SessionId = session.Id, ShiftName = "Ca Chiều", RoomLab = "AL-L201", StartTime = DateTime.UtcNow.AddHours(5), EndTime = DateTime.UtcNow.AddHours(7), ProctorUserId = head.Id, Status = "scheduled" };
 
-        var singleSet = new ExamSet { Id = Guid.NewGuid(), CourseId = course.Id, StructureId = structure.Id, SetCode = "CSD201-SET01", Status = ExamSetStatus.HandedOver, SessionId = session.Id, IsActive = true };
+        var singleSet = new ExamSet { Id = Guid.NewGuid(), CourseId = course.Id, StructureId = structure.Id, SetCode = "CSD201-SET01", Status = ExamSetStatus.Official, IsActive = true };
+        var singleSessionSet = new OfficialExamSessionSet { Id = Guid.NewGuid(), SessionId = session.Id, SemesterId = semester.Id, CourseId = course.Id, ExamSetId = singleSet.Id, StructureId = structure.Id, SourceType = SessionSetSourceType.FromBank, HandedOverBy = head.Id, HandedOverAt = DateTime.UtcNow };
 
+        context.Semesters.Add(semester);
         context.Courses.Add(course);
         context.ExamStructures.Add(structure);
         context.Users.AddRange(head, student1, student2);
         context.OfficialExamSessions.Add(session);
         context.RealExamSessionShifts.AddRange(shift1, shift2);
         context.ExamSets.Add(singleSet);
+        context.OfficialExamSessionSets.Add(singleSessionSet);
         await context.SaveChangesAsync();
 
         var handler = new AssignExamTicketCommandHandler(context, new AssignExamTicketCommandValidator());
@@ -142,7 +155,9 @@ public class NonDuplicateExamSetAssignmentTests
         var ticket1 = await context.StudentExamTickets.FindAsync(res1.Value.Id);
         var ticket2 = await context.StudentExamTickets.FindAsync(res2.Value.Id);
 
-        ticket1!.ExamSetId.Should().Be(singleSet.Id);
-        ticket2!.ExamSetId.Should().Be(singleSet.Id);
+        ticket1!.SessionSetId.Should().Be(singleSessionSet.Id);
+        ticket2!.SessionSetId.Should().Be(singleSessionSet.Id);
+        res1.Value.ExamSetId.Should().Be(singleSet.Id);
+        res2.Value.ExamSetId.Should().Be(singleSet.Id);
     }
 }

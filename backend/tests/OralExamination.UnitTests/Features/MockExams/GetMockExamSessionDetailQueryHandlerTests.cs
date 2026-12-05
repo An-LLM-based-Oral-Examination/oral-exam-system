@@ -58,7 +58,6 @@ public class GetMockExamSessionDetailQueryHandlerTests
             Id = Guid.NewGuid(),
             StudentId = studentId,
             CourseId = course.Id,
-            ExamSetId = Guid.NewGuid(),
             StartedAt = DateTime.UtcNow.AddMinutes(-30),
             ExpiresAt = DateTime.UtcNow,
             SubmittedAt = DateTime.UtcNow.AddMinutes(-2),
@@ -145,7 +144,6 @@ public class GetMockExamSessionDetailQueryHandlerTests
             Id = Guid.NewGuid(),
             StudentId = ownerId,
             CourseId = course.Id,
-            ExamSetId = Guid.NewGuid(),
             Status = "graded"
         };
         context.MockExamSessions.Add(session);
@@ -205,7 +203,6 @@ public class GetMockExamSessionDetailQueryHandlerTests
             Id = Guid.NewGuid(),
             StudentId = studentId,
             CourseId = course.Id,
-            ExamSetId = null,
             StartedAt = DateTime.UtcNow.AddMinutes(-10),
             ExpiresAt = DateTime.UtcNow.AddMinutes(5),
             SubmittedAt = DateTime.UtcNow,

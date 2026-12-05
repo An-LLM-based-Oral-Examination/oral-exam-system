@@ -17,7 +17,7 @@ export const ROUTE_PATHS = {
   examinationOfficer: {
     dashboard: '/examination-officer/dashboard',
     exams: '/examination-officer/exams',
-    tickets: '/examination-officer/tickets/assign',
+    tickets: '/examination-officer/exams',
     monitor: '/examination-officer/monitor',
     grades: '/examination-officer/grades',
     appeals: '/examination-officer/appeals',

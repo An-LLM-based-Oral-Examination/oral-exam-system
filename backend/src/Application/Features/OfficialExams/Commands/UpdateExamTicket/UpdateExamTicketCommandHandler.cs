@@ -1,0 +1,428 @@
+using System;
+using System.Linq;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+using MediatR;
+using Microsoft.EntityFrameworkCore;
+using OralExamination.Application.Common.Interfaces;
+using OralExamination.Application.Common.Models;
+using OralExamination.Application.Features.OfficialExams.Commands.AssignExamTicket;
+using OralExamination.Application.Features.OfficialExams.DTOs;
+using OralExamination.Domain.Entities;
+using OralExamination.Domain.Enums;
+
+namespace OralExamination.Application.Features.OfficialExams.Commands.UpdateExamTicket;
+
+public sealed class UpdateExamTicketCommandHandler : IRequestHandler<UpdateExamTicketCommand, Result<ExamTicketResponse>>
+{
+    private readonly IApplicationDbContext _context;
+    private readonly TimeProvider _clock;
+
+    public UpdateExamTicketCommandHandler(
+        IApplicationDbContext context,
+        TimeProvider? clock = null)
+    {
+        _context = context;
+        _clock = clock ?? TimeProvider.System;
+    }
+
+    public async Task<Result<ExamTicketResponse>> Handle(
+        UpdateExamTicketCommand request,
+        CancellationToken cancellationToken)
+    {
+        if (!await OfficialExamAuthorization.IsActiveClaimedActorAsync(
+                _context,
+                request.ActorUserId,
+                request.ActorRole,
+                UserRole.ExaminationOfficer,
+                cancellationToken))
+        {
+            return Result<ExamTicketResponse>.Failure($"FORBIDDEN: {OfficialExamErrors.Forbidden}");
+        }
+
+        if (request.TicketId == Guid.Empty)
+        {
+            return Result<ExamTicketResponse>.Failure($"NOT_FOUND: {OfficialExamErrors.TicketNotFound}");
+        }
+
+        if (request.TargetShiftId.HasValue && request.TargetShiftId.Value == Guid.Empty)
+        {
+            return Result<ExamTicketResponse>.Failure("VALIDATION: Mã phòng thi đích không hợp lệ.");
+        }
+
+        if (!request.TargetShiftId.HasValue && !request.SeatNumber.HasValue)
+        {
+            return Result<ExamTicketResponse>.Failure(
+                "VALIDATION: Vui lòng nhập số ghế mới hoặc chọn phòng đích cần chuyển.");
+        }
+
+        if (request.SeatNumber.HasValue && request.SeatNumber.Value < OfficialExamRules.MinSeat)
+        {
+            return Result<ExamTicketResponse>.Failure(
+                $"VALIDATION: Số ghế phải lớn hơn hoặc bằng {OfficialExamRules.MinSeat}.");
+        }
+
+        var sessionId = await _context.StudentExamTickets
+            .AsNoTracking()
+            .Where(t => t.Id == request.TicketId)
+            .Select(t => (Guid?)t.Shift.SessionId)
+            .FirstOrDefaultAsync(cancellationToken);
+
+        if (!sessionId.HasValue || sessionId.Value == Guid.Empty)
+        {
+            return Result<ExamTicketResponse>.Failure($"NOT_FOUND: {OfficialExamErrors.TicketNotFound}");
+        }
+
+        try
+        {
+            return await _context.ExecuteOfficialSessionAllocationAsync(
+                sessionId.Value,
+                ct => HandleSessionLockedAsync(request, sessionId.Value, ct),
+                cancellationToken);
+        }
+        catch (DbUpdateException)
+        {
+            if (_context is DbContext dbContext)
+            {
+                dbContext.ChangeTracker.Clear();
+            }
+
+            return Result<ExamTicketResponse>.Failure(
+                "CONFLICT: Vị trí ghế hoặc phòng thi vừa được cập nhật đồng thời. Vui lòng tải lại danh sách và thử lại.");
+        }
+    }
+
+    private async Task<Result<ExamTicketResponse>> HandleSessionLockedAsync(
+        UpdateExamTicketCommand request,
+        Guid lockedSessionId,
+        CancellationToken cancellationToken)
+    {
+        var currentShiftId = await _context.StudentExamTickets
+            .AsNoTracking()
+            .Where(t => t.Id == request.TicketId)
+            .Select(t => (Guid?)t.ShiftId)
+            .FirstOrDefaultAsync(cancellationToken);
+
+        if (!currentShiftId.HasValue || currentShiftId.Value == Guid.Empty)
+        {
+            return Result<ExamTicketResponse>.Failure($"NOT_FOUND: {OfficialExamErrors.TicketNotFound}");
+        }
+
+        var targetShiftId = request.TargetShiftId ?? currentShiftId.Value;
+        var isRoomChange = targetShiftId != currentShiftId.Value;
+
+        if (isRoomChange)
+        {
+            var targetSessionId = await _context.RealExamSessionShifts
+                .AsNoTracking()
+                .Where(s => s.Id == targetShiftId)
+                .Select(s => (Guid?)s.SessionId)
+                .FirstOrDefaultAsync(cancellationToken);
+
+            if (!targetSessionId.HasValue)
+            {
+                return Result<ExamTicketResponse>.Failure($"NOT_FOUND: {OfficialExamErrors.ShiftNotFound}");
+            }
+
+            if (targetSessionId.Value != lockedSessionId)
+            {
+                return Result<ExamTicketResponse>.Failure(
+                    "CONFLICT: Chỉ được chuyển thí sinh giữa các phòng trong cùng đợt thi.");
+            }
+        }
+
+        // Khóa thêm hàng ca thi + toàn bộ vé thi trong phòng nguồn/đích theo thứ tự Guid tăng dần
+        // (tái sử dụng transaction đang mở của ExecuteOfficialSessionAllocationAsync) để đồng bộ hoàn toàn
+        // với PublishExamShift, UpdateExamShift, DistributeShiftTickets, DeleteExamTicket và CheckInExamTicket.
+        if (!isRoomChange)
+        {
+            return await _context.ExecuteShiftMutationAsync(
+                currentShiftId.Value,
+                isOfficial: true,
+                ct => HandleFullyLockedAsync(request, lockedSessionId, targetShiftId, ct),
+                cancellationToken);
+        }
+
+        var firstShiftId = currentShiftId.Value.CompareTo(targetShiftId) <= 0 ? currentShiftId.Value : targetShiftId;
+        var secondShiftId = firstShiftId == currentShiftId.Value ? targetShiftId : currentShiftId.Value;
+
+        return await _context.ExecuteShiftMutationAsync(
+            firstShiftId,
+            isOfficial: true,
+            ct1 => _context.ExecuteShiftMutationAsync(
+                secondShiftId,
+                isOfficial: true,
+                ct2 => HandleFullyLockedAsync(request, lockedSessionId, targetShiftId, ct2),
+                ct1),
+            cancellationToken);
+    }
+
+    private async Task<Result<ExamTicketResponse>> HandleFullyLockedAsync(
+        UpdateExamTicketCommand request,
+        Guid lockedSessionId,
+        Guid targetShiftId,
+        CancellationToken cancellationToken)
+    {
+        var nowUtc = _clock.GetUtcNow().UtcDateTime;
+
+        var ticket = await _context.StudentExamTickets
+            .Include(t => t.LecturerAudit)
+            .Include(t => t.SessionSet)
+                .ThenInclude(ss => ss!.ExamSet)
+            .FirstOrDefaultAsync(t => t.Id == request.TicketId, cancellationToken);
+
+        if (ticket is null)
+        {
+            return Result<ExamTicketResponse>.Failure($"NOT_FOUND: {OfficialExamErrors.TicketNotFound}");
+        }
+
+        if (ticket.IsLocked
+            || ticket.GradesPublishedAt.HasValue
+            || ticket.Status is ExamTicketStatus.Published or ExamTicketStatus.Locked)
+        {
+            return Result<ExamTicketResponse>.Failure("LOCKED: Vé thi đã bị khóa hoặc đã công bố điểm, không thể chỉnh sửa.");
+        }
+
+        var sourceShift = await _context.RealExamSessionShifts
+            .AsNoTracking()
+            .FirstOrDefaultAsync(s => s.Id == ticket.ShiftId, cancellationToken);
+        if (sourceShift is null)
+        {
+            return Result<ExamTicketResponse>.Failure($"NOT_FOUND: {OfficialExamErrors.ShiftNotFound}");
+        }
+
+        if (sourceShift.SessionId != lockedSessionId)
+        {
+            return Result<ExamTicketResponse>.Failure(
+                "CONFLICT: Vé thi vừa thay đổi đợt thi đồng thời. Vui lòng tải lại và thử lại.");
+        }
+
+        var session = await _context.OfficialExamSessions
+            .AsNoTracking()
+            .FirstOrDefaultAsync(s => s.Id == sourceShift.SessionId, cancellationToken);
+        if (session is null)
+        {
+            return Result<ExamTicketResponse>.Failure($"NOT_FOUND: {OfficialExamErrors.SessionNotFound}");
+        }
+
+        if (string.Equals(session.Status, "concluded", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(session.Status, "cancelled", StringComparison.OrdinalIgnoreCase))
+        {
+            return Result<ExamTicketResponse>.Failure(
+                "CONFLICT: Đợt thi đã kết thúc hoặc đã hủy, không thể đổi ghế hoặc chuyển phòng.");
+        }
+
+        if (sourceShift.IsExamPublished
+            || sourceShift.PublishedAt.HasValue
+            || !string.Equals(sourceShift.Status, ExamShiftWindow.Scheduled, StringComparison.OrdinalIgnoreCase)
+            || sourceShift.StartTime <= nowUtc)
+        {
+            return Result<ExamTicketResponse>.Failure(
+                "CONFLICT: Phòng thi hiện tại đã mở đề, đã tới giờ bắt đầu hoặc không còn ở trạng thái chưa mở ca, không thể đổi ghế hoặc chuyển phòng.");
+        }
+
+        if (!string.Equals(ticket.Status, ExamTicketStatus.Scheduled, StringComparison.OrdinalIgnoreCase)
+            || !string.IsNullOrWhiteSpace(ticket.DeviceId)
+            || ticket.DeviceLockedAt.HasValue
+            || !string.IsNullOrWhiteSpace(ticket.DeviceSessionTokenHash)
+            || ticket.DeviceUnlockCount > 0
+            || ticket.SubmittedAt.HasValue
+            || ticket.AudioObjectKey != null
+            || ticket.AudioR2Url != null
+            || ticket.AudioHashSha256 != null
+            || ticket.AudioVerifiedAt.HasValue
+            || ticket.LecturerAudit != null)
+        {
+            return Result<ExamTicketResponse>.Failure(
+                "CONFLICT: Vé thi đã được điểm danh, gắn thiết bị, nộp bài hoặc hậu kiểm, không thể chỉnh sửa.");
+        }
+
+        if (await _context.ExamQuestionSubmissions.AsNoTracking().AnyAsync(s => s.TicketId == ticket.Id, cancellationToken))
+        {
+            return Result<ExamTicketResponse>.Failure("CONFLICT: Vé thi đã có dữ liệu bài nộp câu hỏi, không thể chỉnh sửa.");
+        }
+
+        if (await _context.ExamAntiCheatLogs.AsNoTracking().AnyAsync(l => l.TicketId == ticket.Id, cancellationToken))
+        {
+            return Result<ExamTicketResponse>.Failure("CONFLICT: Vé thi đã có nhật ký giám sát an ninh, không thể chỉnh sửa.");
+        }
+
+        if (await _context.AppealRequests.AsNoTracking().AnyAsync(a => a.TicketId == ticket.Id, cancellationToken))
+        {
+            return Result<ExamTicketResponse>.Failure("CONFLICT: Vé thi đã có đơn phúc khảo liên quan, không thể chỉnh sửa.");
+        }
+
+        if (await ShiftMutationGuard.HasInProgressAttendanceHistoryAsync(_context, ticket.Id, cancellationToken))
+        {
+            return Result<ExamTicketResponse>.Failure("CONFLICT: Vé thi đã từng được điểm danh vào thi, không thể chỉnh sửa.");
+        }
+
+        var isRoomChange = targetShiftId != sourceShift.Id;
+        RealExamSessionShift targetShift;
+        if (isRoomChange)
+        {
+            var loadedTarget = await _context.RealExamSessionShifts
+                .AsNoTracking()
+                .Include(s => s.Session)
+                .FirstOrDefaultAsync(s => s.Id == targetShiftId, cancellationToken);
+
+            if (loadedTarget is null)
+            {
+                return Result<ExamTicketResponse>.Failure($"NOT_FOUND: {OfficialExamErrors.ShiftNotFound}");
+            }
+
+            if (loadedTarget.SessionId != sourceShift.SessionId)
+            {
+                return Result<ExamTicketResponse>.Failure(
+                    "CONFLICT: Chỉ được chuyển thí sinh giữa các phòng trong cùng đợt thi.");
+            }
+
+            if (loadedTarget.IsExamPublished
+                || loadedTarget.PublishedAt.HasValue
+                || !string.Equals(loadedTarget.Status, ExamShiftWindow.Scheduled, StringComparison.OrdinalIgnoreCase)
+                || loadedTarget.StartTime <= nowUtc)
+            {
+                return Result<ExamTicketResponse>.Failure(
+                    "CONFLICT: Phòng thi đích đã mở đề, đã tới giờ bắt đầu hoặc không còn ở trạng thái chưa mở ca, không thể chuyển thí sinh sang.");
+            }
+
+            var targetHasDuplicateStudent = await _context.StudentExamTickets
+                .AsNoTracking()
+                .AnyAsync(t => t.ShiftId == loadedTarget.Id && t.StudentId == ticket.StudentId && t.Id != ticket.Id, cancellationToken);
+            if (targetHasDuplicateStudent)
+            {
+                return Result<ExamTicketResponse>.Failure(
+                    $"CONFLICT: Sinh viên đã có vé thi tại phòng {loadedTarget.RoomLab}.");
+            }
+
+            targetShift = loadedTarget;
+        }
+        else
+        {
+            targetShift = sourceShift;
+        }
+
+        var occupiedSeatsInTarget = await _context.StudentExamTickets
+            .AsNoTracking()
+            .Where(t => t.ShiftId == targetShift.Id && t.Id != ticket.Id)
+            .Select(t => t.SeatNumber)
+            .ToListAsync(cancellationToken);
+
+        if (isRoomChange && occupiedSeatsInTarget.Count >= targetShift.MaxSeats)
+        {
+            return Result<ExamTicketResponse>.Failure(
+                $"CONFLICT: Phòng {targetShift.RoomLab} đã đủ sức chứa tối đa ({targetShift.MaxSeats} ghế).");
+        }
+
+        int resolvedSeatNumber;
+        if (request.SeatNumber.HasValue)
+        {
+            resolvedSeatNumber = request.SeatNumber.Value;
+            if (resolvedSeatNumber < OfficialExamRules.MinSeat || resolvedSeatNumber > targetShift.MaxSeats)
+            {
+                return Result<ExamTicketResponse>.Failure(
+                    $"VALIDATION: Số ghế phải nằm trong khoảng {OfficialExamRules.MinSeat} đến {targetShift.MaxSeats} của phòng {targetShift.RoomLab}.");
+            }
+
+            if (occupiedSeatsInTarget.Contains(resolvedSeatNumber))
+            {
+                return Result<ExamTicketResponse>.Failure(
+                    $"CONFLICT: Số ghế #{resolvedSeatNumber} tại phòng {targetShift.RoomLab} đã có thí sinh khác.");
+            }
+        }
+        else if (isRoomChange)
+        {
+            var occupiedSet = occupiedSeatsInTarget.ToHashSet();
+            resolvedSeatNumber = 0;
+            for (var candidateSeat = OfficialExamRules.MinSeat; candidateSeat <= targetShift.MaxSeats; candidateSeat++)
+            {
+                if (!occupiedSet.Contains(candidateSeat))
+                {
+                    resolvedSeatNumber = candidateSeat;
+                    break;
+                }
+            }
+
+            if (resolvedSeatNumber == 0)
+            {
+                return Result<ExamTicketResponse>.Failure(
+                    $"CONFLICT: Phòng {targetShift.RoomLab} không còn ghế trống.");
+            }
+        }
+        else
+        {
+            return Result<ExamTicketResponse>.Failure(
+                "VALIDATION: Vui lòng nhập số ghế mới hoặc chọn phòng đích cần chuyển.");
+        }
+
+        if (!isRoomChange && resolvedSeatNumber == ticket.SeatNumber)
+        {
+            return Result<ExamTicketResponse>.Success(
+                AssignExamTicketCommandHandler.ToResponse(ticket));
+        }
+
+        var oldValues = JsonSerializer.Serialize(new
+        {
+            ticket.ShiftId,
+            RoomLab = sourceShift.RoomLab,
+            ticket.SeatNumber,
+            ticket.SessionSetId
+        });
+
+        Guid? resolvedSessionSetId = ticket.SessionSetId;
+        Guid? resolvedExamSetId = ticket.SessionSet?.ExamSetId;
+        string? resolvedExamSetCode = ticket.SessionSet?.ExamSet?.SetCode;
+
+        if (isRoomChange && ticket.SessionSetId.HasValue)
+        {
+            var sessionSetConflictsInTarget = await _context.StudentExamTickets
+                .AsNoTracking()
+                .AnyAsync(
+                    t => t.ShiftId == targetShift.Id
+                        && t.Id != ticket.Id
+                        && t.SessionSetId == ticket.SessionSetId.Value,
+                    cancellationToken);
+
+            if (sessionSetConflictsInTarget)
+            {
+                var replacement = await AssignExamTicketCommandHandler.TryResolveHandedOverSessionSetAsync(
+                    _context,
+                    targetShift,
+                    cancellationToken);
+                resolvedSessionSetId = replacement?.Id;
+                resolvedExamSetId = replacement?.ExamSetId;
+                resolvedExamSetCode = replacement?.ExamSet?.SetCode;
+            }
+        }
+
+        ticket.ShiftId = targetShift.Id;
+        ticket.SeatNumber = resolvedSeatNumber;
+        ticket.SessionSetId = resolvedSessionSetId;
+
+        var newValues = JsonSerializer.Serialize(new
+        {
+            ticket.ShiftId,
+            RoomLab = targetShift.RoomLab,
+            ticket.SeatNumber,
+            ticket.SessionSetId
+        });
+
+        _context.AuditLogs.Add(new AuditLog
+        {
+            Id = Guid.NewGuid(),
+            UserId = request.ActorUserId,
+            Action = "OFFICIAL_EXAM_TICKET_UPDATED",
+            EntityName = "student_exam_tickets",
+            EntityId = ticket.Id,
+            OldValues = oldValues,
+            NewValues = newValues,
+            CreatedAt = nowUtc
+        });
+
+        await _context.SaveChangesAsync(cancellationToken);
+
+        return Result<ExamTicketResponse>.Success(
+            AssignExamTicketCommandHandler.ToResponse(ticket, resolvedExamSetId, resolvedExamSetCode));
+    }
+}

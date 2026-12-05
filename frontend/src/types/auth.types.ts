@@ -43,6 +43,7 @@ export interface CurrentUserResponse {
   role: UserRole
   isActive: boolean
   mustChangePassword: boolean
+  createdAt?: string | null
 }
 
 /**

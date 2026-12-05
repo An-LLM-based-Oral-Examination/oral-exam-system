@@ -56,6 +56,26 @@ export interface StartListeningOptions {
 
 const RECONNECTED_BANNER_MS = 4_500
 
+const SPEECH_RECOGNITION_ERROR_MESSAGES: Record<string, string> = {
+  'no-speech': 'Không nghe thấy giọng nói. Vui lòng nói gần micro hơn rồi thử lại.',
+  aborted: 'Phiên nhận diện giọng nói đã bị hủy.',
+  'audio-capture': 'Không thu được tín hiệu từ micro. Vui lòng kiểm tra kết nối micro và thử lại.',
+  network: 'Lỗi kết nối mạng khi nhận diện giọng nói. Vui lòng kiểm tra mạng và thử lại.',
+  'not-allowed': 'Trình duyệt chưa được cấp quyền sử dụng micro. Vui lòng cho phép quyền micro rồi thử lại.',
+  'service-not-allowed':
+    'Trình duyệt hoặc thiết bị đang chặn dịch vụ nhận diện giọng nói. Vui lòng kiểm tra cài đặt quyền micro.',
+  'bad-grammar': 'Không thể xử lý cấu hình nhận diện giọng nói. Vui lòng thử lại.',
+  'language-not-supported': 'Trình duyệt chưa hỗ trợ ngôn ngữ nhận diện giọng nói hiện tại.',
+}
+
+export function formatSpeechRecognitionError(code?: string | null): string {
+  const normalized = (code ?? '').trim().toLowerCase()
+  return (
+    SPEECH_RECOGNITION_ERROR_MESSAGES[normalized] ??
+    'Không thể nhận diện giọng nói lúc này. Vui lòng thử lại hoặc nhập trực tiếp vào ô văn bản.'
+  )
+}
+
 /**
  * Web Speech API Hook for Text-to-Speech (TTS) and Speech-to-Text (STT)
  * Hỗ trợ giữ nguyên câu trả lời đã nói và tự động nối tiếp khi cắm lại tai nghe.
@@ -189,11 +209,14 @@ export function useSpeechRecognition() {
 
         currentRecognition.onresult = (event) => {
           if (recognitionRef.current !== currentRecognition) return
-          let currentSegment = ''
+          const segments: string[] = []
           for (let i = 0; i < event.results.length; i += 1) {
-            currentSegment += event.results[i][0].transcript
+            const segmentText = event.results[i]?.[0]?.transcript?.trim()
+            if (segmentText) {
+              segments.push(segmentText)
+            }
           }
-          const cleanSegment = currentSegment.trim()
+          const cleanSegment = segments.join(' ').replace(/\s+/g, ' ').trim()
           const prefix = committedPrefixRef.current
           const merged =
             prefix && cleanSegment ? `${prefix} ${cleanSegment}`.trim() : cleanSegment || prefix
@@ -204,26 +227,27 @@ export function useSpeechRecognition() {
         currentRecognition.onerror = (event) => {
           if (recognitionRef.current !== currentRecognition) return
           const code = event.error
+          const localizedError = formatSpeechRecognitionError(code)
           if (code === 'audio-capture') {
             committedPrefixRef.current = transcriptRef.current.trim()
             waitingForDeviceReconnectRef.current = true
             setIsListening(false)
             setConnectionState('disconnected')
             setMicIssue(null)
-            setError(null)
+            setError(localizedError)
             return
           }
 
           if (code === 'not-allowed' || code === 'service-not-allowed') {
             waitingForDeviceReconnectRef.current = false
             setMicIssue('permission_denied')
-            setError(code)
+            setError(localizedError)
             setIsListening(false)
             setConnectionState('idle')
             return
           }
 
-          setError(code)
+          setError(localizedError)
           setIsListening(false)
         }
 

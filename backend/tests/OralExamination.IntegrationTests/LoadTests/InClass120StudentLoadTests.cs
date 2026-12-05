@@ -7,6 +7,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
 using Npgsql;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
@@ -41,6 +42,9 @@ public sealed class InClass120StudentLoadTests(PostgresFixture fixture, ITestOut
         // ----------------------------------------------------------------------
         await using var database = await fixture.CreateDatabaseAsync();
         var pooledConnectionString = CreatePooledConnectionString(database.ConnectionString);
+        await using var dataSource = NpgsqlDataSource.Create(pooledConnectionString);
+        var sharedOptions = CreateContextOptions(dataSource);
+        var contextFactory = new PooledDbContextFactory<OralExamDbContext>(sharedOptions, poolSize: 128);
 
         var seedData = await SeedLoadTestEnvironmentAsync(database);
         var recordingQueue = new RecordingQueue();
@@ -58,7 +62,7 @@ public sealed class InClass120StudentLoadTests(PostgresFixture fixture, ITestOut
         // This benchmark measures steady-state throughput, not the first request's EF/JIT startup.
         // Exercise the real insert/commit/enqueue path on a separate shift and report its cold cost.
         // Do not use an idempotent resubmit as warmup: it skips the mutation being measured.
-        await WarmUpRequestPathsAsync(database, pooledConnectionString, seedData.StudentShiftPairs[0], testCts.Token);
+        await WarmUpRequestPathsAsync(database, contextFactory, seedData.StudentShiftPairs[0], testCts.Token);
 
         // ----------------------------------------------------------------------
         // Flow 1: 120 Concurrent Joins (40 students per shift across 3 shifts)
@@ -71,7 +75,7 @@ public sealed class InClass120StudentLoadTests(PostgresFixture fixture, ITestOut
 
         var joinTasks = seedData.StudentShiftPairs.Select(pair => Task.Run(async () =>
         {
-            await using var context = CreateContext(pooledConnectionString);
+            await using var context = await contextFactory.CreateDbContextAsync(testCts.Token);
             var handler = new EnterInClassShiftCommandHandler(
                 context,
                 new EnterInClassShiftCommandValidator(),
@@ -157,7 +161,7 @@ public sealed class InClass120StudentLoadTests(PostgresFixture fixture, ITestOut
         {
             var (shiftId, assignedQuestionId) = studentAssignments[pair.Student.Id];
 
-            await using var context = CreateContext(pooledConnectionString);
+            await using var context = await contextFactory.CreateDbContextAsync(testCts.Token);
             var handler = new SubmitInClassShiftAnswerCommandHandler(
                 context,
                 recordingQueue,
@@ -230,7 +234,7 @@ public sealed class InClass120StudentLoadTests(PostgresFixture fixture, ITestOut
             "steady-state Persist-First Submit p95 must remain under 500ms for all 120 concurrent new submissions");
     }
 
-    private async Task WarmUpRequestPathsAsync(TestDatabase database, string connectionString,
+    private async Task WarmUpRequestPathsAsync(TestDatabase database, IDbContextFactory<OralExamDbContext> contextFactory,
         StudentShiftPair pair, CancellationToken cancellationToken)
     {
         var secret = TotpPasswordHelper.GenerateSecretKey(32);
@@ -254,7 +258,7 @@ public sealed class InClass120StudentLoadTests(PostgresFixture fixture, ITestOut
 
         var warmupQueue = new RecordingQueue();
         Guid assignedQuestionId;
-        await using (var context = CreateContext(connectionString))
+        await using (var context = await contextFactory.CreateDbContextAsync(cancellationToken))
         {
             var handler = new EnterInClassShiftCommandHandler(context,
                 new EnterInClassShiftCommandValidator(), warmupQueue);
@@ -267,7 +271,7 @@ public sealed class InClass120StudentLoadTests(PostgresFixture fixture, ITestOut
             assignedQuestionId = result.Value.AssignedQuestionId!.Value;
             Log($"COLD JOIN (separate shift, not a load percentile): {stopwatch.Elapsed.TotalMilliseconds:F1} ms");
         }
-        await using (var context = CreateContext(connectionString))
+        await using (var context = await contextFactory.CreateDbContextAsync(cancellationToken))
         {
             var handler = new SubmitInClassShiftAnswerCommandHandler(context, warmupQueue,
                 new SubmitInClassShiftAnswerCommandValidator());
@@ -296,22 +300,29 @@ public sealed class InClass120StudentLoadTests(PostgresFixture fixture, ITestOut
 
     private static string CreatePooledConnectionString(string baseConnectionString)
     {
+        // PostgreSQL backend pool sized to host CPU capacity to avoid 80-process LWLock/context-switch collapse on 2-vCPU CI runners
+        // while still saturating higher-core production hosts.
+        var effectiveMaxPoolSize = Math.Clamp(Environment.ProcessorCount * 10, 20, 80);
         return new NpgsqlConnectionStringBuilder(baseConnectionString)
         {
             Pooling = true,
-            MinPoolSize = 5,
-            MaxPoolSize = 80,
+            MinPoolSize = Math.Min(20, effectiveMaxPoolSize),
+            MaxPoolSize = effectiveMaxPoolSize,
+            MaxAutoPrepare = 64,
+            AutoPrepareMinUsages = 2,
             ConnectionIdleLifetime = 15,
             ConnectionPruningInterval = 5
         }.ConnectionString;
     }
 
-    private static OralExamDbContext CreateContext(string connectionString)
+    private static readonly OneWayLockInterceptor SharedOneWayLockInterceptor = new();
+
+    private static DbContextOptions<OralExamDbContext> CreateContextOptions(NpgsqlDataSource dataSource)
     {
-        return new OralExamDbContext(new DbContextOptionsBuilder<OralExamDbContext>()
-            .UseNpgsql(connectionString, options => options.UseQuerySplittingBehavior(QuerySplittingBehavior.SplitQuery))
-            .AddInterceptors(new OneWayLockInterceptor())
-            .Options);
+        return new DbContextOptionsBuilder<OralExamDbContext>()
+            .UseNpgsql(dataSource, options => options.UseQuerySplittingBehavior(QuerySplittingBehavior.SplitQuery))
+            .AddInterceptors(SharedOneWayLockInterceptor)
+            .Options;
     }
 
     private static async Task<SeededEnvironment> SeedLoadTestEnvironmentAsync(TestDatabase database)

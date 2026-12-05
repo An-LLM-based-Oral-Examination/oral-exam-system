@@ -20,16 +20,7 @@ internal static class ShiftMutationGuard
         if (await context.ExamAntiCheatLogs.AnyAsync(log => log.ShiftId == shift.Id || tickets.Any(ticket => ticket.Id == log.TicketId), cancellationToken))
             return ShiftMutationErrors.HasAntiCheatLogs;
         if (deleting && await tickets.AnyAsync(cancellationToken)) return ShiftMutationErrors.HasTickets;
-        // Attendance may be reverted to Scheduled; retain the evidence that the ticket was used.
-        var inProgressStatus = "status=" + ExamTicketStatus.InProgress;
-        // Old/NewValues use a JSONB value converter. Filter by this shift's tickets in SQL,
-        // then inspect decoded strings; SQL LIKE on the JSONB column is not supported.
-        var attendanceHistory = await context.AuditLogs.AsNoTracking()
-            .Where(log => log.Action == "PROCTOR_ATTENDANCE_UPDATED"
-                && log.EntityName == "student_exam_tickets" && tickets.Any(ticket => ticket.Id == log.EntityId))
-            .Select(log => new { log.OldValues, log.NewValues }).ToListAsync(cancellationToken);
-        if (attendanceHistory.Any(log => log.OldValues == inProgressStatus
-                || (log.NewValues?.StartsWith(inProgressStatus + ";", StringComparison.Ordinal) ?? false)))
+        if (await HasInProgressAttendanceHistoryForTicketsAsync(context, tickets, cancellationToken))
             return ShiftMutationErrors.HasUsedTickets;
         if (await tickets.AnyAsync(ticket => ticket.Status != ExamTicketStatus.Scheduled || ticket.IsLocked
                 || ticket.SubmittedAt.HasValue || ticket.GradesPublishedAt.HasValue
@@ -39,4 +30,42 @@ internal static class ShiftMutationGuard
             return ShiftMutationErrors.HasUsedTickets;
         return null;
     }
+
+    public static async Task<bool> HasInProgressAttendanceHistoryAsync(
+        IApplicationDbContext context,
+        Guid ticketId,
+        CancellationToken cancellationToken)
+    {
+        var inProgressStatus = "status=" + ExamTicketStatus.InProgress;
+        // Old/NewValues use a JSONB value converter. Filter by ticket in SQL,
+        // then inspect decoded strings; SQL LIKE on the JSONB column is not supported.
+        var attendanceHistory = await context.AuditLogs.AsNoTracking()
+            .Where(log => log.Action == "PROCTOR_ATTENDANCE_UPDATED"
+                && log.EntityName == "student_exam_tickets"
+                && log.EntityId == ticketId)
+            .Select(log => new { log.OldValues, log.NewValues })
+            .ToListAsync(cancellationToken);
+
+        return attendanceHistory.Any(log => MatchesInProgressAttendance(log.OldValues, log.NewValues, inProgressStatus));
+    }
+
+    private static async Task<bool> HasInProgressAttendanceHistoryForTicketsAsync(
+        IApplicationDbContext context,
+        IQueryable<StudentExamTicket> tickets,
+        CancellationToken cancellationToken)
+    {
+        var inProgressStatus = "status=" + ExamTicketStatus.InProgress;
+        // Old/NewValues use a JSONB value converter. Filter by this shift's tickets in SQL,
+        // then inspect decoded strings; SQL LIKE on the JSONB column is not supported.
+        var attendanceHistory = await context.AuditLogs.AsNoTracking()
+            .Where(log => log.Action == "PROCTOR_ATTENDANCE_UPDATED"
+                && log.EntityName == "student_exam_tickets" && tickets.Any(ticket => ticket.Id == log.EntityId))
+            .Select(log => new { log.OldValues, log.NewValues }).ToListAsync(cancellationToken);
+        return attendanceHistory.Any(log => MatchesInProgressAttendance(log.OldValues, log.NewValues, inProgressStatus));
+    }
+
+    private static bool MatchesInProgressAttendance(string? oldValues, string? newValues, string inProgressStatus) =>
+        string.Equals(oldValues, inProgressStatus, StringComparison.Ordinal)
+        || string.Equals(newValues, inProgressStatus, StringComparison.Ordinal)
+        || (newValues?.StartsWith(inProgressStatus + ";", StringComparison.Ordinal) ?? false);
 }

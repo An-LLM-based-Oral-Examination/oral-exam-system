@@ -282,6 +282,13 @@ public class ReviewQuestionDecisionCommandHandlerTests
 
         result.IsSuccess.Should().BeFalse();
         result.Error.Should().Contain("Model Answer < 50 ký tự");
+
+        var unchangedQuestion = await context.ExamQuestions.FindAsync(question.Id);
+        unchangedQuestion.Should().NotBeNull();
+        unchangedQuestion!.ApprovalStatus.Should().Be(ApprovalStatus.SubmittedForReview);
+        unchangedQuestion.IsActive.Should().BeTrue();
+        unchangedQuestion.ApprovedBy.Should().BeNull();
+        unchangedQuestion.ApprovedAt.Should().BeNull();
     }
 
     [Fact(DisplayName = "7. HARD VERIFICATION GATE: Chặn phê duyệt (APPROVED) khi Barem Rubric lệch 10.00 điểm")]

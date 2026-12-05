@@ -236,6 +236,10 @@ public class ContractCompletenessTests
             Name = "Back-End .NET",
             Credits = 3,
             SemesterId = Guid.NewGuid(),
+            HasFollowUp = true,
+            MaxFollowUpQuestions = 2,
+            ExamInputMode = ExamInputMode.VoiceOnly,
+            TranscriptBufferSeconds = 60,
             IsActive = true
         };
         var head = new User
@@ -259,6 +263,15 @@ public class ContractCompletenessTests
         db.Courses.Add(course);
         db.CourseClos.Add(clo);
         db.Users.Add(head);
+        db.CourseQuestionTypes.Add(new CourseQuestionType
+        {
+            Id = Guid.NewGuid(),
+            CourseId = course.Id,
+            Code = "ORAL",
+            Name = "Vấn đáp chuẩn",
+            CreatedBy = head.Id,
+            IsActive = true
+        });
         course.DepartmentHeadUserId = head.Id;
         await db.SaveChangesAsync();
 
@@ -323,6 +336,10 @@ public class ContractCompletenessTests
             Name = "Back-End .NET",
             Credits = 3,
             SemesterId = Guid.NewGuid(),
+            HasFollowUp = true,
+            MaxFollowUpQuestions = 2,
+            ExamInputMode = ExamInputMode.VoiceOnly,
+            TranscriptBufferSeconds = 60,
             IsActive = true
         };
         var head = new User
@@ -383,13 +400,10 @@ public class ContractCompletenessTests
         {
             Id = Guid.NewGuid(),
             CourseId = course.Id,
+            SemesterId = course.SemesterId,
             ExamStructureId = createdStructure.Value.Id,
             Title = "Kỳ thi Cuối kỳ FA26",
             ExamDate = new DateOnly(2026, 11, 15),
-            HasFollowUp = true,
-            MaxFollowUpQuestions = 2,
-            ExamInputMode = ExamInputMode.VoiceOnly,
-            TranscriptBufferSeconds = 60,
             Status = "scheduled"
         };
         var shift = new RealExamSessionShift
@@ -493,6 +507,10 @@ public class ContractCompletenessTests
             Name = "Back-End .NET",
             Credits = 3,
             SemesterId = Guid.NewGuid(),
+            HasFollowUp = true,
+            MaxFollowUpQuestions = 2,
+            ExamInputMode = ExamInputMode.VoiceOnly,
+            TranscriptBufferSeconds = 60,
             IsActive = true
         };
         var lecturer = new User
@@ -1105,6 +1123,10 @@ public class ContractCompletenessTests
             Name = "Back-End .NET",
             Credits = 3,
             SemesterId = Guid.NewGuid(),
+            HasFollowUp = true,
+            MaxFollowUpQuestions = 2,
+            ExamInputMode = ExamInputMode.VoiceOnly,
+            TranscriptBufferSeconds = 60,
             IsActive = true
         };
         course.DepartmentHeadUserId = head.Id;

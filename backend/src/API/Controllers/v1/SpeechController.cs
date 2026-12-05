@@ -192,7 +192,7 @@ public class SpeechController : ControllerBase
             }
 
             var fileName = string.IsNullOrWhiteSpace(resolvedFile.FileName) ? "speech.webm" : resolvedFile.FileName;
-            var sanitizedVocabularyHint = SpeechVocabularyHintSanitizer.Sanitize(resolvedVocabularyHint);
+            var sanitizedVocabularyHint = SpeechVocabularyHintSanitizer.SanitizeForAsr(resolvedVocabularyHint);
             var command = new TranscribeSpeechCommand(
                 audioStream,
                 fileName,

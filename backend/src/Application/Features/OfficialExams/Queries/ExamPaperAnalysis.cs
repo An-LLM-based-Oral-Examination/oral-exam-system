@@ -2,8 +2,8 @@ using MediatR;
 using Microsoft.EntityFrameworkCore;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
-using OralExamination.Application.Features.OfficialExams.Common;
 using OralExamination.Application.Features.OfficialExams.Commands;
+using OralExamination.Application.Features.OfficialExams.Common;
 using OralExamination.Application.Features.OfficialExams.DTOs;
 using OralExamination.Domain.Enums;
 
@@ -18,12 +18,13 @@ public sealed class ExamPaperAnalysisQueryHandler(IApplicationDbContext db) : IR
     {
         if (!await OfficialExamAuthorization.IsActiveClaimedActorAsync(db, r.ActorId, r.ActorRole, UserRole.DepartmentHead, ct))
             return Result<object>.Failure(OfficialExamErrors.Forbidden);
+
         Guid courseId;
         if (r.Kind == "capacity")
         {
-            var session = await db.OfficialExamSessions.AsNoTracking().FirstOrDefaultAsync(x => x.Id == r.Id, ct);
-            if (session is null) return Result<object>.Failure("NOT_FOUND: Không tìm thấy kỳ thi.");
-            courseId = session.CourseId;
+            var sessionCheck = await db.OfficialExamSessions.AsNoTracking().FirstOrDefaultAsync(x => x.Id == r.Id, ct);
+            if (sessionCheck is null) return Result<object>.Failure("NOT_FOUND: Không tìm thấy kỳ thi.");
+            courseId = sessionCheck.CourseId;
         }
         else
         {
@@ -32,8 +33,10 @@ public sealed class ExamPaperAnalysisQueryHandler(IApplicationDbContext db) : IR
             if (paper.Status == ExamSetStatus.Draft) return Result<object>.Failure(OfficialExamErrors.Forbidden);
             courseId = paper.CourseId;
         }
+
         if (!await OfficialExamAuthorization.OwnsAcademicCourseAsync(db, courseId, r.ActorId, ct))
             return Result<object>.Failure(OfficialExamErrors.Forbidden);
+
         if (r.Kind == "capacity")
         {
             var b = r.Blueprint;
@@ -43,30 +46,41 @@ public sealed class ExamPaperAnalysisQueryHandler(IApplicationDbContext db) : IR
                 return Result<object>.Failure("VALIDATION: Phân bổ độ khó, CLO và tỷ lệ tái sử dụng 10–50% phải hợp lệ.");
             if (await db.CourseClos.AsNoTracking().CountAsync(x => b.CloIds.Contains(x.Id) && x.CourseId == courseId && x.IsActive, ct) != b.CloIds.Distinct().Count())
                 return Result<object>.Failure("VALIDATION: CLO phải đang hoạt động và thuộc môn học.");
-            var preparation = await db.ExamPreparations.AsNoTracking().SingleOrDefaultAsync(x => x.SessionId == r.Id, ct);
-            if (preparation is null) return Result<object>.Failure("NOT_FOUND: Chưa có yêu cầu chuẩn bị đề.");
+
+            var session = await db.OfficialExamSessions.AsNoTracking().SingleOrDefaultAsync(x => x.Id == r.Id, ct);
+            if (session is null || !session.PreparationRequestedAt.HasValue || !session.RequiredSetCount.HasValue)
+                return Result<object>.Failure("NOT_FOUND: Chưa có yêu cầu chuẩn bị đề.");
+
+            var requiredSetCount = session.RequiredSetCount.Value;
             var counts = await ExamReuseRules.Counts(db, r.Id, ct);
             var sampleIds = await db.ExamSetQuestions.AsNoTracking()
                 .Where(esq => esq.ExamSet.CourseId == courseId && esq.ExamSet.IsSampleSet && esq.ExamSet.IsActive && esq.ExamSet.Status != ExamSetStatus.Rejected)
                 .Select(esq => esq.SourceQuestionId ?? esq.ExamQuestion.OriginQuestionId ?? esq.ExamQuestionId)
                 .Distinct()
                 .ToListAsync(ct);
+
             var bank = await db.ExamQuestions.AsNoTracking().Where(q => q.CourseId == courseId && !q.IsPaperCopy && q.IsActive && !q.IsDeleted &&
                 q.ApprovalStatus == ApprovalStatus.Approved && q.CloId != null && b.CloIds.Contains(q.CloId.Value) &&
                 !sampleIds.Contains(q.Id) && (!q.OriginQuestionId.HasValue || !sampleIds.Contains(q.OriginQuestionId.Value)) &&
                 (q.BankCurationStatus == BankCurationStatus.BankReady || q.BankCurationStatus == BankCurationStatus.CuratedIntoBank))
                 .Select(q => new { Source = q.OriginQuestionId ?? q.Id, q.Difficulty }).Distinct().ToListAsync(ct);
-            var session = await db.OfficialExamSessions.AsNoTracking().SingleAsync(x => x.Id == r.Id, ct);
-            var structure = await db.ExamStructures.AsNoTracking().FirstOrDefaultAsync(x => x.Id == session.ExamStructureId, ct);
-            var clos = structure is null ? [] : await db.ExamStructureClos.AsNoTracking().Where(x => x.StructureId == structure.Id).Select(x => x.CloId).ToListAsync(ct);
+
+            var structure = session.ExamStructureId.HasValue
+                ? await db.ExamStructures.AsNoTracking().Include(s => s.Slots).FirstOrDefaultAsync(x => x.Id == session.ExamStructureId, ct)
+                : null;
+            var clos = structure is null ? [] : structure.Slots.Where(sl => sl.CloId.HasValue).Select(sl => sl.CloId!.Value).Distinct().ToList();
             var sameBlueprint = structure is not null && structure.EasyCount == b.EasyCount && structure.MediumCount == b.MediumCount &&
                 structure.HardCount == b.HardCount && clos.Order().SequenceEqual(b.CloIds.Distinct().Order());
-            var fulfilled = sameBlueprint ? await db.ExamSets.AsNoTracking().CountAsync(p => p.SessionId == r.Id && p.StructureId == session.ExamStructureId && p.IsActive && !p.IsSampleSet &&
-                (p.Status == ExamSetStatus.SubmittedForReview || p.Status == ExamSetStatus.Official || p.Status == ExamSetStatus.HandedOver), ct) : 0;
-            var remainingPapers = Math.Max(0, preparation.RequiredSetCount - fulfilled);
+
+            var fulfilled = sameBlueprint
+                ? await db.OfficialExamSessionSets.AsNoTracking()
+                    .CountAsync(ss => ss.SessionId == r.Id && ss.RevokedAt == null && ss.StructureId == session.ExamStructureId, ct)
+                : 0;
+            var remainingPapers = Math.Max(0, requiredSetCount - fulfilled);
+
             List<DifficultyCapacity> Evaluate(int percent)
             {
-                var limit = ExamReuseRules.Limit(preparation.RequiredSetCount, percent);
+                var limit = ExamReuseRules.Limit(requiredSetCount, percent);
                 return new[] { ("easy", b.EasyCount), ("medium", b.MediumCount), ("hard", b.HardCount) }.Select(d =>
                 {
                     var questions = bank.Where(q => q.Difficulty == d.Item1).ToList();
@@ -78,13 +92,21 @@ public sealed class ExamPaperAnalysisQueryHandler(IApplicationDbContext db) : IR
                     return new DifficultyCapacity(d.Item1, required, questions.Count, capacity, missing, additional);
                 }).ToList();
             }
-            int? suggested = Enumerable.Range(10, 41).Where(p => counts.Values.All(v => v <= ExamReuseRules.Limit(preparation.RequiredSetCount, p)) &&
+
+            int? suggested = Enumerable.Range(10, 41).Where(p => counts.Values.All(v => v <= ExamReuseRules.Limit(requiredSetCount, p)) &&
                 Evaluate(p).All(d => d.AdditionalQuestionsRequired == 0)).Select(p => (int?)p).FirstOrDefault();
-            return Result<object>.Success(new ExamCapacityReport(preparation.RequiredSetCount, b.ReusePercent,
-                ExamReuseRules.Limit(preparation.RequiredSetCount, b.ReusePercent), b.ReusePercent <= 20 ? "LOW_REUSE" : b.ReusePercent <= 35 ? "BALANCED" : "HIGH_REUSE",
-                Evaluate(b.ReusePercent).Sum(d => d.AdditionalQuestionsRequired), suggested));
+
+            return Result<object>.Success(new ExamCapacityReport(
+                requiredSetCount,
+                b.ReusePercent,
+                ExamReuseRules.Limit(requiredSetCount, b.ReusePercent),
+                b.ReusePercent <= 20 ? "LOW_REUSE" : b.ReusePercent <= 35 ? "BALANCED" : "HIGH_REUSE",
+                Evaluate(b.ReusePercent).Sum(d => d.AdditionalQuestionsRequired),
+                suggested));
         }
-        return r.Kind == "bank" ? Result<object>.Success(await PaperBankRules.Candidates(db, r.Id, ct)) :
-            Result<object>.Success(await ExamSimilarityRules.Report(db, r.Id, ct));
+
+        return r.Kind == "bank"
+            ? Result<object>.Success(await PaperBankRules.Candidates(db, r.Id, ct))
+            : Result<object>.Success(await ExamSimilarityRules.Report(db, r.Id, ct));
     }
 }

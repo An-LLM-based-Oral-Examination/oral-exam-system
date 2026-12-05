@@ -124,7 +124,6 @@ public class AdversarialMockExamTests
             Id = Guid.NewGuid(),
             StudentId = studentId,
             CourseId = course.Id,
-            ExamSetId = Guid.NewGuid(),
             StartedAt = now.AddMinutes(-30),
             ExpiresAt = now, // Exactly now
             Status = "in_progress"
@@ -201,7 +200,6 @@ public class AdversarialMockExamTests
             Id = Guid.NewGuid(),
             StudentId = studentId,
             CourseId = course.Id,
-            ExamSetId = Guid.NewGuid(),
             StartedAt = now.AddMinutes(-30).AddSeconds(-5),
             ExpiresAt = now.AddSeconds(-5), // Expired 5 seconds ago (within 10s grace)
             Status = "in_progress"
@@ -253,7 +251,6 @@ public class AdversarialMockExamTests
             Id = Guid.NewGuid(),
             StudentId = studentId,
             CourseId = course.Id,
-            ExamSetId = Guid.NewGuid(),
             StartedAt = now.AddMinutes(-30).AddSeconds(-15),
             ExpiresAt = now.AddSeconds(-15),
             Status = "in_progress"
@@ -329,7 +326,6 @@ public class AdversarialMockExamTests
             Id = Guid.NewGuid(),
             StudentId = studentId,
             CourseId = course.Id,
-            ExamSetId = Guid.NewGuid(),
             StartedAt = DateTime.UtcNow.AddMinutes(-10),
             ExpiresAt = DateTime.UtcNow.AddMinutes(20),
             Status = "graded" // Ca thi đã nộp và chấm điểm
@@ -368,7 +364,6 @@ public class AdversarialMockExamTests
             Id = Guid.NewGuid(),
             StudentId = studentId,
             CourseId = course.Id,
-            ExamSetId = Guid.NewGuid(),
             StartedAt = DateTime.UtcNow.AddMinutes(-20),
             ExpiresAt = DateTime.UtcNow.AddMinutes(10),
             Status = "submitted"
@@ -402,7 +397,6 @@ public class AdversarialMockExamTests
             Id = Guid.NewGuid(),
             StudentId = studentId,
             CourseId = course.Id,
-            ExamSetId = Guid.NewGuid(),
             StartedAt = DateTime.UtcNow.AddMinutes(-5),
             ExpiresAt = DateTime.UtcNow.AddMinutes(25),
             Status = "in_progress"
@@ -500,7 +494,6 @@ public class AdversarialMockExamTests
             Id = Guid.NewGuid(),
             StudentId = studentId,
             CourseId = course.Id,
-            ExamSetId = Guid.NewGuid(),
             StartedAt = DateTime.UtcNow.AddMinutes(-20),
             ExpiresAt = DateTime.UtcNow.AddMinutes(10),
             Status = "in_progress"
@@ -577,7 +570,6 @@ public class AdversarialMockExamTests
             Id = Guid.NewGuid(),
             StudentId = studentId,
             CourseId = course.Id,
-            ExamSetId = Guid.NewGuid(),
             StartedAt = DateTime.UtcNow.AddMinutes(-20),
             ExpiresAt = DateTime.UtcNow.AddMinutes(10),
             Status = "in_progress"
@@ -620,7 +612,6 @@ public class AdversarialMockExamTests
             Id = Guid.NewGuid(),
             StudentId = studentId,
             CourseId = course.Id,
-            ExamSetId = Guid.NewGuid(),
             StartedAt = DateTime.UtcNow.AddMinutes(-20),
             ExpiresAt = DateTime.UtcNow.AddMinutes(10),
             Status = "in_progress"
@@ -670,7 +661,6 @@ public class AdversarialMockExamTests
             Id = Guid.NewGuid(),
             StudentId = studentId,
             CourseId = course.Id,
-            ExamSetId = Guid.NewGuid(),
             StartedAt = DateTime.UtcNow.AddMinutes(-20),
             ExpiresAt = DateTime.UtcNow.AddMinutes(10),
             Status = "in_progress"
@@ -816,7 +806,6 @@ public class AdversarialMockExamTests
             Id = Guid.NewGuid(),
             StudentId = studentB,
             CourseId = course.Id,
-            ExamSetId = Guid.NewGuid(),
             StartedAt = DateTime.UtcNow.AddMinutes(-30),
             ExpiresAt = DateTime.UtcNow,
             Status = "in_progress"
@@ -872,7 +861,6 @@ public class AdversarialMockExamTests
             Id = Guid.NewGuid(),
             StudentId = studentId,
             CourseId = course.Id,
-            ExamSetId = Guid.NewGuid(),
             StartedAt = DateTime.UtcNow.AddMinutes(-20),
             ExpiresAt = DateTime.UtcNow.AddMinutes(10),
             Status = "in_progress"
@@ -946,7 +934,6 @@ public class AdversarialMockExamTests
             Id = Guid.NewGuid(),
             StudentId = studentId,
             CourseId = course.Id,
-            ExamSetId = Guid.NewGuid(),
             StartedAt = DateTime.UtcNow.AddMinutes(-20),
             ExpiresAt = DateTime.UtcNow.AddMinutes(10),
             Status = "in_progress"
@@ -1023,7 +1010,6 @@ public class AdversarialMockExamTests
             Id = Guid.NewGuid(),
             StudentId = studentId,
             CourseId = course.Id,
-            ExamSetId = Guid.NewGuid(),
             StartedAt = DateTime.UtcNow.AddMinutes(-10),
             ExpiresAt = DateTime.UtcNow.AddMinutes(20),
             Status = "in_progress"
@@ -1223,7 +1209,6 @@ public class AdversarialMockExamTests
             Id = Guid.NewGuid(),
             StudentId = studentId,
             CourseId = course.Id,
-            ExamSetId = Guid.NewGuid(),
             HasFollowUp = true,
             StartedAt = DateTime.UtcNow.AddMinutes(-2),
             ExpiresAt = DateTime.UtcNow.AddMinutes(28),
@@ -1341,7 +1326,6 @@ public class AdversarialMockExamTests
             Id = Guid.NewGuid(),
             StudentId = studentId,
             CourseId = course.Id,
-            ExamSetId = Guid.NewGuid(),
             HasFollowUp = true,
             StartedAt = DateTime.UtcNow.AddMinutes(-10),
             ExpiresAt = DateTime.UtcNow.AddMinutes(20),

@@ -1,0 +1,632 @@
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { RequestSemesterPreparationDialog } from '../RequestSemesterPreparationDialog'
+import { officialExamService } from '@/services/officialExam.service'
+import { examPreparationService } from '@/services/examPreparation.service'
+
+vi.mock('@/services/officialExam.service', () => ({
+  officialExamService: {
+    getEligibleCourses: vi.fn(),
+    batchCreateSessions: vi.fn(),
+    getSessions: vi.fn(),
+    createSession: vi.fn(),
+  },
+}))
+
+vi.mock('@/services/examPreparation.service', () => ({
+  examPreparationService: {
+    request: vi.fn(),
+  },
+}))
+
+vi.mock('@/services/class.service', () => ({
+  classService: {
+    listSemesterCourseOfferings: vi.fn(),
+  },
+}))
+
+const semester = {
+  id: 'sem-1',
+  code: 'FA26',
+  name: 'Fall 2026',
+  startDate: '2026-09-01',
+  endDate: '2099-12-31',
+  isActive: true,
+}
+
+describe('RequestSemesterPreparationDialog', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.mocked(officialExamService.getEligibleCourses).mockResolvedValue([
+      {
+        courseId: 'course-1',
+        courseCode: 'SWD392',
+        courseName: 'Software Architecture',
+        semesterId: 'sem-1',
+        semesterCode: 'FA26',
+        activeClassCount: 2,
+        eligibleStudentCount: 40,
+        maxStudentsPerRoom: 24,
+        recommendedRoomCount: 2,
+        activeExamStructureId: null,
+        activeExamStructureName: null,
+        handedOverExamSetCount: 0,
+        hasFollowUp: false,
+        maxFollowUpQuestions: 2,
+        existingSessionId: null,
+        existingSessionTitle: null,
+        existingSessionStatus: null,
+        feSession: null,
+        reSession: null,
+      },
+    ])
+    vi.mocked(officialExamService.batchCreateSessions).mockResolvedValue({
+      semesterId: 'sem-1',
+      createdCount: 1,
+      sessions: [
+        {
+          id: 'session-created-1',
+          courseId: 'course-1',
+          semesterId: 'sem-1',
+          examAttemptType: 'FE',
+          examStructureId: '',
+          title: 'SWD392 · FA26 · Thi lần 1',
+          examDate: '2099-11-20',
+          hasFollowUp: false,
+          maxFollowUpQuestions: 2,
+          examInputMode: 'VoiceWithTranscriptEdit',
+          transcriptBufferSeconds: 60,
+          status: 'scheduled',
+        },
+      ],
+    })
+    vi.mocked(examPreparationService.request).mockResolvedValue({
+      id: 'prep-1',
+      sessionId: 'session-created-1',
+      requiredSetCount: 2,
+      deadline: '2099-11-15T10:00:00Z',
+    })
+  })
+
+  it('enforces Strict Gate Q7: disables courses with 0 shifts and only requests preparation for sessions with activeShiftCount > 0', async () => {
+    const onCompleted = vi.fn()
+    const onClose = vi.fn()
+
+    vi.mocked(officialExamService.getEligibleCourses).mockResolvedValue([
+      {
+        courseId: 'course-1',
+        courseCode: 'SWD392',
+        courseName: 'Software Architecture',
+        semesterId: 'sem-1',
+        semesterCode: 'FA26',
+        activeClassCount: 2,
+        eligibleStudentCount: 40,
+        maxStudentsPerRoom: 24,
+        recommendedRoomCount: 2,
+        activeExamStructureId: null,
+        activeExamStructureName: null,
+        handedOverExamSetCount: 0,
+        hasFollowUp: false,
+        maxFollowUpQuestions: 2,
+        existingSessionId: 'session-ready-1',
+        existingSessionTitle: 'SWD392 · FA26 · Thi lần 1',
+        existingSessionStatus: 'scheduled',
+        feSession: {
+          sessionId: 'session-ready-1',
+          title: 'SWD392 · FA26 · Thi lần 1',
+          status: 'scheduled',
+          candidateCount: 40,
+          allocatedCount: 0,
+        },
+        reSession: null,
+      },
+      {
+        courseId: 'course-2',
+        courseCode: 'PRN231',
+        courseName: 'Building Cross-Platform Apps',
+        semesterId: 'sem-1',
+        semesterCode: 'FA26',
+        activeClassCount: 1,
+        eligibleStudentCount: 24,
+        maxStudentsPerRoom: 24,
+        recommendedRoomCount: 1,
+        activeExamStructureId: null,
+        activeExamStructureName: null,
+        handedOverExamSetCount: 0,
+        hasFollowUp: false,
+        maxFollowUpQuestions: 2,
+        existingSessionId: null,
+        existingSessionTitle: null,
+        existingSessionStatus: null,
+        feSession: null,
+        reSession: null,
+      },
+    ])
+
+    render(
+      <RequestSemesterPreparationDialog
+        open
+        semesters={[semester]}
+        defaultSemesterId="sem-1"
+        sessions={[
+          {
+            id: 'session-ready-1',
+            courseId: 'course-1',
+            semesterId: 'sem-1',
+            examAttemptType: 'FE',
+            examStructureId: '',
+            title: 'SWD392 · FA26 · Thi lần 1',
+            examDate: '2099-11-20',
+            hasFollowUp: false,
+            maxFollowUpQuestions: 2,
+            examInputMode: 'VoiceOnly',
+            transcriptBufferSeconds: 60,
+            status: 'scheduled',
+            activeShiftCount: 2,
+          },
+        ]}
+        preparations={[]}
+        onClose={onClose}
+        onCompleted={onCompleted}
+      />,
+    )
+
+    expect(await screen.findByText('SWD392')).toBeInTheDocument()
+    expect(screen.getByText('PRN231')).toBeInTheDocument()
+    expect(screen.getByText(/Cần tạo ca thi trước \(Bước 2\)/i)).toBeInTheDocument()
+
+    const checkboxes = screen.getAllByRole('checkbox')
+    expect(checkboxes[0]).not.toBeDisabled()
+    expect(checkboxes[0]).toBeChecked()
+    expect(checkboxes[1]).toBeDisabled()
+    expect(checkboxes[1]).not.toBeChecked()
+
+    expect(screen.getByLabelText(/Số bộ đề \/ môn/i)).toHaveValue(20)
+    const submitBtn = screen.getByRole('button', { name: /Gửi yêu cầu cho 1 môn/i })
+    await waitFor(() => expect(submitBtn).toBeEnabled())
+
+    fireEvent.change(screen.getByLabelText(/Hạn bàn giao bộ đề/i), {
+      target: { value: '2099-11-15T17:00' },
+    })
+    fireEvent.click(submitBtn)
+
+    await waitFor(() =>
+      expect(examPreparationService.request).toHaveBeenCalledWith(
+        'session-ready-1',
+        expect.objectContaining({ requiredSetCount: 20 }),
+      ),
+    )
+    expect(officialExamService.batchCreateSessions).not.toHaveBeenCalled()
+    expect(onCompleted).toHaveBeenCalled()
+    expect(onClose).toHaveBeenCalled()
+  })
+
+  it('blocks submit when all semester courses have 0 shifts (prevents 422 SHIFTS_REQUIRED_BEFORE_PREPARATION)', async () => {
+    render(
+      <RequestSemesterPreparationDialog
+        open
+        semesters={[semester]}
+        defaultSemesterId="sem-1"
+        sessions={[
+          {
+            id: 'session-no-shifts',
+            courseId: 'course-1',
+            semesterId: 'sem-1',
+            examAttemptType: 'FE',
+            examStructureId: '',
+            title: 'SWD392 · FA26 · Thi lần 1',
+            examDate: '2099-11-20',
+            hasFollowUp: false,
+            maxFollowUpQuestions: 2,
+            examInputMode: 'VoiceOnly',
+            transcriptBufferSeconds: 60,
+            status: 'scheduled',
+            activeShiftCount: 0,
+          },
+        ]}
+        preparations={[]}
+        onClose={vi.fn()}
+        onCompleted={vi.fn()}
+      />,
+    )
+
+    expect(await screen.findByText('SWD392')).toBeInTheDocument()
+    expect(screen.getByText(/Cần tạo ca thi trước \(Bước 2\)/i)).toBeInTheDocument()
+    expect(screen.getByRole('checkbox')).toBeDisabled()
+    expect(screen.getByRole('button', { name: /Gửi yêu cầu cho 0 môn/i })).toBeDisabled()
+    expect(examPreparationService.request).not.toHaveBeenCalled()
+  })
+
+  it('fails closed under Strict Gate Q7 when activeShiftCount is missing/undefined on a session', async () => {
+    vi.mocked(officialExamService.getEligibleCourses).mockResolvedValue([
+      {
+        courseId: 'course-1',
+        courseCode: 'SWD392',
+        courseName: 'Software Architecture',
+        semesterId: 'sem-1',
+        semesterCode: 'FA26',
+        activeClassCount: 2,
+        eligibleStudentCount: 40,
+        maxStudentsPerRoom: 24,
+        recommendedRoomCount: 2,
+        activeExamStructureId: null,
+        activeExamStructureName: null,
+        handedOverExamSetCount: 0,
+        hasFollowUp: false,
+        maxFollowUpQuestions: 2,
+        existingSessionId: 'session-unknown-shifts',
+        existingSessionTitle: 'SWD392 · FA26 · Thi lần 1',
+        existingSessionStatus: 'scheduled',
+        feSession: {
+          sessionId: 'session-unknown-shifts',
+          title: 'SWD392 · FA26 · Thi lần 1',
+          status: 'scheduled',
+          candidateCount: 40,
+          allocatedCount: 0,
+        },
+        reSession: null,
+      },
+      {
+        courseId: 'course-2',
+        courseCode: 'PRN231',
+        courseName: 'Building Cross-Platform Apps',
+        semesterId: 'sem-1',
+        semesterCode: 'FA26',
+        activeClassCount: 1,
+        eligibleStudentCount: 24,
+        maxStudentsPerRoom: 24,
+        recommendedRoomCount: 1,
+        activeExamStructureId: null,
+        activeExamStructureName: null,
+        handedOverExamSetCount: 0,
+        hasFollowUp: false,
+        maxFollowUpQuestions: 2,
+        existingSessionId: 'session-missing-in-prop',
+        existingSessionTitle: 'PRN231 · FA26 · Thi lần 1',
+        existingSessionStatus: 'scheduled',
+        feSession: {
+          sessionId: 'session-missing-in-prop',
+          title: 'PRN231 · FA26 · Thi lần 1',
+          status: 'scheduled',
+          candidateCount: 24,
+          allocatedCount: 0,
+        },
+        reSession: null,
+      },
+    ])
+
+    render(
+      <RequestSemesterPreparationDialog
+        open
+        semesters={[semester]}
+        defaultSemesterId="sem-1"
+        sessions={[
+          {
+            id: 'session-unknown-shifts',
+            courseId: 'course-1',
+            semesterId: 'sem-1',
+            examAttemptType: 'FE',
+            examStructureId: '',
+            title: 'SWD392 · FA26 · Thi lần 1',
+            examDate: '2099-11-20',
+            hasFollowUp: false,
+            maxFollowUpQuestions: 2,
+            examInputMode: 'VoiceOnly',
+            transcriptBufferSeconds: 60,
+            status: 'scheduled',
+            // activeShiftCount intentionally omitted -> must fail closed!
+          },
+        ]}
+        preparations={[]}
+        onClose={vi.fn()}
+        onCompleted={vi.fn()}
+      />,
+    )
+
+    expect(await screen.findByText('SWD392')).toBeInTheDocument()
+    expect(screen.getByText('PRN231')).toBeInTheDocument()
+    const checkboxes = screen.getAllByRole('checkbox')
+    expect(checkboxes).toHaveLength(2)
+    expect(checkboxes[0]).toBeDisabled()
+    expect(checkboxes[0]).not.toBeChecked()
+    expect(checkboxes[1]).toBeDisabled()
+    expect(checkboxes[1]).not.toBeChecked()
+    expect(screen.getAllByText(/Cần tạo ca thi trước \(Bước 2\)/i)).toHaveLength(2)
+    expect(screen.getByRole('button', { name: /Gửi yêu cầu cho 0 môn/i })).toBeDisabled()
+    expect(examPreparationService.request).not.toHaveBeenCalled()
+  })
+
+  it('excludes completed and cancelled sessions from selection even when activeShiftCount > 0', async () => {
+    vi.mocked(officialExamService.getEligibleCourses).mockResolvedValue([
+      {
+        courseId: 'course-1',
+        courseCode: 'SWD392',
+        courseName: 'Software Architecture',
+        semesterId: 'sem-1',
+        semesterCode: 'FA26',
+        activeClassCount: 2,
+        eligibleStudentCount: 40,
+        maxStudentsPerRoom: 24,
+        recommendedRoomCount: 2,
+        activeExamStructureId: null,
+        activeExamStructureName: null,
+        handedOverExamSetCount: 0,
+        hasFollowUp: false,
+        maxFollowUpQuestions: 2,
+        existingSessionId: 'session-sched-1',
+        existingSessionTitle: 'SWD392 · FA26 · Thi lần 1',
+        existingSessionStatus: 'scheduled',
+        feSession: {
+          sessionId: 'session-sched-1',
+          title: 'SWD392 · FA26 · Thi lần 1',
+          status: 'scheduled',
+          candidateCount: 40,
+          allocatedCount: 0,
+        },
+        reSession: null,
+      },
+      {
+        courseId: 'course-2',
+        courseCode: 'PRN231',
+        courseName: 'Building Cross-Platform Apps',
+        semesterId: 'sem-1',
+        semesterCode: 'FA26',
+        activeClassCount: 1,
+        eligibleStudentCount: 24,
+        maxStudentsPerRoom: 24,
+        recommendedRoomCount: 1,
+        activeExamStructureId: null,
+        activeExamStructureName: null,
+        handedOverExamSetCount: 0,
+        hasFollowUp: false,
+        maxFollowUpQuestions: 2,
+        existingSessionId: 'session-completed-2',
+        existingSessionTitle: 'PRN231 · FA26 · Thi lần 1',
+        existingSessionStatus: 'completed',
+        feSession: {
+          sessionId: 'session-completed-2',
+          title: 'PRN231 · FA26 · Thi lần 1',
+          status: 'completed',
+          candidateCount: 24,
+          allocatedCount: 24,
+        },
+        reSession: null,
+      },
+      {
+        courseId: 'course-3',
+        courseCode: 'SWP391',
+        courseName: 'Software Project',
+        semesterId: 'sem-1',
+        semesterCode: 'FA26',
+        activeClassCount: 1,
+        eligibleStudentCount: 24,
+        maxStudentsPerRoom: 24,
+        recommendedRoomCount: 1,
+        activeExamStructureId: null,
+        activeExamStructureName: null,
+        handedOverExamSetCount: 0,
+        hasFollowUp: false,
+        maxFollowUpQuestions: 2,
+        existingSessionId: 'session-cancelled-3',
+        existingSessionTitle: 'SWP391 · FA26 · Thi lần 1',
+        existingSessionStatus: 'cancelled',
+        feSession: {
+          sessionId: 'session-cancelled-3',
+          title: 'SWP391 · FA26 · Thi lần 1',
+          status: 'cancelled',
+          candidateCount: 24,
+          allocatedCount: 0,
+        },
+        reSession: null,
+      },
+    ])
+
+    render(
+      <RequestSemesterPreparationDialog
+        open
+        semesters={[semester]}
+        defaultSemesterId="sem-1"
+        sessions={[
+          {
+            id: 'session-sched-1',
+            courseId: 'course-1',
+            semesterId: 'sem-1',
+            examAttemptType: 'FE',
+            examStructureId: '',
+            title: 'SWD392 · FA26 · Thi lần 1',
+            examDate: '2099-11-20',
+            hasFollowUp: false,
+            maxFollowUpQuestions: 2,
+            examInputMode: 'VoiceOnly',
+            transcriptBufferSeconds: 60,
+            status: 'scheduled',
+            activeShiftCount: 2,
+          },
+          {
+            id: 'session-completed-2',
+            courseId: 'course-2',
+            semesterId: 'sem-1',
+            examAttemptType: 'FE',
+            examStructureId: '',
+            title: 'PRN231 · FA26 · Thi lần 1',
+            examDate: '2099-11-20',
+            hasFollowUp: false,
+            maxFollowUpQuestions: 2,
+            examInputMode: 'VoiceOnly',
+            transcriptBufferSeconds: 60,
+            status: 'completed',
+            activeShiftCount: 2,
+          },
+          {
+            id: 'session-cancelled-3',
+            courseId: 'course-3',
+            semesterId: 'sem-1',
+            examAttemptType: 'FE',
+            examStructureId: '',
+            title: 'SWP391 · FA26 · Thi lần 1',
+            examDate: '2099-11-20',
+            hasFollowUp: false,
+            maxFollowUpQuestions: 2,
+            examInputMode: 'VoiceOnly',
+            transcriptBufferSeconds: 60,
+            status: 'cancelled',
+            activeShiftCount: 1,
+          },
+        ]}
+        preparations={[]}
+        onClose={vi.fn()}
+        onCompleted={vi.fn()}
+      />,
+    )
+
+    expect(await screen.findByText('SWD392')).toBeInTheDocument()
+    const checkboxes = screen.getAllByRole('checkbox')
+    expect(checkboxes).toHaveLength(3)
+    expect(checkboxes[0]).not.toBeDisabled()
+    expect(checkboxes[0]).toBeChecked()
+    expect(checkboxes[1]).toBeDisabled()
+    expect(checkboxes[1]).not.toBeChecked()
+    expect(checkboxes[2]).toBeDisabled()
+    expect(checkboxes[2]).not.toBeChecked()
+    expect(screen.getAllByText(/Đã qua giai đoạn chuẩn bị/i)).toHaveLength(2)
+
+    fireEvent.change(screen.getByLabelText(/Hạn bàn giao bộ đề/i), {
+      target: { value: '2099-11-15T17:00' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: /Gửi yêu cầu cho 1 môn/i }))
+
+    await waitFor(() => expect(examPreparationService.request).toHaveBeenCalledTimes(1))
+    expect(examPreparationService.request).toHaveBeenCalledWith(
+      'session-sched-1',
+      expect.objectContaining({ requiredSetCount: 20 }),
+    )
+  })
+
+  it('falls back to activeShiftCountBySessionId when session.activeShiftCount is omitted while staying fail-closed for 0 or missing', async () => {
+    vi.mocked(officialExamService.getEligibleCourses).mockResolvedValue([
+      {
+        courseId: 'course-1',
+        courseCode: 'SWD392',
+        courseName: 'Software Architecture',
+        semesterId: 'sem-1',
+        semesterCode: 'FA26',
+        activeClassCount: 2,
+        eligibleStudentCount: 40,
+        maxStudentsPerRoom: 24,
+        recommendedRoomCount: 2,
+        activeExamStructureId: null,
+        activeExamStructureName: null,
+        handedOverExamSetCount: 0,
+        hasFollowUp: false,
+        maxFollowUpQuestions: 2,
+        existingSessionId: 'session-fallback-ready',
+        existingSessionTitle: 'SWD392 · FA26 · Thi lần 1',
+        existingSessionStatus: 'scheduled',
+        feSession: {
+          sessionId: 'session-fallback-ready',
+          title: 'SWD392 · FA26 · Thi lần 1',
+          status: 'scheduled',
+          candidateCount: 40,
+          allocatedCount: 0,
+        },
+        reSession: null,
+      },
+      {
+        courseId: 'course-2',
+        courseCode: 'PRN231',
+        courseName: 'Building Cross-Platform Apps',
+        semesterId: 'sem-1',
+        semesterCode: 'FA26',
+        activeClassCount: 1,
+        eligibleStudentCount: 24,
+        maxStudentsPerRoom: 24,
+        recommendedRoomCount: 1,
+        activeExamStructureId: null,
+        activeExamStructureName: null,
+        handedOverExamSetCount: 0,
+        hasFollowUp: false,
+        maxFollowUpQuestions: 2,
+        existingSessionId: 'session-fallback-zero',
+        existingSessionTitle: 'PRN231 · FA26 · Thi lần 1',
+        existingSessionStatus: 'scheduled',
+        feSession: {
+          sessionId: 'session-fallback-zero',
+          title: 'PRN231 · FA26 · Thi lần 1',
+          status: 'scheduled',
+          candidateCount: 24,
+          allocatedCount: 0,
+        },
+        reSession: null,
+      },
+    ])
+
+    render(
+      <RequestSemesterPreparationDialog
+        open
+        semesters={[semester]}
+        defaultSemesterId="sem-1"
+        sessions={[
+          {
+            id: 'session-fallback-ready',
+            courseId: 'course-1',
+            semesterId: 'sem-1',
+            examAttemptType: 'FE',
+            examStructureId: '',
+            title: 'SWD392 · FA26 · Thi lần 1',
+            examDate: '2099-11-20',
+            hasFollowUp: false,
+            maxFollowUpQuestions: 2,
+            examInputMode: 'VoiceOnly',
+            transcriptBufferSeconds: 60,
+            status: 'scheduled',
+          },
+          {
+            id: 'session-fallback-zero',
+            courseId: 'course-2',
+            semesterId: 'sem-1',
+            examAttemptType: 'FE',
+            examStructureId: '',
+            title: 'PRN231 · FA26 · Thi lần 1',
+            examDate: '2099-11-20',
+            hasFollowUp: false,
+            maxFollowUpQuestions: 2,
+            examInputMode: 'VoiceOnly',
+            transcriptBufferSeconds: 60,
+            status: 'scheduled',
+          },
+        ]}
+        activeShiftCountBySessionId={{
+          'session-fallback-ready': 2,
+          'session-fallback-zero': 0,
+        }}
+        preparations={[]}
+        onClose={vi.fn()}
+        onCompleted={vi.fn()}
+      />,
+    )
+
+    expect(await screen.findByText('SWD392')).toBeInTheDocument()
+    const checkboxes = screen.getAllByRole('checkbox')
+    expect(checkboxes).toHaveLength(2)
+    expect(checkboxes[0]).not.toBeDisabled()
+    expect(checkboxes[0]).toBeChecked()
+    expect(checkboxes[1]).toBeDisabled()
+    expect(checkboxes[1]).not.toBeChecked()
+    expect(screen.getByText(/2 ca · Sẵn sàng gửi/i)).toBeInTheDocument()
+    expect(screen.getByText(/Cần tạo ca thi trước \(Bước 2\)/i)).toBeInTheDocument()
+
+    // Also verifies noValidate lets custom Vietnamese validation surface instead of native browser blocking
+    fireEvent.change(screen.getByLabelText(/Số bộ đề \/ môn/i), {
+      target: { value: '0' },
+    })
+    fireEvent.change(screen.getByLabelText(/Hạn bàn giao bộ đề/i), {
+      target: { value: '2099-11-15T17:00' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: /Gửi yêu cầu cho 1 môn/i }))
+
+    expect(
+      await screen.findByText(/Số bộ đề cần chuẩn bị phải là số nguyên từ 1 đến 50\./i),
+    ).toBeInTheDocument()
+    expect(examPreparationService.request).not.toHaveBeenCalled()
+  })
+})

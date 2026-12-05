@@ -5,9 +5,13 @@ using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
 using Moq;
 using OralExamination.Application.Common.Interfaces;
+using OralExamination.Application.Features.OfficialExams.Commands.CheckInExamTicket;
 using OralExamination.Application.Features.OfficialExams.Commands.LogAntiCheatEvent;
+using OralExamination.Application.Features.OfficialExams.Commands.UnlockExamTicketDevice;
 using OralExamination.Application.Features.OfficialExams.DTOs;
 using OralExamination.Application.Features.OfficialExams.Queries.GetAntiCheatLogs;
+using OralExamination.Application.Features.OfficialExams.Queries.GetMyWorkstationTicket;
+using OralExamination.Application.Features.OfficialExams.Queries.GetOfficialExamTicketState;
 using OralExamination.Domain.Entities;
 using OralExamination.Domain.Enums;
 using OralExamination.Infrastructure.Persistence;
@@ -227,5 +231,251 @@ public class AntiCheatLogTests
 
         // Notifier called exactly 4 times (duplicate retry did NOT re-broadcast)
         mockNotifier.Verify(n => n.NotifyAntiCheatEventAsync(It.IsAny<ExamAntiCheatLogDto>(), It.IsAny<CancellationToken>()), Times.Exactly(4));
+    }
+
+    [Fact(DisplayName = "ANTICHEAT-05: Mở khóa vé sau khi khóa blur > 3 đặt lại mốc đếm WINDOW_BLUR mới mà vẫn giữ nguyên log lịch sử")]
+    public async Task UnlockExamTicketDevice_Should_Reset_Active_WindowBlur_Window_While_Preserving_Audit_Logs()
+    {
+        await using var context = CreateDbContext();
+
+        var officer = new User { Id = Guid.NewGuid(), Email = "eo@fe.edu.vn", FullName = "Cán bộ Khảo thí", Role = UserRole.ExaminationOfficer, IsActive = true };
+        var student = new User { Id = Guid.NewGuid(), Email = "sv.unlock@fe.edu.vn", FullName = "SV Mở Khóa", StudentCode = "SE180099", Role = UserRole.Student, IsActive = true };
+        var session = new OfficialExamSession
+        {
+            Id = Guid.NewGuid(),
+            CourseId = Guid.NewGuid(),
+            SemesterId = Guid.NewGuid(),
+            Title = "CSD201 Final Exam",
+            ExamDate = DateOnly.FromDateTime(DateTime.UtcNow),
+            Status = "in_progress"
+        };
+        var shift = new RealExamSessionShift
+        {
+            Id = Guid.NewGuid(),
+            SessionId = session.Id,
+            Session = session,
+            ShiftName = "Ca 1",
+            RoomLab = "Phòng 101",
+            StartTime = DateTime.UtcNow.AddMinutes(-15),
+            EndTime = DateTime.UtcNow.AddMinutes(45),
+            Status = "in_progress",
+            IsExamPublished = true,
+            MaxSeats = 24
+        };
+        var structure = new ExamStructure
+        {
+            Id = Guid.NewGuid(),
+            CourseId = session.CourseId,
+            Name = "Struct Unlock",
+            StructureKind = ExamStructureKind.Official,
+            TotalQuestions = 1,
+            DurationMinutes = 30,
+            IsActive = true
+        };
+        session.ExamStructureId = structure.Id;
+        if (session.SemesterId == Guid.Empty)
+        {
+            session.SemesterId = Guid.NewGuid();
+        }
+        var examSet = new ExamSet
+        {
+            Id = Guid.NewGuid(),
+            CourseId = session.CourseId,
+            StructureId = structure.Id,
+            SetCode = "SET-UNLOCK-01",
+            Status = ExamSetStatus.Official,
+            IsActive = true
+        };
+        var sessionSet = new OfficialExamSessionSet
+        {
+            Id = Guid.NewGuid(),
+            SessionId = session.Id,
+            SemesterId = session.SemesterId,
+            CourseId = session.CourseId,
+            ExamSetId = examSet.Id,
+            StructureId = structure.Id,
+            SourceType = SessionSetSourceType.FromBank,
+            HandedOverBy = officer.Id,
+            HandedOverAt = DateTime.UtcNow
+        };
+        var candidate = new OfficialExamCandidate
+        {
+            Id = Guid.NewGuid(),
+            SessionId = session.Id,
+            StudentId = student.Id,
+            ImportedBy = officer.Id,
+            ImportedAt = DateTime.UtcNow
+        };
+        const string deviceA = "BYOD-ANTICHEAT-UNLOCK-A01";
+        const string deviceB = "BYOD-ANTICHEAT-UNLOCK-B02";
+        const string tokenA = "anticheat-unlock-token-a01";
+        var ticket = new StudentExamTicket
+        {
+            Id = Guid.NewGuid(),
+            ShiftId = shift.Id,
+            StudentId = student.Id,
+            CandidateId = candidate.Id,
+            SeatNumber = 3,
+            Status = ExamTicketStatus.InProgress,
+            SessionSetId = sessionSet.Id,
+            DeviceId = deviceA,
+            DeviceLockedAt = DateTime.UtcNow.AddMinutes(-10),
+            DeviceSessionTokenHash = OralExamination.Application.Features.OfficialExams.Common.OfficialExamDeviceGuard.HashSessionToken(tokenA)
+        };
+
+        context.Users.AddRange(officer, student);
+        context.ExamStructures.Add(structure);
+        context.OfficialExamSessions.Add(session);
+        context.RealExamSessionShifts.Add(shift);
+        context.ExamSets.Add(examSet);
+        context.OfficialExamSessionSets.Add(sessionSet);
+        context.OfficialExamCandidates.Add(candidate);
+        context.StudentExamTickets.Add(ticket);
+        await context.SaveChangesAsync();
+
+        var logHandler = new LogAntiCheatEventCommandHandler(context);
+
+        // 4 lần WINDOW_BLUR -> tự khóa vé LOCKED
+        for (var i = 1; i <= 4; i++)
+        {
+            var res = await logHandler.Handle(
+                new LogAntiCheatEventCommand(student.Id, ticket.Id, shift.Id, student.Id, AntiCheatEventType.WindowBlur, AntiCheatSeverity.High, $"Blur trước mở khóa {i}", $"pre-blur-{i}", deviceA, tokenA),
+                CancellationToken.None);
+            res.IsSuccess.Should().BeTrue();
+            res.Value.IsLocked.Should().Be(i == 4);
+        }
+
+        (await context.StudentExamTickets.FindAsync(ticket.Id))!.Status.Should().Be(ExamTicketStatus.Locked);
+
+        // Khảo thí mở khóa thiết bị/vé thi
+        var unlockHandler = new UnlockExamTicketDeviceCommandHandler(context);
+        var unlockRes = await unlockHandler.Handle(
+            new UnlockExamTicketDeviceCommand(officer.Id, ticket.Id, "Giám thị xác nhận lỗi cửa sổ Windows Update, cho phép thi tiếp."),
+            CancellationToken.None);
+        unlockRes.IsSuccess.Should().BeTrue();
+
+        // Trước khi điểm danh lại: getCurrentTicket và getTicketState đều báo 0/3 và còn 4 lần
+        var currentTicketHandler = new GetMyWorkstationTicketQueryHandler(context, new GetMyWorkstationTicketQueryValidator());
+        var currentAfterUnlock = await currentTicketHandler.Handle(
+            new GetMyWorkstationTicketQuery(student.Id, "127.0.0.1", DateTime.UtcNow, deviceB, null),
+            CancellationToken.None);
+        currentAfterUnlock.IsSuccess.Should().BeTrue();
+        currentAfterUnlock.Value.ViolationCount.Should().Be(0);
+        currentAfterUnlock.Value.RemainingStrikes.Should().Be(4);
+        currentAfterUnlock.Value.IsKioskLocked.Should().BeFalse();
+
+        var stateHandler = new GetOfficialExamTicketStateQueryHandler(context);
+        var stateAfterUnlock = await stateHandler.Handle(
+            new GetOfficialExamTicketStateQuery(student.Id, ticket.Id, deviceB, null),
+            CancellationToken.None);
+        stateAfterUnlock.IsSuccess.Should().BeTrue();
+        stateAfterUnlock.Value.ViolationCount.Should().Be(0);
+        stateAfterUnlock.Value.RemainingStrikes.Should().Be(4);
+        stateAfterUnlock.Value.IsKioskLocked.Should().BeFalse();
+
+        // SV điểm danh lại trên thiết bị mới
+        var checkInHandler = new CheckInExamTicketCommandHandler(context, new CheckInExamTicketCommandValidator());
+        var rebindRes = await checkInHandler.Handle(
+            new CheckInExamTicketCommand(student.Id, ticket.Id, "127.0.0.1", DateTime.UtcNow, deviceB, "desktop-kiosk-1.0.0"),
+            CancellationToken.None);
+        rebindRes.IsSuccess.Should().BeTrue();
+        var tokenB = rebindRes.Value.ActiveSessionToken!;
+
+        // Replay idempotent của log WINDOW_BLUR trước mở khóa không làm sai lệch bộ đếm hậu mở khóa (tránh 4/3 · Còn 4 lần)
+        var replayPreUnlock = await logHandler.Handle(
+            new LogAntiCheatEventCommand(student.Id, ticket.Id, shift.Id, student.Id, AntiCheatEventType.WindowBlur, AntiCheatSeverity.High, "Replay blur cũ", "pre-blur-4", deviceB, tokenB),
+            CancellationToken.None);
+        replayPreUnlock.IsSuccess.Should().BeTrue();
+        replayPreUnlock.Value.ViolationCount.Should().Be(0);
+        replayPreUnlock.Value.RemainingStrikes.Should().Be(4);
+        replayPreUnlock.Value.IsLocked.Should().BeFalse();
+
+        // 3 lần blur mới sau mở khóa -> vẫn IN_PROGRESS với 1/3, 2/3, 3/3 và remainingStrikes 3, 2, 1
+        for (var i = 1; i <= 3; i++)
+        {
+            var res = await logHandler.Handle(
+                new LogAntiCheatEventCommand(student.Id, ticket.Id, shift.Id, student.Id, AntiCheatEventType.WindowBlur, AntiCheatSeverity.High, $"Blur sau mở khóa {i}", $"post-blur-{i}", deviceB, tokenB),
+                CancellationToken.None);
+            res.IsSuccess.Should().BeTrue();
+            res.Value.ViolationCount.Should().Be(i);
+            res.Value.RemainingStrikes.Should().Be(4 - i);
+            res.Value.IsLocked.Should().BeFalse();
+        }
+
+        // Lần blur thứ 4 sau mở khóa -> khóa lại thành LOCKED
+        var relockRes = await logHandler.Handle(
+            new LogAntiCheatEventCommand(student.Id, ticket.Id, shift.Id, student.Id, AntiCheatEventType.WindowBlur, AntiCheatSeverity.High, "Blur sau mở khóa 4", "post-blur-4", deviceB, tokenB),
+            CancellationToken.None);
+        relockRes.IsSuccess.Should().BeTrue();
+        relockRes.Value.ViolationCount.Should().Be(4);
+        relockRes.Value.RemainingStrikes.Should().Be(0);
+        relockRes.Value.IsLocked.Should().BeTrue();
+
+        // Toàn bộ 8 bản ghi lịch sử vẫn còn nguyên trong CSDL kiểm toán
+        (await context.ExamAntiCheatLogs.CountAsync(l => l.TicketId == ticket.Id && l.EventType == AntiCheatEventType.WindowBlur)).Should().Be(8);
+    }
+
+    [Fact(DisplayName = "ANTICHEAT-06: Chuẩn hóa độ phân giải 1µs PostgreSQL tránh rơi blur ngay sau mở khóa và GetAntiCheatLogs tính đúng RemainingStrikes")]
+    public async Task AntiCheatHelper_SubMicrosecondBoundary_And_GetAntiCheatLogs_RemainingStrikes()
+    {
+        var cutoff = new DateTime(2026, 12, 1, 8, 0, 0, DateTimeKind.Utc).AddTicks(1234560); // exact microsecond
+        var subMicroLater = cutoff.AddTicks(7); // +700ns, PG timestamptz would truncate back to cutoff!
+        var normalized = OralExamination.Application.Features.OfficialExams.Common.OfficialExamAntiCheatHelper
+            .NormalizePostUnlockOccurredAtUtc(subMicroLater, cutoff);
+
+        (normalized.Ticks % TimeSpan.TicksPerMicrosecond).Should().Be(0, "timestamp ghi xuống PostgreSQL phải căn đúng bội số 1µs");
+        normalized.Should().BeAfter(cutoff, "không được rơi sự kiện blur sau mở khóa khi Npgsql cắt sub-microsecond");
+
+        var unalignedLatestLog = cutoff.AddTicks(5);
+        var unlockAt = OralExamination.Application.Features.OfficialExams.Common.OfficialExamAntiCheatHelper
+            .ResolveUnlockTimestampUtc(cutoff, unalignedLatestLog);
+        (unlockAt.Ticks % TimeSpan.TicksPerMicrosecond).Should().Be(0);
+        unlockAt.Should().BeOnOrAfter(unalignedLatestLog);
+
+        // GetAntiCheatLogsQueryHandler tính RemainingStrikes từ số WINDOW_BLUR hiệu lực, không trừ nhầm theo DISALLOWED_PROCESS
+        await using var context = CreateDbContext();
+        var officer = new User { Id = Guid.NewGuid(), Email = "eo2@fe.edu.vn", FullName = "EO 2", Role = UserRole.ExaminationOfficer, IsActive = true };
+        var student = new User { Id = Guid.NewGuid(), Email = "sv2@fe.edu.vn", FullName = "SV 2", StudentCode = "SE180200", Role = UserRole.Student, IsActive = true };
+        var shift = new RealExamSessionShift { Id = Guid.NewGuid(), SessionId = Guid.NewGuid(), ShiftName = "Ca 2", RoomLab = "Lab 2", StartTime = DateTime.UtcNow.AddMinutes(-10), EndTime = DateTime.UtcNow.AddHours(1), Status = "in_progress" };
+        var ticket = new StudentExamTicket { Id = Guid.NewGuid(), ShiftId = shift.Id, StudentId = student.Id, SeatNumber = 2, Status = ExamTicketStatus.InProgress, LastDeviceUnlockedAt = cutoff };
+        context.Users.AddRange(officer, student);
+        context.RealExamSessionShifts.Add(shift);
+        context.StudentExamTickets.Add(ticket);
+
+        // 4 blur trước mở khóa + 6 lần DISALLOWED_PROCESS sau mở khóa (0 blur mới) -> RemainingStrikes phải là 4
+        for (var i = 1; i <= 4; i++)
+        {
+            context.ExamAntiCheatLogs.Add(new ExamAntiCheatLog
+            {
+                Id = Guid.NewGuid(),
+                TicketId = ticket.Id,
+                ShiftId = shift.Id,
+                StudentId = student.Id,
+                EventType = AntiCheatEventType.WindowBlur,
+                Severity = AntiCheatSeverity.High,
+                ViolationCount = i,
+                OccurredAt = cutoff.AddSeconds(-10 + i),
+                ClientEventId = $"old-blur-{i}"
+            });
+        }
+        context.ExamAntiCheatLogs.Add(new ExamAntiCheatLog
+        {
+            Id = Guid.NewGuid(),
+            TicketId = ticket.Id,
+            ShiftId = shift.Id,
+            StudentId = student.Id,
+            EventType = AntiCheatEventType.DisallowedProcess,
+            Severity = AntiCheatSeverity.Medium,
+            ViolationCount = 6,
+            OccurredAt = cutoff.AddSeconds(5),
+            ClientEventId = "rc-6"
+        });
+        await context.SaveChangesAsync();
+
+        var queryHandler = new GetAntiCheatLogsQueryHandler(context);
+        var logsRes = await queryHandler.Handle(new GetAntiCheatLogsQuery(shift.Id, ticket.Id, officer.Id), CancellationToken.None);
+        logsRes.IsSuccess.Should().BeTrue();
+        logsRes.Value.Should().HaveCount(5);
+        logsRes.Value.Should().OnlyContain(l => l.RemainingStrikes == 4);
     }
 }

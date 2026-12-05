@@ -657,22 +657,34 @@ public sealed class OfficialExamCandidatesAndAllocationTests : IDisposable
             "REPLACE");
         commit24Res.StatusCode.Should().Be(HttpStatusCode.OK);
 
-        // Seed 23 bộ đề HANDED_OVER + 2 bộ đề IsSampleSet = true (không được tính!) -> vẫn thiếu 1 bộ cho phòng 24 SV
+        // Seed 23 bộ đề OFFICIAL đã bàn giao (OfficialExamSessionSets) + 2 bộ đề IsSampleSet = true (không được bàn giao/tính!) -> vẫn thiếu 1 bộ cho phòng 24 SV
         using (var scope = _server.Services.CreateScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<OralExamDbContext>();
             for (var i = 1; i <= 23; i++)
             {
-                db.ExamSets.Add(new ExamSet
+                var set = new ExamSet
                 {
                     Id = Guid.NewGuid(),
                     CourseId = _course.Id,
                     StructureId = _structure.Id,
                     SetCode = $"HO-SET-{i:D2}",
-                    SessionId = sessionId,
-                    Status = ExamSetStatus.HandedOver,
+                    Status = ExamSetStatus.Official,
                     IsSampleSet = false,
                     IsActive = true
+                };
+                db.ExamSets.Add(set);
+                db.OfficialExamSessionSets.Add(new OfficialExamSessionSet
+                {
+                    Id = Guid.NewGuid(),
+                    SessionId = sessionId,
+                    SemesterId = _semester.Id,
+                    CourseId = _course.Id,
+                    ExamSetId = set.Id,
+                    StructureId = _structure.Id,
+                    SourceType = SessionSetSourceType.FromBank,
+                    HandedOverBy = _owningDeptHead.Id,
+                    HandedOverAt = DateTime.UtcNow
                 });
             }
             for (var i = 1; i <= 2; i++)
@@ -683,8 +695,7 @@ public sealed class OfficialExamCandidatesAndAllocationTests : IDisposable
                     CourseId = _course.Id,
                     StructureId = _structure.Id,
                     SetCode = $"SAMPLE-SET-{i:D2}",
-                    SessionId = sessionId,
-                    Status = ExamSetStatus.HandedOver,
+                    Status = ExamSetStatus.Official,
                     IsSampleSet = true,
                     IsActive = true
                 });
@@ -714,16 +725,28 @@ public sealed class OfficialExamCandidatesAndAllocationTests : IDisposable
         using (var scope = _server.Services.CreateScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<OralExamDbContext>();
-            db.ExamSets.Add(new ExamSet
+            var set24 = new ExamSet
             {
                 Id = Guid.NewGuid(),
                 CourseId = _course.Id,
                 StructureId = _structure.Id,
                 SetCode = "HO-SET-24",
-                SessionId = sessionId,
-                Status = ExamSetStatus.HandedOver,
+                Status = ExamSetStatus.Official,
                 IsSampleSet = false,
                 IsActive = true
+            };
+            db.ExamSets.Add(set24);
+            db.OfficialExamSessionSets.Add(new OfficialExamSessionSet
+            {
+                Id = Guid.NewGuid(),
+                SessionId = sessionId,
+                SemesterId = _semester.Id,
+                CourseId = _course.Id,
+                ExamSetId = set24.Id,
+                StructureId = _structure.Id,
+                SourceType = SessionSetSourceType.FromBank,
+                HandedOverBy = _owningDeptHead.Id,
+                HandedOverAt = DateTime.UtcNow
             });
             await db.SaveChangesAsync();
         }

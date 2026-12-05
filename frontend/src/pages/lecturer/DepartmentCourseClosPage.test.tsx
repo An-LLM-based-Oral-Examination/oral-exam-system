@@ -74,4 +74,19 @@ describe('DepartmentCourseClosPage', () => {
     expect(screen.queryByRole('button', { name: 'Thêm CLO' })).toBeNull()
     expect(courseCloService.list).not.toHaveBeenCalled()
   })
+
+  it('opens the edit dialog when clicking directly on a CLO row and ignores clicks on the delete button', async () => {
+    render(<DepartmentCourseClosPage />)
+    const description = await screen.findByText('Understand APIs')
+
+    fireEvent.click(description)
+    expect(screen.getByRole('dialog', { name: 'Sửa CLO1' })).not.toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Hủy' }))
+    expect(screen.queryByRole('dialog', { name: 'Sửa CLO1' })).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Xóa CLO1' }))
+    expect(screen.getByRole('alertdialog', { name: 'Xác nhận xóa CLO1' })).not.toBeNull()
+    expect(screen.queryByRole('dialog', { name: 'Sửa CLO1' })).toBeNull()
+  })
 })

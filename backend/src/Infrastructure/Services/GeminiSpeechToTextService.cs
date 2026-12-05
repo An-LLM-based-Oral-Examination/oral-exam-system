@@ -15,22 +15,27 @@ using System.Threading.Tasks;
 namespace OralExamination.Infrastructure.Services;
 
 /// <summary>
-/// Dịch vụ bóc băng âm thanh dự phòng (Phương án 2 — Automatic Fallback STT) sử dụng Gemini Multimodal Audio.
-/// Tự động kích hoạt khi Cloudflare Whisper AI (Phương án 1) gặp sự cố mạng, quá tải hoặc thiếu thông tin xác thực.
+/// Dịch vụ bóc băng âm thanh sử dụng Gemini (ưu tiên GA <c>gemini-3.5-transcribe</c> qua Interactions API
+/// kèm <c>custom_vocabulary</c> thuật ngữ SE, tự động dự phòng sang chuỗi Multimodal <c>gemini-flash-lite-latest</c>).
+/// Phối hợp hai chiều với Cloudflare Whisper AI qua <see cref="ResilientSpeechToTextService"/>.
 /// </summary>
 public class GeminiSpeechToTextService
 {
-    private const string DefaultGeminiSttUrl =
-        "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-transcribe:generateContent";
+    public const string InteractionsApiUrl =
+        "https://generativelanguage.googleapis.com/v1beta/interactions";
+
+    public const string DefaultTranscribeModel = "gemini-3.5-transcribe";
+
+    private const string DefaultMultimodalFallbackSttUrl =
+        "https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-lite-latest:generateContent";
 
     private static readonly string[] FallbackSttUrls =
     [
-        DefaultGeminiSttUrl,
-        "https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-lite-latest:generateContent",
+        InteractionsApiUrl,
+        DefaultMultimodalFallbackSttUrl,
         "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent",
         "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",
-        "https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent",
-        "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent"
+        "https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent"
     ];
 
     private static readonly JsonSerializerOptions JsonOptions = new()
@@ -81,7 +86,7 @@ public class GeminiSpeechToTextService
         }
 
         _apiUrl = string.IsNullOrWhiteSpace(configuredSttUrl)
-            ? DefaultGeminiSttUrl
+            ? InteractionsApiUrl
             : configuredSttUrl.Trim();
 
         var urls = new List<string>();
@@ -100,8 +105,9 @@ public class GeminiSpeechToTextService
 
         _candidateSttUrls = urls;
         _candidateApiKeys = GeminiApiKeyPriority.GetCandidates(configuration);
+        // Mọi ứng viên STT đều chạy dưới cầu dao GeminiStt nên ngân sách timeout phòng thủ ngoài cùng phải khớp GeminiStt.
         _defensiveTimeout = OralExamination.Infrastructure.Resilience.ExternalDependencyResilience
-            .ResolveOuterDefensiveTimeout(configuration, OralExamination.Infrastructure.Resilience.ExternalDependency.Gemini);
+            .ResolveOuterDefensiveTimeout(configuration, OralExamination.Infrastructure.Resilience.ExternalDependency.GeminiStt);
         _logger = logger;
     }
 
@@ -178,7 +184,32 @@ public class GeminiSpeechToTextService
 
         var customVocabulary = SeTerminologyNormalizer.BuildCustomVocabularyList(safeContextHint, maxTerms: 100);
 
-        // Payload chuẩn Dedicated ASR cho gemini-3.5-transcribe (Google Gemini API Docs: generate-content/transcribe.md)
+        // Payload chuẩn Interactions API (/v1beta/interactions) cho GA gemini-3.5-transcribe
+        // (Google Gemini API Docs: gemini-api-guides/transcribe.md — giữ chế độ verbatim mặc định cho kỳ thi vấn đáp,
+        // không bật smart/voice-editing và không kèm timestamp_granularities cùng custom_vocabulary).
+        var interactionsTranscribePayload = new
+        {
+            model = DefaultTranscribeModel,
+            input = new object[]
+            {
+                new
+                {
+                    type = "audio",
+                    data = base64Audio,
+                    mime_type = mimeType
+                }
+            },
+            generation_config = new
+            {
+                transcription_config = new
+                {
+                    language_codes = languageCodes,
+                    custom_vocabulary = customVocabulary
+                }
+            }
+        };
+
+        // Payload tương thích ngược nếu cấu hình tường minh URL legacy :generateContent cho gemini-3.5-transcribe
         var dedicatedTranscribePayload = new
         {
             contents = new[]
@@ -243,6 +274,7 @@ public class GeminiSpeechToTextService
             }
         };
 
+        var serializedInteractionsPayload = JsonSerializer.Serialize(interactionsTranscribePayload, JsonOptions);
         var serializedTranscribePayload = JsonSerializer.Serialize(dedicatedTranscribePayload, JsonOptions);
         var serializedMultimodalPayload = JsonSerializer.Serialize(multimodalPayload, JsonOptions);
         HttpRequestException? lastHttpException = null;
@@ -251,13 +283,22 @@ public class GeminiSpeechToTextService
         {
         foreach (var candidateUrl in _candidateSttUrls)
         {
-            var isDedicatedTranscribeModel = candidateUrl.Contains("gemini-3.5-transcribe", StringComparison.OrdinalIgnoreCase);
-            var payloadJson = isDedicatedTranscribeModel ? serializedTranscribePayload : serializedMultimodalPayload;
+            var isInteractionsEndpoint = IsInteractionsApiUrl(candidateUrl);
+            var isDedicatedTranscribeModel = !isInteractionsEndpoint &&
+                candidateUrl.Contains("gemini-3.5-transcribe", StringComparison.OrdinalIgnoreCase);
+            var payloadJson = isInteractionsEndpoint
+                ? serializedInteractionsPayload
+                : (isDedicatedTranscribeModel ? serializedTranscribePayload : serializedMultimodalPayload);
 
             using var request = new HttpRequestMessage(HttpMethod.Post, candidateUrl)
             {
                 Content = new StringContent(payloadJson, Encoding.UTF8, "application/json")
             };
+            // Cô lập cầu dao cho MỌI ứng viên STT (GA /v1beta/interactions lẫn chuỗi dự phòng :generateContent)
+            // sang GeminiStt để lỗi 429/503/timeout của bóc băng không ngắt cầu dao chấm điểm AI (ExternalDependency.Gemini).
+            request.Options.Set(
+                OralExamination.Infrastructure.Resilience.ExternalDependencyHttpHandler.DependencyOptionKey,
+                OralExamination.Infrastructure.Resilience.ExternalDependency.GeminiStt);
             request.Headers.TryAddWithoutValidation("x-goog-api-key", activeApiKey);
 
             using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -270,15 +311,36 @@ public class GeminiSpeechToTextService
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
             {
                 lastHttpException = new HttpRequestException("Gemini Multimodal STT exceeded its timeout budget.", null, System.Net.HttpStatusCode.RequestTimeout);
+                if (isInteractionsEndpoint)
+                {
+                    continue;
+                }
                 break;
             }
             catch (HttpRequestException exception)
             {
                 lastHttpException = exception;
+                if (isInteractionsEndpoint)
+                {
+                    continue;
+                }
                 break;
             }
             using var ownedResponse = response;
-            var responseBody = await response.Content.ReadAsStringAsync(cancellationToken);
+            string responseBody;
+            try
+            {
+                responseBody = await response.Content.ReadAsStringAsync(timeoutCts.Token);
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            {
+                lastHttpException = new HttpRequestException("Gemini Multimodal STT exceeded its timeout budget.", null, System.Net.HttpStatusCode.RequestTimeout);
+                if (isInteractionsEndpoint)
+                {
+                    continue;
+                }
+                break;
+            }
 
             if (!response.IsSuccessStatusCode)
             {
@@ -290,14 +352,31 @@ public class GeminiSpeechToTextService
                     $"Gemini Multimodal STT failed: {response.StatusCode}",
                     null,
                     response.StatusCode);
-                if (OralExamination.Infrastructure.Resilience.ExternalDependencyResilience.IsTransientStatus(response.StatusCode)
-                    || response.StatusCode is System.Net.HttpStatusCode.Unauthorized or System.Net.HttpStatusCode.Forbidden
+                if (response.StatusCode is System.Net.HttpStatusCode.Unauthorized or System.Net.HttpStatusCode.Forbidden
                     || (response.StatusCode == System.Net.HttpStatusCode.BadRequest && responseBody.Contains("API_KEY_INVALID", StringComparison.OrdinalIgnoreCase)))
+                    break;
+                if (isInteractionsEndpoint)
+                {
+                    // Cho phép 429/503/404 từ /v1beta/interactions rơi xuống nhánh dự phòng gemini-flash-lite-latest:generateContent ngay trên cùng API key.
+                    continue;
+                }
+                if (OralExamination.Infrastructure.Resilience.ExternalDependencyResilience.IsTransientStatus(response.StatusCode))
                     break;
                 continue;
             }
 
-            var rawText = ExtractCandidateText(responseBody);
+            if (!TryExtractCandidateText(responseBody, out var rawText))
+            {
+                _logger?.LogWarning(
+                    "Gemini Multimodal STT ({Url}) trả về JSON dị dạng; tự động chuyển sang ứng viên dự phòng tiếp theo.",
+                    candidateUrl);
+                lastHttpException = new HttpRequestException(
+                    "Gemini Multimodal STT returned malformed JSON payload.",
+                    null,
+                    System.Net.HttpStatusCode.BadGateway);
+                continue;
+            }
+
             var sanitizedRaw = SeTerminologyNormalizer.SanitizeHallucinations(rawText);
             var normalizedText = SeTerminologyNormalizer.NormalizeWithContext(sanitizedRaw, safeContextHint);
 
@@ -306,7 +385,7 @@ public class GeminiSpeechToTextService
             var finalText = isEmptyOrHallucinated ? string.Empty : normalizedText;
             var finalConfidence = isEmptyOrHallucinated
                 ? 0.0
-                : (isDedicatedTranscribeModel ? 0.96 : 0.92);
+                : ((isInteractionsEndpoint || isDedicatedTranscribeModel) ? 0.96 : 0.92);
 
             return new SpeechTranscriptionResult(
                 Text: finalText,
@@ -339,53 +418,181 @@ public class GeminiSpeechToTextService
         };
     }
 
-    private static string ExtractCandidateText(string responseBody)
+    private static bool IsInteractionsApiUrl(string? url)
     {
+        if (string.IsNullOrWhiteSpace(url))
+        {
+            return false;
+        }
+
+        if (Uri.TryCreate(url.Trim(), UriKind.Absolute, out var uri))
+        {
+            var normalizedPath = uri.AbsolutePath.TrimEnd('/');
+            return normalizedPath.EndsWith("/interactions", StringComparison.OrdinalIgnoreCase);
+        }
+
+        var pathOnly = url.Trim().Split('?', '#')[0].TrimEnd('/');
+        return pathOnly.EndsWith("/interactions", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool TryExtractCandidateText(string responseBody, out string extractedText)
+    {
+        extractedText = string.Empty;
         if (string.IsNullOrWhiteSpace(responseBody))
         {
-            return string.Empty;
+            return true;
         }
 
-        using var document = JsonDocument.Parse(responseBody);
-        var root = document.RootElement;
-
-        if (!root.TryGetProperty("candidates", out var candidates) ||
-            candidates.ValueKind != JsonValueKind.Array ||
-            candidates.GetArrayLength() == 0)
+        JsonDocument document;
+        try
         {
-            return string.Empty;
+            document = JsonDocument.Parse(responseBody);
+        }
+        catch (JsonException)
+        {
+            return false;
         }
 
-        var firstCandidate = candidates[0];
-        if (!firstCandidate.TryGetProperty("content", out var contentElement) ||
-            !contentElement.TryGetProperty("parts", out var partsElement) ||
-            partsElement.ValueKind != JsonValueKind.Array ||
-            partsElement.GetArrayLength() == 0)
+        using (document)
         {
-            return string.Empty;
-        }
-
-        var candidateText = (partsElement[0].TryGetProperty("audioTranscription", out var audioTransProp) && audioTransProp.ValueKind == JsonValueKind.Object && audioTransProp.TryGetProperty("text", out var transTextProp) ? transTextProp.GetString() : (partsElement[0].TryGetProperty("text", out var textProp)
-            ? textProp.GetString()
-            : string.Empty))?.Trim() ?? string.Empty;
-
-        if (candidateText.StartsWith('{') && candidateText.EndsWith('}'))
-        {
-            try
+            var root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object)
             {
-                using var innerDoc = JsonDocument.Parse(candidateText);
-                if (innerDoc.RootElement.TryGetProperty("text", out var innerTextProp) &&
-                    innerTextProp.ValueKind == JsonValueKind.String)
+                return false;
+            }
+
+            var candidateText = TryExtractInteractionsText(root);
+
+            if (string.IsNullOrEmpty(candidateText) &&
+                root.TryGetProperty("candidates", out var candidates) &&
+                candidates.ValueKind == JsonValueKind.Array &&
+                candidates.GetArrayLength() > 0)
+            {
+                var firstCandidate = candidates[0];
+                if (firstCandidate.ValueKind == JsonValueKind.Object &&
+                    firstCandidate.TryGetProperty("content", out var contentElement) &&
+                    contentElement.ValueKind == JsonValueKind.Object &&
+                    contentElement.TryGetProperty("parts", out var partsElement) &&
+                    partsElement.ValueKind == JsonValueKind.Array &&
+                    partsElement.GetArrayLength() > 0 &&
+                    partsElement[0].ValueKind == JsonValueKind.Object)
                 {
-                    return (innerTextProp.GetString() ?? string.Empty).Trim();
+                    var firstPart = partsElement[0];
+                    string? rawPartText = null;
+                    if (firstPart.TryGetProperty("audioTranscription", out var audioTransProp) &&
+                        audioTransProp.ValueKind == JsonValueKind.Object &&
+                        audioTransProp.TryGetProperty("text", out var transTextProp) &&
+                        transTextProp.ValueKind == JsonValueKind.String)
+                    {
+                        rawPartText = transTextProp.GetString();
+                    }
+                    else if (firstPart.TryGetProperty("text", out var textProp) &&
+                        textProp.ValueKind == JsonValueKind.String)
+                    {
+                        rawPartText = textProp.GetString();
+                    }
+
+                    candidateText = rawPartText?.Trim() ?? string.Empty;
                 }
             }
-            catch (JsonException)
+
+            if (candidateText.StartsWith('{') && candidateText.EndsWith('}'))
             {
-                // Nếu không phải JSON hợp lệ thì dùng trực tiếp văn bản thuần
+                try
+                {
+                    using var innerDoc = JsonDocument.Parse(candidateText);
+                    if (innerDoc.RootElement.ValueKind == JsonValueKind.Object &&
+                        innerDoc.RootElement.TryGetProperty("text", out var innerTextProp) &&
+                        innerTextProp.ValueKind == JsonValueKind.String)
+                    {
+                        extractedText = (innerTextProp.GetString() ?? string.Empty).Trim();
+                        return true;
+                    }
+                }
+                catch (JsonException)
+                {
+                    // Nếu không phải JSON hợp lệ thì dùng trực tiếp văn bản thuần
+                }
+            }
+
+            extractedText = candidateText;
+            return true;
+        }
+    }
+
+    private static string TryExtractInteractionsText(JsonElement root)
+    {
+        var collected = new List<string>();
+
+        // Schema chuẩn Interactions API v1beta (sau 05/2026): steps[].content[].text
+        if (root.TryGetProperty("steps", out var steps) && steps.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var step in steps.EnumerateArray())
+            {
+                if (step.ValueKind != JsonValueKind.Object)
+                {
+                    continue;
+                }
+
+                if (step.TryGetProperty("type", out var stepType) &&
+                    stepType.ValueKind == JsonValueKind.String &&
+                    !string.Equals(stepType.GetString(), "model_output", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                if (step.TryGetProperty("content", out var contentBlocks) && contentBlocks.ValueKind == JsonValueKind.Array)
+                {
+                    AppendTextBlocks(contentBlocks, collected);
+                }
             }
         }
 
-        return candidateText;
+        // Schema Interactions API tương thích ngược: outputs[].text
+        if (collected.Count == 0 &&
+            root.TryGetProperty("outputs", out var outputs) &&
+            outputs.ValueKind == JsonValueKind.Array)
+        {
+            AppendTextBlocks(outputs, collected);
+        }
+
+        if (collected.Count > 0)
+        {
+            return string.Join(" ", collected).Trim();
+        }
+
+        if (root.TryGetProperty("output_text", out var outputText) && outputText.ValueKind == JsonValueKind.String)
+        {
+            return (outputText.GetString() ?? string.Empty).Trim();
+        }
+
+        return string.Empty;
+    }
+
+    private static void AppendTextBlocks(JsonElement blocks, List<string> target)
+    {
+        foreach (var block in blocks.EnumerateArray())
+        {
+            if (block.ValueKind != JsonValueKind.Object)
+            {
+                continue;
+            }
+
+            if (block.TryGetProperty("type", out var blockType) &&
+                blockType.ValueKind == JsonValueKind.String &&
+                !string.Equals(blockType.GetString(), "text", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            if (block.TryGetProperty("text", out var textProp) && textProp.ValueKind == JsonValueKind.String)
+            {
+                var value = textProp.GetString()?.Trim();
+                if (!string.IsNullOrWhiteSpace(value))
+                {
+                    target.Add(value);
+                }
+            }
+        }
     }
 }

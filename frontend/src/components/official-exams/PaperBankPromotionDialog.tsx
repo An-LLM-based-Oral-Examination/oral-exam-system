@@ -73,11 +73,11 @@ export function PaperBankPromotionDialog({
         </DialogFooter>
       }
     >
-      <p className="mb-3 text-sm leading-relaxed text-[#5b6b84]">
+      <p className="mb-3 text-sm leading-relaxed text-[#1E3A5F]">
         Bộ đề đã được duyệt. Chọn câu mới để bổ sung vào ngân hàng chung; bỏ qua không ảnh hưởng kết
         quả duyệt.
       </p>
-      <div className="divide-y divide-[#82aedb]/45 rounded-xl border border-[#82aedb]/55 bg-white px-3">
+      <div className="divide-y divide-[#CBD8E6] rounded-xl border border-[#9EB7D2] bg-white px-3">
         {candidates.map((c) => (
           <div key={c.questionId} className="py-3">
             <label className="flex cursor-pointer items-start gap-3">
@@ -105,8 +105,8 @@ export function PaperBankPromotionDialog({
                   >
                     {c.similarityPercent}% tương đồng
                   </span>
-                  <span className="text-xs font-semibold text-[#5b6b84]">
-                    {c.similarityPercent >= 85
+                  <span className="text-xs font-semibold text-[#1E3A5F]">
+                    {c.similarityPercent >= 80
                       ? 'Đề xuất không thêm'
                       : c.similarityPercent >= 70
                         ? 'Cân nhắc dùng câu đã có'
@@ -118,7 +118,7 @@ export function PaperBankPromotionDialog({
               </div>
             </label>
             {c.comparedTitle && (
-              <details className="mt-2 ml-7 text-xs text-[#5b6b84]">
+              <details className="mt-2 ml-7 text-xs text-[#1E3A5F]">
                 <summary className="cursor-pointer font-semibold text-[#1C4D8D]">
                   Câu tương tự trong ngân hàng
                 </summary>

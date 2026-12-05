@@ -356,6 +356,56 @@ public class SatelliteModulesTests
         logs.Should().HaveCount(3);
     }
 
+    [Fact(DisplayName = "BE-V08c: UpdateSystemConfig chặn Key > 100 / Value > 500, từ chối Key ngoài allowlist và chuẩn hóa canonical Key không phân biệt hoa thường")]
+    public async Task SystemConfigs_ShouldEnforceLengthLimits_RejectUnknownKeys_AndNormalizeCanonicalAllowlistKeys()
+    {
+        await using var context = CreateDbContext();
+        var adminId = Guid.NewGuid();
+        var updateHandler = new UpdateSystemConfigCommandHandler(context);
+
+        var tooLongKey = await updateHandler.Handle(
+            new UpdateSystemConfigCommand(adminId, new string('K', 101), "60"),
+            CancellationToken.None);
+        tooLongKey.IsSuccess.Should().BeFalse();
+        tooLongKey.Error.Should().StartWith("VALIDATION:");
+
+        var tooLongValue = await updateHandler.Handle(
+            new UpdateSystemConfigCommand(adminId, "TranscriptBufferSeconds", new string('1', 501)),
+            CancellationToken.None);
+        tooLongValue.IsSuccess.Should().BeFalse();
+        tooLongValue.Error.Should().StartWith("VALIDATION:");
+
+        var unknownKey = await updateHandler.Handle(
+            new UpdateSystemConfigCommand(adminId, "ArbitraryUnsupportedConfig", "123"),
+            CancellationToken.None);
+        unknownKey.IsSuccess.Should().BeFalse();
+        unknownKey.Error.Should().StartWith("VALIDATION:");
+
+        // Case-insensitive alias vẫn bị áp invariant (không cho vượt biên 10-300)
+        var lowercaseOutOfRange = await updateHandler.Handle(
+            new UpdateSystemConfigCommand(adminId, "transcriptbufferseconds", "999"),
+            CancellationToken.None);
+        lowercaseOutOfRange.IsSuccess.Should().BeFalse();
+        lowercaseOutOfRange.Error.Should().StartWith("VALIDATION:");
+
+        var normalizedBuffer = await updateHandler.Handle(
+            new UpdateSystemConfigCommand(adminId, "transcriptbufferseconds", "75"),
+            CancellationToken.None);
+        normalizedBuffer.IsSuccess.Should().BeTrue();
+        normalizedBuffer.Value.Key.Should().Be("TranscriptBufferSeconds");
+        normalizedBuffer.Value.Value.Should().Be("75");
+
+        var normalizedQuota = await updateHandler.Handle(
+            new UpdateSystemConfigCommand(adminId, "MaxMockExamsPerDay", "4"),
+            CancellationToken.None);
+        normalizedQuota.IsSuccess.Should().BeTrue();
+        normalizedQuota.Value.Key.Should().Be("max_mock_exams_per_day");
+        normalizedQuota.Value.Value.Should().Be("4");
+
+        var persistedKeys = await context.SystemConfigs.AsNoTracking().Select(c => c.Key).ToListAsync();
+        persistedKeys.Should().BeEquivalentTo(new[] { "TranscriptBufferSeconds", "max_mock_exams_per_day" });
+    }
+
     [Fact(DisplayName = "BE-V06: Quản lý Học kỳ (Create, Update, GetSemesters & GetAcademicClasses) chống trùng mã và kiểm tra ngày")]
     public async Task SemestersAndAcademicClasses_ShouldCreateUpdateAndQueryCleanly()
     {
@@ -536,10 +586,14 @@ public class SatelliteModulesTests
             Role = UserRole.Student,
             IsActive = true
         };
+        var sessionId = Guid.NewGuid();
+        var semesterId = Guid.NewGuid();
+        var courseId = Guid.NewGuid();
+        var structureId = Guid.NewGuid();
         var shift = new RealExamSessionShift
         {
             Id = Guid.NewGuid(),
-            SessionId = Guid.NewGuid(),
+            SessionId = sessionId,
             ShiftName = "Ca 1 - Lab 201",
             RoomLab = "Lab 201",
             StartTime = DateTime.UtcNow.AddMinutes(-15),
@@ -548,12 +602,41 @@ public class SatelliteModulesTests
             IsExamPublished = true,
             Status = "scheduled"
         };
+        var candidate = new OfficialExamCandidate
+        {
+            Id = Guid.NewGuid(),
+            SessionId = sessionId,
+            StudentId = student.Id,
+            ImportedAt = DateTime.UtcNow
+        };
+        var examSet = new ExamSet
+        {
+            Id = Guid.NewGuid(),
+            CourseId = courseId,
+            StructureId = structureId,
+            SetCode = "SET-PROC-01",
+            Status = ExamSetStatus.Official,
+            IsActive = true
+        };
+        var sessionSet = new OfficialExamSessionSet
+        {
+            Id = Guid.NewGuid(),
+            SessionId = sessionId,
+            SemesterId = semesterId,
+            CourseId = courseId,
+            ExamSetId = examSet.Id,
+            StructureId = structureId,
+            SourceType = SessionSetSourceType.FromBank,
+            HandedOverBy = proctor.Id,
+            HandedOverAt = DateTime.UtcNow
+        };
         var ticket = new StudentExamTicket
         {
             Id = Guid.NewGuid(),
             ShiftId = shift.Id,
             StudentId = student.Id,
-            ExamSetId = Guid.NewGuid(),
+            CandidateId = candidate.Id,
+            SessionSetId = sessionSet.Id,
             SeatNumber = 5,
             IpAddress = "10.20.30.5",
             Status = ExamTicketStatus.Scheduled
@@ -569,6 +652,9 @@ public class SatelliteModulesTests
 
         context.Users.AddRange(proctor, student);
         context.RealExamSessionShifts.Add(shift);
+        context.OfficialExamCandidates.Add(candidate);
+        context.ExamSets.Add(examSet);
+        context.OfficialExamSessionSets.Add(sessionSet);
         context.StudentExamTickets.Add(ticket);
         context.ExamQuestionSubmissions.Add(submission);
         await context.SaveChangesAsync();

@@ -23,6 +23,7 @@ import type {
 
 function normalizeSeat(value: unknown): ProctorSeatItem {
   const record = requireRecord(value, 'Sơ đồ ghế coi thi không hợp lệ.')
+  const isLocked = readBoolean(record, 'isLocked')
   return {
     seatNumber: requiredNumber(record, 'seatNumber', 'Sơ đồ ghế thiếu số ghế.'),
     isOccupied: requiredBoolean(record, 'isOccupied', 'Sơ đồ ghế thiếu trạng thái sử dụng.'),
@@ -38,6 +39,7 @@ function normalizeSeat(value: unknown): ProctorSeatItem {
     examSetId: readNullableString(record, 'examSetId'),
     setCode: readNullableString(record, 'examSetCode', 'setCode'),
     status: readNullableString(record, 'status'),
+    ...(isLocked !== null ? { isLocked } : {}),
     isCheckedIn: readBoolean(record, 'isCheckedIn') ?? false,
     isSuspended: readBoolean(record, 'isSuspended') ?? false,
     suspensionReason: readNullableString(record, 'suspensionReason'),

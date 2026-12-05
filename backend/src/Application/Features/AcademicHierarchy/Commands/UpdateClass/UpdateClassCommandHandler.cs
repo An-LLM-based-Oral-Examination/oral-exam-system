@@ -54,106 +54,110 @@ public sealed class UpdateClassCommandHandler(IApplicationDbContext context)
             }
         }
 
-        var targetClass = await context.Classes
-            .Include(c => c.Course)
-                .ThenInclude(c => c.AcademicProgram)
-            .Include(c => c.Semester)
-            .Include(c => c.Lecturer)
-            .Include(c => c.Enrollments)
-            .Include(c => c.InClassExamShifts)
-            .FirstOrDefaultAsync(c => c.Id == request.ClassId, cancellationToken);
-
-        if (targetClass is null)
+        return await context.ExecuteClassEnrollmentAsync(request.ClassId, async lockToken =>
         {
-            return Result<LecturerClassItemDto>.Failure("NOT_FOUND: Không tìm thấy lớp học phần.");
-        }
+            var targetClass = await context.Classes
+                .AsTracking()
+                .Include(c => c.Course)
+                    .ThenInclude(c => c.AcademicProgram)
+                .Include(c => c.Semester)
+                .Include(c => c.Lecturer)
+                .Include(c => c.Enrollments)
+                .Include(c => c.InClassExamShifts)
+                .FirstOrDefaultAsync(c => c.Id == request.ClassId, lockToken);
 
-        if (!ClassRosterAccess.CanManage(targetClass, request.ActorUserId, request.ActorRole))
-        {
-            return Result<LecturerClassItemDto>.Failure(
-                "FORBIDDEN: Chỉ Giảng viên phụ trách lớp học hoặc Trưởng bộ môn của môn học mới có quyền cập nhật lớp học phần.");
-        }
-
-        if (!targetClass.IsActive)
-        {
-            return Result<LecturerClassItemDto>.Failure(
-                "CONFLICT: Lớp học phần đã bị vô hiệu hóa, không thể cập nhật.");
-        }
-
-        var enrolledCount = targetClass.Enrollments.Count(e => e.Status == "enrolled");
-        if (request.MaxStudents < enrolledCount)
-        {
-            return Result<LecturerClassItemDto>.Failure(
-                $"CONFLICT: Sĩ số tối đa ({request.MaxStudents}) không được nhỏ hơn số sinh viên đã ghi danh hiện tại ({enrolledCount}).");
-        }
-
-        if (normalizedCode is not null &&
-            !string.Equals(targetClass.Code, normalizedCode, StringComparison.OrdinalIgnoreCase))
-        {
-            var codeExists = await context.Classes
-                .AsNoTracking()
-                .AnyAsync(c => c.Id != targetClass.Id && c.Code.ToUpper() == normalizedCode, cancellationToken);
-
-            if (codeExists)
+            if (targetClass is null)
             {
-                return Result<LecturerClassItemDto>.Failure("CONFLICT: Mã lớp học đã tồn tại trong hệ thống.");
+                return Result<LecturerClassItemDto>.Failure("NOT_FOUND: Không tìm thấy lớp học phần.");
             }
-        }
 
-        var oldValues = $"Code={targetClass.Code};Name={targetClass.Name};MaxStudents={targetClass.MaxStudents};AllowSelfEnrollment={targetClass.AllowSelfEnrollment};IsJoinEnabled={targetClass.IsJoinEnabled}";
+            if (!ClassRosterAccess.CanManage(targetClass, request.ActorUserId, request.ActorRole))
+            {
+                return Result<LecturerClassItemDto>.Failure(
+                    "FORBIDDEN: Chỉ Giảng viên phụ trách lớp học hoặc Trưởng bộ môn của môn học mới có quyền cập nhật lớp học phần.");
+            }
 
-        if (normalizedCode is not null)
-        {
-            targetClass.Code = normalizedCode;
-        }
+            if (!targetClass.IsActive)
+            {
+                return Result<LecturerClassItemDto>.Failure(
+                    "CONFLICT: Lớp học phần đã bị vô hiệu hóa, không thể cập nhật.");
+            }
 
-        targetClass.Name = trimmedName;
-        targetClass.MaxStudents = request.MaxStudents;
-        if (request.AllowSelfEnrollment.HasValue)
-        {
-            targetClass.AllowSelfEnrollment = request.AllowSelfEnrollment.Value;
-        }
-        if (request.IsJoinEnabled.HasValue)
-        {
-            targetClass.IsJoinEnabled = request.IsJoinEnabled.Value;
-        }
+            var enrolledCount = targetClass.Enrollments.Count(e => e.Status == "enrolled");
+            if (request.MaxStudents < enrolledCount)
+            {
+                return Result<LecturerClassItemDto>.Failure(
+                    $"CONFLICT: Sĩ số tối đa ({request.MaxStudents}) không được nhỏ hơn số sinh viên đã ghi danh hiện tại ({enrolledCount}).");
+            }
 
-        var now = DateTime.UtcNow;
-        context.AuditLogs.Add(new AuditLog
-        {
-            Id = Guid.NewGuid(),
-            UserId = request.ActorUserId == Guid.Empty ? null : request.ActorUserId,
-            Action = "CLASS_UPDATED",
-            EntityName = "classes",
-            EntityId = targetClass.Id,
-            OldValues = oldValues,
-            NewValues = $"Code={targetClass.Code};Name={targetClass.Name};MaxStudents={targetClass.MaxStudents};AllowSelfEnrollment={targetClass.AllowSelfEnrollment};IsJoinEnabled={targetClass.IsJoinEnabled}",
-            CreatedAt = now
-        });
+            if (normalizedCode is not null &&
+                !string.Equals(targetClass.Code, normalizedCode, StringComparison.OrdinalIgnoreCase))
+            {
+                var codeExists = await context.Classes
+                    .AsNoTracking()
+                    .AnyAsync(c => c.Id != targetClass.Id && c.Code.ToUpper() == normalizedCode, lockToken);
 
-        await context.SaveChangesAsync(cancellationToken);
+                if (codeExists)
+                {
+                    return Result<LecturerClassItemDto>.Failure("CONFLICT: Mã lớp học đã tồn tại trong hệ thống.");
+                }
+            }
 
-        return Result<LecturerClassItemDto>.Success(new LecturerClassItemDto(
-            targetClass.Id,
-            targetClass.Code,
-            targetClass.Name,
-            targetClass.JoinCode,
-            targetClass.CourseId,
-            targetClass.Course?.Code ?? string.Empty,
-            targetClass.Course?.Name ?? string.Empty,
-            targetClass.SemesterId,
-            targetClass.Semester?.Code ?? string.Empty,
-            targetClass.CourseOfferingId,
-            targetClass.LecturerId,
-            targetClass.Lecturer?.FullName,
-            enrolledCount,
-            targetClass.MaxStudents,
-            targetClass.InClassExamShifts.Count,
-            !string.IsNullOrWhiteSpace(targetClass.JoinPasswordHash),
-            targetClass.IsJoinEnabled,
-            targetClass.AllowSelfEnrollment,
-            targetClass.IsActive,
-            targetClass.CreatedAt,
-            targetClass.InClassExamShifts.Count(s => s.Status == "ACTIVE" || s.Status == "IN_PROGRESS")));
+            var oldValues = $"Code={targetClass.Code};Name={targetClass.Name};MaxStudents={targetClass.MaxStudents};AllowSelfEnrollment={targetClass.AllowSelfEnrollment};IsJoinEnabled={targetClass.IsJoinEnabled}";
+
+            if (normalizedCode is not null)
+            {
+                targetClass.Code = normalizedCode;
+            }
+
+            targetClass.Name = trimmedName;
+            targetClass.MaxStudents = request.MaxStudents;
+            if (request.AllowSelfEnrollment.HasValue)
+            {
+                targetClass.AllowSelfEnrollment = request.AllowSelfEnrollment.Value;
+            }
+            if (request.IsJoinEnabled.HasValue)
+            {
+                targetClass.IsJoinEnabled = request.IsJoinEnabled.Value;
+            }
+
+            var now = DateTime.UtcNow;
+            context.AuditLogs.Add(new AuditLog
+            {
+                Id = Guid.NewGuid(),
+                UserId = request.ActorUserId == Guid.Empty ? null : request.ActorUserId,
+                Action = "CLASS_UPDATED",
+                EntityName = "classes",
+                EntityId = targetClass.Id,
+                OldValues = oldValues,
+                NewValues = $"Code={targetClass.Code};Name={targetClass.Name};MaxStudents={targetClass.MaxStudents};AllowSelfEnrollment={targetClass.AllowSelfEnrollment};IsJoinEnabled={targetClass.IsJoinEnabled}",
+                CreatedAt = now
+            });
+
+            await context.SaveChangesAsync(lockToken);
+
+            return Result<LecturerClassItemDto>.Success(new LecturerClassItemDto(
+                targetClass.Id,
+                targetClass.Code,
+                targetClass.Name,
+                targetClass.JoinCode,
+                targetClass.CourseId,
+                targetClass.Course?.Code ?? string.Empty,
+                targetClass.Course?.Name ?? string.Empty,
+                targetClass.SemesterId,
+                targetClass.Semester?.Code ?? string.Empty,
+                targetClass.CourseOfferingId,
+                targetClass.LecturerId,
+                targetClass.Lecturer?.FullName,
+                enrolledCount,
+                targetClass.MaxStudents,
+                targetClass.InClassExamShifts.Count,
+                !string.IsNullOrWhiteSpace(targetClass.JoinPasswordHash),
+                targetClass.IsJoinEnabled,
+                targetClass.AllowSelfEnrollment,
+                targetClass.IsActive,
+                targetClass.CreatedAt,
+                targetClass.InClassExamShifts.Count(s => s.Status == "ACTIVE" || s.Status == "IN_PROGRESS")));
+        }, cancellationToken);
     }
 }

@@ -161,6 +161,22 @@ public sealed class ApiErrorContractTests(ITestOutputHelper output) : IAsyncLife
         problem.GetProperty("errorCode").GetString().Should().Be("CLO_IN_USE");
     }
 
+    [Theory]
+    [InlineData("/api/v1/courses", "FK_practice_questions_course_clos_clo_id")]
+    [InlineData("/api/v1/courses", "fk_exam_questions_clo_course")]
+    [InlineData("/api/v1/courses", "FK_exam_structure_slots_course_clos_clo_id")]
+    [InlineData("/api/v1/academic/courses", "fk_exam_questions_clo_course")]
+    [InlineData("/api/v1/academic/courses", "FK_exam_structure_slots_course_clos_clo_id")]
+    public async Task RealCloDelete_AllCloForeignKeyConstraintsAndRoutesMapTo409CloInUse(string routePrefix, string constraintName)
+    {
+        Authenticate("department_head");
+        _sender.Setup(x => x.Send(It.IsAny<DeleteCourseCloCommand>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new DbUpdateException("race", new PostgresException("referenced", "ERROR", "ERROR", "23503",
+                constraintName: constraintName)));
+        var problem = await AssertProblem(await _client.DeleteAsync($"{routePrefix}/{Guid.NewGuid()}/clos/{Guid.NewGuid()}"), 409);
+        problem.GetProperty("errorCode").GetString().Should().Be("CLO_IN_USE");
+    }
+
     [Fact]
     public async Task LegacyError_PreservesTypeAndValidationErrors()
     {

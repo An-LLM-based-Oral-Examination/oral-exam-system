@@ -3,7 +3,7 @@ import { ClassCapacity } from '@/components/common/ClassCapacity'
 import { inClassShiftService } from '@/services/inClassShift.service'
 import type { InClassShift } from '@/types/inClassShift.types'
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { ArrowLeft, ArrowRight, BookOpen, CalendarDays, Eye, EyeOff, GraduationCap, KeyRound, LoaderCircle, Search, UserRound, UsersRound, X } from 'lucide-react'
 import { EmptyState } from '@/components/common/EmptyState'
 import { FieldError } from '@/components/common/formField'
@@ -14,6 +14,7 @@ import { FilterDropMenu } from '@/components/common/FilterDropMenu'
 import { DialogFooter, FormDialog } from '@/design/overlays'
 import { ds } from '@/design/system'
 import { scheduleUi } from '@/lib/scheduleUi'
+import { shouldIgnoreRowClick } from '@/lib/interactiveRow'
 import { cn } from '@/lib/utils'
 import { userMessage } from '@/lib/userMessage'
 import { classService } from '@/services/class.service'
@@ -68,23 +69,37 @@ function StudentClassCard({ item, onJoin, shifts }: {
   shifts: InClassShift[] | null
   onJoin: (item: JoinableClassItem) => void
 }) {
+  const navigate = useNavigate()
   const joinable = 'canJoin' in item ? item : undefined
   const enrolled = !joinable || joinable.isAlreadyEnrolled
+  const canJoinCard = Boolean(!enrolled && joinable?.canJoin)
+  const isInteractive = enrolled || canJoinCard
   const activeShiftCount = shifts?.filter((shift) => shift.classId === item.classId && shift.status === 'ACTIVE').length ?? 0
 
   return (
-    <li className={cn(
-      'relative flex h-full w-full flex-col overflow-hidden rounded-[22px] border border-[#9EB7D2] transition duration-200',
-      'bg-[linear-gradient(180deg,#EAF5FB_0%,#F8FBFD_22%,#FFFFFF_48%,#FFFFFF_100%)]',
-      'hover:-translate-y-0.5 hover:border-[#4988C4] hover:bg-[linear-gradient(180deg,#DCEFFA_0%,#F4FBFD_24%,#F8FBFD_52%,#F8FBFD_100%)] hover:shadow-[0_14px_28px_rgba(15,40,84,0.16)]',
-      ds.panelShadow,
-    )}>
+    <li
+      onClick={(event) => {
+        if (!isInteractive || shouldIgnoreRowClick(event)) return
+        if (enrolled) {
+          navigate(`/classes/${encodeURIComponent(item.classId)}`)
+        } else if (joinable?.canJoin) {
+          onJoin(joinable)
+        }
+      }}
+      className={cn(
+        'relative flex h-full w-full flex-col overflow-hidden rounded-[22px] border border-[#9EB7D2] transition duration-200',
+        'bg-[linear-gradient(180deg,#EAF5FB_0%,#F8FBFD_22%,#FFFFFF_48%,#FFFFFF_100%)]',
+        isInteractive &&
+          'cursor-pointer hover:-translate-y-0.5 hover:border-[#4988C4] hover:bg-[linear-gradient(180deg,#DCEFFA_0%,#F4FBFD_24%,#F8FBFD_52%,#F8FBFD_100%)] hover:shadow-[0_14px_28px_rgba(15,40,84,0.16)]',
+        ds.panelShadow,
+      )}
+    >
       <div className="pointer-events-none absolute inset-x-0 top-0 h-14 overflow-hidden rounded-t-[21px]" aria-hidden="true">
         <div className="absolute inset-x-6 top-0 h-10 bg-[radial-gradient(ellipse_at_top,rgba(73,136,196,0.18)_0%,rgba(189,232,245,0.12)_42%,transparent_72%)]" />
         <div className={ds.softCardAccentLine} />
       </div>
       <div className="relative flex h-full flex-1 flex-col p-3.5">
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-1.5">
           <div className="flex min-w-0 flex-wrap items-center gap-1.5">
             <span className={cn('inline-flex h-6 items-center rounded-md px-2 text-xs font-bold tracking-[0.04em]', courseCodeTone(item.courseCode))}>
               {item.courseCode}
@@ -94,9 +109,9 @@ function StudentClassCard({ item, onJoin, shifts }: {
               {item.semesterCode}
             </span>
           </div>
-          <span className="inline-flex h-6 max-w-[42%] shrink-0 items-center gap-1 rounded-full border border-[#b7e4cf] bg-white px-2 text-xs font-semibold text-[#14765e]">
+          <span className="inline-flex min-h-6 max-w-full items-center gap-1 rounded-full border border-[#b7e4cf] bg-white px-2 py-0.5 text-xs font-semibold text-[#14765e]">
             <UserRound className="size-3 shrink-0" />
-            <span className="truncate">{item.lecturerName || (enrolled ? 'Giảng viên' : 'Chưa phân công')}</span>
+            <span className="break-words">{item.lecturerName || (enrolled ? 'Giảng viên' : 'Chưa phân công')}</span>
           </span>
         </div>
         <h3 className="mt-3 truncate text-xl leading-snug font-bold text-[#0F2854]">{item.className}</h3>
@@ -126,7 +141,7 @@ function StudentClassCard({ item, onJoin, shifts }: {
             </div>
           </div>
         ) : (
-          <div className="mt-auto pt-3">
+          <div data-row-click-ignore="true" className="mt-auto pt-3">
             <button
               type="button"
               disabled={!joinable?.canJoin}
@@ -144,6 +159,7 @@ function StudentClassCard({ item, onJoin, shifts }: {
 }
 
 export function StudentClassPanel({ onClassCount, renderBanner }: { onClassCount?: (count: number) => void; renderBanner: (search: ReactNode) => ReactNode }) {
+  const navigate = useNavigate()
   const [submittedKeyword, setSubmittedKeyword] = useState('')
   const [semesters, setSemesters] = useState<SemesterOption[]>([])
   const [semesterId, setSemesterId] = useState('')
@@ -163,8 +179,11 @@ export function StudentClassPanel({ onClassCount, renderBanner }: { onClassCount
   const [showPassword, setShowPassword] = useState(false)
   const [keyword, setKeyword] = useState('')
   const [appliedKeyword, setAppliedKeyword] = useState('')
+  const [searchRetryTick, setSearchRetryTick] = useState(0)
   const searchRef = useRef<HTMLDivElement>(null)
   const requestId = useRef(0)
+  const loadMineEpochRef = useRef(0)
+  const joiningRef = useRef(false)
   const passwordRef = useRef<HTMLInputElement>(null)
   const onClassCountRef = useRef(onClassCount)
 
@@ -173,6 +192,7 @@ export function StudentClassPanel({ onClassCount, renderBanner }: { onClassCount
   }, [onClassCount])
 
   const loadMine = useCallback(async (silent = false) => {
+    const epoch = ++loadMineEpochRef.current
     if (!silent) setLoading(true)
     setError('')
     try {
@@ -180,14 +200,16 @@ export function StudentClassPanel({ onClassCount, renderBanner }: { onClassCount
         classService.listSemesters(),
         classService.listMyClasses(),
       ])
+      if (loadMineEpochRef.current !== epoch) return
       setSemesters(semesterResult)
       setSemesterId((current) => semesterResult.some((item) => item.id === current) ? current : pickCurrentSemester(semesterResult)?.id || '')
       setMine(myResult)
       onClassCountRef.current?.(myResult.length)
     } catch (loadError) {
+      if (loadMineEpochRef.current !== epoch) return
       setError(getErrorMessage(loadError))
     } finally {
-      setLoading(false)
+      if (loadMineEpochRef.current === epoch) setLoading(false)
     }
   }, [])
 
@@ -247,7 +269,7 @@ export function StudentClassPanel({ onClassCount, renderBanner }: { onClassCount
     }, 280)
 
     return () => window.clearTimeout(timer)
-  }, [keyword, submittedKeyword, semesterId])
+  }, [keyword, submittedKeyword, semesterId, searchRetryTick])
 
   useEffect(() => {
     if (!joinTarget) return
@@ -301,13 +323,14 @@ export function StudentClassPanel({ onClassCount, renderBanner }: { onClassCount
   }
 
   const confirmJoin = async () => {
-    if (!joinTarget) return
+    if (!joinTarget || joining || joiningRef.current) return
     if (joinTarget.requiresPassword && password.trim().length === 0) {
       setPasswordError('Nhập mật khẩu lớp để tham gia.')
       passwordRef.current?.focus()
       return
     }
     setPasswordError('')
+    joiningRef.current = true
     setJoining(true)
     try {
       await classService.joinClass(joinTarget.classId, joinTarget.requiresPassword ? password : undefined)
@@ -323,8 +346,14 @@ export function StudentClassPanel({ onClassCount, renderBanner }: { onClassCount
       }
       await loadMine(true)
     } catch (joinFailure) {
-      toast.error(getErrorMessage(joinFailure))
+      const message = getErrorMessage(joinFailure)
+      if (joinTarget.requiresPassword) {
+        setPasswordError(message)
+        passwordRef.current?.focus()
+      }
+      toast.error(message)
     } finally {
+      joiningRef.current = false
       setJoining(false)
     }
   }
@@ -382,13 +411,38 @@ export function StudentClassPanel({ onClassCount, renderBanner }: { onClassCount
                 {searching ? (
                   <p className="flex items-center gap-2 px-2 py-3 text-sm text-[#1E3A5F]"><LoaderCircle className="size-4 animate-spin text-[#1C4D8D]" /> Đang tìm lớp...</p>
                 ) : searchFailed ? (
-                  <p className="px-2 py-3 text-sm text-[#1E3A5F]">Không thể tải kết quả tìm kiếm. Vui lòng thử lại.</p>
+                  <div className="flex items-center justify-between gap-2 px-2 py-2.5 text-sm text-[#a43c47]">
+                    <span>Không thể tải kết quả tìm kiếm.</span>
+                    <button
+                      type="button"
+                      onClick={() => setSearchRetryTick((tick) => tick + 1)}
+                      className={cn(ds.outlineButton, 'h-7 min-h-7 shrink-0 px-2.5 text-xs')}
+                    >
+                      Thử lại
+                    </button>
+                  </div>
                 ) : openClasses.length === 0 ? (
                   <EmptyState compact icon={Search} title="Không tìm thấy lớp phù hợp" description="Thử tên lớp hoặc mã môn khác." />
                 ) : (
                   <ul className="space-y-1">
-                    {openClasses.map((item) => (
-                        <li key={item.classId} className="rounded-xl px-2 py-2 hover:bg-[#F4FBFD]">
+                    {openClasses.map((item) => {
+                      const isRowInteractive = item.isAlreadyEnrolled || item.canJoin
+                      return (
+                        <li
+                          key={item.classId}
+                          onClick={(event) => {
+                            if (!isRowInteractive || shouldIgnoreRowClick(event)) return
+                            if (item.isAlreadyEnrolled) {
+                              navigate(`/classes/${encodeURIComponent(item.classId)}`)
+                            } else if (item.canJoin) {
+                              openJoin(item)
+                            }
+                          }}
+                          className={cn(
+                            'rounded-xl px-2 py-2 transition-colors',
+                            isRowInteractive && 'cursor-pointer hover:bg-[#EBF5FC]',
+                          )}
+                        >
                           <div className="flex items-start gap-3">
                             <span className={cn('mt-0.5 inline-flex h-6 shrink-0 items-center rounded-md px-2 text-[11px] font-bold', courseCodeTone(item.courseCode))}>{item.courseCode}</span>
                             <div className="min-w-0 flex-1">
@@ -405,7 +459,8 @@ export function StudentClassPanel({ onClassCount, renderBanner }: { onClassCount
                             )}
                           </div>
                         </li>
-                    ))}
+                      )
+                    })}
                   </ul>
                 )}
               </div>
@@ -473,9 +528,21 @@ export function StudentClassPanel({ onClassCount, renderBanner }: { onClassCount
                     <LoaderCircle className="size-5 animate-spin text-[#1C4D8D]" /> Đang tìm lớp...
                   </div>
                 ) : searchFailed ? (
-                  <p className="rounded-xl border border-[#f0c5c9] bg-[#fff5f6] px-4 py-4 text-sm text-[#a43c47]">
-                    Không thể tải kết quả tìm kiếm. Vui lòng thử lại.
-                  </p>
+                  <div
+                    role="alert"
+                    className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#f0c5c9] bg-[#fff5f6] px-4 py-3 text-sm text-[#a43c47]"
+                  >
+                    <p className="min-w-0 flex-1 font-medium">
+                      Không thể tải kết quả tìm kiếm. Vui lòng thử lại.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setSearchRetryTick((tick) => tick + 1)}
+                      className={cn(ds.outlineButton, 'h-8 min-h-8 shrink-0 px-3 text-xs')}
+                    >
+                      Thử lại
+                    </button>
+                  </div>
                 ) : openClasses.length === 0 ? (
                   <EmptyState
                     icon={UsersRound}
@@ -493,6 +560,20 @@ export function StudentClassPanel({ onClassCount, renderBanner }: { onClassCount
             ) : loading ? (
               <div className="flex min-h-28 items-center justify-center gap-2 text-sm text-[#1E3A5F]">
                 <LoaderCircle className="size-5 animate-spin text-[#1C4D8D]" /> Đang tải lớp...
+              </div>
+            ) : error && myClasses.length === 0 ? (
+              <div
+                role="alert"
+                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#f0c5c9] bg-[#fff5f6] px-4 py-3 text-sm text-[#a43c47]"
+              >
+                <p className="min-w-0 flex-1 font-medium">{error}</p>
+                <button
+                  type="button"
+                  onClick={() => void loadMine()}
+                  className={cn(ds.outlineButton, 'h-8 min-h-8 shrink-0 px-3 text-xs')}
+                >
+                  Thử lại
+                </button>
               </div>
             ) : (
               <div className="space-y-4">
@@ -529,7 +610,7 @@ export function StudentClassPanel({ onClassCount, renderBanner }: { onClassCount
                   <button type="button" disabled={joining} onClick={() => setJoinTarget(null)} className={ds.outlineButton}>
                     Hủy
                   </button>
-                  <button type="submit" form="join-class-form" disabled={joining} className={ds.outlineButton}>
+                  <button type="submit" form="join-class-form" disabled={joining} className={ds.primaryButton}>
                     {joining ? <LoaderCircle className="size-4 animate-spin" /> : <KeyRound className="size-4" />}
                     Tham gia
                   </button>

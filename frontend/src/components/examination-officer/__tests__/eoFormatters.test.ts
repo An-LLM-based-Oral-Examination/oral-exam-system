@@ -8,6 +8,8 @@ import {
   formatExamWaveBlockLabel,
   formatPreparationStatusLabel,
   formatSeverityLabel,
+  formatSuspensionReason,
+  getSessionStatusMeta,
 } from '../eoFormatters'
 
 describe('buildShiftRoomRecommendation', () => {
@@ -112,7 +114,22 @@ describe('EO Vietnamese display formatters', () => {
     expect(formatDlqStatusLabel('resolved')).toBe('Đã xử lý')
     expect(formatDlqStatusLabel('abandoned')).toBe('Đã đóng')
     expect(formatDlqTaskTypeLabel('OFFICIAL_GRADING')).toBe('Chấm bài thi chính thức')
+    expect(formatDlqTaskTypeLabel('OfficialExamGrading')).toBe('Chấm bài thi chính thức')
     expect(formatAntiCheatEventLabel('WINDOW_BLUR')).toBe('Rời cửa sổ thi')
+    expect(formatAntiCheatEventLabel('REMOTE_CONTROL')).toBe('Phát hiện điều khiển từ xa')
+    expect(formatAntiCheatEventLabel('PROCTOR_REPORTED_VIOLATION')).toBe(
+      'Giám thị lập biên bản vi phạm',
+    )
+    expect(formatAntiCheatEventLabel('TAB_SWITCH_OR_BLUR')).toBe('Chuyển cửa sổ / rời màn hình')
+    expect(formatAntiCheatEventLabel('UNAUTHORIZED_DEVICE')).toBe('Sử dụng thiết bị / tài liệu cấm')
+    expect(formatAntiCheatEventLabel('IDENTITY_MISMATCH')).toBe('Sai lệch thẻ SV / CCCD')
+    expect(formatAntiCheatEventLabel('UNKNOWN_FUTURE_CODE')).toBe('Cảnh báo quy chế')
     expect(formatSeverityLabel('CRITICAL')).toBe('Nghiêm trọng')
+    expect(getSessionStatusMeta('concluded').label).toBe('Đã kết thúc')
+    expect(getSessionStatusMeta('grading').label).toBe('Đang chấm bài')
+    expect(getSessionStatusMeta('auditing').label).toBe('Đang hậu kiểm')
+    expect(formatSuspensionReason('[SUSPENDED - Blur=4] Rời cửa sổ nhiều lần')).toBe(
+      'Đình chỉ (4 lần rời màn hình): Rời cửa sổ nhiều lần',
+    )
   })
 })

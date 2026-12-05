@@ -74,6 +74,6 @@ export function isRouteAllowedForRole(role: UserRole, pathname: string): boolean
   )
   if (legacyRule) return legacyRule[1].includes(normalizedRole)
 
-  if (pathname === '/profile') return normalizedRole === 'Student'
+  if (pathname === '/profile') return true
   return pathname === '/' || pathname === '/change-password' || pathname === '/unauthorized'
 }

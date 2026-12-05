@@ -7,27 +7,17 @@ namespace OralExamination.Application.Features.Courses;
 
 internal static class CourseCloDependencies
 {
-    // Inventory: PracticeQuestion.CloId, ExamQuestion.CloId, ExamStructure.SlotDefinitions, InClassExamShift.SelectedCloIdsJson.
-    public static async Task<bool> HasSlotReferenceAsync(IApplicationDbContext context, CourseClo clo,
+    // Inventory: PracticeQuestion.CloId, ExamQuestion.CloId, ExamStructureSlot.CloId, InClassExamShift.SelectedCloIdsJson.
+    public static Task<bool> HasSlotReferenceAsync(IApplicationDbContext context, CourseClo clo,
         CancellationToken cancellationToken, bool codesOnly = false)
     {
-        var definitions = await context.ExamStructures.AsNoTracking().Where(s => s.CourseId == clo.CourseId)
-            .Select(s => s.SlotDefinitions).ToListAsync(cancellationToken);
-        foreach (var definition in definitions)
+        if (codesOnly)
         {
-            if (string.IsNullOrWhiteSpace(definition)) continue;
-            try
-            {
-                using var document = JsonDocument.Parse(definition);
-                if (References(document.RootElement, clo, codesOnly)) return true;
-            }
-            catch (JsonException)
-            {
-                // Malformed legacy JSON cannot prove that the CLO is unused.
-                return true;
-            }
+            return Task.FromResult(false);
         }
-        return false;
+
+        return context.ExamStructureSlots.AsNoTracking()
+            .AnyAsync(s => s.CloId == clo.Id, cancellationToken);
     }
 
     public static async Task<bool> HasInClassShiftReferenceAsync(

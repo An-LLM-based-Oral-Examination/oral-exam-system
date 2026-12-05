@@ -177,7 +177,8 @@ describe('AdminOverviewPage', () => {
     expect(screen.queryByText(/Lỗi 5xx/i)).toBeNull()
 
     const kpiCard = screen.getAllByText('Bài chấm cần xử lý lại')[0].closest('article')!
-    expect(kpiCard).toHaveClass('border-rose-400', 'border-t-rose-600', 'bg-rose-50')
+    expect(kpiCard).toHaveClass('border-rose-400', 'bg-rose-50')
+    expect(kpiCard).not.toHaveClass('border-t-[3px]')
     expect(screen.getByRole('link', { name: 'Xem bài chấm lỗi' })).toHaveAttribute(
       'href',
       '/admin/dlq',

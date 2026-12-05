@@ -103,6 +103,8 @@ public sealed class SubmitMockExamAnswerCommandHandler
             answerSnapshot,
             wasAlreadyAnswered,
             sessionSnapshot.Course?.AcademicProgram?.Code,
+            sessionSnapshot.Course?.Code,
+            sessionSnapshot.Course?.Name,
             cancellationToken);
         if (!transcriptResult.IsSuccess)
         {
@@ -336,6 +338,8 @@ public sealed class SubmitMockExamAnswerCommandHandler
         MockExamAnswer targetAnswer,
         bool wasAlreadyAnswered,
         string? academicProgramCode,
+        string? courseCode,
+        string? courseName,
         CancellationToken cancellationToken)
     {
         if (request.AudioStream != null && (!request.AudioStream.CanSeek || request.AudioStream.Length > 0))
@@ -351,11 +355,14 @@ public sealed class SubmitMockExamAnswerCommandHandler
             var transcript = string.Empty;
             SpeechTranscriptionResult? detailed = null;
             double? serverConfidence = null;
-            // Không truyền Title/Content làm vocabularyHint — tránh STT bịa đáp án khi im lặng.
-            // Riêng môn Tiếng Anh (ENTxxx), chỉ truyền mã môn 6 ký tự (không kèm đề bài) để Cloudflare Whisper chuyển đúng language="en" và không chèn prompt SE tiếng Việt.
+            // Chỉ truyền ngữ cảnh môn học đã làm sạch, không gửi nội dung đề bài.
+            var courseHint = string.Join(" - ", new[] { courseCode?.Trim(), courseName?.Trim() }
+                .Where(part => !string.IsNullOrWhiteSpace(part)));
+            var safeCourseHint = SpeechVocabularyHintSanitizer.SanitizeForAsr(
+                courseHint.Length > 160 ? courseHint[..160].Trim() : courseHint);
             var sttHint = SpeechCourseLanguage.UsesEnglishStt(academicProgramCode)
                 ? SpeechCourseLanguage.EnglishHint
-                : null;
+                : SpeechCourseLanguage.IsEnglishHint(safeCourseHint) ? null : safeCourseHint;
             var hasRealAudioHeader = false;
             System.IO.MemoryStream? bufferedStream = null;
 
@@ -1192,22 +1199,51 @@ public sealed class SubmitMockExamAnswerCommandHandler
         return Math.Clamp(configured, 1, 5);
     }
 
-    private static bool IsTransientSttOutage(Exception exception, CancellationToken callerToken)
+    private static bool IsTransientSttOutage(Exception? exception, CancellationToken callerToken)
     {
+        if (exception is null)
+        {
+            return false;
+        }
+
         if (exception is OperationCanceledException && callerToken.IsCancellationRequested)
         {
             return false;
         }
 
-        return exception switch
+        if (exception is AggregateException aggregateException)
         {
-            TimeoutException => true,
-            TaskCanceledException => true,
-            System.Net.Http.HttpRequestException httpEx => httpEx.StatusCode is null
+            foreach (var inner in aggregateException.InnerExceptions)
+            {
+                if (IsTransientSttOutage(inner, callerToken))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        if (exception is TimeoutException
+            or TaskCanceledException
+            or System.IO.IOException
+            or System.Net.Sockets.SocketException)
+        {
+            return true;
+        }
+
+        if (exception is System.Net.Http.HttpRequestException httpEx)
+        {
+            if (httpEx.StatusCode is null
                 or System.Net.HttpStatusCode.RequestTimeout
                 or System.Net.HttpStatusCode.TooManyRequests
-                or >= System.Net.HttpStatusCode.InternalServerError,
-            _ => false
-        };
+                or >= System.Net.HttpStatusCode.InternalServerError)
+            {
+                return true;
+            }
+        }
+
+        return exception.InnerException is not null
+            && IsTransientSttOutage(exception.InnerException, callerToken);
     }
 }

@@ -7,6 +7,8 @@ using FluentAssertions;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.EntityFrameworkCore;
 using OralExamination.Application.Common.Interfaces;
+using OralExamination.Application.Features.OfficialExams;
+using OralExamination.Application.Features.OfficialExams.Commands.LogAntiCheatEvent;
 using OralExamination.Application.Features.OfficialExams.DTOs;
 using OralExamination.Application.Features.Proctor.Commands.RecordProctorViolation;
 using OralExamination.Application.Features.Proctor.Commands.UpdateTicketAttendance;
@@ -58,7 +60,7 @@ public class ProctorHardeningTests
             Id = Guid.NewGuid(),
             ShiftId = shift.Id,
             StudentId = student.Id,
-            ExamSetId = Guid.NewGuid(),
+            SessionSetId = Guid.NewGuid(),
             SeatNumber = 1,
             IpAddress = "192.168.1.101",
             Status = ExamTicketStatus.Scheduled
@@ -283,6 +285,125 @@ public class ProctorHardeningTests
         var allowedRoles = authAttr!.Roles?.Split(',', StringSplitOptions.TrimEntries) ?? Array.Empty<string>();
         allowedRoles.Should().Contain("proctor");
         allowedRoles.Should().NotContain("admin");
+    }
+
+    [Fact(DisplayName = "R4.3-06: UpdateTicketAttendance chặn điểm danh trên ca completed/cancelled và chặn đổi SeatNumber sau khi vé đã vào thi/gắn BYOD/có audio/submission")]
+    public async Task UpdateAttendance_BlocksClosedShift_AndBlocksSeatMutationAfterCheckInOrArtifact()
+    {
+        await using var context = CreateDbContext();
+        var proctor = new User { Id = Guid.NewGuid(), Email = "proctor.r46@fpt.edu.vn", FullName = "Proctor", Role = UserRole.Proctor, IsActive = true };
+        var student = new User { Id = Guid.NewGuid(), Email = "sv.r46@fpt.edu.vn", FullName = "SV", StudentCode = "SE180946", Role = UserRole.Student, IsActive = true };
+        var shift = new RealExamSessionShift
+        {
+            Id = Guid.NewGuid(),
+            SessionId = Guid.NewGuid(),
+            ShiftName = "Ca đóng",
+            RoomLab = "Lab 1",
+            StartTime = DateTime.UtcNow.AddHours(-2),
+            EndTime = DateTime.UtcNow.AddHours(-1),
+            ProctorUserId = proctor.Id,
+            IsExamPublished = true,
+            Status = ExamShiftWindow.Completed,
+            MaxSeats = 24
+        };
+        var ticket = new StudentExamTicket
+        {
+            Id = Guid.NewGuid(),
+            ShiftId = shift.Id,
+            StudentId = student.Id,
+            SessionSetId = Guid.NewGuid(),
+            SeatNumber = 3,
+            Status = ExamTicketStatus.Scheduled
+        };
+        context.AddRange(proctor, student, shift, ticket);
+        await context.SaveChangesAsync();
+
+        var handler = new UpdateTicketAttendanceCommandHandler(context);
+
+        // 1. Ca completed / cancelled -> chặn CONFLICT
+        var closedRes = await handler.Handle(new UpdateTicketAttendanceCommand(proctor.Id, ticket.Id, IsPresent: true), default);
+        closedRes.IsSuccess.Should().BeFalse();
+        closedRes.Error.Should().StartWith("CONFLICT:");
+
+        shift.Status = ExamShiftWindow.Cancelled;
+        await context.SaveChangesAsync();
+        var cancelledRes = await handler.Handle(new UpdateTicketAttendanceCommand(proctor.Id, ticket.Id, IsPresent: true), default);
+        cancelledRes.IsSuccess.Should().BeFalse();
+        cancelledRes.Error.Should().StartWith("CONFLICT:");
+
+        // 2. Ca in_progress nhưng vé đã IN_PROGRESS -> chặn đổi SeatNumber sang ghế khác, vẫn cho phép giữ nguyên SeatNumber cũ
+        shift.Status = ExamShiftWindow.InProgress;
+        ticket.Status = ExamTicketStatus.InProgress;
+        await context.SaveChangesAsync();
+
+        var seatChangeInProgress = await handler.Handle(new UpdateTicketAttendanceCommand(proctor.Id, ticket.Id, IsPresent: true, SeatNumber: 9), default);
+        seatChangeInProgress.IsSuccess.Should().BeFalse();
+        seatChangeInProgress.Error.Should().StartWith("CONFLICT:");
+
+        var sameSeatOk = await handler.Handle(new UpdateTicketAttendanceCommand(proctor.Id, ticket.Id, IsPresent: true, SeatNumber: 3), default);
+        sameSeatOk.IsSuccess.Should().BeTrue(sameSeatOk.Error);
+
+        // 3. Vé dù ở SCHEDULED nhưng đã có DeviceId / AudioObjectKey / Submission -> chặn đổi SeatNumber
+        ticket.Status = ExamTicketStatus.Scheduled;
+        ticket.AudioObjectKey = "official-exams/shift/ticket/03_SE180946.webm";
+        await context.SaveChangesAsync();
+
+        var seatChangeWithAudio = await handler.Handle(new UpdateTicketAttendanceCommand(proctor.Id, ticket.Id, IsPresent: true, SeatNumber: 10), default);
+        seatChangeWithAudio.IsSuccess.Should().BeFalse();
+        seatChangeWithAudio.Error.Should().StartWith("CONFLICT:");
+    }
+
+    [Fact(DisplayName = "R4.3-07: WINDOW_BLUR bị loại khỏi ProctorAllowed; RecordProctorViolation và LogAntiCheatEvent đều chặn non-student gửi WINDOW_BLUR")]
+    public async Task WindowBlur_IsExcludedFromProctorAllowed_AndRejectedForNonStudents()
+    {
+        AntiCheatEventType.ProctorAllowed.Should().NotContain(AntiCheatEventType.WindowBlur);
+
+        await using var context = CreateDbContext();
+        var proctor = new User { Id = Guid.NewGuid(), Email = "proctor.r47@fpt.edu.vn", FullName = "Proctor", Role = UserRole.Proctor, IsActive = true };
+        var officer = new User { Id = Guid.NewGuid(), Email = "eo.r47@fpt.edu.vn", FullName = "EO", Role = UserRole.ExaminationOfficer, IsActive = true };
+        var deptHead = new User { Id = Guid.NewGuid(), Email = "dh.r47@fpt.edu.vn", FullName = "DH", Role = UserRole.DepartmentHead, IsActive = true };
+        var student = new User { Id = Guid.NewGuid(), Email = "sv.r47@fpt.edu.vn", FullName = "SV", StudentCode = "SE180947", Role = UserRole.Student, IsActive = true };
+        var shift = new RealExamSessionShift
+        {
+            Id = Guid.NewGuid(),
+            SessionId = Guid.NewGuid(),
+            ShiftName = "Ca Blur Guard",
+            RoomLab = "Lab 2",
+            StartTime = DateTime.UtcNow.AddMinutes(-10),
+            EndTime = DateTime.UtcNow.AddMinutes(50),
+            ProctorUserId = proctor.Id,
+            IsExamPublished = true,
+            Status = ExamShiftWindow.InProgress,
+            MaxSeats = 24
+        };
+        var ticket = new StudentExamTicket
+        {
+            Id = Guid.NewGuid(),
+            ShiftId = shift.Id,
+            StudentId = student.Id,
+            SeatNumber = 1,
+            Status = ExamTicketStatus.InProgress
+        };
+        context.AddRange(proctor, officer, deptHead, student, shift, ticket);
+        await context.SaveChangesAsync();
+
+        var proctorViolationRes = await new RecordProctorViolationCommandHandler(context).Handle(
+            new RecordProctorViolationCommand(proctor.Id, shift.Id, ticket.Id, student.Id, AntiCheatEventType.WindowBlur, AntiCheatSeverity.High, "Blur"),
+            default);
+        proctorViolationRes.IsSuccess.Should().BeFalse();
+        proctorViolationRes.Error.Should().StartWith("VALIDATION:");
+
+        var antiCheatHandler = new LogAntiCheatEventCommandHandler(context);
+        foreach (var nonStudentId in new[] { proctor.Id, officer.Id, deptHead.Id })
+        {
+            var res = await antiCheatHandler.Handle(
+                new LogAntiCheatEventCommand(nonStudentId, ticket.Id, shift.Id, student.Id, AntiCheatEventType.WindowBlur, AntiCheatSeverity.High, "Non-student blur", $"evt-{nonStudentId:N}"),
+                default);
+            res.IsSuccess.Should().BeFalse();
+            res.Error.Should().StartWith("FORBIDDEN:");
+        }
+
+        (await context.ExamAntiCheatLogs.CountAsync()).Should().Be(0);
     }
 
     private sealed class FakeAntiCheatNotifier : IAntiCheatNotifier

@@ -55,10 +55,11 @@ public class ExamStructuresController(ISender sender) : ControllerBase
     public async Task<IActionResult> GetExamStructures(
         [FromQuery] Guid? courseId = null,
         [FromQuery] bool? isActive = true,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        [FromQuery] bool? mockOnly = null)
     {
         var result = await _sender.Send(
-            new GetExamStructuresQuery(courseId, null, isActive, GetCurrentUserId(), GetActorRole()),
+            new GetExamStructuresQuery(courseId, null, isActive, GetCurrentUserId(), GetActorRole(), mockOnly),
             cancellationToken);
         if (!result.IsSuccess)
         {

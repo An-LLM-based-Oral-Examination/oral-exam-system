@@ -54,15 +54,17 @@ export const ds = {
   sectionHint: 'mt-0.5 text-sm text-[#1E3A5F]',
   sectionBody: 'rounded-b-2xl bg-white p-5',
   primaryButton:
-    'inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-[#1C4D8D] px-4 text-sm font-bold text-white shadow-[0_8px_16px_rgba(28,77,141,0.22)] transition duration-200 hover:-translate-y-0.5 hover:bg-[#0F2854] hover:shadow-[0_12px_22px_rgba(15,40,84,0.28)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] disabled:pointer-events-none disabled:opacity-45 motion-reduce:transform-none',
+    'inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-[#1C4D8D] px-4 text-sm font-bold text-white shadow-[0_8px_16px_rgba(28,77,141,0.22)] transition duration-200 enabled:hover:-translate-y-0.5 enabled:hover:bg-[#0F2854] enabled:hover:shadow-[0_12px_22px_rgba(15,40,84,0.28)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] disabled:cursor-not-allowed disabled:opacity-45 motion-reduce:transform-none',
   outlineButton:
-    'inline-flex h-10 items-center justify-center gap-1.5 rounded-xl border border-[#4988C4] bg-white px-4 text-sm font-bold text-[#1C4D8D] transition duration-200 hover:-translate-y-0.5 hover:border-[#1C4D8D] hover:bg-[#E7F3FB] hover:shadow-[0_8px_16px_rgba(15,40,84,0.14)] focus-visible:outline-2 focus-visible:outline-[#1C4D8D] disabled:pointer-events-none motion-reduce:transform-none',
+    'inline-flex h-10 items-center justify-center gap-1.5 rounded-xl border border-[#4988C4] bg-white px-4 text-sm font-bold text-[#1C4D8D] transition duration-200 enabled:hover:-translate-y-0.5 enabled:hover:border-[#1C4D8D] enabled:hover:bg-[#E7F3FB] enabled:hover:shadow-[0_8px_16px_rgba(15,40,84,0.14)] focus-visible:outline-2 focus-visible:outline-[#1C4D8D] disabled:cursor-not-allowed disabled:opacity-45 motion-reduce:transform-none',
   successChip:
     'inline-flex items-center gap-1 rounded-full border border-[#b7e4cf] bg-[#e8f8f1] px-2.5 py-1 text-xs font-bold text-[#14765e]',
   dangerChip:
     'inline-flex items-center gap-1 rounded-full border border-[#f3c2c8] bg-[#fdecec] px-2.5 py-1 text-xs font-bold text-[#b8344b]',
   infoChip:
     'inline-flex items-center gap-1 rounded-full border border-[#9EB7D2] bg-[#F4FBFD] px-2.5 py-1 text-xs font-bold text-[#1C4D8D]',
+  mutedChip:
+    'inline-flex items-center gap-1 rounded-full border border-[#CBD8E6] bg-[#EFF4F9] px-2.5 py-1 text-xs font-bold text-[#1E3A5F]',
   field:
     'min-h-10 w-full min-w-0 max-w-full rounded-xl border border-[#4988C4] bg-white px-3 text-sm font-semibold text-[#0F2854] outline-none placeholder:font-medium placeholder:text-[#27476E] focus:ring-2 focus:ring-[#4988C4]/30',
   /** Card mềm (lớp/môn/ca): nền mist → trắng + accent trên. */
@@ -86,7 +88,7 @@ export const overlay = {
   scrimCenter:
     'fixed inset-0 flex items-center justify-center bg-[#0F2854]/50 p-4 backdrop-blur-[3px] sm:p-5',
   scrimDrawer:
-    'fixed inset-0 bg-[#0F2854]/45 backdrop-blur-[2px] lg:pointer-events-none lg:bg-transparent lg:backdrop-blur-none',
+    'fixed inset-0 bg-[#0F2854]/25 backdrop-blur-[1px] lg:bg-[#0F2854]/15',
   panel:
     'flex w-full flex-col overflow-hidden rounded-t-3xl border border-[#9EB7D2] bg-white shadow-[0_24px_60px_rgba(15,40,84,0.22)] sm:rounded-3xl',
   panelCompact:
@@ -105,11 +107,11 @@ export const overlay = {
   eyebrow: 'text-[11px] font-bold tracking-[0.08em] text-[#1C4D8D] uppercase',
   title: 'mt-0.5 text-lg font-bold tracking-[-0.02em] text-[#0F2854]',
   z: {
-    drawer: 'z-40',
-    modal: 'z-50',
-    nested: 'z-[60]',
-    confirm: 'z-[90]',
-    popover: 'z-[120]',
+    drawer: 'z-[55]',
+    modal: 'z-[60]',
+    nested: 'z-[75]',
+    confirm: 'z-[200]',
+    popover: 'z-[220]',
     toast: 'z-[240]',
   },
 } as const

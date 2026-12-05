@@ -253,6 +253,8 @@ public sealed class CandidateRosterFileParser : ICandidateRosterFileParser
 
         var lines = new List<(int Number, IReadOnlyList<string> Values)>();
         var number = 0;
+        var delimiter = ',';
+        var delimiterDetected = false;
         string? line;
         while ((line = reader.ReadLine()) is not null)
         {
@@ -262,7 +264,13 @@ public sealed class CandidateRosterFileParser : ICandidateRosterFileParser
                 continue;
             }
 
-            var values = ParseCsvLine(line);
+            if (!delimiterDetected)
+            {
+                delimiter = DetectCsvDelimiter(line);
+                delimiterDetected = true;
+            }
+
+            var values = ParseCsvLine(line, delimiter);
             if (values.Any(v => !string.IsNullOrWhiteSpace(v)))
             {
                 lines.Add((number, values));
@@ -405,7 +413,42 @@ public sealed class CandidateRosterFileParser : ICandidateRosterFileParser
     private static string? NullIfEmpty(string value) =>
         string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
-    private static IReadOnlyList<string> ParseCsvLine(string line)
+    private static char DetectCsvDelimiter(string headerLine)
+    {
+        var quoted = false;
+        var hasComma = false;
+        var hasSemicolon = false;
+        for (var index = 0; index < headerLine.Length; index++)
+        {
+            var current = headerLine[index];
+            if (current == '"')
+            {
+                if (quoted && index + 1 < headerLine.Length && headerLine[index + 1] == '"')
+                {
+                    index++;
+                }
+                else
+                {
+                    quoted = !quoted;
+                }
+            }
+            else if (!quoted)
+            {
+                if (current == ',')
+                {
+                    hasComma = true;
+                }
+                else if (current == ';')
+                {
+                    hasSemicolon = true;
+                }
+            }
+        }
+
+        return !hasComma && hasSemicolon ? ';' : ',';
+    }
+
+    private static IReadOnlyList<string> ParseCsvLine(string line, char delimiter = ',')
     {
         var values = new List<string>();
         var value = new StringBuilder();
@@ -425,7 +468,7 @@ public sealed class CandidateRosterFileParser : ICandidateRosterFileParser
                     quoted = !quoted;
                 }
             }
-            else if (current == ',' && !quoted)
+            else if (current == delimiter && !quoted)
             {
                 values.Add(value.ToString());
                 value.Clear();

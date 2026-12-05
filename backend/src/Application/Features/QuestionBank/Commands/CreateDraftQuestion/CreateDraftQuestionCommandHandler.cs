@@ -265,7 +265,56 @@ public sealed class CreateDraftQuestionCommandHandler : IRequestHandler<CreateDr
         bool createPractice = normalizedScope == "practice";
         bool createExam = !createPractice;
 
+        Guid? resolvedQuestionTypeId = null;
+        if (createExam)
+        {
+            if (!request.QuestionTypeId.HasValue || request.QuestionTypeId.Value == Guid.Empty)
+            {
+                return Result<Guid>.Failure(
+                    "VALIDATION: QUESTION_TYPE_REQUIRED: Câu hỏi thuộc kho thi thật bắt buộc phải chọn Loại câu hỏi của môn học.");
+            }
+
+            var validType = await _context.CourseQuestionTypes
+                .AsNoTracking()
+                .AnyAsync(qt => qt.Id == request.QuestionTypeId.Value && qt.CourseId == request.CourseId && qt.IsActive, cancellationToken);
+            if (!validType)
+            {
+                return Result<Guid>.Failure(
+                    "VALIDATION: Loại câu hỏi không tồn tại, đã ngừng hoạt động hoặc không thuộc môn học này.");
+            }
+
+            resolvedQuestionTypeId = request.QuestionTypeId.Value;
+        }
+
         var questionId = Guid.NewGuid();
+
+        string? normalizedAudioObjectKey = null;
+        string? normalizedAuthoringConfigJson = null;
+        List<ExamQuestionItem> builtItems = [];
+        if (createExam)
+        {
+            var (audioKey, audioErrCode, audioErrMsg) = QuestionAuthoringV4Validator.ValidateAudioObjectKey(request.AudioObjectKey, request.CourseId);
+            if (audioErrCode is not null)
+            {
+                return Result<Guid>.Failure($"VALIDATION: {audioErrCode}: {audioErrMsg}");
+            }
+
+            var (configJson, configErrCode, configErrMsg) = QuestionAuthoringV4Validator.ValidateAuthoringConfigJson(request.AuthoringConfigJson);
+            if (configErrCode is not null)
+            {
+                return Result<Guid>.Failure($"VALIDATION: {configErrCode}: {configErrMsg}");
+            }
+
+            var (items, itemsErrCode, itemsErrMsg) = QuestionAuthoringV4Validator.ValidateAndBuildItems(questionId, request.CourseId, request.Items);
+            if (itemsErrCode is not null)
+            {
+                return Result<Guid>.Failure($"VALIDATION: {itemsErrCode}: {itemsErrMsg}");
+            }
+
+            normalizedAudioObjectKey = audioKey;
+            normalizedAuthoringConfigJson = configJson;
+            builtItems = items;
+        }
 
         if (createExam)
         {
@@ -274,6 +323,7 @@ public sealed class CreateDraftQuestionCommandHandler : IRequestHandler<CreateDr
                 Id = questionId,
                 CourseId = request.CourseId,
                 CloId = request.CloId,
+                QuestionTypeId = resolvedQuestionTypeId!.Value,
                 StructureId = request.StructureId,
                 RubricId = rubric.Id,
                 Rubric = rubric,
@@ -290,6 +340,9 @@ public sealed class CreateDraftQuestionCommandHandler : IRequestHandler<CreateDr
                 SubmittedBy = request.LecturerId,
                 ImageUrl = imageUrl,
                 ImageDescription = imageDescription,
+                AudioObjectKey = normalizedAudioObjectKey,
+                AuthoringConfigJson = normalizedAuthoringConfigJson,
+                Items = builtItems,
                 BankCurationStatus = request.IsPaperPrivate
                     ? BankCurationStatus.PendingCuration
                     : BankCurationStatus.BankReady,

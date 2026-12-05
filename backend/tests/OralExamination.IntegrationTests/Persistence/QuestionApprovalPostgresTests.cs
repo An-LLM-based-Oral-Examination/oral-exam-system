@@ -13,6 +13,7 @@ using Xunit;
 namespace OralExamination.IntegrationTests.Persistence;
 
 [Collection(PostgresCollection.Name)]
+[Trait("Category", "PostgresIntegration")]
 public sealed class QuestionApprovalPostgresTests(PostgresFixture fixture)
 {
     [Fact]
@@ -21,38 +22,46 @@ public sealed class QuestionApprovalPostgresTests(PostgresFixture fixture)
         await using var database = await fixture.CreateDatabaseAsync(migrate: false);
         await using var context = database.CreateContext();
         var migrator = context.GetService<IMigrator>();
-        await migrator.MigrateAsync("20261115090635_AddOfficialShiftCapacity");
+        await context.Database.MigrateAsync();
 
+        var legacyUserId = Guid.NewGuid();
         var legacySemesterId = Guid.NewGuid();
         var legacyCourseId = Guid.NewGuid();
+        var legacyQuestionTypeId = Guid.NewGuid();
         var legacyRubricId = Guid.NewGuid();
         var legacyExamQuestionId = Guid.NewGuid();
         var legacyPracticeQuestionId = Guid.NewGuid();
 
         await database.ExecuteAsync($"""
+            INSERT INTO users (id, email, full_name, role, is_active, created_at, updated_at)
+            VALUES ('{legacyUserId}', 'legacy-head@example.test', 'Legacy Head', 'department_head', TRUE, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
             INSERT INTO semesters (id, code, name, start_date, end_date, is_active, created_at)
             VALUES ('{legacySemesterId}', 'LG26', 'Legacy Semester', DATE '2026-01-01', DATE '2026-12-31', TRUE, CURRENT_TIMESTAMP);
             INSERT INTO courses (id, code, name, credits, semester_id, is_active, created_at)
             VALUES ('{legacyCourseId}', 'LGC101', 'Legacy Course', 3, '{legacySemesterId}', TRUE, CURRENT_TIMESTAMP);
+            INSERT INTO course_question_types (id, course_id, code, name, display_order, is_active, created_by, created_at, updated_at)
+            VALUES ('{legacyQuestionTypeId}', '{legacyCourseId}', 'ORAL', 'Vấn đáp chuẩn', 1, TRUE, '{legacyUserId}', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
             INSERT INTO rubrics (id, course_id, name, total_max_score, is_active, created_at)
             VALUES ('{legacyRubricId}', '{legacyCourseId}', 'Legacy Rubric', 10.00, TRUE, CURRENT_TIMESTAMP);
-            INSERT INTO exam_questions (id, course_id, rubric_id, title, content, difficulty, bloom_level, source, approval_status, is_active, created_at)
-            VALUES ('{legacyExamQuestionId}', '{legacyCourseId}', '{legacyRubricId}', 'Legacy Exam Q', 'Legacy content', 'medium', 'Apply', 'manual', 'APPROVED', TRUE, CURRENT_TIMESTAMP);
+            INSERT INTO exam_questions (id, course_id, question_type_id, rubric_id, title, content, difficulty, bloom_level, source, approval_status, is_paper_copy, is_active, created_at)
+            VALUES ('{legacyExamQuestionId}', '{legacyCourseId}', '{legacyQuestionTypeId}', '{legacyRubricId}', 'Legacy Exam Q', 'Legacy content', 'medium', 'Apply', 'manual', 'APPROVED', FALSE, TRUE, CURRENT_TIMESTAMP);
             INSERT INTO practice_questions (id, course_id, rubric_id, title, content, difficulty, bloom_level, source, approval_status, has_follow_up, is_active, created_at)
             VALUES ('{legacyPracticeQuestionId}', '{legacyCourseId}', '{legacyRubricId}', 'Legacy Practice Q', 'Legacy content', 'easy', 'Understand', 'manual', 'APPROVED', FALSE, TRUE, CURRENT_TIMESTAMP);
             """);
 
-        await context.Database.MigrateAsync();
         (await database.ScalarAsync<long>($"SELECT count(*) FROM exam_questions WHERE id = '{legacyExamQuestionId}' AND approved_at IS NULL"))
             .Should().Be(1);
         (await database.ScalarAsync<long>($"SELECT count(*) FROM practice_questions WHERE id = '{legacyPracticeQuestionId}' AND approved_at IS NOT NULL"))
             .Should().Be(0);
-        await migrator.MigrateAsync("20261115090635_AddOfficialShiftCapacity");
-        (await database.ScalarAsync<long>($"SELECT count(*) FROM exam_questions WHERE id = '{legacyExamQuestionId}'"))
-            .Should().Be(1);
+        (await database.ScalarAsync<long>("SELECT count(*) FROM pg_indexes WHERE indexname IN ('ix_exam_questions_approver_status_time', 'ix_practice_questions_approver_status_time')"))
+            .Should().Be(2);
+
+        // Kiểm chứng InitialCleanBaseline có thể rollback về 0 và migrate lại sạch sẽ trên PostgreSQL 16
+        await migrator.MigrateAsync("0");
+        (await database.ScalarAsync<long>("SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'exam_questions'"))
+            .Should().Be(0);
+
         await context.Database.MigrateAsync();
-        (await database.ScalarAsync<long>($"SELECT count(*) FROM exam_questions WHERE id = '{legacyExamQuestionId}' AND approved_at IS NULL"))
-            .Should().Be(1);
         (await database.ScalarAsync<long>("SELECT count(*) FROM pg_indexes WHERE indexname IN ('ix_exam_questions_approver_status_time', 'ix_practice_questions_approver_status_time')"))
             .Should().Be(2);
     }
@@ -67,13 +76,15 @@ public sealed class QuestionApprovalPostgresTests(PostgresFixture fixture)
         var academic = await TestData.AcademicAsync(context);
         var head = new User { Email = "head@example.test", FullName = "Head", Role = "department_head" };
         academic.Course.DepartmentHeadUserId = head.Id;
+        var questionType = new CourseQuestionType { CourseId = academic.Course.Id, Code = "ORAL", Name = "Vấn đáp chuẩn", DisplayOrder = 1, IsActive = true, CreatedBy = head.Id };
         context.Users.Add(head);
+        context.CourseQuestionTypes.Add(questionType);
         context.AddRange(
             new RubricCriterion { Rubric = academic.Rubric, CriterionName = "A", MaxScore = 5, Weight = .5m, OrderIndex = 1 },
             new RubricCriterion { Rubric = academic.Rubric, CriterionName = "B", MaxScore = 5, Weight = .5m, OrderIndex = 2 });
         var id = Guid.NewGuid();
         if (scope == "exam")
-            context.ExamQuestions.Add(new ExamQuestion { Id = id, CourseId = academic.Course.Id, Rubric = academic.Rubric,
+            context.ExamQuestions.Add(new ExamQuestion { Id = id, CourseId = academic.Course.Id, QuestionTypeId = questionType.Id, Rubric = academic.Rubric,
                 Title = "Review", Content = "Question", SampleAnswer = new string('a', 60),
                 ApprovalStatus = ApprovalStatus.SubmittedForReview, SubmittedBy = academic.Lecturer.Id });
         else
@@ -108,16 +119,17 @@ public sealed class QuestionApprovalPostgresTests(PostgresFixture fixture)
         var academic = await TestData.AcademicAsync(context);
         var head = new User { Email = "head@example.test", FullName = "Head", Role = "department_head" };
         var other = new User { Email = "other@example.test", FullName = "Other", Role = "department_head" };
-        context.AddRange(head, other);
+        var questionType = new CourseQuestionType { CourseId = academic.Course.Id, Code = "ORAL", Name = "Vấn đáp chuẩn", DisplayOrder = 1, IsActive = true, CreatedBy = head.Id };
+        context.AddRange(head, other, questionType);
         var now = DateTime.UtcNow;
         var recent = new PracticeQuestion { CourseId = academic.Course.Id, Rubric = academic.Rubric, Title = "Recent", Content = "Question",
             ApprovedBy = head.Id, ApprovedAt = now, ApprovalStatus = ApprovalStatus.Approved, CreatedAt = now.AddDays(-10) };
-        var older = new ExamQuestion { CourseId = academic.Course.Id, Rubric = academic.Rubric, Title = "Older", Content = "Question",
+        var older = new ExamQuestion { CourseId = academic.Course.Id, QuestionTypeId = questionType.Id, Rubric = academic.Rubric, Title = "Older", Content = "Question",
             ApprovedBy = head.Id, ApprovedAt = now.AddDays(-1), ApprovalStatus = ApprovalStatus.Approved };
-        var legacy = new ExamQuestion { CourseId = academic.Course.Id, Rubric = academic.Rubric, Title = "Legacy", Content = "Question",
+        var legacy = new ExamQuestion { CourseId = academic.Course.Id, QuestionTypeId = questionType.Id, Rubric = academic.Rubric, Title = "Legacy", Content = "Question",
             ApprovedBy = head.Id, ApprovalStatus = ApprovalStatus.Approved };
         context.AddRange(recent, older, legacy,
-            new ExamQuestion { CourseId = academic.Course.Id, Rubric = academic.Rubric, Title = "Other", Content = "Question",
+            new ExamQuestion { CourseId = academic.Course.Id, QuestionTypeId = questionType.Id, Rubric = academic.Rubric, Title = "Other", Content = "Question",
                 ApprovedBy = other.Id, ApprovedAt = now, ApprovalStatus = ApprovalStatus.Approved },
             new PracticeQuestion { CourseId = academic.Course.Id, Rubric = academic.Rubric, Title = "Rejected", Content = "Question",
                 ApprovedBy = head.Id, ApprovedAt = now, ApprovalStatus = ApprovalStatus.Rejected });

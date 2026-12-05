@@ -1,6 +1,6 @@
 import { act, renderHook } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { useSpeechRecognition } from '../useSpeechRecognition'
+import { formatSpeechRecognitionError, useSpeechRecognition } from '../useSpeechRecognition'
 
 interface MockSpeechInstance {
   lang: string
@@ -179,5 +179,66 @@ describe('useSpeechRecognition double-start guard (M2 R2)', () => {
         },
       })
     }).not.toThrow()
+  })
+
+  it('joins multiple SpeechRecognition result segments with a single space without gluing words together', () => {
+    const { result } = renderHook(() => useSpeechRecognition())
+
+    act(() => {
+      result.current.startListening('vi-VN')
+    })
+
+    const [instance] = createdInstances
+    act(() => {
+      instance.onstart?.()
+      instance.onresult?.({
+        resultIndex: 0,
+        results: {
+          length: 3,
+          0: { 0: { transcript: 'Dependency Injection' } },
+          1: { 0: { transcript: 'giúp giảm ghép nối' } },
+          2: { 0: { transcript: '  giữa các module.  ' } },
+        },
+      })
+    })
+
+    expect(result.current.transcript).toBe('Dependency Injection giúp giảm ghép nối giữa các module.')
+    expect(result.current.getCurrentTranscript()).toBe(
+      'Dependency Injection giúp giảm ghép nối giữa các module.',
+    )
+  })
+
+  it('translates raw Web Speech error codes into friendly Vietnamese messages', () => {
+    const errorCases: Array<{ code: string; expectedPattern: RegExp; expectedConnection?: string }> = [
+      { code: 'no-speech', expectedPattern: /không nghe thấy giọng nói/i },
+      { code: 'network', expectedPattern: /lỗi kết nối mạng/i },
+      { code: 'aborted', expectedPattern: /đã bị hủy/i },
+      { code: 'audio-capture', expectedPattern: /không thu được tín hiệu từ micro/i, expectedConnection: 'disconnected' },
+      { code: 'not-allowed', expectedPattern: /chưa được cấp quyền sử dụng micro/i },
+      { code: 'service-not-allowed', expectedPattern: /chặn dịch vụ nhận diện giọng nói/i },
+      { code: 'bad-grammar', expectedPattern: /cấu hình nhận diện giọng nói/i },
+      { code: 'language-not-supported', expectedPattern: /chưa hỗ trợ ngôn ngữ/i },
+      { code: 'unknown-browser-code', expectedPattern: /không thể nhận diện giọng nói lúc này/i },
+    ]
+
+    for (const testCase of errorCases) {
+      const { result, unmount } = renderHook(() => useSpeechRecognition())
+      act(() => {
+        result.current.startListening('vi-VN')
+      })
+      const instance = createdInstances[createdInstances.length - 1]
+      act(() => {
+        instance.onstart?.()
+        instance.onerror?.({ error: testCase.code })
+      })
+
+      expect(result.current.error).not.toBe(testCase.code)
+      expect(result.current.error).toMatch(testCase.expectedPattern)
+      expect(formatSpeechRecognitionError(testCase.code)).toBe(result.current.error)
+      if (testCase.expectedConnection) {
+        expect(result.current.connectionState).toBe(testCase.expectedConnection)
+      }
+      unmount()
+    }
   })
 })

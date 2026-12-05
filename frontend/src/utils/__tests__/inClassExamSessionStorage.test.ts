@@ -143,4 +143,27 @@ describe('inClassExamSessionStorage M5-1 userId namespacing & legacy purge', () 
     clearInClassExamSession()
     expect(sessionStorage.getItem('inClassExam.activeShiftId.v1')).toBeNull()
   })
+
+  it('Wave 1A: scopes activeShiftId per userId and purges legacy unscoped key', () => {
+    sessionStorage.setItem('inClassExam.activeShiftId.v1', 'legacy-shift')
+
+    loginAs('student-a')
+    saveInClassExamSession({
+      shift: buildShift({ id: 'shift-only-a' }),
+      questions: [{ questionId: 'q1', title: 'Q1', content: 'C1' }],
+      startedAt: Date.now(),
+      examEndsAt: Date.now() + 60_000,
+    })
+
+    expect(sessionStorage.getItem('inClassExam.activeShiftId.v1')).toBeNull()
+    expect(sessionStorage.getItem('inClassExam.activeShiftId.v1:student-a')).toBe('shift-only-a')
+    expect(loadInClassExamSession()?.shift.id).toBe('shift-only-a')
+
+    // Student B logs in on the same tab -> must NOT inherit Student A's activeShiftId
+    loginAs('student-b')
+    expect(loadInClassExamSession()).toBeNull()
+
+    clearInClassExamSession()
+    expect(sessionStorage.getItem('inClassExam.activeShiftId.v1:student-a')).toBeNull()
+  })
 })

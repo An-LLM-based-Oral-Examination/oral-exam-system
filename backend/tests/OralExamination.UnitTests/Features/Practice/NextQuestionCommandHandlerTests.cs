@@ -272,7 +272,23 @@ public class NextQuestionCommandHandlerTests
         // Arrange
         using var context = CreateDbContext();
         var (course, student, session) = await SeedSessionAsync(context, new List<string> { "easy", "medium" });
-        // Không seed câu hỏi nào cho môn học
+        await SeedQuestionsAsync(context, course.Id, "easy", 2);
+        await SeedQuestionsAsync(context, course.Id, "medium", 2);
+
+        var allQuestions = await context.PracticeQuestions
+            .Where(q => q.CourseId == course.Id)
+            .ToListAsync();
+        context.PracticeAnswers.AddRange(allQuestions.Select((question, index) => new PracticeAnswer
+        {
+            Id = Guid.NewGuid(),
+            SessionId = session.Id,
+            QuestionId = question.Id,
+            StudentId = student.Id,
+            AnswerText = $"Đã trả lời câu {index + 1}",
+            SubmittedAt = DateTime.UtcNow.AddMinutes(-allQuestions.Count + index),
+            IsFollowUp = false
+        }));
+        await context.SaveChangesAsync();
 
         var handler = new NextQuestionCommandHandler(context);
         var command = new NextQuestionCommand(session.Id, student.Id);
@@ -296,6 +312,11 @@ public class NextQuestionCommandHandlerTests
 
         var handler = new NextQuestionCommandHandler(context);
 
+        var selectedQuestionIdsBefore = session.SelectedQuestionIdsJson;
+        var lastActivityAtBefore = session.LastActivityAt;
+        var statusBefore = session.Status;
+        var answerCountBefore = await context.PracticeAnswers.CountAsync(a => a.SessionId == session.Id);
+
         // Act 1: Sai session id
         var nonExistentResult = await handler.Handle(new NextQuestionCommand(Guid.NewGuid(), student.Id), CancellationToken.None);
         // Act 2: Sai student id
@@ -307,6 +328,13 @@ public class NextQuestionCommandHandlerTests
 
         wrongStudentResult.IsSuccess.Should().BeFalse();
         wrongStudentResult.Error.Should().Contain("không thuộc về sinh viên");
+
+        context.ChangeTracker.Clear();
+        var unchangedSession = await context.PracticeSessions.SingleAsync(s => s.Id == session.Id);
+        unchangedSession.SelectedQuestionIdsJson.Should().Be(selectedQuestionIdsBefore);
+        unchangedSession.LastActivityAt.Should().Be(lastActivityAtBefore);
+        unchangedSession.Status.Should().Be(statusBefore);
+        (await context.PracticeAnswers.CountAsync(a => a.SessionId == session.Id)).Should().Be(answerCountBefore);
     }
 
     [Fact(DisplayName = "8. NextQuestion trả về Failure khi phiên không ở chế độ per_question")]

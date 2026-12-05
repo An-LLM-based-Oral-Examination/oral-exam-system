@@ -33,11 +33,7 @@ function normalizeAppeal(value: unknown): Appeal {
     id: requiredString(record, 'id', 'Đơn phúc khảo thiếu mã đơn.'),
     ticketId: requiredString(record, 'ticketId', 'Đơn phúc khảo thiếu mã vé thi.'),
     studentId: requiredString(record, 'studentId', 'Đơn phúc khảo thiếu mã sinh viên.'),
-    studentCode: requiredString(
-      record,
-      'studentCode',
-      'Đơn phúc khảo thiếu mã sinh viên hiển thị.',
-    ),
+    studentCode: readNullableString(record, 'studentCode') ?? '—',
     studentName: requiredString(record, 'studentName', 'Đơn phúc khảo thiếu tên sinh viên.'),
     sessionId: requiredString(record, 'sessionId', 'Đơn phúc khảo thiếu mã kỳ thi.'),
     sessionTitle: requiredString(record, 'sessionTitle', 'Đơn phúc khảo thiếu tên kỳ thi.'),
@@ -108,18 +104,21 @@ export const appealsService = {
   },
 
   async getById(id: string): Promise<Appeal> {
-    const response = await apiClient.get<unknown>(`/appeals/${id}`)
+    const response = await apiClient.get<unknown>(`/appeals/${encodeURIComponent(id)}`)
     return normalizeAppeal(unwrapPayload(response.data))
   },
 
   async review(id: string, payload: ReviewAppealRequest): Promise<Appeal> {
-    const response = await apiClient.put<unknown>(`/appeals/${id}/review`, payload)
+    const response = await apiClient.put<unknown>(
+      `/appeals/${encodeURIComponent(id)}/review`,
+      payload,
+    )
     return normalizeAppeal(response.data)
   },
 
   async assignLecturer(id: string, payload: AssignAppealLecturerRequest): Promise<Appeal> {
     const response = await apiClient.post<unknown>(
-      `/examination-officer/appeals/${id}/assign-lecturer`,
+      `/examination-officer/appeals/${encodeURIComponent(id)}/assign-lecturer`,
       payload,
     )
     return normalizeAppeal(response.data)
@@ -164,12 +163,17 @@ export const appealsService = {
   },
 
   async regrade(id: string, payload: RegradeAppealRequest): Promise<Appeal> {
-    const response = await apiClient.put<unknown>(`/appeals/${id}/regrade`, payload)
+    const response = await apiClient.put<unknown>(
+      `/appeals/${encodeURIComponent(id)}/regrade`,
+      payload,
+    )
     return normalizeAppeal(response.data)
   },
 
   async getEvidence(appealId: string): Promise<AuditEvidenceItem> {
-    const response = await apiClient.get<unknown>(`/appeals/${appealId}/evidence`)
+    const response = await apiClient.get<unknown>(
+      `/appeals/${encodeURIComponent(appealId)}/evidence`,
+    )
     return normalizeAuditEvidence(unwrapPayload(response.data))
   },
 }

@@ -50,6 +50,14 @@ function unwrapList(payload: unknown): unknown[] {
   return []
 }
 
+export interface UpdateManagedClassRequest {
+  code?: string
+  name: string
+  maxStudents: number
+  allowSelfEnrollment?: boolean
+  isJoinEnabled?: boolean
+}
+
 export const classService = {
   async listSemesters(): Promise<SemesterOption[]> {
     const response = await apiClient.get<unknown>('/semesters')
@@ -265,6 +273,27 @@ export const classService = {
 
   async resetJoinPassword(classId: string, newPassword: string): Promise<void> {
     await this.resetPassword(classId, { newPassword })
+  },
+
+  async updateClass(classId: string, payload: UpdateManagedClassRequest): Promise<void> {
+    const body: Record<string, unknown> = {
+      name: payload.name.trim(),
+      maxStudents: payload.maxStudents,
+    }
+    if (payload.code?.trim()) {
+      body.code = payload.code.trim()
+    }
+    if (typeof payload.allowSelfEnrollment === 'boolean') {
+      body.allowSelfEnrollment = payload.allowSelfEnrollment
+    }
+    if (typeof payload.isJoinEnabled === 'boolean') {
+      body.isJoinEnabled = payload.isJoinEnabled
+    }
+    await apiClient.put(`/lecturer/classes/${encodeURIComponent(classId)}`, body)
+  },
+
+  async deleteClass(classId: string): Promise<void> {
+    await apiClient.delete(`/lecturer/classes/${encodeURIComponent(classId)}`)
   },
 
   async listMyClasses(): Promise<StudentClassItem[]> {

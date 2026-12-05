@@ -148,25 +148,26 @@ public sealed class GetOfficialExamSessionsQueryHandler(IApplicationDbContext co
                 s.ExamStructureId,
                 s.Title,
                 s.ExamDate,
-                s.HasFollowUp,
-                s.MaxFollowUpQuestions,
-                s.ExamInputMode,
-                s.TranscriptBufferSeconds,
                 s.Status,
                 s.SemesterId,
-                s.ExamAttemptType
+                s.ExamAttemptType,
+                s.RequiredSetCount,
+                s.ReusePercent,
+                s.PreparationDeadline,
+                s.PreparationRequestedAt,
+                s.HandedOverAt
             })
             .ToListAsync(cancellationToken);
 
         var courseIds = rawSessions.Select(s => s.CourseId).Distinct().ToList();
         var coursesById = courseIds.Count == 0
-            ? new Dictionary<Guid, (string Code, string Name, Guid SemesterId)>()
+            ? new Dictionary<Guid, (string Code, string Name, Guid SemesterId, bool HasFollowUp, int MaxFollowUpQuestions, string ExamInputMode, int TranscriptBufferSeconds)>()
             : (await _context.Courses
                 .AsNoTracking()
                 .Where(c => courseIds.Contains(c.Id))
-                .Select(c => new { c.Id, c.Code, c.Name, c.SemesterId })
+                .Select(c => new { c.Id, c.Code, c.Name, c.SemesterId, c.HasFollowUp, c.MaxFollowUpQuestions, c.ExamInputMode, c.TranscriptBufferSeconds })
                 .ToListAsync(cancellationToken))
-                .ToDictionary(c => c.Id, c => (c.Code, c.Name, c.SemesterId));
+                .ToDictionary(c => c.Id, c => (c.Code, c.Name, c.SemesterId, c.HasFollowUp, c.MaxFollowUpQuestions, c.ExamInputMode, c.TranscriptBufferSeconds));
 
         if (request.SemesterId.HasValue && request.SemesterId.Value != Guid.Empty)
         {
@@ -197,10 +198,11 @@ public sealed class GetOfficialExamSessionsQueryHandler(IApplicationDbContext co
             : await _context.RealExamSessionShifts
                 .AsNoTracking()
                 .Where(sh => sessionIds.Contains(sh.SessionId) && sh.Status.ToLower() != ExamShiftWindow.Cancelled)
-                .Select(sh => new { sh.Id, sh.SessionId })
+                .Select(sh => new { sh.Id, sh.SessionId, sh.StartTime, sh.EndTime })
                 .ToListAsync(cancellationToken);
 
         var shiftToSession = shifts.ToDictionary(sh => sh.Id, sh => sh.SessionId);
+        var shiftsBySession = shifts.GroupBy(sh => sh.SessionId).ToDictionary(g => g.Key, g => g.ToList());
         var shiftIds = shifts.Select(sh => sh.Id).ToList();
 
         var allocatedStudentsBySession = shiftIds.Count == 0
@@ -212,6 +214,52 @@ public sealed class GetOfficialExamSessionsQueryHandler(IApplicationDbContext co
                 .ToListAsync(cancellationToken))
                 .GroupBy(t => shiftToSession[t.ShiftId])
                 .ToDictionary(g => g.Key, g => g.Select(x => x.StudentId).ToHashSet());
+
+        var activeSessionSets = sessionIds.Count == 0
+            ? []
+            : await _context.OfficialExamSessionSets
+                .AsNoTracking()
+                .Where(ss => sessionIds.Contains(ss.SessionId) && ss.RevokedAt == null)
+                .Select(ss => new { ss.SessionId, ss.StructureId })
+                .ToListAsync(cancellationToken);
+
+        var handedOverCountsBySession = activeSessionSets
+            .GroupBy(ss => ss.SessionId)
+            .ToDictionary(g => g.Key, g => g.Count());
+
+        var structureIds = rawSessions
+            .Where(s => s.ExamStructureId.HasValue)
+            .Select(s => s.ExamStructureId!.Value)
+            .Concat(activeSessionSets.Select(ss => ss.StructureId))
+            .Where(id => id != Guid.Empty)
+            .Distinct()
+            .ToList();
+        var structureDurationById = structureIds.Count == 0
+            ? new Dictionary<Guid, int>()
+            : await _context.ExamStructures.AsNoTracking()
+                .Where(es => structureIds.Contains(es.Id))
+                .ToDictionaryAsync(es => es.Id, es => es.DurationMinutes, cancellationToken);
+
+        var maxHandedOverDurationBySession = activeSessionSets
+            .GroupBy(ss => ss.SessionId)
+            .ToDictionary(
+                g => g.Key,
+                g => g
+                    .Select(ss => structureDurationById.TryGetValue(ss.StructureId, out var d) ? (int?)d : null)
+                    .Where(d => d.HasValue && d.Value > 0)
+                    .Select(d => d!.Value)
+                    .DefaultIfEmpty(0)
+                    .Max());
+
+        var activeBlueprintDurationByCourse = courseIds.Count == 0
+            ? new Dictionary<Guid, int>()
+            : (await _context.ExamStructures.AsNoTracking()
+                .Where(es => courseIds.Contains(es.CourseId) && es.StructureKind == ExamStructureKind.Official && es.IsActive)
+                .OrderByDescending(es => es.Version)
+                .Select(es => new { es.CourseId, es.DurationMinutes })
+                .ToListAsync(cancellationToken))
+                .GroupBy(es => es.CourseId)
+                .ToDictionary(g => g.Key, g => g.First().DurationMinutes);
 
         var sessions = rawSessions.Select(s =>
         {
@@ -226,23 +274,51 @@ public sealed class GetOfficialExamSessionsQueryHandler(IApplicationDbContext co
                 ? 0
                 : candidates.Count(allocated.Contains);
 
+            var sessionShifts = shiftsBySession.GetValueOrDefault(s.Id) ?? [];
+            var handedOverCount = handedOverCountsBySession.GetValueOrDefault(s.Id);
+            int? blueprintDuration = s.ExamStructureId.HasValue && structureDurationById.TryGetValue(s.ExamStructureId.Value, out var sd)
+                ? sd
+                : (activeBlueprintDurationByCourse.TryGetValue(s.CourseId, out var cd) ? cd : null);
+            var maxRequiredDuration = blueprintDuration;
+            if (maxHandedOverDurationBySession.TryGetValue(s.Id, out var handedOverMaxDuration)
+                && handedOverMaxDuration > 0
+                && (!maxRequiredDuration.HasValue || handedOverMaxDuration > maxRequiredDuration.Value))
+            {
+                maxRequiredDuration = handedOverMaxDuration;
+            }
+
+            var hasMismatch = maxRequiredDuration.HasValue
+                && maxRequiredDuration.Value > 0
+                && sessionShifts.Any(sh => (sh.EndTime - sh.StartTime).TotalMinutes < maxRequiredDuration.Value);
+            string? prepStatus = !s.PreparationRequestedAt.HasValue
+                ? null
+                : (handedOverCount >= (s.RequiredSetCount ?? 1) && handedOverCount > 0 ? "HANDED_OVER" : "REQUESTED");
+
             return new OfficialExamSessionResponse(
                 s.Id,
                 s.CourseId,
                 s.ExamStructureId,
                 s.Title,
                 s.ExamDate,
-                s.HasFollowUp,
-                s.MaxFollowUpQuestions,
-                s.ExamInputMode,
-                s.TranscriptBufferSeconds,
+                hasCourse && course.HasFollowUp,
+                hasCourse ? course.MaxFollowUpQuestions : OfficialExamRules.DefaultFollowUpQuestions,
+                hasCourse ? course.ExamInputMode : ExamInputMode.VoiceWithTranscriptEdit,
+                hasCourse ? course.TranscriptBufferSeconds : 60,
                 s.Status,
                 resolvedSemesterId,
                 string.IsNullOrWhiteSpace(s.ExamAttemptType) ? OfficialExamAttemptType.FinalExam : s.ExamAttemptType,
                 hasCourse ? course.Code : null,
                 hasCourse ? course.Name : null,
                 candidateCount,
-                allocatedCandidateCount);
+                allocatedCandidateCount,
+                s.RequiredSetCount,
+                s.ReusePercent,
+                s.PreparationDeadline,
+                prepStatus,
+                handedOverCount,
+                sessionShifts.Count,
+                blueprintDuration,
+                hasMismatch);
         }).ToList();
 
         return Result<List<OfficialExamSessionResponse>>.Success(sessions);

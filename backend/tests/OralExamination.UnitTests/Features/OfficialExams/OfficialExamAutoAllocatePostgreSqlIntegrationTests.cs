@@ -93,8 +93,6 @@ public sealed class OfficialExamAutoAllocatePostgreSqlIntegrationTests
             SemesterId = semesterId,
             Title = $"Kỳ thi tích hợp {suffix}",
             ExamDate = new DateOnly(2026, 12, 18),
-            HasFollowUp = true,
-            MaxFollowUpQuestions = 2,
             Status = "scheduled",
             CreatedBy = officerId
         });
@@ -206,7 +204,7 @@ public sealed class OfficialExamAutoAllocatePostgreSqlIntegrationTests
 
                 dbTickets.Should().HaveCount(50);
                 dbTickets.Select(t => t.StudentId).Distinct().Should().HaveCount(50);
-                dbTickets.All(t => t.ExamSetId == null).Should().BeTrue("uq_tickets_shift_exam_set trên PostgreSQL 16 cho phép nhiều vé cùng ca có exam_set_id IS NULL");
+                dbTickets.All(t => t.SessionSetId == null).Should().BeTrue("uq_tickets_shift_session_set trên PostgreSQL 16 cho phép nhiều vé cùng ca có session_set_id IS NULL");
             }
             finally
             {

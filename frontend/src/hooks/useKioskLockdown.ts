@@ -21,6 +21,7 @@ export interface ServerKioskViolationState {
   lockThreshold?: number
   remainingStrikes?: number
   isLocked: boolean
+  eventType?: string
 }
 
 export interface UseKioskLockdownOptions {
@@ -35,6 +36,22 @@ export interface UseKioskLockdownOptions {
 const DEFAULT_MAX_VIOLATIONS = 3
 const DEFAULT_LOCK_THRESHOLD = 4
 const VIOLATION_DEBOUNCE_MS = 800
+
+function deriveAuthoritativeBlurCount(
+  serverState: ServerKioskViolationState,
+  nextThreshold: number,
+  nextRemaining: number,
+): number {
+  const rawViolationCount = Math.max(0, serverState.violationCount)
+  if (typeof serverState.remainingStrikes === 'number') {
+    const fromStrikes = Math.max(0, nextThreshold - nextRemaining)
+    if (nextRemaining === 0 && serverState.eventType === 'WINDOW_BLUR') {
+      return Math.max(fromStrikes, rawViolationCount)
+    }
+    return fromStrikes
+  }
+  return rawViolationCount
+}
 
 function createClientEventId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -70,41 +87,57 @@ export function useKioskLockdown(options: UseKioskLockdownOptions = {}) {
   const enteredFullscreenRef = useRef(
     typeof document !== 'undefined' && Boolean(document.fullscreenElement),
   )
-  const lastViolationAtRef = useRef(0)
+  const lastViolationAtByKeyRef = useRef<Map<string, number>>(new Map())
   const onViolationRef = useRef(onViolation)
 
   useLayoutEffect(() => {
     onViolationRef.current = onViolation
   }, [onViolation])
 
-  const syncFromServer = useCallback((serverState: ServerKioskViolationState) => {
-    const nextMax = serverState.maxViolations ?? DEFAULT_MAX_VIOLATIONS
-    const nextThreshold =
-      serverState.lockThreshold ?? Math.max(nextMax + 1, DEFAULT_LOCK_THRESHOLD)
-    const nextViolations = Math.max(0, serverState.violationCount)
-    const nextRemaining =
-      typeof serverState.remainingStrikes === 'number'
-        ? Math.max(0, serverState.remainingStrikes)
-        : Math.max(0, nextThreshold - nextViolations)
+  const syncFromServer = useCallback(
+    (
+      serverState: ServerKioskViolationState,
+      syncOptions: { allowUnlockReset?: boolean } = {},
+    ) => {
+      const allowUnlockReset = syncOptions.allowUnlockReset === true
+      const nextMax = serverState.maxViolations ?? DEFAULT_MAX_VIOLATIONS
+      const nextThreshold =
+        serverState.lockThreshold ?? Math.max(nextMax + 1, DEFAULT_LOCK_THRESHOLD)
+      const nextRemaining =
+        typeof serverState.remainingStrikes === 'number'
+          ? Math.max(0, serverState.remainingStrikes)
+          : Math.max(0, nextThreshold - Math.max(0, serverState.violationCount))
+      const nextViolations = deriveAuthoritativeBlurCount(serverState, nextThreshold, nextRemaining)
+      const nextLocked = Boolean(serverState.isLocked)
 
-    setViolations(nextViolations)
-    setMaxViolations(nextMax)
-    setLockThreshold(nextThreshold)
-    setRemainingStrikes(nextRemaining)
-    setIsLocked(Boolean(serverState.isLocked))
-  }, [])
+      setMaxViolations(nextMax)
+      setLockThreshold(nextThreshold)
+      if (allowUnlockReset) {
+        setViolations(nextViolations)
+        setRemainingStrikes(nextRemaining)
+        setIsLocked(nextLocked)
+      } else {
+        setViolations((prev) => Math.max(prev, nextViolations))
+        setRemainingStrikes((prev) => Math.min(prev, nextRemaining))
+        setIsLocked((prev) => prev || nextLocked)
+      }
+    },
+    [],
+  )
 
   const emitViolation = useCallback(
     (
       eventType: KioskViolationEventType,
       severity: KioskViolationSeverity,
       details: string,
+      debounceKey: string = eventType,
     ) => {
       const now = Date.now()
-      if (now - lastViolationAtRef.current < VIOLATION_DEBOUNCE_MS) {
+      const lastAt = lastViolationAtByKeyRef.current.get(debounceKey) ?? 0
+      if (now - lastAt < VIOLATION_DEBOUNCE_MS) {
         return
       }
-      lastViolationAtRef.current = now
+      lastViolationAtByKeyRef.current.set(debounceKey, now)
 
       const event: KioskViolationEvent = {
         clientEventId: createClientEventId().slice(0, 128),
@@ -134,16 +167,32 @@ export function useKioskLockdown(options: UseKioskLockdownOptions = {}) {
         'DISALLOWED_PROCESS',
         'medium',
         'Thí sinh mở menu chuột phải bị chặn trong phòng thi.',
+        'contextmenu',
+      )
+    }
+
+    const handleClipboardBlocked = (e: ClipboardEvent) => {
+      e.preventDefault()
+      emitViolation(
+        'DISALLOWED_PROCESS',
+        'medium',
+        'Thao tác sao chép/cắt/dán bị chặn trong phòng thi.',
+        'clipboard',
       )
     }
 
     const handleBlur = () => {
-      emitViolation('WINDOW_BLUR', 'high', 'Cửa sổ làm bài mất tiêu điểm.')
+      emitViolation('WINDOW_BLUR', 'high', 'Cửa sổ làm bài mất tiêu điểm.', 'WINDOW_BLUR')
     }
 
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'hidden') {
-        emitViolation('TAB_SWITCH', 'high', 'Thí sinh chuyển tab hoặc ẩn cửa sổ trình duyệt.')
+        emitViolation(
+          'TAB_SWITCH',
+          'high',
+          'Thí sinh chuyển tab hoặc ẩn cửa sổ trình duyệt.',
+          'TAB_SWITCH',
+        )
       }
     }
 
@@ -155,26 +204,32 @@ export function useKioskLockdown(options: UseKioskLockdownOptions = {}) {
           'FULLSCREEN_EXIT',
           'high',
           'Thí sinh thoát khỏi chế độ toàn màn hình khi đang thi.',
+          'FULLSCREEN_EXIT',
         )
       }
     }
 
     const handleKeyDown = (e: KeyboardEvent) => {
       const key = e.key
+      const lowerKey = key.toLowerCase()
+      const hasPrimaryMod = e.ctrlKey || e.metaKey
       if (
         key === 'F12' ||
         key === 'F11' ||
         key === 'Escape' ||
-        (e.altKey && key === 'Tab') ||
-        (e.ctrlKey && e.shiftKey && (key === 'I' || key === 'i' || key === 'C' || key === 'c')) ||
-        (e.ctrlKey && (key === 'c' || key === 'C' || key === 'v' || key === 'V' || key === 'u' || key === 'U'))
+        (e.altKey && lowerKey === 'tab') ||
+        (hasPrimaryMod && e.shiftKey && ['i', 'j', 'c'].includes(lowerKey)) ||
+        (hasPrimaryMod && ['c', 'x', 'v', 'u', 'p', 's'].includes(lowerKey))
       ) {
         e.preventDefault()
-        emitViolation(
-          'DISALLOWED_PROCESS',
-          'medium',
-          `Tổ hợp phím bị chặn trong phòng thi (${key}).`,
-        )
+        if (!e.repeat) {
+          emitViolation(
+            'DISALLOWED_PROCESS',
+            'medium',
+            `Tổ hợp phím bị chặn trong phòng thi (${key}).`,
+            'shortcut',
+          )
+        }
       }
     }
 
@@ -182,6 +237,9 @@ export function useKioskLockdown(options: UseKioskLockdownOptions = {}) {
     document.addEventListener('visibilitychange', handleVisibilityChange)
     document.addEventListener('fullscreenchange', handleFullscreenChange)
     document.addEventListener('contextmenu', handleContextMenu)
+    document.addEventListener('copy', handleClipboardBlocked)
+    document.addEventListener('cut', handleClipboardBlocked)
+    document.addEventListener('paste', handleClipboardBlocked)
     document.addEventListener('keydown', handleKeyDown)
 
     return () => {
@@ -189,13 +247,16 @@ export function useKioskLockdown(options: UseKioskLockdownOptions = {}) {
       document.removeEventListener('visibilitychange', handleVisibilityChange)
       document.removeEventListener('fullscreenchange', handleFullscreenChange)
       document.removeEventListener('contextmenu', handleContextMenu)
+      document.removeEventListener('copy', handleClipboardBlocked)
+      document.removeEventListener('cut', handleClipboardBlocked)
+      document.removeEventListener('paste', handleClipboardBlocked)
       document.removeEventListener('keydown', handleKeyDown)
       enteredFullscreenRef.current = false
     }
   }, [enabled, isLocked, emitViolation])
 
   const resetViolations = useCallback(() => {
-    lastViolationAtRef.current = 0
+    lastViolationAtByKeyRef.current.clear()
     setViolations(0)
     setMaxViolations(DEFAULT_MAX_VIOLATIONS)
     setLockThreshold(DEFAULT_LOCK_THRESHOLD)

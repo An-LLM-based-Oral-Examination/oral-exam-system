@@ -14,8 +14,10 @@ using OralExamination.Application.Features.QuestionBank.Commands.CreateDraftQues
 using OralExamination.Application.Features.QuestionBank.Commands.MutateQuestion;
 using OralExamination.Application.Features.QuestionBank.Commands.GenerateQuestionsFromClo;
 using OralExamination.Application.Features.QuestionBank.Commands.ReviewQuestionDecision;
+using OralExamination.Application.Features.QuestionBank.Commands.UploadQuestionAudio;
 using OralExamination.Application.Features.QuestionBank.Commands.UploadQuestionImage;
 using OralExamination.Application.Features.QuestionBank.DTOs;
+using OralExamination.Application.Features.QuestionBank.Queries.GetQuestionAudioPreviewUrl;
 using OralExamination.Application.Features.QuestionBank.Queries.GetQuestionById;
 using OralExamination.Application.Features.QuestionBank.Queries.GetQuestions;
 
@@ -23,7 +25,7 @@ namespace API.Controllers.v1;
 
 [ApiController]
 [Route("api/v1/[controller]")]
-[Authorize(Roles = "lecturer,department_head")]
+[Authorize]
 public class QuestionsController : ControllerBase
 {
     private readonly ISender _sender;
@@ -50,6 +52,7 @@ public class QuestionsController : ControllerBase
     /// Giảng viên tải hình ảnh minh họa đính kèm cho câu hỏi tạo thủ công (MF-03)
     /// </summary>
     [HttpPost("upload-image")]
+    [Authorize(Roles = "lecturer,department_head")]
     public async Task<IActionResult> UploadQuestionImage(
         IFormFile? file,
         [FromForm] string? description = null)
@@ -117,6 +120,171 @@ public class QuestionsController : ControllerBase
     }
 
     /// <summary>
+    /// Giảng viên hoặc Trưởng Bộ Môn tải tệp âm thanh ngữ liệu cho câu hỏi vào kho R2 riêng tư (MF-04 v4.1)
+    /// </summary>
+    [HttpPost("upload-audio")]
+    [Authorize(Roles = "lecturer,department_head")]
+    [RequestSizeLimit(26 * 1024 * 1024)]
+    [ProducesResponseType(typeof(UploadQuestionAudioResponseDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status413PayloadTooLarge)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status415UnsupportedMediaType)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status422UnprocessableEntity)]
+    public async Task<IActionResult> UploadQuestionAudio(
+        [FromForm] UploadQuestionAudioFormRequest? form,
+        CancellationToken cancellationToken = default)
+    {
+        var currentUserId = GetCurrentUserId();
+        if (currentUserId == Guid.Empty)
+        {
+            return Unauthorized();
+        }
+
+        if (form?.File is null && HttpContext != null && Request != null
+            && !string.IsNullOrWhiteSpace(Request.ContentType) && !Request.HasFormContentType)
+        {
+            return QuestionProblem(StatusCodes.Status415UnsupportedMediaType,
+                "UNSUPPORTED_AUDIO_MEDIA_TYPE: Yêu cầu định dạng multipart/form-data khi tải lên âm thanh câu hỏi.");
+        }
+
+        IFormFile? targetFile = form?.File;
+        if (targetFile is null && HttpContext != null && Request != null && Request.HasFormContentType && Request.Form.Files.Count > 0)
+        {
+            targetFile = Request.Form.Files[0];
+        }
+
+        if (targetFile is null || targetFile.Length == 0)
+        {
+            return QuestionProblem(StatusCodes.Status400BadRequest, "BAD_REQUEST: Không tìm thấy tệp âm thanh hoặc tệp rỗng.");
+        }
+
+        var resolvedCourseId = form?.CourseId;
+        if ((!resolvedCourseId.HasValue || resolvedCourseId.Value == Guid.Empty)
+            && HttpContext != null && Request != null && Request.HasFormContentType
+            && Guid.TryParse(Request.Form["courseId"].FirstOrDefault(), out var parsedCourseId)
+            && parsedCourseId != Guid.Empty)
+        {
+            resolvedCourseId = parsedCourseId;
+        }
+
+        string contentType = "application/octet-stream";
+        try
+        {
+            contentType = !string.IsNullOrWhiteSpace(targetFile.ContentType)
+                ? targetFile.ContentType
+                : "application/octet-stream";
+        }
+        catch
+        {
+            contentType = "application/octet-stream";
+        }
+
+        var role = User?.IsInRole("department_head") == true
+            ? "department_head"
+            : User?.IsInRole("lecturer") == true
+                ? "lecturer"
+                : string.Empty;
+
+        using var stream = targetFile.OpenReadStream();
+        var command = new UploadQuestionAudioCommand(
+            stream,
+            targetFile.FileName ?? "audio.mp3",
+            contentType,
+            targetFile.Length,
+            resolvedCourseId,
+            currentUserId,
+            role);
+
+        var result = await _sender.Send(command, cancellationToken);
+        if (!result.IsSuccess)
+        {
+            if (result.Error.StartsWith("FORBIDDEN:", StringComparison.OrdinalIgnoreCase))
+            {
+                return QuestionProblem(StatusCodes.Status403Forbidden, result.Error);
+            }
+
+            if (result.Error.StartsWith("NOT_FOUND:", StringComparison.OrdinalIgnoreCase))
+            {
+                return QuestionProblem(StatusCodes.Status404NotFound, result.Error);
+            }
+
+            if (result.Error.StartsWith("VALIDATION:", StringComparison.OrdinalIgnoreCase))
+            {
+                return QuestionProblem(StatusCodes.Status422UnprocessableEntity, result.Error);
+            }
+
+            if (result.Error.StartsWith("PAYLOAD_TOO_LARGE:", StringComparison.OrdinalIgnoreCase))
+            {
+                return QuestionProblem(StatusCodes.Status413PayloadTooLarge, result.Error);
+            }
+
+            if (result.Error.StartsWith("UNSUPPORTED_AUDIO_MEDIA_TYPE:", StringComparison.OrdinalIgnoreCase))
+            {
+                return QuestionProblem(StatusCodes.Status415UnsupportedMediaType, result.Error);
+            }
+
+            if (result.Error.StartsWith("STORAGE_UNAVAILABLE:", StringComparison.OrdinalIgnoreCase))
+            {
+                return QuestionProblem(StatusCodes.Status503ServiceUnavailable, result.Error);
+            }
+
+            return QuestionProblem(StatusCodes.Status400BadRequest, result.Error);
+        }
+
+        return Ok(result.Value);
+    }
+
+    /// <summary>
+    /// Cấp Presigned GET URL ngắn hạn (5 phút) để nghe trước tệp âm thanh ngữ liệu hoặc TTS câu con của câu hỏi (MF-04 v4.1)
+    /// </summary>
+    [HttpGet("{id:guid}/audio-preview-url")]
+    [Authorize(Roles = "lecturer,department_head,admin")]
+    [ProducesResponseType(typeof(QuestionAudioPreviewUrlResponseDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status503ServiceUnavailable)]
+    public async Task<IActionResult> GetQuestionAudioPreviewUrl(
+        Guid id,
+        [FromQuery] Guid? itemId = null,
+        CancellationToken cancellationToken = default)
+    {
+        var currentUserId = GetCurrentUserId();
+        if (currentUserId == Guid.Empty) return Unauthorized();
+
+        var role = User.IsInRole("admin")
+            ? "admin"
+            : User.IsInRole("department_head")
+                ? "department_head"
+                : User.IsInRole("lecturer")
+                    ? "lecturer"
+                    : string.Empty;
+
+        var result = await _sender.Send(new GetQuestionAudioPreviewUrlQuery(id, itemId, currentUserId, role), cancellationToken);
+        if (!result.IsSuccess)
+        {
+            if (result.Error.StartsWith("FORBIDDEN:", StringComparison.OrdinalIgnoreCase))
+            {
+                return QuestionProblem(StatusCodes.Status403Forbidden, result.Error);
+            }
+
+            if (result.Error.StartsWith("NOT_FOUND:", StringComparison.OrdinalIgnoreCase))
+            {
+                return QuestionProblem(StatusCodes.Status404NotFound, result.Error);
+            }
+
+            if (result.Error.StartsWith("STORAGE_UNAVAILABLE:", StringComparison.OrdinalIgnoreCase))
+            {
+                return QuestionProblem(StatusCodes.Status503ServiceUnavailable, result.Error);
+            }
+
+            return QuestionProblem(StatusCodes.Status400BadRequest, result.Error);
+        }
+
+        return Ok(result.Value);
+    }
+
+    /// <summary>
     /// Giảng viên hoặc Trưởng Bộ Môn kích hoạt AI sinh câu hỏi từ Chuẩn đầu ra môn học (course_clos 3NF) (MF-03).
     /// Quét phát hiện cờ trùng lặp isFlagged tự động và chuẩn hóa Barem Rubric 10.0đ.
     /// </summary>
@@ -159,6 +327,7 @@ public class QuestionsController : ControllerBase
     /// </summary>
     [HttpPost]
     [HttpPost("draft")]
+    [Authorize(Roles = "lecturer,department_head")]
     public async Task<IActionResult> CreateDraftQuestion([FromBody] CreateDraftQuestionRequestDto request)
     {
         var currentUserId = GetCurrentUserId();
@@ -185,7 +354,11 @@ public class QuestionsController : ControllerBase
             request.CloId,
             request.StructureId,
             currentUserId,
-            request.IsPaperPrivate
+            request.IsPaperPrivate,
+            request.QuestionTypeId,
+            request.AudioObjectKey,
+            request.AuthoringConfigJson,
+            request.Items
         );
 
         var result = await _sender.Send(command);
@@ -206,6 +379,7 @@ public class QuestionsController : ControllerBase
     /// Tạo câu hỏi trực tiếp vào kho Luyện tập &amp; Thi thử (practice_questions)
     /// </summary>
     [HttpPost("/api/v1/practice/questions")]
+    [Authorize(Roles = "lecturer,department_head")]
     public async Task<IActionResult> CreatePracticeQuestion([FromBody] CreateDraftQuestionRequestDto request)
     {
         var currentUserId = GetCurrentUserId();
@@ -232,7 +406,11 @@ public class QuestionsController : ControllerBase
             request.CloId,
             request.StructureId,
             currentUserId,
-            request.IsPaperPrivate
+            request.IsPaperPrivate,
+            request.QuestionTypeId,
+            request.AudioObjectKey,
+            request.AuthoringConfigJson,
+            request.Items
         );
 
         var result = await _sender.Send(command);
@@ -280,7 +458,11 @@ public class QuestionsController : ControllerBase
             request.CloId,
             request.StructureId,
             currentUserId,
-            request.IsPaperPrivate
+            request.IsPaperPrivate,
+            request.QuestionTypeId,
+            request.AudioObjectKey,
+            request.AuthoringConfigJson,
+            request.Items
         );
 
         var result = await _sender.Send(command);
@@ -343,6 +525,7 @@ public class QuestionsController : ControllerBase
     /// Giảng viên gửi mẻ câu hỏi lên Bộ Môn thẩm định (SUBMITTED_FOR_REVIEW)
     /// </summary>
     [HttpPost("batch-submit-review")]
+    [Authorize(Roles = "lecturer,department_head")]
     public async Task<IActionResult> BatchSubmitReview([FromBody] BatchSubmitQuestionsForReviewRequestDto request)
     {
         var currentUserId = GetCurrentUserId();
@@ -433,6 +616,7 @@ public class QuestionsController : ControllerBase
     /// Tra cứu danh mục câu hỏi theo môn học, trạng thái phê duyệt, độ khó, Bloom
     /// </summary>
     [HttpGet]
+    [Authorize(Roles = "lecturer,department_head")]
     public async Task<IActionResult> GetQuestions([FromQuery] GetQuestionsQuery query)
     {
         var role = User.IsInRole("department_head") ? "department_head" : User.IsInRole("lecturer") ? "lecturer" : string.Empty;
@@ -487,6 +671,7 @@ public class QuestionsController : ControllerBase
     /// Xem chi tiết câu hỏi kèm Barem và các tiêu chí con
     /// </summary>
     [HttpGet("{id}")]
+    [Authorize(Roles = "lecturer,department_head")]
     public async Task<IActionResult> GetQuestionById(Guid id)
     {
         var role = User.IsInRole("department_head") ? "department_head" : User.IsInRole("lecturer") ? "lecturer" : string.Empty;
@@ -505,6 +690,7 @@ public class QuestionsController : ControllerBase
     }
 
     [HttpPut("{id:guid}")]
+    [Authorize(Roles = "lecturer,department_head")]
     public async Task<IActionResult> UpdateQuestion(Guid id, [FromBody] UpdateQuestionDraftDto request,
         CancellationToken cancellationToken)
     {
@@ -530,6 +716,7 @@ public class QuestionsController : ControllerBase
     }
 
     [HttpDelete("{id:guid}")]
+    [Authorize(Roles = "lecturer,department_head")]
     public async Task<IActionResult> SoftDeleteQuestion(Guid id, CancellationToken cancellationToken)
     {
         var actorId = GetCurrentUserId();
@@ -547,7 +734,14 @@ public class QuestionsController : ControllerBase
 
     private IActionResult QuestionProblem(int status, string detail)
     {
-        var problem = ApiProblems.CreateForController(HttpContext, status, detail);
+        var (cleanDetail, parsedCode) = Mf03ProblemHelper.ParseError(detail);
+        var effectiveDetail = string.IsNullOrWhiteSpace(cleanDetail) ? detail : cleanDetail;
+        var effectiveCode = parsedCode ?? ApiProblems.DefaultCode(status);
+        var errorType = parsedCode is not null
+            && parsedCode is not ("FORBIDDEN" or "NOT_FOUND" or "CONFLICT" or "VALIDATION" or "UNPROCESSABLE" or "BAD_REQUEST" or "INVARIANT")
+            ? $"https://oralexam.fpt.edu.vn/errors/{parsedCode.ToLowerInvariant().Replace('_', '-')}"
+            : null;
+        var problem = ApiProblems.CreateForController(HttpContext, status, effectiveDetail, effectiveCode, type: errorType);
         return status switch
         {
             400 => BadRequest(problem),
@@ -559,3 +753,9 @@ public class QuestionsController : ControllerBase
 }
 
 public sealed record SetQuestionActiveRequest(bool IsActive);
+
+public sealed class UploadQuestionAudioFormRequest
+{
+    public IFormFile? File { get; set; }
+    public Guid? CourseId { get; set; }
+}

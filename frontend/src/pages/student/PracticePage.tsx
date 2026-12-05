@@ -155,6 +155,10 @@ export function PracticePage() {
   const [minMixedQuestions, setMinMixedQuestions] = useState(DEFAULT_FULL_SESSION_MIN_QUESTIONS)
   const [maxMixedQuestions, setMaxMixedQuestions] = useState(DEFAULT_FULL_SESSION_MAX_QUESTIONS)
   const [questionCount, setQuestionCount] = useState(5)
+  const [questionCountInput, setQuestionCountInput] = useState('5')
+  const [loadError, setLoadError] = useState('')
+  const loadEpochRef = useRef(0)
+  const startingRef = useRef(false)
   const microphoneCheck = useMicrophoneCheck()
   const { deviceState: microphoneState, deviceNames: microphoneName } = microphoneCheck
   const setupSectionRef = useRef<HTMLElement>(null)
@@ -166,14 +170,20 @@ export function PracticePage() {
     const section = setupSectionRef.current
     const column = historyColumnRef.current
     if (!section || !column) return
+    let rafId: number | null = null
     const syncHeight = () => {
-      column.style.setProperty('--practice-column-height', `${section.getBoundingClientRect().height}px`)
+      if (rafId !== null) window.cancelAnimationFrame(rafId)
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null
+        column.style.setProperty('--practice-column-height', `${section.getBoundingClientRect().height}px`)
+      })
     }
     syncHeight()
     const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(syncHeight) : null
     observer?.observe(section)
     window.addEventListener('resize', syncHeight)
     return () => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId)
       observer?.disconnect()
       window.removeEventListener('resize', syncHeight)
     }
@@ -222,13 +232,16 @@ export function PracticePage() {
 
   const loadPracticeData = useCallback(async () => {
     if (!user) return
+    const epoch = ++loadEpochRef.current
     setIsLoadingData(true)
+    setLoadError('')
 
     try {
       const [coursesResult, historyResult] = await Promise.allSettled([
         courseService.getEnrolledCourses(),
         practiceService.getStudentHistory(user.id),
       ])
+      if (loadEpochRef.current !== epoch) return
       if (coursesResult.status === 'rejected') throw coursesResult.reason
 
       const availableCourses = coursesResult.value
@@ -257,10 +270,13 @@ export function PracticePage() {
           ? current
           : (requestedCourseMatch?.id ?? availableCourses[0]?.id ?? ''),
       )
-    } catch (loadError) {
-      toast.error(userMessage(loadError, 'Không tải được dữ liệu luyện tập. Vui lòng thử lại.'))
+    } catch (error) {
+      if (loadEpochRef.current !== epoch) return
+      const message = userMessage(error, 'Không tải được dữ liệu luyện tập. Vui lòng thử lại.')
+      setLoadError(message)
+      toast.error(message)
     } finally {
-      setIsLoadingData(false)
+      if (loadEpochRef.current === epoch) setIsLoadingData(false)
     }
   }, [searchParams, user])
 
@@ -324,6 +340,11 @@ export function PracticePage() {
     })
   }
 
+  const questionCountRef = useRef(questionCount)
+  useEffect(() => {
+    questionCountRef.current = questionCount
+  }, [questionCount])
+
   useEffect(() => {
     if (!user) return
     const loadConfigFn = practiceService.getRuntimeConfig
@@ -339,18 +360,20 @@ export function PracticePage() {
         )
         setMinMixedQuestions(bounds.min)
         setMaxMixedQuestions(bounds.max)
-        setQuestionCount((current) => Math.min(bounds.max, Math.max(bounds.min, current)))
+        const clamped = Math.min(bounds.max, Math.max(bounds.min, questionCountRef.current))
+        setQuestionCount(clamped)
+        setQuestionCountInput(String(clamped))
       })
       .catch(() => {
         if (cancelled) return
         setMinMixedQuestions(DEFAULT_FULL_SESSION_MIN_QUESTIONS)
         setMaxMixedQuestions(DEFAULT_FULL_SESSION_MAX_QUESTIONS)
-        setQuestionCount((current) =>
-          Math.min(
-            DEFAULT_FULL_SESSION_MAX_QUESTIONS,
-            Math.max(DEFAULT_FULL_SESSION_MIN_QUESTIONS, current),
-          ),
+        const clamped = Math.min(
+          DEFAULT_FULL_SESSION_MAX_QUESTIONS,
+          Math.max(DEFAULT_FULL_SESSION_MIN_QUESTIONS, questionCountRef.current),
         )
+        setQuestionCount(clamped)
+        setQuestionCountInput(String(clamped))
       })
 
     return () => {
@@ -360,23 +383,24 @@ export function PracticePage() {
 
   const updateFullSessionQuestionCount = (nextValue: number) => {
     if (!Number.isFinite(nextValue)) return
-    setQuestionCount(
-      Math.min(maxMixedQuestions, Math.max(minMixedQuestions, Math.round(nextValue))),
-    )
+    const clamped = Math.min(maxMixedQuestions, Math.max(minMixedQuestions, Math.round(nextValue)))
+    setQuestionCount(clamped)
+    setQuestionCountInput(String(clamped))
   }
 
   const selectFeedbackMode = (mode: PracticeMode) => {
     setFeedbackMode(mode)
     if (mode === 'FULL_SESSION') {
-      setQuestionCount((current) =>
-        Math.min(maxMixedQuestions, Math.max(minMixedQuestions, current)),
-      )
+      const clamped = Math.min(maxMixedQuestions, Math.max(minMixedQuestions, questionCountRef.current))
+      setQuestionCount(clamped)
+      setQuestionCountInput(String(clamped))
     }
   }
 
   const handleStartPractice = async () => {
-    if (!selectedCourse || !user || isStarting) return
+    if (!selectedCourse || !user || isStarting || startingRef.current) return
 
+    startingRef.current = true
     setIsStarting(true)
     const config: PracticeSessionConfig = {
       courseId: selectedCourse.id,
@@ -402,6 +426,15 @@ export function PracticePage() {
         throw new Error('Hệ thống chưa tìm thấy câu hỏi phù hợp cho phiên luyện tập.')
       }
 
+      const initialDifficulties: Record<string, PracticeDifficulty> = {}
+      for (const questionItem of session.questions) {
+        if (questionItem.difficulty) {
+          initialDifficulties[questionItem.questionId] = questionItem.difficulty
+        } else if (feedbackMode === 'PER_QUESTION' && selectedDifficulties.length === 1) {
+          initialDifficulties[questionItem.questionId] = selectedDifficulties[0]
+        }
+      }
+
       savePracticeRuntime({
         version: 1,
         sessionId: session.sessionId,
@@ -412,7 +445,7 @@ export function PracticePage() {
         drafts: [],
         currentQuestionIndex: 0,
         mainQuestionsCompleted: 0,
-        questionDifficulties: {},
+        questionDifficulties: initialDifficulties,
         activeFollowUp: null,
         pendingSubmission: null,
         pendingAnswerId: null,
@@ -429,6 +462,7 @@ export function PracticePage() {
     } catch (startError) {
       toast.error(userMessage(startError, 'Không bắt đầu được phiên luyện tập. Vui lòng thử lại.'))
     } finally {
+      startingRef.current = false
       setIsStarting(false)
     }
   }
@@ -490,6 +524,20 @@ export function PracticePage() {
           <div className={cn(ds.sectionBody, 'space-y-4')}>
             {isLoadingData ? (
               <LoadingState label="Đang tải môn học…" className="min-h-10" />
+            ) : loadError ? (
+              <div
+                role="alert"
+                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#f0c5c9] bg-[#fff5f6] px-3.5 py-3 text-sm text-[#a43c47]"
+              >
+                <p className="min-w-0 flex-1 font-medium">{loadError}</p>
+                <button
+                  type="button"
+                  onClick={() => void loadPracticeData()}
+                  className={cn(ds.outlineButton, 'h-8 min-h-8 shrink-0 px-3 text-xs')}
+                >
+                  Thử lại
+                </button>
+              </div>
             ) : courses.length === 0 ? (
               <div role="status" className="flex items-start gap-2.5 rounded-xl border border-[#f3ddb0] bg-[#fff8eb] px-3.5 py-3 text-sm leading-relaxed text-[#8a641e]">
                 <Info className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
@@ -715,10 +763,33 @@ export function PracticePage() {
                         type="number"
                         min={minMixedQuestions}
                         max={maxMixedQuestions}
-                        value={questionCount}
-                        onChange={(event) =>
-                          updateFullSessionQuestionCount(Number(event.target.value))
-                        }
+                        value={questionCountInput}
+                        onChange={(event) => {
+                          const raw = event.target.value
+                          setQuestionCountInput(raw)
+                          if (raw.trim() === '') return
+                          const parsed = Number(raw)
+                          if (
+                            Number.isInteger(parsed) &&
+                            parsed >= minMixedQuestions &&
+                            parsed <= maxMixedQuestions
+                          ) {
+                            setQuestionCount(parsed)
+                          }
+                        }}
+                        onBlur={() => {
+                          const trimmed = questionCountInput.trim()
+                          if (!trimmed) {
+                            setQuestionCountInput(String(questionCount))
+                            return
+                          }
+                          const parsed = Number(trimmed)
+                          if (!Number.isFinite(parsed)) {
+                            setQuestionCountInput(String(questionCount))
+                            return
+                          }
+                          updateFullSessionQuestionCount(parsed)
+                        }}
                         className="h-8 w-10 appearance-none border-0 bg-transparent text-center text-sm font-bold text-[#0F2854] tabular-nums outline-none focus:outline-none focus:ring-0 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
                       />
                       <span className="text-xs font-semibold text-[#1E3A5F]">câu</span>

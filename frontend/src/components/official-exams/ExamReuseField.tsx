@@ -63,7 +63,7 @@ export function ExamReuseField({
   const loading = valid && !data && !error
   const count = data?.requiredSetCount ?? requiredSetCount ?? notice?.requiredSetCount
   return (
-    <section className="space-y-3 rounded-2xl border border-[#82aedb]/55 bg-white p-3.5">
+    <section className="space-y-3 rounded-2xl border border-[#9EB7D2] bg-white p-3.5">
       <div className="mb-1! flex items-center justify-between gap-3">
         <span className="text-sm font-bold text-[#0F2854]">Tỷ lệ tái sử dụng câu</span>
         <NumberStepper
@@ -87,7 +87,7 @@ export function ExamReuseField({
         onChange={(e) => onChange(Number(e.target.value))}
         className="mb-2! h-2 w-full accent-[#1C4D8D]"
       />
-      <div className="flex justify-between text-xs text-[#6f8198]">
+      <div className="flex justify-between text-xs text-[#1E3A5F]">
         <span>10%</span>
         <span>30% khuyến nghị</span>
         <span>50%</span>
@@ -98,7 +98,7 @@ export function ExamReuseField({
           value <= 20
             ? 'border-[#b8d8ee] bg-[#edf7fd] text-[#1C4D8D]'
             : value <= 35
-              ? 'border-[#b8e3d5] bg-[#edf9f4] text-[#16836a]'
+              ? 'border-[#b8e3d5] bg-[#edf9f4] text-[#14765e]'
               : 'border-[#efd092] bg-[#fff7e6] text-[#94600e]',
         )}
       >
@@ -121,7 +121,7 @@ export function ExamReuseField({
       </div>
       <div className="flex min-w-0 flex-col items-stretch" aria-busy={valid && !data && !error}>
         {!valid ? (
-          <p className="text-xs text-[#6f8198]">
+          <p className="text-xs text-[#1E3A5F]">
             Chọn CLO và phân bổ độ khó để kiểm tra ngân hàng.
           </p>
         ) : error ? (
@@ -129,7 +129,7 @@ export function ExamReuseField({
         ) : !notice ? (
           <div
             role="status"
-            className="flex items-start gap-2 rounded-xl border border-[#82aedb]/55 bg-[#F4FBFD] p-3 text-sm text-[#5b6b84]"
+            className="flex items-start gap-2 rounded-xl border border-[#9EB7D2] bg-[#F4FBFD] p-3 text-sm text-[#1E3A5F]"
           >
             <LoaderCircle className="mt-0.5 size-4 shrink-0 animate-spin" />
             Đang kiểm tra ngân hàng…
@@ -163,7 +163,7 @@ export function ExamReuseField({
             </div>
           </div>
         ) : (
-          <p role="status" className="flex items-center gap-2 text-xs font-semibold text-[#16836a]">
+          <p role="status" className="flex items-center gap-2 text-xs font-semibold text-[#0f765b]">
             {loading && (
               <LoaderCircle
                 aria-label="Đang cập nhật kết quả kiểm tra"

@@ -37,10 +37,12 @@ public class AuthController : ControllerBase
         "^[A-Za-z0-9._+-]{2,64}$",
         RegexOptions.Compiled | RegexOptions.CultureInvariant);
     private readonly ISender _sender;
+    private readonly KioskSecurityOptions _kioskSecurityOptions;
 
-    public AuthController(ISender sender)
+    public AuthController(ISender sender, KioskSecurityOptions? kioskSecurityOptions = null)
     {
         _sender = sender;
+        _kioskSecurityOptions = kioskSecurityOptions ?? new KioskSecurityOptions();
     }
 
     /// <summary>
@@ -72,7 +74,7 @@ public class AuthController : ControllerBase
         }
 
         var result = await _sender.Send(new GetCurrentUserQuery(userId), cancellationToken);
-        return result.IsSuccess ? Ok(result.Value) : AuthProblem(result.Error);
+        return result.IsSuccess ? Ok(result.Value) : AuthProblem(result.Error, treatAccountNotFoundAsNotFound: true);
     }
 
     /// <summary>
@@ -490,6 +492,19 @@ public class AuthController : ControllerBase
                 "INVALID_KIOSK_VERSION");
         }
 
+        if (_kioskSecurityOptions.EnforceMinimumVersion
+            && !KioskVersionPolicy.IsSupported(rawVersion, _kioskSecurityOptions.MinimumSupportedVersion))
+        {
+            var problem = CreateKioskAuthProblem(
+                StatusCodes.Status426UpgradeRequired,
+                "Ứng dụng Kiosk cần được cập nhật.",
+                KioskVersionPolicy.UpgradeRequiredError(_kioskSecurityOptions.MinimumSupportedVersion),
+                "KIOSK_UPGRADE_REQUIRED");
+            if (problem is ObjectResult objectResult && objectResult.Value is ProblemDetails details)
+                details.Extensions["minimumSupportedVersion"] = _kioskSecurityOptions.MinimumSupportedVersion;
+            return problem;
+        }
+
         return null;
     }
 
@@ -507,8 +522,22 @@ public class AuthController : ControllerBase
         return StatusCode(statusCode, problem);
     }
 
-    private IActionResult AuthProblem(string error)
+    private IActionResult AuthProblem(string error, bool treatAccountNotFoundAsNotFound = false)
     {
+        if (treatAccountNotFoundAsNotFound && error == AuthErrors.AccountNotFound)
+        {
+            var notFoundProblem = new ProblemDetails
+            {
+                Status = StatusCodes.Status404NotFound,
+                Title = "Không tìm thấy tài khoản.",
+                Detail = AuthErrors.AccountNotFound,
+                Type = "https://tools.ietf.org/html/rfc7231"
+            };
+            notFoundProblem.Extensions["errorCode"] = "ACCOUNT_NOT_FOUND";
+            notFoundProblem.Extensions["traceId"] = HttpContext?.TraceIdentifier;
+            return StatusCode(StatusCodes.Status404NotFound, notFoundProblem);
+        }
+
         var statusCode = error switch
         {
             AuthErrors.AccountNotFound or AuthErrors.WrongPassword or AuthErrors.PasswordNotSet or AuthErrors.InvalidCredentials => StatusCodes.Status401Unauthorized,

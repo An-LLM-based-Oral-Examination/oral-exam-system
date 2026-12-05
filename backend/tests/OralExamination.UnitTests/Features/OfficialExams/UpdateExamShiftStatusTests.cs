@@ -72,6 +72,7 @@ public class UpdateExamShiftStatusTests
         {
             Id = Guid.NewGuid(),
             CourseId = course.Id,
+            SemesterId = semester.Id,
             ExamStructureId = structure.Id,
             Title = "Kỳ thi chính thức PRN231",
             ExamDate = new DateOnly(2026, 10, 20),
@@ -117,19 +118,31 @@ public class UpdateExamShiftStatusTests
             Id = Guid.NewGuid(),
             CourseId = shift.Session.CourseId,
             StructureId = shift.Session.ExamStructureId!.Value,
-            SessionId = shift.SessionId,
             SetCode = "SET-STATUS-01",
-            Status = ExamSetStatus.HandedOver,
+            Status = ExamSetStatus.Official,
             IsActive = true
+        };
+        var sessionSet = new OfficialExamSessionSet
+        {
+            Id = Guid.NewGuid(),
+            SessionId = shift.SessionId,
+            SemesterId = shift.Session.SemesterId,
+            CourseId = shift.Session.CourseId,
+            ExamSetId = examSet.Id,
+            StructureId = shift.Session.ExamStructureId!.Value,
+            SourceType = SessionSetSourceType.FromBank,
+            HandedOverBy = officer.Id,
+            HandedOverAt = DateTime.UtcNow
         };
         context.Users.Add(student);
         context.ExamSets.Add(examSet);
+        context.OfficialExamSessionSets.Add(sessionSet);
         context.StudentExamTickets.Add(new StudentExamTicket
         {
             Id = Guid.NewGuid(),
             ShiftId = shift.Id,
             StudentId = student.Id,
-            ExamSetId = examSet.Id,
+            SessionSetId = sessionSet.Id,
             SeatNumber = 1,
             Status = ExamTicketStatus.Scheduled
         });

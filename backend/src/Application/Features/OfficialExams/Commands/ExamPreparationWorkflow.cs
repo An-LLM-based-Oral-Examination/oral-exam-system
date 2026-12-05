@@ -1,23 +1,64 @@
+using System.Text.Json;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
+using OralExamination.Application.Common.Authorization;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
+using OralExamination.Application.Features.Notifications;
+using OralExamination.Application.Features.OfficialExams.Common;
 using OralExamination.Application.Features.OfficialExams.DTOs;
 using OralExamination.Domain.Entities;
 using OralExamination.Domain.Enums;
 
 namespace OralExamination.Application.Features.OfficialExams.Commands;
 
-public enum PreparationAction { Request, Configure, Assign, AssignBatch, SaveDraft, ArchiveDraft, RequestChanges, Reject, HandOver, UpdateReuse }
+public enum PreparationAction { Request, Configure, Assign, AssignBatch, SaveDraft, ArchiveDraft, RequestChanges, Reject, HandOver, UpdateReuse, UpdateAssignment, DeleteAssignment }
 public sealed record ExamPreparationCommand(Guid Id, Guid ActorId, string? ActorRole, PreparationAction Action,
     RequestExamPreparation? Request = null, ConfigureExamBlueprint? Blueprint = null, AssignExamAuthor? Assignment = null,
     SaveExamSetDraft? Draft = null, ReviewExamSet? Review = null, HandOverExamPreparation? Delivery = null, AssignExamAuthors? Assignments = null,
-    int? ReusePercent = null) : IRequest<Result<object>>;
+    int? ReusePercent = null, UpdateExamAuthorAssignment? AssignmentUpdate = null) : IRequest<Result<object>>;
 
 public sealed class ExamPreparationCommandHandler(IApplicationDbContext db) : IRequestHandler<ExamPreparationCommand, Result<object>>
 {
-    public Task<Result<object>> Handle(ExamPreparationCommand command, CancellationToken ct) =>
-        db.ExecuteOfficialSemesterBatchAsync(Guid.Empty, token => Execute(command, token), ct);
+    private const int MaxAssignmentSetCount = 30;
+
+    public async Task<Result<object>> Handle(ExamPreparationCommand command, CancellationToken ct)
+    {
+        if (command.Action is PreparationAction.SaveDraft or PreparationAction.ArchiveDraft or PreparationAction.RequestChanges or PreparationAction.Reject)
+        {
+            var setCourseId = await db.ExamSets.AsNoTracking()
+                .Where(x => x.Id == command.Id)
+                .Select(x => (Guid?)x.CourseId)
+                .FirstOrDefaultAsync(ct);
+            return setCourseId.HasValue
+                ? await db.ExecuteCourseBlueprintLockAsync(setCourseId.Value, token => Execute(command, token), ct)
+                : await Execute(command, ct);
+        }
+
+        if (command.Action is PreparationAction.UpdateAssignment or PreparationAction.DeleteAssignment)
+        {
+            var assignmentCourseId = await db.ExamAuthoringAssignments.AsNoTracking()
+                .Where(x => x.Id == command.Id)
+                .Select(x => (Guid?)x.CourseId)
+                .FirstOrDefaultAsync(ct);
+            return assignmentCourseId.HasValue
+                ? await db.ExecuteCourseBlueprintLockAsync(assignmentCourseId.Value, token => Execute(command, token), ct)
+                : await Execute(command, ct);
+        }
+
+        var sessionMeta = await db.OfficialExamSessions.AsNoTracking()
+            .Where(x => x.Id == command.Id)
+            .Select(x => new { x.CourseId, x.SemesterId })
+            .FirstOrDefaultAsync(ct);
+        if (sessionMeta is null)
+        {
+            return await Execute(command, ct);
+        }
+
+        return command.Action == PreparationAction.HandOver
+            ? await db.ExecuteCourseSemesterHandoverLockAsync(sessionMeta.CourseId, sessionMeta.SemesterId, token => Execute(command, token), ct)
+            : await db.ExecuteCourseBlueprintLockAsync(sessionMeta.CourseId, token => Execute(command, token), ct);
+    }
 
     private async Task<Result<object>> Execute(ExamPreparationCommand c, CancellationToken ct)
     {
@@ -25,76 +66,312 @@ public sealed class ExamPreparationCommandHandler(IApplicationDbContext db) : IR
             c.Action is PreparationAction.SaveDraft or PreparationAction.ArchiveDraft ? UserRole.Lecturer : UserRole.DepartmentHead;
         if (!await OfficialExamAuthorization.IsActiveClaimedActorAsync(db, c.ActorId, c.ActorRole, role, ct)) return Fail(OfficialExamErrors.Forbidden);
         if (c.Action is PreparationAction.SaveDraft or PreparationAction.ArchiveDraft or PreparationAction.RequestChanges or PreparationAction.Reject) return await ChangePaper(c, ct);
-        var session = await db.OfficialExamSessions.Include(x => x.Course).FirstOrDefaultAsync(x => x.Id == c.Id, ct);
+        if (c.Action is PreparationAction.UpdateAssignment or PreparationAction.DeleteAssignment) return await ChangeAssignment(c, ct);
+
+        var session = await db.OfficialExamSessions
+            .Include(x => x.Course)
+                .ThenInclude(course => course.AcademicProgram)
+            .FirstOrDefaultAsync(x => x.Id == c.Id, ct);
         if (session is null) return Fail("NOT_FOUND: Không tìm thấy kỳ thi.");
         if (session.Status != "scheduled") return Fail("CONFLICT: Kỳ thi đã qua giai đoạn chuẩn bị đề.");
         if (!session.Course.IsActive) return Fail(OfficialExamErrors.CourseNotFound);
         if (role == UserRole.DepartmentHead && !await OfficialExamAuthorization.OwnsAcademicCourseAsync(db, session.CourseId, c.ActorId, ct))
             return Fail(OfficialExamErrors.Forbidden);
-        var preparation = await db.ExamPreparations.FirstOrDefaultAsync(x => x.SessionId == session.Id, ct);
+
         if (c.Action == PreparationAction.Request)
         {
             var b = c.Request;
             if (b is null || b.RequiredSetCount < 1 || b.Deadline.Kind == DateTimeKind.Unspecified || b.Deadline.ToUniversalTime() <= DateTime.UtcNow || b.Notes?.Length > 2000)
                 return Fail("VALIDATION: Số đề phải lớn hơn 0, hạn bàn giao ở tương lai có múi giờ và ghi chú tối đa 2000 ký tự.");
-            if (preparation is not null) return Fail("CONFLICT: Kỳ thi đã có yêu cầu chuẩn bị đề.");
-            preparation = new ExamPreparation { SessionId = session.Id, RequiredSetCount = b.RequiredSetCount,
-                Deadline = b.Deadline.ToUniversalTime(), Notes = b.Notes?.Trim(), RequestedBy = c.ActorId };
-            db.ExamPreparations.Add(preparation);
+            if (session.PreparationRequestedAt.HasValue)
+                return Fail("CONFLICT: Kỳ thi đã có yêu cầu chuẩn bị đề.");
+
+            // Strict Gate Q7: Phải có ít nhất 1 ca thi active trước khi gửi yêu cầu chuẩn bị bộ đề
+            var activeShifts = await db.RealExamSessionShifts.AsNoTracking()
+                .Where(s => s.SessionId == session.Id && s.Status != "cancelled")
+                .Select(s => new { s.Id, s.MaxSeats, s.StartTime, s.EndTime })
+                .ToListAsync(ct);
+            if (activeShifts.Count == 0)
+            {
+                return Fail("UNPROCESSABLE: SHIFTS_REQUIRED_BEFORE_PREPARATION: Khảo thí phải tạo ít nhất 1 ca thi trước khi gửi yêu cầu chuẩn bị bộ đề.");
+            }
+
+            var candidateCount = await db.OfficialExamCandidates.AsNoTracking()
+                .CountAsync(x => x.SessionId == session.Id, ct);
+            var suggestedRequiredSetCount = ExamPaperRules.ComputeSuggestedRequiredSetCount(
+                activeShifts.Select(s => (s.StartTime, s.EndTime, s.MaxSeats)),
+                candidateCount);
+
+            if (!session.ExamStructureId.HasValue)
+            {
+                var activeBlueprintId = await db.ExamStructures.AsNoTracking()
+                    .Where(s => s.CourseId == session.CourseId && s.StructureKind == ExamStructureKind.Official && s.IsActive)
+                    .OrderByDescending(s => s.Version)
+                    .Select(s => (Guid?)s.Id)
+                    .FirstOrDefaultAsync(ct);
+                if (activeBlueprintId.HasValue)
+                {
+                    session.ExamStructureId = activeBlueprintId.Value;
+                }
+            }
+
+            session.RequiredSetCount = b.RequiredSetCount;
+            session.PreparationDeadline = b.Deadline.ToUniversalTime();
+            session.PreparationNotes = b.Notes?.Trim();
+            session.PreparationRequestedBy = c.ActorId;
+            session.PreparationRequestedAt = DateTime.UtcNow;
+
+            var departmentHeadId = AcademicCourseOwnership.EffectiveDepartmentHead(session.Course);
+            if (departmentHeadId.HasValue && departmentHeadId.Value != c.ActorId &&
+                await db.Users.AsNoTracking().AnyAsync(u => u.Id == departmentHeadId.Value && u.IsActive, ct))
+            {
+                var deadlineVn = session.PreparationDeadline.Value.AddHours(7).ToString("dd/MM/yyyy HH:mm");
+                db.Notifications.Add(WorkflowNotificationFactory.Create(
+                    departmentHeadId.Value,
+                    WorkflowNotificationTypes.ExamPreparationRequested,
+                    $"Yêu cầu chuẩn bị đề thi {session.Course.Code}",
+                    $"Phòng Khảo thí yêu cầu chuẩn bị {session.RequiredSetCount} bộ đề cho đợt thi \"{session.Title}\" (hạn bàn giao: {deadlineVn}).",
+                    "official_exam_session",
+                    session.Id,
+                    new Dictionary<string, string?>
+                    {
+                        ["sessionId"] = session.Id.ToString(),
+                        ["courseCode"] = session.Course.Code
+                    }));
+            }
+
             await db.SaveChangesAsync(ct);
-            return Result<object>.Success(new { preparation.Id, preparation.SessionId, preparation.RequiredSetCount, preparation.Deadline });
+            return Result<object>.Success(new
+            {
+                Id = session.Id,
+                SessionId = session.Id,
+                RequiredSetCount = session.RequiredSetCount.Value,
+                SuggestedRequiredSetCount = suggestedRequiredSetCount,
+                Deadline = session.PreparationDeadline
+            });
         }
-        if (preparation is null) return Fail("VALIDATION: Khảo thí chưa gửi yêu cầu chuẩn bị đề cho kỳ thi.");
-        if (preparation.HandedOverAt.HasValue) return Fail("CONFLICT: Yêu cầu đã bàn giao, không thể thay đổi.");
+
+        if (!session.PreparationRequestedAt.HasValue || !session.RequiredSetCount.HasValue || !session.PreparationDeadline.HasValue)
+            return Fail("VALIDATION: Khảo thí chưa gửi yêu cầu chuẩn bị đề cho kỳ thi.");
+
+        var requiredSetCount = session.RequiredSetCount.Value;
+        var preparationDeadline = session.PreparationDeadline.Value;
+
         if (c.Action == PreparationAction.UpdateReuse)
         {
             if (c.ReusePercent is null or < 10 or > 50) return Fail("VALIDATION: Tỷ lệ tái sử dụng phải từ 10% đến 50%.");
-            var usages = await Common.ExamReuseRules.Counts(db, session.Id, ct);
-            var limit = Common.ExamReuseRules.Limit(preparation.RequiredSetCount, c.ReusePercent.Value);
+            var usages = await ExamReuseRules.Counts(db, session.Id, ct);
+            var limit = ExamReuseRules.Limit(requiredSetCount, c.ReusePercent.Value);
             if (usages.Values.Any(v => v > limit)) return Fail("CONFLICT: Tỷ lệ mới thấp hơn số lượt câu đã được sử dụng trong kỳ thi.");
-            db.AuditLogs.Add(new AuditLog { UserId = c.ActorId, EntityName = "exam_preparations", EntityId = preparation.Id,
-                Action = "UPDATE_EXAM_REUSE", OldValues = preparation.ReusePercent.ToString(), NewValues = c.ReusePercent.Value.ToString() });
-            preparation.ReusePercent = c.ReusePercent.Value;
+            db.AuditLogs.Add(new AuditLog
+            {
+                UserId = c.ActorId,
+                EntityName = "official_exam_sessions",
+                EntityId = session.Id,
+                Action = "UPDATE_EXAM_REUSE",
+                OldValues = session.ReusePercent.ToString(),
+                NewValues = c.ReusePercent.Value.ToString()
+            });
+            session.ReusePercent = c.ReusePercent.Value;
             await db.SaveChangesAsync(ct);
-            return Result<object>.Success(new { preparation.ReusePercent, MaxUses = limit, preparation.RequiredSetCount });
+            return Result<object>.Success(new { session.ReusePercent, MaxUses = limit, RequiredSetCount = requiredSetCount });
         }
+
         if (c.Action == PreparationAction.Configure)
         {
             var b = c.Blueprint;
             if (b is not null && b.ReusePercent is < 10 or > 50)
                 return Fail("VALIDATION: Tỷ lệ tái sử dụng phải từ 10% đến 50%.");
-            if (b is null || string.IsNullOrWhiteSpace(b.Name) || b.Name.Length > 200 || b.TotalQuestions is < 1 or > 20 || b.DurationMinutes is < 5 or > 180 ||
+            if (b is null || string.IsNullOrWhiteSpace(b.Name) || b.Name.Length > ExamStructureBounds.MaxNameLength ||
+                b.TotalQuestions is < ExamStructureBounds.OfficialMinTotalQuestions or > ExamStructureBounds.OfficialMaxTotalQuestions ||
+                b.DurationMinutes is < ExamStructureBounds.OfficialMinDurationMinutes or > ExamStructureBounds.OfficialMaxDurationMinutes ||
                 b.EasyCount < 0 || b.MediumCount < 0 || b.HardCount < 0 || (long)b.EasyCount + b.MediumCount + b.HardCount != b.TotalQuestions ||
                 b.CloIds is null || b.CloIds.Count == 0 || b.CloIds.Distinct().Count() != b.CloIds.Count)
                 return Fail("VALIDATION: Nhập cấu trúc hợp lệ (1-20 câu, 5-180 phút), tổng phân bổ độ khó bằng số câu và chọn ít nhất một CLO.");
             if (await db.CourseClos.AsNoTracking().CountAsync(x => b.CloIds.Contains(x.Id) && x.CourseId == session.CourseId && x.IsActive, ct) != b.CloIds.Count)
                 return Fail("VALIDATION: CLO phải đang hoạt động và thuộc môn của kỳ thi.");
-            var usages = await Common.ExamReuseRules.Counts(db, session.Id, ct);
-            if (usages.Values.Any(v => v > Common.ExamReuseRules.Limit(preparation.RequiredSetCount, b.ReusePercent)))
+            var usages = await ExamReuseRules.Counts(db, session.Id, ct);
+            if (usages.Values.Any(v => v > ExamReuseRules.Limit(requiredSetCount, b.ReusePercent)))
                 return Fail("CONFLICT: Tỷ lệ mới thấp hơn số lượt câu đã được sử dụng trong kỳ thi.");
-            preparation.ReusePercent = b.ReusePercent;
-            var structure = new ExamStructure { CourseId = session.CourseId, CreatedBy = c.ActorId, Name = b.Name.Trim(),
-                TotalQuestions = b.TotalQuestions, DurationMinutes = b.DurationMinutes, EasyCount = b.EasyCount,
-                MediumCount = b.MediumCount, HardCount = b.HardCount, RequiredSetCount = preparation.RequiredSetCount };
+
+            var defaultType = await EnsureDefaultQuestionTypeAsync(session.CourseId, c.ActorId, ct);
+            var oldReusePercent = session.ReusePercent;
+            session.ReusePercent = b.ReusePercent;
+
+            var activeOfficial = await db.ExamStructures
+                .Where(s => s.CourseId == session.CourseId && s.StructureKind == ExamStructureKind.Official && s.IsActive)
+                .OrderByDescending(s => s.Version)
+                .FirstOrDefaultAsync(ct);
+
+            var canUpdateInPlace = b.UpdateInPlace && activeOfficial is not null
+                && !await IsStructureReferencedAsync(activeOfficial.Id, session.Id, ct);
+
+            if (canUpdateInPlace && activeOfficial is not null)
+            {
+                var oldSnapshot = new
+                {
+                    activeOfficial.Name,
+                    activeOfficial.TotalQuestions,
+                    activeOfficial.DurationMinutes,
+                    activeOfficial.EasyCount,
+                    activeOfficial.MediumCount,
+                    activeOfficial.HardCount,
+                    activeOfficial.RequiredSetCount,
+                    ReusePercent = oldReusePercent
+                };
+
+                var oldSlots = await db.ExamStructureSlots
+                    .Where(sl => sl.StructureId == activeOfficial.Id)
+                    .OrderByDescending(sl => sl.GlobalOrderIndex)
+                    .ToListAsync(ct);
+                if (oldSlots.Count > 0)
+                {
+                    db.ExamStructureSlots.RemoveRange(oldSlots);
+                    await db.SaveChangesAsync(ct);
+                }
+
+                var oldSections = await db.ExamStructureSections
+                    .Where(sec => sec.StructureId == activeOfficial.Id)
+                    .ToListAsync(ct);
+                if (oldSections.Count > 0)
+                {
+                    foreach (var sec in oldSections)
+                    {
+                        sec.Slots.Clear();
+                    }
+                    db.ExamStructureSections.RemoveRange(oldSections);
+                    await db.SaveChangesAsync(ct);
+                }
+
+                activeOfficial.Slots.Clear();
+                activeOfficial.Sections.Clear();
+
+                activeOfficial.Name = b.Name.Trim();
+                activeOfficial.TotalQuestions = b.TotalQuestions;
+                activeOfficial.DurationMinutes = b.DurationMinutes;
+                activeOfficial.EasyCount = b.EasyCount;
+                activeOfficial.MediumCount = b.MediumCount;
+                activeOfficial.HardCount = b.HardCount;
+                activeOfficial.RequiredSetCount = requiredSetCount;
+
+                BuildDefaultSectionAndSlots(db, activeOfficial, b, defaultType.Id);
+                session.ExamStructureId = activeOfficial.Id;
+
+                db.AuditLogs.Add(new AuditLog
+                {
+                    UserId = c.ActorId,
+                    EntityName = "exam_structures",
+                    EntityId = activeOfficial.Id,
+                    Action = "EXAM_BLUEPRINT_UPDATED_IN_PLACE",
+                    OldValues = JsonSerializer.Serialize(oldSnapshot),
+                    NewValues = JsonSerializer.Serialize(new
+                    {
+                        activeOfficial.Name,
+                        activeOfficial.TotalQuestions,
+                        activeOfficial.DurationMinutes,
+                        activeOfficial.EasyCount,
+                        activeOfficial.MediumCount,
+                        activeOfficial.HardCount,
+                        activeOfficial.RequiredSetCount,
+                        session.ReusePercent,
+                        CloIds = b.CloIds.OrderBy(x => x).ToList()
+                    })
+                });
+
+                var assignedLecturerIds = await db.ExamAuthoringAssignments.AsNoTracking()
+                    .Where(a => a.StructureId == activeOfficial.Id && a.LecturerId != c.ActorId)
+                    .Select(a => a.LecturerId)
+                    .Distinct()
+                    .ToListAsync(ct);
+                if (assignedLecturerIds.Count > 0)
+                {
+                    var activeLecturers = await db.Users.AsNoTracking()
+                        .Where(u => assignedLecturerIds.Contains(u.Id) && u.IsActive)
+                        .Select(u => u.Id)
+                        .ToListAsync(ct);
+                    foreach (var lecturerId in activeLecturers)
+                    {
+                        db.Notifications.Add(WorkflowNotificationFactory.Create(
+                            lecturerId,
+                            WorkflowNotificationTypes.ExamAuthoringAssigned,
+                            $"Cập nhật cấu trúc đề thi {session.Course.Code}",
+                            $"Trưởng Bộ môn đã cập nhật khung đề \"{activeOfficial.Name}\" cho kỳ thi \"{session.Title}\".",
+                            "official_exam_session",
+                            session.Id,
+                            new Dictionary<string, string?>
+                            {
+                                ["sessionId"] = session.Id.ToString(),
+                                ["structureId"] = activeOfficial.Id.ToString(),
+                                ["courseCode"] = session.Course.Code
+                            }));
+                    }
+                }
+
+                await db.SaveChangesAsync(ct);
+                return Result<object>.Success(new { StructureId = activeOfficial.Id, UpdatedInPlace = true });
+            }
+
+            var latestExisting = await db.ExamStructures.AsNoTracking()
+                .Where(s => s.CourseId == session.CourseId && s.StructureKind == ExamStructureKind.Official)
+                .OrderByDescending(s => s.Version)
+                .Select(s => new { s.Id, s.Version })
+                .FirstOrDefaultAsync(ct);
+
+            Guid? parentId = null;
+            if (activeOfficial is not null)
+            {
+                activeOfficial.IsActive = false;
+                parentId = activeOfficial.Id;
+            }
+            else if (latestExisting is not null)
+            {
+                parentId = latestExisting.Id;
+            }
+
+            var structure = new ExamStructure
+            {
+                Id = Guid.NewGuid(),
+                CourseId = session.CourseId,
+                CreatedBy = c.ActorId,
+                Name = b.Name.Trim(),
+                StructureKind = ExamStructureKind.Official,
+                Version = activeOfficial is not null ? activeOfficial.Version + 1 : (latestExisting?.Version ?? 0) + 1,
+                ParentStructureId = parentId,
+                TotalQuestions = b.TotalQuestions,
+                DurationMinutes = b.DurationMinutes,
+                EasyCount = b.EasyCount,
+                MediumCount = b.MediumCount,
+                HardCount = b.HardCount,
+                RequiredSetCount = requiredSetCount,
+                IsActive = true
+            };
+            BuildDefaultSectionAndSlots(db, structure, b, defaultType.Id);
             db.ExamStructures.Add(structure);
-            foreach (var id in b.CloIds) db.ExamStructureClos.Add(new ExamStructureClo { StructureId = structure.Id, CloId = id });
             session.ExamStructureId = structure.Id;
             await db.SaveChangesAsync(ct);
-            return Result<object>.Success(new { StructureId = structure.Id });
+            return Result<object>.Success(new { StructureId = structure.Id, UpdatedInPlace = false });
         }
+
         if (c.Action == PreparationAction.AssignBatch)
         {
             var b = c.Assignments;
             if (b is null || b.Lecturers is null || b.Lecturers.Count == 0 || b.Lecturers.Any(x => x is null) ||
-                b.Lecturers.Select(x => x.LecturerId).Distinct().Count() != b.Lecturers.Count || b.Lecturers.Any(x => x.SetCount < 1) ||
+                b.Lecturers.Select(x => x.LecturerId).Distinct().Count() != b.Lecturers.Count || b.Lecturers.Any(x => x.SetCount is < 1 or > MaxAssignmentSetCount) ||
                 b.Deadline.Kind == DateTimeKind.Unspecified || b.Deadline.ToUniversalTime() <= DateTime.UtcNow ||
-                b.Deadline.ToUniversalTime() > preparation.Deadline || b.Notes?.Length > 2000)
-                return Fail("VALIDATION: Chọn các giảng viên khác nhau, số đề lớn hơn 0 và hạn nộp hợp lệ không sau hạn bàn giao.");
-            if (b.StructureId != session.ExamStructureId || !await db.ExamStructureClos.AsNoTracking().AnyAsync(x => x.StructureId == b.StructureId, ct))
-                return Fail("VALIDATION: Chọn phiên bản cấu trúc hiện tại đã cấu hình cho kỳ thi.");
+                b.Deadline.ToUniversalTime() > preparationDeadline || b.Notes?.Length > 2000)
+                return Fail($"VALIDATION: Chọn các giảng viên khác nhau, số đề từ 1 đến {MaxAssignmentSetCount} và hạn nộp hợp lệ không sau hạn bàn giao.");
+
+            var structure = await db.ExamStructures.AsNoTracking()
+                .FirstOrDefaultAsync(x => x.Id == b.StructureId && x.CourseId == session.CourseId && x.StructureKind == ExamStructureKind.Official && x.IsActive, ct);
+            if (structure is null)
+                return Fail("VALIDATION: Chọn phiên bản Khung đề thi thật đang hoạt động của môn học.");
+
+            session.ExamStructureId ??= structure.Id;
+
             var ids = b.Lecturers.Select(x => x.LecturerId).ToList();
-            if (await db.ExamAuthoringAssignments.AsNoTracking().AnyAsync(x => x.PreparationId == preparation.Id && x.StructureId == b.StructureId && ids.Contains(x.LecturerId), ct))
-                return Fail("CONFLICT: Có giảng viên đã được giao phiên bản cấu trúc này. Vui lòng tải lại danh sách.");
+            if (await db.ExamAuthoringAssignments.AsNoTracking().AnyAsync(x => x.SessionId == session.Id && x.StructureId == b.StructureId && ids.Contains(x.LecturerId), ct))
+                return Fail("CONFLICT: Có giảng viên đã được giao phiên bản cấu trúc này cho kỳ thi. Vui lòng tải lại danh sách.");
+
             foreach (var row in b.Lecturers)
             {
                 if (!await OfficialExamAuthorization.IsActiveActorAsync(db, row.LecturerId, UserRole.Lecturer, ct) ||
@@ -102,78 +379,450 @@ public sealed class ExamPreparationCommandHandler(IApplicationDbContext db) : IR
                         (x.SemesterId == session.SemesterId || x.CourseOffering != null && x.CourseOffering.SemesterId == session.SemesterId && x.CourseOffering.IsEnabled), ct))
                     return Fail("VALIDATION: Giảng viên phải được phân công môn học trong học kỳ của kỳ thi.");
             }
-            var assignments = b.Lecturers.Select(row => new ExamAuthoringAssignment {
-                PreparationId = preparation.Id, StructureId = b.StructureId, LecturerId = row.LecturerId,
-                AssignedBy = c.ActorId, SetCount = row.SetCount, Deadline = b.Deadline.ToUniversalTime(), Notes = b.Notes?.Trim()
+
+            var assignments = b.Lecturers.Select(row => new ExamAuthoringAssignment
+            {
+                CourseId = session.CourseId,
+                SessionId = session.Id,
+                StructureId = b.StructureId,
+                LecturerId = row.LecturerId,
+                AssignedBy = c.ActorId,
+                SetCount = row.SetCount,
+                Deadline = b.Deadline.ToUniversalTime(),
+                Notes = b.Notes?.Trim()
             }).ToList();
-            foreach (var assignment in assignments) db.ExamAuthoringAssignments.Add(assignment);
+
+            foreach (var assignment in assignments)
+            {
+                db.ExamAuthoringAssignments.Add(assignment);
+                if (assignment.LecturerId != c.ActorId)
+                {
+                    var dueVn = assignment.Deadline.AddHours(7).ToString("dd/MM/yyyy HH:mm");
+                    db.Notifications.Add(WorkflowNotificationFactory.Create(
+                        assignment.LecturerId,
+                        WorkflowNotificationTypes.ExamAuthoringAssigned,
+                        $"Phân công soạn đề thi {session.Course.Code}",
+                        $"Trưởng Bộ môn giao bạn soạn {assignment.SetCount} bộ đề cho \"{session.Title}\" (hạn nộp: {dueVn}).",
+                        "exam_authoring_assignment",
+                        assignment.Id,
+                        new Dictionary<string, string?>
+                        {
+                            ["sessionId"] = session.Id.ToString(),
+                            ["assignmentId"] = assignment.Id.ToString(),
+                            ["courseCode"] = session.Course.Code
+                        }));
+                }
+            }
+
             await db.SaveChangesAsync(ct);
             return Result<object>.Success(new { Count = assignments.Count, Ids = assignments.Select(x => x.Id).ToList() });
         }
+
         if (c.Action == PreparationAction.Assign)
         {
             var b = c.Assignment;
-            if (b is null || b.SetCount < 1 || b.Deadline.Kind == DateTimeKind.Unspecified || b.Deadline.ToUniversalTime() <= DateTime.UtcNow || b.Deadline.ToUniversalTime() > preparation.Deadline || b.Notes?.Length > 2000)
-                return Fail("VALIDATION: Số đề phải lớn hơn 0, hạn nộp ở tương lai có múi giờ và không sau hạn bàn giao.");
-            if (b.StructureId != session.ExamStructureId || !await db.ExamStructureClos.AsNoTracking().AnyAsync(x => x.StructureId == b.StructureId, ct))
-                return Fail("VALIDATION: Chọn phiên bản cấu trúc hiện tại đã cấu hình cho kỳ thi.");
+            if (b is null || b.SetCount is < 1 or > MaxAssignmentSetCount || b.Deadline.Kind == DateTimeKind.Unspecified || b.Deadline.ToUniversalTime() <= DateTime.UtcNow || b.Deadline.ToUniversalTime() > preparationDeadline || b.Notes?.Length > 2000)
+                return Fail($"VALIDATION: Số đề phải từ 1 đến {MaxAssignmentSetCount}, hạn nộp ở tương lai có múi giờ và không sau hạn bàn giao.");
+
+            var structure = await db.ExamStructures.AsNoTracking()
+                .FirstOrDefaultAsync(x => x.Id == b.StructureId && x.CourseId == session.CourseId && x.StructureKind == ExamStructureKind.Official && x.IsActive, ct);
+            if (structure is null)
+                return Fail("VALIDATION: Chọn phiên bản Khung đề thi thật đang hoạt động của môn học.");
+
+            session.ExamStructureId ??= structure.Id;
+
             if (!await OfficialExamAuthorization.IsActiveActorAsync(db, b.LecturerId, UserRole.Lecturer, ct) ||
                 !await db.CourseLecturers.AsNoTracking().AnyAsync(x => x.CourseId == session.CourseId && x.LecturerUserId == b.LecturerId && x.IsActive &&
                     (x.SemesterId == session.SemesterId || x.CourseOffering != null && x.CourseOffering.SemesterId == session.SemesterId && x.CourseOffering.IsEnabled), ct))
                 return Fail("VALIDATION: Giảng viên phải được phân công môn học trong học kỳ của kỳ thi.");
-            if (await db.ExamAuthoringAssignments.AsNoTracking().AnyAsync(x => x.PreparationId == preparation.Id && x.StructureId == b.StructureId && x.LecturerId == b.LecturerId, ct))
-                return Fail("CONFLICT: Giảng viên đã được giao phiên bản cấu trúc này.");
-            var assignment = new ExamAuthoringAssignment { PreparationId = preparation.Id, StructureId = b.StructureId,
-                LecturerId = b.LecturerId, AssignedBy = c.ActorId, SetCount = b.SetCount, Deadline = b.Deadline.ToUniversalTime(), Notes = b.Notes?.Trim() };
+            if (await db.ExamAuthoringAssignments.AsNoTracking().AnyAsync(x => x.SessionId == session.Id && x.StructureId == b.StructureId && x.LecturerId == b.LecturerId, ct))
+                return Fail("CONFLICT: Giảng viên đã được giao phiên bản cấu trúc này cho kỳ thi.");
+
+            var assignment = new ExamAuthoringAssignment
+            {
+                CourseId = session.CourseId,
+                SessionId = session.Id,
+                StructureId = b.StructureId,
+                LecturerId = b.LecturerId,
+                AssignedBy = c.ActorId,
+                SetCount = b.SetCount,
+                Deadline = b.Deadline.ToUniversalTime(),
+                Notes = b.Notes?.Trim()
+            };
             db.ExamAuthoringAssignments.Add(assignment);
+            if (assignment.LecturerId != c.ActorId)
+            {
+                var dueVn = assignment.Deadline.AddHours(7).ToString("dd/MM/yyyy HH:mm");
+                db.Notifications.Add(WorkflowNotificationFactory.Create(
+                    assignment.LecturerId,
+                    WorkflowNotificationTypes.ExamAuthoringAssigned,
+                    $"Phân công soạn đề thi {session.Course.Code}",
+                    $"Trưởng Bộ môn giao bạn soạn {assignment.SetCount} bộ đề cho \"{session.Title}\" (hạn nộp: {dueVn}).",
+                    "exam_authoring_assignment",
+                    assignment.Id,
+                    new Dictionary<string, string?>
+                    {
+                        ["sessionId"] = session.Id.ToString(),
+                        ["assignmentId"] = assignment.Id.ToString(),
+                        ["courseCode"] = session.Course.Code
+                    }));
+            }
             await db.SaveChangesAsync(ct);
             return Result<object>.Success(new { assignment.Id });
         }
+
         if (c.Action == PreparationAction.HandOver)
         {
             var ids = c.Delivery?.ExamSetIds;
-            if (ids is null || ids.Count != ids.Distinct().Count() || ids.Count < preparation.RequiredSetCount)
-                return Fail("VALIDATION: Chọn đủ số bộ đề khác nhau theo yêu cầu Khảo thí.");
-            var sets = await db.ExamSets.Include(x => x.ExamSetQuestions).ThenInclude(x => x.ExamQuestion).ThenInclude(x => x.Rubric).ThenInclude(x => x.Criteria)
-                .Where(x => ids.Contains(x.Id)).ToListAsync(ct);
-            if (sets.Count != ids.Count || sets.Any(x => x.SessionId != session.Id || x.StructureId != session.ExamStructureId || x.Status != ExamSetStatus.Official || !x.IsActive || x.IsSampleSet))
-                return Fail("VALIDATION: Chỉ bàn giao đề đã duyệt thuộc đúng kỳ thi và phiên bản cấu trúc hiện tại.");
+            if (ids is null || ids.Count == 0 || ids.Count != ids.Distinct().Count())
+                return Fail("VALIDATION: Chọn ít nhất 1 bộ đề khác nhau để bàn giao cho kỳ thi.");
+
+            var sets = await db.ExamSets
+                .Include(x => x.Structure)
+                .Include(x => x.Assignment)
+                .Include(x => x.ExamSetQuestions)
+                    .ThenInclude(x => x.ExamQuestion)
+                        .ThenInclude(x => x.Rubric)
+                            .ThenInclude(x => x.Criteria)
+                .Where(x => ids.Contains(x.Id))
+                .ToListAsync(ct);
+
+            if (sets.Count != ids.Count || sets.Any(x => x.CourseId != session.CourseId || !x.IsActive || x.IsSampleSet || x.Status != ExamSetStatus.Official))
+            {
+                return Fail("UNPROCESSABLE: EXAM_SET_NOT_OFFICIAL: Chỉ có thể bàn giao các bộ đề đã được duyệt chính thức (OFFICIAL) thuộc đúng môn học.");
+            }
+
+            // Chặn trùng bộ đề trong cùng học kỳ (FE vs RE cùng kỳ)
+            var alreadyUsedInSemester = await db.OfficialExamSessionSets.AsNoTracking()
+                .Where(ss => ids.Contains(ss.ExamSetId) && ss.SemesterId == session.SemesterId && ss.RevokedAt == null)
+                .Select(ss => new { ss.ExamSetId, ss.SessionId, ss.ExamSet.SetCode, SessionTitle = ss.Session.Title })
+                .ToListAsync(ct);
+            if (alreadyUsedInSemester.Count > 0)
+            {
+                var conflict = alreadyUsedInSemester[0];
+                return Fail($"CONFLICT: EXAM_SET_ALREADY_USED_IN_SEMESTER: Bộ đề {conflict.SetCode} đã được bàn giao cho đợt thi \"{conflict.SessionTitle}\" trong cùng học kỳ.");
+            }
+
             foreach (var set in sets)
             {
                 var error = await ExamPaperRules.Validate(db, set, ct);
                 if (error is not null) return Fail(error);
             }
+
+            var reuseError = await ExamReuseRules.ValidateHandOverReuseAsync(db, session, ids, ct);
+            if (reuseError is not null)
+            {
+                return Fail(reuseError);
+            }
+
+            var now = DateTime.UtcNow;
+            session.ExamStructureId ??= sets[0].StructureId;
+
             foreach (var set in sets)
             {
-                set.Status = ExamSetStatus.HandedOver;
-                set.HandedOverAt = DateTime.UtcNow;
-                await ExamPaperRules.Record(db, set, c.ActorId, "HANDED_OVER", null, ct);
+                var sourceType = set.Assignment?.SessionId == session.Id
+                    ? SessionSetSourceType.NewAuthored
+                    : SessionSetSourceType.FromBank;
+
+                db.OfficialExamSessionSets.Add(new OfficialExamSessionSet
+                {
+                    Id = Guid.NewGuid(),
+                    SessionId = session.Id,
+                    SemesterId = session.SemesterId,
+                    CourseId = session.CourseId,
+                    ExamSetId = set.Id,
+                    StructureId = set.StructureId,
+                    SourceType = sourceType,
+                    HandedOverBy = c.ActorId,
+                    HandedOverAt = now
+                });
+
+                // Lưu ý v3 3NF: KHÔNG đổi ExamSet.Status sang HANDED_OVER; ExamSet giữ nguyên OFFICIAL trong Ngân hàng môn
+                await ExamPaperRules.Record(db, set, c.ActorId, "HANDED_OVER", $"sessionId={session.Id};sourceType={sourceType}", ct);
             }
-            preparation.HandedOverAt = DateTime.UtcNow;
-            preparation.HandedOverBy = c.ActorId;
+
+            session.HandedOverAt = now;
+            session.HandedOverBy = c.ActorId;
+
+            var officerRecipients = new List<Guid>();
+            if (session.PreparationRequestedBy.HasValue && session.PreparationRequestedBy.Value != Guid.Empty &&
+                await db.Users.AsNoTracking().AnyAsync(u => u.Id == session.PreparationRequestedBy.Value && u.IsActive && u.Role == UserRole.ExaminationOfficer, ct))
+            {
+                officerRecipients.Add(session.PreparationRequestedBy.Value);
+            }
+            else
+            {
+                officerRecipients = await db.Users.AsNoTracking()
+                    .Where(u => u.IsActive && u.Role == UserRole.ExaminationOfficer)
+                    .Select(u => u.Id)
+                    .ToListAsync(ct);
+            }
+
+            foreach (var officerId in officerRecipients.Distinct())
+            {
+                db.Notifications.Add(WorkflowNotificationFactory.Create(
+                    officerId,
+                    WorkflowNotificationTypes.ExamPreparationHandedOver,
+                    $"Đã bàn giao {sets.Count} bộ đề {session.Course.Code}",
+                    $"Trưởng Bộ môn đã bàn giao {sets.Count} bộ đề cho đợt thi \"{session.Title}\". Bạn có thể phát đề và mở ca thi.",
+                    "official_exam_session",
+                    session.Id,
+                    new Dictionary<string, string?>
+                    {
+                        ["sessionId"] = session.Id.ToString(),
+                        ["courseCode"] = session.Course.Code
+                    }));
+            }
+
             await db.SaveChangesAsync(ct);
-            return Result<object>.Success(new { preparation.Id, Count = sets.Count, preparation.HandedOverAt });
+
+            var hasPublishedShift = await db.RealExamSessionShifts.AsNoTracking()
+                .AnyAsync(sh => sh.SessionId == session.Id && sh.Status != "cancelled" && sh.IsExamPublished, ct);
+            var sessionIsRevocable = string.Equals(session.Status, "scheduled", StringComparison.OrdinalIgnoreCase)
+                && !hasPublishedShift;
+
+            var activeHandedOverRaw = await db.OfficialExamSessionSets.AsNoTracking()
+                .Where(ss => ss.SessionId == session.Id && ss.RevokedAt == null)
+                .OrderBy(ss => ss.HandedOverAt)
+                .ThenBy(ss => ss.ExamSet.SetCode)
+                .Select(ss => new
+                {
+                    ss.Id,
+                    ss.ExamSetId,
+                    ss.ExamSet.SetCode,
+                    ss.StructureId,
+                    StructureVersion = ss.Structure.Version,
+                    ss.SourceType,
+                    ss.HandedOverAt,
+                    TicketCount = ss.StudentExamTickets.Count()
+                })
+                .ToListAsync(ct);
+
+            var activeHandedOver = activeHandedOverRaw
+                .Select(ss => new SessionHandedOverSetDto(
+                    ss.Id,
+                    ss.ExamSetId,
+                    ss.SetCode,
+                    ss.StructureId,
+                    ss.StructureVersion,
+                    ss.SourceType,
+                    ss.HandedOverAt,
+                    ss.TicketCount,
+                    sessionIsRevocable && ss.TicketCount == 0))
+                .ToList();
+
+            var setCodeById = sets.ToDictionary(s => s.Id, s => s.SetCode);
+            var pastSemesterUsages = await db.OfficialExamSessionSets.AsNoTracking()
+                .Where(ss => ids.Contains(ss.ExamSetId) && ss.RevokedAt == null && ss.SemesterId != session.SemesterId)
+                .Select(ss => new
+                {
+                    ss.ExamSetId,
+                    SemesterCode = ss.Semester != null ? ss.Semester.Code : null
+                })
+                .ToListAsync(ct);
+
+            var reuseWarnings = pastSemesterUsages
+                .GroupBy(u => u.ExamSetId)
+                .Select(g =>
+                {
+                    var setCode = setCodeById.GetValueOrDefault(g.Key) ?? g.Key.ToString("N");
+                    var semesterCodes = g
+                        .Select(x => x.SemesterCode)
+                        .Where(code => !string.IsNullOrWhiteSpace(code))
+                        .Distinct(StringComparer.OrdinalIgnoreCase)
+                        .OrderBy(code => code, StringComparer.OrdinalIgnoreCase)
+                        .ToList();
+                    var semesterLabel = semesterCodes.Count > 0
+                        ? string.Join(", ", semesterCodes)
+                        : "học kỳ trước";
+                    return new
+                    {
+                        SetCode = setCode,
+                        Warning = $"Bộ đề {setCode} đã từng được sử dụng ở học kỳ trước ({semesterLabel}, {g.Count()} đợt thi)."
+                    };
+                })
+                .OrderBy(x => x.SetCode, StringComparer.OrdinalIgnoreCase)
+                .Select(x => x.Warning)
+                .ToArray();
+
+            return Result<object>.Success(new
+            {
+                SessionId = session.Id,
+                HandedOverCount = sets.Count,
+                TotalActiveHandedOverCount = activeHandedOver.Count,
+                HandedOverAt = now,
+                HandedOverSets = activeHandedOver,
+                ReuseWarnings = reuseWarnings
+            });
         }
+
         return Fail("VALIDATION: Thao tác không hợp lệ.");
+    }
+
+    private async Task<CourseQuestionType> EnsureDefaultQuestionTypeAsync(Guid courseId, Guid actorId, CancellationToken ct)
+    {
+        var existing = await db.CourseQuestionTypes
+            .Where(qt => qt.CourseId == courseId && qt.IsActive)
+            .OrderBy(qt => qt.DisplayOrder)
+            .ThenBy(qt => qt.CreatedAt)
+            .FirstOrDefaultAsync(ct);
+        if (existing is not null)
+        {
+            return existing;
+        }
+
+        const string defaultName = "Vấn đáp chuẩn";
+        var normalizedDefaultName = defaultName.ToLowerInvariant();
+        var inactiveTypes = await db.CourseQuestionTypes
+            .Where(qt => qt.CourseId == courseId && !qt.IsActive)
+            .OrderBy(qt => qt.DisplayOrder)
+            .ThenBy(qt => qt.CreatedAt)
+            .ToListAsync(ct);
+
+        var inactiveDefault = inactiveTypes.FirstOrDefault(qt =>
+            string.Equals(qt.Name?.Trim(), defaultName, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(qt.Name?.Trim().ToLowerInvariant(), normalizedDefaultName, StringComparison.Ordinal));
+        if (inactiveDefault is not null)
+        {
+            inactiveDefault.IsActive = true;
+            inactiveDefault.UpdatedAt = DateTime.UtcNow;
+            return inactiveDefault;
+        }
+
+        var created = new CourseQuestionType
+        {
+            Id = Guid.NewGuid(),
+            CourseId = courseId,
+            Code = "ORAL_STD",
+            Name = defaultName,
+            Description = "Loại câu hỏi vấn đáp tiêu chuẩn mặc định của môn học",
+            DisplayOrder = 1,
+            IsActive = true,
+            CreatedBy = actorId,
+            CreatedAt = DateTime.UtcNow,
+            UpdatedAt = DateTime.UtcNow
+        };
+        db.CourseQuestionTypes.Add(created);
+        return created;
+    }
+
+    private async Task<bool> IsStructureReferencedAsync(Guid structureId, Guid currentSessionId, CancellationToken ct) =>
+        await db.ExamSets.AsNoTracking().AnyAsync(s => s.StructureId == structureId && !s.IsSampleSet && (s.IsActive || s.SessionSets.Any()), ct)
+        || await db.OfficialExamSessionSets.AsNoTracking().AnyAsync(ss => ss.StructureId == structureId, ct)
+        || await db.OfficialExamSessions.AsNoTracking().AnyAsync(o => o.Id != currentSessionId && o.ExamStructureId == structureId, ct)
+        || await db.ExamSetQuestions.AsNoTracking().AnyAsync(
+            esq => esq.StructureSlotId.HasValue && esq.StructureSlot != null && esq.StructureSlot.StructureId == structureId, ct)
+        || await db.TicketSectionStates.AsNoTracking().AnyAsync(
+            tss => tss.Section != null && tss.Section.StructureId == structureId, ct)
+        || await db.TicketSlotStates.AsNoTracking().AnyAsync(
+            tss => tss.Slot != null && tss.Slot.StructureId == structureId, ct);
+
+    private static void BuildDefaultSectionAndSlots(IApplicationDbContext db, ExamStructure structure, ConfigureExamBlueprint b, Guid defaultQuestionTypeId)
+    {
+        var section = new ExamStructureSection
+        {
+            Id = Guid.NewGuid(),
+            StructureId = structure.Id,
+            OrderIndex = 1,
+            Title = "Phần 1: Vấn đáp chính",
+            Description = b.Name.Trim(),
+            DurationMinutes = b.DurationMinutes
+        };
+        db.ExamStructureSections.Add(section);
+
+        var difficulties = new List<string>(b.TotalQuestions);
+        for (var i = 0; i < b.EasyCount; i++) difficulties.Add(QuestionDifficulty.Easy);
+        for (var i = 0; i < b.MediumCount; i++) difficulties.Add(QuestionDifficulty.Medium);
+        for (var i = 0; i < b.HardCount; i++) difficulties.Add(QuestionDifficulty.Hard);
+
+        var basePoints = Math.Floor(10.00m / b.TotalQuestions * 100m) / 100m;
+        var assignedPoints = 0m;
+        for (var idx = 0; idx < b.TotalQuestions; idx++)
+        {
+            var isLast = idx == b.TotalQuestions - 1;
+            var slotPoints = isLast ? Math.Round(10.00m - assignedPoints, 2, MidpointRounding.AwayFromZero) : basePoints;
+            assignedPoints += slotPoints;
+
+            var slot = new ExamStructureSlot
+            {
+                Id = Guid.NewGuid(),
+                SectionId = section.Id,
+                StructureId = structure.Id,
+                SlotOrderInSection = idx + 1,
+                GlobalOrderIndex = idx + 1,
+                QuestionTypeId = defaultQuestionTypeId,
+                CloId = b.CloIds[idx % b.CloIds.Count],
+                Difficulty = difficulties[idx],
+                BloomLevel = null,
+                MaxPoints = slotPoints,
+                InputMode = ExamInputMode.VoiceWithTranscriptEdit,
+                TranscriptBufferSeconds = 60,
+                HasFollowUp = true,
+                MaxFollowUpQuestions = OfficialExamRules.DefaultFollowUpQuestions
+            };
+            db.ExamStructureSlots.Add(slot);
+        }
     }
 
     private async Task<Result<object>> ChangePaper(ExamPreparationCommand c, CancellationToken ct)
     {
-        var set = await db.ExamSets.Include(x => x.ExamSetQuestions).ThenInclude(x => x.ExamQuestion).ThenInclude(x => x.Rubric).ThenInclude(x => x.Criteria)
+        var set = await db.ExamSets
+            .Include(x => x.Course)
+            .Include(x => x.Assignment)
+                .ThenInclude(a => a!.Session)
+            .Include(x => x.ExamSetQuestions).ThenInclude(x => x.ExamQuestion).ThenInclude(x => x.Rubric).ThenInclude(x => x.Criteria)
+            .Include(x => x.ExamSetQuestions).ThenInclude(x => x.ExamQuestion).ThenInclude(x => x.Items)
+            .AsSplitQuery()
             .FirstOrDefaultAsync(x => x.Id == c.Id, ct);
         if (set is null) return Fail(OfficialExamErrors.ExamSetNotFound);
+
         if (c.Action == PreparationAction.SaveDraft)
         {
             if (!await ExamPaperRules.CanAuthor(db, set, c.ActorId, c.ActorRole, ct, allowInactive: true)) return Fail(OfficialExamErrors.Forbidden);
             if (!set.IsActive) return Fail("CONFLICT: Bộ đề đã bị xóa trước đó.");
             if (set.Status is not (ExamSetStatus.Draft or ExamSetStatus.NeedsRevision or ExamSetStatus.Rejected)) return Fail(OfficialExamErrors.ExamSetStatusInvalid);
-            var error = await ExamPaperRules.SetQuestions(db, set, c.Draft?.QuestionIds, c.ActorId, ct);
+            var error = await ExamPaperRules.SetQuestionsWithSlots(db, set, c.Draft?.SlotAssignments, c.Draft?.QuestionIds, c.ActorId, ct);
             if (error is not null) return Fail(error);
             set.Status = ExamSetStatus.Draft;
             set.ReviewNotes = null;
             set.SubmittedAt = null;
             set.ApprovedAt = null;
             set.ApprovedBy = null;
+
+            foreach (var esq in set.ExamSetQuestions)
+            {
+                if (esq.ExamQuestion is not null
+                    && !esq.IsBankQuestion
+                    && esq.ExamQuestion.ApprovalStatus == ApprovalStatus.NeedsRevision)
+                {
+                    esq.ExamQuestion.ApprovalStatus = ApprovalStatus.Draft;
+                    if (esq.ExamQuestion.IsPaperCopy)
+                    {
+                        esq.ExamQuestion.IsActive = true;
+                    }
+                }
+            }
+
+            var draftPrivateSourceIds = set.ExamSetQuestions
+                .Where(esq => !esq.IsBankQuestion && esq.SourceQuestionId.HasValue)
+                .Select(esq => esq.SourceQuestionId!.Value)
+                .Distinct()
+                .ToList();
+            if (draftPrivateSourceIds.Count > 0)
+            {
+                var returnedSources = await db.ExamQuestions
+                    .Where(q => draftPrivateSourceIds.Contains(q.Id)
+                        && q.CourseId == set.CourseId
+                        && !q.IsPaperCopy
+                        && !q.IsDeleted
+                        && q.ApprovalStatus == ApprovalStatus.NeedsRevision)
+                    .ToListAsync(ct);
+                foreach (var src in returnedSources)
+                {
+                    src.ApprovalStatus = ApprovalStatus.Draft;
+                }
+            }
+
             await ExamPaperRules.Record(db, set, c.ActorId, "DRAFT_SAVED", null, ct);
         }
         else if (c.Action == PreparationAction.ArchiveDraft)
@@ -181,8 +830,8 @@ public sealed class ExamPreparationCommandHandler(IApplicationDbContext db) : IR
             if (!await ExamPaperRules.CanAuthor(db, set, c.ActorId, c.ActorRole, ct, allowInactive: true)) return Fail(OfficialExamErrors.Forbidden);
             if (!set.IsActive) return Fail("CONFLICT: Bộ đề đã bị xóa trước đó.");
             if (set.Status is not (ExamSetStatus.Draft or ExamSetStatus.NeedsRevision or ExamSetStatus.Rejected)) return Fail(OfficialExamErrors.ExamSetStatusInvalid);
-            if (await db.StudentExamTickets.AsNoTracking().AnyAsync(t => t.ExamSetId == set.Id, ct))
-                return Fail("CONFLICT: Không thể xóa bộ đề đã được gán cho vé thi sinh viên.");
+            if (await db.OfficialExamSessionSets.AsNoTracking().AnyAsync(ss => ss.ExamSetId == set.Id && ss.RevokedAt == null, ct))
+                return Fail("CONFLICT: Không thể xóa bộ đề đã được bàn giao cho kỳ thi.");
             var links = set.ExamSetQuestions.ToList();
             if (links.Count > 0)
             {
@@ -199,17 +848,247 @@ public sealed class ExamPreparationCommandHandler(IApplicationDbContext db) : IR
         {
             if (!await OfficialExamAuthorization.OwnsAcademicCourseAsync(db, set.CourseId, c.ActorId, ct)) return Fail(OfficialExamErrors.Forbidden);
             if (!set.IsActive || set.IsSampleSet || set.Status != ExamSetStatus.SubmittedForReview) return Fail(OfficialExamErrors.ExamSetStatusInvalid);
-            if (!await db.ExamAuthoringAssignments.AsNoTracking().AnyAsync(a => a.Id == set.AssignmentId && a.Preparation.HandedOverAt == null, ct))
-                return Fail("CONFLICT: Yêu cầu chuẩn bị đề đã hoàn tất.");
-            if (!await db.OfficialExamSessions.AsNoTracking().AnyAsync(x => x.Id == set.SessionId && x.Status == "scheduled", ct))
-                return Fail("CONFLICT: Kỳ thi đã qua giai đoạn chuẩn bị đề.");
+            if (set.Assignment?.Session is not null && set.Assignment.Session.Status != "scheduled")
+                return Fail("CONFLICT: Kỳ thi gắn với phân công đã qua giai đoạn chuẩn bị đề.");
             if (string.IsNullOrWhiteSpace(c.Review?.Notes) || c.Review.Notes.Length > 2000) return Fail("VALIDATION: Nhập phản hồi tối đa 2000 ký tự.");
+            var trimmedNotes = c.Review.Notes.Trim();
             set.Status = c.Action == PreparationAction.Reject ? ExamSetStatus.Rejected : ExamSetStatus.NeedsRevision;
-            set.ReviewNotes = c.Review.Notes.Trim();
+            set.ReviewNotes = trimmedNotes;
+
+            var setCreatedBy = set.CreatedBy;
+            var privateSourceIds = new HashSet<Guid>();
+            foreach (var esq in set.ExamSetQuestions)
+            {
+                var q = esq.ExamQuestion;
+                if (q is not null
+                    && !q.IsDeleted
+                    && !esq.IsBankQuestion
+                    && (!setCreatedBy.HasValue || q.SubmittedBy == setCreatedBy)
+                    && q.ApprovalStatus == ApprovalStatus.SubmittedForReview
+                    && (q.BankCurationStatus == BankCurationStatus.PendingCuration || q.IsPaperCopy))
+                {
+                    q.ApprovalStatus = ApprovalStatus.NeedsRevision;
+                    q.ReviewNotes = trimmedNotes;
+                    q.IsActive = false;
+                }
+
+                if (!esq.IsBankQuestion && esq.SourceQuestionId.HasValue && esq.SourceQuestionId.Value != esq.ExamQuestionId)
+                {
+                    privateSourceIds.Add(esq.SourceQuestionId.Value);
+                }
+            }
+
+            if (privateSourceIds.Count > 0)
+            {
+                var privateSourceList = privateSourceIds.ToList();
+                var standalonePendingReviewIds = (await db.QuestionReviewRequestItems.AsNoTracking()
+                    .Where(i => privateSourceList.Contains(i.QuestionId) && i.UsageScope == "exam" && i.Decision == "PENDING")
+                    .Select(i => i.QuestionId)
+                    .Distinct()
+                    .ToListAsync(ct))
+                    .ToHashSet();
+
+                var otherSubmittedSetSourceIds = (await db.ExamSetQuestions.AsNoTracking()
+                    .Where(esq => esq.ExamSetId != set.Id
+                        && esq.ExamSet.IsActive
+                        && esq.ExamSet.Status == ExamSetStatus.SubmittedForReview
+                        && esq.SourceQuestionId.HasValue
+                        && privateSourceList.Contains(esq.SourceQuestionId.Value))
+                    .Select(esq => esq.SourceQuestionId!.Value)
+                    .Distinct()
+                    .ToListAsync(ct))
+                    .ToHashSet();
+
+                var privateSources = await db.ExamQuestions
+                    .Where(q => privateSourceList.Contains(q.Id)
+                        && q.CourseId == set.CourseId
+                        && !q.IsPaperCopy
+                        && !q.IsDeleted
+                        && (!setCreatedBy.HasValue || q.SubmittedBy == setCreatedBy)
+                        && q.ApprovalStatus == ApprovalStatus.SubmittedForReview)
+                    .ToListAsync(ct);
+
+                foreach (var src in privateSources)
+                {
+                    if (standalonePendingReviewIds.Contains(src.Id) || otherSubmittedSetSourceIds.Contains(src.Id))
+                    {
+                        continue;
+                    }
+
+                    src.ApprovalStatus = ApprovalStatus.NeedsRevision;
+                    src.ReviewNotes = trimmedNotes;
+                    src.IsActive = false;
+                }
+            }
+
             await ExamPaperRules.Record(db, set, c.ActorId, set.Status, set.ReviewNotes, ct);
+            if (set.CreatedBy.HasValue && set.CreatedBy.Value != Guid.Empty && set.CreatedBy.Value != c.ActorId &&
+                await db.Users.AsNoTracking().AnyAsync(u => u.Id == set.CreatedBy.Value && u.IsActive, ct))
+            {
+                var isRejected = c.Action == PreparationAction.Reject;
+                var courseCode = set.Course?.Code ?? string.Empty;
+                db.Notifications.Add(WorkflowNotificationFactory.Create(
+                    set.CreatedBy.Value,
+                    isRejected ? WorkflowNotificationTypes.ExamSetRejected : WorkflowNotificationTypes.ExamSetNeedsRevision,
+                    isRejected ? $"Bộ đề {set.SetCode} bị từ chối" : $"Bộ đề {set.SetCode} cần chỉnh sửa",
+                    isRejected
+                        ? $"Trưởng Bộ môn đã từ chối bộ đề {set.SetCode}{(string.IsNullOrEmpty(courseCode) ? "" : $" ({courseCode})")}. Lý do: {set.ReviewNotes}"
+                        : $"Trưởng Bộ môn yêu cầu chỉnh sửa bộ đề {set.SetCode}{(string.IsNullOrEmpty(courseCode) ? "" : $" ({courseCode})")}. Phản hồi: {set.ReviewNotes}",
+                    "exam_set",
+                    set.Id,
+                    new Dictionary<string, string?>
+                    {
+                        ["examSetId"] = set.Id.ToString(),
+                        ["sessionId"] = set.Assignment?.SessionId?.ToString(),
+                        ["assignmentId"] = set.AssignmentId?.ToString(),
+                        ["courseCode"] = courseCode
+                    }));
+            }
         }
         await db.SaveChangesAsync(ct);
         return Result<object>.Success(new { set.Id, set.Status });
     }
+
+    private async Task<Result<object>> ChangeAssignment(ExamPreparationCommand c, CancellationToken ct)
+    {
+        var assignment = await db.ExamAuthoringAssignments
+            .Include(a => a.Course)
+                .ThenInclude(course => course.AcademicProgram)
+            .Include(a => a.Session)
+            .FirstOrDefaultAsync(a => a.Id == c.Id, ct);
+        if (assignment is null)
+            return Fail("NOT_FOUND: Không tìm thấy phân công soạn đề.");
+
+        var session = assignment.Session;
+        if (!await OfficialExamAuthorization.OwnsAcademicCourseAsync(db, assignment.CourseId, c.ActorId, ct))
+            return Fail(OfficialExamErrors.Forbidden);
+        if (!assignment.Course.IsActive) return Fail(OfficialExamErrors.CourseNotFound);
+        if (session is not null && session.Status != "scheduled")
+            return Fail("CONFLICT: Kỳ thi đã qua giai đoạn chuẩn bị đề.");
+        if (session is not null && (session.HandedOverAt.HasValue
+            || await db.OfficialExamSessionSets.AsNoTracking().AnyAsync(ss => ss.SessionId == session.Id && ss.RevokedAt == null, ct)))
+            return Fail("CONFLICT: Kỳ thi đã bàn giao bộ đề, không thể chỉnh sửa hoặc gỡ phân công.");
+
+        if (c.Action == PreparationAction.UpdateAssignment)
+        {
+            if (session is not null && session.ExamStructureId.HasValue && assignment.StructureId != session.ExamStructureId.Value)
+                return Fail("CONFLICT: Phân công gắn với phiên bản cấu trúc cũ, không thể cập nhật.");
+
+            var b = c.AssignmentUpdate;
+            if (b is null || b.SetCount is < 1 or > MaxAssignmentSetCount || b.Deadline.Kind == DateTimeKind.Unspecified ||
+                b.Deadline.ToUniversalTime() <= DateTime.UtcNow ||
+                (session?.PreparationDeadline is not null && b.Deadline.ToUniversalTime() > session.PreparationDeadline.Value) ||
+                b.Notes?.Length > 2000)
+                return Fail($"VALIDATION: Số đề phải từ 1 đến {MaxAssignmentSetCount}, hạn nộp ở tương lai có múi giờ và không sau hạn bàn giao.");
+
+            var activePaperCount = await db.ExamSets.AsNoTracking()
+                .CountAsync(x => x.AssignmentId == assignment.Id && x.IsActive && !x.IsSampleSet && x.Status != ExamSetStatus.Rejected, ct);
+            if (b.SetCount < activePaperCount)
+                return Fail($"CONFLICT: Số bộ đề giao ({b.SetCount}) không được nhỏ hơn số bộ đề giảng viên đã tạo ({activePaperCount}).");
+
+            var newDeadlineUtc = b.Deadline.ToUniversalTime();
+            var newNotes = b.Notes?.Trim();
+            var hasScheduleOrCountChange = assignment.SetCount != b.SetCount || assignment.Deadline != newDeadlineUtc;
+
+            db.AuditLogs.Add(new AuditLog
+            {
+                UserId = c.ActorId,
+                EntityName = "exam_authoring_assignments",
+                EntityId = assignment.Id,
+                Action = "EXAM_AUTHORING_ASSIGNMENT_UPDATED",
+                OldValues = JsonSerializer.Serialize(new { assignment.SetCount, assignment.Deadline, assignment.Notes }),
+                NewValues = JsonSerializer.Serialize(new { b.SetCount, Deadline = newDeadlineUtc, Notes = newNotes })
+            });
+
+            assignment.SetCount = b.SetCount;
+            assignment.Deadline = newDeadlineUtc;
+            assignment.Notes = newNotes;
+
+            if (hasScheduleOrCountChange && assignment.LecturerId != c.ActorId &&
+                await db.Users.AsNoTracking().AnyAsync(u => u.Id == assignment.LecturerId && u.IsActive, ct))
+            {
+                var dueVn = assignment.Deadline.AddHours(7).ToString("dd/MM/yyyy HH:mm");
+                var targetLabel = session is not null ? $"\"{session.Title}\"" : $"ngân hàng môn {assignment.Course.Code}";
+                db.Notifications.Add(WorkflowNotificationFactory.Create(
+                    assignment.LecturerId,
+                    WorkflowNotificationTypes.ExamAuthoringAssigned,
+                    $"Cập nhật phân công soạn đề thi {assignment.Course.Code}",
+                    $"Trưởng Bộ môn cập nhật phân công soạn đề cho {targetLabel}: {assignment.SetCount} bộ đề (hạn nộp: {dueVn}).",
+                    "exam_authoring_assignment",
+                    assignment.Id,
+                    new Dictionary<string, string?>
+                    {
+                        ["sessionId"] = session?.Id.ToString(),
+                        ["assignmentId"] = assignment.Id.ToString(),
+                        ["courseCode"] = assignment.Course.Code
+                    }));
+            }
+
+            await db.SaveChangesAsync(ct);
+            return Result<object>.Success(new { assignment.Id, assignment.SetCount, assignment.Deadline, assignment.Notes });
+        }
+
+        if (await db.ExamSets.AsNoTracking().AnyAsync(x => x.AssignmentId == assignment.Id && x.IsActive, ct))
+            return Fail("CONFLICT: Giảng viên đã tạo bộ đề cho phân công này, không thể gỡ phân công.");
+
+        var archivedSets = await db.ExamSets
+            .Where(x => x.AssignmentId == assignment.Id && !x.IsActive)
+            .ToListAsync(ct);
+        var archivedIds = archivedSets.Select(x => x.Id).ToList();
+        if (archivedSets.Any(x => x.Status == ExamSetStatus.Official) ||
+            (archivedIds.Count > 0 && await db.OfficialExamSessionSets.AsNoTracking().AnyAsync(ss => archivedIds.Contains(ss.ExamSetId), ct)))
+            return Fail("CONFLICT: Giảng viên đã tạo bộ đề cho phân công này, không thể gỡ phân công.");
+        foreach (var archived in archivedSets)
+        {
+            archived.AssignmentId = null;
+        }
+
+        db.AuditLogs.Add(new AuditLog
+        {
+            UserId = c.ActorId,
+            EntityName = "exam_authoring_assignments",
+            EntityId = assignment.Id,
+            Action = "EXAM_AUTHORING_ASSIGNMENT_DELETED",
+            OldValues = JsonSerializer.Serialize(new
+            {
+                assignment.CourseId,
+                assignment.SessionId,
+                assignment.StructureId,
+                assignment.LecturerId,
+                assignment.SetCount,
+                assignment.Deadline,
+                assignment.Notes
+            })
+        });
+
+        if (assignment.LecturerId != c.ActorId &&
+            await db.Users.AsNoTracking().AnyAsync(u => u.Id == assignment.LecturerId && u.IsActive, ct))
+        {
+            var targetLabel = session is not null ? $"\"{session.Title}\"" : $"ngân hàng môn {assignment.Course.Code}";
+            var removedMetadata = new Dictionary<string, string?>
+            {
+                ["courseId"] = assignment.CourseId.ToString(),
+                ["courseCode"] = assignment.Course.Code
+            };
+            if (session is not null)
+            {
+                removedMetadata["sessionId"] = session.Id.ToString();
+            }
+
+            db.Notifications.Add(WorkflowNotificationFactory.Create(
+                assignment.LecturerId,
+                WorkflowNotificationTypes.ExamAuthoringAssignmentRemoved,
+                $"Đã gỡ phân công soạn đề thi {assignment.Course.Code}",
+                $"Trưởng Bộ môn đã gỡ phân công soạn {assignment.SetCount} bộ đề của bạn cho {targetLabel}.",
+                session is not null ? "official_exam_session" : "course",
+                session?.Id ?? assignment.CourseId,
+                removedMetadata));
+        }
+
+        db.ExamAuthoringAssignments.Remove(assignment);
+        await db.SaveChangesAsync(ct);
+        return Result<object>.Success(new { assignment.Id, Deleted = true });
+    }
+
     private static Result<object> Fail(string message) => Result<object>.Failure(message);
 }

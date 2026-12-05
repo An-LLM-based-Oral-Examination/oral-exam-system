@@ -29,8 +29,9 @@ public sealed class ResumeMockExamSessionQueryHandler(
             var session = await context.MockExamSessions
                 .Include(s => s.Course)
                     .ThenInclude(c => c.AcademicProgram)
-                .Include(s => s.ExamSet)
-                    .ThenInclude(es => es!.Structure)
+                .Include(s => s.Answers)
+                    .ThenInclude(a => a.Question!)
+                        .ThenInclude(q => q.Clo)
                 .Include(s => s.Answers)
                     .ThenInclude(a => a.Question!)
                         .ThenInclude(q => q.Rubric!)
@@ -150,7 +151,8 @@ public sealed class ResumeMockExamSessionQueryHandler(
                 Difficulty: question.Difficulty,
                 RubricCriteria: criteriaDtos,
                 ImageUrl: question.ImageUrl,
-                ImageDescription: question.ImageDescription
+                ImageDescription: question.ImageDescription,
+                CloCode: question.Clo?.CloCode
             ));
         }
 
@@ -286,6 +288,8 @@ public sealed class ResumeMockExamSessionQueryHandler(
         var remainingQuota = Math.Max(0, maxDailyQuota - usedQuota);
         // Bảo toàn thời lượng gốc của đề thi, không phình sai do cộng dồn nhiều lần tạm dừng (pause/resume).
         var durationMinutes = lockedOutcome.BaseDurationMinutes;
+        var serverNowUtc = DateTime.UtcNow;
+        var remainingSeconds = Math.Max(0, (int)Math.Ceiling((session.ExpiresAt - serverNowUtc).TotalSeconds));
 
         var response = new ResumeMockExamResponse(
             SessionId: session.Id,
@@ -304,6 +308,8 @@ public sealed class ResumeMockExamSessionQueryHandler(
             ActiveFollowUp: activeFollowUp,
             TranscriptBufferSeconds: transcriptBufferSeconds,
             MaxFollowUps: maxFollowUps,
+            ServerNowUtc: serverNowUtc,
+            RemainingSeconds: remainingSeconds,
             EnglishStt: SpeechCourseLanguage.UsesEnglishStt(course?.AcademicProgram?.Code)
         );
 

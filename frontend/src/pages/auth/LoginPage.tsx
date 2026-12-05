@@ -30,20 +30,20 @@ const DEFAULT_LOGIN_ERROR = 'Đăng nhập thất bại. Vui lòng kiểm tra l�
 
 const FEATURE_ITEMS = [
   {
-    title: 'Voice',
+    title: 'Giọng nói',
     description: 'Luyện nói & phát âm',
     icon: AudioLines,
     accent: 'text-[#70dfff]',
   },
   {
-    title: 'LLM',
+    title: 'Trợ lý AI',
     description: 'Lập luận theo ngữ cảnh',
     icon: BrainCircuit,
     accent: 'text-[#9aa7ff]',
   },
   {
-    title: 'Assessment',
-    description: 'Phản hồi theo rubric',
+    title: 'Đánh giá',
+    description: 'Phản hồi theo tiêu chí',
     icon: ChartNoAxesCombined,
     accent: 'text-[#4ee7bd]',
   },
@@ -74,6 +74,7 @@ export function LoginPage() {
   const [password, setPassword] = useState('')
   const [showPassword, setShowPassword] = useState(false)
   const googleButtonRef = useRef<HTMLDivElement>(null)
+  const loginPendingRef = useRef(false)
   const [googleConfigured, setGoogleConfigured] = useState(Boolean(import.meta.env.VITE_GOOGLE_CLIENT_ID))
   const [googleOriginError, setGoogleOriginError] = useState(false)
   const [googleChallengeError, setGoogleChallengeError] = useState(false)
@@ -98,7 +99,6 @@ export function LoginPage() {
           text.includes('not allowed for the given client id'))
       ) {
         setGoogleOriginError(true)
-        originalWarn('[GSI Resilience] Đã bắt ngoại lệ Google Sign-In origin mismatch an toàn:', window.location.origin)
         return
       }
       originalFn(...args)
@@ -107,22 +107,40 @@ export function LoginPage() {
     console.error = (...args) => filterGsiLogger(originalError, ...args)
     console.warn = (...args) => filterGsiLogger(originalWarn, ...args)
 
+    const handleGsiWindowError = (event: ErrorEvent) => {
+      const source = (event.filename || '').toLowerCase()
+      const message = (event.message || '').toLowerCase()
+      const isExternalGsiCrash =
+        source.includes('accounts.google.com/gsi') ||
+        (message.includes('cannot read properties of undefined') &&
+          (message.includes("reading 'p'") || message.includes("reading 'initialize'")))
+      if (!isExternalGsiCrash) return
+      event.preventDefault()
+      googleButtonRef.current?.replaceChildren()
+      setGoogleOriginError(true)
+    }
+
+    window.addEventListener('error', handleGsiWindowError)
+
     return () => {
       console.error = originalError
       console.warn = originalWarn
+      window.removeEventListener('error', handleGsiWindowError)
     }
   }, [])
 
   const handlePasswordLogin = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
+    if (loginPendingRef.current) return
     const normalizedUsername = username.trim()
 
-    const nextUsernameError = normalizedUsername ? null : 'Vui lòng nhập username.'
+    const nextUsernameError = normalizedUsername ? null : 'Vui lòng nhập tên đăng nhập.'
     const nextPasswordError = password ? null : 'Vui lòng nhập mật khẩu.'
     setUsernameError(nextUsernameError)
     setPasswordError(nextPasswordError)
     if (nextUsernameError || nextPasswordError) return
 
+    loginPendingRef.current = true
     setIsLoading(true)
     try {
       await loginWithPassword(normalizedUsername, password)
@@ -136,23 +154,30 @@ export function LoginPage() {
     } catch (loginError: unknown) {
       toast.error(getLoginErrorMessage(loginError))
     } finally {
+      loginPendingRef.current = false
       setIsLoading(false)
     }
   }
 
   useEffect(() => {
     const clientId = import.meta.env.VITE_GOOGLE_CLIENT_ID as string | undefined
-    if (!clientId || !googleButtonRef.current) return
+    const buttonContainer = googleButtonRef.current
+    if (!clientId || !buttonContainer) return
 
     let isMounted = true
     let timeoutId: ReturnType<typeof setTimeout> | undefined
     let renewalId: ReturnType<typeof setTimeout> | undefined
     let preparing = false
     const challengeRequest = new AbortController()
+    const cleanupGsiContainer = () => {
+      buttonContainer.replaceChildren()
+      googleAuthManager.cancel?.()
+    }
 
     const handleGoogleCredential = ({ credential }: { credential: string }) => {
-      if (!isMounted) return
+      if (!isMounted || loginPendingRef.current) return
       if (renewalId) clearTimeout(renewalId)
+      loginPendingRef.current = true
       setIsLoading(true)
       void loginWithGoogle(credential, challengeRequest.signal)
         .then(() => {
@@ -170,34 +195,64 @@ export function LoginPage() {
           toast.error(getLoginErrorMessage(loginError))
           void renderGoogleButton()
         })
-        .finally(() => { if (isMounted) setIsLoading(false) })
+        .finally(() => {
+          loginPendingRef.current = false
+          if (isMounted) setIsLoading(false)
+        })
     }
 
     const renderGoogleButton = async () => {
-      if (!isMounted || preparing || !googleAuthManager.isLoaded() || !googleButtonRef.current) return
+      if (!isMounted || preparing || !googleButtonRef.current) return
+      if (!googleAuthManager.isLoaded()) {
+        setGoogleOriginError(true)
+        return
+      }
       preparing = true
       try {
         const challenge = await authService.createGoogleChallenge(challengeRequest.signal)
         if (!isMounted || !googleButtonRef.current) return
-        googleAuthManager.initialize(clientId, handleGoogleCredential, challenge.nonce)
-        googleAuthManager.renderButton(googleButtonRef.current, {
+        if (!googleAuthManager.isLoaded()) {
+          setGoogleOriginError(true)
+          return
+        }
+        const containerWidth = googleButtonRef.current.clientWidth
+        const responsiveWidth =
+          containerWidth > 0 ? Math.max(200, Math.min(340, Math.floor(containerWidth - 4))) : 300
+        const initialized = googleAuthManager.initialize(
+          clientId,
+          handleGoogleCredential,
+          challenge.nonce,
+        )
+        if (initialized === false) {
+          setGoogleOriginError(true)
+          return
+        }
+        const rendered = googleAuthManager.renderButton(googleButtonRef.current, {
           theme: 'outline',
           size: 'large',
-          width: '360',
+          width: String(responsiveWidth),
           text: 'signin_with',
           shape: 'rectangular',
         })
+        if (rendered === false) {
+          setGoogleOriginError(true)
+          return
+        }
         setGoogleConfigured(true)
         setGoogleChallengeError(false)
         if (renewalId) clearTimeout(renewalId)
         renewalId = setTimeout(() => { void renderGoogleButton() }, Math.max(1, challenge.expiresIn - 15) * 1000)
 
-        // Sau 800ms kiểm tra nếu button không render được iframe do origin mismatch hoặc lỗi script
+        // Sau 1000ms kiểm tra nếu button không render được iframe hợp lệ do origin mismatch hoặc chặn script
         timeoutId = setTimeout(() => {
-          if (isMounted && googleButtonRef.current && googleButtonRef.current.childElementCount === 0) {
+          if (!isMounted || !googleButtonRef.current) return
+          const iframe = googleButtonRef.current.querySelector('iframe')
+          const hasInvisibleIframe = Boolean(iframe && iframe.getBoundingClientRect().height === 0 && iframe.offsetHeight === 0)
+          if (googleButtonRef.current.childElementCount === 0 || hasInvisibleIframe) {
+            googleButtonRef.current.replaceChildren()
             setGoogleOriginError(true)
           }
-        }, 800)
+        }, 1000)
       } catch {
         // Do not log credential/nonce or arbitrary SDK/server error payloads.
         if (isMounted && !challengeRequest.signal.aborted) setGoogleChallengeError(true)
@@ -206,13 +261,13 @@ export function LoginPage() {
       }
     }
 
-    // SDK chưa tải sau 10 giây: giữ password login khả dụng, không suy luận lỗi từ challenge API.
+    // SDK chưa tải sau 4 giây: giữ password login khả dụng, không ghi lỗi console.
     const globalFallbackTimer = setTimeout(() => {
       if (isMounted && !googleAuthManager.isLoaded()) {
-        console.warn('[GSI Resilience] Google Sign-In SDK chưa tải sau 10s.')
+        cleanupGsiContainer()
         setGoogleOriginError(true)
       }
-    }, 10000)
+    }, 4000)
 
     if (googleAuthManager.isLoaded()) {
       void renderGoogleButton()
@@ -222,6 +277,7 @@ export function LoginPage() {
         if (renewalId) clearTimeout(renewalId)
         if (timeoutId) clearTimeout(timeoutId)
         if (globalFallbackTimer) clearTimeout(globalFallbackTimer)
+        cleanupGsiContainer()
       }
     }
 
@@ -231,8 +287,8 @@ export function LoginPage() {
     const script = existingScript ?? document.createElement('script')
 
     const handleScriptError = () => {
-      console.warn('[GSI Resilience] Không thể nạp script Google Identity Services (bị chặn mạng hoặc adblocker).')
       if (isMounted) {
+        cleanupGsiContainer()
         setGoogleOriginError(true)
       }
     }
@@ -254,6 +310,7 @@ export function LoginPage() {
       if (globalFallbackTimer) clearTimeout(globalFallbackTimer)
       script.removeEventListener('load', renderGoogleButton)
       script.removeEventListener('error', handleScriptError)
+      cleanupGsiContainer()
     }
   }, [loginWithGoogle, navigate, googleAttempt])
 
@@ -280,18 +337,18 @@ export function LoginPage() {
           <div className="login-hero-copy pointer-events-none absolute top-[6.5%] left-[7.5%] right-[4%] z-10">
             <div className="login-hero-badge mb-5 inline-flex items-center gap-2 rounded-full border border-[#3d8ccc]/25 bg-[#0b2744]/70 px-3 py-1.5 text-xs font-semibold tracking-[0.12em] text-[#87dffc] uppercase shadow-[0_0_18px_rgba(56,189,248,0.08)] backdrop-blur-md">
               <span className="h-1.5 w-1.5 rounded-full bg-[#50e1ff] shadow-[0_0_9px_#50e1ff]" />
-              AI-powered oral examination
+              Đánh giá vấn đáp ứng dụng AI
             </div>
 
             <h1 className="text-[clamp(1.85rem,3.2vw,3.4rem)] leading-none font-bold tracking-[-0.045em] whitespace-nowrap text-white">
-              Practice. Speak.{' '}
+              Luyện tập. Tự tin.{' '}
               <span className="bg-gradient-to-r from-[#64d8ff] to-[#9ebeff] bg-clip-text text-transparent">
-                Improve.
+                Tiến bộ.
               </span>
             </h1>
             <p className="login-hero-description mt-5 max-w-[440px] text-[clamp(0.86rem,1.05vw,1rem)] leading-relaxed text-[#c4d0e2]">
-              Build confidence for your Software Engineering oral examinations with AI-powered
-              practice and feedback.
+              Xây dựng sự tự tin cho các kỳ thi vấn đáp Kỹ thuật phần mềm với luyện tập và phản hồi
+              AI chi tiết theo từng tiêu chí.
             </p>
           </div>
 
@@ -344,7 +401,7 @@ export function LoginPage() {
               <p className="text-[11px] font-bold tracking-[0.12em] text-[#1C4D8D] uppercase">
                 Cổng đăng nhập
               </p>
-              <p className="mt-0.5 text-xs font-semibold text-[#1E3A5F]">Oral Exam System</p>
+              <p className="mt-0.5 text-xs font-semibold text-[#1E3A5F]">Hệ thống Thi Vấn Đáp AI</p>
             </div>
           </header>
 
@@ -354,7 +411,7 @@ export function LoginPage() {
                 <div className="login-logo relative mx-auto mb-4 flex h-[5.75rem] w-[5.75rem] items-center justify-center sm:h-[6.5rem] sm:w-[6.5rem]">
                   <img
                     src={universityTechLogo}
-                    alt="University Tech"
+                    alt="Logo Trường Đại học"
                     className="size-full object-contain"
                     draggable={false}
                   />
@@ -363,7 +420,7 @@ export function LoginPage() {
                   Chào mừng trở lại
                 </h2>
                 <p className="login-subtitle mx-auto mt-1.5 max-w-[34ch] text-sm leading-relaxed text-[#1E3A5F]">
-                  Đăng nhập để luyện tập và thi vấn đáp với phản hồi AI theo rubric.
+                  Đăng nhập để luyện tập và thi vấn đáp với phản hồi AI theo tiêu chí đánh giá.
                 </p>
               </div>
 
@@ -373,7 +430,7 @@ export function LoginPage() {
                     htmlFor="login-username"
                     className="mb-1.5 block text-[11px] font-bold tracking-[0.08em] text-[#1E3A5F] uppercase"
                   >
-                    Username
+                    Tên đăng nhập
                   </label>
                   <div className="relative">
                     <UserRound className="pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2 text-[#4988C4]" />
@@ -387,7 +444,7 @@ export function LoginPage() {
                         setUsernameError(null)
                       }}
                       autoComplete="username"
-                      placeholder="Nhập username của bạn"
+                      placeholder="Nhập tên đăng nhập hoặc email của bạn"
                       aria-invalid={Boolean(usernameError)}
                       className={cn(
                         'login-input min-h-11 w-full rounded-xl border border-[#7290B0] bg-white px-3.5 py-2 pl-10 text-sm font-semibold text-[#0F2854] outline-none transition placeholder:font-medium placeholder:text-[#27476E] focus:border-[#4988C4] focus:bg-white focus:ring-4 focus:ring-[#4988C4]/12',
@@ -484,28 +541,21 @@ export function LoginPage() {
                   </div>
                 ) : googleOriginError ? (
                   <div
-                    role="alert"
-                    className="mt-2 rounded-xl border border-amber-300 bg-amber-50/90 p-3 text-xs text-amber-900 shadow-sm"
+                    role="status"
+                    className="mt-2 rounded-xl border border-[#CBD8E6] bg-[#F8FBFD] p-3 text-xs text-[#1E3A5F]"
                   >
-                    <div className="flex items-start gap-2.5">
-                      <span className="mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full bg-amber-200 text-amber-800 font-bold text-[10px]">
-                        !
-                      </span>
-                      <div className="space-y-1.5">
-                        <p className="font-semibold text-amber-950">
-                          Đăng nhập Google hiện chưa khả dụng trên tên miền này. Vui lòng đăng nhập bằng tài khoản nhà trường cấp bên dưới.
-                        </p>
-                        <p className="leading-relaxed text-amber-800">
-                          Tên miền <code className="rounded bg-amber-100 px-1 py-0.5 font-mono text-[11px] text-amber-900">{typeof window !== 'undefined' ? window.location.origin : 'https://oralexam.io.vn'}</code> đang chờ cấu hình Authorized Origins trên Google Cloud Console.
-                        </p>
-                        <p className="leading-relaxed font-semibold text-amber-950">
-                          👉 Vui lòng sử dụng <u>Tài khoản Nhà trường cấp</u> (username &amp; mật khẩu) ở form đăng nhập để tiếp tục.
-                        </p>
-                      </div>
-                    </div>
+                    <p className="font-semibold text-[#0F2854]">
+                      Đăng nhập Google hiện tạm không khả dụng trên môi trường này.
+                    </p>
+                    <p className="mt-1 leading-relaxed">
+                      Vui lòng sử dụng <strong>tài khoản nhà trường cấp</strong> (tên đăng nhập &amp; mật khẩu) ở biểu mẫu phía trên để đăng nhập.
+                    </p>
                   </div>
                 ) : (
-                  <div ref={googleButtonRef} className="flex min-h-10 justify-center" />
+                  <div
+                    ref={googleButtonRef}
+                    className="flex min-h-[44px] w-full max-w-full items-center justify-center overflow-hidden rounded-lg bg-white [color-scheme:light]"
+                  />
                 )}
 
                 {isLoading && (
@@ -514,8 +564,8 @@ export function LoginPage() {
                   </p>
                 )}
                 {!googleConfigured && !googleOriginError && (
-                  <p className="mt-2 rounded-xl border border-[#f3ddb0] bg-[#fff8eb] px-2.5 py-1.5 text-center text-xs font-semibold text-[#8a5511]">
-                    Chưa cấu hình VITE_GOOGLE_CLIENT_ID cho môi trường này.
+                  <p className="mt-2 rounded-xl border border-[#CBD8E6] bg-[#F8FBFD] px-2.5 py-1.5 text-center text-xs font-medium text-[#1E3A5F]">
+                    Đăng nhập Google chưa được kích hoạt trên môi trường này.
                   </p>
                 )}
               </div>
@@ -533,7 +583,7 @@ export function LoginPage() {
           </div>
 
           <footer className="login-footer relative z-10 shrink-0 px-6 pb-4 text-center text-[11px] text-[#1E3A5F] sm:px-8">
-            © 2026 Faculty of Computer Science & Engineering. All rights reserved.
+            © 2026 Khoa Kỹ thuật Phần mềm. Bảo lưu mọi quyền.
           </footer>
         </section>
       </div>

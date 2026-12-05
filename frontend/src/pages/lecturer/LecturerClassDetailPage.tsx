@@ -5,7 +5,7 @@ import { SearchField } from '@/components/common/SearchField'
 import { BackLink } from '@/components/common/BackLink'
 import { SEARCH_DELAY_MS, useSearchInput } from '@/hooks/useSearchInput'
 import { useCallback, useEffect, useRef, useState, type FormEvent, type MouseEvent } from 'react'
-import { useParams, useSearchParams } from 'react-router-dom'
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import {
   Check,
   ClipboardList,
@@ -15,8 +15,10 @@ import {
   KeyRound,
   LoaderCircle,
   Lock,
+  Pencil,
   Plus,
   Search,
+  Trash2,
   Unlock,
   Users,
   UserMinus,
@@ -92,6 +94,7 @@ function nameInitial(name: string) {
 
 export function LecturerClassDetailPage() {
   const { classId = '' } = useParams()
+  const navigate = useNavigate()
   const [searchParams, setSearchParams] = useSearchParams()
   const tab: DetailTab = searchParams.get('tab') === 'students' ? 'students' : 'shifts'
   const [detail, setDetail] = useState<ClassDetail | null>(null)
@@ -99,10 +102,15 @@ export function LecturerClassDetailPage() {
   const [loadError, setLoadError] = useState('')
   const [addOpen, setAddOpen] = useState(false)
   const [resetOpen, setResetOpen] = useState(false)
+  const [editOpen, setEditOpen] = useState(false)
+  const [deleteOpen, setDeleteOpen] = useState(false)
+  const [deletingClass, setDeletingClass] = useState(false)
   const [sessionJoinPassword, setSessionJoinPassword] = useState<string | null>(null)
   const [removing, setRemoving] = useState<ClassStudent | null>(null)
   const [removingBusy, setRemovingBusy] = useState(false)
   const loadRequestIdRef = useRef(0)
+  const removePendingRef = useRef(false)
+  const deletePendingRef = useRef(false)
 
   const load = useCallback(async (targetClassId: string) => {
     if (!targetClassId) return
@@ -143,7 +151,8 @@ export function LecturerClassDetailPage() {
   }
 
   const confirmRemove = async () => {
-    if (!detail || !removing) return
+    if (!detail || !removing || removingBusy || removePendingRef.current) return
+    removePendingRef.current = true
     setRemovingBusy(true)
     try {
       await classService.dropStudent(detail.classId, removing.studentId)
@@ -153,7 +162,23 @@ export function LecturerClassDetailPage() {
     } catch (removeError) {
       toast.error(userMessage(removeError, 'Không xóa được sinh viên. Vui lòng thử lại.'))
     } finally {
+      removePendingRef.current = false
       setRemovingBusy(false)
+    }
+  }
+
+  const confirmDeleteClass = async () => {
+    if (!detail || deletingClass || deletePendingRef.current) return
+    deletePendingRef.current = true
+    setDeletingClass(true)
+    try {
+      await classService.deleteClass(detail.classId)
+      toast.success(`Đã xóa lớp “${detail.name || detail.code}”.`)
+      navigate('/lecturer/classes')
+    } catch (deleteError) {
+      toast.error(formatClassError(deleteError, 'Không xóa được lớp học. Vui lòng thử lại.'))
+      deletePendingRef.current = false
+      setDeletingClass(false)
     }
   }
 
@@ -255,6 +280,25 @@ export function LecturerClassDetailPage() {
                   )}
                   {detail.isJoinEnabled ? 'Đang mở' : 'Đã khóa'}
                 </span>
+                <button
+                  type="button"
+                  onClick={() => setEditOpen(true)}
+                  className={cn(ds.outlineButton, 'h-10 min-h-10 shrink-0 px-3 text-xs')}
+                >
+                  <Pencil className="size-3.5" aria-hidden="true" />
+                  Sửa lớp
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDeleteOpen(true)}
+                  className={cn(
+                    ds.outlineButton,
+                    'h-10 min-h-10 shrink-0 border-rose-500 bg-[#fff7f8] px-3 text-xs text-[#b8344b] hover:border-[#b8344b] hover:bg-[#ffe9ed]',
+                  )}
+                >
+                  <Trash2 className="size-3.5" aria-hidden="true" />
+                  Xóa lớp
+                </button>
 
               </div>
 
@@ -354,6 +398,34 @@ export function LecturerClassDetailPage() {
             )
             toast.success('Đã đổi mật khẩu lớp.')
             await load(detail.classId)
+          }}
+        />
+      ) : null}
+
+      {editOpen && detail ? (
+        <EditClassDialog
+          detail={detail}
+          onClose={() => setEditOpen(false)}
+          onSaved={async () => {
+            setEditOpen(false)
+            toast.success('Đã cập nhật thông tin lớp học.')
+            await load(detail.classId)
+          }}
+        />
+      ) : null}
+
+      {deleteOpen && detail ? (
+        <ConfirmDialog
+          tone="danger"
+          icon={Trash2}
+          title="Xóa lớp học phần?"
+          message={`Xóa mềm lớp “${detail.name || detail.code}”. Chỉ xóa được khi lớp không có ca kiểm tra đang mở hoặc đã khóa điểm.`}
+          confirmLabel="Xóa lớp"
+          cancelLabel="Hủy"
+          pending={deletingClass}
+          onConfirm={() => void confirmDeleteClass()}
+          onCancel={() => {
+            if (!deletingClass) setDeleteOpen(false)
           }}
         />
       ) : null}
@@ -479,10 +551,12 @@ function AddStudentDialog({
 }) {
   const [lookup, setLookup] = useState({ query: '', delay: SEARCH_DELAY_MS })
   const [queryError, setQueryError] = useState('')
+  const [addError, setAddError] = useState('')
   const [match, setMatch] = useState<ClassStudentLookup | null>(null)
   const [notFound, setNotFound] = useState(false)
   const [looking, setLooking] = useState(false)
   const [adding, setAdding] = useState(false)
+  const addPendingRef = useRef(false)
 
   useEffect(() => {
     const term = lookup.query.trim()
@@ -532,13 +606,18 @@ function AddStudentDialog({
   }
 
   const add = async () => {
-    if (!match || adding) return
+    if (!match || adding || addPendingRef.current) return
+    addPendingRef.current = true
     setAdding(true)
+    setAddError('')
     try {
       await classService.assignStudent(classId, match.studentId)
       await onAdded(match.fullName)
-    } catch (addError) {
-      toast.error(userMessage(addError, 'Không thêm được sinh viên. Vui lòng thử lại.'))
+    } catch (err) {
+      const message = formatClassError(err, 'Không thêm được sinh viên. Vui lòng thử lại.')
+      setAddError(message)
+      toast.error(message)
+      addPendingRef.current = false
       setAdding(false)
     }
   }
@@ -563,6 +642,14 @@ function AddStudentDialog({
       )}
     >
       <form onSubmit={search} className="space-y-3">
+        {addError ? (
+          <div
+            role="alert"
+            className="rounded-xl border border-[#f3c2c8] bg-[#fdecec] px-3 py-2.5 text-xs font-semibold text-[#b8344b]"
+          >
+            {addError}
+          </div>
+        ) : null}
         <label className="block">
           <span className={fieldLabelClass(Boolean(queryError))}>Mã hoặc email</span>
           <div className="relative mt-1.5">
@@ -571,6 +658,7 @@ function AddStudentDialog({
               onChange={(event) => {
                 setLookup({ query: event.target.value, delay: SEARCH_DELAY_MS })
                 setQueryError('')
+                setAddError('')
                 setMatch(null)
                 setNotFound(false)
                 setLooking(false)
@@ -694,10 +782,11 @@ function ResetClassPasswordDialog({
   const [fieldErrors, setFieldErrors] = useState<{ newPassword?: string }>({})
   const [submitError, setSubmitError] = useState('')
   const [busy, setBusy] = useState(false)
+  const submitPendingRef = useRef(false)
 
   const submit = async (event: FormEvent) => {
     event.preventDefault()
-    if (busy) return
+    if (busy || submitPendingRef.current) return
 
     const trimmedPassword = newPassword.trim()
     const nextErrors: { newPassword?: string } = {}
@@ -712,6 +801,7 @@ function ResetClassPasswordDialog({
       return
     }
 
+    submitPendingRef.current = true
     setBusy(true)
     setFieldErrors({})
     setSubmitError('')
@@ -727,6 +817,7 @@ function ResetClassPasswordDialog({
       )
       setSubmitError(message)
       toast.error(message)
+      submitPendingRef.current = false
       setBusy(false)
     }
   }
@@ -795,6 +886,197 @@ function ResetClassPasswordDialog({
           </div>
           <FieldError message={fieldErrors.newPassword} />
         </div>
+      </form>
+    </FormDialog>
+  )
+}
+
+function EditClassDialog({
+  detail,
+  onClose,
+  onSaved,
+}: {
+  detail: ClassDetail
+  onClose: () => void
+  onSaved: () => Promise<void>
+}) {
+  const [code, setCode] = useState(detail.code)
+  const [name, setName] = useState(detail.name)
+  const [maxStudentsInput, setMaxStudentsInput] = useState(String(detail.maxStudents || 35))
+  const [isJoinEnabled, setIsJoinEnabled] = useState(detail.isJoinEnabled)
+  const [fieldErrors, setFieldErrors] = useState<{
+    code?: string
+    name?: string
+    maxStudents?: string
+  }>({})
+  const [submitError, setSubmitError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const submitPendingRef = useRef(false)
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault()
+    if (busy || submitPendingRef.current) return
+
+    const nextErrors: { code?: string; name?: string; maxStudents?: string } = {}
+    const parsedMax =
+      maxStudentsInput.trim() === '' ? Number.NaN : Number(maxStudentsInput.trim())
+    if (code.trim().length < 2) nextErrors.code = 'Mã lớp cần ít nhất 2 ký tự.'
+    if (name.trim().length < 2) nextErrors.name = 'Tên lớp cần ít nhất 2 ký tự.'
+    if (!Number.isInteger(parsedMax) || parsedMax < 1 || parsedMax > 200) {
+      nextErrors.maxStudents = 'Sĩ số từ 1 đến 200.'
+    } else if (parsedMax < detail.enrolledCount) {
+      nextErrors.maxStudents = `Sĩ số tối đa không được nhỏ hơn số sinh viên hiện tại (${detail.enrolledCount}).`
+    }
+
+    if (Object.keys(nextErrors).length > 0) {
+      setFieldErrors(nextErrors)
+      return
+    }
+
+    submitPendingRef.current = true
+    setBusy(true)
+    setFieldErrors({})
+    setSubmitError('')
+    try {
+      await classService.updateClass(detail.classId, {
+        code: code.trim(),
+        name: name.trim(),
+        maxStudents: parsedMax,
+        allowSelfEnrollment: detail.allowSelfEnrollment,
+        isJoinEnabled,
+      })
+      await onSaved()
+    } catch (updateError) {
+      const message = formatClassError(
+        updateError,
+        'Không cập nhật được thông tin lớp học. Vui lòng thử lại.',
+      )
+      setSubmitError(message)
+      toast.error(message)
+      submitPendingRef.current = false
+      setBusy(false)
+    }
+  }
+
+  return (
+    <FormDialog
+      titleId="edit-class-title"
+      eyebrow="Chi tiết lớp học"
+      title="Chỉnh sửa lớp học"
+      size="sm"
+      icon={Pencil}
+      onClose={onClose}
+      busy={busy}
+      footer={(
+        <DialogFooter className="bg-white sm:flex-row">
+          <button
+            type="button"
+            onClick={onClose}
+            disabled={busy}
+            className={cn(ds.outlineButton, 'min-h-10')}
+          >
+            Hủy
+          </button>
+          <button
+            type="submit"
+            form="edit-class-form"
+            disabled={busy}
+            className={cn(ds.primaryButton, 'min-h-10')}
+          >
+            {busy ? <LoaderCircle className="size-4 animate-spin" /> : <Pencil className="size-3.5" />}
+            Lưu thay đổi
+          </button>
+        </DialogFooter>
+      )}
+    >
+      <form id="edit-class-form" onSubmit={(event) => void submit(event)} className="space-y-3" noValidate>
+        {submitError ? (
+          <div
+            role="alert"
+            className="rounded-xl border border-[#f3c2c8] bg-[#fdecec] px-3 py-2.5 text-xs font-semibold text-[#b8344b]"
+          >
+            {submitError}
+          </div>
+        ) : null}
+
+        <div className="grid gap-3 sm:grid-cols-2">
+          <label className="block">
+            <span className={fieldLabelClass(Boolean(fieldErrors.code))}>Mã lớp</span>
+            <input
+              value={code}
+              onChange={(event) => {
+                setCode(event.target.value)
+                setSubmitError('')
+                setFieldErrors((current) => ({ ...current, code: undefined }))
+              }}
+              maxLength={50}
+              disabled={busy}
+              aria-invalid={Boolean(fieldErrors.code) || undefined}
+              className={cn(ds.field, 'mt-1.5', fieldErrors.code && fieldInvalidClass)}
+            />
+            <FieldError message={fieldErrors.code} />
+          </label>
+          <label className="block">
+            <span className={fieldLabelClass(Boolean(fieldErrors.maxStudents))}>Sĩ số tối đa</span>
+            <input
+              type="number"
+              min={Math.max(1, detail.enrolledCount)}
+              max={200}
+              value={maxStudentsInput}
+              onChange={(event) => {
+                setMaxStudentsInput(event.target.value)
+                setSubmitError('')
+                setFieldErrors((current) => ({ ...current, maxStudents: undefined }))
+              }}
+              disabled={busy}
+              aria-invalid={Boolean(fieldErrors.maxStudents) || undefined}
+              className={cn(ds.field, 'mt-1.5', fieldErrors.maxStudents && fieldInvalidClass)}
+            />
+            <FieldError message={fieldErrors.maxStudents} />
+          </label>
+        </div>
+
+        <label className="block">
+          <span className={fieldLabelClass(Boolean(fieldErrors.name))}>Tên lớp</span>
+          <input
+            value={name}
+            onChange={(event) => {
+              setName(event.target.value)
+              setSubmitError('')
+              setFieldErrors((current) => ({ ...current, name: undefined }))
+            }}
+            maxLength={150}
+            disabled={busy}
+            aria-invalid={Boolean(fieldErrors.name) || undefined}
+            className={cn(ds.field, 'mt-1.5', fieldErrors.name && fieldInvalidClass)}
+          />
+          <FieldError message={fieldErrors.name} />
+        </label>
+
+        <button
+          type="button"
+          role="switch"
+          aria-checked={isJoinEnabled}
+          disabled={busy}
+          onClick={() => setIsJoinEnabled((current) => !current)}
+          className="flex h-11 w-full items-center justify-between gap-3 rounded-xl border border-[#4988C4] bg-white px-3 text-sm font-bold text-[#0F2854] focus-visible:outline-2 focus-visible:outline-[#1C4D8D] disabled:opacity-60"
+        >
+          <span>Cho phép sinh viên tự vào lớp bằng mật khẩu</span>
+          <span
+            aria-hidden="true"
+            className={cn(
+              'relative h-6 w-11 shrink-0 rounded-full transition-colors',
+              isJoinEnabled ? 'bg-[#16836a]' : 'bg-[#64748b]',
+            )}
+          >
+            <span
+              className={cn(
+                'absolute top-0.5 left-0.5 size-5 rounded-full bg-white transition-transform motion-reduce:transition-none',
+                isJoinEnabled && 'translate-x-5',
+              )}
+            />
+          </span>
+        </button>
       </form>
     </FormDialog>
   )

@@ -360,4 +360,50 @@ describe('ExaminationOfficerRosterImportPage', () => {
     await waitFor(() => expect(screen.getByText(/Phòng LAB-NEW-B/)).toBeInTheDocument())
     expect(screen.queryByText(/LAB-OLD-A/)).not.toBeInTheDocument()
   })
+
+  it('filters row-scoped and duplicate globalErrors out of global error banner and count', async () => {
+    const file = new File(['studentCode,seatNumber,ipAddress\nSE170001,41,192.168.1.10'], 'dup-errors.csv', {
+      type: 'text/csv',
+    })
+    previewTicketRosterImport.mockResolvedValue({
+      shiftId: 'shift-1',
+      totalRowCount: 1,
+      validRowCount: 0,
+      errorRowCount: 1,
+      availableHandedOverSetCount: 1,
+      rows: [
+        {
+          sourceRow: 2,
+          studentCode: 'SE170001',
+          fullName: 'Nguyen An',
+          seatNumber: 41,
+          ipAddress: '192.168.1.10',
+          setCode: null,
+          isValid: false,
+          errors: [
+            { sourceRow: 2, code: 'SEAT_OUT_OF_RANGE', field: 'seatNumber', message: 'Số ghế phải từ 1 đến 24.' },
+          ],
+          issues: ['Số ghế phải từ 1 đến 24.'],
+        },
+      ],
+      globalErrors: [
+        { sourceRow: 2, code: 'SEAT_OUT_OF_RANGE', field: 'seatNumber', message: 'Số ghế phải từ 1 đến 24.' },
+        { sourceRow: null, code: 'DUP_ROW_MSG', field: null, message: 'Số ghế phải từ 1 đến 24.' },
+        { sourceRow: null, code: 'INSUFFICIENT_SETS', field: null, message: 'Không đủ bộ đề bàn giao cho ca thi.' },
+        { sourceRow: null, code: 'INSUFFICIENT_SETS', field: null, message: 'Không đủ bộ đề bàn giao cho ca thi.' },
+      ],
+      canCommit: false,
+    })
+
+    renderPage()
+    const input = await screen.findByLabelText('Chọn tệp danh sách thí sinh')
+    fireEvent.change(input, { target: { files: [file] } })
+    fireEvent.click(screen.getByRole('button', { name: 'Kiểm tra danh sách' }))
+
+    await waitFor(() => expect(previewTicketRosterImport).toHaveBeenCalled())
+    // Row error appears ONCE (inside table), never duplicated in global banner
+    expect(screen.getAllByText('Số ghế phải từ 1 đến 24.')).toHaveLength(1)
+    // True global error (sourceRow === null, unique) appears ONCE
+    expect(screen.getAllByText('Không đủ bộ đề bàn giao cho ca thi.')).toHaveLength(1)
+  })
 })

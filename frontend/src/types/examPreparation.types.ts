@@ -1,3 +1,21 @@
+import type {
+  ExamPaperSlotAssignmentInput,
+  ExamQuestionItemDto,
+  ExamQuestionItemInput,
+  HandOverExamSetsResponse,
+  QuestionArchetype,
+  SessionHandedOverSetDto,
+} from '@/types/mf04V3.types'
+
+export type {
+  ExamPaperSlotAssignmentInput,
+  ExamQuestionItemDto,
+  ExamQuestionItemInput,
+  HandOverExamSetsResponse,
+  QuestionArchetype,
+  SessionHandedOverSetDto,
+}
+
 export type PaperStatus =
   'DRAFT' | 'SUBMITTED_FOR_REVIEW' | 'NEEDS_REVISION' | 'REJECTED' | 'OFFICIAL' | 'HANDED_OVER'
 export type PreparationStatus =
@@ -5,6 +23,7 @@ export type PreparationStatus =
 export interface ExamBlueprint {
   id: string
   name: string
+  version?: number
   totalQuestions: number
   durationMinutes: number
   easyCount: number
@@ -12,12 +31,53 @@ export interface ExamBlueprint {
   hardCount: number
   cloIds: string[]
 }
-export type BlueprintInput = Omit<ExamBlueprint, 'id'> & { reusePercent?: number }
+export type BlueprintInput = Omit<ExamBlueprint, 'id'> & {
+  reusePercent?: number
+  updateInPlace?: boolean
+}
+export interface UpdateExamAssignmentInput {
+  setCount: number
+  deadline: string
+  notes?: string | null
+}
+export interface InlineExamQuestionCriterionInput {
+  criterionName: string
+  description?: string
+  maxScore: number
+  weight: number
+  bloomLevel: string
+  orderIndex: number
+}
+export interface InlineExamQuestionInput {
+  title: string
+  content: string
+  sampleAnswer?: string | null
+  keyPoints: string[]
+  difficulty: string
+  bloomLevel: string
+  cloId: string
+  questionTypeId: string
+  imageUrl?: string | null
+  imageDescription?: string | null
+  audioObjectKey?: string | null
+  authoringConfigJson?: string | null
+  items?: ExamQuestionItemInput[] | null
+  rubricId?: string | null
+  rubric: {
+    name: string
+    description?: string | null
+    totalMaxScore?: number
+    criteria: InlineExamQuestionCriterionInput[]
+  }
+}
 export interface ExamAuthoringAssignment {
   id: string
   lecturerId: string
   lecturerName: string
   structureId: string
+  sessionId?: string | null
+  courseId?: string
+  courseCode?: string
   setCount: number
   deadline: string
   notes: string | null
@@ -41,9 +101,16 @@ export interface ExamPreparation {
   examStructureId: string | null
   status: PreparationStatus
   requiredSetCount: number
+  suggestedRequiredSetCount?: number
+  activeShiftCount?: number
+  maxShiftSeats?: number
+  blueprintVersion?: number | null
+  blueprintDurationMinutes?: number | null
+  hasShiftDurationMismatch?: boolean
   reusePercent?: number
   approvedSetCount: number
   handedOverSetCount: number
+  handedOverSets?: SessionHandedOverSetDto[]
   deadline: string
   notes: string | null
   requestedAt: string
@@ -56,6 +123,14 @@ export interface PaperQuestion {
   keyPoints?: string
   questionId: string
   sourceQuestionId: string | null
+  structureSlotId?: string | null
+  sectionId?: string | null
+  sectionOrderIndex?: number | null
+  sectionTitle?: string | null
+  slotOrderInSection?: number | null
+  questionTypeId?: string | null
+  questionTypeName?: string | null
+  maxPoints?: number | null
   orderIndex: number
   title: string
   content: string
@@ -65,9 +140,19 @@ export interface PaperQuestion {
   sampleAnswer: string | null
   imageUrl: string | null
   imageDescription: string | null
+  archetypeCode?: QuestionArchetype
+  audioObjectKey?: string | null
+  hasAudio?: boolean
+  authoringConfigJson?: string | null
+  itemCount?: number
+  items?: ExamQuestionItemDto[]
   rubricDescription?: string | null
   rubricName: string | null
   totalMaxScore: number
+  isDuplicate?: boolean
+  overlapSeverity?: string
+  duplicateInSets?: string[]
+  bankCurationStatus?: string
   criteria: {
     name: string
     description: string | null
@@ -81,9 +166,12 @@ export interface ExamPaper {
   id: string
   assignmentId: string | null
   structureId: string
+  structureVersion?: number | null
   courseId: string
+  courseCode?: string | null
   sessionId: string | null
   createdBy: string | null
+  approvedBy?: string | null
   setCode: string
   status: PaperStatus
   reviewNotes: string | null
@@ -93,6 +181,12 @@ export interface ExamPaper {
   generatedAt: string
   isSampleSet?: boolean
   isActive: boolean
+  overlapSeverity?: string
+  yellowOverlapRatio?: number
+  yellowOverlapPercent?: number
+  redOverlapQuestionCount?: number
+  yellowOverlapQuestionCount?: number
+  similarity?: PaperSimilarityReport | null
   questions: PaperQuestion[]
 }
 export interface DuplicatePaperQuestion {
@@ -167,15 +261,106 @@ export interface ExamCapacityReport {
 export interface AvailablePaperQuestion {
   questionId: string
   sourceQuestionId: string | null
+  title?: string
+  content?: string
+  difficulty?: string
+  bloomLevel?: string
+  cloId?: string | null
+  cloCode?: string | null
+  questionTypeId?: string | null
+  questionTypeName?: string | null
+  bankUsageCount?: number
+  rubricId?: string | null
+  source?: string
+  approvalStatus?: string
+  bankCurationStatus?: string
+  isOwnQuestion?: boolean
   usedCount: number
   maxUses: number
   remainingUses: number
   canSelect: boolean
   disabledReason: string | null
+  isYellowPendingByOtherLecturer?: boolean
+  yellowWarningLabel?: string | null
+  yellowThresholdPercent?: number
+  imageUrl?: string | null
+  imageDescription?: string | null
+  archetypeCode?: QuestionArchetype
+  audioObjectKey?: string | null
+  hasAudio?: boolean
+  authoringConfigJson?: string | null
+  itemCount?: number
+  items?: ExamQuestionItemDto[]
+  createdAt?: string
+}
+export interface AvailablePaperQuestionsResponse {
+  structureId: string
+  courseId: string
+  courseCode: string
+  requiredSetCount: number
+  yellowThresholdPercent: number
+  totalAvailable: number
+  yellowCount: number
+  items: AvailablePaperQuestion[]
 }
 export interface PaperDecisionResult {
   status?: string
   duplicateWarnings?: string[]
   similarity?: PaperSimilarityReport
   bankCandidates?: BankPromotionCandidate[]
+}
+export type BankCurationBand = 'RED_80_PLUS' | 'YELLOW_70_79' | 'CLEAR'
+export type BankCurationDecision = 'CURATED_INTO_BANK' | 'EXCLUDED_FROM_BANK'
+export interface BankCurationSimilarityMatch {
+  comparedQuestionId: string
+  title: string
+  content: string
+  difficulty: string
+  bloomLevel: string
+  bankCurationStatus: string
+  isFromExistingBank: boolean
+  sourceSetCodes: string[]
+  similarityScore: number
+  similarityPercent: number
+  band: BankCurationBand | string
+}
+export interface BankCurationCandidate {
+  questionId: string
+  title: string
+  content: string
+  difficulty: string
+  bloomLevel: string
+  cloId: string | null
+  cloCode: string | null
+  approvalStatus: string
+  bankCurationStatus: string
+  submittedBy: string | null
+  submittedByName: string | null
+  sourceSetCodes: string[]
+  createdAt: string
+  maxSimilarityScore: number
+  maxSimilarityPercent: number
+  highestBand: BankCurationBand | string
+  matches: BankCurationSimilarityMatch[]
+}
+export interface BankCurationCandidatesResponse {
+  courseId: string
+  courseCode: string
+  totalPendingCount: number
+  redCount: number
+  yellowCount: number
+  clearCount: number
+  items: BankCurationCandidate[]
+}
+export interface DecideBankCurationRequest {
+  questionIds: string[]
+  decision: BankCurationDecision
+  notes?: string
+}
+export interface DecideBankCurationResult {
+  courseId: string
+  decision: BankCurationDecision
+  processedCount: number
+  questionIds: string[]
+  curatedAt: string
 }

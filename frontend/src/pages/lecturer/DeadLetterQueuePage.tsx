@@ -137,6 +137,7 @@ export function DeadLetterQueuePage() {
   const [resolutionNotes, setResolutionNotes] = useState('')
   const [resolveProblem, setResolveProblem] = useState<NormalizedProblem | null>(null)
   const requestIdRef = useRef(0)
+  const actionPendingRef = useRef(false)
 
   const flowOptions: FilterDropMenuOption[] = useMemo(
     () =>
@@ -204,7 +205,8 @@ export function DeadLetterQueuePage() {
     (!task.flowType || allowedFlows.includes(task.flowType.trim().toUpperCase()))
 
   const replay = async (task: DeadLetterQueueTask) => {
-    if (busyId || !canActOnTask(task)) return
+    if (busyId || actionPendingRef.current || !canActOnTask(task)) return
+    actionPendingRef.current = true
     setBusyId(task.id)
     setProblem(null)
     setNotice('')
@@ -226,15 +228,17 @@ export function DeadLetterQueuePage() {
       setProblem(parsed)
       toast.error(parsed.detail)
     } finally {
+      actionPendingRef.current = false
       setBusyId('')
     }
   }
 
   const handleConfirmResolve = async (event: FormEvent) => {
     event.preventDefault()
-    if (busyId || !resolvingTask || !canActOnTask(resolvingTask)) {
+    if (busyId || actionPendingRef.current || !resolvingTask || !canActOnTask(resolvingTask)) {
       return
     }
+    actionPendingRef.current = true
     setBusyId(resolvingTask.id)
     setResolveProblem(null)
     setNotice('')
@@ -260,6 +264,7 @@ export function DeadLetterQueuePage() {
       setResolveProblem(parsed)
       toast.error(parsed.detail)
     } finally {
+      actionPendingRef.current = false
       setBusyId('')
     }
   }

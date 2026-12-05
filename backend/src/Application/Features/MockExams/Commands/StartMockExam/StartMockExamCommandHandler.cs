@@ -11,6 +11,7 @@ using OralExamination.Application.Common.Models;
 using OralExamination.Application.Features.AcademicHierarchy;
 using OralExamination.Application.Features.MockExams.Common;
 using OralExamination.Application.Features.MockExams.DTOs;
+using OralExamination.Application.Features.OfficialExams.Common;
 using OralExamination.Domain.Entities;
 using OralExamination.Domain.Enums;
 
@@ -79,10 +80,11 @@ public sealed class StartMockExamCommandHandler : IRequestHandler<StartMockExamC
             ? course.MockExamBloomDistribution
             : "{\"Remember\": 1, \"Understand\": 2, \"Apply\": 2}";
 
-        // 3. Chỉ sử dụng cấu trúc đề đã được cán bộ học thuật thiết lập.
+        // 3. Chỉ sử dụng cấu trúc đề thi thử (tách biệt hoàn toàn cấu trúc Đợt thi chính thức qua nguồn sự thật ExamStructureClassification).
         var structure = await _context.ExamStructures
             .AsNoTracking()
             .Where(s => s.CourseId == request.CourseId && s.IsActive)
+            .WhereMockOnly(_context)
             .OrderByDescending(s => s.CreatedAt)
             .FirstOrDefaultAsync(cancellationToken);
 
@@ -206,6 +208,7 @@ public sealed class StartMockExamCommandHandler : IRequestHandler<StartMockExamC
         var selectedIds = selectedQuestions.Select(q => q.Id).OrderBy(_ => Guid.NewGuid()).ToList();
         var selectedEntitiesMap = await _context.PracticeQuestions
             .AsNoTracking()
+            .Include(q => q.Clo)
             .Include(q => q.Rubric)
                 .ThenInclude(r => r.Criteria)
             .Where(q => selectedIds.Contains(q.Id))
@@ -248,7 +251,6 @@ public sealed class StartMockExamCommandHandler : IRequestHandler<StartMockExamC
         {
             Id = Guid.NewGuid(),
             StudentId = request.StudentId,
-            ExamSetId = null,
             CourseId = request.CourseId,
             HasFollowUp = request.HasFollowUp,
             StartedAt = startedAt,
@@ -301,7 +303,8 @@ public sealed class StartMockExamCommandHandler : IRequestHandler<StartMockExamC
                 RubricCriteria: criteriaDtos,
                 ImageUrl: q.ImageUrl,
                 ImageDescription: q.ImageDescription,
-                FollowUpPrompt: null
+                FollowUpPrompt: null,
+                CloCode: q.Clo?.CloCode
             );
         }).ToList();
 
@@ -324,6 +327,8 @@ public sealed class StartMockExamCommandHandler : IRequestHandler<StartMockExamC
             ? Math.Clamp(course.MaxFollowUpQuestions > 0 ? course.MaxFollowUpQuestions : 2, 1, 5)
             : 0;
 
+        var remainingSeconds = Math.Max(0, (int)Math.Ceiling((expiresAt - now).TotalSeconds));
+
         var response = new StartMockExamResponse(
             SessionId: session.Id,
             CourseId: course.Id,
@@ -339,6 +344,8 @@ public sealed class StartMockExamCommandHandler : IRequestHandler<StartMockExamC
             Questions: questionDtos,
             TranscriptBufferSeconds: transcriptBufferSeconds,
             MaxFollowUps: maxFollowUps,
+            ServerNowUtc: now,
+            RemainingSeconds: remainingSeconds,
             EnglishStt: SpeechCourseLanguage.UsesEnglishStt(course.AcademicProgram?.Code)
         );
 

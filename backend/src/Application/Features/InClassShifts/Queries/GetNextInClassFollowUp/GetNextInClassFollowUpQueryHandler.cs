@@ -16,9 +16,16 @@ namespace OralExamination.Application.Features.InClassShifts.Queries.GetNextInCl
 public sealed class GetNextInClassFollowUpQueryHandler(
     IApplicationDbContext context,
     IAiGradingService? aiGradingService = null,
-    ILogger<GetNextInClassFollowUpQueryHandler>? logger = null)
+    ILogger<GetNextInClassFollowUpQueryHandler>? logger = null,
+    IInClassGradingCompletionTracker? gradingCompletionTracker = null)
     : IRequestHandler<GetNextInClassFollowUpQuery, Result<InClassNextFollowUpResponse>>
 {
+    /// <summary>
+    /// Ngân sách chờ GradingQueueWorker chấm xong (bao trùm 1 lượt Gemini ~27s) nhưng vẫn dưới timeout 65s của FE,
+    /// để còn chỗ cho nhánh sinh câu phụ dự phòng khi worker kết thúc mà không lưu được kết quả.
+    /// </summary>
+    public static readonly TimeSpan WorkerGradingWaitBudget = TimeSpan.FromSeconds(30);
+
     public async Task<Result<InClassNextFollowUpResponse>> Handle(
         GetNextInClassFollowUpQuery request,
         CancellationToken cancellationToken)
@@ -88,6 +95,11 @@ public sealed class GetNextInClassFollowUpQueryHandler(
             return Result<InClassNextFollowUpResponse>.Failure(InClassShiftErrors.SubmissionNotFound);
         }
 
+        if (IsAutoGradedWithoutFollowUp(participant, submission))
+        {
+            return Result<InClassNextFollowUpResponse>.Success(BuildNoFollowUpResponse(submission, shift.MaxFollowUpQuestions));
+        }
+
         if (participant.FinishedAt.HasValue ||
             string.Equals(participant.Status, "GRADED", StringComparison.OrdinalIgnoreCase) ||
             string.Equals(participant.Status, "FINALIZED", StringComparison.OrdinalIgnoreCase) ||
@@ -113,17 +125,63 @@ public sealed class GetNextInClassFollowUpQueryHandler(
         if (string.IsNullOrWhiteSpace(submission.FollowUpPrompt))
         {
             // Nếu GradingQueueWorker đã chấm xong (AI_GRADED/AUDITED) mà không sinh câu phụ -> không gọi LLM lại lần 2.
-            if (string.Equals(submission.Status, "AI_GRADED", StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(submission.Status, "AUDITED", StringComparison.OrdinalIgnoreCase))
+            if (IsGradedStatus(submission.Status))
             {
-                return Result<InClassNextFollowUpResponse>.Success(new InClassNextFollowUpResponse(
-                    HasMoreFollowUp: false,
-                    FollowUpIndex: submission.FollowUpIndex,
-                    MaxFollowUpQuestions: shift.MaxFollowUpQuestions,
-                    ParentSubmissionId: submission.Id,
-                    QuestionId: submission.QuestionId,
-                    FollowUpPrompt: null));
+                return Result<InClassNextFollowUpResponse>.Success(BuildNoFollowUpResponse(submission, shift.MaxFollowUpQuestions));
             }
+
+            // Chống gọi đôi LLM: bài nộp đã giao cho GradingQueueWorker (chấm + sinh câu phụ trong cùng 1 lượt LLM)
+            // thì chờ ngắn có giới hạn để tái sử dụng kết quả worker, tuyệt đối không gọi GradeAnswerAsync song song.
+            if (gradingCompletionTracker is not null)
+            {
+                var waitOutcome = await gradingCompletionTracker.WaitForSettledAsync(
+                    submission.Id,
+                    WorkerGradingWaitBudget,
+                    cancellationToken);
+
+                if (waitOutcome == InClassGradingWaitOutcome.TimedOut)
+                {
+                    logger?.LogInformation(
+                        "Skipping parallel in-class follow-up LLM call because GradingQueueWorker still owns submission {SubmissionId} after {WaitSeconds}s.",
+                        submission.Id,
+                        WorkerGradingWaitBudget.TotalSeconds);
+                    return Result<InClassNextFollowUpResponse>.Success(BuildNoFollowUpResponse(submission, shift.MaxFollowUpQuestions));
+                }
+
+                if (waitOutcome is InClassGradingWaitOutcome.Settled or InClassGradingWaitOutcome.NotTracked)
+                {
+                    // Đọc lại không khóa (AsNoTracking) sau khi worker kết thúc (hoặc vừa hoàn tất trước lúc kiểm tra tracker).
+                    var settledSnapshot = await context.InClassExamSubmissions
+                        .AsNoTracking()
+                        .Where(s => s.Id == submission.Id)
+                        .Select(s => new { s.Status, s.FollowUpPrompt })
+                        .FirstOrDefaultAsync(cancellationToken);
+
+                    if (settledSnapshot is null)
+                    {
+                        return Result<InClassNextFollowUpResponse>.Failure(InClassShiftErrors.SubmissionNotFound);
+                    }
+
+                    if (!string.IsNullOrWhiteSpace(settledSnapshot.FollowUpPrompt))
+                    {
+                        // Tái kiểm tra cửa sổ thi/khóa ca dưới khóa (ShiftId, StudentId) rồi trả đúng câu phụ worker đã lưu.
+                        return await PersistOrReuseFollowUpAsync(request, generatedFollowUpPrompt: null, nextFollowUpIndex, cancellationToken);
+                    }
+
+                    if (IsGradedStatus(settledSnapshot.Status))
+                    {
+                        // Worker đã chấm xong và xác định không có câu hỏi phụ (kể cả khi worker vừa nâng participant sang GRADED).
+                        return Result<InClassNextFollowUpResponse>.Success(BuildNoFollowUpResponse(submission, shift.MaxFollowUpQuestions));
+                    }
+
+                    if (gradingCompletionTracker.IsPending(submission.Id))
+                    {
+                        // Bài vừa được xếp hàng chấm lại (DLQ replay) trong lúc chờ: worker mới sở hữu, không gọi LLM song song.
+                        return Result<InClassNextFollowUpResponse>.Success(BuildNoFollowUpResponse(submission, shift.MaxFollowUpQuestions));
+                    }
+                }
+            }
+
             var question = await context.PracticeQuestions
                 .AsNoTracking()
                 .Include(q => q.Course)
@@ -236,9 +294,30 @@ public sealed class GetNextInClassFollowUpQueryHandler(
                     FollowUpPrompt: null));
             }
 
-            var resolvedFollowUpPrompt = aiFollowUpPrompt;
+            return await PersistOrReuseFollowUpAsync(request, aiFollowUpPrompt, nextFollowUpIndex, cancellationToken);
+        }
 
-            var persistResult = await context.ExecuteInClassSubmissionAsync(
+        return Result<InClassNextFollowUpResponse>.Success(new InClassNextFollowUpResponse(
+            HasMoreFollowUp: true,
+            FollowUpIndex: nextFollowUpIndex,
+            MaxFollowUpQuestions: shift.MaxFollowUpQuestions,
+            ParentSubmissionId: submission.Id,
+            QuestionId: submission.QuestionId,
+            FollowUpPrompt: submission.FollowUpPrompt));
+    }
+
+    /// <summary>
+    /// Tái kiểm tra toàn bộ trạng thái dưới khóa tuần tự (ShiftId, StudentId), rồi:
+    /// (1) trả câu phụ đã lưu sẵn (do GradingQueueWorker hoặc lượt gọi trước), hoặc
+    /// (2) lưu câu phụ vừa sinh khi bài chưa được chấm, hoặc (3) trả HasMoreFollowUp = false.
+    /// </summary>
+    private Task<Result<InClassNextFollowUpResponse>> PersistOrReuseFollowUpAsync(
+        GetNextInClassFollowUpQuery request,
+        string? generatedFollowUpPrompt,
+        int nextFollowUpIndex,
+        CancellationToken cancellationToken)
+    {
+        return context.ExecuteInClassSubmissionAsync(
                 request.ShiftId,
                 request.StudentUserId,
                 async ct =>
@@ -292,6 +371,13 @@ public sealed class GetNextInClassFollowUpQueryHandler(
                         return Result<InClassNextFollowUpResponse>.Failure(InClassShiftErrors.SubmissionNotFound);
                     }
 
+                    if (IsAutoGradedWithoutFollowUp(latestParticipant, latestSubmission))
+                    {
+                        return Result<InClassNextFollowUpResponse>.Success(BuildNoFollowUpResponse(
+                            latestSubmission,
+                            latestSubmission.Shift.MaxFollowUpQuestions));
+                    }
+
                     if (latestParticipant.FinishedAt.HasValue ||
                         string.Equals(latestParticipant.Status, "GRADED", StringComparison.OrdinalIgnoreCase) ||
                         string.Equals(latestParticipant.Status, "FINALIZED", StringComparison.OrdinalIgnoreCase) ||
@@ -316,19 +402,14 @@ public sealed class GetNextInClassFollowUpQueryHandler(
 
                     if (string.IsNullOrWhiteSpace(latestSubmission.FollowUpPrompt))
                     {
-                        if (string.Equals(latestSubmission.Status, "AI_GRADED", StringComparison.OrdinalIgnoreCase) ||
-                            string.Equals(latestSubmission.Status, "AUDITED", StringComparison.OrdinalIgnoreCase))
+                        if (IsGradedStatus(latestSubmission.Status) || string.IsNullOrWhiteSpace(generatedFollowUpPrompt))
                         {
-                            return Result<InClassNextFollowUpResponse>.Success(new InClassNextFollowUpResponse(
-                                HasMoreFollowUp: false,
-                                FollowUpIndex: latestSubmission.FollowUpIndex,
-                                MaxFollowUpQuestions: latestSubmission.Shift.MaxFollowUpQuestions,
-                                ParentSubmissionId: latestSubmission.Id,
-                                QuestionId: latestSubmission.QuestionId,
-                                FollowUpPrompt: null));
+                            return Result<InClassNextFollowUpResponse>.Success(BuildNoFollowUpResponse(
+                                latestSubmission,
+                                latestSubmission.Shift.MaxFollowUpQuestions));
                         }
 
-                        latestSubmission.FollowUpPrompt = resolvedFollowUpPrompt;
+                        latestSubmission.FollowUpPrompt = generatedFollowUpPrompt;
                         await context.SaveChangesAsync(ct);
                     }
 
@@ -341,16 +422,33 @@ public sealed class GetNextInClassFollowUpQueryHandler(
                         FollowUpPrompt: latestSubmission.FollowUpPrompt));
                 },
                 cancellationToken);
+    }
 
-            return persistResult;
-        }
+    /// <summary>
+    /// Nhận diện trường hợp GradingQueueWorker đã chấm xong câu chính cuối (không sinh câu phụ) và tự nâng
+    /// participant.Status = "GRADED" trong khi sinh viên chưa bấm nộp bài kết thúc (FinishedAt == null).
+    /// </summary>
+    private static bool IsAutoGradedWithoutFollowUp(
+        InClassShiftParticipant participant,
+        InClassExamSubmission submission) =>
+        !participant.FinishedAt.HasValue &&
+        string.Equals(participant.Status, "GRADED", StringComparison.OrdinalIgnoreCase) &&
+        string.IsNullOrWhiteSpace(submission.FollowUpPrompt) &&
+        IsGradedStatus(submission.Status);
 
-        return Result<InClassNextFollowUpResponse>.Success(new InClassNextFollowUpResponse(
-            HasMoreFollowUp: true,
-            FollowUpIndex: nextFollowUpIndex,
-            MaxFollowUpQuestions: shift.MaxFollowUpQuestions,
+    private static bool IsGradedStatus(string? status) =>
+        string.Equals(status, "AI_GRADED", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(status, "AUDITED", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(status, "FINALIZED", StringComparison.OrdinalIgnoreCase);
+
+    private static InClassNextFollowUpResponse BuildNoFollowUpResponse(
+        InClassExamSubmission submission,
+        int maxFollowUpQuestions) =>
+        new(
+            HasMoreFollowUp: false,
+            FollowUpIndex: submission.FollowUpIndex,
+            MaxFollowUpQuestions: maxFollowUpQuestions,
             ParentSubmissionId: submission.Id,
             QuestionId: submission.QuestionId,
-            FollowUpPrompt: submission.FollowUpPrompt));
-    }
+            FollowUpPrompt: null);
 }

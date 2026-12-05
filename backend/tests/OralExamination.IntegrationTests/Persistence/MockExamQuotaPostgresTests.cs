@@ -298,7 +298,7 @@ public sealed class MockExamQuotaPostgresTests(PostgresFixture fixture)
         (await verify.MockExamSessions.CountAsync(s => s.CourseId == data.Course.Id)).Should().Be(1);
         (await verify.ExamSets.CountAsync(s => s.CourseId == data.Course.Id)).Should().Be(0,
             "thi thử không tạo ExamSet DRAFT rác cho từng lần bắt đầu");
-        (await verify.MockExamSessions.SingleAsync(s => s.CourseId == data.Course.Id)).ExamSetId.Should().BeNull();
+        (await verify.MockExamSessions.SingleAsync(s => s.CourseId == data.Course.Id)).Status.Should().Be("in_progress");
         (await verify.MockExamAnswers.CountAsync(a => a.Session.CourseId == data.Course.Id)).Should().Be(1);
     }
 

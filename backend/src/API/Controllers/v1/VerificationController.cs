@@ -34,6 +34,17 @@ public class VerificationController(ISender sender) : ControllerBase
 
         if (!result.IsSuccess)
         {
+            if (result.Error.StartsWith("VALIDATION:", System.StringComparison.OrdinalIgnoreCase))
+            {
+                return BadRequest(new ProblemDetails
+                {
+                    Status = StatusCodes.Status400BadRequest,
+                    Title = "Định dạng mã chứng thư số không hợp lệ.",
+                    Detail = result.Error["VALIDATION:".Length..].Trim(),
+                    Type = "https://oralexam.fpt.edu.vn/errors/certificate-hash-invalid"
+                });
+            }
+
             return NotFound(new ProblemDetails
             {
                 Status = StatusCodes.Status404NotFound,

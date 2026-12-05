@@ -185,14 +185,13 @@ public sealed class GetMockExamSessionDetailQueryHandler
         }
 
         var mainAnswers = orderedAnswers.Where(a => !a.IsFollowUp).ToList();
-        var examSet = session.ExamSetId.HasValue && session.ExamSetId.Value != Guid.Empty
-            ? await _context.ExamSets
-                .AsNoTracking()
-                .Include(es => es.Structure)
-                .FirstOrDefaultAsync(es => es.Id == session.ExamSetId.Value, cancellationToken)
-            : null;
+        var structureTotalQuestions = await _context.ExamStructures
+            .AsNoTracking()
+            .Where(s => s.CourseId == session.CourseId && s.IsActive && s.StructureKind == ExamStructureKind.Mock)
+            .OrderByDescending(s => s.CreatedAt)
+            .Select(s => s.TotalQuestions)
+            .FirstOrDefaultAsync(cancellationToken);
 
-        int structureTotalQuestions = examSet?.Structure?.TotalQuestions ?? 0;
         int expectedTotalQuestions = structureTotalQuestions > 0
             ? structureTotalQuestions
             : (mainAnswers.Count == 0 && session.Course is { MockExamTotalQuestions: > 0 }

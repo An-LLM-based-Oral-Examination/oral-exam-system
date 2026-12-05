@@ -67,6 +67,7 @@ public class StudentDashboardResilienceTests
             Id = Guid.NewGuid(),
             CourseId = course?.Id ?? Guid.NewGuid(),
             Course = course!,
+            SemesterId = semester.Id,
             ExamStructureId = Guid.NewGuid(),
             Title = "Thi Vấn Đáp Cuối Kỳ SWD392",
             ExamDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(5))

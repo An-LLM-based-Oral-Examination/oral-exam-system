@@ -31,6 +31,9 @@ import { formatAttemptTypeLabel } from './eoFormatters'
 
 const MAX_CANDIDATE_FILE_BYTES = 2 * 1024 * 1024
 const ACCEPTED_EXTENSIONS = ['.csv', '.xlsx']
+const CANDIDATE_SEARCH_DEBOUNCE_MS = 250
+const PREVIEW_PAGE_SIZE = 50
+const MAX_VISIBLE_PREVIEW_ISSUES = 100
 
 interface CandidateRosterImportPanelProps {
   sessionId: string
@@ -56,11 +59,16 @@ export function CandidateRosterImportPanel({
 }: CandidateRosterImportPanelProps) {
   const fileInputRef = useRef<HTMLInputElement>(null)
   const loadEpochRef = useRef(0)
+  const previewPendingRef = useRef(false)
+  const commitPendingRef = useRef(false)
+  const removePendingRef = useRef(false)
   const [selectedFile, setSelectedFile] = useState<File | null>(null)
   const [mode, setMode] = useState<CandidateImportMode>('REPLACE')
   const [preview, setPreview] = useState<CandidateImportPreviewResponse | null>(null)
+  const [previewPage, setPreviewPage] = useState(1)
   const [candidatesPage, setCandidatesPage] = useState<SessionCandidatesResponse | null>(null)
   const [search, setSearch] = useState('')
+  const [debouncedSearch, setDebouncedSearch] = useState('')
   const [pageNumber, setPageNumber] = useState(1)
   const [loadingList, setLoadingList] = useState(true)
   const [downloadingFormat, setDownloadingFormat] = useState<'csv' | 'xlsx' | null>(null)
@@ -72,6 +80,19 @@ export function CandidateRosterImportPanel({
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
 
+  useEffect(() => {
+    const trimmed = search.trim()
+    if (trimmed === debouncedSearch) return
+    const timer = window.setTimeout(
+      () => {
+        setDebouncedSearch(trimmed)
+        setPageNumber(1)
+      },
+      trimmed === '' ? 0 : CANDIDATE_SEARCH_DEBOUNCE_MS,
+    )
+    return () => window.clearTimeout(timer)
+  }, [debouncedSearch, search])
+
   const loadCandidates = useCallback(async () => {
     const epoch = ++loadEpochRef.current
     if (!sessionId || typeof officialExamService.getSessionCandidates !== 'function') {
@@ -81,7 +102,7 @@ export function CandidateRosterImportPanel({
     setLoadingList(true)
     try {
       const response = await officialExamService.getSessionCandidates(sessionId, {
-        search: search.trim() || undefined,
+        search: debouncedSearch || undefined,
         pageNumber,
         pageSize: 100,
       })
@@ -95,7 +116,7 @@ export function CandidateRosterImportPanel({
         setLoadingList(false)
       }
     }
-  }, [pageNumber, search, sessionId])
+  }, [debouncedSearch, pageNumber, sessionId])
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -108,23 +129,28 @@ export function CandidateRosterImportPanel({
   }, [loadCandidates, refreshTrigger])
 
   const selectFile = (file: File | undefined) => {
-    if (!file || previewing || committing) return
+    if (!file || previewPendingRef.current || commitPendingRef.current || previewing || committing) {
+      return
+    }
     const dotIndex = file.name.lastIndexOf('.')
     const ext = dotIndex >= 0 ? file.name.slice(dotIndex).toLowerCase() : ''
     if (!ACCEPTED_EXTENSIONS.includes(ext)) {
       setSelectedFile(null)
       setPreview(null)
+      setPreviewPage(1)
       setError('Chỉ hỗ trợ file danh sách thí sinh định dạng .xlsx hoặc .csv.')
       return
     }
     if (file.size > MAX_CANDIDATE_FILE_BYTES) {
       setSelectedFile(null)
       setPreview(null)
+      setPreviewPage(1)
       setError('Dung lượng file danh sách thí sinh không được vượt quá 2 MB.')
       return
     }
     setSelectedFile(file)
     setPreview(null)
+    setPreviewPage(1)
     setError('')
     setNotice('')
   }
@@ -135,7 +161,7 @@ export function CandidateRosterImportPanel({
   }
 
   const handleDownloadTemplate = async (format: 'csv' | 'xlsx') => {
-    if (downloadingFormat || committing) return
+    if (downloadingFormat || committing || commitPendingRef.current) return
     setDownloadingFormat(format)
     setError('')
     try {
@@ -152,23 +178,54 @@ export function CandidateRosterImportPanel({
   }
 
   const handlePreview = async () => {
-    if (!selectedFile || previewing || committing) return
+    if (
+      !selectedFile ||
+      previewPendingRef.current ||
+      commitPendingRef.current ||
+      previewing ||
+      committing
+    ) {
+      return
+    }
+    previewPendingRef.current = true
     setPreviewing(true)
     setError('')
     setNotice('')
     try {
       const result = await officialExamService.previewCandidateImport(sessionId, selectedFile, mode)
       setPreview(result)
+      setPreviewPage(1)
     } catch (previewError) {
       setPreview(null)
+      setPreviewPage(1)
       setError(userMessage(previewError, 'Không thể kiểm tra file danh sách thí sinh.'))
     } finally {
+      previewPendingRef.current = false
       setPreviewing(false)
     }
   }
 
+  const netNewCandidatesCount = preview
+    ? preview.mode === 'APPEND'
+      ? Math.max(0, preview.projectedTotalCandidates - preview.existingCandidateCount)
+      : preview.validCount
+    : 0
+  const hasNoNewAppendCandidates = Boolean(
+    preview && preview.mode === 'APPEND' && preview.validCount > 0 && netNewCandidatesCount === 0,
+  )
+  const canCommitPreview = Boolean(preview?.canCommit && !hasNoNewAppendCandidates)
+
   const handleCommit = async () => {
-    if (!selectedFile || !preview?.canCommit || committing) return
+    if (
+      !selectedFile ||
+      !canCommitPreview ||
+      commitPendingRef.current ||
+      previewPendingRef.current ||
+      committing
+    ) {
+      return
+    }
+    commitPendingRef.current = true
     setCommitting(true)
     setError('')
     try {
@@ -176,6 +233,7 @@ export function CandidateRosterImportPanel({
       setShowCommitConfirm(false)
       setSelectedFile(null)
       setPreview(null)
+      setPreviewPage(1)
       if (fileInputRef.current) fileInputRef.current.value = ''
       const successMsg = `Đã lưu ${result.importedCount} thí sinh vào đợt ${formatAttemptTypeLabel(result.examAttemptType)} (tổng ${result.totalCandidateCount} SV · đề xuất ${result.recommendedTotalRooms} phòng).`
       setNotice(successMsg)
@@ -192,12 +250,14 @@ export function CandidateRosterImportPanel({
       setError(message)
       toast.error(message)
     } finally {
+      commitPendingRef.current = false
       setCommitting(false)
     }
   }
 
   const handleConfirmRemove = async () => {
-    if (!removingCandidate || removingBusy) return
+    if (!removingCandidate || removePendingRef.current || removingBusy) return
+    removePendingRef.current = true
     setRemovingBusy(true)
     setError('')
     try {
@@ -217,13 +277,30 @@ export function CandidateRosterImportPanel({
       setError(message)
       toast.error(message)
     } finally {
+      removePendingRef.current = false
       setRemovingBusy(false)
     }
   }
 
   const items = candidatesPage?.items ?? []
+  const sessionTotalCount = candidatesPage
+    ? Math.max(candidatesPage.totalCount, candidatesPage.allocatedCount + candidatesPage.unallocatedCount)
+    : 0
+  const isSearching = debouncedSearch.length > 0
   const attemptLabel = formatAttemptTypeLabel(examAttemptType)
   const modeLabel = mode === 'REPLACE' ? 'Thay thế danh sách cũ' : 'Thêm vào danh sách hiện có'
+  const previewRows = preview?.rows ?? []
+  const previewPageCount = Math.max(1, Math.ceil(previewRows.length / PREVIEW_PAGE_SIZE))
+  const safePreviewPage = Math.min(previewPage, previewPageCount)
+  const pagedPreviewRows = previewRows.slice(
+    (safePreviewPage - 1) * PREVIEW_PAGE_SIZE,
+    safePreviewPage * PREVIEW_PAGE_SIZE,
+  )
+  const visiblePreviewIssues = (preview?.issues ?? []).slice(0, MAX_VISIBLE_PREVIEW_ISSUES)
+  const hiddenPreviewIssueCount = Math.max(
+    0,
+    (preview?.issues.length ?? 0) - visiblePreviewIssues.length,
+  )
 
   return (
     <div className="space-y-4">
@@ -231,7 +308,7 @@ export function CandidateRosterImportPanel({
         <SectionHeader
           icon={UploadCloud}
           title={`Danh sách thí sinh dự thi · ${attemptLabel}`}
-          badge={`${candidatesPage?.totalCount ?? 0} thí sinh`}
+          badge={`${sessionTotalCount} thí sinh`}
           hint="Chỉ cần cột MSSV · tối đa 2 MB (tối đa 2.000 dòng). Hệ thống tự xếp ghế và gán thiết bị khi thí sinh dự thi."
           action={
             <div className="flex flex-wrap gap-2">
@@ -296,6 +373,7 @@ export function CandidateRosterImportPanel({
                 onChange={() => {
                   setMode('REPLACE')
                   setPreview(null)
+                  setPreviewPage(1)
                 }}
               />
               Thay thế danh sách cũ
@@ -309,6 +387,7 @@ export function CandidateRosterImportPanel({
                 onChange={() => {
                   setMode('APPEND')
                   setPreview(null)
+                  setPreviewPage(1)
                 }}
               />
               Thêm vào danh sách hiện có
@@ -395,14 +474,30 @@ export function CandidateRosterImportPanel({
               {preview.issues.length > 0 ? (
                 <div
                   role="alert"
-                  className="space-y-1 rounded-xl border border-[#f3c2c8] bg-[#fdecec] p-3 text-xs font-semibold text-[#a43d4b]"
+                  className="max-h-48 space-y-1 overflow-y-auto rounded-xl border border-[#f3c2c8] bg-[#fdecec] p-3 text-xs font-semibold text-[#a43d4b]"
                 >
-                  {preview.issues.map((issue, index) => (
+                  {visiblePreviewIssues.map((issue, index) => (
                     <p key={`${issue.sourceRow ?? 'global'}-${index}`}>
                       {issue.sourceRow ? `Dòng ${issue.sourceRow}: ` : ''}
                       {issue.message}
                     </p>
                   ))}
+                  {hiddenPreviewIssueCount > 0 ? (
+                    <p className="pt-1 font-bold text-[#8a2d3a]">
+                      …và còn {hiddenPreviewIssueCount} cảnh báo/lỗi khác. Vui lòng kiểm tra lại tệp
+                      nguồn.
+                    </p>
+                  ) : null}
+                </div>
+              ) : null}
+
+              {hasNoNewAppendCandidates ? (
+                <div
+                  role="status"
+                  className="rounded-xl border border-[#f3d19a] bg-[#fff8ed] px-3 py-2.5 text-xs font-semibold text-[#8a5511]"
+                >
+                  Tất cả {preview.validCount} thí sinh hợp lệ trong tệp đều đã tồn tại trong đợt thi
+                  này (0 thí sinh mới cần thêm).
                 </div>
               ) : null}
 
@@ -417,7 +512,7 @@ export function CandidateRosterImportPanel({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#CBD8E6]">
-                    {preview.rows.map((row) => (
+                    {pagedPreviewRows.map((row) => (
                       <tr
                         key={`${row.sourceRow}-${row.studentCode}`}
                         className={row.isValid ? 'bg-white' : 'bg-[#fff5f6]'}
@@ -452,14 +547,32 @@ export function CandidateRosterImportPanel({
                 </table>
               </div>
 
+              {previewPageCount > 1 ? (
+                <div className="flex flex-col gap-2 rounded-xl border border-[#CBD8E6] bg-[#F8FBFD] sm:flex-row sm:items-center sm:justify-between">
+                  <p className="px-4 pt-2.5 text-xs font-semibold text-[#1E3A5F] sm:py-2.5">
+                    Xem trước {pagedPreviewRows.length}/{previewRows.length} dòng · Trang{' '}
+                    {safePreviewPage}/{previewPageCount}
+                  </p>
+                  <ListPagination
+                    label="Phân trang xem trước danh sách thí sinh"
+                    page={safePreviewPage}
+                    pageCount={previewPageCount}
+                    onPageChange={setPreviewPage}
+                  />
+                </div>
+              ) : null}
+
               <div className="flex justify-end">
                 <button
                   type="button"
-                  disabled={!preview.canCommit || committing}
+                  disabled={!canCommitPreview || committing}
                   onClick={() => setShowCommitConfirm(true)}
                   className={ds.primaryButton}
                 >
-                  <CheckCircle2 className="size-4" /> Xác nhận lưu {preview.validCount} thí sinh
+                  <CheckCircle2 className="size-4" />{' '}
+                  {mode === 'APPEND'
+                    ? `Xác nhận lưu ${netNewCandidatesCount} thí sinh mới`
+                    : `Xác nhận lưu ${preview.validCount} thí sinh`}
                 </button>
               </div>
             </div>
@@ -471,7 +584,11 @@ export function CandidateRosterImportPanel({
         <SectionHeader
           icon={UsersRound}
           title="Thí sinh trong đợt thi"
-          badge={`${candidatesPage?.allocatedCount ?? 0}/${candidatesPage?.totalCount ?? 0} đã xếp phòng`}
+          badge={
+            isSearching
+              ? `${candidatesPage?.totalCount ?? 0} khớp · ${candidatesPage?.allocatedCount ?? 0}/${sessionTotalCount} đã xếp phòng`
+              : `${candidatesPage?.allocatedCount ?? 0}/${sessionTotalCount} đã xếp phòng`
+          }
           hint="Tìm kiếm MSSV hoặc họ tên, hoặc gỡ thí sinh chưa xếp phòng."
           action={
             <label className="relative block w-64">
@@ -504,8 +621,12 @@ export function CandidateRosterImportPanel({
             <EmptyState
               compact
               icon={UsersRound}
-              title="Chưa có thí sinh nào"
-              description="Tải tệp danh sách MSSV ở phía trên để thêm thí sinh vào đợt thi này."
+              title={isSearching ? 'Không tìm thấy thí sinh phù hợp' : 'Chưa có thí sinh nào'}
+              description={
+                isSearching
+                  ? 'Thử đổi từ khóa MSSV hoặc họ tên để tìm lại trong danh sách.'
+                  : 'Tải tệp danh sách MSSV ở phía trên để thêm thí sinh vào đợt thi này.'
+              }
             />
           </div>
         ) : (
@@ -586,7 +707,11 @@ export function CandidateRosterImportPanel({
           variant="calm"
           tone={mode === 'REPLACE' ? 'warning' : 'info'}
           eyebrow="XÁC NHẬN LƯU DANH SÁCH THÍ SINH"
-          title={`Lưu ${preview.validCount} thí sinh (${modeLabel.toLowerCase()})?`}
+          title={
+            mode === 'APPEND'
+              ? `Lưu ${netNewCandidatesCount} thí sinh mới (${modeLabel.toLowerCase()})?`
+              : `Lưu ${preview.validCount} thí sinh (${modeLabel.toLowerCase()})?`
+          }
           message={`Sau khi lưu, đợt ${formatAttemptTypeLabel(preview.examAttemptType)} sẽ có dự kiến ${preview.projectedTotalCandidates} thí sinh (đề xuất ${preview.recommendedTotalRooms} phòng chuẩn ${preview.maxStudentsPerRoom} SV/phòng).`}
           confirmLabel="Xác nhận lưu danh sách"
           cancelLabel="Kiểm tra lại"

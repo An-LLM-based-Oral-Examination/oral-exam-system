@@ -202,12 +202,7 @@ public sealed class GetAppealAllocationProposalQueryHandler(IApplicationDbContex
                 lecturerAssignments[chosenLecturer.Id].Add(appeal.Id);
             }
 
-            var activeLecturerIdSet = lecturerIds.ToHashSet();
-            var itemCourseId = appeal.Ticket?.Shift?.Session?.CourseId ?? appeal.Session?.CourseId;
-            var itemEligibleLecturerIds = itemCourseId.HasValue && itemCourseId.Value != Guid.Empty &&
-                eligibleLecturerIdsByCourse.TryGetValue(itemCourseId.Value, out var courseLecturerSet)
-                ? courseLecturerSet.Where(activeLecturerIdSet.Contains).ToList()
-                : new List<Guid>();
+            var itemEligibleLecturerIds = candidates.Select(c => c.Id).ToList();
 
             proposalItems.Add(new AppealAssignmentProposalItemDto
             {

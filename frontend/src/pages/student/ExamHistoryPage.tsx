@@ -1,7 +1,7 @@
 import { SearchField } from '@/components/common/SearchField'
 import { useSearchInput } from '@/hooks/useSearchInput'
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Link, useSearchParams } from 'react-router-dom'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import {
   AlertCircle,
   ArrowRight,
@@ -14,6 +14,7 @@ import {
   ClipboardCheck,
   Clock3,
   FileCheck2,
+  FileText,
   Filter,
   History,
   LoaderCircle,
@@ -30,8 +31,14 @@ import { fieldInvalidClass, fieldLabelClass } from '@/components/common/formFiel
 import { StatusToast } from '@/components/common/toast'
 import { toast } from '@/components/common/toastStore'
 import { useAuth } from '@/hooks/useAuth'
+import { shouldIgnoreRowClick } from '@/lib/interactiveRow'
 import { cn } from '@/lib/utils'
 import { isPublishedOfficialTicket } from '@/lib/officialExamStatus'
+import {
+  countWords,
+  getArchetypeMeta,
+  resolveSubItemMaxPointsFromGroup,
+} from '@/lib/mf04V4Archetypes'
 import { DialogFooter, FormDialog } from '@/design/overlays'
 import { BannerFact, PageBanner } from '@/design/ui'
 import { ds } from '@/design/system'
@@ -51,7 +58,10 @@ import type {
   MockExamHistoryItem,
   MockExamScorecard as MockExamScorecardData,
 } from '@/types/mockExam.types'
-import type { StudentOfficialExamGrade } from '@/types/officialExam.types'
+import type {
+  StudentOfficialExamGrade,
+  StudentOfficialExamQuestionScorecard,
+} from '@/types/officialExam.types'
 import type { PracticeHistoryItem, PracticeSessionDetail } from '@/types/practice.types'
 
 type HistoryCategory = 'all' | 'practice' | 'mock' | 'in_class' | 'official'
@@ -152,6 +162,78 @@ function averageScore(values: number[]): number | null {
   return Math.round((sum / values.length) * 100) / 100
 }
 
+function formatRoomLabel(roomLab?: string | null) {
+  const trimmed = (roomLab ?? '').trim()
+  if (!trimmed) return 'Phòng thi'
+  return /^phòng\b/i.test(trimmed) ? trimmed : `Phòng ${trimmed}`
+}
+
+function formatSectionHeading(orderIndex?: number | null, title?: string | null) {
+  const trimmed = (title ?? '').trim()
+  if (trimmed) {
+    if (orderIndex != null && !/^phần\s+\d+\s*[:.-]?/i.test(trimmed)) {
+      return `Phần ${orderIndex}: ${trimmed}`
+    }
+    return trimmed
+  }
+  return orderIndex != null ? `Phần ${orderIndex}` : 'Nội dung thi'
+}
+
+function readOptionalScorecardSubmissionId(question: StudentOfficialExamQuestionScorecard): string | null {
+  const raw = question.submissionId
+  return typeof raw === 'string' && raw.trim() ? raw.trim() : null
+}
+
+function buildQuestionNumberById(
+  scorecard: readonly StudentOfficialExamQuestionScorecard[],
+): Map<string, number> {
+  const map = new Map<string, number>()
+  let nextNumber = 1
+  for (const q of scorecard) {
+    if (!map.has(q.questionId)) {
+      map.set(q.questionId, nextNumber)
+      nextNumber += 1
+    }
+  }
+  return map
+}
+
+function isWrittenScorecardRow(question: StudentOfficialExamQuestionScorecard): boolean {
+  return (
+    question.archetypeCode === 'TEXT_WRITING' ||
+    question.gradingMode === 'TEXT_RUBRIC' ||
+    Boolean(question.writtenAnswerText?.trim())
+  )
+}
+
+function isSubItemScorecardRow(question: StudentOfficialExamQuestionScorecard): boolean {
+  return question.questionItemOrderIndex != null
+}
+
+function buildScorecardRowKey(
+  question: StudentOfficialExamQuestionScorecard,
+  idx: number,
+): string {
+  return `${question.questionId}-${question.questionItemId ?? 'main'}-${idx}`
+}
+
+function formatSubItemWeight(weight: number): string {
+  return Number.isInteger(weight) ? String(weight) : weight.toFixed(2)
+}
+
+function isPendingAppealStatus(status?: string | null) {
+  const normalized = (status ?? '').trim().toUpperCase()
+  return (
+    normalized === 'SUBMITTED_TO_EXAM_OFFICE' ||
+    normalized === 'SUBMITTED' ||
+    normalized === 'PENDING' ||
+    normalized === 'ASSIGNED_TO_LECTURER' ||
+    normalized === 'ASSIGNED' ||
+    normalized === 'REGRADED_BY_LECTURER' ||
+    normalized === 'REGRADED'
+  )
+}
+
 function formatAppealStatusLabel(status?: string | null) {
   const normalized = (status ?? '').trim().toUpperCase()
   if (normalized === 'SUBMITTED_TO_EXAM_OFFICE' || normalized === 'SUBMITTED' || normalized === 'PENDING') {
@@ -172,6 +254,9 @@ export function OfficialExamScorecardView({
   ticket,
   grade,
   appeal,
+  appeals,
+  appealScope = 'whole',
+  onChangeAppealScope,
   appealReason,
   appealReasonError,
   onChangeAppealReason,
@@ -181,7 +266,10 @@ export function OfficialExamScorecardView({
 }: {
   ticket: LiveOfficialExamSummary
   grade: StudentOfficialExamGrade
-  appeal: Appeal | undefined
+  appeal?: Appeal | undefined
+  appeals?: Appeal[]
+  appealScope?: string
+  onChangeAppealScope?: (next: string) => void
   appealReason: string
   appealReasonError: string
   onChangeAppealReason: (next: string) => void
@@ -189,9 +277,10 @@ export function OfficialExamScorecardView({
   onCreateAppeal: () => void
   busy: boolean
 }) {
-  const [openQuestionId, setOpenQuestionId] = useState<string | null>(
-    () => grade.detailedScorecard[0]?.questionId ?? null,
+  const [openQuestionKey, setOpenQuestionKey] = useState<string | null>(() =>
+    grade.detailedScorecard[0] ? buildScorecardRowKey(grade.detailedScorecard[0], 0) : null,
   )
+  const [mountedAtMs] = useState<number>(() => Date.now())
   const [now, setNow] = useState(Date.now)
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 1000)
@@ -199,9 +288,154 @@ export function OfficialExamScorecardView({
   }, [])
   const deadline = grade.internalAppeal.appealDeadlineAtUtc
     ? Date.parse(grade.internalAppeal.appealDeadlineAtUtc) : Number.NaN
-  const deadlineExpired = Number.isFinite(deadline) && now >= deadline
-  const canAppeal = grade.internalAppeal.canAppeal && Number.isFinite(deadline) && !deadlineExpired
-    && grade.studentAcknowledgementStatus !== 'ACKNOWLEDGED'
+  const hasClientClockSkewPastDeadline =
+    grade.internalAppeal.canAppeal && Number.isFinite(deadline) && mountedAtMs >= deadline
+  const deadlineExpired =
+    !hasClientClockSkewPastDeadline && Number.isFinite(deadline) && now >= deadline
+  const ticketAppeals = useMemo(
+    () => (appeals ? appeals : appeal ? [appeal] : []),
+    [appeal, appeals],
+  )
+  const hasOpenAppeal = ticketAppeals.some((item) => isPendingAppealStatus(item.status))
+  const canAppeal =
+    grade.internalAppeal.canAppeal &&
+    Number.isFinite(deadline) &&
+    !deadlineExpired &&
+    grade.studentAcknowledgementStatus !== 'ACKNOWLEDGED' &&
+    !hasOpenAppeal
+
+  const hasSectionMetadata = grade.detailedScorecard.some(
+    (q) => q.sectionOrderIndex != null || Boolean(q.sectionTitle?.trim()),
+  )
+  const questionNumberById = useMemo(
+    () => buildQuestionNumberById(grade.detailedScorecard),
+    [grade.detailedScorecard],
+  )
+  const resolvedScorecardWeights = useMemo(() => {
+    const normalizedForGuard = grade.detailedScorecard.map((q, idx) => ({
+      submissionId: readOptionalScorecardSubmissionId(q) ?? `scorecard-row-${idx}`,
+      questionId: q.questionId,
+      questionItemId:
+        q.questionItemId ??
+        (q.questionItemOrderIndex != null ? `order-${q.questionItemOrderIndex}` : null),
+      questionItemWeight: q.questionItemWeight,
+      maxPoints: q.maxPoints,
+      effectiveMaxPoints: q.effectiveMaxPoints ?? null,
+      score: q.score,
+      weightedScore: q.weightedScore,
+    }))
+
+    return grade.detailedScorecard.map((question, idx) => {
+      const effectiveMax = resolveSubItemMaxPointsFromGroup(
+        normalizedForGuard[idx],
+        normalizedForGuard,
+      )
+      if (effectiveMax === null || !Number.isFinite(effectiveMax) || effectiveMax <= 0) {
+        return { maxPoints: null, weightedScore: null }
+      }
+      const weightedScore =
+        typeof question.weightedScore === 'number' && Number.isFinite(question.weightedScore)
+          ? question.weightedScore
+          : (question.score / 10) * effectiveMax
+      return {
+        maxPoints: effectiveMax,
+        weightedScore,
+      }
+    })
+  }, [grade.detailedScorecard])
+
+  const weightedSummary = useMemo(() => {
+    let totalWeighted = 0
+    let totalMaxPoints = 0
+    let countWithWeight = 0
+    for (const resolved of resolvedScorecardWeights) {
+      if (resolved.maxPoints !== null && resolved.weightedScore !== null) {
+        totalMaxPoints += resolved.maxPoints
+        totalWeighted += resolved.weightedScore
+        countWithWeight += 1
+      }
+    }
+    return countWithWeight > 0
+      ? {
+          totalWeighted: Math.round(totalWeighted * 100) / 100,
+          totalMaxPoints: Math.round(totalMaxPoints * 100) / 100,
+        }
+      : null
+  }, [resolvedScorecardWeights])
+
+  const groupedSections = useMemo(() => {
+    const items = grade.detailedScorecard.map((question, idx) => ({ question, idx }))
+    if (!hasSectionMetadata) {
+      return [
+        {
+          key: 'default-section',
+          orderIndex: null as number | null,
+          title: null as string | null,
+          items,
+          sectionWeighted: null as number | null,
+          sectionMaxPoints: null as number | null,
+        },
+      ]
+    }
+
+    const groups: Array<{
+      key: string
+      orderIndex: number | null
+      title: string | null
+      items: Array<{ question: StudentOfficialExamQuestionScorecard; idx: number }>
+      sectionWeighted: number | null
+      sectionMaxPoints: number | null
+    }> = []
+    const byKey = new Map<string, (typeof groups)[number]>()
+
+    for (const entry of items) {
+      const order = entry.question.sectionOrderIndex ?? null
+      const title = entry.question.sectionTitle?.trim() || null
+      const key = `${order ?? 'x'}::${title ?? ''}`
+      let group = byKey.get(key)
+      if (!group) {
+        group = {
+          key,
+          orderIndex: order,
+          title,
+          items: [],
+          sectionWeighted: null,
+          sectionMaxPoints: null,
+        }
+        byKey.set(key, group)
+        groups.push(group)
+      }
+      group.items.push(entry)
+    }
+
+    for (const group of groups) {
+      let sumW = 0
+      let sumM = 0
+      let hasW = false
+      for (const { idx } of group.items) {
+        const resolved = resolvedScorecardWeights[idx]
+        if (resolved && resolved.maxPoints !== null && resolved.weightedScore !== null) {
+          sumM += resolved.maxPoints
+          sumW += resolved.weightedScore
+          hasW = true
+        }
+      }
+      if (hasW) {
+        group.sectionWeighted = Math.round(sumW * 100) / 100
+        group.sectionMaxPoints = Math.round(sumM * 100) / 100
+      }
+    }
+
+    return groups.sort((a, b) => {
+      if (a.orderIndex != null && b.orderIndex != null) return a.orderIndex - b.orderIndex
+      if (a.orderIndex != null) return -1
+      if (b.orderIndex != null) return 1
+      return 0
+    })
+  }, [grade.detailedScorecard, hasSectionMetadata, resolvedScorecardWeights])
+
+  const showCreateAppealForm =
+    ticketAppeals.length === 0 || (canAppeal && ticketAppeals.every((a) => a.status !== 'APPROVED'))
 
   return (
     <div className="space-y-3">
@@ -225,7 +459,8 @@ export function OfficialExamScorecardView({
                 {ticket.courseName || ticket.sessionTitle}
               </h2>
               <p className="mt-2 text-sm text-[#d5e2f7]">
-                Công bố lúc {formatDateTime(grade.publishedAt)} · Người công bố: {grade.publishedBy}
+                Công bố lúc {formatDateTime(grade.publishedAt)} · Người công bố:{' '}
+                {grade.publishedBy?.trim() || 'Phòng Khảo thí'}
               </p>
             </div>
 
@@ -233,7 +468,7 @@ export function OfficialExamScorecardView({
               <div className="flex items-center gap-3 rounded-2xl bg-white/10 px-4 py-3">
                 <div>
                   <p className="text-xs font-semibold text-[#BDE8F5]">Điểm chính thức</p>
-                  <p className="text-4xl leading-none font-black tracking-[-0.04em]">
+                  <p className="text-4xl leading-none font-black tracking-[-0.04em] tabular-nums">
                     {grade.totalScore === null ? '—' : grade.totalScore.toFixed(2)}
                     <span className="ml-1 text-sm font-semibold text-[#BDE8F5]">/10</span>
                   </p>
@@ -268,189 +503,396 @@ export function OfficialExamScorecardView({
         </div>
       </section>
 
-      <div className="space-y-2">
+      <div className="space-y-3">
         {grade.detailedScorecard.length === 0 ? (
           <EmptyState compact icon={FileCheck2} title="Chưa có chi tiết từng câu hỏi cho ca thi này." />
         ) : (
-          grade.detailedScorecard.map((question, idx) => {
-            const isOpen = openQuestionId === question.questionId
-            return (
-              <article
-                key={`${question.questionId}-${idx}`}
-                className="overflow-hidden rounded-2xl border border-[#9EB7D2] bg-white"
-              >
-                <button
-                  type="button"
-                  onClick={() => setOpenQuestionId(isOpen ? null : question.questionId)}
-                  className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition hover:bg-[#4988C4]/14"
-                  aria-expanded={isOpen}
-                >
-                  <span className="min-w-0">
-                    <span className="text-xs font-bold text-[#1C4D8D]">
-                      Câu {idx + 1} · {question.questionTitle || 'Câu hỏi vấn đáp'}
-                    </span>
-                    <span
-                      className={cn(
-                        'mt-1 block text-sm leading-relaxed font-semibold whitespace-pre-line text-[#0F2854]',
-                        !isOpen && 'line-clamp-2',
-                      )}
-                    >
-                      {question.questionContent || question.questionTitle || `Câu hỏi #${idx + 1}`}
-                    </span>
-                  </span>
-                  <span className="flex shrink-0 items-center gap-2">
-                    <span className="rounded-full bg-[#4988C4]/16 px-2.5 py-1 text-sm font-bold text-[#1C4D8D]">
-                      {question.score.toFixed(1)}/10
-                    </span>
-                    <ChevronDown
-                      className={cn('size-4 text-[#1E3A5F] transition', isOpen && 'rotate-180')}
-                    />
-                  </span>
-                </button>
+          <>
+            {weightedSummary && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#9EB7D2] bg-[#F4FBFD] px-3.5 py-2.5 text-xs text-[#1E3A5F]">
+                <span className="font-semibold">
+                  Tổng điểm quy đổi theo trọng số đề thi
+                </span>
+                <span className="font-mono font-bold text-[#0F2854] tabular-nums">
+                  {weightedSummary.totalWeighted.toFixed(2)} / {weightedSummary.totalMaxPoints.toFixed(2)} đ
+                </span>
+              </div>
+            )}
 
-                {isOpen && (
-                  <div className="space-y-3 border-t border-[#9EB7D2] px-4 py-4">
-                    {question.questionImageUrl?.trim() ? (
-                      <div className="overflow-hidden rounded-xl border border-[#9EB7D2] bg-white p-3">
-                        <QuestionImage
-                          imageUrl={question.questionImageUrl}
-                          imageAlt={question.questionImageDescription}
-                          framed={false}
-                          showCaption={false}
-                          className="w-full overflow-hidden rounded-xl"
-                        />
-                      </div>
-                    ) : null}
-
-                    <div className="rounded-xl bg-[#4988C4]/16 p-3">
-                      <p className="text-xs font-bold text-[#1C4D8D]">
-                        Câu trả lời của bạn
-                      </p>
-                      <p className="mt-1.5 text-sm leading-relaxed whitespace-pre-line text-[#0F2854]">
-                        {question.studentTranscript?.trim() ||
-                          'Không ghi nhận nội dung trả lời cho câu hỏi này.'}
-                      </p>
-                    </div>
-
-                    <div className="rounded-xl border border-[#d9f3ea] bg-[#f4fbf8] p-3">
-                      <p className="flex items-center gap-1.5 text-xs font-bold text-[#14765e]">
-                        <MessageSquareText className="size-3.5" />
-                        Nhận xét đánh giá
-                      </p>
-                      <p className="mt-1.5 text-sm leading-relaxed whitespace-pre-line text-[#1E3A5F]">
-                        {question.strengths?.trim() || 'Đã chấm điểm theo tiêu chí đánh giá.'}
-                      </p>
-                      {question.lecturerOverrideReason?.trim() && (
-                        <p className="mt-2 rounded-lg bg-white px-2.5 py-1.5 text-xs font-semibold text-[#1C4D8D]">
-                          Ghi chú hậu kiểm của Giảng viên: {question.lecturerOverrideReason}
-                        </p>
-                      )}
-                    </div>
-
-                    {question.criteriaScores.length > 0 && (
-                      <div className="space-y-2">
-                        <p className="text-xs font-bold tracking-[0.04em] text-[#1C4D8D] uppercase">
-                          Chi tiết theo tiêu chí chấm
-                        </p>
-                        {question.criteriaScores.map((criterion, cIdx) => {
-                          const ratio =
-                            criterion.maxScore > 0
-                              ? Math.min(
-                                  100,
-                                  Math.max(0, (criterion.score / criterion.maxScore) * 100),
-                                )
-                              : 0
-                          return (
-                            <div
-                              key={`${criterion.criterionName}-${cIdx}`}
-                              className="rounded-xl border border-[#9EB7D2] px-3 py-2.5"
-                            >
-                              <div className="flex items-start justify-between gap-3">
-                                <p className="text-sm font-bold text-[#0F2854]">
-                                  {criterion.criterionName}
-                                </p>
-                                <p className="shrink-0 text-sm font-bold text-[#1C4D8D]">
-                                  {criterion.score.toFixed(1)}/{criterion.maxScore.toFixed(1)}
-                                </p>
-                              </div>
-                              <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-[#eef2f7]">
-                                <div
-                                  className="h-full rounded-full bg-[#4f7df0]"
-                                  style={{ width: `${ratio}%` }}
-                                />
-                              </div>
-                              {criterion.comment && (
-                                <p className="mt-2 text-sm leading-relaxed text-[#1E3A5F]">
-                                  {criterion.comment}
-                                </p>
-                              )}
-                            </div>
-                          )
-                        })}
-                      </div>
+            {groupedSections.map((group) => (
+              <div key={group.key} className="space-y-2">
+                {hasSectionMetadata && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#CBD8E6] bg-[#EEF5FB] px-3.5 py-2">
+                    <p className="text-xs font-bold text-[#0F2854]">
+                      {formatSectionHeading(group.orderIndex, group.title)}
+                    </p>
+                    {group.sectionMaxPoints !== null && group.sectionWeighted !== null && (
+                      <span className="rounded-full bg-white px-2.5 py-0.5 font-mono text-[11px] font-bold text-[#1C4D8D] tabular-nums">
+                        Phần: {group.sectionWeighted.toFixed(2)}/{group.sectionMaxPoints.toFixed(2)} đ
+                      </span>
                     )}
                   </div>
                 )}
-              </article>
-            )
-          })
+
+                {group.items.map(({ question, idx }) => {
+                  const itemKey = buildScorecardRowKey(question, idx)
+                  const isOpen = openQuestionKey === itemKey
+                  const isSubItem = isSubItemScorecardRow(question)
+                  const isWritten = isWrittenScorecardRow(question)
+                  const writtenText = question.writtenAnswerText?.trim() ?? ''
+                  const writtenWordCount = isWritten ? countWords(writtenText) : 0
+                  const hasAnswerContent = isWritten
+                    ? Boolean(writtenText)
+                    : Boolean(question.studentTranscript?.trim())
+                  const isUnanswered =
+                    !hasAnswerContent &&
+                    question.score === 0 &&
+                    question.criteriaScores.length === 0
+                  const resolvedWeight = resolvedScorecardWeights[idx]
+                  const effectiveMaxPoints = resolvedWeight?.maxPoints ?? null
+                  const displayWeighted =
+                    effectiveMaxPoints !== null && resolvedWeight?.weightedScore != null
+                      ? Math.round(resolvedWeight.weightedScore * 100) / 100
+                      : null
+                  const questionTypeLabel =
+                    question.questionTypeName?.trim() || question.questionTypeCode?.trim() || null
+                  const archetypeShortLabel =
+                    question.archetypeCode && question.archetypeCode !== 'ORAL_STANDARD'
+                      ? getArchetypeMeta(question.archetypeCode).shortLabel
+                      : isWritten
+                        ? getArchetypeMeta('TEXT_WRITING').shortLabel
+                        : null
+                  const showArchetypeBadge =
+                    Boolean(archetypeShortLabel) &&
+                    archetypeShortLabel?.toLowerCase() !== questionTypeLabel?.toLowerCase()
+                  const parentQuestionNumber = questionNumberById.get(question.questionId) ?? idx + 1
+                  const hasSubItemWeight =
+                    isSubItem &&
+                    typeof question.questionItemWeight === 'number' &&
+                    Number.isFinite(question.questionItemWeight) &&
+                    question.questionItemWeight > 0
+                  const subItemPrompt = question.questionItemPrompt?.trim() || null
+                  const parentContent = question.questionContent?.trim() || null
+                  const headerSummaryText =
+                    isSubItem && subItemPrompt
+                      ? subItemPrompt
+                      : parentContent || question.questionTitle || `Câu hỏi #${parentQuestionNumber}`
+                  const showParentStimulusContext =
+                    isSubItem &&
+                    Boolean(subItemPrompt) &&
+                    Boolean(parentContent) &&
+                    parentContent !== subItemPrompt
+                  return (
+                    <article
+                      key={itemKey}
+                      className="overflow-hidden rounded-2xl border border-[#9EB7D2] bg-white"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setOpenQuestionKey(isOpen ? null : itemKey)}
+                        className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition hover:bg-[#4988C4]/14"
+                        aria-expanded={isOpen}
+                      >
+                        <span className="min-w-0">
+                          <span className="flex flex-wrap items-center gap-1.5 text-xs font-bold text-[#1C4D8D]">
+                            <span>
+                              Câu {parentQuestionNumber}
+                              {question.slotOrder != null ? ` (Slot ${question.slotOrder})` : ''} ·{' '}
+                              {question.questionTitle ||
+                                (isWritten ? 'Bài viết luận' : 'Câu hỏi vấn đáp')}
+                            </span>
+                            {isSubItem && (
+                              <span className="rounded-full border border-[#7CB0E0] bg-[#E7F3FB] px-2 py-0.5 text-[11px] font-bold text-[#1C4D8D]">
+                                Ý {question.questionItemOrderIndex}
+                              </span>
+                            )}
+                            {hasSubItemWeight && (
+                              <span className="rounded-full border border-[#CBD8E6] bg-[#F8FBFD] px-2 py-0.5 text-[11px] font-semibold text-[#1E3A5F] tabular-nums">
+                                Trọng số ý: {formatSubItemWeight(question.questionItemWeight!)}
+                              </span>
+                            )}
+                            {showArchetypeBadge && archetypeShortLabel && (
+                              <span
+                                className={cn(
+                                  'rounded-full border px-2 py-0.5 text-[11px] font-semibold',
+                                  isWritten
+                                    ? 'border-[#9ed8c2] bg-[#edfbf6] text-[#0f765b]'
+                                    : 'border-[#9EB7D2] bg-[#F4FBFD] text-[#1C4D8D]',
+                                )}
+                              >
+                                {archetypeShortLabel}
+                              </span>
+                            )}
+                            {questionTypeLabel && (
+                              <span className="rounded-full border border-[#9EB7D2] bg-[#F4FBFD] px-2 py-0.5 text-[11px] font-semibold text-[#1E3A5F]">
+                                {questionTypeLabel}
+                              </span>
+                            )}
+                            {isUnanswered && (
+                              <span className="rounded-full border border-[#f0c5c9] bg-[#fff5f6] px-2 py-0.5 text-[11px] font-bold text-[#a43c47]">
+                                Bỏ trống · 0đ
+                              </span>
+                            )}
+                          </span>
+                          <span
+                            className={cn(
+                              'mt-1 block text-sm leading-relaxed font-semibold whitespace-pre-line text-[#0F2854]',
+                              !isOpen && 'line-clamp-2',
+                            )}
+                          >
+                            {headerSummaryText}
+                          </span>
+                        </span>
+                        <span className="flex shrink-0 flex-wrap items-center justify-end gap-1.5 tabular-nums">
+                          {effectiveMaxPoints !== null && displayWeighted !== null && (
+                            <span className="rounded-full border border-[#b7e4cf] bg-[#edfbf6] px-2.5 py-1 font-mono text-xs font-bold text-[#0f765b]">
+                              {displayWeighted.toFixed(2)}/{effectiveMaxPoints.toFixed(2)} đ
+                            </span>
+                          )}
+                          <span className="rounded-full bg-[#4988C4]/16 px-2.5 py-1 text-sm font-bold text-[#1C4D8D]">
+                            {question.score.toFixed(1)}/10
+                          </span>
+                          <ChevronDown
+                            className={cn('size-4 text-[#1E3A5F] transition', isOpen && 'rotate-180')}
+                          />
+                        </span>
+                      </button>
+
+                      {isOpen && (
+                        <div className="space-y-3 border-t border-[#9EB7D2] px-4 py-4">
+                          {showParentStimulusContext && parentContent ? (
+                            <div className="rounded-xl border border-[#CBD8E6] bg-[#F8FBFD] p-3">
+                              <p className="text-xs font-bold text-[#1E3A5F]">
+                                Ngữ liệu / Đề bài gốc
+                              </p>
+                              <p className="mt-1.5 text-sm leading-relaxed whitespace-pre-line text-[#0F2854]">
+                                {parentContent}
+                              </p>
+                            </div>
+                          ) : null}
+
+                          {question.questionImageUrl?.trim() ? (
+                            <div className="overflow-hidden rounded-xl border border-[#9EB7D2] bg-white p-3">
+                              <QuestionImage
+                                imageUrl={question.questionImageUrl}
+                                imageAlt={question.questionImageDescription}
+                                framed={false}
+                                showCaption={false}
+                                className="w-full overflow-hidden rounded-xl"
+                              />
+                            </div>
+                          ) : null}
+
+                          {isWritten ? (
+                            <div className="rounded-xl border border-[#b7e4cf] bg-[#f4fbf8] p-3">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <p className="flex items-center gap-1.5 text-xs font-bold text-[#0f765b]">
+                                  <FileText className="size-3.5" aria-hidden="true" />
+                                  Bài viết của bạn
+                                </p>
+                                <span className="rounded-full border border-[#b7e4cf] bg-white px-2.5 py-0.5 text-[11px] font-bold text-[#0f765b] tabular-nums">
+                                  {writtenWordCount} từ
+                                </span>
+                              </div>
+                              <p className="mt-1.5 text-sm leading-relaxed whitespace-pre-line text-[#0F2854]">
+                                {writtenText || 'Không ghi nhận nội dung bài viết cho câu hỏi này.'}
+                              </p>
+                            </div>
+                          ) : (
+                            <div className="rounded-xl bg-[#4988C4]/16 p-3">
+                              <p className="text-xs font-bold text-[#1C4D8D]">
+                                Câu trả lời của bạn
+                              </p>
+                              <p className="mt-1.5 text-sm leading-relaxed whitespace-pre-line text-[#0F2854]">
+                                {question.studentTranscript?.trim() ||
+                                  'Không ghi nhận nội dung trả lời cho câu hỏi này.'}
+                              </p>
+                            </div>
+                          )}
+
+                          <div className="rounded-xl border border-[#d9f3ea] bg-[#f4fbf8] p-3">
+                            <p className="flex items-center gap-1.5 text-xs font-bold text-[#14765e]">
+                              <MessageSquareText className="size-3.5" />
+                              Nhận xét đánh giá
+                            </p>
+                            <p className="mt-1.5 text-sm leading-relaxed whitespace-pre-line text-[#1E3A5F]">
+                              {question.strengths?.trim() ||
+                                (isUnanswered
+                                  ? 'Thí sinh không có câu trả lời cho câu hỏi này (0.00 điểm).'
+                                  : 'Đã chấm điểm theo tiêu chí đánh giá.')}
+                            </p>
+                            {question.lecturerOverrideReason?.trim() && (
+                              <p className="mt-2 rounded-lg bg-white px-2.5 py-1.5 text-xs font-semibold text-[#1C4D8D]">
+                                Ghi chú hậu kiểm của Giảng viên: {question.lecturerOverrideReason}
+                              </p>
+                            )}
+                          </div>
+
+                          {question.criteriaScores.length > 0 && (
+                            <div className="space-y-2">
+                              <p className="text-xs font-bold tracking-[0.04em] text-[#1C4D8D] uppercase">
+                                Chi tiết theo tiêu chí chấm
+                              </p>
+                              {question.criteriaScores.map((criterion, cIdx) => {
+                                const ratio =
+                                  criterion.maxScore > 0
+                                    ? Math.min(
+                                        100,
+                                        Math.max(0, (criterion.score / criterion.maxScore) * 100),
+                                      )
+                                    : 0
+                                return (
+                                  <div
+                                    key={`${criterion.criterionName}-${cIdx}`}
+                                    className="rounded-xl border border-[#9EB7D2] px-3 py-2.5"
+                                  >
+                                    <div className="flex items-start justify-between gap-3">
+                                      <p className="text-sm font-bold text-[#0F2854]">
+                                        {criterion.criterionName}
+                                      </p>
+                                      <p className="shrink-0 text-sm font-bold text-[#1C4D8D]">
+                                        {criterion.score.toFixed(1)}/{criterion.maxScore.toFixed(1)}
+                                      </p>
+                                    </div>
+                                    <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-[#eef2f7]">
+                                      <div
+                                        className="h-full rounded-full bg-[#4f7df0]"
+                                        style={{ width: `${ratio}%` }}
+                                      />
+                                    </div>
+                                    {criterion.comment && (
+                                      <p className="mt-2 text-sm leading-relaxed text-[#1E3A5F]">
+                                        {criterion.comment}
+                                      </p>
+                                    )}
+                                  </div>
+                                )
+                              })}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </article>
+                  )
+                })}
+              </div>
+            ))}
+          </>
         )}
       </div>
 
-      {(
-        <section className="rounded-2xl border border-[#9EB7D2] bg-[#F4FBFD] p-4">
-          <p className="text-sm font-bold text-[#0F2854]">
-            Phúc khảo nội bộ · Thời hạn {grade.internalAppeal.appealDeadlineDays} ngày
+      <section className="rounded-2xl border border-[#9EB7D2] bg-[#F4FBFD] p-4">
+        <p className="text-sm font-bold text-[#0F2854]">
+          Phúc khảo nội bộ · Thời hạn {grade.internalAppeal.appealDeadlineDays} ngày
+        </p>
+        <p className="mt-1 text-xs text-[#1E3A5F]">{grade.internalAppeal.instruction}</p>
+        <p className="mt-1 text-xs text-[#1E3A5F]">
+          Hạn gửi phúc khảo: {formatDateTime(grade.internalAppeal.appealDeadlineAtUtc)} (giờ Việt Nam)
+        </p>
+        {deadlineExpired && (
+          <p role="status" className="mt-2 text-sm">
+            Đã hết hạn gửi phúc khảo.
           </p>
-          <p className="mt-1 text-xs text-[#1E3A5F]">{grade.internalAppeal.instruction}</p>
-          <p className="mt-1 text-xs text-[#1E3A5F]">
-            Hạn gửi phúc khảo: {formatDateTime(grade.internalAppeal.appealDeadlineAtUtc)} (giờ Việt Nam)
-          </p>
-          {deadlineExpired && <p role="status" className="mt-2 text-sm">Đã hết hạn gửi phúc khảo.</p>}
-          {appeal ? (
-            <div className="mt-3 space-y-1 rounded-xl border border-[#9EB7D2] bg-white p-3 text-xs text-[#0F2854]">
-              <p>
-                Trạng thái đơn phúc khảo:{' '}
-                <strong className="text-[#1C4D8D]">{formatAppealStatusLabel(appeal.status)}</strong>{' '}
-                · Lý do: {appeal.reason}
-              </p>
-              {appeal.decisionNotes ? (
-                <p className="text-[#1E3A5F]">
-                  <strong>Quyết định của Khảo thí:</strong> {appeal.decisionNotes}
-                </p>
-              ) : null}
-            </div>
-          ) : (
-            <div className="mt-3 space-y-2.5">
-              <div>
-                <label htmlFor="appeal-reason" className={cn(fieldLabelClass(Boolean(appealReasonError)), 'mb-1.5 block')}>
-                  Lý do phúc khảo
-                </label>
-                <textarea
-                  id="appeal-reason"
-                  value={appealReason}
-                  onChange={(event) => onChangeAppealReason(event.target.value)}
-                  aria-invalid={appealReasonError ? true : undefined}
-                  placeholder="Nhập lý do đề nghị phúc khảo chi tiết (tối thiểu 10 ký tự)..."
-                  className={cn(
-                    'min-h-20 w-full rounded-xl border border-[#4988C4] bg-white p-3 text-sm text-[#0F2854] placeholder:text-[#27476E] outline-none focus:border-[#1C4D8D]',
-                    appealReasonError && fieldInvalidClass,
-                  )}
-                />
-                <FieldError message={appealReasonError} />
-              </div>
-              <button
-                type="button"
-                disabled={busy || !canAppeal}
-                onClick={onCreateAppeal}
-                className="inline-flex min-h-9 items-center gap-1.5 rounded-xl bg-[#1C4D8D] px-4 py-2 text-xs font-bold text-white transition duration-200 hover:-translate-y-0.5 hover:bg-[#0F2854] hover:shadow-[0_12px_22px_rgba(15,40,84,0.28)] disabled:opacity-60 motion-reduce:transform-none"
+        )}
+
+        {ticketAppeals.length > 0 && (
+          <div className="mt-3 space-y-2">
+            {ticketAppeals.map((item) => (
+              <div
+                key={item.id}
+                className="space-y-1 rounded-xl border border-[#9EB7D2] bg-white p-3 text-xs text-[#0F2854]"
               >
-                Gửi đơn phúc khảo
-              </button>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p>
+                    Trạng thái đơn phúc khảo:{' '}
+                    <strong className="text-[#1C4D8D]">{formatAppealStatusLabel(item.status)}</strong>
+                  </p>
+                  <span className="rounded-full bg-[#EEF5FB] px-2 py-0.5 text-[11px] font-semibold text-[#1C4D8D]">
+                    {item.submissionId ? 'Theo câu hỏi cụ thể' : 'Toàn bài'}
+                  </span>
+                </div>
+                <p>Lý do: {item.reason}</p>
+                {item.proposedScore !== null && (
+                  <p className="font-semibold text-[#0f765b]">
+                    Điểm chấm lại đề xuất: {item.proposedScore.toFixed(2)}/10
+                  </p>
+                )}
+                {item.decisionNotes ? (
+                  <p className="text-[#1E3A5F]">
+                    <strong>Quyết định của Khảo thí:</strong> {item.decisionNotes}
+                  </p>
+                ) : null}
+              </div>
+            ))}
+          </div>
+        )}
+
+        {showCreateAppealForm && (
+          <div className="mt-3 space-y-2.5">
+            {grade.detailedScorecard.length > 0 && onChangeAppealScope && (
+              <div>
+                <label
+                  htmlFor="appeal-scope"
+                  className="mb-1.5 block text-xs font-bold text-[#0F2854]"
+                >
+                  Phạm vi phúc khảo
+                </label>
+                <select
+                  id="appeal-scope"
+                  value={appealScope}
+                  disabled={!canAppeal || busy}
+                  onChange={(event) => onChangeAppealScope(event.target.value)}
+                  className="min-h-10 w-full rounded-xl border border-[#4988C4] bg-white px-3 py-2 text-sm font-medium text-[#0F2854] outline-none focus:border-[#1C4D8D] disabled:cursor-not-allowed disabled:bg-[#f0f3f7] disabled:opacity-70"
+                >
+                  <option value="whole">Toàn bộ bài thi (mặc định)</option>
+                  {grade.detailedScorecard.map((q, idx) => {
+                    const submissionId = readOptionalScorecardSubmissionId(q)
+                    const optionValue = submissionId ? `sub:${submissionId}` : `q:${idx}`
+                    const parentNumber = questionNumberById.get(q.questionId) ?? idx + 1
+                    const optionLabel = isSubItemScorecardRow(q)
+                      ? `Câu ${parentNumber} · Ý ${q.questionItemOrderIndex}: ${q.questionItemPrompt?.trim() || q.questionTitle || `Câu hỏi #${parentNumber}`}`
+                      : `Câu ${parentNumber}: ${q.questionTitle || `Câu hỏi #${parentNumber}`}`
+                    return (
+                      <option key={buildScorecardRowKey(q, idx)} value={optionValue}>
+                        {optionLabel} ({q.score.toFixed(1)}/10)
+                      </option>
+                    )
+                  })}
+                </select>
+              </div>
+            )}
+            <div>
+              <label
+                htmlFor="appeal-reason"
+                className={cn(fieldLabelClass(Boolean(appealReasonError)), 'mb-1.5 block')}
+              >
+                Lý do phúc khảo
+              </label>
+              <textarea
+                id="appeal-reason"
+                value={appealReason}
+                disabled={!canAppeal || busy}
+                onChange={(event) => onChangeAppealReason(event.target.value)}
+                aria-invalid={appealReasonError ? true : undefined}
+                placeholder="Nhập lý do đề nghị phúc khảo chi tiết (tối thiểu 10 ký tự)..."
+                className={cn(
+                  'min-h-20 w-full rounded-xl border border-[#4988C4] bg-white p-3 text-sm text-[#0F2854] placeholder:text-[#27476E] outline-none focus:border-[#1C4D8D] disabled:cursor-not-allowed disabled:bg-[#f0f3f7] disabled:opacity-70',
+                  appealReasonError && fieldInvalidClass,
+                )}
+              />
+              <FieldError message={appealReasonError} />
             </div>
-          )}
-        </section>
-      )}
+            <button
+              type="button"
+              disabled={busy || !canAppeal}
+              onClick={onCreateAppeal}
+              className="inline-flex min-h-9 items-center gap-1.5 rounded-xl bg-[#1C4D8D] px-4 py-2 text-xs font-bold text-white transition duration-200 hover:-translate-y-0.5 hover:bg-[#0F2854] hover:shadow-[0_12px_22px_rgba(15,40,84,0.28)] disabled:opacity-60 motion-reduce:transform-none"
+            >
+              Gửi đơn phúc khảo
+            </button>
+          </div>
+        )}
+      </section>
     </div>
   )
 }
@@ -762,6 +1204,7 @@ export function InClassHistoryDetailView({
 }
 
 function LiveExamHistoryPage() {
+  const navigate = useNavigate()
   const { user } = useAuth()
   const userId = user?.id
   const [searchParams, setSearchParams] = useSearchParams()
@@ -800,12 +1243,18 @@ function LiveExamHistoryPage() {
   const [mockDetails, setMockDetails] = useState<Record<string, MockExamScorecardData>>({})
   const [inClassResults, setInClassResults] = useState<Record<string, StudentExamResult[]>>({})
   const [officialGrades, setOfficialGrades] = useState<Record<string, StudentOfficialExamGrade>>({})
+  const [appealScope, setAppealScope] = useState<string>('whole')
   const [appealReason, setAppealReason] = useState('')
   const [actionBusy, setActionBusy] = useState(false)
+  const historyEpochRef = useRef(0)
+  const modalEpochRef = useRef(0)
+  const actionBusyRef = useRef(false)
 
   const loadAllHistories = useCallback(async () => {
+    const requestEpoch = ++historyEpochRef.current
     setLoading(true)
     setError(null)
+    setOfficialGrades({})
 
     const [practiceRes, mockRes, inClassRes, dashboardRes, appealsRes] = await Promise.allSettled([
       practiceService.getStudentHistory(userId),
@@ -814,6 +1263,7 @@ function LiveExamHistoryPage() {
       apiClient.get<unknown>('/student/dashboard'),
       appealsService.list(),
     ])
+    if (historyEpochRef.current !== requestEpoch) return
 
     if (practiceRes.status === 'fulfilled') {
       setPracticeItems(practiceRes.value)
@@ -909,23 +1359,29 @@ function LiveExamHistoryPage() {
 
   const openDetailModal = useCallback(
     async (category: 'practice' | 'mock' | 'in_class' | 'official', id: string) => {
+      const requestEpoch = ++modalEpochRef.current
       setActiveModal({ category, id })
+      setModalLoading(false)
       setModalLoadFailed(false)
+      setAppealReason('')
       setAppealReasonError('')
+      setAppealScope('whole')
 
       if (category === 'practice') {
         if (practiceDetails[id]) return
         setModalLoading(true)
         try {
           const detail = await practiceService.getSession(id)
+          if (modalEpochRef.current !== requestEpoch) return
           setPracticeDetails((prev) => ({ ...prev, [id]: detail }))
         } catch (err) {
+          if (modalEpochRef.current !== requestEpoch) return
           setModalLoadFailed(true)
           toast.error(
             extractErrorMessage(err, 'Không thể tải chi tiết câu hỏi và nhận xét phiên luyện tập.'),
           )
         } finally {
-          setModalLoading(false)
+          if (modalEpochRef.current === requestEpoch) setModalLoading(false)
         }
         return
       }
@@ -936,6 +1392,7 @@ function LiveExamHistoryPage() {
         setModalLoading(true)
         try {
           const detail = await mockExamService.getHistoryDetail(id)
+          if (modalEpochRef.current !== requestEpoch) return
           setMockDetails((prev) => ({ ...prev, [id]: detail }))
           if (!detail.isGradingPending) {
             setMockItems((current) =>
@@ -947,10 +1404,11 @@ function LiveExamHistoryPage() {
             )
           }
         } catch (err) {
+          if (modalEpochRef.current !== requestEpoch) return
           setModalLoadFailed(true)
           toast.error(extractErrorMessage(err, 'Không thể tải bảng điểm chi tiết ca thi thử này.'))
         } finally {
-          setModalLoading(false)
+          if (modalEpochRef.current === requestEpoch) setModalLoading(false)
         }
         return
       }
@@ -963,14 +1421,16 @@ function LiveExamHistoryPage() {
         setModalLoading(true)
         try {
           const results = await inClassShiftService.listStudentResults(id)
+          if (modalEpochRef.current !== requestEpoch) return
           setInClassResults((prev) => ({ ...prev, [id]: results }))
         } catch (err) {
+          if (modalEpochRef.current !== requestEpoch) return
           setModalLoadFailed(true)
           toast.error(
             extractErrorMessage(err, 'Không thể tải chi tiết bài kiểm tra trên lớp này.'),
           )
         } finally {
-          setModalLoading(false)
+          if (modalEpochRef.current === requestEpoch) setModalLoading(false)
         }
         return
       }
@@ -980,8 +1440,10 @@ function LiveExamHistoryPage() {
         setModalLoading(true)
         try {
           const grade = await officialExamService.getStudentGrade(id, userId)
+          if (modalEpochRef.current !== requestEpoch) return
           setOfficialGrades((prev) => ({ ...prev, [id]: grade }))
         } catch (err) {
+          if (modalEpochRef.current !== requestEpoch) return
           setModalLoadFailed(true)
           toast.error(
             extractErrorMessage(
@@ -990,7 +1452,7 @@ function LiveExamHistoryPage() {
             ),
           )
         } finally {
-          setModalLoading(false)
+          if (modalEpochRef.current === requestEpoch) setModalLoading(false)
         }
       }
     },
@@ -1017,15 +1479,21 @@ function LiveExamHistoryPage() {
   }, [openDetailModal, searchParams])
 
   const closeDetailModal = () => {
+    modalEpochRef.current += 1
     setActiveModal(null)
+    setModalLoading(false)
     setModalLoadFailed(false)
+    setAppealReason('')
     setAppealReasonError('')
+    setAppealScope('whole')
     if (searchParams.has('id') || searchParams.has('type')) {
       setSearchParams({}, { replace: true })
     }
   }
 
   const acknowledgeOfficialGrade = async (ticketId: string) => {
+    if (actionBusyRef.current) return
+    actionBusyRef.current = true
     setActionBusy(true)
     try {
       await officialExamService.acknowledgeGrade(ticketId, user?.id)
@@ -1053,19 +1521,53 @@ function LiveExamHistoryPage() {
     } catch (requestError) {
       toast.error(extractErrorMessage(requestError))
     } finally {
+      actionBusyRef.current = false
       setActionBusy(false)
     }
   }
 
   const createOfficialAppeal = async (ticketId: string) => {
-    if (appealReason.trim().length < 10) {
+    if (actionBusyRef.current) return
+    const trimmedReason = appealReason.trim()
+    if (trimmedReason.length < 10) {
       setAppealReasonError('Lý do phúc khảo cần có ít nhất 10 ký tự.')
       return
     }
+    let resolvedSubmissionId: string | null = null
+    let effectiveReason = trimmedReason
+    if (appealScope.startsWith('sub:')) {
+      resolvedSubmissionId = appealScope.slice(4).trim() || null
+    } else if (appealScope.startsWith('q:')) {
+      const qIdx = Number(appealScope.slice(2))
+      const scorecard = officialGrades[ticketId]?.detailedScorecard ?? []
+      const targetQuestion = Number.isInteger(qIdx) ? scorecard[qIdx] : undefined
+      if (targetQuestion) {
+        const questionNumbers = buildQuestionNumberById(scorecard)
+        const parentNumber = questionNumbers.get(targetQuestion.questionId) ?? qIdx + 1
+        const subItemTag = isSubItemScorecardRow(targetQuestion)
+          ? ` · Ý ${targetQuestion.questionItemOrderIndex}`
+          : ''
+        const titleOrPrompt = isSubItemScorecardRow(targetQuestion)
+          ? targetQuestion.questionItemPrompt?.trim() ||
+            targetQuestion.questionTitle ||
+            `Câu hỏi #${parentNumber}`
+          : targetQuestion.questionTitle || `Câu hỏi #${parentNumber}`
+        const prefix = `[Câu ${parentNumber}${subItemTag}: ${titleOrPrompt}]`
+        if (!effectiveReason.startsWith(prefix)) {
+          effectiveReason = `${prefix} ${effectiveReason}`
+        }
+      }
+    }
+
+    actionBusyRef.current = true
     setAppealReasonError('')
     setActionBusy(true)
     try {
-      const created = await appealsService.create({ ticketId, reason: appealReason.trim() })
+      const created = await appealsService.create({
+        ticketId,
+        submissionId: resolvedSubmissionId,
+        reason: effectiveReason,
+      })
       setAppeals((current) => [created, ...current])
       setOfficialGrades((current) => current[ticketId] ? {
         ...current, [ticketId]: { ...current[ticketId], internalAppeal: {
@@ -1074,10 +1576,12 @@ function LiveExamHistoryPage() {
         } },
       } : current)
       setAppealReason('')
+      setAppealScope('whole')
       setNotice('Đã gửi đơn phúc khảo để tiếp nhận và xử lý.')
     } catch (requestError) {
       toast.error(extractErrorMessage(requestError))
     } finally {
+      actionBusyRef.current = false
       setActionBusy(false)
     }
   }
@@ -1199,7 +1703,7 @@ function LiveExamHistoryPage() {
         courseCode: item.courseCode,
         courseName: item.courseName || item.sessionTitle,
         title: item.courseName || item.sessionTitle,
-        subtitle: `${item.shiftName} · Phòng ${item.roomLab} · Máy số ${item.seatNumber}`,
+        subtitle: `${item.shiftName} · ${formatRoomLabel(item.roomLab)} · Máy số ${item.seatNumber}`,
         timestamp: item.startTime || item.examDate,
         statusRaw: item.status,
         statusLabel: item.isLocked
@@ -1533,10 +2037,25 @@ function LiveExamHistoryPage() {
               />
             </div>
           ) : (
-            filteredRows.map((row) => (
+            filteredRows.map((row) => {
+              const isInProgressMock =
+                row.category === 'mock' && row.statusRaw.toLowerCase() === 'in_progress'
+              const canActivateRow = isInProgressMock ? Boolean(row.continueUrl) : true
+              return (
               <article
                 key={row.uid}
-                className="flex flex-col justify-between gap-4 p-4 transition hover:bg-[#F4FBFD] sm:flex-row sm:items-center sm:px-6"
+                onClick={(event) => {
+                  if (!canActivateRow || shouldIgnoreRowClick(event)) return
+                  if (isInProgressMock && row.continueUrl) {
+                    navigate(row.continueUrl)
+                    return
+                  }
+                  void openDetailModal(row.category, row.rawId)
+                }}
+                className={cn(
+                  'flex flex-col justify-between gap-4 p-4 transition sm:flex-row sm:items-center sm:px-6',
+                  canActivateRow && 'cursor-pointer hover:bg-[#EBF5FC]',
+                )}
               >
                 <div className="flex min-w-0 flex-1 items-start gap-3.5">
                   <span
@@ -1606,7 +2125,7 @@ function LiveExamHistoryPage() {
                     </p>
                   </div>
 
-                  <div className="flex items-center gap-2">
+                  <div data-row-click-ignore="true" className="flex items-center gap-2">
                     {row.canContinue && row.continueUrl && (
                       <Link
                         to={row.continueUrl}
@@ -1630,7 +2149,8 @@ function LiveExamHistoryPage() {
                   </div>
                 </div>
               </article>
-            ))
+              )
+            })
           )}
         </div>
       </section>
@@ -1674,6 +2194,7 @@ function LiveExamHistoryPage() {
             <MockExamScorecard scorecard={mockDetails[activeModal.id]} />
           ) : activeModal.category === 'in_class' && inClassResults[activeModal.id] ? (
             <InClassHistoryDetailView
+              key={activeModal.id}
               shift={
                 inClassShifts.find((item) => item.id === activeModal.id) ?? {
                   id: activeModal.id,
@@ -1707,6 +2228,7 @@ function LiveExamHistoryPage() {
             />
           ) : activeModal.category === 'official' && officialGrades[activeModal.id] ? (
             <OfficialExamScorecardView
+              key={activeModal.id}
               ticket={
                 officialItems.find((item) => item.ticketId === activeModal.id) ?? {
                   ticketId: activeModal.id,
@@ -1728,7 +2250,9 @@ function LiveExamHistoryPage() {
                 }
               }
               grade={officialGrades[activeModal.id]}
-              appeal={appeals.find((a) => a.ticketId === activeModal.id)}
+              appeals={appeals.filter((a) => a.ticketId === activeModal.id)}
+              appealScope={appealScope}
+              onChangeAppealScope={setAppealScope}
               appealReason={appealReason}
               appealReasonError={appealReasonError}
               onChangeAppealReason={(next) => {

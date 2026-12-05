@@ -20,6 +20,7 @@ using OralExamination.Application.Features.OfficialExams.Commands.AssignExamTick
 using OralExamination.Application.Features.OfficialExams.Commands.ConfigureOfficialExamFollowUp;
 using OralExamination.Application.Features.OfficialExams.Commands.CreateOfficialExamSession;
 using OralExamination.Application.Features.OfficialExams.Commands.DeleteExamTicket;
+using OralExamination.Application.Features.OfficialExams.Commands.UpdateExamTicket;
 using OralExamination.Application.Features.OfficialExams.Commands.DeleteOfficialExamSession;
 using OralExamination.Application.Features.OfficialExams.Commands.LockExamTicket;
 using OralExamination.Application.Features.OfficialExams.Commands.UpdateOfficialExamSession;
@@ -233,6 +234,7 @@ public class OfficialExamsController : ControllerBase
                 var err when err.StartsWith("LOCKED:", StringComparison.OrdinalIgnoreCase) => StatusCodes.Status403Forbidden,
                 var err when err.StartsWith("FORBIDDEN:", StringComparison.OrdinalIgnoreCase) => StatusCodes.Status403Forbidden,
                 var err when err.StartsWith("NOT_FOUND:", StringComparison.OrdinalIgnoreCase) => StatusCodes.Status404NotFound,
+                var err when err.StartsWith("CONFLICT:", StringComparison.OrdinalIgnoreCase) => StatusCodes.Status409Conflict,
                 _ => StatusCodes.Status400BadRequest
             };
 
@@ -243,6 +245,7 @@ public class OfficialExamsController : ControllerBase
                 {
                     StatusCodes.Status403Forbidden => "Thao tác bị từ chối.",
                     StatusCodes.Status404NotFound => "Không tìm thấy vé thi.",
+                    StatusCodes.Status409Conflict => "Xung đột trạng thái hậu kiểm.",
                     _ => "Dữ liệu hậu kiểm không hợp lệ."
                 },
                 Detail = result.Error,
@@ -283,6 +286,7 @@ public class OfficialExamsController : ControllerBase
             {
                 var err when err.StartsWith("FORBIDDEN:", StringComparison.OrdinalIgnoreCase) => StatusCodes.Status403Forbidden,
                 var err when err.StartsWith("NOT_FOUND:", StringComparison.OrdinalIgnoreCase) => StatusCodes.Status404NotFound,
+                var err when err.StartsWith("CONFLICT:", StringComparison.OrdinalIgnoreCase) => StatusCodes.Status409Conflict,
                 var err when err.StartsWith("UNPROCESSABLE:", StringComparison.OrdinalIgnoreCase) => StatusCodes.Status422UnprocessableEntity,
                 _ => StatusCodes.Status400BadRequest
             };
@@ -294,6 +298,7 @@ public class OfficialExamsController : ControllerBase
                 {
                     StatusCodes.Status403Forbidden => "Thao tác bị từ chối.",
                     StatusCodes.Status404NotFound => "Không tìm thấy vé thi.",
+                    StatusCodes.Status409Conflict => "Xung đột trạng thái vé thi.",
                     StatusCodes.Status422UnprocessableEntity => "Không thể khóa điểm bài thi.",
                     _ => "Dữ liệu đầu vào không hợp lệ."
                 },
@@ -593,8 +598,7 @@ public class OfficialExamsController : ControllerBase
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status422UnprocessableEntity)]
     public async Task<IActionResult> PreviewSessionCandidatesImport(
         Guid sessionId,
-        [FromForm] IFormFile? file,
-        [FromForm] string? mode = null,
+        [FromForm] CandidateRosterImportFormRequest request,
         [FromQuery(Name = "mode")] string? queryMode = null,
         CancellationToken cancellationToken = default)
     {
@@ -604,13 +608,13 @@ public class OfficialExamsController : ControllerBase
             return Unauthorized();
         }
 
-        var (rows, parseError) = await ParseCandidateRosterFileAsync(file, cancellationToken);
+        var (rows, parseError) = await ParseCandidateRosterFileAsync(request?.File, cancellationToken);
         if (parseError is not null)
         {
             return parseError;
         }
 
-        var resolvedMode = !string.IsNullOrWhiteSpace(mode) ? mode : queryMode;
+        var resolvedMode = !string.IsNullOrWhiteSpace(request?.Mode) ? request.Mode : queryMode;
         var result = await _sender.Send(
             new PreviewSessionCandidateImportQuery(actorId.Value, sessionId, resolvedMode, rows!),
             cancellationToken);
@@ -635,8 +639,7 @@ public class OfficialExamsController : ControllerBase
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status422UnprocessableEntity)]
     public async Task<IActionResult> CommitSessionCandidatesImport(
         Guid sessionId,
-        [FromForm] IFormFile? file,
-        [FromForm] string? mode = null,
+        [FromForm] CandidateRosterImportFormRequest request,
         [FromQuery(Name = "mode")] string? queryMode = null,
         CancellationToken cancellationToken = default)
     {
@@ -646,13 +649,13 @@ public class OfficialExamsController : ControllerBase
             return Unauthorized();
         }
 
-        var (rows, parseError) = await ParseCandidateRosterFileAsync(file, cancellationToken);
+        var (rows, parseError) = await ParseCandidateRosterFileAsync(request?.File, cancellationToken);
         if (parseError is not null)
         {
             return parseError;
         }
 
-        var resolvedMode = !string.IsNullOrWhiteSpace(mode) ? mode : queryMode;
+        var resolvedMode = !string.IsNullOrWhiteSpace(request?.Mode) ? request.Mode : queryMode;
         var result = await _sender.Send(
             new CommitSessionCandidateImportCommand(actorId.Value, sessionId, resolvedMode, rows!),
             cancellationToken);
@@ -1032,9 +1035,50 @@ public class OfficialExamsController : ControllerBase
             request.StudentId,
             request.SeatNumber,
             request.IpAddress,
-            request.StudentCode), cancellationToken);
+            request.StudentCode,
+            request.AllowWithoutExamSet), cancellationToken);
 
         return result.IsSuccess ? Ok(result.Value) : OfficialExamProblem(result.Error);
+    }
+
+    /// <summary>
+    /// Khảo thí đổi số ghế hoặc chuyển phòng cho một vé thi chưa điểm danh trước khi mở ca.
+    /// </summary>
+    [HttpPatch("tickets/{ticketId:guid}")]
+    [HttpPut("tickets/{ticketId:guid}")]
+    [Authorize(Roles = "examination_officer")]
+    [ProducesResponseType(typeof(ExamTicketResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> UpdateTicket(
+        Guid ticketId,
+        [FromBody] UpdateExamTicketRequest? request,
+        CancellationToken cancellationToken = default)
+    {
+        var actorId = GetActorId();
+        if (actorId is null)
+        {
+            return Unauthorized();
+        }
+
+        if (request is null)
+        {
+            return OfficialExamWorkflowProblem("BAD_REQUEST: Nội dung cập nhật vị trí thí sinh không được để trống.");
+        }
+
+        var result = await _sender.Send(
+            new UpdateExamTicketCommand(
+                actorId.Value,
+                GetActorRole(),
+                ticketId,
+                request.TargetShiftId,
+                request.SeatNumber),
+            cancellationToken);
+
+        return result.IsSuccess ? Ok(result.Value) : OfficialExamWorkflowProblem(result.Error);
     }
 
     /// <summary>
@@ -1192,12 +1236,12 @@ public class OfficialExamsController : ControllerBase
     [RequestSizeLimit(1_048_576)]
     public async Task<IActionResult> PreviewTicketImport(
         Guid shiftId,
-        [FromForm] IFormFile? file,
+        [FromForm] TicketRosterImportFormRequest request,
         CancellationToken cancellationToken = default)
     {
         var actorId = GetActorId();
         if (actorId is null) return Unauthorized();
-        var parsed = await ParseRosterFileAsync(file, cancellationToken);
+        var parsed = await ParseRosterFileAsync(request?.File, cancellationToken);
         if (parsed.Error is not null) return parsed.Error;
 
         var result = await _sender.Send(new PreviewExamRosterImportQuery(actorId.Value, shiftId, parsed.Rows!), cancellationToken);
@@ -1212,12 +1256,12 @@ public class OfficialExamsController : ControllerBase
     [RequestSizeLimit(1_048_576)]
     public async Task<IActionResult> CommitTicketImport(
         Guid shiftId,
-        [FromForm] IFormFile? file,
+        [FromForm] TicketRosterImportFormRequest request,
         CancellationToken cancellationToken = default)
     {
         var actorId = GetActorId();
         if (actorId is null) return Unauthorized();
-        var parsed = await ParseRosterFileAsync(file, cancellationToken);
+        var parsed = await ParseRosterFileAsync(request?.File, cancellationToken);
         if (parsed.Error is not null) return parsed.Error;
 
         var result = await _sender.Send(new CommitExamRosterImportCommand(actorId.Value, shiftId, parsed.Rows!), cancellationToken);
@@ -1228,6 +1272,7 @@ public class OfficialExamsController : ControllerBase
     /// Sinh viên tại máy trạm/BYOD Kiosk lấy thông tin vé thi hiện tại (xác thực X-Device-Id & X-Kiosk-Session-Token; ip_address chỉ ghi kiểm toán).
     /// </summary>
     [HttpGet("tickets/current")]
+    [HttpGet("my-workstation-ticket")]
     [HttpGet("tickets/my-workstation")]
     [HttpGet("workstation/ticket")]
     [Authorize(Roles = "student,proctor,lecturer,department_head")]
@@ -1254,6 +1299,7 @@ public class OfficialExamsController : ControllerBase
     /// Sinh viên sở hữu vé thi truy xuất trạng thái khôi phục Kiosk sau F5 hoặc mất mạng (0% lộ điểm).
     /// </summary>
     [HttpGet("tickets/{ticketId:guid}")]
+    [HttpGet("tickets/{ticketId:guid}/state")]
     [Authorize(Roles = "student")]
     [ProducesResponseType(typeof(OfficialExamTicketStateResponse), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
@@ -1285,6 +1331,7 @@ public class OfficialExamsController : ControllerBase
     /// Cán bộ Khảo thí công bố đề thi cho ca thi phòng Lab (is_exam_published = true).
     /// </summary>
     [HttpPost("shifts/{id:guid}/publish")]
+    [HttpPost("shifts/{id:guid}/publish-exam")]
     [Authorize(Roles = "examination_officer")]
     public async Task<IActionResult> PublishShift(Guid id, CancellationToken cancellationToken = default)
     {
@@ -1460,7 +1507,11 @@ public class OfficialExamsController : ControllerBase
             request.SetCode,
             request.QuestionIds ?? [],
             actorId,
-            actorRole, request.AssignmentId, request.IsSampleSet, request.InlineManualQuestions);
+            actorRole,
+            request.AssignmentId,
+            request.IsSampleSet,
+            request.InlineManualQuestions,
+            request.SlotAssignments);
 
         var result = await _sender.Send(command, cancellationToken);
         if (!result.IsSuccess)
@@ -1468,18 +1519,23 @@ public class OfficialExamsController : ControllerBase
             if (result.Error == OfficialExamErrors.Forbidden ||
                 result.Error.StartsWith("FORBIDDEN:", StringComparison.OrdinalIgnoreCase) ||
                 result.Error.StartsWith("CONFLICT:", StringComparison.OrdinalIgnoreCase) ||
-                result.Error.StartsWith("NOT_FOUND:", StringComparison.OrdinalIgnoreCase))
+                result.Error.StartsWith("NOT_FOUND:", StringComparison.OrdinalIgnoreCase) ||
+                result.Error.StartsWith("UNPROCESSABLE:", StringComparison.OrdinalIgnoreCase))
             {
                 return OfficialExamProblem(result.Error);
             }
 
-            return UnprocessableEntity(new ProblemDetails
+            var (machineCode, currentDraftVersion, cleanDetail) = OfficialExamProblemHelper.ParseMachineCodeAndMetadata(result.Error);
+            var fallbackProblem = new ProblemDetails
             {
                 Status = StatusCodes.Status422UnprocessableEntity,
                 Title = "Không thể tạo bộ đề.",
-                Detail = result.Error,
-                Type = "https://tools.ietf.org/html/rfc7807"
-            });
+                Detail = string.IsNullOrWhiteSpace(cleanDetail) ? result.Error : cleanDetail,
+                Type = OfficialExamProblemHelper.BuildErrorTypeUri(machineCode, "https://tools.ietf.org/html/rfc7807")
+            };
+            OfficialExamProblemHelper.ApplyExtensions(fallbackProblem, machineCode, currentDraftVersion);
+
+            return UnprocessableEntity(fallbackProblem);
         }
 
         return Ok(result.Value);
@@ -1587,7 +1643,7 @@ public class OfficialExamsController : ControllerBase
     {
         var claim = User?.FindFirst("sub")?.Value
             ?? User?.FindFirst(ClaimTypes.NameIdentifier)?.Value;
-        return Guid.TryParse(claim, out var id) ? id : null;
+        return Guid.TryParse(claim, out var id) && id != Guid.Empty ? id : null;
     }
 
     private async Task<(IReadOnlyList<BulkExamTicketImportRow>? Rows, IActionResult? Error)> ParseRosterFileAsync(
@@ -1696,6 +1752,8 @@ public class OfficialExamsController : ControllerBase
     {
         var (statusCode, detail) = error switch
         {
+            _ when error.StartsWith("UPGRADE_REQUIRED:", StringComparison.OrdinalIgnoreCase) =>
+                (StatusCodes.Status426UpgradeRequired, error["UPGRADE_REQUIRED:".Length..].Trim()),
             _ when error.StartsWith("LOCKED:", StringComparison.OrdinalIgnoreCase) =>
                 (StatusCodes.Status403Forbidden, error["LOCKED:".Length..].Trim()),
             _ when error.StartsWith("FORBIDDEN:", StringComparison.OrdinalIgnoreCase) =>
@@ -1718,6 +1776,19 @@ public class OfficialExamsController : ControllerBase
             _ when error.StartsWith("CONFLICT:", StringComparison.OrdinalIgnoreCase) =>
                 (StatusCodes.Status409Conflict, error["CONFLICT:".Length..].Trim()),
             _ when error is OfficialExamErrors.ShiftAlreadyPublished
+                or OfficialExamErrors.ShiftNotScheduledForPublish
+                or OfficialExamErrors.SeatTaken
+                or OfficialExamErrors.StudentAlreadyAssigned
+                or OfficialExamErrors.TicketNotScheduled
+                or OfficialExamErrors.ShiftNotOpen
+                or OfficialExamErrors.ShiftClosed
+                or OfficialExamErrors.OverlappingShifts
+                or OfficialExamErrors.TicketNotInProgress
+                or OfficialExamErrors.AudioAlreadySealed
+                or OfficialExamErrors.SubmissionAlreadyExists
+                or OfficialExamErrors.SubmissionQuestionsMismatch
+                or OfficialExamErrors.ExamSetNotAssigned
+                or OfficialExamErrors.NoAvailableExamSet
                 or OfficialExamErrors.ExamSetAlreadyApproved
                 or OfficialExamErrors.ExamSetAlreadyHandedOver
                 or OfficialExamErrors.ExamSetStatusInvalid
@@ -1736,8 +1807,15 @@ public class OfficialExamsController : ControllerBase
             _ => (StatusCodes.Status400BadRequest, error)
         };
 
-        var errorType = error switch
+        var (machineCode, currentDraftVersion, cleanDetail) = OfficialExamProblemHelper.ParseMachineCodeAndMetadata(detail);
+        var fallbackErrorType = error switch
         {
+            _ when error.Contains("SHIFT_DURATION_SHORTER_THAN_BLUEPRINT", StringComparison.OrdinalIgnoreCase) =>
+                "https://oralexam.fpt.edu.vn/errors/shift-duration-shorter-than-blueprint",
+            _ when error.Contains("SECTION_LOCKED", StringComparison.OrdinalIgnoreCase) =>
+                "https://oralexam.fpt.edu.vn/errors/section-locked",
+            _ when error.Contains("SLOT_LOCKED", StringComparison.OrdinalIgnoreCase) =>
+                "https://oralexam.fpt.edu.vn/errors/slot-locked",
             _ when error.Contains("DEVICE_MISMATCH", StringComparison.OrdinalIgnoreCase) =>
                 "https://oralexam.fpt.edu.vn/errors/device-mismatch",
             _ when error.Contains("ACTIVE_SESSION_CONFLICT", StringComparison.OrdinalIgnoreCase) =>
@@ -1748,21 +1826,27 @@ public class OfficialExamsController : ControllerBase
                 "https://oralexam.fpt.edu.vn/errors/ticket-locked",
             _ => $"https://oralexam.fpt.edu.vn/errors/official-exam-workflow-{statusCode}"
         };
+        var errorType = OfficialExamProblemHelper.BuildErrorTypeUri(machineCode, fallbackErrorType);
 
-        return StatusCode(statusCode, new ProblemDetails
+        var problem = new ProblemDetails
         {
             Status = statusCode,
             Title = statusCode switch
             {
+                StatusCodes.Status426UpgradeRequired => "Ứng dụng Kiosk cần được cập nhật.",
                 StatusCodes.Status403Forbidden => "Thao tác bị từ chối.",
                 StatusCodes.Status404NotFound => "Không tìm thấy tài nguyên.",
                 StatusCodes.Status409Conflict => "Xung đột dữ liệu hoặc trạng thái tài nguyên.",
                 StatusCodes.Status422UnprocessableEntity => "Không thể xử lý yêu cầu nghiệp vụ.",
                 _ => "Dữ liệu đầu vào không hợp lệ."
             },
-            Detail = string.IsNullOrWhiteSpace(detail) ? error : detail,
+            Detail = string.IsNullOrWhiteSpace(cleanDetail) ? error : cleanDetail,
             Type = errorType
-        });
+        };
+
+        OfficialExamProblemHelper.ApplyExtensions(problem, machineCode, currentDraftVersion);
+
+        return StatusCode(statusCode, problem);
     }
 }
 
@@ -1774,6 +1858,17 @@ public sealed record OverrideExamScoreRequest
     public string OverrideReason { get; init; } = string.Empty;
     public IReadOnlyList<OverrideCriterionScoreDto>? CriterionDetails { get; init; }
     public IReadOnlyList<OverrideCriterionScoreDto>? CriteriaScores { get; init; }
+}
+
+public sealed class CandidateRosterImportFormRequest
+{
+    public IFormFile? File { get; set; }
+    public string? Mode { get; set; }
+}
+
+public sealed class TicketRosterImportFormRequest
+{
+    public IFormFile? File { get; set; }
 }
 
 public sealed record LockExamTicketRequest

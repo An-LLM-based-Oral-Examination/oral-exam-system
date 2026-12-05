@@ -4,6 +4,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
+using OralExamination.Application.Common.Auth;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
 using OralExamination.Application.Features.Admin.DTOs;
@@ -22,10 +23,14 @@ public sealed class UpdateUserStatusCommandHandler
     : IRequestHandler<UpdateUserStatusCommand, Result<AdminUserItemDto>>
 {
     private readonly IApplicationDbContext _context;
+    private readonly ILoginAttemptGuard? _loginAttemptGuard;
 
-    public UpdateUserStatusCommandHandler(IApplicationDbContext context)
+    public UpdateUserStatusCommandHandler(
+        IApplicationDbContext context,
+        ILoginAttemptGuard? loginAttemptGuard = null)
     {
         _context = context;
+        _loginAttemptGuard = loginAttemptGuard;
     }
 
     public async Task<Result<AdminUserItemDto>> Handle(
@@ -49,6 +54,28 @@ public sealed class UpdateUserStatusCommandHandler
         }
 
         var oldActive = user.IsActive;
+        if (oldActive == request.IsActive)
+        {
+            if (request.IsActive)
+            {
+                _loginAttemptGuard?.RecordSuccess(user.Id);
+            }
+
+            return Result<AdminUserItemDto>.Success(new AdminUserItemDto
+            {
+                Id = user.Id,
+                Email = user.Email,
+                FullName = user.FullName,
+                StudentCode = user.StudentCode,
+                Username = user.Username,
+                Role = user.Role,
+                IsActive = user.IsActive,
+                MustChangePassword = user.MustChangePassword,
+                CreatedAt = user.CreatedAt,
+                UpdatedAt = user.UpdatedAt
+            });
+        }
+
         var now = DateTime.UtcNow;
 
         user.IsActive = request.IsActive;
@@ -76,6 +103,11 @@ public sealed class UpdateUserStatusCommandHandler
         });
 
         await _context.SaveChangesAsync(cancellationToken);
+
+        if (request.IsActive)
+        {
+            _loginAttemptGuard?.RecordSuccess(user.Id);
+        }
 
         return Result<AdminUserItemDto>.Success(new AdminUserItemDto
         {

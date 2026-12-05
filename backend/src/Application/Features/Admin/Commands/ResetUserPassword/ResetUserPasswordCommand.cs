@@ -4,6 +4,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
+using OralExamination.Application.Common.Auth;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
 using OralExamination.Application.Features.Admin.DTOs;
@@ -19,7 +20,8 @@ public sealed record ResetUserPasswordCommand(
 
 public sealed class ResetUserPasswordCommandHandler(
     IApplicationDbContext context,
-    IPasswordHasher passwordHasher)
+    IPasswordHasher passwordHasher,
+    ILoginAttemptGuard? loginAttemptGuard = null)
     : IRequestHandler<ResetUserPasswordCommand, Result<AdminUserItemDto>>
 {
     public async Task<Result<AdminUserItemDto>> Handle(
@@ -89,6 +91,7 @@ public sealed class ResetUserPasswordCommandHandler(
         });
 
         await context.SaveChangesAsync(cancellationToken);
+        loginAttemptGuard?.RecordSuccess(user.Id);
 
         return Result<AdminUserItemDto>.Success(new AdminUserItemDto
         {

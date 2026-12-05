@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { AlertTriangle, Info, LoaderCircle, type LucideIcon } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { lockBodyScroll } from './bodyScrollLock'
@@ -90,6 +91,7 @@ export function ConfirmDialog({
       : 'inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-[#1C4D8D] px-4 text-sm font-semibold text-white transition-colors duration-150 hover:bg-[#0F2854] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] disabled:pointer-events-none disabled:opacity-45 motion-reduce:transition-none'
 
   const pendingRef = useRef(pending)
+  const pointerDownStartedInsideRef = useRef(false)
 
   useLayoutEffect(() => {
     dismissRef.current = onCancel ?? onConfirm
@@ -133,12 +135,21 @@ export function ConfirmDialog({
     }
   }, [previousFocus])
 
-  return (
+  const dialogNode = (
     <div
       className={cn(overlay.scrim, overlay.z.confirm)}
       role="presentation"
       data-space-ignore="true"
+      onMouseDown={(event) => {
+        pointerDownStartedInsideRef.current = event.target !== event.currentTarget
+      }}
+      onPointerDown={(event) => {
+        pointerDownStartedInsideRef.current = event.target !== event.currentTarget
+      }}
       onClick={(event) => {
+        const startedInside = pointerDownStartedInsideRef.current
+        pointerDownStartedInsideRef.current = false
+        if (startedInside) return
         if (event.target === event.currentTarget && !pending) dismissRef.current()
       }}
     >
@@ -233,4 +244,6 @@ export function ConfirmDialog({
       </section>
     </div>
   )
+
+  return typeof document !== 'undefined' ? createPortal(dialogNode, document.body) : dialogNode
 }

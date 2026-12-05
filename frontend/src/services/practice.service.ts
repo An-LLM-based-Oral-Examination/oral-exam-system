@@ -200,8 +200,24 @@ function assertAnswerText(value: string): void {
   }
 }
 
+function optionalDifficulty(record: JsonRecord): PracticeDifficulty | null {
+  const raw = field(record, 'difficulty')
+  if (typeof raw !== 'string') return null
+  const normalized = raw.trim().toLowerCase()
+  return DIFFICULTIES.has(normalized as PracticeDifficulty)
+    ? (normalized as PracticeDifficulty)
+    : null
+}
+
 function normalizeQuestion(payload: unknown): PracticeQuestion {
   const candidate = requireRecord(payload, 'API không trả về câu hỏi luyện tập dạng JSON hợp lệ.')
+  const difficulty = optionalDifficulty(candidate)
+  const cloCode = nullableStringFromKeys(
+    candidate,
+    ['cloCode', 'clo', 'cloName'],
+    'Mã CLO câu hỏi luyện tập không hợp lệ.',
+  )
+  const bloomLevel = nullableString(candidate, 'bloomLevel', 'Mức Bloom câu hỏi không hợp lệ.')
   return {
     questionId: requireGuid(candidate, 'questionId', 'Câu hỏi luyện tập thiếu questionId hợp lệ.'),
     content: requireNonEmptyString(candidate, 'content', 'Câu hỏi luyện tập thiếu nội dung.'),
@@ -211,6 +227,9 @@ function normalizeQuestion(payload: unknown): PracticeQuestion {
       ['imageAlt', 'imageDescription'],
       'Mô tả hình ảnh câu hỏi không hợp lệ.',
     ),
+    ...(difficulty ? { difficulty } : {}),
+    ...(cloCode ? { cloCode } : {}),
+    ...(bloomLevel ? { bloomLevel } : {}),
     rubricCriteria: stringArray(
       candidate,
       'rubricCriteria',
@@ -238,6 +257,17 @@ function normalizeNextQuestion(payload: unknown): NextPracticeQuestion {
   )
   if (questionOrder < 1) return invalidApiResponse('Số thứ tự câu hỏi phải lớn hơn 0.')
 
+  const cloCode = nullableStringFromKeys(
+    candidate,
+    ['cloCode', 'clo', 'cloName'],
+    'Mã CLO câu hỏi tiếp theo không hợp lệ.',
+  )
+  const bloomLevel = nullableString(
+    candidate,
+    'bloomLevel',
+    'Mức Bloom câu hỏi tiếp theo không hợp lệ.',
+  )
+
   return {
     id: requireGuid(candidate, 'id', 'Câu hỏi tiếp theo thiếu id hợp lệ.'),
     content: requireNonEmptyString(candidate, 'content', 'Câu hỏi tiếp theo thiếu nội dung.'),
@@ -248,6 +278,8 @@ function normalizeNextQuestion(payload: unknown): NextPracticeQuestion {
       'Mô tả hình ảnh câu hỏi tiếp theo không hợp lệ.',
     ),
     difficulty: difficulty as PracticeDifficulty,
+    ...(cloCode ? { cloCode } : {}),
+    ...(bloomLevel ? { bloomLevel } : {}),
     questionOrder,
     rubricCriteria: stringArray(
       candidate,

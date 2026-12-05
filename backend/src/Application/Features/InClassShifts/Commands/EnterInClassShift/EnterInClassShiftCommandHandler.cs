@@ -22,7 +22,7 @@ public sealed class EnterInClassShiftCommandHandler(
     IGradingQueueChannel gradingQueue)
     : IRequestHandler<EnterInClassShiftCommand, Result<JoinInClassShiftResponse>>
 {
-    private const int GracePeriodSeconds = 45;
+    private const int GracePeriodSeconds = TotpPasswordHelper.DefaultGracePeriodSeconds;
 
     public async Task<Result<JoinInClassShiftResponse>> Handle(
         EnterInClassShiftCommand request,

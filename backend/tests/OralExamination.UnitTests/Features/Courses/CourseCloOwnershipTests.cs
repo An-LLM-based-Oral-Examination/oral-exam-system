@@ -147,7 +147,7 @@ public class CourseCloOwnershipTests
     [InlineData("practice")]
     [InlineData("exam")]
     [InlineData("slotId")]
-    [InlineData("slotCode")]
+    [InlineData("inClassShift")]
     public async Task Delete_ReferencedClo_IsConflictAndPreservesReferences(string reference)
     {
         await using var db = NewContext();
@@ -159,11 +159,38 @@ public class CourseCloOwnershipTests
         { CourseId = course.Id, CloId = clo.Id, Title = "Question", Content = "Content", Difficulty = "easy" });
         if (reference == "exam") db.ExamQuestions.Add(new ExamQuestion
         { CourseId = course.Id, CloId = clo.Id, Title = "Question", Content = "Content", Difficulty = "easy" });
-        if (reference.StartsWith("slot")) db.ExamStructures.Add(new ExamStructure
+        if (reference == "slotId")
         {
-            CourseId = course.Id, Name = "Structure", SlotDefinitions = reference == "slotId"
-                ? $"[{{\"CloId\":\"{clo.Id}\"}}]" : "[{\"cloCodes\":[\"clo1\"]}]"
-        });
+            var structure = new ExamStructure { CourseId = course.Id, Name = "Structure" };
+            var section = new ExamStructureSection { StructureId = structure.Id, OrderIndex = 1, Title = "Part 1", DurationMinutes = 10 };
+            var slot = new ExamStructureSlot
+            {
+                StructureId = structure.Id,
+                SectionId = section.Id,
+                SlotOrderInSection = 1,
+                GlobalOrderIndex = 1,
+                QuestionTypeId = Guid.NewGuid(),
+                CloId = clo.Id,
+                Difficulty = QuestionDifficulty.Easy,
+                BloomLevel = BloomLevel.Apply,
+                MaxPoints = 10m
+            };
+            db.ExamStructures.Add(structure);
+            db.ExamStructureSections.Add(section);
+            db.ExamStructureSlots.Add(slot);
+        }
+        if (reference == "inClassShift")
+        {
+            db.InClassExamShifts.Add(new InClassExamShift
+            {
+                ClassId = Guid.NewGuid(),
+                LecturerId = Guid.NewGuid(),
+                ShiftName = "Shift",
+                TotpSecretKey = "JBSWY3DPEHPK3PXP",
+                QuestionPoolMode = "SELECTED_CLOS",
+                SelectedCloIdsJson = $"[\"{clo.Id}\"]"
+            });
+        }
         await db.SaveChangesAsync();
         var result = await new DeleteCourseCloCommandHandler(db).Handle(new(course.Id, clo.Id, UserRole.Admin), default);
         result.IsSuccess.Should().BeFalse();
@@ -177,9 +204,26 @@ public class CourseCloOwnershipTests
         await using var db = NewContext();
         var course = NewCourse();
         var clo = NewClo(course);
+        var otherClo = NewClo(course, "CLO10");
+        var structure = new ExamStructure { CourseId = course.Id, Name = "Structure" };
+        var section = new ExamStructureSection { StructureId = structure.Id, OrderIndex = 1, Title = "Part 1", DurationMinutes = 10 };
+        var slot = new ExamStructureSlot
+        {
+            StructureId = structure.Id,
+            SectionId = section.Id,
+            SlotOrderInSection = 1,
+            GlobalOrderIndex = 1,
+            QuestionTypeId = Guid.NewGuid(),
+            CloId = otherClo.Id,
+            Difficulty = QuestionDifficulty.Easy,
+            BloomLevel = BloomLevel.Apply,
+            MaxPoints = 10m
+        };
         db.Courses.Add(course);
-        db.CourseClos.Add(clo);
-        db.ExamStructures.Add(new ExamStructure { CourseId = course.Id, Name = "Structure", SlotDefinitions = "[{\"cloCode\":\"CLO10\"}]" });
+        db.CourseClos.AddRange(clo, otherClo);
+        db.ExamStructures.Add(structure);
+        db.ExamStructureSections.Add(section);
+        db.ExamStructureSlots.Add(slot);
         await db.SaveChangesAsync();
         var result = await new DeleteCourseCloCommandHandler(db).Handle(new(course.Id, clo.Id, UserRole.Admin), default);
         result.IsSuccess.Should().BeTrue();
@@ -290,9 +334,31 @@ public class CourseCloOwnershipTests
     [Fact]
     public void SchemaRepair_CloReferencesNeverUseSetNull()
     {
-        var sql = PostgresSchemaReconciler.GetPreMigrationSql() + PostgresSchemaReconciler.GetPostMigrationSql();
-        sql.Should().Contain("FOREIGN KEY (clo_id) REFERENCES course_clos(id) ON DELETE RESTRICT;");
-        sql.Should().NotContain("FOREIGN KEY (clo_id) REFERENCES course_clos(id) ON DELETE SET NULL;");
+        using var db = NewContext();
+        var cloForeignKeys = db.Model.GetEntityTypes()
+            .SelectMany(entity => entity.GetForeignKeys())
+            .Where(fk => fk.PrincipalEntityType.ClrType == typeof(CourseClo))
+            .ToList();
+
+        cloForeignKeys.Should().HaveCountGreaterOrEqualTo(3);
+        cloForeignKeys.Should().OnlyContain(fk => fk.DeleteBehavior == DeleteBehavior.Restrict,
+            "mọi khóa ngoại trỏ tới course_clos trong EF Model phải dùng Restrict và không bao giờ dùng SetNull");
+
+        var migrationsDir = System.IO.Path.Combine(AppContext.BaseDirectory, "../../../../../src/Infrastructure/Migrations");
+        var baselineFiles = System.IO.Directory.GetFiles(migrationsDir, "*_InitialCleanBaseline.cs");
+        baselineFiles.Should().ContainSingle();
+        var baselineCode = System.IO.File.ReadAllText(baselineFiles[0]);
+
+        var cloFkBlocks = System.Text.RegularExpressions.Regex.Matches(
+            baselineCode,
+            @"table\.ForeignKey\([^;]*?principalTable:\s*""course_clos""[^;]*?\);",
+            System.Text.RegularExpressions.RegexOptions.Singleline);
+        cloFkBlocks.Count.Should().BeGreaterOrEqualTo(3);
+        foreach (System.Text.RegularExpressions.Match match in cloFkBlocks)
+        {
+            match.Value.Should().Contain("ReferentialAction.Restrict");
+            match.Value.Should().NotContain("ReferentialAction.SetNull");
+        }
     }
 
     [Fact]
@@ -301,14 +367,39 @@ public class CourseCloOwnershipTests
         await using var db = NewContext();
         var course = NewCourse();
         var clo = NewClo(course);
+        var structure = new ExamStructure { CourseId = course.Id, Name = "Structure" };
+        var section = new ExamStructureSection { StructureId = structure.Id, OrderIndex = 1, Title = "Part 1", DurationMinutes = 10 };
+        var slot = new ExamStructureSlot
+        {
+            StructureId = structure.Id,
+            SectionId = section.Id,
+            SlotOrderInSection = 1,
+            GlobalOrderIndex = 1,
+            QuestionTypeId = Guid.NewGuid(),
+            CloId = clo.Id,
+            Difficulty = QuestionDifficulty.Easy,
+            BloomLevel = BloomLevel.Apply,
+            MaxPoints = 10m
+        };
         db.Courses.Add(course);
         db.CourseClos.Add(clo);
-        db.ExamStructures.Add(new ExamStructure { CourseId = course.Id, Name = "Structure", SlotDefinitions = "[{\"clo_code\":\"CLO1\"}]" });
+        db.ExamStructures.Add(structure);
+        db.ExamStructureSections.Add(section);
+        db.ExamStructureSlots.Add(slot);
         await db.SaveChangesAsync();
+
+        // v3 3NF: ExamStructureSlot tham chiếu CLO qua khóa ngoại CloId (không còn JSON clo_code),
+        // nên đổi mã CloCode là an toàn trong khi xóa CLO đang được slot tham chiếu vẫn bị chặn CONFLICT: CLO_IN_USE:.
         var result = await new UpdateCourseCloCommandHandler(db).Handle(
             new(course.Id, clo.Id, "RENAMED", "Outcome", BloomLevel.Apply, 1, true, UserRole.Admin), default);
-        result.Error.Should().StartWith("CONFLICT: CLO_IN_USE:");
-        clo.CloCode.Should().Be("CLO1");
+        result.IsSuccess.Should().BeTrue();
+        clo.CloCode.Should().Be("RENAMED");
+        (await db.ExamStructureSlots.SingleAsync(s => s.Id == slot.Id)).CloId.Should().Be(clo.Id);
+
+        var deleteResult = await new DeleteCourseCloCommandHandler(db).Handle(
+            new(course.Id, clo.Id, UserRole.Admin), default);
+        deleteResult.IsSuccess.Should().BeFalse();
+        deleteResult.Error.Should().StartWith("CONFLICT: CLO_IN_USE:");
     }
 
     [Fact]
@@ -316,18 +407,20 @@ public class CourseCloOwnershipTests
     {
         using var db = new OralExamDbContext(new DbContextOptionsBuilder<OralExamDbContext>()
             .UseNpgsql("Host=127.0.0.1;Database=offline_script_only;Username=offline").Options);
-        // The legacy baseline is intentionally not reversible because it repairs a shared
-        // schema. Validate the CLO migration's own Up/Down contract without attempting
-        // to roll that baseline back.
-        const string before = "20261113235959_RepairLegacySchemaBaseline";
-        const string after = "20261114010000_RestrictQuestionCloDeletion";
-        db.Database.GetMigrations().Should().Contain(after);
+        const string baseline = "20261201144056_InitialCleanBaseline";
+        db.Database.GetMigrations().Should().Contain(baseline);
+
         var migrator = db.GetService<IMigrator>();
-        var up = migrator.GenerateScript(before, after);
+        var up = migrator.GenerateScript(Migration.InitialDatabase, baseline);
         up.Should().Contain("FK_practice_questions_course_clos_clo_id");
-        up.Should().Contain("FK_exam_questions_course_clos_clo_id");
+        up.Should().Contain("fk_exam_questions_clo_course");
+        up.Should().Contain("FK_exam_structure_slots_course_clos_clo_id");
         up.Should().Contain("ON DELETE RESTRICT");
-        var down = migrator.GenerateScript(after, before);
-        down.Should().Contain("ON DELETE SET NULL");
+        up.Should().NotMatchRegex(@"(?i)REFERENCES\s+""?course_clos""?\s*\([^)]+\)\s+ON\s+DELETE\s+SET\s+NULL");
+
+        var down = migrator.GenerateScript(baseline, Migration.InitialDatabase);
+        down.Should().MatchRegex(@"(?i)DROP\s+TABLE\s+""?course_clos""?");
+        down.Should().MatchRegex(@"(?i)DROP\s+TABLE\s+""?exam_questions""?");
+        down.Should().MatchRegex(@"(?i)DROP\s+TABLE\s+""?practice_questions""?");
     }
 }

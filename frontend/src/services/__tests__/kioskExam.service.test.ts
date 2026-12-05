@@ -368,6 +368,7 @@ describe('kioskExamService synchronized MF-04 & BYOD contracts', () => {
           'X-Device-Id': 'OES-DEVICE-123456789',
           'X-Kiosk-Session-Token': 'sess-token-xyz',
         },
+        timeout: 60_000,
       },
     )
     expect(post).toHaveBeenNthCalledWith(
@@ -432,6 +433,7 @@ describe('kioskExamService synchronized MF-04 & BYOD contracts', () => {
           'X-Device-Id': 'OES-DEVICE-123456789',
           'X-Kiosk-Session-Token': 'sess-token-xyz',
         },
+        timeout: 60_000,
       },
     )
     expect(put).toHaveBeenNthCalledWith(
@@ -451,6 +453,7 @@ describe('kioskExamService synchronized MF-04 & BYOD contracts', () => {
           'X-Device-Id': 'OES-DEVICE-123456789',
           'X-Kiosk-Session-Token': 'sess-token-xyz',
         },
+        timeout: 60_000,
       },
     )
   })

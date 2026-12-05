@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { ArrowRight, CalendarDays, FileCheck2 } from 'lucide-react'
+import { ArrowRight, CalendarDays, Database, FileCheck2 } from 'lucide-react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { useAuth } from '@/hooks/useAuth'
 import { useSearchInput } from '@/hooks/useSearchInput'
@@ -34,6 +34,8 @@ import type { ExamPreparation } from '@/types/examPreparation.types'
 import type { OfficialExamSession } from '@/types/officialExam.types'
 import type { SemesterOption } from '@/types/class.types'
 import type { ManagedCloCourse } from '@/types/courseClo.types'
+import { CourseBankCurationPanel } from '@/components/official-exams/CourseBankCurationPanel'
+
 const filters = [
   { value: '', label: 'Tất cả', dotClass: 'bg-[#4988C4]' },
   { value: 'REQUESTED', label: 'Chưa cấu hình', dotClass: 'bg-[#d99a10]' },
@@ -41,6 +43,10 @@ const filters = [
   { value: 'READY_FOR_HANDOVER', label: 'Đủ đề bàn giao', dotClass: 'bg-[#16836a]' },
   { value: 'HANDED_OVER', label: 'Đã bàn giao', dotClass: 'bg-[#16836a]' },
 ]
+const examViews = [
+  { id: 'preparations', label: 'Chuẩn bị đề thi', icon: FileCheck2 },
+  { id: 'curation', label: 'Lọc kho kỳ sau', icon: Database },
+] as const
 interface PageData {
   preparations: ExamPreparation[]
   sessions: OfficialExamSession[]
@@ -51,6 +57,7 @@ export function ExamPreparationPage() {
   const { user } = useAuth()
   const allowed = user?.role === 'DepartmentHead'
   const [params, setParams] = useSearchParams()
+  const activeView = params.get('view') === 'curation' ? 'curation' : 'preparations'
   const [now] = useState(Date.now)
   const [revision, setRevision] = useState(0)
   const [result, setResult] = useState<{ revision: number; data?: PageData; error?: string }>()
@@ -62,12 +69,19 @@ export function ExamPreparationPage() {
     next.delete('page')
     setParams(next, { replace: true })
   }
+  function switchView(view: 'preparations' | 'curation') {
+    const next = new URLSearchParams(params)
+    if (view === 'preparations') next.delete('view')
+    else next.set('view', view)
+    next.delete('page')
+    setParams(next, { replace: true })
+  }
   useEffect(() => {
-    if (!allowed) return
+    if (!allowed || activeView !== 'preparations') return
     const controller = new AbortController()
     void Promise.all([
       examPreparationService.list(undefined, controller.signal),
-      officialExamService.getSessions(),
+      officialExamService.getSessions({}, controller.signal),
       classService.listSemesters(),
       courseCloService.getManagedCourses(),
     ])
@@ -79,11 +93,17 @@ export function ExamPreparationPage() {
         if (!controller.signal.aborted) setResult({ revision, error: preparationError(error) })
       })
     return () => controller.abort()
-  }, [allowed, revision])
+  }, [activeView, allowed, revision])
   if (!allowed) return <ExamLoadError message="Bạn không có quyền quản lý chuẩn bị đề thi." />
   const loading = result?.revision !== revision
   const data = result?.data
-  const semesterId = params.get('semester') ?? pickCurrentSemester(data?.semesters ?? [])?.id ?? ''
+  const requestedSemester = params.get('semester')
+  const hasRequestedSemester = Boolean(
+    requestedSemester && data?.semesters.some((s) => s.id === requestedSemester),
+  )
+  const semesterId = hasRequestedSemester
+    ? (requestedSemester ?? '')
+    : (pickCurrentSemester(data?.semesters ?? [])?.id ?? '')
   const courseId = params.get('course') ?? ''
   const status = params.get('status') ?? ''
   const termRows = (data?.preparations ?? []).filter((p) => p.semesterId === semesterId)
@@ -96,12 +116,68 @@ export function ExamPreparationPage() {
   )
   const rows = courseRows.filter((p) => preparationMatches(p, status))
   const pageCount = Math.max(1, Math.ceil(rows.length / 8))
-  const page = Math.min(Math.max(1, Number(params.get('page')) || 1), pageCount)
+  const page = Math.min(Math.max(1, Math.trunc(Number(params.get('page')) || 1)), pageCount)
   const courseOptions = (data?.courses ?? [])
     .filter((c) => termRows.some((p) => p.courseId === c.id))
     .map((c) => ({ value: c.id, label: `${c.code} · ${c.name}` }))
   return (
-    <section className={ds.section}>
+    <div className="min-w-0 space-y-4">
+      <div
+        role="tablist"
+        aria-label="Không gian quản lý đề thi Trưởng bộ môn"
+        className="grid grid-cols-2 gap-1 rounded-[18px] border border-[#9EB7D2] bg-white p-1 shadow-[0_6px_14px_rgba(15,40,84,0.08)] sm:inline-grid sm:w-auto"
+      >
+        {examViews.map((tabItem, tabIndex) => (
+          <button
+            key={tabItem.id}
+            type="button"
+            id={`dh-exam-tab-${tabItem.id}`}
+            role="tab"
+            tabIndex={activeView === tabItem.id ? 0 : -1}
+            aria-selected={activeView === tabItem.id}
+            aria-controls={`dh-exam-panel-${tabItem.id}`}
+            onClick={() => switchView(tabItem.id)}
+            onKeyDown={(event) => {
+              let nextIndex: number | null = null
+              if (event.key === 'ArrowRight') nextIndex = (tabIndex + 1) % examViews.length
+              else if (event.key === 'ArrowLeft')
+                nextIndex = (tabIndex - 1 + examViews.length) % examViews.length
+              else if (event.key === 'Home') nextIndex = 0
+              else if (event.key === 'End') nextIndex = examViews.length - 1
+              if (nextIndex === null) return
+              event.preventDefault()
+              const nextView = examViews[nextIndex].id
+              switchView(nextView)
+              document.getElementById(`dh-exam-tab-${nextView}`)?.focus()
+            }}
+            className={cn(
+              'flex min-h-10 min-w-0 items-center justify-center gap-1.5 rounded-[14px] px-2.5 py-2 text-xs font-bold transition sm:gap-2 sm:px-4 sm:text-sm',
+              activeView === tabItem.id
+                ? 'bg-[#1C4D8D] text-white shadow-[0_8px_18px_rgba(28,77,141,0.24)]'
+                : 'text-[#1E3A5F] hover:bg-[#F4FBFD] hover:text-[#0F2854]',
+            )}
+          >
+            <tabItem.icon className="size-4 shrink-0" aria-hidden="true" />
+            <span>{tabItem.label}</span>
+          </button>
+        ))}
+      </div>
+
+      {activeView === 'curation' ? (
+        <div
+          id="dh-exam-panel-curation"
+          role="tabpanel"
+          aria-labelledby="dh-exam-tab-curation"
+        >
+          <CourseBankCurationPanel courses={data?.courses} />
+        </div>
+      ) : (
+    <section
+      id="dh-exam-panel-preparations"
+      role="tabpanel"
+      aria-labelledby="dh-exam-tab-preparations"
+      className={ds.section}
+    >
       <SectionHeader
         icon={FileCheck2}
         title="Chuẩn bị đề thi"
@@ -120,7 +196,7 @@ export function ExamPreparationPage() {
                 next.delete('page')
                 setParams(next, { replace: true })
               }}
-              className={ds.filterSemester}
+              className="w-44 max-w-full shrink-0"
               menuMinWidth={0}
               disabled={loading}
             />
@@ -129,15 +205,15 @@ export function ExamPreparationPage() {
               value={courseId}
               options={[{ value: '', label: 'Tất cả môn' }, ...courseOptions]}
               onChange={(v) => change('course', v)}
-              className={ds.filterCourse}
+              className="w-56 max-w-full shrink-0"
               menuMinWidth={0}
               wrapOptions
               disabled={loading}
             />
-            <div className={cn('relative', ds.searchControl)}>
+            <div className="relative w-60 max-w-full shrink-0">
               <SearchField
                 aria-label="Tìm kỳ thi"
-                placeholder="Tên kỳ thi, tên hoặc mã môn"
+                placeholder="Tìm kỳ thi, tên hoặc mã môn"
                 value={search.draft}
                 onChange={(e) => search.change(e.target.value)}
                 onKeyDown={search.onKeyDown}
@@ -202,29 +278,29 @@ export function ExamPreparationPage() {
                     <h3 className="mt-2 text-base font-bold wrap-anywhere text-[#0F2854]">
                       {item.title}
                     </h3>
-                    <p className="mt-1 text-sm wrap-anywhere text-[#5b6b84]">
+                    <p className="mt-1 text-sm wrap-anywhere text-[#1E3A5F]">
                       {data?.courses.find((c) => c.id === item.courseId)?.name ?? item.courseCode} ·{' '}
                       {item.semesterCode}
                     </p>
                   </div>
                   <div>
-                    <p className="text-xs text-[#78879a]">Cần chuẩn bị</p>
+                    <p className="text-xs text-[#1E3A5F]">Cần chuẩn bị</p>
                     <p className="mt-1 text-base font-bold text-[#0F2854]">
                       {item.requiredSetCount} bộ đề
                     </p>
                   </div>
                   <div>
-                    <p className="text-xs text-[#78879a]">Hạn bàn giao</p>
+                    <p className="text-xs text-[#1E3A5F]">Hạn bàn giao</p>
                     <p
                       className={cn(
                         'mt-1 text-sm font-semibold',
-                        late ? 'text-[#c2415b]' : 'text-[#0F2854]',
+                        late ? 'text-[#9f1239]' : 'text-[#0F2854]',
                       )}
                     >
                       <CalendarDays className="mr-1 inline size-3.5" />
                       {preparationDate(item.deadline)}
                     </p>
-                    {late && <p className="mt-1 text-xs font-bold text-[#c2415b]">Đã quá hạn</p>}
+                    {late && <p className="mt-1 text-xs font-bold text-[#9f1239]">Đã quá hạn</p>}
                   </div>
                   <div className="min-w-0">
                     <ProgressBar
@@ -232,7 +308,7 @@ export function ExamPreparationPage() {
                       max={Math.max(1, item.requiredSetCount)}
                       aria-label={`Tiến độ ${item.title}`}
                     />
-                    <p className="mt-2 text-xs font-semibold text-[#5b6b84]">
+                    <p className="mt-2 text-xs font-semibold text-[#1E3A5F]">
                       {approved}/{item.requiredSetCount} đề {finished ? 'đã bàn giao' : 'đã duyệt'}
                     </p>
                   </div>
@@ -257,5 +333,7 @@ export function ExamPreparationPage() {
         </>
       )}
     </section>
+      )}
+    </div>
   )
 }

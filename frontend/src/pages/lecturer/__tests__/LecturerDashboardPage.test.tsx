@@ -144,4 +144,18 @@ describe('LecturerDashboardPage (Shared Portal UI)', () => {
     expect(screen.getByText('Xây dựng dịch vụ Web với .NET')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: /Quản lý lớp/ })).toHaveAttribute('href', '/lecturer/classes')
   })
+
+  it('Wave 1B: displays alert error banner with retry instead of false empty state when listMyOfferings fails', async () => {
+    vi.mocked(classService.listMyOfferings).mockRejectedValueOnce(new Error('Lỗi tải môn học'))
+
+    render(
+      <MemoryRouter>
+        <LecturerDashboardPage />
+      </MemoryRouter>,
+    )
+
+    expect(await screen.findByRole('alert')).toBeInTheDocument()
+    expect(screen.getAllByRole('button', { name: /Thử lại/i }).length).toBeGreaterThanOrEqual(1)
+    expect(screen.queryByText('Chưa có môn được phân công')).toBeNull()
+  })
 })

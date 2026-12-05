@@ -35,12 +35,12 @@ public class Task09OfficialAuthorizationTests
         OralExamDbContext context, User actor, Guid? programOwner = null, Guid? legacyOwner = null)
     {
         var program = new AcademicProgram { Code = "TASK09", Name = "Task09", DepartmentHeadUserId = programOwner };
-        var course = new Course { Code = "TASK09", Name = "Task09", AcademicProgramId = program.Id, DepartmentHeadUserId = legacyOwner };
+        var course = new Course { Code = "TASK09", Name = "Task09", AcademicProgramId = program.Id, DepartmentHeadUserId = legacyOwner, HasFollowUp = false, MaxFollowUpQuestions = 2 };
         var session = new OfficialExamSession
         {
             CourseId = course.Id, SemesterId = course.SemesterId, ExamAttemptType = OfficialExamAttemptType.RetakeExam,
             Title = "Task09 session", CreatedBy = Guid.NewGuid(),
-            ExamDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(1)), HasFollowUp = false, MaxFollowUpQuestions = 2
+            ExamDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(1))
         };
         var shift = new RealExamSessionShift
         {
@@ -121,24 +121,58 @@ public class Task09OfficialAuthorizationTests
         var actor = Actor(role);
         var (course, session, shift) = await Seed(context, actor);
         var student = Actor(UserRole.Student);
+        var structure = new ExamStructure
+        {
+            Id = session.ExamStructureId ?? Guid.NewGuid(),
+            CourseId = course.Id,
+            Name = "Task09 Publish Struct",
+            StructureKind = ExamStructureKind.Official,
+            TotalQuestions = 1,
+            DurationMinutes = 30,
+            IsActive = true
+        };
+        session.ExamStructureId = structure.Id;
         var examSet = new ExamSet
         {
             Id = Guid.NewGuid(),
             CourseId = course.Id,
-            StructureId = session.ExamStructureId ?? Guid.NewGuid(),
-            SessionId = session.Id,
+            StructureId = structure.Id,
             SetCode = "TASK09-PUB-01",
-            Status = ExamSetStatus.HandedOver,
+            Status = ExamSetStatus.Official,
             IsActive = true
         };
+        var sessionSet = new OfficialExamSessionSet
+        {
+            Id = Guid.NewGuid(),
+            SessionId = session.Id,
+            SemesterId = session.SemesterId,
+            CourseId = course.Id,
+            ExamSetId = examSet.Id,
+            StructureId = structure.Id,
+            SourceType = SessionSetSourceType.FromBank,
+            HandedOverBy = actor.Id,
+            HandedOverAt = DateTime.UtcNow
+        };
+        var candidate = new OfficialExamCandidate
+        {
+            Id = Guid.NewGuid(),
+            SessionId = session.Id,
+            StudentId = student.Id,
+            ImportedBy = actor.Id,
+            ImportedAt = DateTime.UtcNow
+        };
         context.Users.Add(student);
+        context.ExamStructures.Add(structure);
         context.ExamSets.Add(examSet);
+        context.OfficialExamSessionSets.Add(sessionSet);
+        context.OfficialExamCandidates.Add(candidate);
         context.StudentExamTickets.Add(new StudentExamTicket
         {
             Id = Guid.NewGuid(),
             ShiftId = shift.Id,
             StudentId = student.Id,
-            ExamSetId = examSet.Id,
+            CandidateId = candidate.Id,
+            SessionSetId = sessionSet.Id,
             SeatNumber = 1,
             Status = ExamTicketStatus.Scheduled
         });
@@ -208,10 +242,9 @@ public class Task09OfficialAuthorizationTests
         var handedSet = new ExamSet { CourseId = course.Id, StructureId = Guid.NewGuid(), SetCode = "HANDOVER", Status = ExamSetStatus.Official };
         context.Rubrics.Add(approveRubric);
         context.ExamQuestions.Add(approveQuestion);
-        context.ExamSets.AddRange(approveSet, handedSet);
         await context.SaveChangesAsync();
-        await ExamPreparationTestData.AttachAsync(context, approveSet);
-        await ExamPreparationTestData.AttachAsync(context, handedSet);
+        await ExamPreparationTestData.AttachAsync(context, approveSet, persistSet: true);
+        await ExamPreparationTestData.AttachAsync(context, handedSet, persistSet: true);
         var configure = await new ConfigureOfficialExamFollowUpCommandHandler(context, new ConfigureOfficialExamFollowUpCommandValidator())
             .Handle(new(actor.Id, session.Id, true, 3), default);
         var approve = await new ApproveExamSetCommandHandler(context).Handle(new(approveSet.Id, null, actor.Id, role), default);
@@ -219,9 +252,11 @@ public class Task09OfficialAuthorizationTests
         configure.IsSuccess.Should().Be(role == UserRole.DepartmentHead);
         approve.IsSuccess.Should().Be(role == UserRole.DepartmentHead);
         handover.IsSuccess.Should().Be(role == UserRole.DepartmentHead);
-        session.HasFollowUp.Should().Be(role == UserRole.DepartmentHead);
+        course.HasFollowUp.Should().Be(role == UserRole.DepartmentHead);
         approveSet.Status.Should().Be(role == UserRole.DepartmentHead ? ExamSetStatus.Official : ExamSetStatus.SubmittedForReview);
-        handedSet.Status.Should().Be(role == UserRole.DepartmentHead ? ExamSetStatus.HandedOver : ExamSetStatus.Official);
+        handedSet.Status.Should().Be(ExamSetStatus.Official);
+        (await context.OfficialExamSessionSets.AnyAsync(ss => ss.ExamSetId == handedSet.Id && ss.RevokedAt == null))
+            .Should().Be(role == UserRole.DepartmentHead);
     }
 
     [Theory]
@@ -263,10 +298,9 @@ public class Task09OfficialAuthorizationTests
         var handedSet = new ExamSet { CourseId = course.Id, StructureId = Guid.NewGuid(), SetCode = "HANDOVER", Status = ExamSetStatus.Official };
         context.Rubrics.Add(approveRubric);
         context.ExamQuestions.Add(approveQuestion);
-        context.ExamSets.AddRange(approveSet, handedSet);
         await context.SaveChangesAsync();
-        await ExamPreparationTestData.AttachAsync(context, approveSet);
-        await ExamPreparationTestData.AttachAsync(context, handedSet);
+        await ExamPreparationTestData.AttachAsync(context, approveSet, persistSet: true);
+        await ExamPreparationTestData.AttachAsync(context, handedSet, persistSet: true);
         var configure = await new ConfigureOfficialExamFollowUpCommandHandler(context, new ConfigureOfficialExamFollowUpCommandValidator())
             .Handle(new(actor.Id, session.Id, true, 3), default);
         var approve = await new ApproveExamSetCommandHandler(context).Handle(new(approveSet.Id, null, actor.Id, actor.Role), default);
@@ -279,9 +313,11 @@ public class Task09OfficialAuthorizationTests
             configure.Error.Should().Be(OfficialExamErrors.Forbidden);
             approve.Error.Should().Be(OfficialExamErrors.Forbidden);
             handover.Error.Should().Be(OfficialExamErrors.Forbidden);
-            session.HasFollowUp.Should().BeFalse();
+            course.HasFollowUp.Should().BeFalse();
             approveSet.Status.Should().Be(ExamSetStatus.SubmittedForReview);
             handedSet.Status.Should().Be(ExamSetStatus.Official);
+            (await context.OfficialExamSessionSets.AnyAsync(ss => ss.ExamSetId == handedSet.Id && ss.RevokedAt == null))
+                .Should().BeFalse();
         }
     }
 
@@ -385,16 +421,39 @@ public class Task09OfficialAuthorizationTests
         var actor = Actor(role);
         var (course, _, shift) = await Seed(context, actor);
         var student = Actor(UserRole.Student);
-        context.Users.Add(student);
-        context.ExamSets.Add(new ExamSet
+        var structure = new ExamStructure
         {
             Id = Guid.NewGuid(),
             CourseId = course.Id,
-            StructureId = Guid.NewGuid(),
-            SetCode = "TASK09-HANDED-01",
-            Status = ExamSetStatus.HandedOver,
-            SessionId = shift.SessionId,
+            Name = "Task09 Assign Struct",
+            StructureKind = ExamStructureKind.Official,
+            TotalQuestions = 1,
+            DurationMinutes = 30,
             IsActive = true
+        };
+        var examSet = new ExamSet
+        {
+            Id = Guid.NewGuid(),
+            CourseId = course.Id,
+            StructureId = structure.Id,
+            SetCode = "TASK09-HANDED-01",
+            Status = ExamSetStatus.Official,
+            IsActive = true
+        };
+        context.Users.Add(student);
+        context.ExamStructures.Add(structure);
+        context.ExamSets.Add(examSet);
+        context.OfficialExamSessionSets.Add(new OfficialExamSessionSet
+        {
+            Id = Guid.NewGuid(),
+            SessionId = shift.SessionId,
+            SemesterId = course.SemesterId,
+            CourseId = course.Id,
+            ExamSetId = examSet.Id,
+            StructureId = structure.Id,
+            SourceType = SessionSetSourceType.FromBank,
+            HandedOverBy = actor.Id,
+            HandedOverAt = DateTime.UtcNow
         });
         await context.SaveChangesAsync();
         var result = await new AssignExamTicketCommandHandler(context, new AssignExamTicketCommandValidator())

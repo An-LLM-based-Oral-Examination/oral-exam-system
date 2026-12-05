@@ -36,8 +36,8 @@ public sealed class OfficialGradingPersistenceTests(PostgresFixture fixture)
         using var second = CreateDispatcher(services, queue);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
 
-        // The interceptor pauses only the UPDATE: both independent dispatchers have
-        // already read the same candidate before either may acquire its lease.
+        // The interceptor synchronizes both PostgreSQL connections right before executing
+        // the atomic WITH ... FOR UPDATE SKIP LOCKED UPDATE grading_jobs CTE.
         await Task.WhenAll(DispatchAsync(first, timeout.Token), DispatchAsync(second, timeout.Token));
 
         barrier.ConnectionIds.Should().HaveCount(2, "the claim race must use two physical PostgreSQL connections");
@@ -45,7 +45,7 @@ public sealed class OfficialGradingPersistenceTests(PostgresFixture fixture)
         await using var verify = database.CreateContext();
         var job = await verify.GradingJobs.SingleAsync();
         job.Status.Should().Be("processing");
-        job.AttemptCount.Should().Be(1, "the conditional database UPDATE permits only one successful claimant");
+        job.AttemptCount.Should().Be(1, "FOR UPDATE SKIP LOCKED permits only one successful claimant");
         job.LockedUntil.Should().BeAfter(DateTime.UtcNow);
     }
 
@@ -94,8 +94,6 @@ public sealed class OfficialGradingPersistenceTests(PostgresFixture fixture)
             job.LockedUntil = DateTime.UtcNow.AddMinutes(-10);
             job.NextAttemptAt = DateTime.UtcNow.AddMinutes(-20);
         });
-        // This verifies service re-creation against durable state, not an OS-process
-        // crash, PostgreSQL restart, or the external AI worker's idempotency.
         var recoveredQueue = new RecordingOfficialQueue();
         using var freshServices = CreateServices(database);
         using var freshDispatcher = CreateDispatcher(freshServices, recoveredQueue);
@@ -117,7 +115,6 @@ public sealed class OfficialGradingPersistenceTests(PostgresFixture fixture)
         await using var database = await fixture.CreateDatabaseAsync();
         var jobId = await SeedJobAsync(database, job =>
         {
-            // Represents a previous host that stopped after claiming but before completing the job.
             job.Status = "processing";
             job.AttemptCount = 1;
             job.LockedUntil = DateTime.UtcNow.AddMinutes(-10);
@@ -131,7 +128,6 @@ public sealed class OfficialGradingPersistenceTests(PostgresFixture fixture)
         await DispatchAsync(freshDispatcher, CancellationToken.None);
         recoveredQueue.Tasks.Should().ContainSingle();
 
-        // A new worker instance consumes only the task rediscovered from durable PostgreSQL state.
         using var freshWorker = new OfficialExamGradingWorker(
             recoveredQueue,
             freshServices.GetRequiredService<IServiceScopeFactory>(),
@@ -189,8 +185,6 @@ public sealed class OfficialGradingPersistenceTests(PostgresFixture fixture)
 
         if (forceDatabaseFailure)
         {
-            // Extra restrictive test-only constraint injects an actual PostgreSQL
-            // write failure. It never replaces/removes production constraints.
             await database.ExecuteAsync("ALTER TABLE grading_jobs ADD CONSTRAINT ck_it_replay_failure CHECK (status <> 'pending')");
         }
 
@@ -301,12 +295,12 @@ public sealed class OfficialGradingPersistenceTests(PostgresFixture fixture)
         private int _arrivals;
         public ConcurrentDictionary<int, byte> ConnectionIds { get; } = new();
 
-        public override async ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(
-            DbCommand command, CommandEventData eventData, InterceptionResult<int> result,
+        public override async ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
+            DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result,
             CancellationToken cancellationToken = default)
         {
-            if (command.CommandText.TrimStart().StartsWith("UPDATE", StringComparison.OrdinalIgnoreCase)
-                && command.CommandText.Contains("grading_jobs", StringComparison.OrdinalIgnoreCase))
+            if (command.CommandText.Contains("UPDATE grading_jobs", StringComparison.OrdinalIgnoreCase)
+                && command.CommandText.Contains("FOR UPDATE SKIP LOCKED", StringComparison.OrdinalIgnoreCase))
             {
                 ConnectionIds.TryAdd(((NpgsqlConnection)command.Connection!).ProcessID, 0);
                 if (Interlocked.Increment(ref _arrivals) == 2) _bothClaiming.TrySetResult();
