@@ -23,18 +23,18 @@ namespace OralExamination.IntegrationTests.Persistence;
 public sealed class Mf04V4SchemaAndResiliencePostgresTests(PostgresFixture fixture)
 {
     [Fact]
-    public async Task SchemaV4_Has52Tables_PassesReconciler_Has12CompositeFks_AndFillfactor80()
+    public async Task SchemaV4_Has53Tables_PassesReconciler_Has12CompositeFks_AndFillfactor80()
     {
         await using var database = await fixture.CreateDatabaseAsync();
         await using var context = database.CreateContext();
 
-        // 1. Fail-closed PostgresSchemaReconciler PASS trên lược đồ 52 bảng v4.1
+        // 1. Fail-closed PostgresSchemaReconciler PASS trên lược đồ 53 bảng v4.1
         await PostgresSchemaReconciler.VerifyOfficialExamSchemaInvariantsAsync(context);
 
         var conn = context.Database.GetDbConnection();
         await conn.OpenAsync();
 
-        // 2. Đếm chính xác 52 bảng người dùng trong schema public
+        // 2. Đếm chính xác 53 bảng người dùng trong schema public
         await using (var cmd = conn.CreateCommand())
         {
             cmd.CommandText = """
@@ -45,7 +45,7 @@ public sealed class Mf04V4SchemaAndResiliencePostgresTests(PostgresFixture fixtu
                   AND table_name <> '__EFMigrationsHistory';
                 """;
             var tableCount = Convert.ToInt32(await cmd.ExecuteScalarAsync());
-            tableCount.Should().Be(52);
+            tableCount.Should().Be(53);
         }
 
         // 3. Kiểm chứng đủ 12 Composite Foreign Keys đã validated (conkey >= 2 cột)
