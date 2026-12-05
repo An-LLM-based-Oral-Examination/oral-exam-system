@@ -11,6 +11,7 @@ using Microsoft.AspNetCore.Mvc.ModelBinding;
 using OralExamination.Application.Common.Interfaces;
 using API.Common;
 using OralExamination.Application.Features.OfficialExams.Commands.UnlockExamTicketDevice;
+using OralExamination.Application.Features.OfficialExams.Commands.KioskEmergencyExit;
 using OralExamination.Application.Features.OfficialExams.Commands.UpdateExamShift;
 using OralExamination.Application.Features.OfficialExams.Commands.UpdateExamShiftStatus;
 using OralExamination.Application.Features.OfficialExams.Commands.DeleteExamShift;
@@ -56,6 +57,11 @@ using OralExamination.Application.Features.OfficialExams.Queries.GetSessionCandi
 using OralExamination.Domain.Enums;
 
 namespace API.Controllers.v1;
+
+public sealed class IssueKioskEmergencyExitChallengeRequest
+{
+    public string? Reason { get; set; }
+}
 
 /// <summary>
 /// Controller xử lý phân hệ Thi Thật Phòng Lab, Hậu kiểm & Công bố điểm (MF-04).
@@ -1197,6 +1203,30 @@ public class OfficialExamsController : ControllerBase
             new UnlockExamTicketDeviceCommand(actorId.Value, ticketId, request.Reason ?? string.Empty),
             cancellationToken);
 
+        return result.IsSuccess ? Ok(result.Value) : OfficialExamWorkflowProblem(result.Error);
+    }
+
+    [HttpPost("tickets/{ticketId:guid}/emergency-exit-challenges")]
+    [Authorize(Roles = "examination_officer")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    [ProducesResponseType(typeof(IssueKioskEmergencyExitChallengeResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status422UnprocessableEntity)]
+    public async Task<IActionResult> IssueEmergencyExitChallenge(
+        [FromRoute] Guid ticketId,
+        [FromBody] IssueKioskEmergencyExitChallengeRequest? request,
+        CancellationToken cancellationToken = default)
+    {
+        var actorId = GetActorId();
+        if (actorId is null) return Unauthorized();
+        if (request is null)
+            return OfficialExamWorkflowProblem("UNPROCESSABLE: Lý do thoát khẩn cấp không được để trống.");
+
+        var result = await _sender.Send(
+            new IssueKioskEmergencyExitChallengeCommand(actorId.Value, ticketId, request.Reason),
+            cancellationToken);
         return result.IsSuccess ? Ok(result.Value) : OfficialExamWorkflowProblem(result.Error);
     }
 

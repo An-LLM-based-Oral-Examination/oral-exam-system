@@ -29,10 +29,15 @@ public static class DependencyInjection
         var minimumKioskVersion = configuration["KioskSecurity:MinimumSupportedVersion"]?.Trim();
         if (string.IsNullOrWhiteSpace(minimumKioskVersion))
             minimumKioskVersion = OralExamination.Application.Features.OfficialExams.Common.KioskSecurityOptions.DefaultMinimumSupportedVersion;
+        var emergencyExitLifetimeSeconds = configuration.GetValue<int?>("KioskSecurity:EmergencyExitLifetimeSeconds")
+            ?? OralExamination.Application.Features.OfficialExams.Common.KioskSecurityOptions.DefaultEmergencyExitLifetimeSeconds;
+        if (emergencyExitLifetimeSeconds is < 30 or > 300)
+            throw new InvalidOperationException("KioskSecurity:EmergencyExitLifetimeSeconds must be between 30 and 300.");
         services.AddSingleton(new OralExamination.Application.Features.OfficialExams.Common.KioskSecurityOptions
         {
             MinimumSupportedVersion = minimumKioskVersion,
-            EnforceMinimumVersion = true
+            EnforceMinimumVersion = true,
+            EmergencyExitLifetimeSeconds = emergencyExitLifetimeSeconds
         });
         var connectionString = configuration.GetConnectionString("DefaultConnection")
             ?? throw new InvalidOperationException(

@@ -2737,6 +2737,81 @@ namespace OralExamination.Infrastructure.Migrations
                     b.ToTable("in_class_shift_passwords", (string)null);
                 });
 
+            modelBuilder.Entity("OralExamination.Domain.Entities.KioskEmergencyExitChallenge", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<string>("ChallengeHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("challenge_hash");
+
+                    b.Property<DateTime?>("ConsumedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("consumed_at");
+
+                    b.Property<Guid?>("ConsumedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("consumed_by");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<string>("DeviceId")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)")
+                        .HasColumnName("device_id");
+
+                    b.Property<string>("KioskSessionTokenHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("kiosk_session_token_hash");
+
+                    b.Property<DateTime>("ExpiresAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("expires_at");
+
+                    b.Property<Guid>("IssuedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("issued_by");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("reason");
+
+                    b.Property<DateTime?>("RevokedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("revoked_at");
+
+                    b.Property<Guid>("TicketId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("ticket_id");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ChallengeHash")
+                        .IsUnique()
+                        .HasDatabaseName("ux_kiosk_exit_challenges_hash");
+
+                    b.HasIndex("ConsumedBy");
+
+                    b.HasIndex("IssuedBy");
+
+                    b.HasIndex("TicketId", "ExpiresAt")
+                        .HasDatabaseName("ix_kiosk_exit_challenges_ticket_expires");
+
+                    b.ToTable("kiosk_emergency_exit_challenges", (string)null);
+                });
+
             modelBuilder.Entity("OralExamination.Domain.Entities.LecturerAudit", b =>
                 {
                     b.Property<Guid>("Id")
@@ -5487,6 +5562,26 @@ namespace OralExamination.Infrastructure.Migrations
                         .IsRequired();
 
                     b.Navigation("Shift");
+                });
+
+            modelBuilder.Entity("OralExamination.Domain.Entities.KioskEmergencyExitChallenge", b =>
+                {
+                    b.HasOne("OralExamination.Domain.Entities.User", null)
+                        .WithMany()
+                        .HasForeignKey("ConsumedBy")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("OralExamination.Domain.Entities.User", null)
+                        .WithMany()
+                        .HasForeignKey("IssuedBy")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("OralExamination.Domain.Entities.StudentExamTicket", null)
+                        .WithMany()
+                        .HasForeignKey("TicketId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("OralExamination.Domain.Entities.LecturerAudit", b =>

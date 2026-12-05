@@ -20,6 +20,7 @@ public class AdversarialPostgresSchemaReconcilerChallengerTests
 {
     private const string BaselineMigrationId = "20261201144056_InitialCleanBaseline";
     private const string Mf04V4MigrationId = "20261202060757_AddMf04V4MultiArchetypeAndSlotTimers";
+    private const string KioskEmergencyExitMigrationId = "20261204173942_AddKioskEmergencyExitChallenge";
 
     private static readonly string[] RequiredCompositeForeignKeys =
     [
@@ -155,18 +156,19 @@ public class AdversarialPostgresSchemaReconcilerChallengerTests
         using var db = new OralExamDbContext(options);
 
         var migrations = db.Database.GetMigrations().ToList();
-        migrations.Should().Equal(BaselineMigrationId, Mf04V4MigrationId);
+        migrations.Should().Equal(BaselineMigrationId, Mf04V4MigrationId, KioskEmergencyExitMigrationId);
 
         var migrator = db.GetService<IMigrator>();
-        var upSql = migrator.GenerateScript(fromMigration: Migration.InitialDatabase, toMigration: Mf04V4MigrationId);
+        var upSql = migrator.GenerateScript(fromMigration: Migration.InitialDatabase, toMigration: KioskEmergencyExitMigrationId);
         var v4DeltaSql = migrator.GenerateScript(fromMigration: BaselineMigrationId, toMigration: Mf04V4MigrationId);
-        var downSql = migrator.GenerateScript(fromMigration: Mf04V4MigrationId, toMigration: Migration.InitialDatabase);
+        var downSql = migrator.GenerateScript(fromMigration: KioskEmergencyExitMigrationId, toMigration: Migration.InitialDatabase);
 
         upSql.Should().Contain("CREATE TABLE course_question_types");
         upSql.Should().Contain("CREATE TABLE official_exam_session_sets");
         upSql.Should().Contain("CREATE TABLE ticket_section_states");
         upSql.Should().Contain("CREATE TABLE exam_question_items");
         upSql.Should().Contain("CREATE TABLE ticket_slot_states");
+        upSql.Should().Contain("CREATE TABLE kiosk_emergency_exit_challenges");
         upSql.Should().Contain("ck_users_role");
         v4DeltaSql.Should().Contain("NULLS NOT DISTINCT");
         v4DeltaSql.Should().Contain("fillfactor=80");
@@ -176,6 +178,7 @@ public class AdversarialPostgresSchemaReconcilerChallengerTests
         downSql.Should().Contain("DROP TABLE official_exam_session_sets");
         downSql.Should().Contain("DROP TABLE ticket_slot_states");
         downSql.Should().Contain("DROP TABLE exam_question_items");
+        downSql.Should().Contain("DROP TABLE kiosk_emergency_exit_challenges");
 
         var postSql = PostgresSchemaReconciler.GetPostMigrationSql();
         postSql.Should().NotContain("__EFMigrationsHistory",

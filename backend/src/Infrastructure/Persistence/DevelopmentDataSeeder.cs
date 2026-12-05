@@ -66,6 +66,11 @@ public static partial class DevelopmentDataSeeder
     public static readonly Guid RubricEnt503Id = Guid.Parse("00000000-0000-0000-0000-000000000e16");
 
     public static readonly Guid StructurePrn231Id = Guid.Parse("00000000-0000-0000-0000-000000000018");
+    public static readonly Guid StructurePrn231V41Id = Guid.Parse("00000000-0000-0000-0004-000000000018");
+    public static readonly Guid SectionPrnV41OralId = Guid.Parse("00000000-0000-0000-0004-000000000019");
+    public static readonly Guid SectionPrnV41WritingId = Guid.Parse("00000000-0000-0000-0004-00000000001a");
+    public static readonly Guid SlotPrnV41OralId = Guid.Parse("00000000-0000-0000-0004-00000000001b");
+    public static readonly Guid SlotPrnV41WritingId = Guid.Parse("00000000-0000-0000-0004-00000000001c");
     public static readonly Guid StructureEnt001Id = Guid.Parse("00000000-0000-0000-0000-000000000e91");
     public static readonly Guid StructureEnt104Id = Guid.Parse("00000000-0000-0000-0000-000000000e92");
     public static readonly Guid StructureEnt203Id = Guid.Parse("00000000-0000-0000-0000-000000000e93");
@@ -1467,6 +1472,12 @@ public static partial class DevelopmentDataSeeder
         var prnStandardTypeId = existingQuestionTypes
             .First(t => t.CourseId == prnCourse.Id && (t.Id == QuestionTypePrnStandardId || string.Equals(t.Code, "STANDARD", StringComparison.OrdinalIgnoreCase)))
             .Id;
+        var prnStimulusTypeId = existingQuestionTypes
+            .First(t => t.CourseId == prnCourse.Id && t.Id == QuestionTypePrnStimulusMultiOralId)
+            .Id;
+        var prnWritingTypeId = existingQuestionTypes
+            .First(t => t.CourseId == prnCourse.Id && t.Id == QuestionTypePrnTextWritingId)
+            .Id;
 
         var structures = new List<ExamStructure>
         {
@@ -1485,6 +1496,25 @@ public static partial class DevelopmentDataSeeder
                 DurationMinutes = 20,
                 BloomDistribution = "{}",
                 RequiredSetCount = 4,
+                IsActive = true,
+                CreatedAt = SeedTimestampUtc
+            },
+            new()
+            {
+                Id = StructurePrn231V41Id,
+                CourseId = prnCourse.Id,
+                CreatedBy = creatorId,
+                Name = "Cấu trúc Kiosk V4.1 PRN231 — Oral đa ý và Writing",
+                StructureKind = ExamStructureKind.Official,
+                Version = 2,
+                ParentStructureId = StructurePrn231Id,
+                EasyCount = 0,
+                MediumCount = 1,
+                HardCount = 1,
+                TotalQuestions = 2,
+                DurationMinutes = 20,
+                BloomDistribution = "{}",
+                RequiredSetCount = 1,
                 IsActive = true,
                 CreatedAt = SeedTimestampUtc
             },
@@ -1595,8 +1625,22 @@ public static partial class DevelopmentDataSeeder
         var existingStructures = await context.ExamStructures.ToListAsync(cancellationToken);
         foreach (var structure in structures)
         {
-            var existing = existingStructures.FirstOrDefault(s => s.Id == structure.Id)
-                ?? existingStructures.FirstOrDefault(s => s.CourseId == structure.CourseId && s.StructureKind == ExamStructureKind.Official && s.IsActive);
+            var existing = existingStructures.FirstOrDefault(s => s.Id == structure.Id);
+            if (existing == null && structure.Id != StructurePrn231V41Id)
+            {
+                existing = existingStructures.FirstOrDefault(s => s.CourseId == structure.CourseId
+                    && s.StructureKind == ExamStructureKind.Official
+                    && s.IsActive);
+            }
+            if (existing == null && structure.Id == StructurePrn231V41Id)
+            {
+                var activeParent = existingStructures.Single(s => s.CourseId == structure.CourseId
+                    && s.StructureKind == ExamStructureKind.Official
+                    && s.IsActive);
+                activeParent.IsActive = false;
+                structure.ParentStructureId = activeParent.Id;
+                structure.Version = activeParent.Version + 1;
+            }
             if (existing == null)
             {
                 context.ExamStructures.Add(structure);
@@ -1751,7 +1795,12 @@ public static partial class DevelopmentDataSeeder
         // Seed 2 Phần + 2 Slot (tổng 10.00 điểm, 20 phút) cho Khung đề OFFICIAL PRN231
         var actualPrnStruct = await context.ExamStructures
             .OrderByDescending(s => s.Id == StructurePrn231Id)
-            .FirstAsync(s => s.CourseId == prnCourse.Id && s.StructureKind == ExamStructureKind.Official && s.IsActive, cancellationToken);
+            .FirstAsync(s => s.CourseId == prnCourse.Id
+                && s.StructureKind == ExamStructureKind.Official
+                && s.Id != StructurePrn231V41Id,
+                cancellationToken);
+        var actualPrnV41Struct = await context.ExamStructures
+            .FirstAsync(s => s.Id == StructurePrn231V41Id, cancellationToken);
 
         if (!await context.ExamStructureSections.AnyAsync(s => s.StructureId == actualPrnStruct.Id, cancellationToken))
         {
@@ -1806,6 +1855,72 @@ public static partial class DevelopmentDataSeeder
                     TranscriptBufferSeconds = null,
                     HasFollowUp = true,
                     MaxFollowUpQuestions = 2
+                });
+            await context.SaveChangesAsync(cancellationToken);
+        }
+
+        if (!await context.ExamStructureSections.AnyAsync(s => s.StructureId == actualPrnV41Struct.Id, cancellationToken))
+        {
+            var oralSection = new ExamStructureSection
+            {
+                Id = SectionPrnV41OralId,
+                StructureId = actualPrnV41Struct.Id,
+                OrderIndex = 1,
+                Title = "Phần 1: Phân tích ngữ liệu",
+                Description = "Nghe ngữ liệu và trả lời lần lượt ba câu hỏi con.",
+                DurationMinutes = 12,
+                HasStrictSlotTimers = true
+            };
+            var writingSection = new ExamStructureSection
+            {
+                Id = SectionPrnV41WritingId,
+                StructureId = actualPrnV41Struct.Id,
+                OrderIndex = 2,
+                Title = "Phần 2: Bài viết kỹ thuật",
+                Description = "Viết và đồng bộ bản nháp trước khi hoàn thành.",
+                DurationMinutes = 8,
+                HasStrictSlotTimers = true
+            };
+            context.ExamStructureSections.AddRange(oralSection, writingSection);
+            context.ExamStructureSlots.AddRange(
+                new ExamStructureSlot
+                {
+                    Id = SlotPrnV41OralId,
+                    SectionId = oralSection.Id,
+                    StructureId = actualPrnV41Struct.Id,
+                    SlotOrderInSection = 1,
+                    GlobalOrderIndex = 1,
+                    QuestionTypeId = prnStimulusTypeId,
+                    Difficulty = QuestionDifficulty.Hard,
+                    BloomLevel = BloomLevel.Analyze,
+                    MaxPoints = 6.00m,
+                    DurationSeconds = 720,
+                    InputMode = ExamInputMode.VoiceWithTranscriptEdit,
+                    TranscriptBufferSeconds = 60,
+                    HasFollowUp = false,
+                    MaxFollowUpQuestions = 0,
+                    MinSubItems = 3,
+                    MaxSubItems = 3,
+                    MaxAudioPlays = 2,
+                    AllowNotepad = true,
+                    KeepStimulusVisible = true
+                },
+                new ExamStructureSlot
+                {
+                    Id = SlotPrnV41WritingId,
+                    SectionId = writingSection.Id,
+                    StructureId = actualPrnV41Struct.Id,
+                    SlotOrderInSection = 1,
+                    GlobalOrderIndex = 2,
+                    QuestionTypeId = prnWritingTypeId,
+                    Difficulty = QuestionDifficulty.Medium,
+                    BloomLevel = BloomLevel.Evaluate,
+                    MaxPoints = 4.00m,
+                    DurationSeconds = 480,
+                    InputMode = ExamInputMode.VoiceWithTranscriptEdit,
+                    GradingMode = SlotGradingMode.TextRubric,
+                    HasFollowUp = false,
+                    MaxFollowUpQuestions = 0
                 });
             await context.SaveChangesAsync(cancellationToken);
         }
@@ -2000,7 +2115,7 @@ public static partial class DevelopmentDataSeeder
             new()
             {
                 Id = ExamSetPrn231Set03Id,
-                StructureId = actualPrnStruct.Id,
+                StructureId = actualPrnV41Struct.Id,
                 CourseId = prnCourse.Id,
                 CreatedBy = LecturerUserId,
                 ApprovedBy = DepartmentHeadUserId,
@@ -4384,7 +4499,7 @@ public static partial class DevelopmentDataSeeder
         var prnSets = await context.ExamSets
             .AsNoTracking()
             .Where(s => s.CourseId == prnCourse.Id && s.IsActive && !s.IsSampleSet)
-            .Select(s => new { s.Id, s.StructureId, s.Status })
+            .Select(s => new { s.Id, s.SetCode, s.StructureId, s.Status })
             .ToListAsync(cancellationToken);
 
         var prnSetIdList = prnSets.Select(s => s.Id).ToList();
@@ -4413,6 +4528,14 @@ public static partial class DevelopmentDataSeeder
         var targetQ2 = targetExamQuestions.First(t => t.Id == q2Id);
         var dbQ1 = await context.ExamQuestions.AsNoTracking().FirstOrDefaultAsync(q => q.Id == q1Id, cancellationToken);
         var dbQ2 = await context.ExamQuestions.AsNoTracking().FirstOrDefaultAsync(q => q.Id == q2Id, cancellationToken);
+        var dbStimulus = await context.ExamQuestions
+            .AsNoTracking()
+            .Include(q => q.Items)
+            .FirstAsync(q => q.Id == ExamQuestionPrnStimulusDemoId, cancellationToken);
+        var dbWriting = await context.ExamQuestions
+            .AsNoTracking()
+            .Include(q => q.Items)
+            .FirstAsync(q => q.Id == ExamQuestionPrnTextWritingDemoId, cancellationToken);
         // Nếu DB cũ đã tồn tại câu hỏi legacy khác môn (ví dụ SWD392 dùng chung GUID ...0404), tuyệt đối không mượn CourseId/metadata của môn đó
         var bankQ1 = dbQ1 is not null && dbQ1.CourseId == prnCourse.Id ? dbQ1 : targetQ1;
         var bankQ2 = dbQ2 is not null && dbQ2.CourseId == prnCourse.Id ? dbQ2 : targetQ2;
@@ -4466,6 +4589,10 @@ public static partial class DevelopmentDataSeeder
                 Content = bankSource.Content,
                 SampleAnswer = bankSource.SampleAnswer,
                 KeyPoints = bankSource.KeyPoints,
+                ImageUrl = bankSource.ImageUrl,
+                ImageDescription = bankSource.ImageDescription,
+                AudioObjectKey = bankSource.AudioObjectKey,
+                AuthoringConfigJson = bankSource.AuthoringConfigJson,
                 Difficulty = bankSource.Difficulty,
                 BloomLevel = bankSource.BloomLevel,
                 ApprovedBy = DepartmentHeadUserId,
@@ -4478,7 +4605,20 @@ public static partial class DevelopmentDataSeeder
                 BankCurationStatus = BankCurationStatus.ExcludedFromBank,
                 IsActive = true,
                 IsDeleted = false,
-                CreatedAt = SeedTimestampUtc
+                CreatedAt = SeedTimestampUtc,
+                Items = bankSource.Items
+                    .OrderBy(item => item.OrderIndex)
+                    .Select(item => new ExamQuestionItem
+                    {
+                        Id = Guid.NewGuid(),
+                        OrderIndex = item.OrderIndex,
+                        PromptText = item.PromptText,
+                        ExpectedAnswer = item.ExpectedAnswer,
+                        ScoringNotes = item.ScoringNotes,
+                        InternalWeight = item.InternalWeight,
+                        PromptTtsAudioKey = item.PromptTtsAudioKey
+                    })
+                    .ToList()
             };
         }
 
@@ -4494,18 +4634,23 @@ public static partial class DevelopmentDataSeeder
                 : [];
             var slot1Id = setSlots.ElementAtOrDefault(0)?.Id;
             var slot2Id = setSlots.ElementAtOrDefault(1)?.Id;
+            var isV41FixtureSet = string.Equals(prnSet.SetCode, "PRN231-SET03", StringComparison.OrdinalIgnoreCase);
+            var firstQuestion = isV41FixtureSet ? dbStimulus : bankQ1;
+            var secondQuestion = isV41FixtureSet ? dbWriting : bankQ2;
+            var firstSourceId = isV41FixtureSet ? ExamQuestionPrnStimulusDemoId : sourceQ1Id;
+            var secondSourceId = isV41FixtureSet ? ExamQuestionPrnTextWritingDemoId : sourceQ2Id;
 
             if (!existingOrderKeys.Contains((prnSet.Id, 1)))
             {
-                var copy1 = CreateSeedPaperCopy(bankQ1, prnSet.StructureId);
+                var copy1 = CreateSeedPaperCopy(firstQuestion, prnSet.StructureId);
                 context.ExamQuestions.Add(copy1);
                 context.ExamSetQuestions.Add(new ExamSetQuestion
                 {
                     Id = Guid.NewGuid(),
                     ExamSetId = prnSet.Id,
                     StructureSlotId = slot1Id,
-                    SourceQuestionId = sourceQ1Id,
-                    IsBankQuestion = sourceQ1Id.HasValue,
+                    SourceQuestionId = firstSourceId,
+                    IsBankQuestion = firstSourceId.HasValue,
                     ExamQuestionId = copy1.Id,
                     ExamQuestion = copy1,
                     OrderIndex = 1
@@ -4514,15 +4659,15 @@ public static partial class DevelopmentDataSeeder
             }
             if (!existingOrderKeys.Contains((prnSet.Id, 2)))
             {
-                var copy2 = CreateSeedPaperCopy(bankQ2, prnSet.StructureId);
+                var copy2 = CreateSeedPaperCopy(secondQuestion, prnSet.StructureId);
                 context.ExamQuestions.Add(copy2);
                 context.ExamSetQuestions.Add(new ExamSetQuestion
                 {
                     Id = Guid.NewGuid(),
                     ExamSetId = prnSet.Id,
                     StructureSlotId = slot2Id,
-                    SourceQuestionId = sourceQ2Id,
-                    IsBankQuestion = sourceQ2Id.HasValue,
+                    SourceQuestionId = secondSourceId,
+                    IsBankQuestion = secondSourceId.HasValue,
                     ExamQuestionId = copy2.Id,
                     ExamQuestion = copy2,
                     OrderIndex = 2
