@@ -297,26 +297,42 @@ public sealed class Mf04V4BlueprintAndAuthoringTests
         listRes.Value!.First(x => x.Id == defaultRes.Value.Id).ArchetypeCode.Should().Be(QuestionArchetype.TextWriting);
     }
 
-    [Fact(DisplayName = "Khung đề thi thật mới chỉ có một Slot trong mỗi Phần")]
-    public async Task OfficialBlueprints_Rejects_MultipleSlotsInOneSection()
+    [Fact(DisplayName = "Khung đề thi thật hỗ trợ 1 Phần chứa nhiều Slot (vị trí câu hỏi) kèm đồng hồ 2 tầng và chuyển giờ dư nội bộ")]
+    public async Task OfficialBlueprints_Allows_MultipleSlotsInOneSection_WithCarryOverAndTotalPoints()
     {
-        var (db, _, head, _, _, _, course, clo, typeOral, _, _, _, _, _) = await SeedBaseAsync();
+        var (db, _, head, _, _, _, course, clo, typeOral, _, typeWriting, _, _, _) = await SeedBaseAsync();
         await using var _ = db;
 
         var request = new SaveOfficialBlueprintRequest
         {
-            Name = "Khung đề không hợp lệ",
+            Name = "Khung đề chuẩn SE 2 Phần 4 Slot",
+            RequiredSetCount = 4,
             Sections =
             [
                 new SaveOfficialBlueprintSectionInput
                 {
                     OrderIndex = 1,
-                    Title = "Phần vấn đáp",
-                    DurationMinutes = 20,
+                    Title = "Phần 1: Lý thuyết nền tảng",
+                    DurationMinutes = 8,
+                    HasStrictSlotTimers = true,
+                    AllowSlotCarryOver = true,
                     Slots =
                     [
-                        new SaveOfficialBlueprintSlotInput { SlotOrderInSection = 1, QuestionTypeId = typeOral.Id, CloId = clo.Id, Difficulty = QuestionDifficulty.Medium, MaxPoints = 5.00m },
-                        new SaveOfficialBlueprintSlotInput { SlotOrderInSection = 2, QuestionTypeId = typeOral.Id, CloId = clo.Id, Difficulty = QuestionDifficulty.Medium, MaxPoints = 5.00m }
+                        new SaveOfficialBlueprintSlotInput { SlotOrderInSection = 1, QuestionTypeId = typeOral.Id, CloId = clo.Id, Difficulty = QuestionDifficulty.Easy, BloomLevel = BloomLevel.Understand, MaxPoints = 2.00m, InputMode = ExamInputMode.VoiceOnly, DurationSeconds = 240 },
+                        new SaveOfficialBlueprintSlotInput { SlotOrderInSection = 2, QuestionTypeId = typeOral.Id, CloId = clo.Id, Difficulty = QuestionDifficulty.Medium, BloomLevel = BloomLevel.Apply, MaxPoints = 2.00m, InputMode = ExamInputMode.VoiceOnly, DurationSeconds = 240 }
+                    ]
+                },
+                new SaveOfficialBlueprintSectionInput
+                {
+                    OrderIndex = 2,
+                    Title = "Phần 2: Tình huống và Tự luận",
+                    DurationMinutes = 12,
+                    HasStrictSlotTimers = false,
+                    AllowSlotCarryOver = false,
+                    Slots =
+                    [
+                        new SaveOfficialBlueprintSlotInput { SlotOrderInSection = 1, QuestionTypeId = typeOral.Id, CloId = clo.Id, Difficulty = QuestionDifficulty.Hard, BloomLevel = BloomLevel.Analyze, MaxPoints = 3.00m, InputMode = ExamInputMode.VoiceOnly, HasFollowUp = true, MaxFollowUpQuestions = 2 },
+                        new SaveOfficialBlueprintSlotInput { SlotOrderInSection = 2, QuestionTypeId = typeWriting.Id, CloId = clo.Id, Difficulty = QuestionDifficulty.Medium, BloomLevel = BloomLevel.Evaluate, MaxPoints = 3.00m, InputMode = ExamInputMode.VoiceOnly }
                     ]
                 }
             ]
@@ -325,9 +341,15 @@ public sealed class Mf04V4BlueprintAndAuthoringTests
         var result = await new SaveOfficialBlueprintCommandHandler(db).Handle(
             new SaveOfficialBlueprintCommand(course.Id, request, head.Id, head.Role), default);
 
-        result.IsSuccess.Should().BeFalse();
-        result.Error.Should().Contain("SECTION_REQUIRES_ONE_SLOT");
-        (await db.ExamStructures.CountAsync()).Should().Be(0);
+        result.IsSuccess.Should().BeTrue(result.Error);
+        result.Value!.Blueprint.TotalQuestions.Should().Be(4);
+        result.Value.Blueprint.DurationMinutes.Should().Be(20);
+        result.Value.Blueprint.Sections.Should().HaveCount(2);
+        result.Value.Blueprint.Sections[0].Slots.Should().HaveCount(2);
+        result.Value.Blueprint.Sections[0].AllowSlotCarryOver.Should().BeTrue();
+        result.Value.Blueprint.Sections[1].Slots.Should().HaveCount(2);
+        result.Value.Blueprint.Sections.SelectMany(s => s.Slots).Select(s => s.GlobalOrderIndex)
+            .Should().Equal(1, 2, 3, 4);
     }
 
     [Fact(DisplayName = "V4-02: OfficialBlueprints kiểm định đủ 10 mã lỗi 422 của Contract v2.0 kèm ProblemDetails errorCode và type")]

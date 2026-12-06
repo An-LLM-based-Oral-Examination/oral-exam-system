@@ -348,7 +348,8 @@ export function SamplePaperCreateDialog({
       title={isEditing ? 'Chỉnh sửa đề mẫu tham khảo' : 'Tạo đề mẫu tham khảo'}
       eyebrow={courseCode}
       icon={FileCheck2}
-      size="lg"
+      size="3xl"
+      maxHeight="max-h-[min(92dvh,900px)]"
       spacing="custom"
       busy={busy}
       onClose={() => {
