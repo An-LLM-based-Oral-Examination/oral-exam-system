@@ -102,6 +102,7 @@ public static class DependencyInjection
                 client => client.Timeout = System.Threading.Timeout.InfiniteTimeSpan)
             .AddHttpMessageHandler(sp => new ExternalDependencyHttpHandler(sp.GetRequiredService<ExternalDependencyResilience>(), ExternalDependency.GoogleTts));
         services.AddSingleton<IStorageService, OralExamination.Infrastructure.Services.CloudflareR2StorageService>();
+        services.AddScoped<IOfficialExamDataResetService, OralExamination.Infrastructure.Services.OfficialExamDataResetService>();
         services.AddSingleton<IInClassGradingCompletionTracker, OralExamination.Infrastructure.Channels.InClassGradingCompletionTracker>();
         services.AddSingleton<IGradingQueueChannel, OralExamination.Infrastructure.Channels.BoundedGradingQueueChannel>();
         services.AddSingleton<IRuntimeMetricsTracker, RuntimeMetricsTracker>();

@@ -32,6 +32,7 @@ import {
 } from '@/components/official-exams/QuestionSubItemsEditor'
 import { QuestionImage } from '@/components/question/QuestionImage'
 import { useAuth } from '@/hooks/useAuth'
+import { canonicalRole } from '@/routes/routeAccess'
 import { ROUTE_PATHS } from '@/routes/routePaths'
 import { courseService } from '@/services/course.service'
 import { courseCloService } from '@/services/courseClo.service'
@@ -190,12 +191,14 @@ export function CreatePracticeQuestionForm({
   onCreated,
 }: CreatePracticeQuestionFormProps) {
   const { user } = useAuth()
+  const isDepartmentHead = canonicalRole(user?.role) === 'DepartmentHead'
   const isDialog = presentation === 'dialog'
   const [mode, setMode] = useState<StudioMode | null>(null)
   const [step, setStep] = useState<1 | 2>(1)
   const [courseId, setCourseId] = useState('')
-  const [usageScope, setUsageScope] = useState<UsageScope>(initialUsageScope)
-  const isExamScope = usageScope === 'exam' || usageScope === 'official_exam'
+  const [usageScope, setUsageScope] = useState<UsageScope>(isDepartmentHead ? 'practice' : initialUsageScope)
+  const effectiveUsageScope: UsageScope = isDepartmentHead ? 'practice' : usageScope
+  const isExamScope = effectiveUsageScope === 'exam' || effectiveUsageScope === 'official_exam'
   const [availableCourses, setAvailableCourses] = useState<Array<{ id: string; code: string; name: string }>>([])
   const [availableClos, setAvailableClos] = useState<CourseClo[]>([])
   const [selectedCloId, setSelectedCloId] = useState('')
@@ -334,6 +337,7 @@ export function CreatePracticeQuestionForm({
   ])
   const [manualErrors, setManualErrors] = useState<ManualFieldErrors>({})
   const [criterionErrors, setCriterionErrors] = useState<CriterionFieldErrors>({})
+  const [collapsedCriteriaIds, setCollapsedCriteriaIds] = useState<Record<string, boolean>>({})
   const [manualNotice, setManualNotice] = useState('')
   const [isSaving, setIsSaving] = useState(false)
   const [savedQuestionId, setSavedQuestionId] = useState('')
@@ -834,7 +838,7 @@ export function CreatePracticeQuestionForm({
         difficulty,
         bloomLevel,
         source: manualSource,
-        usageScope,
+        usageScope: effectiveUsageScope,
         hasFollowUp: false,
         followUpPrompt: null,
         lecturerId: isUuid(user?.id ?? '') ? user?.id : undefined,
@@ -963,7 +967,7 @@ export function CreatePracticeQuestionForm({
         selectedCloCodes: selectedClos.map((clo) => clo.cloCode),
         topics: [],
         numberOfQuestions,
-        usageScope,
+        usageScope: effectiveUsageScope,
         targetBloomLevels,
         difficultyDistribution: {
           easy: easyCount,
@@ -1379,7 +1383,7 @@ export function CreatePracticeQuestionForm({
               }}
               options={[
                 { value: 'practice', label: 'Kho Luyện tập & Thi thử (MF-01/02/05)' },
-                { value: 'exam', label: 'Kho Đề thi thật (MF-04 — bắt buộc chọn Loại câu hỏi)' },
+                ...(!isDepartmentHead ? [{ value: 'exam', label: 'Kho Đề thi thật (MF-04 — bắt buộc chọn Loại câu hỏi)' }] : []),
               ]}
               disabled={dialogBusy || Boolean(editingGeneratedTempId)}
               className="mt-1.5 w-full"
@@ -1915,7 +1919,15 @@ export function CreatePracticeQuestionForm({
                 {criteria.map((criterion, index) => (
                   <div key={criterion.localId} className="relative">
                     <details
-                      open={criterionErrors[criterion.localId] ? true : undefined}
+                      open={Boolean(criterionErrors[criterion.localId]) || !collapsedCriteriaIds[criterion.localId]}
+                      onToggle={(event) => {
+                        const isOpen = (event.currentTarget as HTMLDetailsElement).open
+                        setCollapsedCriteriaIds((current) => {
+                          const nextCollapsed = !isOpen
+                          if (Boolean(current[criterion.localId]) === nextCollapsed) return current
+                          return { ...current, [criterion.localId]: nextCollapsed }
+                        })
+                      }}
                       className="min-w-0 rounded-2xl border border-[#9EB7D2] bg-white p-3.5"
                     >
                       <summary className="cursor-pointer rounded-lg py-1 pr-10 wrap-anywhere text-sm font-semibold text-[#0F2854]">

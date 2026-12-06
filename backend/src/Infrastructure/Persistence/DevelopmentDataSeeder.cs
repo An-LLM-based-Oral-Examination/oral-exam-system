@@ -1613,12 +1613,35 @@ public static partial class DevelopmentDataSeeder
             }
             if (existing == null && structure.Id == StructurePrn231V41Id)
             {
-                var activeParent = existingStructures.Single(s => s.CourseId == structure.CourseId
-                    && s.StructureKind == ExamStructureKind.Official
-                    && s.IsActive);
-                activeParent.IsActive = false;
-                structure.ParentStructureId = activeParent.Id;
-                structure.Version = activeParent.Version + 1;
+                var activeParents = existingStructures
+                    .Where(s => s.CourseId == structure.CourseId
+                        && s.StructureKind == ExamStructureKind.Official
+                        && s.IsActive)
+                    .OrderByDescending(s => s.Version)
+                    .ToList();
+                if (activeParents.Count > 0)
+                {
+                    foreach (var activeParent in activeParents)
+                    {
+                        activeParent.IsActive = false;
+                    }
+
+                    structure.ParentStructureId = activeParents[0].Id;
+                    structure.Version = activeParents[0].Version + 1;
+                }
+                else
+                {
+                    var latestParent = existingStructures
+                        .Where(s => s.CourseId == structure.CourseId
+                            && s.StructureKind == ExamStructureKind.Official)
+                        .OrderByDescending(s => s.Version)
+                        .FirstOrDefault();
+                    if (latestParent != null)
+                    {
+                        structure.ParentStructureId = latestParent.Id;
+                        structure.Version = latestParent.Version + 1;
+                    }
+                }
             }
             if (existing == null)
             {

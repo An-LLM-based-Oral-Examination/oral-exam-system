@@ -58,6 +58,34 @@ vi.mock('@/services/deadLetterQueue.service', () => ({
   },
 }))
 
+const handedOverExamSet = {
+  id: 'set-handed-1',
+  courseId: 'course-1',
+  sessionId: 'session-1',
+  setCode: 'BANK-PRN231-01',
+  title: 'Bộ đề chuẩn 01',
+  status: 'HANDED_OVER',
+  isHandedOver: true,
+  isSampleSet: false,
+  questionCount: 4,
+}
+
+const activeScheduledShift = {
+  id: 'shift-active-1',
+  sessionId: 'session-1',
+  shiftName: 'Ca 1',
+  roomLab: 'LAB-301',
+  startTime: '2099-11-20T08:00:00.000Z',
+  endTime: '2099-11-20T09:30:00.000Z',
+  proctorUserId: 'proctor-1',
+  examinerUserId: 'examiner-1',
+  examinerName: 'Giám khảo 1',
+  proctorName: 'Giám thị 1',
+  status: 'scheduled',
+  isExamPublished: false,
+  maxSeats: 24,
+}
+
 describe('EO Design-System Dialogs (zero window.confirm / window.prompt)', () => {
   beforeEach(() => {
     vi.clearAllMocks()
@@ -95,6 +123,8 @@ describe('EO Design-System Dialogs (zero window.confirm / window.prompt)', () =>
           proctorName: 'Giám thị 1',
           status: 'scheduled',
           isExamPublished: false,
+          assignedTicketsCount: 2,
+          maxSeats: 24,
         },
       ])
       .mockResolvedValue([
@@ -111,9 +141,11 @@ describe('EO Design-System Dialogs (zero window.confirm / window.prompt)', () =>
           proctorName: 'Giám thị 1',
           status: 'scheduled',
           isExamPublished: true,
+          assignedTicketsCount: 2,
+          maxSeats: 24,
         },
       ])
-    vi.mocked(officialExamService.getExamSets).mockResolvedValue([])
+    vi.mocked(officialExamService.getExamSets).mockResolvedValue([handedOverExamSet as never])
     vi.mocked(officialExamService.publishShift).mockResolvedValue({
       success: true,
       shiftId: 'shift-1',
@@ -237,7 +269,7 @@ describe('EO Design-System Dialogs (zero window.confirm / window.prompt)', () =>
         status: 'scheduled',
       },
     ])
-    vi.mocked(officialExamService.getShifts).mockResolvedValue([])
+    vi.mocked(officialExamService.getShifts).mockResolvedValue([activeScheduledShift])
     vi.mocked(officialExamService.getExamSets).mockResolvedValue([])
     vi.mocked(examPreparationService.request).mockResolvedValue({
       id: 'prep-1',
@@ -416,7 +448,9 @@ describe('EO Design-System Dialogs (zero window.confirm / window.prompt)', () =>
         status: 'scheduled',
       },
     ])
-    vi.mocked(officialExamService.getShifts).mockResolvedValue([])
+    vi.mocked(officialExamService.getShifts).mockResolvedValueOnce([
+      { ...activeScheduledShift, maxSeats: 24 },
+    ])
     vi.mocked(officialExamService.getExamSets).mockResolvedValue([])
     vi.mocked(officialExamService.getEnrollmentEstimate).mockResolvedValueOnce({
       sessionId: 'session-1',
@@ -532,7 +566,9 @@ describe('EO Design-System Dialogs (zero window.confirm / window.prompt)', () =>
     expect(await screen.findByLabelText(/Số bộ đề cần chuẩn bị/)).toHaveValue(14)
     secondRender.unmount()
 
-    vi.mocked(officialExamService.getShifts).mockResolvedValueOnce([])
+    vi.mocked(officialExamService.getShifts).mockResolvedValueOnce([
+      { ...activeScheduledShift, maxSeats: 10 },
+    ])
     vi.mocked(officialExamService.getEnrollmentEstimate).mockResolvedValueOnce({
       sessionId: 'session-1',
       courseId: 'course-1',
@@ -557,7 +593,7 @@ describe('EO Design-System Dialogs (zero window.confirm / window.prompt)', () =>
       handedOverExamSetCount: 0,
     })
 
-    render(
+    const thirdRender = render(
       <MemoryRouter initialEntries={['/examination-officer/exams/session-1?step=3']}>
         <Routes>
           <Route
@@ -572,6 +608,28 @@ describe('EO Design-System Dialogs (zero window.confirm / window.prompt)', () =>
       await screen.findByRole('button', { name: /Yêu cầu chuẩn bị đề/i }, { timeout: 3000 }),
     )
     expect(await screen.findByLabelText(/Số bộ đề cần chuẩn bị/)).toHaveValue(10)
+    thirdRender.unmount()
+
+    // Strict Gate Q7: when there are 0 active shifts, the Step 3 request button stays disabled
+    vi.mocked(officialExamService.getShifts).mockResolvedValueOnce([])
+    vi.mocked(officialExamService.getEnrollmentEstimate).mockResolvedValueOnce(null as never)
+    render(
+      <MemoryRouter initialEntries={['/examination-officer/exams/session-1?step=3']}>
+        <Routes>
+          <Route
+            path="/examination-officer/exams/:sessionId"
+            element={<ExaminationOfficerExamDetailPage />}
+          />
+        </Routes>
+      </MemoryRouter>,
+    )
+    const disabledRequestBtn = await screen.findByRole(
+      'button',
+      { name: /Yêu cầu chuẩn bị đề/i },
+      { timeout: 3000 },
+    )
+    expect(disabledRequestBtn).toBeDisabled()
+    expect(disabledRequestBtn).toHaveAttribute('title', expect.stringMatching(/Tạo ít nhất 1 ca thi/i))
   })
 
   it('allows clearing and typing multi-digit roomCountInput in BatchShiftCreatorModal and normalizes [1..50] on blur', async () => {
@@ -697,7 +755,10 @@ describe('EO Design-System Dialogs (zero window.confirm / window.prompt)', () =>
           maxSeats: 24,
         },
       ])
-    vi.mocked(officialExamService.getExamSets).mockResolvedValue([])
+    vi.mocked(officialExamService.getExamSets).mockResolvedValue([
+      handedOverExamSet as never,
+      { ...handedOverExamSet, id: 'set-handed-2', setCode: 'BANK-PRN231-02' } as never,
+    ])
     vi.mocked(officialExamService.distributeShiftTickets).mockResolvedValue({
       shiftId: 'shift-1',
       totalDistributed: 2,
@@ -765,11 +826,9 @@ describe('EO Design-System Dialogs (zero window.confirm / window.prompt)', () =>
     expect(screen.queryByRole('button', { name: 'Phát bộ đề' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Đổi trạng thái' })).not.toBeInTheDocument()
 
-    // Verify Step 5 shows grade publication link directly
-    expect(await screen.findByRole('link', { name: /Công bố điểm/i })).toHaveAttribute(
-      'href',
-      '/examination-officer/grades/shift-1',
-    )
+    // Cancelled shift is not eligible for grade publication -> disabled button (not active link)
+    expect(screen.queryByRole('link', { name: /Công bố điểm/i })).not.toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: /Công bố điểm/i })).toBeDisabled()
   })
 
   it('allows 1-click Bắt đầu ca and Kết thúc ca transitions directly from Step 5', async () => {
@@ -904,6 +963,10 @@ describe('EO Design-System Dialogs (zero window.confirm / window.prompt)', () =>
     )
     expect((await screen.findAllByText('Đã kết thúc')).length).toBeGreaterThan(0)
     expect(screen.queryByRole('button', { name: 'Kết thúc ca' })).not.toBeInTheDocument()
+    expect(await screen.findByRole('link', { name: /Công bố điểm/i })).toHaveAttribute(
+      'href',
+      '/examination-officer/grades/shift-quick-1',
+    )
   })
 
   it('BatchShiftCreatorModal autoFillStaff stays pure under React.StrictMode, reports shortages, and accepts 1..40 seats', async () => {
@@ -1190,22 +1253,25 @@ describe('EO Design-System Dialogs (zero window.confirm / window.prompt)', () =>
     expect(screen.queryByText(/Cảnh báo lệch thời lượng ca thi/i)).not.toBeInTheDocument()
     expect(screen.queryByText(/Ngắn hơn Khung/i)).not.toBeInTheDocument()
 
-    // Step 3 enforces Strict Gate Q7 (treats 0 active shifts as missing shifts)
+    // Step 3 enforces Strict Gate Q7 (treats 0 active shifts as missing shifts & disables request CTA)
     fireEvent.click(screen.getByRole('tab', { name: /Yêu cầu & Nhận đề/i }))
     expect(
       await screen.findByText(/Đợt thi chưa có ca thi hoạt động nào/i),
     ).toBeInTheDocument()
     expect(screen.queryByText(/Số ca đang mở:/i)).not.toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: /Yêu cầu chuẩn bị đề/i }))
-    expect(await screen.findByRole('dialog')).toBeInTheDocument()
-    expect(screen.getByText(/0 ca thi đang mở/i)).toBeInTheDocument()
-    expect(screen.getByText(/0 ca hoạt động/i)).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Hủy' }))
+    const requestBtn = screen.getByRole('button', { name: /Yêu cầu chuẩn bị đề/i })
+    expect(requestBtn).toBeDisabled()
+    expect(requestBtn).toHaveAttribute('title', expect.stringMatching(/Tạo ít nhất 1 ca thi/i))
+    fireEvent.click(requestBtn)
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
 
     // Step 4 keeps auto-allocate disabled because activeShifts.length === 0
     fireEvent.click(screen.getByRole('tab', { name: /Phân bổ & Phát đề/i }))
     expect(screen.getByRole('tab', { name: /Phân bổ & Phát đề/i })).toHaveTextContent('0/0 mở')
+    expect(
+      screen.getByText(/Đang chờ Trưởng Bộ môn bàn giao bộ đề cho đợt thi này/i),
+    ).toBeInTheDocument()
   })
 
   it('uses Math.floor for shift duration mismatch, renders Step 4 short-shift badge, and handles 422 SHIFT_DURATION_SHORTER_THAN_BLUEPRINT on updateShiftStatus', async () => {
@@ -1265,6 +1331,9 @@ describe('EO Design-System Dialogs (zero window.confirm / window.prompt)', () =>
     // Top mismatch banner identifies Ca 1 (29 phút) via Math.floor and Step 4 card renders short-duration badge
     expect(await screen.findByText(/Ca 1 \(29 phút\)/i, {}, { timeout: 3000 })).toBeInTheDocument()
     expect(screen.getByText('Ngắn hơn Khung (30p)')).toBeInTheDocument()
+    // When handedOverCount === 0, Step 4 disables Phát bộ đề and Mở đề thi with prerequisite tooltip
+    expect(screen.getByRole('button', { name: 'Phát bộ đề' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Mở đề thi' })).toBeDisabled()
 
     // Step 5 updateShiftStatus catches 422 SHIFT_DURATION_SHORTER_THAN_BLUEPRINT cleanly inside modal and blocks scheduled->completed FSM jump
     fireEvent.click(screen.getByRole('tab', { name: /Giám sát & Công bố/i }))

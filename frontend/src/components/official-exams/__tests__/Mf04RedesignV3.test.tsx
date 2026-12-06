@@ -334,9 +334,15 @@ describe('MF-04 Redesign v3 — 4-Role Web SPA Contract Verification', () => {
     expect(screen.getByText(/Tổng trọng số: 11\.00 \/ 10\.00 đ/)).toBeInTheDocument()
     expect(saveButton).toBeDisabled()
 
-    // Restore second slot to 5 -> sum 10.00 -> save succeeds and upgrades to v2
+    // Restoring 10.00 points is not enough: legacy sections must be converted to one slot.
     fireEvent.change(pointInputs[1], { target: { value: '5' } })
     expect(saveButton).not.toBeDisabled()
+    fireEvent.click(saveButton)
+    expect(await screen.findByRole('alert')).toHaveTextContent(/Mỗi Phần chỉ được có một vị trí câu hỏi/i)
+    expect(officialBlueprintService.save).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByRole('button', { name: /Xóa vị trí 2 của Phần 1/i }))
+    fireEvent.change(screen.getByLabelText(/Trọng số điểm/i), { target: { value: '10' } })
     fireEvent.click(saveButton)
 
     await waitFor(() =>
@@ -345,20 +351,55 @@ describe('MF-04 Redesign v3 — 4-Role Web SPA Contract Verification', () => {
         expect.objectContaining({
           sections: [
             expect.objectContaining({
-              slots: expect.arrayContaining([
+              slots: [
                 expect.objectContaining({
                   inputMode: 'VoiceOnly',
                   transcriptBufferSeconds: null,
                   hasFollowUp: false,
                   maxFollowUpQuestions: 0,
                 }),
-              ]),
+              ],
             }),
           ],
         }),
       ),
     )
     expect(await screen.findByText(/nâng cấp Khung đề thi thật lên phiên bản v2/i)).toBeInTheDocument()
+  })
+
+  it('creates one question position per section and preserves manually edited points', async () => {
+    vi.mocked(courseQuestionTypeService.list).mockResolvedValue([{
+      id: 'qt-1',
+      courseId: 'course-1',
+      code: 'ORAL',
+      name: 'Vấn đáp',
+      description: null,
+      displayOrder: 1,
+      isActive: true,
+      usageCount: 0,
+      createdBy: 'head-1',
+      createdAt: '2026-12-01T00:00:00Z',
+      updatedAt: '2026-12-01T00:00:00Z',
+    }])
+    vi.mocked(courseCloService.list).mockResolvedValue([])
+    vi.mocked(officialBlueprintService.getActive).mockResolvedValue({ hasBlueprint: false, blueprint: null })
+    vi.mocked(officialBlueprintService.listVersions).mockResolvedValue([])
+
+    render(<OfficialBlueprintEditorPanel courseId="course-1" courseCode="SWP391" />)
+    expect(await screen.findByDisplayValue('10.00')).toBeInTheDocument()
+    expect(screen.getAllByLabelText(/Trọng số điểm/i)).toHaveLength(1)
+
+    fireEvent.click(screen.getByRole('button', { name: /Thêm Phần thi mới/i }))
+    expect(screen.getAllByLabelText(/Trọng số điểm/i)).toHaveLength(2)
+    expect(screen.getAllByDisplayValue('5.00')).toHaveLength(2)
+
+    fireEvent.change(screen.getAllByLabelText(/Trọng số điểm/i)[0], { target: { value: '6' } })
+    fireEvent.click(screen.getByRole('button', { name: /Thêm Phần thi mới/i }))
+    expect(screen.getAllByLabelText(/Trọng số điểm/i)).toHaveLength(3)
+    expect(screen.getAllByDisplayValue('6')).toHaveLength(1)
+    expect(screen.getAllByDisplayValue('5.00')).toHaveLength(1)
+    expect(screen.getAllByDisplayValue('2.50')).toHaveLength(1)
+    expect(screen.getByText(/Tổng trọng số: 13\.50 \/ 10\.00 đ/)).toBeInTheDocument()
   })
 
   it('ExamBankDeliverySelector locks same-semester used sets, shows amber past semester badge, and hands over selected sets', async () => {
@@ -553,13 +594,12 @@ describe('MF-04 Redesign v3 — 4-Role Web SPA Contract Verification', () => {
     expect(screen.queryByText(/Câu hỏi phụ:/i)).toBeNull()
     expect(screen.getByText(/Cảnh báo lệch thời lượng ca thi/i)).toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: /Yêu cầu chuẩn bị đề/i }))
-    const dialog = await screen.findByRole('dialog', { name: /Gửi yêu cầu chuẩn bị đề thi/i })
-    fireEvent.click(within(dialog).getByRole('button', { name: /Gửi yêu cầu cho Trưởng BM/i }))
-
-    expect(
-      await within(dialog).findByText(/chưa có ca thi nào/i),
-    ).toBeInTheDocument()
+    // Strict Gate Q7: disable Yêu cầu chuẩn bị đề early when activeShifts.length === 0
+    const requestPrepBtn = screen.getByRole('button', { name: /Yêu cầu chuẩn bị đề/i })
+    expect(requestPrepBtn).toBeDisabled()
+    expect(requestPrepBtn).toHaveAttribute('title', expect.stringMatching(/tạo ít nhất 1 ca thi/i))
+    expect(screen.getByText(/Đợt thi chưa có ca thi hoạt động nào/i)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Về Bước 2 · Tạo Ca/i })).toBeEnabled()
   })
 
   it('OfficialExamPage renders Multi-Section Stepper, 2 timers, per-question VoiceOnly, and early-next 0đ confirmation modal', async () => {

@@ -19,7 +19,8 @@ public sealed record DistributeShiftTicketsItemDto(
     Guid TicketId,
     string StudentCode,
     int SeatNumber,
-    Guid ExamSetId);
+    Guid ExamSetId,
+    string? ExamCode = null);
 
 public sealed record DistributeShiftTicketsResponse(
     Guid ShiftId,

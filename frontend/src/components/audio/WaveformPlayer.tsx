@@ -361,7 +361,7 @@ export function WaveformPlayer({
         if (!cancelled && mountedRef.current) {
           setWaveform(null)
           setWaveformState('unavailable')
-          if (!responseOk) {
+          if (!responseOk && !(loadError instanceof TypeError)) {
             setAudioUnreachableKey(sourceKey)
           }
         }
@@ -397,6 +397,8 @@ export function WaveformPlayer({
   const handleLoadedMetadata = () => {
     const audio = audioRef.current
     if (!audio) return
+    clearFailedAudioUrl(activeAudioUrl)
+    setAudioUnreachableKey(null)
     audio.playbackRate = playbackRate
     const finiteAudioDuration =
       Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : 0
@@ -521,10 +523,27 @@ export function WaveformPlayer({
               </div>
             </div>
 
+            {!isAudioUnreachable && !hasPlaybackError && (
+              <audio
+                ref={audioRef}
+                className="mb-3 h-10 w-full"
+                controls
+                preload="metadata"
+                src={activeAudioUrl}
+                onLoadedMetadata={handleLoadedMetadata}
+                onPlay={handleAudioPlay}
+                onTimeUpdate={updateProgress}
+                onEnded={() => setProgress(1)}
+                onError={handleAudioError}
+              >
+                Tệp ghi âm hiện không khả dụng trên trình duyệt này.
+              </audio>
+            )}
+
             <div className="rounded-xl border border-[#9EB7D2] bg-white px-3 py-2">
               <canvas
                 ref={canvasRef}
-                className="h-16 w-full"
+                className={waveformState === 'unavailable' ? 'hidden' : 'h-16 w-full'}
                 aria-label="Dạng sóng của bản ghi âm"
                 role="img"
               />
@@ -560,22 +579,6 @@ export function WaveformPlayer({
               </p>
             ) : null}
 
-            {!isAudioUnreachable && !hasPlaybackError && (
-              <audio
-                ref={audioRef}
-                className="mt-3 h-10 w-full"
-                controls
-                preload="metadata"
-                src={activeAudioUrl}
-                onLoadedMetadata={handleLoadedMetadata}
-                onPlay={handleAudioPlay}
-                onTimeUpdate={updateProgress}
-                onEnded={() => setProgress(1)}
-                onError={handleAudioError}
-              >
-                Tệp ghi âm hiện không khả dụng trên trình duyệt này.
-              </audio>
-            )}
           </div>
         ) : (
           <EmptyState
@@ -599,14 +602,14 @@ export function WaveformPlayer({
           />
         )}
 
-        <div className="rounded-xl border border-[#9EB7D2] bg-white px-3 py-2.5">
-          <p className="text-xs font-bold tracking-[0.08em] text-[#1E3A5F] uppercase">
+        <details className="rounded-xl border border-[#9EB7D2] bg-white px-3 py-2.5">
+          <summary className="cursor-pointer text-xs font-bold tracking-[0.08em] text-[#1E3A5F] uppercase">
             Mã xác thực toàn vẹn
-          </p>
+          </summary>
           <p className="mt-1 font-mono text-xs leading-relaxed break-all text-[#1E3A5F]">
             {effectiveHash ?? 'Chưa có mã xác thực toàn vẹn để đối chiếu.'}
           </p>
-        </div>
+        </details>
       </div>
     </section>
   )

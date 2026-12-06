@@ -111,11 +111,13 @@ export function QuestionSubItemsEditor({
           <div className="flex flex-wrap items-center gap-1.5">
             <ListChecks className="size-4 shrink-0 text-[#1C4D8D]" aria-hidden="true" />
             <h4 className="text-xs font-bold tracking-[0.06em] text-[#0F2854] uppercase">
-              Danh sách câu hỏi con ({items.length}/{effectiveMax})
+              Câu con do giảng viên soạn ({items.length}/{effectiveMax})
             </h4>
           </div>
           <p className="mt-0.5 text-xs text-[#1E3A5F]">
-            Dùng chung 1 Barem Rubric gốc (tổng 10.0 đ) của ngữ liệu; mỗi câu con chỉ gồm 4 trường nội dung &amp; điểm nội bộ.
+            Trưởng bộ môn đặt khoảng số câu và điểm tối đa của phần. Bạn chọn số câu thực tế,
+            viết nội dung, đáp án và chia trọng số; hệ thống quy đổi về điểm của phần. Các câu con
+            dùng chung thời gian của phần.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
@@ -129,7 +131,7 @@ export function QuestionSubItemsEditor({
               )}
             >
               {isInCorridor && <Check className="size-3" aria-hidden="true" />}
-              Khung TBM: {effectiveMin}–{effectiveMax} câu con
+              Cho phép {effectiveMin}–{effectiveMax} câu con
             </span>
           )}
           {readOnly ? (
@@ -150,6 +152,12 @@ export function QuestionSubItemsEditor({
           )}
         </div>
       </div>
+
+      {!readOnly && items.length < effectiveMin && (
+        <p className="rounded-lg border border-[#eed39a] bg-[#fff4df] px-3 py-2 text-xs font-semibold text-[#855209]" role="status">
+          Cần thêm {effectiveMin - items.length} câu con để đạt mức tối thiểu của phần.
+        </p>
+      )}
 
       {items.length === 0 ? (
         <p className="rounded-xl border border-dashed border-[#9EB7D2] bg-white px-3 py-3 text-xs text-[#1E3A5F]">
@@ -267,7 +275,7 @@ export function QuestionSubItemsEditor({
 
                   <label className="block min-w-0">
                     <span className={fieldLabelClass(Boolean(weightErr))}>
-                      Điểm nội bộ <span className="text-[#c2415b]">*</span>
+                      Trọng số câu con <span className="text-[#c2415b]">*</span>
                     </span>
                     <input
                       type="number"
@@ -276,7 +284,7 @@ export function QuestionSubItemsEditor({
                       value={weightDisplay}
                       readOnly={readOnly}
                       disabled={disabled || readOnly}
-                      aria-label={`Điểm nội bộ câu con #${idx + 1}`}
+                      aria-label={`Trọng số câu con #${idx + 1}`}
                       aria-invalid={Boolean(weightErr)}
                       onChange={(event) => updateWeight(idx, event.target.value)}
                       className={cn(
@@ -296,12 +304,12 @@ export function QuestionSubItemsEditor({
       {items.length > 0 && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#CBD8E6] bg-white px-3 py-2 text-xs font-semibold text-[#1E3A5F] tabular-nums">
           <span>
-            Tổng điểm nội bộ:{' '}
+            Tổng trọng số:{' '}
             <strong className="font-mono text-[#0F2854]">{totalInternalWeight.toFixed(2)}</strong>
           </span>
           {hasSlotMaxPoints ? (
             <span className={ds.successChip}>
-              Quy đổi chuẩn: {totalScaledPoints.toFixed(2)} / {slotMaxPoints.toFixed(2)} đ
+              Điểm phần sau quy đổi: {totalScaledPoints.toFixed(2)} / {slotMaxPoints.toFixed(2)} đ
             </span>
           ) : (
             <span className="text-[11px] text-[#1E3A5F]">

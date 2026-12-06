@@ -1,12 +1,12 @@
 # Backend — Oral Examination API
 
-API của hệ thống luyện thi và đánh giá vấn đáp (FA26SE166). Solution `.NET 8` theo Clean Architecture 4 tầng, PostgreSQL 16 (**`52` bảng 3NF / `52 DbSet<>`**: nền `38` $\to$ `MF-04 v3` `50` $\to$ `MF-04 v4.1` `52` bảng) qua EF Core 8 Code First, phân quyền **6 vai trò RBAC** (`admin`, `department_head`, `examination_officer`, `lecturer`, `proctor`, `student`), xác thực kép (Google OAuth 2.0 PKCE và tài khoản trường cấp `PBKDF2-SHA256`) kèm JWT & HttpOnly Refresh Session.
+API của hệ thống luyện thi và đánh giá vấn đáp (FA26SE166). Solution `.NET 8` theo Clean Architecture 4 tầng, PostgreSQL 16 (**`53` bảng 3NF / `53 DbSet<>`**: nền `38` $\to$ `MF-04 v3` `50` $\to$ `MF-04 v4.1` `52` $\to$ `#53 kiosk_emergency_exit_challenges`) qua EF Core 8 Code First, phân quyền **6 vai trò RBAC** (`admin`, `department_head`, `examination_officer`, `lecturer`, `proctor`, `student`), xác thực kép (Google Identity Services ID-Token + Nonce và tài khoản trường cấp `PBKDF2-SHA256`) kèm JWT & HttpOnly Refresh Session.
 
 ## Quy mô & Chức năng chính (`33` v1 Controllers · `3` SignalR Hubs · `5` Workers)
 
 | Nhóm | Việc API thực hiện |
 | --- | --- |
-| **Auth & RBAC** | Đăng nhập Google OAuth 2.0 PKCE hoặc tài khoản trường cấp (`username`/`password`, `mustChangePassword`), thu hồi phiên tức thì qua `users.auth_version`, xoay vòng HttpOnly cookie `oes_refresh_session` có khóa tương tranh, Rate Limiting phân nhóm |
+| **Auth & RBAC** | Đăng nhập Google Identity Services (ID-Token + Nonce qua `/auth/google-challenge`) hoặc tài khoản trường cấp (`username`/`password`, `mustChangePassword`), luồng Desktop Kiosk `/auth/kiosk/{password-login,refresh-token}` (`X-Device-Id` + `X-Kiosk-Version` trả `426 KIOSK_UPGRADE_REQUIRED`), thu hồi phiên tức thì qua `users.auth_version`, xoay vòng HttpOnly cookie `oes_refresh_session`, Rate Limiting phân nhóm |
 | **Academic & Classes (R5)** | Chuỗi 4 cấp: Admin tạo Học kỳ & Môn học, gán Trưởng BM (`department_head_user_id`) $\to$ TBM quản lý CLO (`course_clos`, chặn xóa `409`) & phân công GV (`course_lecturers`) $\to$ GV tạo Lớp & mật khẩu (`classes.join_password_hash`) $\to$ SV tự join (`classes/join`, PostgreSQL advisory lock chống vượt sĩ số) |
 | **Practice (MF-01)** | Enrollment Gate (`403`), `Per-Question On-Demand` (Anti-3-Consecutive, follow-up 1–5 khi $4.0 \le \text{Score} \le 8.0$) & `Full-Session Progressive` (3–10 câu, không follow-up), timeout 5p (`410 Gone`), Zero-R2, SignalR `/hubs/practice` |
 | **Mock Exams (MF-02)** | Enrollment Gate (`403`), bốc từ `practice_questions` theo `ExamStructure` (`structureKind = "MOCK"`, `409`), quota ngày GMT+7 theo môn (`max_mock_exams_per_day` $\to$ `429`), đồng hồ server hỗ trợ `pause`/`resume`, Zero-R2 |
@@ -29,14 +29,14 @@ backend/
 ├── OralExamination.sln
 ├── Dockerfile
 ├── src/
-│   ├── Domain/            # 51 tệp Entity (52 lớp 3NF), enums, interfaces
-│   ├── Application/       # Use cases (CQRS MediatR), DTOs, FluentValidation
-│   ├── Infrastructure/    # OralExamDbContext (52 DbSet<>), 2 Migrations, PostgresSchemaReconciler, OneWayLockInterceptor, Gemini, Whisper, R2, PKI
+│   ├── Domain/            # 52 tệp Entity (53 DbSet 3NF), enums, interfaces
+│   ├── Application/       # Use cases (CQRS MediatR), DTOs, FluentValidation, KioskSecurityOptions
+│   ├── Infrastructure/    # OralExamDbContext (53 DbSet<>), 3 Migrations, PostgresSchemaReconciler, OneWayLockInterceptor, Gemini, Whisper, R2, PKI
 │   └── API/               # 33 v1 Controllers, 3 SignalR Hubs, 5 Workers, Middleware, Program.cs
 └── tests/                 # UnitTests, PostgreSQL 16 IntegrationTests, NetArchTest
 ```
 
-Schema nằm ở `Domain/Entities/` và Fluent API trong `Infrastructure/Persistence/OralExamDbContext.cs` (`12` Composite FKs, PG 16 `NULLS NOT DISTINCT`, `WITH (fillfactor = 80)`). Hai active migrations hiện hành tại `Infrastructure/Migrations/`: `20261201144056_InitialCleanBaseline.cs` và `20261202060757_AddMf04V4MultiArchetypeAndSlotTimers.cs`.
+Schema nằm ở `Domain/Entities/` và Fluent API trong `Infrastructure/Persistence/OralExamDbContext.cs` (`12` Composite FKs, PG 16 `NULLS NOT DISTINCT`, `WITH (fillfactor = 80)`). Ba active migrations hiện hành tại `Infrastructure/Migrations/`: `20261201144056_InitialCleanBaseline.cs`, `20261202060757_AddMf04V4MultiArchetypeAndSlotTimers.cs` và `20261204173942_AddKioskEmergencyExitChallenge.cs`.
 
 ## Chạy server
 

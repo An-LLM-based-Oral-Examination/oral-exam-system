@@ -34,17 +34,8 @@ function findNextAvailableSeat(occupiedSeats: ProctorSeatItem[], maxSeats: numbe
   return maxSeats
 }
 
-function isShiftBeforeStart(shift: ExamShift): boolean {
-  const startMs = Date.parse(shift.startTime)
-  return Number.isFinite(startMs) && startMs > Date.now()
-}
-
 function isPreOpenShift(shift: ExamShift): boolean {
-  return (
-    !shift.isExamPublished &&
-    shift.status.trim().toLowerCase() === 'scheduled' &&
-    isShiftBeforeStart(shift)
-  )
+  return !shift.isExamPublished && shift.status.trim().toLowerCase() === 'scheduled'
 }
 
 export function RoomStudentsModal(props: RoomStudentsModalProps) {
@@ -367,7 +358,9 @@ function RoomStudentsModalContent({
           )
         } else if (seat.examSetId && updated.examSetId && updated.examSetId !== seat.examSetId) {
           toast.success(
-            `Đã chuyển ${studentLabel} sang phòng ${targetShift.roomLab} · ghế #${updated.seatNumber} (tự đổi sang bộ đề ${updated.setCode || 'mới'}).`,
+            `Đã chuyển ${studentLabel} sang phòng ${targetShift.roomLab} · ghế #${updated.seatNumber} (${
+              updated.examCode ? `tự đổi sang mã đề ${updated.examCode}` : 'đã cấp mã đề mới'
+            }).`,
           )
         } else {
           toast.success(
@@ -635,6 +628,7 @@ function RoomStudentsModalContent({
                   <th className="px-3.5 py-2.5">Ghế</th>
                   <th className="px-3.5 py-2.5">MSSV</th>
                   <th className="px-3.5 py-2.5">Họ tên</th>
+                  <th className="px-3.5 py-2.5">Mã đề</th>
                   <th className="px-3.5 py-2.5">Trạng thái</th>
                   <th className="px-3.5 py-2.5 text-right">Thao tác</th>
                 </tr>
@@ -679,6 +673,12 @@ function RoomStudentsModalContent({
                         </td>
                         <td className="px-3.5 py-2.5 font-medium text-[#0F2854]">
                           {seat.fullName || 'Chưa cập nhật'}
+                        </td>
+                        <td
+                          className="max-w-[160px] truncate px-3.5 py-2.5 font-mono text-xs font-semibold text-[#1C4D8D]"
+                          title={seat.examCode ?? undefined}
+                        >
+                          {seat.examCode || '—'}
                         </td>
                         <td className="px-3.5 py-2.5">
                           <span className={ticketStatus.chipClass}>{ticketStatus.label}</span>
@@ -727,7 +727,7 @@ function RoomStudentsModalContent({
 
                       {isEditingThisRow ? (
                         <tr className="bg-[#F4FBFD]">
-                          <td colSpan={5} className="px-3.5 py-3">
+                          <td colSpan={6} className="px-3.5 py-3">
                             <form
                               noValidate
                               onSubmit={(event) => void handleSaveTicketEdit(seat, event)}

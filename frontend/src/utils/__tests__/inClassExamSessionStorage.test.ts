@@ -74,10 +74,12 @@ describe('inClassExamSessionStorage M5-1 userId namespacing & legacy purge', () 
     })
     markInClassShiftCompleted('shift-completed-a')
 
-    expect(localStorage.getItem('inClassExam.drafts.v1:student-a')).toContain('Bài làm của SV A')
-    expect(localStorage.getItem('inClassExam.completedShiftIds.v1:student-a')).toContain(
+    expect(sessionStorage.getItem('inClassExam.drafts.v1:student-a')).toContain('Bài làm của SV A')
+    expect(sessionStorage.getItem('inClassExam.completedShiftIds.v1:student-a')).toContain(
       'shift-completed-a',
     )
+    expect(localStorage.getItem('inClassExam.drafts.v1:student-a')).toBeNull()
+    expect(localStorage.getItem('inClassExam.completedShiftIds.v1:student-a')).toBeNull()
 
     // Chuyển sang SV B trên cùng trình duyệt
     loginAs('student-b')
@@ -125,9 +127,10 @@ describe('inClassExamSessionStorage M5-1 userId namespacing & legacy purge', () 
       drafts: { q1: 'Test harness draft' },
       questionIndex: 0,
     })
-    expect(localStorage.getItem('inClassExam.drafts.v1:anonymous')).toContain('Test harness draft')
+    expect(sessionStorage.getItem('inClassExam.drafts.v1:anonymous')).toContain('Test harness draft')
     expect(loadInClassExamDrafts('shift-anon')?.drafts.q1).toBe('Test harness draft')
 
+    localStorage.setItem('inClassExam.drafts.v1:legacy-user', JSON.stringify({}))
     loginAs('student-a')
     saveInClassExamSession({
       shift: buildShift({ id: 'shift-a' }),
@@ -139,6 +142,8 @@ describe('inClassExamSessionStorage M5-1 userId namespacing & legacy purge', () 
 
     authService.clearSession()
     expect(loadInClassExamSession()).toBeNull()
+    expect(sessionStorage.getItem('inClassExam.drafts.v1:anonymous')).toBeNull()
+    expect(localStorage.getItem('inClassExam.drafts.v1:legacy-user')).toBeNull()
 
     clearInClassExamSession()
     expect(sessionStorage.getItem('inClassExam.activeShiftId.v1')).toBeNull()

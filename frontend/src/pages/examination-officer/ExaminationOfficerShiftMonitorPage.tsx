@@ -7,6 +7,8 @@ import {
   FileBarChart2,
   KeyRound,
   Laptop,
+  LoaderCircle,
+  LogOut,
   Play,
   Radio,
   RefreshCw,
@@ -37,6 +39,10 @@ import {
   SuspendTicketDialog,
   type SuspendTicketTarget,
 } from '@/components/examination-officer/SuspendTicketDialog'
+import {
+  EmergencyExitChallengeDialog,
+  type EmergencyExitTarget,
+} from './EmergencyExitChallengeDialog'
 import {
   formatAntiCheatEventLabel,
   formatEoTimeRange,
@@ -146,6 +152,7 @@ export function ExaminationOfficerShiftMonitorPage() {
   const [antiCheatLogs, setAntiCheatLogs] = useState<ExamAntiCheatLog[]>([])
   const [unlockTarget, setUnlockTarget] = useState<UnlockDeviceTarget | null>(null)
   const [suspendTarget, setSuspendTarget] = useState<SuspendTicketTarget | null>(null)
+  const [emergencyExitTarget, setEmergencyExitTarget] = useState<EmergencyExitTarget | null>(null)
   const [seatFilter, setSeatFilter] = useState<SeatFilter>('all')
   const [confirmShiftAction, setConfirmShiftAction] = useState<OfficialShiftStatusValue | null>(null)
   const [statusBusy, setStatusBusy] = useState(false)
@@ -240,6 +247,7 @@ export function ExaminationOfficerShiftMonitorPage() {
         setAntiCheatLogs([])
         setUnlockTarget(null)
         setSuspendTarget(null)
+        setEmergencyExitTarget(null)
         setConfirmShiftAction(null)
         setSeatFilter('all')
         setError('')
@@ -521,6 +529,13 @@ export function ExaminationOfficerShiftMonitorPage() {
                 !seatHardLocked &&
                 !NON_SUSPENDABLE_TICKET_STATUSES.has(statusUpper),
             )
+            const canIssueEmergencyExit = Boolean(
+              isShiftActive &&
+                seat.ticketId &&
+                seat.deviceId &&
+                !seatHardLocked &&
+                !NON_UNLOCKABLE_TICKET_STATUSES.has(statusUpper),
+            )
             const formattedSuspensionReason = formatSuspensionReason(seat.suspensionReason)
 
             return (
@@ -557,8 +572,11 @@ export function ExaminationOfficerShiftMonitorPage() {
                   <p className="mt-0.5 truncate text-xs font-medium text-[#1E3A5F]">
                     {seat.fullName || '—'}
                   </p>
-                  <p className="mt-1 truncate text-[11px] font-semibold text-[#1C4D8D]">
-                    Bộ đề: {seat.setCode || '—'}
+                  <p
+                    className="mt-1 truncate text-[11px] font-semibold text-[#1C4D8D]"
+                    title={seat.examCode ?? undefined}
+                  >
+                    Mã đề: {seat.examCode || '—'}
                   </p>
                   <p
                     className="mt-1 flex items-center gap-1 truncate font-mono text-[11px] font-medium text-[#1E3A5F]"
@@ -577,7 +595,7 @@ export function ExaminationOfficerShiftMonitorPage() {
                   ) : null}
                 </div>
 
-                {canUnlock || canSuspend ? (
+                {canUnlock || canIssueEmergencyExit || canSuspend ? (
                   <div className="mt-2.5 flex flex-col gap-1.5">
                     {canUnlock ? (
                       <button
@@ -595,6 +613,23 @@ export function ExaminationOfficerShiftMonitorPage() {
                         className="inline-flex w-full items-center justify-center gap-1 rounded-lg border border-[#7290B0] bg-white px-2 py-1 text-[11px] font-bold text-[#1C4D8D] transition hover:border-[#1C4D8D] hover:bg-[#e9f4fc]"
                       >
                         <KeyRound className="size-3" /> Mở khóa máy
+                      </button>
+                    ) : null}
+                    {canIssueEmergencyExit ? (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setEmergencyExitTarget({
+                            ticketId: seat.ticketId!,
+                            studentCode: seat.studentCode || seat.studentId || 'Thí sinh',
+                            fullName: seat.fullName,
+                            seatNumber: seat.seatNumber,
+                            deviceId: seat.deviceId,
+                          })
+                        }
+                        className="inline-flex w-full items-center justify-center gap-1 rounded-lg border border-[#d69e2e] bg-white px-2 py-1 text-[11px] font-bold text-[#946200] transition hover:border-[#b7791f] hover:bg-[#fff8e7]"
+                      >
+                        <LogOut className="size-3" /> Cấp mã thoát khẩn cấp
                       </button>
                     ) : null}
                     {canSuspend ? (
@@ -619,7 +654,12 @@ export function ExaminationOfficerShiftMonitorPage() {
               </article>
             )
           })}
-          {!loading && filteredSeats.length === 0 ? (
+          {loading && filteredSeats.length === 0 ? (
+            <div className="col-span-full flex items-center justify-center gap-2 py-8 text-sm font-semibold text-[#1E3A5F]">
+              <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />
+              Đang tải sơ đồ ghế phòng thi…
+            </div>
+          ) : !loading && filteredSeats.length === 0 ? (
             <div className="col-span-full">
               <EmptyState
                 compact
@@ -693,7 +733,12 @@ export function ExaminationOfficerShiftMonitorPage() {
             </tbody>
           </table>
         </div>
-        {!loading && mergedLogs.length === 0 ? (
+        {loading && mergedLogs.length === 0 ? (
+          <div className="flex items-center justify-center gap-2 p-6 text-sm font-semibold text-[#1E3A5F]">
+            <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />
+            Đang tải nhật ký cảnh báo quy chế…
+          </div>
+        ) : !loading && mergedLogs.length === 0 ? (
           <div className="p-5">
             <EmptyState
               compact
@@ -751,7 +796,12 @@ export function ExaminationOfficerShiftMonitorPage() {
             </tbody>
           </table>
         </div>
-        {!loading && evidence.length === 0 ? (
+        {loading && evidence.length === 0 ? (
+          <div className="flex items-center justify-center gap-2 p-6 text-sm font-semibold text-[#1E3A5F]">
+            <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />
+            Đang tải kết quả chấm &amp; hậu kiểm…
+          </div>
+        ) : !loading && evidence.length === 0 ? (
           <div className="p-5">
             <EmptyState
               compact
@@ -781,6 +831,13 @@ export function ExaminationOfficerShiftMonitorPage() {
         target={suspendTarget}
         onClose={() => setSuspendTarget(null)}
         onSuspended={() => void load()}
+      />
+
+      <EmergencyExitChallengeDialog
+        key={emergencyExitTarget?.ticketId ?? 'emergency-exit-closed'}
+        open={Boolean(emergencyExitTarget)}
+        target={emergencyExitTarget}
+        onClose={() => setEmergencyExitTarget(null)}
       />
 
       {confirmShiftAction ? (

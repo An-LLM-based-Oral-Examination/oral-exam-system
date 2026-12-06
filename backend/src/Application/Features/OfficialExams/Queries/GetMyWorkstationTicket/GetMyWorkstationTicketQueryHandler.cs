@@ -78,9 +78,17 @@ public sealed class GetMyWorkstationTicketQueryHandler : IRequestHandler<GetMyWo
         }
 
         var inWindow = openStatus
-            .Where(item => string.Equals(item.Status, ExamTicketStatus.Scheduled, StringComparison.OrdinalIgnoreCase)
-                ? ExamShiftWindow.Contains(item.Shift, request.AtUtc)
-                : ExamShiftWindow.ContainsWithSubmissionGrace(item.Shift, request.AtUtc))
+            .Where(item =>
+            {
+                var hasStartedOnKioskOrBeyond = !string.Equals(item.Status, ExamTicketStatus.Scheduled, StringComparison.OrdinalIgnoreCase)
+                    && (!string.Equals(item.Status, ExamTicketStatus.InProgress, StringComparison.OrdinalIgnoreCase)
+                        || !string.IsNullOrWhiteSpace(item.DeviceId)
+                        || item.DeviceUnlockCount > 0
+                        || item.ExamStartedAt.HasValue);
+                return hasStartedOnKioskOrBeyond
+                    ? ExamShiftWindow.ContainsWithSubmissionGrace(item.Shift, request.AtUtc)
+                    : ExamShiftWindow.Contains(item.Shift, request.AtUtc);
+            })
             .ToList();
         if (inWindow.Count == 0)
         {
@@ -401,6 +409,7 @@ public sealed class GetMyWorkstationTicketQueryHandler : IRequestHandler<GetMyWo
             ActiveSlotRemainingSeconds: activeSlotRemainingSeconds,
             SlotStates: slotStates,
             MediaPreCache: mediaPreCache,
-            SubmittedQuestionItemIds: submittedQuestionItemIds));
+            SubmittedQuestionItemIds: submittedQuestionItemIds,
+            ExamCode: ticket.ExamCode));
     }
 }

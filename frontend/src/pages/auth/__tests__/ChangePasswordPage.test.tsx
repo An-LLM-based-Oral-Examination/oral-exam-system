@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
   navigate: vi.fn(),
   changePassword: vi.fn(),
   logout: vi.fn(),
+  loginMethod: 'password' as 'google' | 'password',
 }))
 
 vi.mock('react-router-dom', () => ({
@@ -19,6 +20,7 @@ vi.mock('@/hooks/useAuth', () => ({
       fullName: 'Nguyen Van A',
       email: 'anv@fpt.edu.vn',
       role: 'Student',
+      loginMethod: mocks.loginMethod,
       mustChangePassword: false,
     },
     changePassword: mocks.changePassword,
@@ -27,7 +29,7 @@ vi.mock('@/hooks/useAuth', () => ({
 }))
 
 vi.mock('@/components/common/toastStore', () => ({
-  toast: { success: vi.fn(), error: vi.fn() },
+  toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() },
 }))
 
 describe('ChangePasswordPage contrast & validation styles', () => {
@@ -48,6 +50,7 @@ describe('ChangePasswordPage contrast & validation styles', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Xác Nhận Đổi Mật Khẩu' }))
 
     for (const input of [currentInput, newInput, confirmInput]) {
+      expect(input).toHaveAttribute('aria-invalid', 'true')
       expect(input.className).toContain('border-[#fda4af]')
       expect(input.className).toContain('bg-[#3b1526]/85')
       expect(input.className).toContain('text-white')
@@ -73,5 +76,17 @@ describe('ChangePasswordPage contrast & validation styles', () => {
 
     const errorMessage = screen.getByText('Vui lòng nhập mật khẩu hiện tại.')
     expect(errorMessage.className).toContain('text-[#9f1239]')
+  })
+
+  it('redirects Google login users away from /change-password', () => {
+    mocks.navigate.mockClear()
+    mocks.loginMethod = 'google'
+    try {
+      const { container } = render(<ChangePasswordPage />)
+      expect(container.firstChild).toBeNull()
+      expect(mocks.navigate).toHaveBeenCalledWith('/student/overview', { replace: true })
+    } finally {
+      mocks.loginMethod = 'password'
+    }
   })
 })

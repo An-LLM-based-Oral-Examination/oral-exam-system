@@ -100,24 +100,63 @@ public sealed class RefreshTokenRetryDiagnosticTests(PostgresFixture fixture)
         (await verify.RefreshTokens.SingleAsync(t => t.UserId == userId)).RevokedAt.Should().BeNull();
     }
 
-    [Fact]
-    public async Task LostCommitAcknowledgement_CurrentCleanupMasksFailureAndLosesReplacementSecret()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task LostCommitAcknowledgement_VerifiesExactRotationAndReturnsReplacementSecret(bool retry)
     {
         await using var database = await fixture.CreateDatabaseAsync();
         var (userId, raw) = await SeedAsync(database);
         var fault = new LostCommitAcknowledgement();
-        await using var context = Context(database, interceptors: [fault]);
+        await using var context = Context(database, retry, fault);
         var issuer = new CountingIssuer();
-        var act = () => WrappedAsync(context, issuer, raw);
-        await act.Should().ThrowAsync<InvalidOperationException>()
-            .WithMessage("*transaction has completed*");
-        issuer.Calls.Should().Be(0);
+        var result = await Handler(context, issuer).Handle(new RefreshTokenCommand(raw), CancellationToken.None);
+        result.IsSuccess.Should().BeTrue(result.Error);
+        issuer.Calls.Should().Be(1);
         fault.Injected.Should().BeTrue();
         await using var verify = database.CreateContext();
         var tokens = await verify.RefreshTokens.Where(t => t.UserId == userId).ToListAsync();
         tokens.Should().HaveCount(2);
         tokens.Count(t => t.IsActive).Should().Be(1);
-        // The DB committed, but the client still has the old secret; raw replacement is not stored.
+        await AssertRotationAsync(database, userId, raw, result.Value.RefreshToken);
+        await using var nextContext = Context(database, retry);
+        var next = await Handler(nextContext, new CountingIssuer()).Handle(
+            new RefreshTokenCommand(result.Value.RefreshToken), CancellationToken.None);
+        next.IsSuccess.Should().BeTrue(next.Error);
+    }
+
+    [Theory]
+    [InlineData("revoked")]
+    [InlineData("auth-version")]
+    [InlineData("replacement-hash")]
+    public async Task LostCommitAcknowledgement_WhenPersistedRotationIsNoLongerValid_DoesNotIssueToken(string invalidation)
+    {
+        await using var database = await fixture.CreateDatabaseAsync();
+        var (userId, raw) = await SeedAsync(database);
+        var fault = new LostCommitAcknowledgement(async () =>
+        {
+            await using var revoke = database.CreateContext();
+            if (invalidation == "auth-version")
+                await revoke.Users.Where(user => user.Id == userId)
+                    .ExecuteUpdateAsync(update => update.SetProperty(user => user.AuthVersion, user => user.AuthVersion + 1));
+            else if (invalidation == "replacement-hash")
+                await revoke.RefreshTokens.Where(token => token.UserId == userId && token.RevokedAt == null)
+                    .ExecuteUpdateAsync(update => update.SetProperty(token => token.TokenHash, new string('f', 64)));
+            else
+                await revoke.RefreshTokens.Where(token => token.UserId == userId && token.RevokedAt == null)
+                    .ExecuteUpdateAsync(update => update.SetProperty(token => token.RevokedAt, DateTime.UtcNow));
+        });
+        await using var context = Context(database, false, fault);
+        var issuer = new CountingIssuer();
+        var act = () => Handler(context, issuer).Handle(new RefreshTokenCommand(raw), CancellationToken.None);
+        var failure = await act.Should().ThrowAsync<Exception>();
+        failure.Which.GetBaseException().Should().BeOfType<TimeoutException>()
+            .Which.Message.Should().Be("diagnostic acknowledgement lost after successful commit");
+        issuer.Calls.Should().Be(0);
+        await using var verify = database.CreateContext();
+        var tokens = await verify.RefreshTokens.Where(token => token.UserId == userId).ToListAsync();
+        if (invalidation == "revoked") tokens.Should().OnlyContain(token => token.RevokedAt.HasValue);
+        else tokens.Count(token => token.IsActive).Should().Be(1);
     }
 
     [Fact]
@@ -279,18 +318,18 @@ public sealed class RefreshTokenRetryDiagnosticTests(PostgresFixture fixture)
         }
     }
 
-    private sealed class LostCommitAcknowledgement : DbTransactionInterceptor
+    private sealed class LostCommitAcknowledgement(Func<Task>? afterCommit = null) : DbTransactionInterceptor
     {
         public bool Injected { get; private set; }
-        public override Task TransactionCommittedAsync(DbTransaction transaction, TransactionEndEventData eventData,
+        public override async Task TransactionCommittedAsync(DbTransaction transaction, TransactionEndEventData eventData,
             CancellationToken cancellationToken = default)
         {
             if (!Injected)
             {
                 Injected = true;
+                if (afterCommit is not null) await afterCommit();
                 throw new TimeoutException("diagnostic acknowledgement lost after successful commit");
             }
-            return Task.CompletedTask;
         }
     }
 

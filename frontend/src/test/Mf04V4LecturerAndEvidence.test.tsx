@@ -559,7 +559,7 @@ describe('MF-04 v4.1 — GV Authoring & Evidence Panel', () => {
     expect(screen.getByLabelText('Câu hỏi con #1')).toHaveAttribute('readonly')
     expect(screen.getByLabelText('Đáp án chuẩn câu con #1')).toBeDisabled()
     expect(screen.getByLabelText('Tiêu chí câu con #1')).toBeDisabled()
-    expect(screen.getByLabelText('Điểm nội bộ câu con #1')).toBeDisabled()
+    expect(screen.getByLabelText('Trọng số câu con #1')).toBeDisabled()
 
     fireEvent.click(screen.getByRole('button', { name: /Nghe thử âm thanh/i }))
     await waitFor(() => {
@@ -607,10 +607,12 @@ describe('MF-04 v4.1 — GV Authoring & Evidence Panel', () => {
 
     // Delete disabled at minItems = 2
     expect(screen.getByRole('button', { name: 'Xóa câu con 1' })).toBeDisabled()
+    expect(screen.getByText(/Trưởng bộ môn đặt khoảng số câu và điểm tối đa của phần/i)).toBeInTheDocument()
+    expect(screen.getByText(/Các câu con dùng chung thời gian của phần/i)).toBeInTheDocument()
     // Realtime scaled points preview: weight 1 & 3 -> 1.00 đ & 3.00 đ out of 4.00 đ
     expect(screen.getByText('→ 1.00 đ')).toBeInTheDocument()
     expect(screen.getByText('→ 3.00 đ')).toBeInTheDocument()
-    expect(screen.getByText(/Quy đổi chuẩn: 4\.00 \/ 4\.00 đ/)).toBeInTheDocument()
+    expect(screen.getByText(/Điểm phần sau quy đổi: 4\.00 \/ 4\.00 đ/)).toBeInTheDocument()
     // Strictly 4 fields per sub-item row, zero per-item timer or rubric inputs
     expect(screen.queryByText(/Thời lượng câu con/i)).not.toBeInTheDocument()
 
@@ -630,6 +632,12 @@ describe('MF-04 v4.1 — GV Authoring & Evidence Panel', () => {
       />,
     )
     expect(screen.getByRole('button', { name: /Thêm câu con \(3\/3\)/i })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Xóa câu con 1' })).not.toBeDisabled()
+
+    rerender(
+      <QuestionSubItemsEditor items={threeItems} minItems={0} maxItems={0} onChange={onChange} />,
+    )
+    expect(screen.getByRole('button', { name: /Thêm câu con \(3\/0\)/i })).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Xóa câu con 1' })).not.toBeDisabled()
 
     // Validation & untouched seeded sub-items check
@@ -795,7 +803,10 @@ describe('MF-04 v4.1 — GV Authoring & Evidence Panel', () => {
       />,
     )
 
-    fireEvent.change(screen.getByLabelText('Mã đề'), { target: { value: 'ENW-V4-01' } })
+    expect(screen.getByLabelText('Mã bộ đề nội bộ')).toHaveTextContent(
+      'Hệ thống cấp mã khi lưu bản nháp',
+    )
+    expect(screen.queryByRole('textbox', { name: 'Mã đề' })).not.toBeInTheDocument()
 
     // Slot 1: STIMULUS_MULTI_ORAL with Audio + 2 sub-items
     fireEvent.change(screen.getByPlaceholderText('Tên ngắn gọn giúp nhận diện câu hỏi'), {
@@ -891,6 +902,9 @@ describe('MF-04 v4.1 — GV Authoring & Evidence Panel', () => {
       expect.objectContaining({
         authoringConfigJson: JSON.stringify({ minWords: 150, maxWords: 300 }),
       }),
+    )
+    expect(examPreparationService.createPaper).toHaveBeenCalledWith(
+      expect.objectContaining({ setCode: '' }),
     )
     expect(onSaved).toHaveBeenCalledTimes(1)
   })

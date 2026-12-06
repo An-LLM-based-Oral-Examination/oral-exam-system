@@ -99,11 +99,21 @@ public sealed class UpdateTicketAttendanceCommandHandler
                 "CONFLICT: Sinh viên đã nộp bài thi, không thể hoàn tác trạng thái điểm danh.");
         }
 
-        if (!request.IsPresent
-            && (!string.IsNullOrWhiteSpace(ticket.DeviceId) || ticket.DeviceUnlockCount > 0))
+        if (!request.IsPresent)
         {
-            return Result<TicketProctorActionResponseDto>.Failure(
-                "CONFLICT: Vé thi đã gắn hoặc từng mở khóa thiết bị BYOD, không thể hoàn tác điểm danh về trạng thái vắng mặt.");
+            var hasClockOrSubmissionArtifacts = !string.IsNullOrWhiteSpace(ticket.DeviceId)
+                || ticket.DeviceUnlockCount > 0
+                || ticket.ExamStartedAt.HasValue
+                || ticket.ExamDeadlineUtc.HasValue
+                || await _context.TicketSectionStates.AsNoTracking().AnyAsync(s => s.TicketId == ticket.Id, cancellationToken)
+                || await _context.TicketSlotStates.AsNoTracking().AnyAsync(s => s.TicketId == ticket.Id, cancellationToken)
+                || await _context.ExamQuestionSubmissions.AsNoTracking().AnyAsync(s => s.TicketId == ticket.Id, cancellationToken);
+
+            if (hasClockOrSubmissionArtifacts)
+            {
+                return Result<TicketProctorActionResponseDto>.Failure(
+                    "CONFLICT: Vé thi đã gắn thiết bị BYOD, đã khởi chạy đồng hồ làm bài hoặc đã phát sinh dữ liệu bài thi, không thể hoàn tác điểm danh về trạng thái vắng mặt.");
+            }
         }
 
         if (request.SeatNumber.HasValue)

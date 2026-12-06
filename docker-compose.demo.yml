@@ -1,0 +1,60 @@
+# Demo 3–5 người, thao tác chủ yếu lần lượt trên VPS 2 vCPU / 4 GB RAM.
+# Áp dụng SAU docker-compose.yml và docker-compose.prod.yml để kế thừa HTTPS,
+# health checks, volume dữ liệu và cấu hình tích hợp hiện có.
+# Tổng trần RAM container: 2816 MiB; cần đo tải thực tế trước buổi bảo vệ.
+
+services:
+  postgres:
+    command: >
+      postgres
+      -c max_connections=80
+      -c shared_buffers=256MB
+      -c effective_cache_size=768MB
+      -c work_mem=4MB
+      -c maintenance_work_mem=64MB
+      -c min_wal_size=256MB
+      -c max_wal_size=1GB
+      -c checkpoint_completion_target=0.9
+      -c wal_buffers=16MB
+    mem_limit: 1024M
+    mem_reservation: 256M
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 1024M
+        reservations:
+          cpus: "0.25"
+          memory: 256M
+
+  web-api:
+    environment:
+      GradingQueue__MaxDegreeOfParallelism: "2"
+      OfficialExamGradingQueue__MaxDegreeOfParallelism: "2"
+      ConnectionStrings__DefaultConnection: "Host=postgres;Port=5432;Database=${POSTGRES_DB};Username=${POSTGRES_USER};Password=${POSTGRES_PASSWORD};Maximum Pool Size=40;Minimum Pool Size=10;Timeout=30"
+    mem_limit: 1536M
+    mem_reservation: 512M
+    deploy:
+      resources:
+        limits:
+          cpus: "1.5"
+          memory: 1536M
+        reservations:
+          cpus: "0.5"
+          memory: 512M
+
+  frontend:
+    volumes: !override
+      - ./frontend/nginx.prod.conf:/etc/nginx/conf.d/default.conf:ro
+      - /opt/oralexam/tls:/etc/letsencrypt:ro
+      - /var/www/certbot:/var/www/certbot:ro
+    mem_limit: 256M
+    mem_reservation: 64M
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256M
+        reservations:
+          cpus: "0.1"
+          memory: 64M

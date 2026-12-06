@@ -652,7 +652,8 @@ public sealed record ExamTicketResponse(
     DateTime? ActiveSlotDeadlineUtc = null,
     int ActiveSlotRemainingSeconds = 0,
     IReadOnlyList<KioskSlotStateDto>? SlotStates = null,
-    IReadOnlyList<KioskMediaPreCacheItemDto>? MediaPreCache = null);
+    IReadOnlyList<KioskMediaPreCacheItemDto>? MediaPreCache = null,
+    string? ExamCode = null);
 
 public sealed class CheckInExamTicketRequest
 {
@@ -788,7 +789,8 @@ public sealed record StudentWorkstationTicketResponse(
     int ActiveSlotRemainingSeconds = 0,
     IReadOnlyList<KioskSlotStateDto>? SlotStates = null,
     IReadOnlyList<KioskMediaPreCacheItemDto>? MediaPreCache = null,
-    IReadOnlyList<Guid>? SubmittedQuestionItemIds = null);
+    IReadOnlyList<Guid>? SubmittedQuestionItemIds = null,
+    string? ExamCode = null);
 
 public sealed record OfficialExamTicketStateResponse(
     Guid TicketId,
@@ -815,7 +817,8 @@ public sealed record OfficialExamTicketStateResponse(
     DateTime? ActiveSlotDeadlineUtc = null,
     int ActiveSlotRemainingSeconds = 0,
     IReadOnlyList<KioskSlotStateDto>? SlotStates = null,
-    IReadOnlyList<Guid>? SubmittedQuestionItemIds = null);
+    IReadOnlyList<Guid>? SubmittedQuestionItemIds = null,
+    string? ExamCode = null);
 
 public sealed record ExamStructureDto(
     Guid Id,

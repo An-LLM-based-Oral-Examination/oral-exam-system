@@ -111,14 +111,28 @@ const MY_STATUS_TABS: Array<{
   },
 ]
 
+const BLOOM_LABELS: Record<string, string> = {
+  Remember: 'Nhớ',
+  Understand: 'Hiểu',
+  Apply: 'Vận dụng',
+  Analyze: 'Phân tích',
+  Evaluate: 'Đánh giá',
+  Create: 'Sáng tạo',
+}
+
+function getBloomLabel(level?: string | null): string {
+  const trimmed = (level ?? '').trim()
+  return BLOOM_LABELS[trimmed] ?? trimmed
+}
+
 const BLOOM_OPTIONS = [
-  { value: '', label: 'Tất cả Bloom' },
-  { value: 'Remember', label: 'Remember' },
-  { value: 'Understand', label: 'Understand' },
-  { value: 'Apply', label: 'Apply' },
-  { value: 'Analyze', label: 'Analyze' },
-  { value: 'Evaluate', label: 'Evaluate' },
-  { value: 'Create', label: 'Create' },
+  { value: '', label: 'Tất cả bậc Bloom' },
+  { value: 'Remember', label: 'Nhớ' },
+  { value: 'Understand', label: 'Hiểu' },
+  { value: 'Apply', label: 'Vận dụng' },
+  { value: 'Analyze', label: 'Phân tích' },
+  { value: 'Evaluate', label: 'Đánh giá' },
+  { value: 'Create', label: 'Sáng tạo' },
 ]
 
 const STATUS_META: Record<QuestionApprovalStatus, { label: string; className: string }> = {
@@ -276,6 +290,7 @@ export function QuestionStudioPage() {
     pageSize: 12,
     usageScope: 'practice',
   })
+  const canCreateInSelectedScope = !canReviewQuestions || filters.usageScope !== 'exam'
   const [courses, setCourses] = useState<Array<{ id: string; code: string; name: string }>>([])
   const [coursesReady, setCoursesReady] = useState(false)
   const [isCreateOpen, setIsCreateOpen] = useState(false)
@@ -1166,7 +1181,7 @@ export function QuestionStudioPage() {
               </p>
             </div>
 
-            {workspace === 'mine' && (
+            {workspace === 'mine' && canCreateInSelectedScope && (
               <button
                 type="button"
                 onClick={() => setIsCreateOpen(true)}
@@ -1399,11 +1414,13 @@ export function QuestionStudioPage() {
                 workspace === 'review'
                   ? 'Hiện chưa có câu hỏi chờ phê duyệt phù hợp với bộ lọc.'
                   : workspace === 'mine'
-                    ? 'Thay đổi bộ lọc hoặc tạo bản nháp đầu tiên cho môn học bạn phụ trách.'
+                    ? canCreateInSelectedScope
+                      ? 'Thay đổi bộ lọc hoặc tạo bản nháp đầu tiên cho môn học bạn phụ trách.'
+                      : 'Câu hỏi thi thật do giảng viên soạn; Trưởng bộ môn xem và duyệt câu hỏi đã gửi.'
                     : 'Chưa có câu hỏi đã duyệt cho môn được phân công với bộ lọc hiện tại.'
               }
               action={
-                workspace === 'mine' ? (
+                workspace === 'mine' && canCreateInSelectedScope ? (
                   <button type="button" onClick={() => setIsCreateOpen(true)} className={ds.primaryButton}>
                     <Plus className="size-4" />
                     Tạo câu hỏi
@@ -1535,7 +1552,7 @@ export function QuestionStudioPage() {
                     </p>
                   </div>
 
-                  <QuestionRowMetrics bloom={question.bloomLevel} score={question.totalRubricScore} />
+                  <QuestionRowMetrics bloom={getBloomLabel(question.bloomLevel)} score={question.totalRubricScore} />
 
                   <button
                     type="button"
@@ -1660,7 +1677,7 @@ export function QuestionStudioPage() {
             selectedQuestion &&
             [
               getDifficultyLabel(selectedQuestion.difficulty),
-              selectedQuestion.bloomLevel,
+              getBloomLabel(selectedQuestion.bloomLevel),
               getSourceLabel(selectedQuestion.source),
               workspace === 'bank' && selectedQuestion.approvedAt
                 ? `Ngày duyệt ${formatDate(selectedQuestion.approvedAt)}`
@@ -1871,7 +1888,7 @@ export function QuestionStudioPage() {
 
       <CreatePracticeQuestionDialog
         open={isCreateOpen}
-        initialUsageScope={filters.usageScope === 'exam' ? 'exam' : 'practice'}
+        initialUsageScope={canCreateInSelectedScope && filters.usageScope === 'exam' ? 'exam' : 'practice'}
         onClose={() => setIsCreateOpen(false)}
         onCreated={() => {
           userSwitchedWorkspaceRef.current = true

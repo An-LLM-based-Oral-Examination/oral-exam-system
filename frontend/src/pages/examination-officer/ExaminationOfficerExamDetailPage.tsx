@@ -163,6 +163,22 @@ function isShiftDurationShorterError(error: unknown): boolean {
   return false
 }
 
+function resolveEffectiveSessionStatus(
+  sessionStatus: string | null | undefined,
+  activeShifts: ReadonlyArray<Pick<ExamShift, 'status'>>,
+): string {
+  const normalized = (sessionStatus ?? '').trim().toLowerCase()
+  if (normalized === 'scheduled' && activeShifts.length > 0) {
+    if (activeShifts.some((shift) => (shift.status ?? '').trim().toLowerCase() === 'in_progress')) {
+      return 'in_progress'
+    }
+    if (activeShifts.every((shift) => (shift.status ?? '').trim().toLowerCase() === 'completed')) {
+      return 'completed'
+    }
+  }
+  return sessionStatus || 'scheduled'
+}
+
 export function ExaminationOfficerExamDetailPage() {
   const { sessionId = '' } = useParams<{ sessionId: string }>()
   return <ExaminationOfficerExamDetailContent key={sessionId} sessionId={sessionId} />
@@ -785,10 +801,15 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
     },
   ]
 
+  const effectiveSessionStatus = useMemo(
+    () => (session ? resolveEffectiveSessionStatus(session.status, activeShifts) : null),
+    [activeShifts, session],
+  )
+
   const sessionStatusHint = session
     ? [
         formatEoDate(session.examDate),
-        getSessionStatusMeta(session.status).label,
+        getSessionStatusMeta(effectiveSessionStatus).label,
         blueprintDurationMinutes ? `Khung đề ${blueprintDurationMinutes} phút` : null,
       ]
         .filter(Boolean)
@@ -1005,21 +1026,21 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
               badge={`${activeShifts.length} phòng · ${stepStats.totalCapacity} ghế`}
               hint="Tạo các ca và phòng thi dựa trên DSSV đã import ở Bước 1 trước khi gửi yêu cầu chuẩn bị đề cho Trưởng Bộ Môn."
               action={
-                <div className="flex flex-wrap gap-2">
+                <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
                   {typeof officialExamService.batchOpenShifts === 'function' ? (
                     <button
                       type="button"
                       onClick={() => setShowBatchShiftModal(true)}
-                      className={ds.primaryButton}
+                      className={cn(ds.primaryButton, 'whitespace-nowrap')}
                     >
-                      <Building2 className="size-4" /> + Tạo Ca / Phòng
+                      <Building2 className="size-4 shrink-0" /> + Tạo Ca / Phòng
                     </button>
                   ) : null}
                   {activeShifts.length > 0 ? (
                     <button
                       type="button"
                       onClick={() => setActiveStep(3)}
-                      className={ds.outlineButton}
+                      className={cn(ds.outlineButton, 'whitespace-nowrap')}
                     >
                       Sang Bước 3 · Yêu cầu đề
                     </button>
@@ -1167,7 +1188,12 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
                   </article>
                 )
               })}
-              {!loading && shifts.length === 0 ? (
+              {loading && shifts.length === 0 ? (
+                <div className="col-span-full flex items-center justify-center gap-2 py-8 text-sm font-semibold text-[#1E3A5F]">
+                  <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />
+                  Đang tải danh sách ca thi &amp; phòng thi…
+                </div>
+              ) : !loading && shifts.length === 0 ? (
                 <div className="col-span-full">
                   <EmptyState
                     compact
@@ -1189,18 +1215,35 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
               badge={`${handedOverCount} bộ đề bàn giao · Gợi ý ${suggestedRequiredSetCount} bộ`}
               hint="Gửi yêu cầu chuẩn bị đề đến Trưởng Bộ môn sau khi đã tạo ca thi (Bước 2) và theo dõi bộ đề được bàn giao."
               action={
-                session &&
-                session.status.toLowerCase() === 'scheduled' &&
-                !preparation &&
-                !preparationLoadError ? (
-                  <button
-                    type="button"
-                    onClick={() => setShowRequestPrepModal(true)}
-                    className={ds.primaryButton}
-                  >
-                    <Send className="size-4" /> Yêu cầu chuẩn bị đề
-                  </button>
-                ) : null
+                <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
+                  {session &&
+                  session.status.toLowerCase() === 'scheduled' &&
+                  !preparation &&
+                  !preparationLoadError ? (
+                    <button
+                      type="button"
+                      disabled={activeShifts.length === 0}
+                      title={
+                        activeShifts.length === 0
+                          ? 'Cần tạo ít nhất 1 ca thi ở Bước 2 trước khi gửi yêu cầu chuẩn bị đề.'
+                          : undefined
+                      }
+                      onClick={() => setShowRequestPrepModal(true)}
+                      className={cn(ds.primaryButton, 'whitespace-nowrap')}
+                    >
+                      <Send className="size-4 shrink-0" /> Yêu cầu chuẩn bị đề
+                    </button>
+                  ) : null}
+                  {handedOverCount > 0 ? (
+                    <button
+                      type="button"
+                      onClick={() => setActiveStep(4)}
+                      className={cn(ds.outlineButton, 'whitespace-nowrap')}
+                    >
+                      Sang Bước 4 · Phân bổ &amp; Phát đề
+                    </button>
+                  ) : null}
+                </div>
               }
             />
             {preparationLoadError ? (
@@ -1281,11 +1324,18 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
               {examSets.map((examSet) => (
                 <article
                   key={examSet.id}
-                  className="rounded-xl border border-[#CBD8E6] bg-[#F8FBFD] p-3.5"
+                  className="min-w-0 rounded-xl border border-[#CBD8E6] bg-[#F8FBFD] p-3.5"
                 >
-                  <div className="flex items-center justify-between gap-3">
-                    <strong className="text-[#0F2854]">{examSet.setCode}</strong>
-                    <span className={ds.successChip}>{getExamSetStatusLabel(examSet.status)}</span>
+                  <div className="flex items-center justify-between gap-2.5">
+                    <strong
+                      className="min-w-0 truncate font-mono text-xs font-bold text-[#0F2854]"
+                      title={examSet.setCode}
+                    >
+                      {examSet.setCode}
+                    </strong>
+                    <span className={cn(ds.successChip, 'shrink-0 whitespace-nowrap')}>
+                      {getExamSetStatusLabel(examSet.status)}
+                    </span>
                   </div>
                   <p className="mt-1.5 text-xs font-medium text-[#1E3A5F]">
                     {examSet.questions.length} câu ·{' '}
@@ -1295,7 +1345,12 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
                   </p>
                 </article>
               ))}
-              {!loading && examSets.length === 0 ? (
+              {loading && examSets.length === 0 ? (
+                <div className="col-span-full flex items-center justify-center gap-2 py-8 text-sm font-semibold text-[#1E3A5F]">
+                  <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />
+                  Đang tải bộ đề đã bàn giao…
+                </div>
+              ) : !loading && examSets.length === 0 ? (
                 <div className="col-span-full">
                   <EmptyState
                     compact
@@ -1323,15 +1378,24 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
               badge={`${stepStats.allocatedCount}/${Math.max(stepStats.candidateCount, stepStats.allocatedCount)} SV · ${stepStats.publishedCount}/${activeShifts.length} đã mở đề`}
               hint="Chia thí sinh vào các phòng thi, phân bổ bộ đề không trùng và mở đề thi trước khi vào ca."
               action={
-                <div className="flex flex-wrap gap-2">
+                <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
                   {typeof officialExamService.autoAllocateStudents === 'function' ? (
                     <button
                       type="button"
                       onClick={() => setShowAutoAllocateModal(true)}
                       disabled={activeShifts.length === 0}
-                      className={ds.primaryButton}
+                      className={cn(ds.primaryButton, 'whitespace-nowrap')}
                     >
-                      <Shuffle className="size-4" /> Chia phòng ngẫu nhiên
+                      <Shuffle className="size-4 shrink-0" /> Chia phòng ngẫu nhiên
+                    </button>
+                  ) : null}
+                  {activeShifts.length > 0 && stepStats.allocatedCount > 0 ? (
+                    <button
+                      type="button"
+                      onClick={() => setActiveStep(5)}
+                      className={cn(ds.outlineButton, 'whitespace-nowrap')}
+                    >
+                      Sang Bước 5 · Giám sát &amp; Công bố
                     </button>
                   ) : null}
                 </div>
@@ -1358,6 +1422,26 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
               </span>
             </div>
 
+            {!loading && handedOverCount === 0 ? (
+              <div
+                role="alert"
+                className="mx-5 mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#efd092] bg-[#fff8eb] px-4 py-3 text-xs font-semibold text-[#855209]"
+              >
+                <span className="inline-flex items-center gap-2">
+                  <AlertTriangle className="size-4 shrink-0" aria-hidden="true" />
+                  Đang chờ Trưởng Bộ môn bàn giao bộ đề cho đợt thi này. Bạn vẫn có thể xếp thí sinh
+                  vào phòng trước, nhưng cần đủ bộ đề bàn giao mới có thể phát bộ đề và mở đề thi.
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setActiveStep(3)}
+                  className={cn(ds.outlineButton, 'h-8 shrink-0 px-3 text-xs whitespace-nowrap')}
+                >
+                  Về Bước 3 · Nhận đề
+                </button>
+              </div>
+            ) : null}
+
             <div className="grid gap-3 p-5 md:grid-cols-2">
               {shifts.map((shift) => {
                 const capacity = getShiftCapacityMetrics(shift)
@@ -1378,11 +1462,34 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
                 )
                 const isRoomAssignable =
                   normalizedStatus !== 'cancelled' && normalizedStatus !== 'completed'
+                const canAddMoreStudents =
+                  normalizedStatus === 'scheduled' && (capacity.remainingSeats ?? 0) > 0
                 const canDistribute =
                   typeof officialExamService.distributeShiftTickets === 'function' &&
                   !isPublished &&
                   isRoomAssignable
+                const distributeDisabledReason =
+                  capacity.assignedTicketsCount === 0
+                    ? 'Phòng thi chưa có thí sinh nào được xếp ghế.'
+                    : handedOverCount === 0
+                      ? 'Đang chờ Trưởng Bộ môn bàn giao bộ đề (xem Bước 3).'
+                      : handedOverCount < capacity.assignedTicketsCount
+                        ? `Chưa đủ bộ đề bàn giao (${handedOverCount}/${capacity.assignedTicketsCount} bộ) để phát không trùng trong phòng.`
+                        : undefined
                 const canPublish = !isPublished && normalizedStatus === 'scheduled'
+                const publishDisabledReason =
+                  capacity.assignedTicketsCount === 0
+                    ? 'Cần phân bổ ít nhất 1 thí sinh vào phòng trước khi mở đề.'
+                    : handedOverCount === 0
+                      ? 'Đang chờ Trưởng Bộ môn bàn giao bộ đề (xem Bước 3).'
+                      : isTooShort
+                        ? `Thời lượng ca thi (${shiftDur} phút) ngắn hơn Khung đề (${blueprintDurationMinutes} phút). Hãy chỉnh giờ ở Bước 2.`
+                        : undefined
+                const cardBlockerNote = canPublish
+                  ? (publishDisabledReason ?? distributeDisabledReason)
+                  : canDistribute
+                    ? distributeDisabledReason
+                    : undefined
                 return (
                   <article
                     key={shift.id}
@@ -1437,54 +1544,70 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
 
                     <div
                       data-row-click-ignore="true"
-                      className="mt-4 flex flex-wrap gap-2 border-t border-[#e2edf5] pt-3"
+                      className="mt-4 space-y-2 border-t border-[#e2edf5] pt-3"
                     >
-                      <button
-                        type="button"
-                        onClick={() => setRoomStudentsShiftId(shift.id)}
-                        className={ds.outlineButton}
-                      >
-                        {isRoomAssignable ? (
-                          <UserPlus className="size-4" />
-                        ) : (
-                          <UsersRound className="size-4" />
-                        )}
-                        {isRoomAssignable
-                          ? `+ Thêm SV (${capacity.assignedTicketsCount})`
-                          : `Danh sách (${capacity.assignedTicketsCount})`}
-                      </button>
-                      {canDistribute ? (
+                      <div className="flex flex-wrap gap-2">
                         <button
                           type="button"
-                          disabled={
-                            distributingShiftId === shift.id || capacity.assignedTicketsCount === 0
-                          }
-                          onClick={() => void executeDistributeTickets(shift)}
+                          onClick={() => setRoomStudentsShiftId(shift.id)}
                           className={ds.outlineButton}
                         >
-                          {distributingShiftId === shift.id ? (
-                            <LoaderCircle className="size-4 animate-spin" />
+                          {canAddMoreStudents ? (
+                            <UserPlus className="size-4" />
                           ) : (
-                            <Shuffle className="size-4" />
+                            <UsersRound className="size-4" />
                           )}
-                          Phát bộ đề
+                          {canAddMoreStudents
+                            ? `+ Thêm SV (${capacity.assignedTicketsCount})`
+                            : `Danh sách SV (${capacity.assignedTicketsCount})`}
                         </button>
-                      ) : null}
-                      {canPublish ? (
-                        <button
-                          type="button"
-                          onClick={() => setConfirmPublishShift(shift)}
-                          disabled={publishBusy || distributingShiftId === shift.id}
-                          className={ds.primaryButton}
-                        >
-                          <CheckCircle2 className="size-4" /> Mở đề thi
-                        </button>
+                        {canDistribute ? (
+                          <button
+                            type="button"
+                            disabled={
+                              distributingShiftId === shift.id || Boolean(distributeDisabledReason)
+                            }
+                            title={distributeDisabledReason}
+                            onClick={() => void executeDistributeTickets(shift)}
+                            className={ds.outlineButton}
+                          >
+                            {distributingShiftId === shift.id ? (
+                              <LoaderCircle className="size-4 animate-spin" />
+                            ) : (
+                              <Shuffle className="size-4" />
+                            )}
+                            Phát bộ đề
+                          </button>
+                        ) : null}
+                        {canPublish ? (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmPublishShift(shift)}
+                            disabled={
+                              publishBusy ||
+                              distributingShiftId === shift.id ||
+                              Boolean(publishDisabledReason)
+                            }
+                            title={publishDisabledReason}
+                            className={ds.primaryButton}
+                          >
+                            <CheckCircle2 className="size-4" /> Mở đề thi
+                          </button>
+                        ) : null}
+                      </div>
+                      {cardBlockerNote ? (
+                        <p className="text-[11px] font-medium text-[#855209]">{cardBlockerNote}</p>
                       ) : null}
                     </div>
                   </article>
                 )
               })}
-              {!loading && shifts.length === 0 ? (
+              {loading && shifts.length === 0 ? (
+                <div className="col-span-full flex items-center justify-center gap-2 py-8 text-sm font-semibold text-[#1E3A5F]">
+                  <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />
+                  Đang tải danh sách phòng thi…
+                </div>
+              ) : !loading && shifts.length === 0 ? (
                 <div className="col-span-full">
                   <EmptyState
                     compact
@@ -1614,7 +1737,12 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
                     </article>
                   )
                 })}
-                {!loading && shifts.length === 0 ? (
+                {loading && shifts.length === 0 ? (
+                  <div className="col-span-full flex items-center justify-center gap-2 py-8 text-sm font-semibold text-[#1E3A5F]">
+                    <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />
+                    Đang tải danh sách ca thi…
+                  </div>
+                ) : !loading && shifts.length === 0 ? (
                   <div className="col-span-full">
                     <EmptyState
                       compact
@@ -1632,9 +1760,14 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
                 icon={FileBarChart2}
                 title="Công bố điểm & Xuất biên bản"
                 badge={`${stepStats.gradesPublishedCount}/${activeShifts.length} đã công bố`}
-                hint="Theo dõi tiến độ từng ca thi và mở màn hình công bố điểm chính thức (One-Way Lock)."
+                hint="Theo dõi tiến độ từng ca thi và mở màn hình công bố điểm chính thức (khóa điểm một chiều)."
               />
-              {shifts.length === 0 && !loading ? (
+              {loading && shifts.length === 0 ? (
+                <div className="flex items-center justify-center gap-2 p-6 text-sm font-semibold text-[#1E3A5F]">
+                  <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />
+                  Đang tải trạng thái công bố điểm…
+                </div>
+              ) : shifts.length === 0 && !loading ? (
                 <div className="p-5">
                   <EmptyState
                     compact
@@ -1659,15 +1792,29 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
                     <tbody className="divide-y divide-[#CBD8E6]">
                       {shifts.map((shift) => {
                         const statusMeta = getShiftStatusMeta(shift.status)
+                        const normalizedStatus = (shift.status || 'scheduled').trim().toLowerCase()
                         const isGradesPublished = Boolean(shift.isGradesPublished)
+                        const canOpenGradePublication =
+                          isGradesPublished || normalizedStatus === 'completed'
+                        const gradeActionDisabledReason =
+                          normalizedStatus === 'cancelled'
+                            ? 'Ca thi đã hủy, không thể công bố điểm.'
+                            : normalizedStatus === 'in_progress'
+                              ? 'Cần kết thúc ca thi trước khi công bố điểm.'
+                              : 'Ca thi chưa bắt đầu hoặc chưa kết thúc.'
                         return (
                           <tr
                             key={shift.id}
                             onClick={(event) => {
-                              if (shouldIgnoreRowClick(event)) return
+                              if (!canOpenGradePublication || shouldIgnoreRowClick(event)) return
                               navigate(`/examination-officer/grades/${shift.id}`)
                             }}
-                            className="cursor-pointer transition-colors hover:bg-[#EDF6FD]"
+                            className={cn(
+                              'transition-colors',
+                              canOpenGradePublication
+                                ? 'cursor-pointer hover:bg-[#EDF6FD]'
+                                : 'bg-white',
+                            )}
                           >
                             <td className="px-4 py-3">
                               <strong className="block text-[#0F2854]">
@@ -1701,16 +1848,28 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
                               )}
                             </td>
                             <td data-row-click-ignore="true" className="px-4 py-3 text-right whitespace-nowrap">
-                              <Link
-                                to={`/examination-officer/grades/${shift.id}`}
-                                className={cn(
-                                  isGradesPublished ? ds.outlineButton : ds.primaryButton,
-                                  'shrink-0 whitespace-nowrap',
-                                )}
-                              >
-                                <FileBarChart2 className="size-4 shrink-0" />
-                                {isGradesPublished ? 'Xem bảng điểm' : 'Công bố điểm'}
-                              </Link>
+                              {canOpenGradePublication ? (
+                                <Link
+                                  to={`/examination-officer/grades/${shift.id}`}
+                                  className={cn(
+                                    isGradesPublished ? ds.outlineButton : ds.primaryButton,
+                                    'shrink-0 whitespace-nowrap',
+                                  )}
+                                >
+                                  <FileBarChart2 className="size-4 shrink-0" />
+                                  {isGradesPublished ? 'Xem bảng điểm' : 'Công bố điểm'}
+                                </Link>
+                              ) : (
+                                <button
+                                  type="button"
+                                  disabled
+                                  title={gradeActionDisabledReason}
+                                  className={cn(ds.outlineButton, 'shrink-0 whitespace-nowrap')}
+                                >
+                                  <FileBarChart2 className="size-4 shrink-0" />
+                                  Công bố điểm
+                                </button>
+                              )}
                             </td>
                           </tr>
                         )

@@ -360,6 +360,7 @@ export interface ExamTicket {
   sessionSetId?: string | null
   examSetId: string | null
   setCode?: string | null
+  examCode?: string | null
   examStartedAt?: string | null
   examDeadlineUtc?: string | null
 }
@@ -455,6 +456,7 @@ export interface StudentWorkstationTicket {
   status: ExamTicketStatus | string
   examSetId: string | null
   examSetCode: string | null
+  examCode?: string | null
   examInputMode: OfficialExamInputMode | null
   transcriptBufferSeconds: number
   hasFollowUp: boolean
@@ -846,6 +848,7 @@ export interface DistributeShiftTicketsItem {
   studentCode: string
   seatNumber: number
   examSetId: string
+  examCode?: string | null
 }
 
 export interface DistributeShiftTicketsResponse {
@@ -880,6 +883,17 @@ export interface UnlockTicketDeviceResponse {
   unlockedBy: string
   unlockedAt: string
   reason: string
+}
+
+export interface IssueKioskEmergencyExitChallengeRequest {
+  reason: string
+}
+
+export interface IssueKioskEmergencyExitChallengeResponse {
+  challengeId: string
+  ticketId: string
+  challenge: string
+  expiresAtUtc: string
 }
 
 export interface OfficialExamAudioPlaybackUrlResponse {

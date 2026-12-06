@@ -79,6 +79,7 @@ import type {
   GetExamShiftsParams,
   GetOfficialExamSessionsParams,
   GetSessionCandidatesParams,
+  IssueKioskEmergencyExitChallengeResponse,
   LockExamTicketResponse,
   OfficialExamAnswerSubmissionRequest,
   OfficialExamEnrollmentEstimate,
@@ -611,6 +612,7 @@ export function normalizeTicket(value: unknown): ExamTicket {
     sessionSetId: readNullableString(record, 'sessionSetId'),
     examSetId: readNullableString(record, 'examSetId'),
     setCode: readNullableString(record, 'setCode', 'examSetCode'),
+    examCode: readNullableString(record, 'examCode'),
     examStartedAt: readNullableString(record, 'examStartedAt'),
     examDeadlineUtc: readNullableString(record, 'examDeadlineUtc'),
   }
@@ -851,6 +853,7 @@ export function normalizeWorkstationTicket(payload: unknown): StudentWorkstation
     status: normalizeStatus(field(record, 'status')),
     examSetId: readNullableString(record, 'examSetId'),
     examSetCode: readNullableString(record, 'examSetCode'),
+    examCode: readNullableString(record, 'examCode'),
     examInputMode: readNullableString(record, 'examInputMode'),
     transcriptBufferSeconds: readNumber(record, 'transcriptBufferSeconds') ?? 60,
     hasFollowUp: readBoolean(record, 'hasFollowUp') ?? false,
@@ -1365,6 +1368,7 @@ function normalizeDistributeTicketsItem(value: unknown): DistributeShiftTicketsI
     studentCode: readString(record, 'studentCode') ?? '',
     seatNumber: readNumber(record, 'seatNumber') ?? 0,
     examSetId: requiredString(record, 'examSetId', 'Vé phát đề thiếu mã bộ đề.'),
+    examCode: readNullableString(record, 'examCode'),
   }
 }
 
@@ -1921,6 +1925,42 @@ export const officialExamService = {
       unlockedBy: readString(record, 'unlockedBy') ?? '',
       unlockedAt: readString(record, 'unlockedAt') ?? new Date().toISOString(),
       reason: readString(record, 'reason') ?? reason.trim(),
+    }
+  },
+
+  async issueEmergencyExitChallenge(
+    ticketId: string,
+    reason: string,
+  ): Promise<IssueKioskEmergencyExitChallengeResponse> {
+    const response = await apiClient.post<unknown>(
+      `/official-exams/tickets/${encodeURIComponent(ticketId)}/emergency-exit-challenges`,
+      { reason: reason.trim() },
+    )
+    const record = requireRecord(
+      unwrapPayload(response.data),
+      'Phản hồi cấp mã thoát khẩn cấp không hợp lệ.',
+    )
+    return {
+      challengeId: requiredString(
+        record,
+        'challengeId',
+        'Phản hồi cấp mã thoát khẩn cấp thiếu mã định danh.',
+      ),
+      ticketId: requiredString(
+        record,
+        'ticketId',
+        'Phản hồi cấp mã thoát khẩn cấp thiếu mã vé thi.',
+      ),
+      challenge: requiredString(
+        record,
+        'challenge',
+        'Phản hồi cấp mã thoát khẩn cấp thiếu mã xác thực.',
+      ),
+      expiresAtUtc: requiredDateString(
+        record,
+        'expiresAtUtc',
+        'Phản hồi cấp mã thoát khẩn cấp thiếu thời điểm hết hạn.',
+      ),
     }
   },
 

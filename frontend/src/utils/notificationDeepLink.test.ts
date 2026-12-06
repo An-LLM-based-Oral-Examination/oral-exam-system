@@ -39,6 +39,51 @@ describe('resolveStudentNotificationRoute', () => {
     ).toBe('/results?type=official&id=00000000-0000-4000-8000-000000000005')
   })
 
+  it('routes IN_CLASS_SHIFT_FINALIZED notifications to in-class exam results', () => {
+    const shiftId = '00000000-0000-4000-8000-000000000099'
+    expect(
+      resolveStudentNotificationRoute(
+        notification({
+          type: 'IN_CLASS_SHIFT_FINALIZED',
+          relatedEntityName: 'in_class_shift',
+          relatedEntityId: shiftId,
+        }),
+      ),
+    ).toBe(`/results?type=in_class&id=${shiftId}`)
+
+    expect(
+      resolveStudentNotificationRoute(
+        notification({
+          type: 'IN_CLASS_SHIFT_FINALIZED',
+          relatedEntityName: null,
+          relatedEntityId: null,
+          metadata: {},
+        }),
+      ),
+    ).toBe('/results?type=in_class')
+  })
+
+  it('returns null for SYSTEM_ANNOUNCEMENT and Admin/Proctor non-routable notifications', () => {
+    expect(
+      resolveNotificationRoute(
+        notification({ type: 'SYSTEM_ANNOUNCEMENT', relatedEntityName: null, relatedEntityId: null }),
+        'Student',
+      ),
+    ).toBeNull()
+    expect(
+      resolveNotificationRoute(
+        notification({ type: 'SYSTEM_ANNOUNCEMENT' }),
+        'Admin',
+      ),
+    ).toBeNull()
+    expect(
+      resolveNotificationRoute(
+        notification({ type: 'SYSTEM_ANNOUNCEMENT' }),
+        'Proctor',
+      ),
+    ).toBeNull()
+  })
+
   it('does not follow an arbitrary external URL or an invalid id', () => {
     expect(
       resolveStudentNotificationRoute(

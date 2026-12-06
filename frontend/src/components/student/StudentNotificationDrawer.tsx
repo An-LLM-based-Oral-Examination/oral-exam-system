@@ -25,6 +25,8 @@ export function StudentNotificationDrawer({
   onLoadMore,
   onMarkAllRead,
   onSelect,
+  hasTargetRoute,
+  onMarkRead,
   portalLabel = 'Trung tâm thông báo',
 }: {
   open: boolean
@@ -39,6 +41,8 @@ export function StudentNotificationDrawer({
   onLoadMore: () => void
   onMarkAllRead: () => void
   onSelect: (notification: StudentNotification) => void
+  hasTargetRoute?: (notification: StudentNotification) => boolean
+  onMarkRead?: (notification: StudentNotification) => void
   portalLabel?: string
 }) {
   return (
@@ -82,15 +86,9 @@ export function StudentNotificationDrawer({
         <EmptyState className="m-4 min-h-48 justify-center" icon={Bell} title="Bạn chưa có thông báo mới." />
       ) : (
         <div className="divide-y divide-[#CBD8E6]">
-          {notifications.map((notification) => (
-            <button
-              key={notification.id}
-              type="button"
-              onClick={() => onSelect(notification)}
-              className={`block w-full px-5 py-4 text-left transition hover:bg-[#F4FBFD] ${
-                notification.isRead ? 'bg-white' : 'bg-[#eef8ff]'
-              }`}
-            >
+          {notifications.map((notification) => {
+            const navigable = hasTargetRoute ? hasTargetRoute(notification) : true
+            const body = (
               <div className="flex items-start gap-3">
                 <span
                   className={`mt-1 size-2.5 shrink-0 rounded-full ${
@@ -110,8 +108,45 @@ export function StudentNotificationDrawer({
                   </span>
                 </span>
               </div>
-            </button>
-          ))}
+            )
+
+            if (!navigable) {
+              return (
+                <article
+                  key={notification.id}
+                  className={`block w-full px-5 py-4 text-left ${
+                    notification.isRead ? 'bg-white' : 'bg-[#eef8ff]'
+                  }`}
+                >
+                  {body}
+                  {!notification.isRead && onMarkRead ? (
+                    <div className="mt-2.5 pl-5">
+                      <button
+                        type="button"
+                        onClick={() => onMarkRead(notification)}
+                        className="text-xs font-bold text-[#1C4D8D] transition hover:text-[#0F2854] hover:underline"
+                      >
+                        Đánh dấu đã đọc
+                      </button>
+                    </div>
+                  ) : null}
+                </article>
+              )
+            }
+
+            return (
+              <button
+                key={notification.id}
+                type="button"
+                onClick={() => onSelect(notification)}
+                className={`block w-full px-5 py-4 text-left transition hover:bg-[#F4FBFD] ${
+                  notification.isRead ? 'bg-white' : 'bg-[#eef8ff]'
+                }`}
+              >
+                {body}
+              </button>
+            )
+          })}
           {hasMore ? (
             <button
               type="button"

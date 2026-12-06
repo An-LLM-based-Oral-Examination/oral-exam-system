@@ -51,7 +51,7 @@ services:
       DOTNET_GCHeapHardLimitPercent: "75"
       DOTNET_GCConserveMemory: "5"
       DOTNET_TieredPGO: "1"
-      Gemini__Model: ${GEMINI_MODEL:-gemini-flash-lite-latest}
+      Gemini__Model: ${GEMINI_MODEL:-gemini-2.5-flash}
       Gemini__FastModel: ${GEMINI_FAST_MODEL:-gemini-2.5-flash}
       Gemini__SttApiUrl: ${Gemini__SttApiUrl:-}
       # Allow Edge/Google fallback by default until Gemini TTS quota is verified (set SPEECH_OFFICIAL_TTS_ONLY=true to restrict to Gemini).

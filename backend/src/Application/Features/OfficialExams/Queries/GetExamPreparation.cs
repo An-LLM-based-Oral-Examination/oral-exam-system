@@ -184,7 +184,7 @@ public sealed class GetExamPreparationQueryHandler(IApplicationDbContext db) : I
                 .ToList();
         }
 
-        if (r.SessionId.HasValue && visible.Count == 0)
+        if (r.SessionId.HasValue && visible.Count == 0 && r.ActorRole != UserRole.ExaminationOfficer)
             return Result<object>.Failure(OfficialExamErrors.Forbidden);
         if (visible.Count == 0)
             return Result<object>.Success(Array.Empty<object>());

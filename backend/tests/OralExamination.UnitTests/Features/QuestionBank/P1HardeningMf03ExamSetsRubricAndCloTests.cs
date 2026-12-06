@@ -168,7 +168,21 @@ public sealed class P1HardeningMf03ExamSetsRubricAndCloTests
         db.ExamSets.AddRange(sampleSet, officialSet, otherOwnDraftSet, rejectedSet, ticketBoundDraft);
         await db.SaveChangesAsync();
 
+        var createHandler = new CreateExamSetCommandHandler(db);
+        (await createHandler.Handle(new CreateExamSetCommand(
+            structure.Id, course.Id, null, "HEAD-OFFICIAL", [q1.Id, q2.Id], head.Id, UserRole.DepartmentHead), CancellationToken.None))
+            .Error.Should().StartWith("FORBIDDEN:");
+        (await createHandler.Handle(new CreateExamSetCommand(
+            structure.Id, course.Id, null, "HEAD-SAMPLE-INLINE", [], head.Id, UserRole.DepartmentHead,
+            IsSampleSet: true, InlineManualQuestions: [new CreateInlineExamQuestionDto { Title = "Head inline" }]), CancellationToken.None))
+            .Error.Should().StartWith("FORBIDDEN:");
+
         var updateHandler = new UpdateExamSetCommandHandler(db);
+
+        (await updateHandler.Handle(new UpdateExamSetCommand(
+            sampleSet.Id, null, null, head.Id, UserRole.DepartmentHead,
+            InlineManualQuestions: [new CreateInlineExamQuestionDto { Title = "Head inline" }]), CancellationToken.None))
+            .Error.Should().StartWith("FORBIDDEN:");
 
         // 1. GV khác không được sửa bộ đề của lec1 -> FORBIDDEN
         (await updateHandler.Handle(new UpdateExamSetCommand(rejectedSet.Id, "SET-HACK", [q1.Id, q3.Id], lec2.Id, UserRole.Lecturer), CancellationToken.None))
@@ -176,6 +190,8 @@ public sealed class P1HardeningMf03ExamSetsRubricAndCloTests
 
         // 2. Chặn sửa bộ đề OFFICIAL hoặc đã bàn giao/gán StudentExamTickets -> CONFLICT
         (await updateHandler.Handle(new UpdateExamSetCommand(officialSet.Id, "OFFICIAL-MOD", [q1.Id, q2.Id], head.Id, UserRole.DepartmentHead), CancellationToken.None))
+            .Error.Should().StartWith("FORBIDDEN:");
+        (await updateHandler.Handle(new UpdateExamSetCommand(officialSet.Id, "OFFICIAL-MOD", [q1.Id, q2.Id], lec2.Id, UserRole.Lecturer), CancellationToken.None))
             .Error.Should().StartWith("CONFLICT:");
         (await updateHandler.Handle(new UpdateExamSetCommand(ticketBoundDraft.Id, "SET-TICKET-2", [q1.Id, q3.Id], lec1.Id, UserRole.Lecturer), CancellationToken.None))
             .Error.Should().StartWith("CONFLICT:");
@@ -199,13 +215,13 @@ public sealed class P1HardeningMf03ExamSetsRubricAndCloTests
         (await updateHandler.Handle(new UpdateExamSetCommand(rejectedSet.Id, null, [q1.Id, q1.Id], lec1.Id, UserRole.Lecturer), CancellationToken.None))
             .Error.Should().StartWith("VALIDATION:");
         (await updateHandler.Handle(new UpdateExamSetCommand(rejectedSet.Id, "OWN-OTHER", [q1.Id, q3.Id], lec1.Id, UserRole.Lecturer), CancellationToken.None))
-            .Error.Should().StartWith("CONFLICT:");
+            .Error.Should().StartWith("FORBIDDEN:");
 
-        // 5. Sửa hợp lệ bộ đề REJECTED (giữ lại q1 + thay q2 bằng q3, đổi SetCode) -> Status về DRAFT và nộp duyệt lại thành công
+        // 5. Sửa hợp lệ bộ đề REJECTED (giữ lại q1 + thay q2 bằng q3; mã bộ đề do hệ thống cấp nên không đổi) -> Status về DRAFT và nộp duyệt lại thành công
         var updated = await updateHandler.Handle(new UpdateExamSetCommand(
-            rejectedSet.Id, "SET-REJ-FIXED", [q1.Id, q3.Id], lec1.Id, UserRole.Lecturer), CancellationToken.None);
+            rejectedSet.Id, null, [q1.Id, q3.Id], lec1.Id, UserRole.Lecturer), CancellationToken.None);
         updated.IsSuccess.Should().BeTrue(because: updated.Error);
-        updated.Value.SetCode.Should().Be("SET-REJ-FIXED");
+        updated.Value.SetCode.Should().NotBeNullOrWhiteSpace();
         updated.Value.Status.Should().Be(ExamSetStatus.Draft);
         updated.Value.Questions.Select(q => q.SourceQuestionId).Should().ContainInOrder(q1.Id, q3.Id);
 
@@ -272,7 +288,7 @@ public sealed class P1HardeningMf03ExamSetsRubricAndCloTests
         var recreated = await new CreateExamSetCommandHandler(db).Handle(new CreateExamSetCommand(
             structure.Id, course.Id, null, "PRN-REUSE-01", [q1.Id], lec1.Id, UserRole.Lecturer), CancellationToken.None);
         recreated.IsSuccess.Should().BeTrue(because: recreated.Error);
-        recreated.Value.SetCode.Should().Be("PRN-REUSE-01");
+        recreated.Value.SetCode.Should().StartWith("BANK-");
     }
 
     [Fact(DisplayName = "P1-01C: OfficialExamCurationController ánh xạ PUT (200/403/404/409/422) và DELETE (204/403/404/409) chuẩn RFC 7807")]
@@ -629,7 +645,7 @@ public sealed class P1HardeningMf03ExamSetsRubricAndCloTests
         var batch3DecRes = await batchApproveHandler.Handle(new BatchApproveQuestionsCommand(
             course.Id, head.Id,
             [
-                new ApprovedQuestionItemDto("Batch 3Dec", "Content", QuestionDifficulty.Medium, BloomLevel.Analyze, "exam", QuestionSource.Manual, ValidSampleAnswer, ["K1"], false, null, new RubricDraftDto("R", null, 10.00m, threeDecimalCriteria), CloId: clo.Id)
+                new ApprovedQuestionItemDto("Batch 3Dec", "Content", QuestionDifficulty.Medium, BloomLevel.Analyze, "practice", QuestionSource.Manual, ValidSampleAnswer, ["K1"], false, null, new RubricDraftDto("R", null, 10.00m, threeDecimalCriteria), CloId: clo.Id)
             ]), CancellationToken.None);
         batch3DecRes.IsSuccess.Should().BeFalse();
         batch3DecRes.Error.Should().StartWith("INVARIANT:");
@@ -637,7 +653,7 @@ public sealed class P1HardeningMf03ExamSetsRubricAndCloTests
         var batchTinyRes = await batchApproveHandler.Handle(new BatchApproveQuestionsCommand(
             course.Id, head.Id,
             [
-                new ApprovedQuestionItemDto("Batch Tiny", "Content", QuestionDifficulty.Medium, BloomLevel.Analyze, "exam", QuestionSource.Manual, ValidSampleAnswer, ["K1"], false, null, new RubricDraftDto("R-Batch-Tiny", null, 10.00m, tinyWeightCriteria), CloId: clo.Id)
+                new ApprovedQuestionItemDto("Batch Tiny", "Content", QuestionDifficulty.Medium, BloomLevel.Analyze, "practice", QuestionSource.Manual, ValidSampleAnswer, ["K1"], false, null, new RubricDraftDto("R-Batch-Tiny", null, 10.00m, tinyWeightCriteria), CloId: clo.Id)
             ]), CancellationToken.None);
         batchTinyRes.IsSuccess.Should().BeTrue(because: batchTinyRes.Error);
         var savedBatchRubric = await db.Rubrics.Include(r => r.Criteria).SingleAsync(r => r.Id == batchTinyRes.Value.ApprovedQuestions[0].RubricId);
@@ -673,7 +689,7 @@ public sealed class P1HardeningMf03ExamSetsRubricAndCloTests
         var rubric = new RubricDraftDto("R-Valid", null, 10.00m, ValidCriteria());
 
         ApprovedQuestionItemDto MakeItem(Guid? cloId, Guid? structId) =>
-            new("Title", "Content", QuestionDifficulty.Medium, BloomLevel.Apply, "exam", QuestionSource.Manual, ValidSampleAnswer, ["K"], false, null, rubric, null, null, cloId, structId);
+            new("Title", "Content", QuestionDifficulty.Medium, BloomLevel.Apply, "practice", QuestionSource.Manual, ValidSampleAnswer, ["K"], false, null, rubric, null, null, cloId, structId);
 
         (await handler.Handle(new BatchApproveQuestionsCommand(courseA.Id, head.Id, [MakeItem(foreignCloB.Id, activeStructA.Id)]), CancellationToken.None))
             .Error.Should().StartWith("INVARIANT:");
@@ -688,7 +704,7 @@ public sealed class P1HardeningMf03ExamSetsRubricAndCloTests
 
         var ok = await handler.Handle(new BatchApproveQuestionsCommand(courseA.Id, head.Id, [MakeItem(activeCloA.Id, activeStructA.Id)]), CancellationToken.None);
         ok.IsSuccess.Should().BeTrue(because: ok.Error);
-        (await db.ExamQuestions.CountAsync()).Should().Be(1);
+        (await db.PracticeQuestions.CountAsync()).Should().Be(1);
     }
 
     [Fact(DisplayName = "P1-03C: UpdateRubric chặn GV sửa Rubric câu hỏi của GV khác (FORBIDDEN) hoặc câu SUBMITTED_FOR_REVIEW (CONFLICT)")]
@@ -1049,7 +1065,7 @@ public sealed class P1HardeningMf03ExamSetsRubricAndCloTests
 
         var updateRes = await new UpdateExamSetCommandHandler(db).Handle(new UpdateExamSetCommand(
             draftSet.Id,
-            "SET-INLINE-UP-V2",
+            null,
             [],
             lec.Id,
             UserRole.Lecturer,
@@ -1072,7 +1088,7 @@ public sealed class P1HardeningMf03ExamSetsRubricAndCloTests
             ]), CancellationToken.None);
 
         updateRes.IsSuccess.Should().BeTrue(because: updateRes.Error);
-        updateRes.Value.SetCode.Should().Be("SET-INLINE-UP-V2");
+        updateRes.Value.SetCode.Should().NotBeNullOrWhiteSpace();
         updateRes.Value.Questions.Should().ContainSingle();
         var newPaperCopyId = updateRes.Value.Questions[0].QuestionId;
         var sourceInlineId = updateRes.Value.Questions[0].SourceQuestionId!.Value;
@@ -1189,12 +1205,12 @@ public sealed class P1HardeningMf03ExamSetsRubricAndCloTests
         // 2. GV gọi PUT exam-sets/{id}: giữ câu inline NEEDS_REVISION (đổi thứ tự lên 1) + thay bankQ1 bằng bankQ2 + đổi SetCode
         var updateSetRes = await new UpdateExamSetCommandHandler(db).Handle(new UpdateExamSetCommand(
             examSetId,
-            "SWD-A4-01-V2",
+            null,
             [inlineQuestionId, bankQ2.Id],
             lec.Id,
             UserRole.Lecturer), CancellationToken.None);
         updateSetRes.IsSuccess.Should().BeTrue(because: updateSetRes.Error);
-        updateSetRes.Value.SetCode.Should().Be("SWD-A4-01-V2");
+        updateSetRes.Value.SetCode.Should().NotBeNullOrWhiteSpace();
         updateSetRes.Value.Status.Should().Be(ExamSetStatus.Draft);
 
         // Xác minh diff in-place trên ExamSetQuestions (giữ nguyên Id link của câu giữ lại, chỉ cập nhật OrderIndex)

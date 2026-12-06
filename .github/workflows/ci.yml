@@ -322,6 +322,9 @@ jobs:
           JWT_SIGNING_KEY: ci_dummy_jwt_signing_key_32_characters_minimum_length
         run: docker compose -f docker-compose.yml -f docker-compose.prod.yml config --quiet
 
+      - name: Validate Demo Resource Budget and Production Isolation
+        run: python3 -X utf8 scripts/test_demo_compose.py
+
       - name: Build Backend Production Image
         if: needs.changes.outputs.backend == 'true' || needs.changes.outputs.infra == 'true'
         run: docker build -f backend/Dockerfile -t oralexam-backend:ci backend

@@ -38,6 +38,7 @@ function normalizeSeat(value: unknown): ProctorSeatItem {
     violationCount: readNumber(record, 'violationCount') ?? 0,
     examSetId: readNullableString(record, 'examSetId'),
     setCode: readNullableString(record, 'examSetCode', 'setCode'),
+    examCode: readNullableString(record, 'examCode'),
     status: readNullableString(record, 'status'),
     ...(isLocked !== null ? { isLocked } : {}),
     isCheckedIn: readBoolean(record, 'isCheckedIn') ?? false,

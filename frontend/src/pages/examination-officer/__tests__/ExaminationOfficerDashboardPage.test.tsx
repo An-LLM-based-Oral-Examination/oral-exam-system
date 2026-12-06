@@ -151,4 +151,62 @@ describe('ExaminationOfficerDashboardPage M4-2 appeal assignment status', () => 
     expect(screen.getByText(/Đã giao giảng viên · Đã phân công/)).toBeInTheDocument()
     expect(screen.getByText(/Đã chấm lại chờ duyệt · Chờ Khảo thí duyệt/)).toBeInTheDocument()
   })
+
+  it('links MetricCards to sections and only exposes Công bố điểm for completed shifts', async () => {
+    vi.mocked(appealsService.list).mockResolvedValue([])
+    vi.mocked(officialExamService.getShifts).mockResolvedValue([
+      {
+        id: 'shift-running',
+        sessionId: 'sess-1',
+        shiftName: 'Ca Đang Chạy Quá Giờ',
+        roomLab: 'Lab 101',
+        startTime: '2020-01-01T08:00:00Z',
+        endTime: '2020-01-01T09:00:00Z',
+        proctorUserId: 'p1',
+        examinerUserId: 'e1',
+        proctorName: 'GT 1',
+        examinerName: 'GK 1',
+        status: 'in_progress',
+      },
+      {
+        id: 'shift-done',
+        sessionId: 'sess-1',
+        shiftName: 'Ca Đã Kết Thúc',
+        roomLab: 'Lab 102',
+        startTime: '2026-11-20T08:00:00Z',
+        endTime: '2026-11-20T09:00:00Z',
+        proctorUserId: 'p1',
+        examinerUserId: 'e1',
+        proctorName: 'GT 1',
+        examinerName: 'GK 1',
+        status: 'completed',
+        isGradesPublished: false,
+      },
+    ])
+
+    render(
+      <MemoryRouter>
+        <ExaminationOfficerDashboardPage />
+      </MemoryRouter>,
+    )
+
+    expect(await screen.findByText('Ca Đang Chạy Quá Giờ')).toBeInTheDocument()
+    const gradeShiftLinks = screen.getAllByRole('link', { name: 'Công bố điểm' })
+    // Only the completed shift exposes the per-shift "Công bố điểm" button (NOT in_progress shift)
+    expect(gradeShiftLinks.map((el) => el.getAttribute('href'))).toEqual([
+      '/examination-officer/grades/shift-done',
+    ])
+    expect(screen.getByRole('link', { name: /Công bố điểm.*biên bản/i })).toHaveAttribute(
+      'href',
+      '/examination-officer/grades',
+    )
+    expect(screen.getByRole('link', { name: /Đợt thi/i })).toHaveAttribute(
+      'href',
+      '/examination-officer/exams',
+    )
+    expect(screen.getByRole('link', { name: /Bài chấm cần xử lý/i })).toHaveAttribute(
+      'href',
+      '/examination-officer/dlq',
+    )
+  })
 })

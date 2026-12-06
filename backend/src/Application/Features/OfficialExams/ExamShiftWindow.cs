@@ -21,19 +21,35 @@ public static class ExamShiftWindow
             || string.Equals(status, InProgress, StringComparison.OrdinalIgnoreCase);
     }
 
+    private static bool IsActivelyOpened(RealExamSessionShift shift)
+    {
+        return string.Equals(shift.Status, InProgress, StringComparison.OrdinalIgnoreCase)
+            && shift.IsExamPublished;
+    }
+
     public static bool Contains(RealExamSessionShift shift, DateTime atUtc)
     {
         var at = AsUtc(atUtc);
-        var start = AsUtc(shift.StartTime);
         var end = AsUtc(shift.EndTime);
+        if (IsActivelyOpened(shift))
+        {
+            return at < end;
+        }
+
+        var start = AsUtc(shift.StartTime);
         return at >= start && at < end;
     }
 
     public static bool ContainsWithSubmissionGrace(RealExamSessionShift shift, DateTime atUtc)
     {
         var at = AsUtc(atUtc);
-        var start = AsUtc(shift.StartTime);
         var endWithGrace = AsUtc(shift.EndTime).Add(SubmissionGracePeriod);
+        if (IsActivelyOpened(shift))
+        {
+            return at <= endWithGrace;
+        }
+
+        var start = AsUtc(shift.StartTime);
         return at >= start && at <= endWithGrace;
     }
 

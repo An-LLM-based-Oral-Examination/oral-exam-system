@@ -164,6 +164,7 @@ public sealed class GetOfficialExamTicketStateQueryHandler(IApplicationDbContext
             ActiveSlotDeadlineUtc: activeSlot?.DeadlineUtc,
             ActiveSlotRemainingSeconds: activeSlotRemainingSeconds,
             SlotStates: slotStateDtos,
-            SubmittedQuestionItemIds: submittedQuestionItemIds));
+            SubmittedQuestionItemIds: submittedQuestionItemIds,
+            ExamCode: ticket.ExamCode));
     }
 }

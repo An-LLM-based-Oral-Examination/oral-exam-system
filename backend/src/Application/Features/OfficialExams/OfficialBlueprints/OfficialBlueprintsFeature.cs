@@ -549,6 +549,11 @@ public sealed class SaveOfficialBlueprintCommandHandler(IApplicationDbContext db
                 return Result<SaveOfficialBlueprintResponse>.Failure("UNPROCESSABLE: Danh sách Slot không được chứa phần tử null.");
             }
 
+            if (sec.Slots.Count != 1)
+            {
+                return Result<SaveOfficialBlueprintResponse>.Failure($"UNPROCESSABLE: SECTION_REQUIRES_ONE_SLOT: Phần \"{sec.Title.Trim()}\" phải có đúng 1 vị trí câu hỏi (Slot); số câu con do giảng viên soạn trong khoảng min–max.");
+            }
+
             foreach (var slot in sec.Slots)
             {
                 if (slot.QuestionTypeId == Guid.Empty)

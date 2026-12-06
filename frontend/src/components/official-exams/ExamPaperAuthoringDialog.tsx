@@ -100,14 +100,13 @@ export function ExamPaperAuthoringDialog({
     ? slots.some((s) => !s.targetCloId)
     : blueprint.cloIds.length === 0
   const [index, setIndex] = useState(0)
-  const [code, setCode] = useState(paper?.setCode ?? '')
+  const [paperCode, setPaperCode] = useState(paper?.setCode ?? '')
   const [draftId, setDraftId] = useState(paper?.id)
   const [dirty, setDirty] = useState(false)
   const [busy, setBusy] = useState(false)
   const [uploading, setUploading] = useState(false)
   const [error, setError] = useState('')
   const [errors, setErrors] = useState<Record<string, string>>({})
-  const [codeError, setCodeError] = useState('')
   const [bank, setBank] = useState(false)
   const [ai, setAi] = useState(false)
   const [aiNotes, setAiNotes] = useState('')
@@ -183,6 +182,13 @@ export function ExamPaperAuthoringDialog({
       !slotRequiresAudio(s) &&
       (!s.archetypeCode || !AI_INELIGIBLE_ARCHETYPES.has(s.archetypeCode)),
   )
+  const aiDisabledReason = !activeClos.length
+    ? 'Chưa có CLO hoạt động trong cấu trúc bộ đề nên chưa thể tạo câu bằng AI.'
+    : remaining.length === 0
+      ? 'Tất cả vị trí trong bộ đề đã có câu hỏi.'
+      : aiEligibleRemaining.length === 0
+        ? 'Các vị trí trống hiện yêu cầu câu hỏi con, tệp âm thanh hoặc kiểu bài đặc thù không hỗ trợ sinh tự động — hãy chọn từ Ngân hàng câu hỏi hoặc soạn thủ công.'
+        : undefined
   const close = () => {
     if (pending.current || uploading) return
     if (dirty) {
@@ -307,10 +313,6 @@ export function ExamPaperAuthoringDialog({
   }
   async function save() {
     if (pending.current || uploading) return
-    if (!code.trim() || code.trim().length > 50) {
-      setCodeError('Nhập mã đề, tối đa 50 ký tự.')
-      return
-    }
     const invalid = slots.findIndex(
       (s) =>
         touched(s.question) &&
@@ -347,6 +349,7 @@ export function ExamPaperAuthoringDialog({
     setBusy(true)
     setError('')
     let resolvedDraftId = draftId
+    let resolvedPaperCode = paperCode
     try {
       if (!resolvedDraftId) {
         const created = await service.createPaper({
@@ -354,11 +357,13 @@ export function ExamPaperAuthoringDialog({
           structureId: assignment?.structureId ?? blueprint.id,
           courseId: preparation.courseId,
           sessionId: preparation.sessionId ?? null,
-          setCode: code.trim(),
+          setCode: '',
           questionIds: [],
         })
         resolvedDraftId = created.id
+        resolvedPaperCode = created.setCode
         setDraftId(resolvedDraftId)
+        setPaperCode(resolvedPaperCode)
       }
       const ids: string[] = []
       const slotAssignments: ExamPaperSlotAssignmentInput[] = []
@@ -447,7 +452,7 @@ export function ExamPaperAuthoringDialog({
     } catch (failure) {
       setError(
         resolvedDraftId && !paper?.id
-          ? `${preparationError(failure)} Bản nháp mã đề "${code.trim()}" đã được khởi tạo; bạn có thể sửa lỗi và bấm Lưu bản nháp lại để hoàn tất.`
+          ? `${preparationError(failure)} Bản nháp bộ đề${resolvedPaperCode ? ` "${resolvedPaperCode}"` : ''} đã được khởi tạo; bạn có thể sửa lỗi và bấm Lưu bản nháp lại để hoàn tất.`
           : preparationError(failure),
       )
     } finally {
@@ -498,28 +503,16 @@ export function ExamPaperAuthoringDialog({
         }
       >
         <div className="min-w-0 border-b border-[#9EB7D2] bg-[#F4FBFD] p-3.5">
-          <label htmlFor="exam-paper-code" className={fieldLabelClass(Boolean(codeError))}>
-            Mã đề
-          </label>
-          <div className="mt-1.5 grid min-w-0 grid-cols-1 items-center gap-3 sm:grid-cols-2">
-            <input
-              id="exam-paper-code"
-              className={cn(
-                ds.field,
-                'h-10 min-w-0',
-                draftId && 'bg-[#F4F8FC] text-[#1E3A5F]',
-              )}
-              value={code}
-              readOnly={Boolean(draftId)}
-              disabled={blocked}
-              maxLength={50}
-              placeholder="Ví dụ: PRN231-FE-01"
-              onChange={(e) => {
-                setCode(e.target.value)
-                setCodeError('')
-                setDirty(true)
-              }}
-            />
+          <div className="grid min-w-0 grid-cols-1 items-center gap-3 sm:grid-cols-2">
+            <div className="min-w-0">
+              <p className={fieldLabelClass()}>Mã bộ đề nội bộ</p>
+              <p
+                aria-label="Mã bộ đề nội bộ"
+                className="mt-1.5 flex min-h-10 items-center rounded-xl border border-[#9EB7D2] bg-white px-3 text-sm font-semibold text-[#1E3A5F] tabular-nums"
+              >
+                {paperCode || 'Hệ thống cấp mã khi lưu bản nháp'}
+              </p>
+            </div>
             <div
               className="flex min-h-10 min-w-0 flex-wrap items-center gap-1.5 rounded-xl border border-[#9EB7D2] bg-white px-3 py-1.5 text-xs"
               aria-label="Cấu trúc bộ đề"
@@ -542,7 +535,6 @@ export function ExamPaperAuthoringDialog({
               </span>
             </div>
           </div>
-          <FieldError message={codeError} />
           <div
             role="group"
             aria-label="Thêm câu hỏi vào đề"
@@ -567,6 +559,12 @@ export function ExamPaperAuthoringDialog({
                 'relative min-w-0 rounded-none rounded-r-2xl border border-transparent border-l-white/30 px-3 shadow-none hover:z-10 hover:translate-y-0 hover:scale-[1.02] hover:border-[#0F2854] hover:bg-[#1C4D8D] hover:shadow-[0_2px_6px_rgba(15,40,84,0.2)] sm:px-4',
               )}
               disabled={blocked || !aiEligibleRemaining.length || !activeClos.length}
+              title={aiDisabledReason}
+              aria-describedby={
+                remaining.length > 0 && aiEligibleRemaining.length === 0
+                  ? 'authoring-ai-disabled-hint'
+                  : undefined
+              }
               onClick={() => {
                 setAi(true)
                 setAiError('')
@@ -576,6 +574,14 @@ export function ExamPaperAuthoringDialog({
               Tạo bằng AI ({aiEligibleRemaining.length})
             </button>
           </div>
+          {remaining.length > 0 && aiEligibleRemaining.length === 0 && aiDisabledReason && (
+            <p
+              id="authoring-ai-disabled-hint"
+              className="mt-2 text-xs font-medium text-[#1E3A5F]"
+            >
+              {aiDisabledReason}
+            </p>
+          )}
         </div>
         {error && (
           <div className="p-4">
@@ -770,7 +776,7 @@ export function ExamPaperAuthoringDialog({
         </div>
       </FormDialog>
       {bank && (
-        <DialogScope name={code.trim() || 'Bộ đề đang soạn'}>
+        <DialogScope name={paperCode.trim() || 'Bộ đề đang soạn'}>
           <PaperBankDialog
             courseId={preparation.courseId}
             paperId={draftId ?? paper?.id}
@@ -786,11 +792,11 @@ export function ExamPaperAuthoringDialog({
         </DialogScope>
       )}
       {replacement && (
-        <DialogScope name={code.trim() || 'Bộ đề đang soạn'}>
+        <DialogScope name={paperCode.trim() || 'Bộ đề đang soạn'}>
           <FormDialog
             title="Xác nhận thay câu hỏi"
             spacing="custom"
-            eyebrow={code.trim() || 'Bộ đề đang soạn'}
+            eyebrow={paperCode.trim() || 'Bộ đề đang soạn'}
             icon={Replace}
             size="md"
             nested
@@ -880,7 +886,7 @@ export function ExamPaperAuthoringDialog({
         </DialogScope>
       )}
       {ai && (
-        <DialogScope name={code.trim() || 'Bộ đề đang soạn'}>
+        <DialogScope name={paperCode.trim() || 'Bộ đề đang soạn'}>
           <FormDialog
             title="AI tạo câu còn thiếu"
             eyebrow={preparation.courseCode}

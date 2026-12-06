@@ -8,6 +8,7 @@ using Microsoft.EntityFrameworkCore;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
 using OralExamination.Application.Features.OfficialExams.Commands.AssignExamTicket;
+using OralExamination.Application.Features.OfficialExams.Common;
 using OralExamination.Application.Features.OfficialExams.DTOs;
 using OralExamination.Domain.Entities;
 using OralExamination.Domain.Enums;
@@ -367,7 +368,8 @@ public sealed class UpdateExamTicketCommandHandler : IRequestHandler<UpdateExamT
             ticket.ShiftId,
             RoomLab = sourceShift.RoomLab,
             ticket.SeatNumber,
-            ticket.SessionSetId
+            ticket.SessionSetId,
+            ticket.ExamCode
         });
 
         Guid? resolvedSessionSetId = ticket.SessionSetId;
@@ -400,15 +402,43 @@ public sealed class UpdateExamTicketCommandHandler : IRequestHandler<UpdateExamT
         ticket.SeatNumber = resolvedSeatNumber;
         ticket.SessionSetId = resolvedSessionSetId;
 
-        var newValues = JsonSerializer.Serialize(new
+        (StudentExamTicket Ticket, string Prefix)[]? codeAllocations = null;
+        if (isRoomChange && !resolvedSessionSetId.HasValue)
+        {
+            ticket.ClearExamCodeForUnassignedPaper();
+        }
+        else if (isRoomChange)
+        {
+            var codeComponents = await _context.OfficialExamSessions.AsNoTracking()
+                .Where(item => item.Id == session.Id)
+                .Select(item => new
+                {
+                    CourseCode = item.Course.Code,
+                    SemesterCode = item.Semester != null
+                        ? item.Semester.Code
+                        : (item.Course.Semester != null ? item.Course.Semester.Code : null),
+                    item.ExamAttemptType
+                })
+                .SingleOrDefaultAsync(cancellationToken);
+            if (codeComponents is not null
+                && ExamTicketCodeAllocator.TryBuildPrefix(
+                    codeComponents.CourseCode, codeComponents.SemesterCode, targetShift.ShiftName, codeComponents.ExamAttemptType, out var prefix))
+            {
+                codeAllocations = [(ticket, prefix)];
+                await ExamTicketCodeAllocator.AllocateCodesAsync(_context, codeAllocations, cancellationToken);
+            }
+        }
+
+        string SerializeNewValues() => JsonSerializer.Serialize(new
         {
             ticket.ShiftId,
             RoomLab = targetShift.RoomLab,
             ticket.SeatNumber,
-            ticket.SessionSetId
+            ticket.SessionSetId,
+            ticket.ExamCode
         });
 
-        _context.AuditLogs.Add(new AuditLog
+        var auditLog = new AuditLog
         {
             Id = Guid.NewGuid(),
             UserId = request.ActorUserId,
@@ -416,11 +446,19 @@ public sealed class UpdateExamTicketCommandHandler : IRequestHandler<UpdateExamT
             EntityName = "student_exam_tickets",
             EntityId = ticket.Id,
             OldValues = oldValues,
-            NewValues = newValues,
+            NewValues = SerializeNewValues(),
             CreatedAt = nowUtc
-        });
+        };
+        _context.AuditLogs.Add(auditLog);
 
-        await _context.SaveChangesAsync(cancellationToken);
+        if (codeAllocations is null)
+            await _context.SaveChangesAsync(cancellationToken);
+        else
+            await ExamTicketCodeAllocator.SaveWithCollisionRetryAsync(
+                _context,
+                codeAllocations,
+                cancellationToken,
+                onCodesReallocated: () => auditLog.NewValues = SerializeNewValues());
 
         return Result<ExamTicketResponse>.Success(
             AssignExamTicketCommandHandler.ToResponse(ticket, resolvedExamSetId, resolvedExamSetCode));

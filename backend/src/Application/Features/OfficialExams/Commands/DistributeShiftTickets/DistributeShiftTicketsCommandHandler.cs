@@ -117,6 +117,27 @@ public sealed class DistributeShiftTicketsCommandHandler(
                     sessionSet.ExamSetId));
             }
 
+            var components = await context.OfficialExamSessions.AsNoTracking()
+                .Where(session => session.Id == shift.SessionId)
+                .Select(session => new
+                {
+                    CourseCode = session.Course.Code,
+                    SemesterCode = session.Semester != null
+                        ? session.Semester.Code
+                        : (session.Course.Semester != null ? session.Course.Semester.Code : null),
+                    session.ExamAttemptType
+                })
+                .SingleOrDefaultAsync(ct);
+
+            List<(StudentExamTicket Ticket, string Prefix)>? codeAllocations = null;
+            if (components is not null
+                && ExamTicketCodeAllocator.TryBuildPrefix(
+                    components.CourseCode, components.SemesterCode, shift.ShiftName, components.ExamAttemptType, out var prefix))
+            {
+                codeAllocations = unsetTickets.Select(ticket => (Ticket: ticket, Prefix: prefix)).ToList();
+                await ExamTicketCodeAllocator.AllocateCodesAsync(context, codeAllocations, ct);
+            }
+
             context.AuditLogs.Add(new AuditLog
             {
                 UserId = request.ActorUserId,
@@ -133,7 +154,12 @@ public sealed class DistributeShiftTicketsCommandHandler(
                 CreatedAt = DateTime.UtcNow
             });
 
-            await context.SaveChangesAsync(ct);
+            if (codeAllocations is null)
+                await context.SaveChangesAsync(ct);
+            else
+                await ExamTicketCodeAllocator.SaveWithCollisionRetryAsync(context, codeAllocations, ct);
+            distributedItems = distributedItems.Select((item, index) =>
+                item with { ExamCode = unsetTickets[index].ExamCode }).ToList();
 
             return Result<DistributeShiftTicketsResponse>.Success(new DistributeShiftTicketsResponse(
                 shift.Id,

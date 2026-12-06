@@ -3,8 +3,9 @@ import { MicrophoneCheckPanel } from '@/components/common/MicrophoneCheckPanel'
 import { MICROPHONE_STATUS, useMicrophoneCheck } from '@/hooks/useMicrophoneCheck'
 import { CompactPagination } from '@/components/common/CompactPagination'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { useNavigate, useSearchParams } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import {
+  AlertCircle,
   ArrowRight,
   Award,
   Bot,
@@ -366,8 +367,14 @@ export function MockExamPage() {
               course.code.trim().toLowerCase() === requestedCourse,
           )
         : undefined
-      setOpenCourseId(requestedCourseMatch?.id ?? null)
-      void loadQuotas(nextCourses.map((course) => course.id))
+      if (requestedCourseMatch) {
+        await loadQuotas(nextCourses.map((course) => course.id))
+        if (coursesEpochRef.current !== epoch) return
+        setOpenCourseId(requestedCourseMatch.id)
+      } else {
+        setOpenCourseId(null)
+        void loadQuotas(nextCourses.map((course) => course.id))
+      }
     } catch (error) {
       if (coursesEpochRef.current !== epoch) return
       const message = getMockExamErrorDetail(error, 'Không thể tải danh sách môn học.')
@@ -441,9 +448,12 @@ export function MockExamPage() {
 
 
 
+  const [startError, setStartError] = useState('')
+
   const closeCourseModal = useCallback(() => {
     stopMicTest()
     setMicLevel(0)
+    setStartError('')
     setDeviceState((current) =>
       current === 'checking' || current === 'testing' ? 'idle' : current,
     )
@@ -470,6 +480,7 @@ export function MockExamPage() {
   const openCourse = (courseId: string) => {
     setOpenCourseId(courseId)
     setHasFollowUp(false)
+    setStartError('')
     setExpandedHistoryId(null)
   }
 
@@ -477,13 +488,15 @@ export function MockExamPage() {
     if (!modalCourse || !modalQuota?.canStartExam || deviceState !== 'ready' || isStarting || startingRef.current) return
     startingRef.current = true
     setIsStarting(true)
+    setStartError('')
     try {
       const session = await mockExamService.startSession(modalCourse.id, hasFollowUp)
       saveMockExamSession({ ...session, questions: session.questions, answers: [] })
       setActiveSessionVersion((current) => current + 1)
       navigate(`/mock-exam/session?session=${encodeURIComponent(session.sessionId)}`)
     } catch (error) {
-      if (getMockExamErrorStatus(error) === 429) {
+      const status = getMockExamErrorStatus(error)
+      if (status === 429) {
         setQuotas((current) => {
           const existing = current[modalCourse.id]
           return existing
@@ -506,7 +519,15 @@ export function MockExamPage() {
         }
         return
       }
-      toast.error(getMockExamErrorDetail(error, 'Không thể bắt đầu ca thi thử.'))
+      const fallbackMessage =
+        status === 409
+          ? 'Môn học này chưa có cấu trúc đề thi thử. Vui lòng liên hệ giảng viên hoặc Trưởng bộ môn.'
+          : status === 403
+            ? 'Bạn chưa đủ điều kiện hoặc chưa tham gia lớp học phần đang mở cho môn này.'
+            : 'Không thể bắt đầu ca thi thử.'
+      const detail = getMockExamErrorDetail(error, fallbackMessage)
+      setStartError(detail)
+      toast.error(detail)
     } finally {
       startingRef.current = false
       setIsStarting(false)
@@ -765,6 +786,12 @@ export function MockExamPage() {
                 icon={GraduationCap}
                 title="Chưa có môn học đang mở"
                 description="Tham gia lớp học phần trước để thấy môn đủ điều kiện thi thử."
+                action={(
+                  <Link to="/classes" className={ds.primaryButton}>
+                    Đến lớp học của tôi
+                    <ArrowRight className="size-4" aria-hidden="true" />
+                  </Link>
+                )}
               />
             ) : (
               <>
@@ -1267,6 +1294,16 @@ export function MockExamPage() {
           )}
         >
             <div className="space-y-3">
+              {startError && (
+                <div
+                  role="alert"
+                  className="flex items-start gap-2 rounded-xl border border-[#f3c9d0] bg-[#fff7f8] px-3 py-2.5 text-sm leading-relaxed font-medium text-[#b4233c]"
+                >
+                  <AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+                  <span>{startError}</span>
+                </div>
+              )}
+
               {modalQuota && !modalQuota.canStartExam && (
                 <p className="rounded-xl border border-[#f3c9d0] bg-[#fff7f8] px-3 py-2 text-sm leading-relaxed text-[#b4233c]">
                   Môn này đã hết lượt thi thử hôm nay. Quay lại vào ngày mai.

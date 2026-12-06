@@ -98,9 +98,11 @@ export function AdminConfigsPage() {
     const keyword = urlQuery.trim().toLowerCase()
     if (!keyword) return configs
     return configs.filter((c) => {
+      const rule = MF01_CONFIG_RULES[c.key]
       const matchesKey = c.key.toLowerCase().includes(keyword)
-      const desc = (c.description || MF01_CONFIG_RULES[c.key]?.description || '').toLowerCase()
-      return matchesKey || desc.includes(keyword)
+      const matchesLabel = (rule?.label ?? '').toLowerCase().includes(keyword)
+      const desc = (c.description || rule?.description || '').toLowerCase()
+      return matchesKey || matchesLabel || desc.includes(keyword)
     })
   }, [configs, urlQuery])
 
@@ -348,7 +350,7 @@ export function AdminConfigsPage() {
               <table className={cn(adminUi.table, 'min-w-[780px]')}>
                 <thead className={adminUi.thead}>
                   <tr>
-                    <th className="px-5 py-3.5">Khóa tham số</th>
+                    <th className="px-5 py-3.5">Tham số cấu hình</th>
                     <th className="px-4 py-3.5">Giá trị</th>
                     <th className="px-4 py-3.5">Diễn giải</th>
                     <th className="px-4 py-3.5">Cập nhật lúc</th>
@@ -361,7 +363,10 @@ export function AdminConfigsPage() {
                     return (
                       <tr key={c.id} className={adminUi.tr}>
                         <td className="px-5 py-3.5">
-                          <span className="font-mono text-sm font-bold text-[#0F2854]">
+                          <span className="text-sm font-bold text-[#0F2854]">
+                            {rule?.label ?? c.key}
+                          </span>
+                          <span className="mt-0.5 block font-mono text-[11px] font-medium text-[#475569]">
                             {c.key}
                           </span>
                           {rule ? (
@@ -407,7 +412,10 @@ export function AdminConfigsPage() {
                   <article key={c.id} className={adminUi.mobileCard}>
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
-                        <p className="font-mono text-sm font-bold break-all text-[#0F2854]">
+                        <p className="text-sm font-bold text-[#0F2854]">
+                          {rule?.label ?? c.key}
+                        </p>
+                        <p className="mt-0.5 font-mono text-[11px] font-medium break-all text-[#475569]">
                           {c.key}
                         </p>
                         {rule ? (
@@ -457,7 +465,7 @@ export function AdminConfigsPage() {
           if (!isUpdating) setEditConfig(null)
         }}
         icon={SlidersHorizontal}
-        eyebrow={editConfig ? editConfig.key : undefined}
+        eyebrow={editConfig ? (activeRule?.label ?? editConfig.key) : undefined}
         title="Chỉnh sửa tham số hệ thống"
         footer={
           <SubmitDialogFooter

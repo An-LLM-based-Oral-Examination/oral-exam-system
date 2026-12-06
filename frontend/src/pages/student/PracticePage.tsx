@@ -511,7 +511,13 @@ export function PracticePage() {
               </div>
               <p className={ds.sectionHint}>Chọn môn, chế độ và độ khó</p>
             </div>
-            <button type="button" onClick={handleVoicePreview} className={ds.outlineButton}>
+            <button
+              type="button"
+              onClick={handleVoicePreview}
+              disabled={!selectedCourse}
+              title={!selectedCourse ? 'Chọn môn học trước khi nghe thử giọng' : undefined}
+              className={ds.outlineButton}
+            >
               {isVoicePreviewPlaying ? (
                 <AudioLines className="size-4 animate-pulse motion-reduce:animate-none" />
               ) : (

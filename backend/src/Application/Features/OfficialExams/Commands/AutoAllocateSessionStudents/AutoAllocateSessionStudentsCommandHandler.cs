@@ -59,6 +59,11 @@ public sealed class AutoAllocateSessionStudentsCommandHandler(
             {
                 item.Id,
                 item.CourseId,
+                CourseCode = item.Course.Code,
+                SemesterCode = item.Semester != null
+                    ? item.Semester.Code
+                    : (item.Course.Semester != null ? item.Course.Semester.Code : null),
+                item.ExamAttemptType,
                 item.ExamStructureId,
                 item.Status,
                 ResolvedSemesterId = item.SemesterId != Guid.Empty ? item.SemesterId : item.Course.SemesterId
@@ -217,6 +222,8 @@ public sealed class AutoAllocateSessionStudentsCommandHandler(
         {
             var nowUtc = DateTime.UtcNow;
             var newTickets = new List<StudentExamTicket>(unallocatedStudents.Count);
+            var codeAllocations = new List<(StudentExamTicket Ticket, string Prefix)>(unallocatedStudents.Count);
+            var shiftNameById = allActiveSessionShifts.ToDictionary(shift => shift.Id, shift => shift.ShiftName);
             var studentCursor = 0;
 
             foreach (var group in groupPlans)
@@ -243,7 +250,7 @@ public sealed class AutoAllocateSessionStudentsCommandHandler(
                         var seatNumber = room.AvailableSeatNumbers[index];
                         var sessionSetId = shuffledRoomSessionSets is not null ? shuffledRoomSessionSets[index] : (Guid?)null;
 
-                        newTickets.Add(new StudentExamTicket
+                        var ticket = new StudentExamTicket
                         {
                             Id = Guid.NewGuid(),
                             ShiftId = room.ShiftId,
@@ -256,11 +263,22 @@ public sealed class AutoAllocateSessionStudentsCommandHandler(
                             StudentAcknowledgementStatus = StudentAcknowledgementStatus.Pending,
                             IsLocked = false,
                             CheckedInAt = nowUtc
-                        });
+                        };
+                        newTickets.Add(ticket);
+                        if (sessionSetId.HasValue
+                            && ExamTicketCodeAllocator.TryBuildPrefix(
+                                session.CourseCode, session.SemesterCode, shiftNameById[room.ShiftId], session.ExamAttemptType, out var prefix))
+                        {
+                            codeAllocations.Add((ticket, prefix));
+                        }
                     }
                 }
             }
 
+            if (codeAllocations.Count > 0)
+            {
+                await ExamTicketCodeAllocator.AllocateCodesAsync(context, codeAllocations, cancellationToken);
+            }
             context.StudentExamTickets.AddRange(newTickets);
             context.AuditLogs.Add(new AuditLog
             {
@@ -282,7 +300,10 @@ public sealed class AutoAllocateSessionStudentsCommandHandler(
                 CreatedAt = nowUtc
             });
 
-            await context.SaveChangesAsync(cancellationToken);
+            if (codeAllocations.Count > 0)
+                await ExamTicketCodeAllocator.SaveWithCollisionRetryAsync(context, codeAllocations, cancellationToken);
+            else
+                await context.SaveChangesAsync(cancellationToken);
         }
 
         var responseGroups = groupPlans

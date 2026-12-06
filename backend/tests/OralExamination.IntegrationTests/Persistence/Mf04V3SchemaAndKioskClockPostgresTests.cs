@@ -328,19 +328,22 @@ public sealed class Mf04V3SchemaAndKioskClockPostgresTests(PostgresFixture fixtu
                 {
                     OrderIndex = 1,
                     Title = "Phần 1",
-                    DurationMinutes = 20,
-                    Slots =
-                    [
-                        new SaveOfficialBlueprintSlotInput { SlotOrderInSection = 1, QuestionTypeId = qTypeId, CloId = cloId, Difficulty = QuestionDifficulty.Medium, MaxPoints = 5.00m, TranscriptBufferSeconds = 60 },
-                        new SaveOfficialBlueprintSlotInput { SlotOrderInSection = 2, QuestionTypeId = qTypeId, CloId = cloId, Difficulty = QuestionDifficulty.Medium, MaxPoints = 5.00m, TranscriptBufferSeconds = 60 }
-                    ]
+                    DurationMinutes = 10,
+                    Slots = [new SaveOfficialBlueprintSlotInput { SlotOrderInSection = 1, QuestionTypeId = qTypeId, CloId = cloId, Difficulty = QuestionDifficulty.Medium, MaxPoints = 5.00m, TranscriptBufferSeconds = 60 }]
+                },
+                new SaveOfficialBlueprintSectionInput
+                {
+                    OrderIndex = 2,
+                    Title = "Phần 2",
+                    DurationMinutes = 10,
+                    Slots = [new SaveOfficialBlueprintSlotInput { SlotOrderInSection = 1, QuestionTypeId = qTypeId, CloId = cloId, Difficulty = QuestionDifficulty.Medium, MaxPoints = 5.00m, TranscriptBufferSeconds = 60 }]
                 }
             ]
         }, headId, UserRole.DepartmentHead), default);
         v1.IsSuccess.Should().BeTrue(v1.Error);
         var v1Id = v1.Value.Blueprint.Id;
         var slot1Id = v1.Value.Blueprint.Sections[0].Slots[0].Id;
-        var slot2Id = v1.Value.Blueprint.Sections[0].Slots[1].Id;
+        var slot2Id = v1.Value.Blueprint.Sections[1].Slots[0].Id;
 
         // 2. Tạo ExamSet gán Q1->Slot1, Q2->Slot2
         await using var ctx2 = database.CreateContext();
@@ -972,5 +975,79 @@ public sealed class Mf04V3SchemaAndKioskClockPostgresTests(PostgresFixture fixtu
         await using var verifyCtx = database.CreateContext();
         (await verifyCtx.SystemConfigs.AsNoTracking().AnyAsync(c => c.Key == probeKey))
             .Should().BeFalse("TransactionLockScope.DisposeAsync phải Rollback thay vì Commit transaction chưa chốt");
+    }
+
+    [Fact]
+    public async Task ExamTicketCodeAllocator_SingleStatementCollisionInsideTransaction_RecoversViaSavepointWithout25P02()
+    {
+        await using var database = await fixture.CreateDatabaseAsync();
+        const string prefix = "PRN231-FA26-CA1-FE";
+        const string collidingCode = "PRN231-FA26-CA1-FE-012345";
+        Guid shiftId;
+        Guid candidate2Id;
+        Guid student2Id;
+
+        await using (var seed = database.CreateContext())
+        {
+            var academic = await TestData.AcademicAsync(seed);
+            var st2 = new User
+            {
+                Email = $"sv-sp-{Guid.NewGuid():N}@test.local",
+                FullName = "SV Savepoint",
+                StudentCode = "SE99881",
+                Role = UserRole.Student,
+                IsActive = true
+            };
+            var qType = new CourseQuestionType { CourseId = academic.Course.Id, Code = "SP", Name = "Vấn đáp SP", DisplayOrder = 1, IsActive = true, CreatedBy = academic.Lecturer.Id };
+            var structure = new ExamStructure { CourseId = academic.Course.Id, Name = "SP BP", StructureKind = ExamStructureKind.Official, Version = 1, TotalQuestions = 1, DurationMinutes = 20, CreatedBy = academic.Lecturer.Id, IsActive = true };
+            var sec = new ExamStructureSection { Structure = structure, OrderIndex = 1, Title = "P1", DurationMinutes = 20 };
+            var slot = new ExamStructureSlot { Structure = structure, Section = sec, SlotOrderInSection = 1, GlobalOrderIndex = 1, QuestionType = qType, CloId = academic.Clo.Id, Difficulty = QuestionDifficulty.Medium, MaxPoints = 10.00m };
+            var set1 = new ExamSet { CourseId = academic.Course.Id, Structure = structure, SetCode = "SP-SET-1", Status = ExamSetStatus.Official, IsActive = true };
+            var session = new OfficialExamSession { CourseId = academic.Course.Id, SemesterId = academic.Course.SemesterId, ExamStructure = structure, Title = "SP Session", ExamDate = DateOnly.FromDateTime(DateTime.UtcNow) };
+            var ss1 = new OfficialExamSessionSet { Session = session, SemesterId = academic.Course.SemesterId, CourseId = academic.Course.Id, ExamSet = set1, Structure = structure, HandedOverBy = academic.Lecturer.Id };
+            var shift = new RealExamSessionShift { Session = session, ShiftName = "Ca 1", RoomLab = "L1", StartTime = DateTime.UtcNow.AddDays(1), EndTime = DateTime.UtcNow.AddDays(1).AddHours(1), Status = "scheduled" };
+            var cand1 = new OfficialExamCandidate { Session = session, StudentId = academic.Student.Id, ImportedBy = academic.Lecturer.Id };
+            var cand2 = new OfficialExamCandidate { Session = session, Student = st2, ImportedBy = academic.Lecturer.Id };
+            var existingTicket = new StudentExamTicket { Shift = shift, StudentId = academic.Student.Id, Candidate = cand1, SessionSet = ss1, SeatNumber = 1, Status = ExamTicketStatus.Scheduled };
+            existingTicket.AssignExamCode(collidingCode);
+
+            seed.AddRange(st2, qType, structure, sec, slot, set1, session, ss1, shift, cand1, cand2, existingTicket);
+            await seed.SaveChangesAsync();
+
+            shiftId = shift.Id;
+            candidate2Id = cand2.Id;
+            student2Id = st2.Id;
+        }
+
+        // Chạy bên trong ExecuteShiftMutationAsync (transaction mở sẵn) với đúng 1 lệnh INSERT vào student_exam_tickets:
+        // trước đây thiếu SAVEPOINT nên 23505 đẩy PG16 sang 25P02 aborted transaction và crash ngay lần retry đầu tiên.
+        await using var ctx = database.CreateContext();
+        var newTicket = await ctx.ExecuteShiftMutationAsync(shiftId, isOfficial: true, async ct =>
+        {
+            var ticket = new StudentExamTicket
+            {
+                ShiftId = shiftId,
+                StudentId = student2Id,
+                CandidateId = candidate2Id,
+                SeatNumber = 2,
+                Status = ExamTicketStatus.Scheduled
+            };
+            ticket.AssignExamCode(collidingCode);
+            ctx.StudentExamTickets.Add(ticket);
+
+            await ExamTicketCodeAllocator.SaveWithCollisionRetryAsync(
+                ctx,
+                [(ticket, prefix)],
+                ct);
+            return ticket;
+        });
+
+        newTicket.ExamCode.Should().NotBeNullOrWhiteSpace();
+        newTicket.ExamCode.Should().NotBe(collidingCode);
+        newTicket.ExamCode.Should().StartWith(prefix + "-");
+
+        await using var verify = database.CreateContext();
+        var persisted = await verify.StudentExamTickets.AsNoTracking().SingleAsync(t => t.Id == newTicket.Id);
+        persisted.ExamCode.Should().Be(newTicket.ExamCode);
     }
 }
