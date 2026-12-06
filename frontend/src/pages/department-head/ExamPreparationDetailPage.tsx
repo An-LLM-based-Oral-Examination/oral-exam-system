@@ -1,17 +1,24 @@
 import { DialogScope } from '@/design/DialogContext'
-import { useState } from 'react'
+import { ConfirmDialog } from '@/design/ConfirmDialog'
+import { FormDialog } from '@/design/overlays'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
+  AlertTriangle,
   BookOpenCheck,
   CalendarDays,
   Clock3,
+  ExternalLink,
+  Eye,
   FileCheck2,
-  MessageSquareMore,
+  Layers,
+  Library,
   Plus,
   Send,
   Settings2,
+  Undo2,
   UsersRound,
 } from 'lucide-react'
-import { useLocation, useParams, useSearchParams } from 'react-router-dom'
+import { Link, useLocation, useParams, useSearchParams } from 'react-router-dom'
 import { useAuth } from '@/hooks/useAuth'
 import { useSearchInput } from '@/hooks/useSearchInput'
 import { useExamPreparationDetail } from '@/hooks/useExamPreparationDetail'
@@ -26,11 +33,15 @@ import { SearchField } from '@/components/common/SearchField'
 import { StatusTabs } from '@/components/common/StatusTabs'
 import { ProgressBar } from '@/components/common/ProgressBar'
 import { ListPagination } from '@/components/common/ListPagination'
+import { toast } from '@/components/common/toastStore'
 import { ExamPaperReviewDrawer } from '@/components/official-exams/ExamPaperReviewDrawer'
-import { OfficialFollowUpDialog } from '@/components/official-exams/OfficialFollowUpDialog'
+import {
+  ExamBankDeliverySelector,
+  RevokeHandedOverSetDialog,
+} from '@/components/official-exams/ExamBankDeliverySelector'
 import {
   ExamAssignmentDialog,
-  ExamBlueprintDialog,
+  ExamAssignmentEditDialog,
   ExamDeliveryDialog,
 } from '@/components/official-exams/ExamPreparationDialogs'
 import {
@@ -43,13 +54,53 @@ import {
   ExamRefreshButton,
   ExamStatusBadge,
 } from '@/components/official-exams/ExamPreparationShared'
+import { examPreparationService } from '@/services/examPreparation.service'
+import { officialBlueprintService } from '@/services/officialBlueprint.service'
 import {
+  DIFFICULTY_LABELS,
   EXAM_PREPARATION_PATH,
+  formatSectionHeading,
+  getHandedOverSetIds,
   isDeliverable,
+  isPaperHandedOver,
   PAPER_LABELS,
   preparationDate,
+  preparationError,
 } from '@/lib/examPreparation'
-import type { ExamPaper, PaperStatus } from '@/types/examPreparation.types'
+import {
+  getArchetypeMeta,
+  getGradingModeMeta,
+  normalizeQuestionArchetype,
+} from '@/lib/mf04V4Archetypes'
+import { ROUTE_PATHS } from '@/routes/routePaths'
+import type {
+  ExamAuthoringAssignment,
+  ExamPaper,
+  PaperStatus,
+} from '@/types/examPreparation.types'
+import type { OfficialBlueprintDto, OfficialBlueprintSlotDto } from '@/types/mf04V3.types'
+
+function resolveBlueprintContextSource(
+  blueprint: OfficialBlueprintDto,
+  slot: OfficialBlueprintSlotDto,
+): string | null {
+  if (slot.contextSourceGlobalOrderIndex == null && !slot.contextSourceSlotId) return null
+  for (const sec of blueprint.sections) {
+    for (const candidate of sec.slots) {
+      if (
+        (slot.contextSourceSlotId && candidate.id === slot.contextSourceSlotId) ||
+        (slot.contextSourceGlobalOrderIndex != null &&
+          candidate.globalOrderIndex === slot.contextSourceGlobalOrderIndex)
+      ) {
+        return `Phần ${sec.orderIndex} · Vị trí ${candidate.slotOrderInSection}`
+      }
+    }
+  }
+  return slot.contextSourceGlobalOrderIndex != null
+    ? `Câu ${slot.contextSourceGlobalOrderIndex}`
+    : null
+}
+
 const statuses = [
   '',
   'SUBMITTED_FOR_REVIEW',
@@ -58,6 +109,7 @@ const statuses = [
   'REJECTED',
   'HANDED_OVER',
 ] as const
+
 export function ExamPreparationDetailPage() {
   const { sessionId = '' } = useParams()
   const { user } = useAuth()
@@ -73,10 +125,31 @@ export function ExamPreparationDetailPage() {
   const filter = statuses.some((status) => status === requestedFilter) ? requestedFilter : ''
   const authorFilter = params.get('author') ?? ''
   const [dialog, setDialog] = useState<
-    'blueprint' | 'assignment' | 'delivery' | 'follow-up' | 'sample-create' | 'sample-view'
+    | 'blueprint'
+    | 'assignment'
+    | 'delivery'
+    | 'bank-delivery'
+    | 'sample-create'
+    | 'sample-edit'
+    | 'sample-view'
   >()
+  const [revokeTarget, setRevokeTarget] = useState<{ examSetId: string; setCode: string } | null>(
+    null,
+  )
+  const [editingAssignment, setEditingAssignment] = useState<ExamAuthoringAssignment>()
+  const [deletingAssignment, setDeletingAssignment] = useState<ExamAuthoringAssignment>()
+  const [deletingBusy, setDeletingBusy] = useState(false)
+  const [deleteAssignmentError, setDeleteAssignmentError] = useState('')
+  const deleteAssignmentPendingRef = useRef(false)
   const [selectedId, setSelectedId] = useState<string>()
+  const [blueprintRetry, setBlueprintRetry] = useState(0)
+  const [v3BlueprintState, setV3BlueprintState] = useState<{
+    key: string
+    blueprint?: OfficialBlueprintDto
+    error?: string
+  }>()
   const search = useSearchInput((query) => change('q', query), params.get('q') ?? '')
+
   function change(key: string, value: string) {
     const next = new URLSearchParams(params)
     if (value) next.set(key, value)
@@ -84,8 +157,49 @@ export function ExamPreparationDetailPage() {
     next.delete('page')
     setParams(next, { replace: true })
   }
+
   const preparation = data?.preparation
   const blueprint = data?.blueprint
+  const blueprintCourseId = preparation?.courseId ?? ''
+  const blueprintStructureId = preparation?.examStructureId ?? ''
+  const v3BlueprintKey =
+    blueprintCourseId && blueprintStructureId
+      ? `${blueprintCourseId}:${blueprintStructureId}:${blueprintRetry}`
+      : ''
+
+  useEffect(() => {
+    if (!allowed || !blueprintCourseId || !blueprintStructureId || !v3BlueprintKey) return
+    const controller = new AbortController()
+    void officialBlueprintService
+      .getVersion(blueprintCourseId, blueprintStructureId, controller.signal)
+      .then((detail) => {
+        if (!controller.signal.aborted) {
+          setV3BlueprintState({ key: v3BlueprintKey, blueprint: detail })
+        }
+      })
+      .catch((failure) => {
+        if (!controller.signal.aborted) {
+          setV3BlueprintState({ key: v3BlueprintKey, error: preparationError(failure) })
+        }
+      })
+    return () => {
+      controller.abort()
+    }
+  }, [allowed, blueprintCourseId, blueprintStructureId, v3BlueprintKey])
+
+  const v3Blueprint =
+    v3BlueprintKey && v3BlueprintState?.key === v3BlueprintKey
+      ? v3BlueprintState.blueprint
+      : undefined
+  const v3BlueprintLoading = Boolean(v3BlueprintKey && v3BlueprintState?.key !== v3BlueprintKey)
+  const v3BlueprintError =
+    v3BlueprintKey && v3BlueprintState?.key === v3BlueprintKey ? (v3BlueprintState.error ?? '') : ''
+
+  function refreshAll() {
+    refresh()
+    setBlueprintRetry((current) => current + 1)
+  }
+
   const allPapers = data?.papers ?? []
   const samplePaper = allPapers.find(
     (p) =>
@@ -97,23 +211,69 @@ export function ExamPreparationDetailPage() {
   const excludedSampleQuestionIds = allPapers
     .filter((p) => !p.isSampleSet && p.status !== 'REJECTED')
     .flatMap((p) =>
-      p.questions.flatMap((q) => [q.questionId, q.sourceQuestionId].filter((id): id is string => Boolean(id))),
+      p.questions.flatMap((q) =>
+        [q.questionId, q.sourceQuestionId].filter((id): id is string => Boolean(id)),
+      ),
     )
-  const papers = allPapers.filter((p) => !p.isSampleSet && p.status !== 'DRAFT')
-  const locked = preparation?.status === 'HANDED_OVER' || data?.session?.status !== 'scheduled'
-  const hasBlueprint = Boolean(
-    blueprint &&
-    blueprint.cloIds.length &&
-    blueprint.easyCount + blueprint.mediumCount + blueprint.hardCount === blueprint.totalQuestions,
-  )
   const authors = preparation?.assignments ?? []
-  function authorName(p: ExamPaper) {
-    return (
-      authors.find((a) => a.id === p.assignmentId)?.lecturerName ??
-      authors.find((a) => a.lecturerId === p.createdBy)?.lecturerName ??
-      'Chưa có thông tin người soạn'
-    )
+  const papers = allPapers.filter((p) => !p.isSampleSet && p.status !== 'DRAFT')
+  const handedOverIds = useMemo(() => getHandedOverSetIds(preparation), [preparation])
+  const isSessionScheduled = (data?.session?.status ?? '').trim().toLowerCase() === 'scheduled'
+  const sessionLocked = !isSessionScheduled
+  const locked = preparation?.status === 'HANDED_OVER' || sessionLocked
+  const hasActiveHandover = preparation
+    ? preparation.handedOverSets
+      ? preparation.handedOverSets.length > 0
+      : preparation.status === 'HANDED_OVER' || preparation.handedOverSetCount > 0
+    : false
+  const assignmentLocked = locked || hasActiveHandover
+  const hasBlueprint = Boolean(
+    (v3Blueprint && v3Blueprint.totalQuestions > 0) ||
+      (blueprint &&
+        blueprint.totalQuestions > 0 &&
+        blueprint.easyCount + blueprint.mediumCount + blueprint.hardCount ===
+          blueprint.totalQuestions),
+  )
+  const eligible = preparation
+    ? papers.filter((p) => isDeliverable(p, preparation, handedOverIds))
+    : []
+  const alreadyHandedOverCount = preparation
+    ? Math.max(preparation.handedOverSetCount, handedOverIds.size)
+    : 0
+  const remainingNeeded = preparation
+    ? Math.max(1, preparation.requiredSetCount - alreadyHandedOverCount)
+    : 1
+  const readyViaBank = Boolean(
+    preparation &&
+      isSessionScheduled &&
+      !locked &&
+      eligible.length < remainingNeeded &&
+      (preparation.status === 'READY_FOR_HANDOVER' ||
+        preparation.approvedSetCount >= preparation.requiredSetCount),
+  )
+  const deliveryReadyCount =
+    preparation && readyViaBank
+      ? Math.min(
+          remainingNeeded,
+          Math.max(eligible.length, preparation.approvedSetCount - alreadyHandedOverCount),
+        )
+      : eligible.length
+
+  function effectivePaperStatus(p: ExamPaper): PaperStatus {
+    return isPaperHandedOver(p, handedOverIds) ? 'HANDED_OVER' : p.status
   }
+
+  function authorName(p: ExamPaper) {
+    const realAssignmentId = p.assignmentId === '__BANK_SET__' ? null : p.assignmentId
+    const matched =
+      (realAssignmentId
+        ? authors.find((a) => a.id === realAssignmentId)?.lecturerName
+        : undefined) ?? authors.find((a) => a.lecturerId === p.createdBy)?.lecturerName
+    if (matched) return matched
+    if (!realAssignmentId) return 'Bộ đề từ Ngân hàng môn'
+    return 'Chưa có thông tin người soạn'
+  }
+
   const matching = papers.filter(
     (p) =>
       (!authorFilter || p.createdBy === authorFilter) &&
@@ -121,12 +281,22 @@ export function ExamPreparationDetailPage() {
         .toLocaleLowerCase('vi-VN')
         .includes(search.query.toLocaleLowerCase('vi-VN')),
   )
-  const filtered = matching.filter((p) => !filter || p.status === filter)
+  const filtered = matching.filter((p) => !filter || effectivePaperStatus(p) === filter)
   const selected = papers.find((p) => p.id === selectedId)
   const selectedIndex = filtered.findIndex((p) => p.id === selectedId)
   const pageCount = Math.max(1, Math.ceil(filtered.length / 8))
   const page = Math.min(Math.max(1, Math.trunc(Number(params.get('page')) || 1)), pageCount)
-  const eligible = preparation ? papers.filter((p) => isDeliverable(p, preparation)) : []
+  const visiblePapers = filtered.slice((page - 1) * 8, page * 8).map((p) => {
+    const handedOver = isPaperHandedOver(p, handedOverIds)
+    const isBankSet = !p.assignmentId && (handedOver || p.status === 'OFFICIAL')
+    if (!handedOver && !isBankSet) return p
+    return {
+      ...p,
+      ...(handedOver ? { status: 'HANDED_OVER' as const } : {}),
+      ...(isBankSet ? { assignmentId: '__BANK_SET__' } : {}),
+    }
+  })
+
   function reviewed(id: string, status: PaperStatus, notes: string) {
     const index = filtered.findIndex((p) => p.id === id)
     const next = [...filtered.slice(index + 1), ...filtered.slice(0, index)].find(
@@ -136,10 +306,30 @@ export function ExamPreparationDetailPage() {
     setSelectedId(next?.id)
     refresh()
   }
+
+  async function confirmDeleteAssignment() {
+    if (!deletingAssignment || deleteAssignmentPendingRef.current) return
+    deleteAssignmentPendingRef.current = true
+    setDeletingBusy(true)
+    setDeleteAssignmentError('')
+    try {
+      await examPreparationService.deleteAssignment(deletingAssignment.id)
+      toast.success(`Đã gỡ phân công của ${deletingAssignment.lecturerName}.`)
+      setDeletingAssignment(undefined)
+      refresh()
+    } catch (failure) {
+      setDeleteAssignmentError(preparationError(failure))
+    } finally {
+      deleteAssignmentPendingRef.current = false
+      setDeletingBusy(false)
+    }
+  }
+
   const state = location.state as { backTo?: string } | null
   const backTo = state?.backTo?.startsWith(EXAM_PREPARATION_PATH)
     ? state.backTo
     : EXAM_PREPARATION_PATH
+
   if (!allowed) return <ExamLoadError message="Bạn không có quyền quản lý chuẩn bị đề thi." />
   if (!data)
     return (
@@ -175,427 +365,850 @@ export function ExamPreparationDetailPage() {
         />
       </div>
     )
+
   const done = preparation.status === 'HANDED_OVER'
   const progress = done ? preparation.handedOverSetCount : preparation.approvedSetCount
+  const outdatedApprovedCount = papers.filter(
+    (p) =>
+      p.status === 'OFFICIAL' &&
+      !isPaperHandedOver(p, handedOverIds) &&
+      p.structureId !== preparation.examStructureId,
+  ).length
+  const selectedClos = blueprint
+    ? blueprint.cloIds.length > 0
+      ? data.clos.filter((c) => blueprint.cloIds.includes(c.id))
+      : data.clos.filter((c) => c.isActive)
+    : []
+  const courseBlueprintPath = `${ROUTE_PATHS.departmentHead.courses}/${encodeURIComponent(preparation.courseId)}?tab=blueprint`
+  const suggestedMeta = [
+    preparation.activeShiftCount != null ? `${preparation.activeShiftCount} ca` : null,
+    preparation.maxShiftSeats != null ? `tối đa ${preparation.maxShiftSeats} ghế` : null,
+  ].filter((part): part is string => Boolean(part))
+
   return (
-    <DialogScope name={preparation?.title ?? data.session?.title}>
+    <DialogScope name={preparation.title ?? data.session?.title}>
       <div className="min-w-0 space-y-5">
-      <div>
-        <BackLink to={backTo} className="mb-3">
-          Về danh sách
-        </BackLink>
-        <section className={cn(ds.section, ds.sectionHeader, 'rounded-b-2xl')}>
-          <div className="flex min-w-0 flex-wrap items-start justify-between gap-4">
-            <div className="min-w-0 flex-1">
-              <div className="flex flex-wrap items-center gap-2.5">
-                <span className={ds.sectionIconWrap}>
-                  <FileCheck2 className="size-4" />
-                </span>
-                <h1 className={cn(ds.sectionTitle, 'wrap-anywhere')}>{preparation.title}</h1>
-                <ExamStatusBadge preparation status={preparation.status} />
-              </div>
-              <p className="mt-2 text-sm leading-relaxed wrap-anywhere text-[#1E3A5F]">
-                {data.course?.name ?? preparation.courseCode} ·{' '}
-                <strong>{preparation.courseCode}</strong> · {preparation.semesterCode} ·{' '}
-                {data.session?.examAttemptType === 'RE' ? 'Thi lại' : 'Thi cuối kỳ'}
-              </p>
-              {hasBlueprint && blueprint ? (
-                <p className="mt-2 text-sm leading-relaxed font-semibold text-[#1C4D8D]">
-                  {blueprint.totalQuestions} câu · {blueprint.durationMinutes} phút · Dễ{' '}
-                  {blueprint.easyCount} / TB {blueprint.mediumCount} / Khó {blueprint.hardCount} ·{' '}
-                  {blueprint.cloIds.length} CLO
+        <div>
+          <BackLink to={backTo} className="mb-3">
+            Về danh sách
+          </BackLink>
+          <section className={cn(ds.section, ds.sectionHeader, 'rounded-b-2xl')}>
+            <div className="flex min-w-0 flex-wrap items-start justify-between gap-4">
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <span className={ds.sectionIconWrap}>
+                    <FileCheck2 className="size-4" aria-hidden="true" />
+                  </span>
+                  <h1 className={cn(ds.sectionTitle, 'wrap-anywhere')}>{preparation.title}</h1>
+                  <ExamStatusBadge preparation status={preparation.status} />
+                </div>
+                <p className="mt-2 text-sm leading-relaxed wrap-anywhere text-[#1E3A5F]">
+                  {data.course?.name ?? preparation.courseCode} ·{' '}
+                  <strong className="text-[#0F2854]">{preparation.courseCode}</strong> ·{' '}
+                  {preparation.semesterCode} ·{' '}
+                  {data.session?.examAttemptType === 'RE' ? 'Thi lại' : 'Thi cuối kỳ'}
                 </p>
-              ) : (
-                <p className="mt-2 text-sm text-[#1E3A5F]">
-                  Cấu hình đề thi trước khi phân công giảng viên.
-                </p>
-              )}
-              <div className="mt-3 flex flex-wrap gap-2">
-                <span className={ds.infoChip}>
-                  {preparation.requiredSetCount} bộ đề cần chuẩn bị
-                </span>
-                <span className={ds.infoChip}>
-                  <Clock3 className="size-3.5" />
-                  Hạn: {preparationDate(preparation.deadline)}
-                </span>
-                {data.session && (
-                  <>
-                    <span className={ds.infoChip}>
-                      <CalendarDays className="size-3.5" />
-                      Ngày thi: {new Date(data.session.examDate).toLocaleDateString('vi-VN')}
-                    </span>
-                    <span className={ds.infoChip}>
-                      <MessageSquareMore className="size-3.5" />
-                      Câu hỏi phụ:{' '}
-                      {data.session.hasFollowUp
-                        ? `Bật (tối đa ${data.session.maxFollowUpQuestions} câu)`
-                        : 'Tắt'}
-                    </span>
-                  </>
+                {v3Blueprint ? (
+                  <p className="mt-2 text-sm leading-relaxed font-semibold text-[#1C4D8D]">
+                    {v3Blueprint.sections.length} Phần · {v3Blueprint.totalQuestions} câu ·{' '}
+                    {v3Blueprint.durationMinutes} phút · Dễ {v3Blueprint.easyCount} / TB{' '}
+                    {v3Blueprint.mediumCount} / Khó {v3Blueprint.hardCount}
+                  </p>
+                ) : hasBlueprint && blueprint ? (
+                  <p className="mt-2 text-sm leading-relaxed font-semibold text-[#1C4D8D]">
+                    {blueprint.totalQuestions} câu · {blueprint.durationMinutes} phút · Dễ{' '}
+                    {blueprint.easyCount} / TB {blueprint.mediumCount} / Khó {blueprint.hardCount} ·{' '}
+                    {blueprint.cloIds.length > 0
+                      ? `${blueprint.cloIds.length} CLO`
+                      : 'Bất kỳ CLO hoạt động'}
+                  </p>
+                ) : (
+                  <p className="mt-2 text-sm text-[#1E3A5F]">
+                    Thiết lập Khung đề thi thật của môn học trước khi phân công giảng viên.
+                  </p>
                 )}
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <span className={ds.infoChip}>
+                    {preparation.requiredSetCount} bộ đề cần chuẩn bị
+                  </span>
+                  {preparation.suggestedRequiredSetCount != null &&
+                    preparation.suggestedRequiredSetCount > 0 && (
+                      <span className={ds.infoChip}>
+                        Gợi ý: {preparation.suggestedRequiredSetCount} bộ đề
+                        {suggestedMeta.length > 0 ? ` (${suggestedMeta.join(' · ')})` : ''}
+                      </span>
+                    )}
+                  {preparation.blueprintVersion != null && (
+                    <span className={ds.infoChip}>
+                      Khung v{preparation.blueprintVersion}
+                      {preparation.blueprintDurationMinutes != null
+                        ? ` · ${preparation.blueprintDurationMinutes} phút`
+                        : ''}
+                    </span>
+                  )}
+                  <span className={ds.infoChip}>
+                    <Clock3 className="size-3.5" aria-hidden="true" />
+                    Hạn: {preparationDate(preparation.deadline)}
+                  </span>
+                  {data.session && (
+                    <span className={ds.infoChip}>
+                      <CalendarDays className="size-3.5" aria-hidden="true" />
+                      Ngày thi:{' '}
+                      {Number.isFinite(Date.parse(data.session.examDate))
+                        ? new Date(data.session.examDate).toLocaleDateString('vi-VN', {
+                            timeZone: 'Asia/Ho_Chi_Minh',
+                          })
+                        : '—'}
+                    </span>
+                  )}
+                  {samplePaper && (
+                    <span className={ds.infoChip}>
+                      Đề mẫu: {samplePaper.setCode} ({samplePaper.questions.length} câu)
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex w-full max-w-xs flex-col gap-3 lg:w-72">
+                <div className="flex flex-wrap justify-end gap-2">
+                  {samplePaper ? (
+                    <button
+                      type="button"
+                      className={ds.outlineButton}
+                      disabled={loading}
+                      onClick={() => setDialog('sample-view')}
+                    >
+                      <Eye className="size-4" aria-hidden="true" />
+                      Xem đề mẫu
+                    </button>
+                  ) : hasBlueprint && !locked ? (
+                    <button
+                      type="button"
+                      className={ds.outlineButton}
+                      disabled={loading}
+                      onClick={() => setDialog('sample-create')}
+                    >
+                      <FileCheck2 className="size-4" aria-hidden="true" />
+                      Tạo đề mẫu
+                    </button>
+                  ) : null}
+                  {preparation.examStructureId || blueprint ? (
+                    <button
+                      type="button"
+                      className={ds.outlineButton}
+                      disabled={loading}
+                      onClick={() => setDialog('blueprint')}
+                    >
+                      <Settings2 className="size-4" aria-hidden="true" />
+                      Xem khung đề
+                    </button>
+                  ) : !locked ? (
+                    <Link to={courseBlueprintPath} className={ds.primaryButton}>
+                      <Settings2 className="size-4" aria-hidden="true" />
+                      Thiết lập Khung đề
+                    </Link>
+                  ) : (
+                    <button type="button" className={ds.outlineButton} disabled>
+                      <Settings2 className="size-4" aria-hidden="true" />
+                      Chưa có Khung đề
+                    </button>
+                  )}
+                </div>
+                <div>
+                  <ProgressBar
+                    aria-label="Tiến độ chuẩn bị đề"
+                    value={progress}
+                    max={Math.max(1, preparation.requiredSetCount)}
+                  />
+                  <p className="mt-2 text-sm font-semibold text-[#1C4D8D]">
+                    {progress}/{preparation.requiredSetCount} đề{' '}
+                    {done ? 'đã bàn giao' : 'đã duyệt'}
+                  </p>
+                </div>
               </div>
             </div>
-            <div className="flex w-full max-w-xs flex-col gap-3 lg:w-72">
-              <div className="flex flex-wrap justify-end gap-2">
-                {data.session && (
-                  <button
-                    type="button"
-                    className={ds.outlineButton}
-                    disabled={loading || locked}
-                    onClick={() => setDialog('follow-up')}
-                  >
-                    <MessageSquareMore className="size-4" />
-                    Câu hỏi phụ
-                  </button>
-                )}
+            {preparation.notes && (
+              <p className="mt-3 text-sm leading-relaxed wrap-anywhere whitespace-pre-wrap text-[#1E3A5F]">
+                <strong className="text-[#0F2854]">Ghi chú Khảo thí:</strong> {preparation.notes}
+              </p>
+            )}
+            {preparation.hasShiftDurationMismatch && (
+              <div
+                role="alert"
+                className="mt-3 flex items-start gap-2 rounded-xl border border-[#efd092] bg-[#fff8eb] px-3.5 py-2.5 text-sm text-[#855209]"
+              >
+                <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+                <span>
+                  Có ca thi của kỳ này ngắn hơn thời lượng Khung đề thi thật
+                  {preparation.blueprintDurationMinutes != null
+                    ? ` (${preparation.blueprintDurationMinutes} phút)`
+                    : ''}
+                  . Hãy thông báo Khảo thí điều chỉnh thời lượng ca trước khi phát đề.
+                </span>
+              </div>
+            )}
+            {preparation.handedOverAt && hasActiveHandover && (
+              <p className="mt-2 text-sm font-semibold text-[#14765e]">
+                Đã bàn giao {preparationDate(preparation.handedOverAt)}
+              </p>
+            )}
+            <div
+              role="tablist"
+              aria-label="Nội dung yêu cầu chuẩn bị đề"
+              className="mt-4 grid grid-cols-2 gap-1 rounded-[18px] border border-[#82aedb]/55 bg-white/80 p-1 shadow-[0_6px_14px_rgba(15,40,84,0.12)]"
+            >
+              {(
+                [
+                  { id: 'papers', label: 'Bộ đề', icon: BookOpenCheck },
+                  { id: 'assignments', label: 'Phân công', icon: UsersRound },
+                ] as const
+              ).map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  id={`preparation-tab-${t.id}`}
+                  role="tab"
+                  aria-selected={tab === t.id}
+                  aria-controls="preparation-panel"
+                  onClick={() => change('tab', t.id)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+                      e.preventDefault()
+                      const next = t.id === 'papers' ? 'assignments' : 'papers'
+                      change('tab', next)
+                      document.getElementById(`preparation-tab-${next}`)?.focus()
+                    }
+                  }}
+                  tabIndex={tab === t.id ? 0 : -1}
+                  className={cn(
+                    'flex min-h-10 items-center justify-center gap-2 rounded-[14px] px-3 py-2 text-sm font-bold transition',
+                    tab === t.id
+                      ? 'bg-[#1C4D8D] text-white shadow-[0_8px_18px_rgba(28,77,141,0.28)]'
+                      : 'text-[#1E3A5F] hover:bg-[#F4FBFD] hover:text-[#0F2854]',
+                  )}
+                >
+                  <t.icon className="size-4" aria-hidden="true" />
+                  {t.label}
+                </button>
+              ))}
+            </div>
+          </section>
+        </div>
+
+        {error && <ExamLoadError message={error} onRetry={refresh} />}
+
+        <div id="preparation-panel" role="tabpanel" aria-labelledby={`preparation-tab-${tab}`}>
+          {tab === 'papers' ? (
+            <section className={ds.section}>
+              <SectionHeader
+                icon={BookOpenCheck}
+                title="Danh sách bộ đề"
+                badge={`${papers.length} bộ đề`}
+                hint="Xem từng câu và quyết định ngay trong bộ đề"
+                action={
+                  <div className="flex min-w-0 flex-wrap items-center justify-end gap-2">
+                    <FilterDropMenu
+                      label="Tất cả giảng viên"
+                      value={authorFilter}
+                      options={[
+                        { value: '', label: 'Tất cả giảng viên' },
+                        ...[
+                          ...new Map(
+                            authors.map((a) => [
+                              a.lecturerId,
+                              { value: a.lecturerId, label: a.lecturerName },
+                            ]),
+                          ).values(),
+                        ],
+                      ]}
+                      onChange={(v) => change('author', v)}
+                      className={ds.filterRole}
+                      wrapOptions
+                      menuMinWidth={0}
+                    />
+                    <div className={cn('relative', ds.searchControl)}>
+                      <SearchField
+                        aria-label="Tìm bộ đề"
+                        placeholder="Mã đề hoặc giảng viên"
+                        value={search.draft}
+                        onChange={(e) => search.change(e.target.value)}
+                        onKeyDown={search.onKeyDown}
+                      />
+                    </div>
+                    <ExamRefreshButton onClick={refreshAll} busy={loading} />
+                    {isSessionScheduled && (
+                      <button
+                        type="button"
+                        className={ds.outlineButton}
+                        disabled={loading}
+                        onClick={() => setDialog('bank-delivery')}
+                      >
+                        <Library className="size-4" aria-hidden="true" />
+                        {done ? 'Bàn giao bổ sung từ kho' : 'Chọn từ kho đề'}
+                      </button>
+                    )}
+                    {!locked && (
+                      <button
+                        type="button"
+                        className={ds.primaryButton}
+                        disabled={loading || (!readyViaBank && eligible.length < remainingNeeded)}
+                        title={
+                          readyViaBank
+                            ? 'Đã có bộ đề chính thức hợp lệ trong Ngân hàng môn — mở chọn từ kho để bàn giao'
+                            : eligible.length < remainingNeeded
+                              ? `Cần ${remainingNeeded} đề đã duyệt theo cấu trúc hiện tại`
+                              : undefined
+                        }
+                        onClick={() => setDialog(readyViaBank ? 'bank-delivery' : 'delivery')}
+                      >
+                        <Send className="size-4" aria-hidden="true" />
+                        Bàn giao ({deliveryReadyCount}/{remainingNeeded})
+                      </button>
+                    )}
+                  </div>
+                }
+              />
+              <div className="px-4 pt-3 sm:px-5">
+                <StatusTabs
+                  label="Trạng thái bộ đề"
+                  value={filter}
+                  options={statuses.map((status) => ({
+                    value: status,
+                    label: status ? PAPER_LABELS[status] : 'Tất cả',
+                    count: matching.filter(
+                      (p) => !status || effectivePaperStatus(p) === status,
+                    ).length,
+                    dotClass: ['OFFICIAL', 'HANDED_OVER'].includes(status)
+                      ? 'bg-[#16836a]'
+                      : ['REJECTED', 'NEEDS_REVISION'].includes(status)
+                        ? 'bg-[#c2415b]'
+                        : 'bg-[#d99a10]',
+                  }))}
+                  onChange={(v) => change('paperStatus', v)}
+                />
+              </div>
+              {preparation.handedOverSets && preparation.handedOverSets.length > 0 && (
+                <div className="px-4 pt-3 sm:px-5">
+                  <div className="rounded-xl border border-[#b8e3d5] bg-[#f4fbf8] p-3.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h3 className="text-sm font-bold text-[#0F2854]">
+                        Bộ đề đã bàn giao cho kỳ thi ({preparation.handedOverSets.length})
+                      </h3>
+                      <span className="text-xs text-[#1E3A5F]">
+                        Chỉ có thể rút đề khi Khảo thí chưa phát vé sử dụng
+                      </span>
+                    </div>
+                    <div className="mt-2.5 divide-y divide-[#d4ece3]">
+                      {preparation.handedOverSets.map((setItem) => (
+                        <div
+                          key={setItem.sessionSetId}
+                          className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm"
+                        >
+                          <div className="flex flex-wrap items-center gap-2">
+                            <strong className="text-[#0F2854]">{setItem.setCode}</strong>
+                            <span className={ds.infoChip}>v{setItem.structureVersion}</span>
+                            <span className={ds.mutedChip}>
+                              {setItem.sourceType === 'FROM_BANK' ? 'Từ kho đề' : 'Soạn theo kỳ'}
+                            </span>
+                            <span className="text-xs text-[#1E3A5F]">
+                              Đã phát {setItem.ticketCount} vé · {preparationDate(setItem.handedOverAt)}
+                            </span>
+                          </div>
+                          {isSessionScheduled && (
+                            <button
+                              type="button"
+                              disabled={!setItem.canRevoke}
+                              title={
+                                setItem.canRevoke
+                                  ? `Rút bộ đề ${setItem.setCode} khỏi kỳ thi`
+                                  : 'Không thể rút vì đã có vé thi sử dụng bộ đề này'
+                              }
+                              className={cn(
+                                ds.outlineButton,
+                                'h-8 border-[#c2415b] px-2.5 text-xs text-[#9f1239] disabled:border-[#CBD8E6] disabled:text-[#1E3A5F] disabled:opacity-45',
+                              )}
+                              onClick={() =>
+                                setRevokeTarget({
+                                  examSetId: setItem.examSetId,
+                                  setCode: setItem.setCode,
+                                })
+                              }
+                            >
+                              <Undo2 className="size-3.5" aria-hidden="true" />
+                              Rút đề
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              )}
+              {!done && outdatedApprovedCount > 0 && (
+                <div className="px-4 pt-3 sm:px-5">
+                  <p className="rounded-xl border border-[#f3d19a] bg-[#fff8eb] px-3.5 py-2.5 text-sm text-[#855209]">
+                    Có {outdatedApprovedCount} bộ đề đã duyệt thuộc phiên bản cấu trúc cũ nên không
+                    được tính vào danh sách đủ điều kiện bàn giao.
+                  </p>
+                </div>
+              )}
+              {loading ? (
+                <LoadingState />
+              ) : !filtered.length ? (
+                <div className="p-5">
+                  <EmptyState
+                    icon={BookOpenCheck}
+                    title={papers.length ? 'Chưa có bộ đề phù hợp' : 'Chưa có bộ đề'}
+                    description={
+                      papers.length
+                        ? 'Thử đổi trạng thái hoặc nội dung tìm kiếm.'
+                        : !hasBlueprint
+                          ? 'Cấu hình cấu trúc đề thi trước khi phân công giảng viên.'
+                          : authors.length
+                            ? 'Bộ đề sẽ xuất hiện khi giảng viên gửi duyệt.'
+                            : 'Phân công giảng viên để bắt đầu soạn đề.'
+                    }
+                    action={
+                      !authors.length && !locked && hasBlueprint ? (
+                        <button
+                          type="button"
+                          className={ds.primaryButton}
+                          onClick={() => setDialog('assignment')}
+                        >
+                          <Plus className="size-4" aria-hidden="true" />
+                          Phân công soạn đề
+                        </button>
+                      ) : undefined
+                    }
+                  />
+                </div>
+              ) : (
+                <>
+                  <ExamPaperRows
+                    papers={visiblePapers}
+                    structureId={preparation.examStructureId}
+                    selectedId={selectedId}
+                    authorName={authorName}
+                    onSelect={setSelectedId}
+                  />
+                  <ListPagination
+                    label="Phân trang bộ đề"
+                    page={page}
+                    pageCount={pageCount}
+                    onPageChange={(n) => {
+                      const next = new URLSearchParams(params)
+                      next.set('page', String(n))
+                      setParams(next, { replace: true })
+                    }}
+                  />
+                </>
+              )}
+            </section>
+          ) : (
+            <section className={ds.section}>
+              <SectionHeader
+                icon={UsersRound}
+                title="Phân công soạn đề"
+                badge={`${authors.length} phân công`}
+                hint="Theo dõi số bộ đề được giao và tiến độ giảng viên"
+                action={
+                  <div className="flex items-center gap-2">
+                    <ExamRefreshButton onClick={refreshAll} busy={loading} />
+                    {isSessionScheduled && (authors.length > 0 || done) && (
+                      <button
+                        type="button"
+                        className={ds.primaryButton}
+                        disabled={!hasBlueprint || loading}
+                        onClick={() => setDialog('assignment')}
+                      >
+                        <Plus className="size-4" aria-hidden="true" />
+                        {done ? 'Giao thêm giảng viên' : 'Phân công soạn đề'}
+                      </button>
+                    )}
+                  </div>
+                }
+              />
+              {loading ? (
+                <LoadingState />
+              ) : !authors.length ? (
+                <div className="p-5">
+                  <EmptyState
+                    icon={UsersRound}
+                    title="Chưa có phân công soạn đề"
+                    description={
+                      hasBlueprint
+                        ? 'Chọn giảng viên được phân công môn học để giao soạn đề.'
+                        : 'Thiết lập Khung đề thi thật của môn học trước khi phân công.'
+                    }
+                    action={
+                      !locked ? (
+                        hasBlueprint ? (
+                          <button
+                            type="button"
+                            className={ds.primaryButton}
+                            onClick={() => setDialog('assignment')}
+                          >
+                            <Plus className="size-4" aria-hidden="true" />
+                            Phân công soạn đề
+                          </button>
+                        ) : (
+                          <Link to={courseBlueprintPath} className={ds.primaryButton}>
+                            <ExternalLink className="size-4" aria-hidden="true" />
+                            Thiết lập Khung đề thi thật
+                          </Link>
+                        )
+                      ) : undefined
+                    }
+                  />
+                </div>
+              ) : (
+                <ExamAssignmentRows
+                  assignments={authors}
+                  structureId={preparation.examStructureId}
+                  locked={assignmentLocked}
+                  onEdit={(assignment) => setEditingAssignment(assignment)}
+                  onDelete={(assignment) => {
+                    setDeleteAssignmentError('')
+                    setDeletingAssignment(assignment)
+                  }}
+                />
+              )}
+            </section>
+          )}
+        </div>
+
+        {dialog === 'blueprint' && (
+          <FormDialog
+            title={
+              v3Blueprint
+                ? `Khung đề v${v3Blueprint.version}: ${v3Blueprint.name}`
+                : blueprint
+                  ? `Khung đề: ${blueprint.name}`
+                  : 'Khung đề thi thật'
+            }
+            eyebrow={preparation.courseCode}
+            icon={Layers}
+            size="lg"
+            onClose={() => setDialog(undefined)}
+            footer={
+              <div className="flex flex-wrap items-center justify-end gap-2">
                 <button
                   type="button"
                   className={ds.outlineButton}
-                  disabled={loading || (locked && !blueprint)}
-                  onClick={() => setDialog('blueprint')}
+                  onClick={() => setDialog(undefined)}
                 >
-                  <Settings2 className="size-4" />
-                  {blueprint ? 'Xem cấu trúc' : 'Cấu hình đề thi'}
+                  Đóng
                 </button>
-                {hasBlueprint && (samplePaper || !locked) && (
-                  <button
-                    type="button"
-                    className={ds.outlineButton}
-                    disabled={loading}
-                    onClick={() => setDialog(samplePaper ? 'sample-view' : 'sample-create')}
-                  >
-                    <FileCheck2 className="size-4" />
-                    {samplePaper ? `Xem đề mẫu (${samplePaper.setCode})` : 'Tạo đề mẫu'}
-                  </button>
-                )}
+                <Link to={courseBlueprintPath} className={ds.primaryButton}>
+                  <ExternalLink className="size-4" aria-hidden="true" />
+                  Chỉnh sửa tại Khung đề thi thật
+                </Link>
               </div>
-              <div>
-                <ProgressBar
-                  aria-label="Tiến độ chuẩn bị đề"
-                  value={progress}
-                  max={Math.max(1, preparation.requiredSetCount)}
-                />
-                <p className="mt-2 text-sm font-semibold text-[#1C4D8D]">
-                  {progress}/{preparation.requiredSetCount} đề {done ? 'đã bàn giao' : 'đã duyệt'}
-                </p>
-              </div>
-            </div>
-          </div>
-          {preparation.notes && (
-            <p className="mt-3 text-sm leading-relaxed wrap-anywhere whitespace-pre-wrap text-[#1E3A5F]">
-              <strong>Ghi chú Khảo thí:</strong> {preparation.notes}
-            </p>
-          )}
-          {preparation.handedOverAt && (
-            <p className="mt-2 text-sm font-semibold text-[#0f765b]">
-              Đã bàn giao {preparationDate(preparation.handedOverAt)}
-            </p>
-          )}
-          <div
-            role="tablist"
-            aria-label="Nội dung yêu cầu chuẩn bị đề"
-            className="mt-4 grid grid-cols-2 gap-1 rounded-[18px] border border-[#9EB7D2] bg-white p-1 shadow-[0_6px_14px_rgba(15,40,84,0.12)]"
+            }
           >
-            {(
-              [
-                { id: 'papers', label: 'Bộ đề', icon: BookOpenCheck },
-                { id: 'assignments', label: 'Phân công', icon: UsersRound },
-              ] as const
-            ).map((t) => (
-              <button
-                key={t.id}
-                type="button"
-                id={`preparation-tab-${t.id}`}
-                role="tab"
-                aria-selected={tab === t.id}
-                aria-controls="preparation-panel"
-                onClick={() => change('tab', t.id)}
-                onKeyDown={(e) => {
-                  if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
-                    e.preventDefault()
-                    const next = t.id === 'papers' ? 'assignments' : 'papers'
-                    change('tab', next)
-                    document.getElementById(`preparation-tab-${next}`)?.focus()
-                  }
-                }}
-                tabIndex={tab === t.id ? 0 : -1}
-                className={cn(
-                  'flex min-h-10 items-center justify-center gap-2 rounded-[14px] px-3 py-2 text-sm font-bold transition',
-                  tab === t.id
-                    ? 'bg-[#1C4D8D] text-white shadow-[0_8px_18px_rgba(28,77,141,0.28)]'
-                    : 'text-[#1E3A5F] hover:bg-[#F4FBFD] hover:text-[#0F2854]',
-                )}
-              >
-                <t.icon className="size-4" />
-                {t.label}
-              </button>
-            ))}
-          </div>
-        </section>
-      </div>
-      {error && <ExamLoadError message={error} onRetry={refresh} />}
-      <div id="preparation-panel" role="tabpanel" aria-labelledby={`preparation-tab-${tab}`}>
-        {tab === 'papers' ? (
-          <section className={ds.section}>
-            <SectionHeader
-              icon={BookOpenCheck}
-              title="Danh sách bộ đề"
-              badge={`${papers.length} bộ đề`}
-              hint="Xem từng câu và quyết định ngay trong bộ đề"
-              action={
-                <div className="flex min-w-0 flex-wrap items-center justify-end gap-2">
-                  <FilterDropMenu
-                    label="Tất cả giảng viên"
-                    value={authorFilter}
-                    options={[
-                      { value: '', label: 'Tất cả giảng viên' },
-                      ...[
-                        ...new Map(
-                          authors.map((a) => [
-                            a.lecturerId,
-                            { value: a.lecturerId, label: a.lecturerName },
-                          ]),
-                        ).values(),
-                      ],
-                    ]}
-                    onChange={(v) => change('author', v)}
-                    className={ds.filterRole}
-                    wrapOptions
-                    menuMinWidth={0}
-                  />
-                  <div className={cn('relative', ds.searchControl)}>
-                    <SearchField
-                      aria-label="Tìm bộ đề"
-                      placeholder="Mã đề hoặc giảng viên"
-                      value={search.draft}
-                      onChange={(e) => search.change(e.target.value)}
-                      onKeyDown={search.onKeyDown}
-                    />
+            <div className="space-y-4">
+              <div className="rounded-xl border border-[#9EB7D2] bg-[#F4FBFD] px-3.5 py-2.5 text-xs leading-relaxed text-[#1E3A5F]">
+                Khung đề thi thật được quản lý tập trung theo môn học và tự động tạo phiên bản mới
+                khi cập nhật. Để chỉnh sửa các Phần thi, trọng số điểm hoặc chế độ trả lời, vui lòng
+                mở tab <strong className="text-[#0F2854]">Khung đề thi thật</strong> của môn{' '}
+                <strong className="text-[#0F2854]">{preparation.courseCode}</strong>.
+              </div>
+
+              {!preparation.examStructureId ? (
+                <EmptyState
+                  compact
+                  icon={Layers}
+                  title="Chưa gắn Khung đề thi thật"
+                  description="Kỳ thi này chưa gắn phiên bản Khung đề thi thật nào. Hãy thiết lập Khung đề trong trang chi tiết môn học."
+                />
+              ) : v3BlueprintLoading ? (
+                <LoadingState label="Đang tải chi tiết Khung đề thi thật…" />
+              ) : v3Blueprint ? (
+                <div className="space-y-4">
+                  <div className="flex flex-wrap gap-2">
+                    <span className={ds.infoChip}>Phiên bản v{v3Blueprint.version}</span>
+                    <span className={ds.infoChip}>
+                      <Clock3 className="size-3.5" aria-hidden="true" />
+                      {v3Blueprint.durationMinutes} phút
+                    </span>
+                    <span className={ds.infoChip}>{v3Blueprint.totalQuestions} câu hỏi</span>
+                    <span className={ds.infoChip}>
+                      Dễ {v3Blueprint.easyCount} / TB {v3Blueprint.mediumCount} / Khó{' '}
+                      {v3Blueprint.hardCount}
+                    </span>
+                    <span className={ds.infoChip}>
+                      Mục tiêu {v3Blueprint.requiredSetCount} bộ đề
+                    </span>
                   </div>
-                  <ExamRefreshButton onClick={refresh} busy={loading} />
-                  {!locked && (
-                    <button
-                      type="button"
-                      className={ds.primaryButton}
-                      disabled={loading || eligible.length < preparation.requiredSetCount}
-                      title={
-                        eligible.length < preparation.requiredSetCount
-                          ? `Cần ${preparation.requiredSetCount} đề đã duyệt theo cấu trúc hiện tại`
-                          : undefined
-                      }
-                      onClick={() => setDialog('delivery')}
+                  {v3Blueprint.sections.length === 0 ? (
+                    <p className="rounded-xl border border-[#CBD8E6] bg-[#F8FBFD] px-3.5 py-3 text-xs text-[#1E3A5F]">
+                      Khung đề này chưa có cấu trúc Phần thi hoặc Vị trí chi tiết. Vui lòng mở
+                      tab Khung đề thi thật của môn học để hoàn thiện cấu trúc.
+                    </p>
+                  ) : (
+                    v3Blueprint.sections.map((sec) => (
+                    <div
+                      key={sec.id}
+                      className="rounded-xl border border-[#CBD8E6] bg-[#F8FBFD] p-3.5"
                     >
-                      <Send className="size-4" />
-                      Bàn giao ({eligible.length}/{preparation.requiredSetCount})
-                    </button>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <h4 className="font-bold text-[#0F2854]">
+                          {formatSectionHeading(sec.orderIndex, sec.title)}
+                        </h4>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className={ds.infoChip}>{sec.durationMinutes} phút</span>
+                          {sec.hasStrictSlotTimers && (
+                            <span className={ds.infoChip}>
+                              Đồng hồ cứng vị trí ·{' '}
+                              {sec.allowSlotCarryOver
+                                ? 'Chuyển giờ dư trong Phần'
+                                : 'Không chuyển giờ dư'}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      {sec.description && (
+                        <p className="mt-1 text-xs text-[#1E3A5F]">{sec.description}</p>
+                      )}
+                      <div className="mt-2.5 divide-y divide-[#E2ECF5]">
+                        {sec.slots.map((slot) => {
+                          const slotArch = normalizeQuestionArchetype(slot.archetypeCode)
+                          const slotMeta = getArchetypeMeta(slotArch)
+                          const sourceRef = resolveBlueprintContextSource(v3Blueprint, slot)
+                          const minSub = slot.minSubItems ?? 0
+                          const maxSub = slot.maxSubItems ?? 0
+                          return (
+                          <div
+                            key={slot.id}
+                            className="flex flex-wrap items-center justify-between gap-2 py-2 text-xs text-[#1E3A5F]"
+                          >
+                            <div>
+                              <strong className="text-[#0F2854]">
+                                Câu {slot.globalOrderIndex}:
+                              </strong>{' '}
+                              {slot.questionTypeName} ·{' '}
+                              {DIFFICULTY_LABELS[slot.difficulty] ?? slot.difficulty} ·{' '}
+                              {slot.bloomLevel ?? 'Mức Bloom linh hoạt'} ·{' '}
+                              {slot.cloCode ?? 'Bất kỳ CLO'}
+                            </div>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className={ds.successChip}>{slot.maxPoints.toFixed(2)} đ</span>
+                              {!slotMeta.isSimpleStandard && (
+                                <span className={ds.infoChip}>{slotMeta.shortLabel}</span>
+                              )}
+                              {slot.durationSeconds != null && (
+                                <span className={ds.infoChip}>Giờ cứng {slot.durationSeconds}s</span>
+                              )}
+                              {slot.prepSeconds != null && slot.prepSeconds > 0 && (
+                                <span className={ds.mutedChip}>Chuẩn bị {slot.prepSeconds}s</span>
+                              )}
+                              {maxSub > 0 && (
+                                <span className={ds.infoChip}>
+                                  {minSub === maxSub
+                                    ? `${minSub} câu con`
+                                    : `${minSub}–${maxSub} câu con`}
+                                </span>
+                              )}
+                              {slot.maxAudioPlays != null && (
+                                <span className={ds.infoChip}>
+                                  Audio tối đa {slot.maxAudioPlays} lần
+                                </span>
+                              )}
+                              {slot.allowNotepad && <span className={ds.mutedChip}>Bảng nháp</span>}
+                              {!slotMeta.isSimpleStandard && slot.keepStimulusVisible === false && (
+                                <span className={ds.mutedChip}>Ẩn ngữ liệu khi trả lời</span>
+                              )}
+                              {sourceRef && (
+                                <span className={ds.infoChip}>Đối chiếu từ {sourceRef}</span>
+                              )}
+                              {slot.gradingMode &&
+                                (!slotMeta.isSimpleStandard ||
+                                  slot.gradingMode !== 'TRANSCRIPT_RUBRIC') && (
+                                  <span className={ds.mutedChip}>
+                                    {getGradingModeMeta(slot.gradingMode).shortLabel}
+                                  </span>
+                                )}
+                              {slotArch !== 'TEXT_WRITING' && (
+                                <>
+                                  <span className={ds.mutedChip}>
+                                    {slot.inputMode === 'VoiceOnly'
+                                      ? 'Chỉ ghi âm'
+                                      : `Sửa nhận diện ${slot.transcriptBufferSeconds ?? 60}s`}
+                                  </span>
+                                  <span className={ds.mutedChip}>
+                                    {slot.hasFollowUp
+                                      ? `Câu hỏi phụ tối đa ${slot.maxFollowUpQuestions}`
+                                      : 'Không có câu hỏi phụ'}
+                                  </span>
+                                </>
+                              )}
+                            </div>
+                          </div>
+                          )
+                        })}
+                      </div>
+                    </div>
+                  ))
                   )}
                 </div>
-              }
-            />
-            <div className="px-4 pt-3 sm:px-5">
-              <StatusTabs
-                label="Trạng thái bộ đề"
-                value={filter}
-                options={statuses.map((status) => ({
-                  value: status,
-                  label: status ? PAPER_LABELS[status] : 'Tất cả',
-                  count: matching.filter((p) => !status || p.status === status).length,
-                  dotClass: ['OFFICIAL', 'HANDED_OVER'].includes(status)
-                    ? 'bg-[#16836a]'
-                    : ['REJECTED', 'NEEDS_REVISION'].includes(status)
-                      ? 'bg-[#c2415b]'
-                      : 'bg-[#d99a10]',
-                }))}
-                onChange={(v) => change('paperStatus', v)}
-              />
+              ) : (
+                <div className="space-y-3">
+                  {v3BlueprintError && (
+                    <ExamLoadError
+                      message={v3BlueprintError}
+                      onRetry={() => setBlueprintRetry((current) => current + 1)}
+                    />
+                  )}
+                  {blueprint && (
+                    <div className="flex flex-wrap gap-2 rounded-xl border border-[#CBD8E6] bg-[#F8FBFD] p-3.5">
+                      <span className={ds.infoChip}>{blueprint.totalQuestions} câu hỏi</span>
+                      <span className={ds.infoChip}>{blueprint.durationMinutes} phút</span>
+                      <span className={ds.infoChip}>
+                        Dễ {blueprint.easyCount} / TB {blueprint.mediumCount} / Khó{' '}
+                        {blueprint.hardCount}
+                      </span>
+                      <span className={ds.infoChip}>
+                        {blueprint.cloIds.length > 0
+                          ? `${blueprint.cloIds.length} CLO`
+                          : 'Bất kỳ CLO hoạt động'}
+                      </span>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
-            {loading ? (
-              <LoadingState />
-            ) : !filtered.length ? (
-              <div className="p-5">
-                <EmptyState
-                  icon={BookOpenCheck}
-                  title={papers.length ? 'Chưa có bộ đề phù hợp' : 'Chưa có bộ đề'}
-                  description={
-                    papers.length
-                      ? 'Thử đổi trạng thái hoặc nội dung tìm kiếm.'
-                      : authors.length
-                        ? 'Bộ đề sẽ xuất hiện khi giảng viên gửi duyệt.'
-                        : 'Phân công giảng viên để bắt đầu soạn đề.'
-                  }
-                  action={
-                    !authors.length && !locked && hasBlueprint ? (
-                      <button
-                        type="button"
-                        className={ds.primaryButton}
-                        onClick={() => setDialog('assignment')}
-                      >
-                        <Plus className="size-4" />
-                        Phân công soạn đề
-                      </button>
-                    ) : undefined
-                  }
-                />
-              </div>
-            ) : (
-              <>
-                <ExamPaperRows
-                  papers={filtered.slice((page - 1) * 8, page * 8)}
-                  structureId={preparation.examStructureId}
-                  selectedId={selectedId}
-                  authorName={authorName}
-                  onSelect={setSelectedId}
-                />
-                <ListPagination
-                  label="Phân trang bộ đề"
-                  page={page}
-                  pageCount={pageCount}
-                  onPageChange={(n) => {
-                    const next = new URLSearchParams(params)
-                    next.set('page', String(n))
-                    setParams(next, { replace: true })
-                  }}
-                />
-              </>
-            )}
-          </section>
-        ) : (
-          <section className={ds.section}>
-            <SectionHeader
-              icon={UsersRound}
-              title="Phân công soạn đề"
-              badge={`${authors.length} phân công`}
-              hint="Theo dõi số bộ đề được giao và tiến độ giảng viên"
-              action={
-                <div className="flex items-center gap-2">
-                  <ExamRefreshButton onClick={refresh} busy={loading} />
-                  {!locked && (
-                    <button
-                      type="button"
-                      className={ds.primaryButton}
-                      disabled={!hasBlueprint || loading}
-                      onClick={() => setDialog('assignment')}
-                    >
-                      <Plus className="size-4" />
-                      Phân công soạn đề
-                    </button>
-                  )}
-                </div>
+          </FormDialog>
+        )}
+
+        {dialog === 'assignment' && (
+          <ExamAssignmentDialog
+            preparation={preparation}
+            blueprint={blueprint}
+            offeringId={data.offeringId}
+            onClose={() => setDialog(undefined)}
+            onSaved={() => {
+              setDialog(undefined)
+              refreshAll()
+            }}
+          />
+        )}
+
+        {editingAssignment && !assignmentLocked && (
+          <ExamAssignmentEditDialog
+            assignment={editingAssignment}
+            preparation={preparation}
+            onClose={() => setEditingAssignment(undefined)}
+            onSaved={() => {
+              setEditingAssignment(undefined)
+              refresh()
+            }}
+          />
+        )}
+
+        {deletingAssignment && !assignmentLocked && (
+          <ConfirmDialog
+            title="Xác nhận gỡ phân công"
+            tone="danger"
+            message={`Gỡ phân công soạn ${deletingAssignment.setCount} bộ đề của giảng viên ${deletingAssignment.lecturerName}?`}
+            confirmLabel="Gỡ phân công"
+            cancelLabel="Hủy"
+            pending={deletingBusy}
+            onConfirm={() => void confirmDeleteAssignment()}
+            onCancel={() => {
+              if (!deletingBusy) {
+                setDeletingAssignment(undefined)
+                setDeleteAssignmentError('')
               }
+            }}
+          >
+            {deleteAssignmentError && <ExamLoadError message={deleteAssignmentError} />}
+          </ConfirmDialog>
+        )}
+
+        {dialog === 'delivery' && (
+          <ExamDeliveryDialog
+            preparation={preparation}
+            papers={papers}
+            onClose={() => setDialog(undefined)}
+            onSaved={() => {
+              setSelectedId(undefined)
+              refreshAll()
+            }}
+          />
+        )}
+
+        {dialog === 'bank-delivery' && (
+          <ExamBankDeliverySelector
+            preparation={preparation}
+            onClose={() => setDialog(undefined)}
+            onDelivered={() => {
+              setSelectedId(undefined)
+              refreshAll()
+            }}
+          />
+        )}
+
+        {revokeTarget && (
+          <RevokeHandedOverSetDialog
+            sessionId={preparation.sessionId}
+            examSetId={revokeTarget.examSetId}
+            setCode={revokeTarget.setCode}
+            onClose={() => setRevokeTarget(null)}
+            onRevoked={() => {
+              setRevokeTarget(null)
+              refreshAll()
+            }}
+          />
+        )}
+
+        {(dialog === 'sample-create' || (dialog === 'sample-edit' && samplePaper)) &&
+          preparation.examStructureId && (
+            <SamplePaperCreateDialog
+              key={dialog === 'sample-edit' ? `edit-${samplePaper?.id}` : 'sample-create'}
+              courseId={preparation.courseId}
+              courseCode={preparation.courseCode}
+              structureId={preparation.examStructureId}
+              sessionId={preparation.sessionId}
+              clos={selectedClos.length > 0 ? selectedClos : data.clos}
+              excludedQuestionIds={excludedSampleQuestionIds}
+              initialPaper={dialog === 'sample-edit' ? samplePaper : undefined}
+              onClose={() => setDialog(undefined)}
+              onSaved={refresh}
             />
-            {loading ? (
-              <LoadingState />
-            ) : !authors.length ? (
-              <div className="p-5">
-                <EmptyState
-                  icon={UsersRound}
-                  title="Chưa có phân công soạn đề"
-                  description={
-                    hasBlueprint
-                      ? 'Chọn giảng viên được phân công môn học để giao soạn đề.'
-                      : 'Cấu hình cấu trúc đề trước khi phân công.'
-                  }
-                  action={
-                    !locked ? (
-                      <button
-                        type="button"
-                        className={ds.primaryButton}
-                        onClick={() => setDialog(hasBlueprint ? 'assignment' : 'blueprint')}
-                      >
-                        <Plus className="size-4" />
-                        {hasBlueprint ? 'Phân công soạn đề' : 'Cấu hình đề'}
-                      </button>
-                    ) : undefined
-                  }
-                />
-              </div>
-            ) : (
-              <ExamAssignmentRows assignments={authors} structureId={preparation.examStructureId} />
-            )}
-          </section>
+          )}
+
+        {dialog === 'sample-view' && samplePaper && (
+          <SamplePaperViewerDialog
+            paper={samplePaper}
+            clos={data.clos}
+            canEdit={!locked}
+            canDelete={!locked}
+            onEdit={() => setDialog('sample-edit')}
+            onClose={() => setDialog(undefined)}
+            onDeleted={refresh}
+          />
+        )}
+
+        {selected && (
+          <ExamPaperReviewDrawer
+            key={selected.id}
+            paper={selected}
+            author={authorName(selected)}
+            clos={data.clos}
+            readOnly={sessionLocked}
+            onClose={() => setSelectedId(undefined)}
+            onPrevious={
+              selectedIndex > 0 ? () => setSelectedId(filtered[selectedIndex - 1].id) : undefined
+            }
+            onNext={
+              selectedIndex >= 0 && selectedIndex < filtered.length - 1
+                ? () => setSelectedId(filtered[selectedIndex + 1].id)
+                : undefined
+            }
+            onReviewed={reviewed}
+          />
         )}
       </div>
-      {dialog === 'blueprint' && (
-        <ExamBlueprintDialog
-          sessionId={sessionId}
-          session={data.session}
-          current={blueprint}
-          reusePercent={preparation.reusePercent ?? 30}
-          requiredSetCount={preparation.requiredSetCount}
-          clos={data.clos}
-          locked={locked}
-          onClose={() => setDialog(undefined)}
-          onSaved={refresh}
-        />
-      )}
-      {dialog === 'assignment' && (
-        <ExamAssignmentDialog
-          preparation={preparation}
-          blueprint={blueprint}
-          offeringId={data.offeringId}
-          onClose={() => setDialog(undefined)}
-          onSaved={refresh}
-        />
-      )}
-      {dialog === 'follow-up' && data.session && (
-        <OfficialFollowUpDialog
-          session={data.session}
-          onClose={() => setDialog(undefined)}
-          onSaved={refresh}
-        />
-      )}
-      {dialog === 'delivery' && (
-        <ExamDeliveryDialog
-          preparation={preparation}
-          papers={papers}
-          onClose={() => setDialog(undefined)}
-          onSaved={() => {
-            setSelectedId(undefined)
-            refresh()
-          }}
-        />
-      )}
-      {dialog === 'sample-create' && preparation.examStructureId && (
-        <SamplePaperCreateDialog
-          courseId={preparation.courseId}
-          courseCode={preparation.courseCode}
-          structureId={preparation.examStructureId}
-          sessionId={preparation.sessionId}
-          clos={data.clos}
-          excludedQuestionIds={excludedSampleQuestionIds}
-          onClose={() => setDialog(undefined)}
-          onSaved={refresh}
-        />
-      )}
-      {dialog === 'sample-view' && samplePaper && (
-        <SamplePaperViewerDialog
-          paper={samplePaper}
-          clos={data.clos}
-          canDelete={!locked}
-          onClose={() => setDialog(undefined)}
-          onDeleted={refresh}
-        />
-      )}
-      {selected && (
-        <ExamPaperReviewDrawer
-          key={selected.id}
-          paper={selected}
-          author={authorName(selected)}
-          clos={data.clos}
-          readOnly={locked || !selected.assignmentId}
-          onClose={() => setSelectedId(undefined)}
-          onPrevious={
-            selectedIndex > 0 ? () => setSelectedId(filtered[selectedIndex - 1].id) : undefined
-          }
-          onNext={
-            selectedIndex >= 0 && selectedIndex < filtered.length - 1
-              ? () => setSelectedId(filtered[selectedIndex + 1].id)
-              : undefined
-          }
-          onReviewed={reviewed}
-        />
-      )}
-    </div>
     </DialogScope>
   )
 }

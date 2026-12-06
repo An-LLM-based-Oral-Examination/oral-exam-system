@@ -10,6 +10,8 @@ import { ExamAuthoringDetailPage } from '@/pages/lecturer/ExamAuthoringDetailPag
 import { initialSlots, paperReady, questionErrors } from '@/lib/examPaperAuthoring'
 import { questionService } from '@/services/question.service'
 import { examPreparationService as service } from '@/services/examPreparation.service'
+import { courseQuestionTypeService } from '@/services/courseQuestionType.service'
+import { officialBlueprintService } from '@/services/officialBlueprint.service'
 import { useExamPreparationDetail } from '@/hooks/useExamPreparationDetail'
 import type { CourseClo } from '@/types/courseClo.types'
 import type {
@@ -38,6 +40,16 @@ vi.mock('@/services/question.service', () => ({
     getQuestionById: vi.fn(),
     generateFromClo: vi.fn(),
     uploadQuestionImage: vi.fn(),
+  },
+}))
+vi.mock('@/services/officialBlueprint.service', () => ({
+  officialBlueprintService: {
+    getVersion: vi.fn(),
+  },
+}))
+vi.mock('@/services/courseQuestionType.service', () => ({
+  courseQuestionTypeService: {
+    list: vi.fn(),
   },
 }))
 vi.mock('@/hooks/useAuth', () => ({
@@ -245,6 +257,8 @@ beforeEach(() => {
   vi.mocked(service.savePaper).mockResolvedValue({})
   vi.mocked(service.submitAssignment).mockResolvedValue({ submittedCount: 2 })
   vi.mocked(service.history).mockResolvedValue([])
+  vi.mocked(officialBlueprintService.getVersion).mockRejectedValue(new Error('legacy-no-v3'))
+  vi.mocked(courseQuestionTypeService.list).mockResolvedValue([])
   vi.mocked(questionService.getQuestions).mockResolvedValue({
     items: [
       summary('bank1'),
@@ -324,6 +338,8 @@ describe('Soạn bộ đề với các tab cố định', () => {
   })
   it('opens saved bank questions as read-only including the rubric', () => {
     mount(paper('bank', [item('one', 'easy', true)]))
+    expect(screen.getByLabelText('Mã bộ đề nội bộ')).toHaveTextContent('DE-bank')
+    expect(screen.queryByRole('textbox', { name: /Mã bộ đề|Mã đề/ })).toBeNull()
     expect(screen.getByLabelText('Tiêu đề')).toHaveAttribute('readonly')
     expect(screen.getByLabelText('Nội dung câu hỏi')).toHaveAttribute('readonly')
     fireEvent.click(screen.getByRole('button', { name: 'Barem rubric' }))
@@ -400,7 +416,7 @@ describe('Soạn bộ đề với các tab cố định', () => {
   })
   it('applies multiple bank questions to matching slots with the same CLO and saves their source IDs', async () => {
     mount()
-    fireEvent.change(screen.getByLabelText('Mã đề'), { target: { value: 'NEW' } })
+    expect(screen.queryByRole('textbox', { name: 'Mã đề' })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Ngân hàng câu hỏi' }))
     fireEvent.click(await screen.findByRole('checkbox', { name: 'Chọn Ngân hàng bank1' }))
     fireEvent.click(screen.getByRole('checkbox', { name: 'Chọn Ngân hàng medium' }))
@@ -411,8 +427,30 @@ describe('Soạn bộ đề với các tab cố định', () => {
     await waitFor(() =>
       expect(service.savePaper).toHaveBeenCalledWith('paper', ['bank1', 'medium']),
     )
+    expect(service.createPaper).toHaveBeenCalledWith(
+      expect.objectContaining({ setCode: '', courseId: 'course', sessionId: 'session' }),
+    )
     expect(service.createQuestion).not.toHaveBeenCalled()
     expect(onClose).toHaveBeenCalledOnce()
+  })
+  it('shows the server-generated internal code after draft creation and retries without creating another paper', async () => {
+    vi.mocked(service.savePaper).mockRejectedValueOnce(new Error('Không lưu được câu hỏi'))
+    mount()
+    expect(screen.getByLabelText('Mã bộ đề nội bộ')).toHaveTextContent(
+      'Hệ thống cấp mã khi lưu bản nháp',
+    )
+    expect(screen.queryByRole('textbox', { name: /Mã bộ đề|Mã đề/ })).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu bản nháp' }))
+    await waitFor(() =>
+      expect(screen.getByLabelText('Mã bộ đề nội bộ')).toHaveTextContent('DE-paper'),
+    )
+    expect(service.createPaper).toHaveBeenCalledWith(expect.objectContaining({ setCode: '' }))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu bản nháp' }))
+    await waitFor(() => expect(onClose).toHaveBeenCalledOnce())
+    expect(service.createPaper).toHaveBeenCalledOnce()
+    expect(service.savePaper).toHaveBeenCalledTimes(2)
   })
   it('generates only empty slots and preserves the manual question', async () => {
     const ai = detail('generated', 'medium')
@@ -508,6 +546,9 @@ describe('Soạn bộ đề với các tab cố định', () => {
     expect(screen.getByRole('button', { name: 'Gửi duyệt (0)' })).toBeDisabled()
     fireEvent.click(screen.getByRole('button', { name: 'Chọn tất cả' }))
     expect(screen.getByRole('checkbox', { name: 'Chọn bộ đề DE-one' })).toBeChecked()
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Gửi duyệt (2)' })).not.toBeDisabled(),
+    )
     fireEvent.click(screen.getByRole('button', { name: 'Gửi duyệt (2)' }))
     fireEvent.click(screen.getByRole('button', { name: 'Xác nhận gửi' }))
     await waitFor(() =>
@@ -1024,6 +1065,192 @@ describe('Soạn bộ đề với các tab cố định', () => {
     )
   })
 
+  it('uploads pasted clipboard image in manual slots and ignores image paste in read-only bank or AI slots', async () => {
+    const pastedFile = new File(['pasted-png'], 'big-o-chart.png', { type: 'image/png' })
+    vi.mocked(questionService.uploadQuestionImage).mockResolvedValue({
+      imageUrl: '/uploads/questions/202611/big-o-chart.png',
+      objectKey: 'questions/202611/big-o-chart.png',
+      fileName: 'big-o-chart.png',
+      contentType: 'image/png',
+      sizeBytes: 1024,
+    })
+
+    const aiItem: PaperQuestion = {
+      ...item('ai-slot', 'medium', false),
+      source: 'flm_api',
+    }
+    const { unmount } = render(
+      <ExamPaperAuthoringDialog
+        preparation={preparation}
+        assignment={assignment}
+        blueprint={blueprint}
+        clos={clos}
+        paper={paper('p-paste-img', [item('one', 'easy', true)])}
+        onClose={onClose}
+        onSaved={onSaved}
+      />,
+    )
+
+    // Slot 1 is read-only from bank -> paste must be ignored
+    const bankContentField = screen.getByLabelText('Nội dung câu hỏi')
+    fireEvent.paste(bankContentField, {
+      clipboardData: {
+        getData: () => '',
+        items: [{ kind: 'file', type: 'image/png', getAsFile: () => pastedFile }],
+        files: [pastedFile],
+      },
+    })
+    expect(questionService.uploadQuestionImage).not.toHaveBeenCalled()
+
+    // Switch to manual slot 2 -> paste image into question content uploads immediately
+    fireEvent.click(screen.getByRole('tab', { name: /Câu 2/ }))
+    const manualContentField = screen.getByLabelText('Nội dung câu hỏi')
+    fireEvent.paste(manualContentField, {
+      clipboardData: {
+        getData: () => '',
+        items: [{ kind: 'file', type: 'image/png', getAsFile: () => pastedFile }],
+        files: [pastedFile],
+      },
+    })
+
+    await waitFor(() =>
+      expect(questionService.uploadQuestionImage).toHaveBeenCalledWith(pastedFile),
+    )
+    expect(await screen.findByLabelText('Mô tả ảnh')).toBeInTheDocument()
+
+    // AI slot -> paste must also be ignored
+    vi.mocked(questionService.uploadQuestionImage).mockClear()
+    unmount()
+    render(
+      <ExamPaperAuthoringDialog
+        preparation={preparation}
+        assignment={assignment}
+        blueprint={blueprint}
+        clos={clos}
+        paper={paper('p-paste-ai', [item('one', 'easy', true), aiItem])}
+        onClose={onClose}
+        onSaved={onSaved}
+      />,
+    )
+    fireEvent.click(screen.getByRole('tab', { name: /Câu 2/ }))
+    fireEvent.paste(screen.getByLabelText('Nội dung câu hỏi'), {
+      clipboardData: {
+        getData: () => '',
+        items: [{ kind: 'file', type: 'image/png', getAsFile: () => pastedFile }],
+        files: [pastedFile],
+      },
+    })
+    expect(questionService.uploadQuestionImage).not.toHaveBeenCalled()
+  })
+
+  it('supports document-level Ctrl+V outside text fields, blocks double-paste concurrency, rejects invalid pasted images, and recovers after upload failure', async () => {
+    const pastedFile = new File(['pasted-png'], 'big-o.png', { type: 'image/png' })
+    const invalidGif = new File(['gif-bytes'], 'anim.gif', { type: 'image/gif' })
+    const oversizePng = new File([new Uint8Array(5 * 1024 * 1024 + 1)], 'huge.png', {
+      type: 'image/png',
+    })
+
+    let resolveUpload!: (value: {
+      imageUrl: string
+      objectKey: string
+      fileName: string
+      contentType: string
+      sizeBytes: number
+    }) => void
+    const deferredUpload = new Promise<{
+      imageUrl: string
+      objectKey: string
+      fileName: string
+      contentType: string
+      sizeBytes: number
+    }>((resolve) => {
+      resolveUpload = resolve
+    })
+
+    render(
+      <ExamPaperAuthoringDialog
+        preparation={preparation}
+        assignment={assignment}
+        blueprint={blueprint}
+        clos={clos}
+        paper={paper('p-paste-edges', [item('one', 'easy', true)])}
+        onClose={onClose}
+        onSaved={onSaved}
+      />,
+    )
+
+    // Switch to manual slot 2 (focus remains on the tab button, outside <section>)
+    const slot2Tab = screen.getByRole('tab', { name: /Câu 2/ })
+    fireEvent.click(slot2Tab)
+
+    // 1. Invalid MIME (image/gif) rejected before API call
+    const gifEvent = new Event('paste', { bubbles: true, cancelable: true })
+    Object.defineProperty(gifEvent, 'clipboardData', {
+      value: {
+        getData: () => '',
+        items: [{ kind: 'file', type: 'image/gif', getAsFile: () => invalidGif }],
+        files: [invalidGif],
+      },
+    })
+    slot2Tab.dispatchEvent(gifEvent)
+    expect(await screen.findByText('Chọn ảnh PNG, JPG hoặc WebP, tối đa 5 MB.')).toBeInTheDocument()
+    expect(questionService.uploadQuestionImage).not.toHaveBeenCalled()
+
+    // 2. Oversize (> 5MB) rejected before API call
+    const oversizeEvent = new Event('paste', { bubbles: true, cancelable: true })
+    Object.defineProperty(oversizeEvent, 'clipboardData', {
+      value: {
+        getData: () => '',
+        items: [{ kind: 'file', type: 'image/png', getAsFile: () => oversizePng }],
+        files: [oversizePng],
+      },
+    })
+    slot2Tab.dispatchEvent(oversizeEvent)
+    expect(questionService.uploadQuestionImage).not.toHaveBeenCalled()
+
+    // 3. Error recovery: first valid upload rejects, lock resets so second paste succeeds
+    vi.mocked(questionService.uploadQuestionImage).mockRejectedValueOnce(new Error('Upload timeout'))
+    const failEvent = new Event('paste', { bubbles: true, cancelable: true })
+    Object.defineProperty(failEvent, 'clipboardData', {
+      value: {
+        getData: () => '',
+        items: [{ kind: 'file', type: 'image/png', getAsFile: () => pastedFile }],
+        files: [pastedFile],
+      },
+    })
+    slot2Tab.dispatchEvent(failEvent)
+    await waitFor(() => expect(questionService.uploadQuestionImage).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Thêm ảnh' })).toBeEnabled())
+
+    // 4. Double-paste concurrency guard: rapid double paste while in-flight calls API only once
+    vi.mocked(questionService.uploadQuestionImage).mockClear()
+    vi.mocked(questionService.uploadQuestionImage).mockReturnValueOnce(deferredUpload)
+
+    const makePasteEvent = () => {
+      const evt = new Event('paste', { bubbles: true, cancelable: true })
+      Object.defineProperty(evt, 'clipboardData', {
+        value: {
+          getData: () => '',
+          items: [{ kind: 'file', type: 'image/png', getAsFile: () => pastedFile }],
+          files: [pastedFile],
+        },
+      })
+      return evt
+    }
+    slot2Tab.dispatchEvent(makePasteEvent())
+    slot2Tab.dispatchEvent(makePasteEvent())
+    expect(questionService.uploadQuestionImage).toHaveBeenCalledTimes(1)
+
+    resolveUpload({
+      imageUrl: '/uploads/questions/202611/big-o.png',
+      objectKey: 'questions/202611/big-o.png',
+      fileName: 'big-o.png',
+      contentType: 'image/png',
+      sizeBytes: 1024,
+    })
+    expect(await screen.findByLabelText('Mô tả ảnh')).toBeInTheDocument()
+  })
+
   it('rejects rubric name > 200, criterion name > 200, and maxScore > 2 decimal places in questionErrors', () => {
     const draft = initialSlots(blueprint, clos)[0].question
     draft.title = 'Câu hợp lệ'
@@ -1136,5 +1363,214 @@ describe('Soạn bộ đề với các tab cố định', () => {
     )
     expect(screen.getByText('Đề xuất không thêm')).toBeInTheDocument()
     expect(screen.getByText('Cân nhắc dùng câu đã có')).toBeInTheDocument()
+  })
+
+  it('Wave 2C: pins slot.bloomLevel in PaperQuestionFields, PaperBankDialog, and AI generateFromClo, and prevents duplicate Phần 1: Phần 1: headings', async () => {
+    const officialBp = {
+      id: 'bp-bloom-v3',
+      courseId: 'course',
+      courseCode: 'PRN231',
+      name: 'Khung Bloom v3',
+      structureKind: 'OFFICIAL' as const,
+      version: 3,
+      parentStructureId: null,
+      totalQuestions: 2,
+      easyCount: 1,
+      mediumCount: 1,
+      hardCount: 0,
+      durationMinutes: 15,
+      requiredSetCount: 2,
+      isActive: true,
+      isReferenced: false,
+      createdBy: 'head',
+      createdAt: '2026-12-01T00:00:00Z',
+      sections: [
+        {
+          id: 'sec-1',
+          orderIndex: 1,
+          title: 'Phần 1: Lý thuyết cốt lõi',
+          description: null,
+          durationMinutes: 7,
+          slots: [
+            {
+              id: 'slot-bloom-pinned',
+              sectionId: 'sec-1',
+              slotOrderInSection: 1,
+              globalOrderIndex: 1,
+              questionTypeId: 'qt-1',
+              questionTypeName: 'Lý thuyết',
+              cloId: 'clo',
+              cloCode: 'CLO1',
+              difficulty: 'easy' as const,
+              bloomLevel: 'Analyze' as const,
+              maxPoints: 5,
+              inputMode: 'VoiceOnly' as const,
+              transcriptBufferSeconds: null,
+              hasFollowUp: false,
+              maxFollowUpQuestions: 0,
+            },
+            {
+              id: 'slot-bloom-open',
+              sectionId: 'sec-1',
+              slotOrderInSection: 2,
+              globalOrderIndex: 2,
+              questionTypeId: 'qt-1',
+              questionTypeName: 'Lý thuyết',
+              cloId: 'clo',
+              cloCode: 'CLO1',
+              difficulty: 'medium' as const,
+              bloomLevel: null,
+              maxPoints: 5,
+              inputMode: 'VoiceOnly' as const,
+              transcriptBufferSeconds: null,
+              hasFollowUp: false,
+              maxFollowUpQuestions: 0,
+            },
+          ],
+        },
+      ],
+    }
+
+    vi.mocked(questionService.getQuestions).mockResolvedValue({
+      items: [
+        { ...summary('bank-analyze', 'easy'), questionTypeId: 'qt-1', bloomLevel: 'Analyze' },
+        { ...summary('bank-remember', 'easy'), questionTypeId: 'qt-1', bloomLevel: 'Remember' },
+      ],
+      totalCount: 2,
+      pageNumber: 1,
+      pageSize: 100,
+      totalPages: 1,
+    })
+    vi.mocked(service.availableQuestions).mockResolvedValue([
+      {
+        questionId: 'bank-analyze',
+        sourceQuestionId: 'bank-analyze',
+        questionTypeId: 'qt-1',
+        usedCount: 0,
+        maxUses: 2,
+        remainingUses: 2,
+        canSelect: true,
+        disabledReason: null,
+      },
+      {
+        questionId: 'bank-remember',
+        sourceQuestionId: 'bank-remember',
+        questionTypeId: 'qt-1',
+        usedCount: 0,
+        maxUses: 2,
+        remainingUses: 2,
+        canSelect: true,
+        disabledReason: null,
+      },
+    ])
+
+    render(
+      <ExamPaperAuthoringDialog
+        preparation={preparation}
+        assignment={assignment}
+        blueprint={blueprint}
+        officialBlueprint={officialBp}
+        questionTypes={[
+          {
+            id: 'qt-1',
+            courseId: 'course',
+            code: 'THEORY',
+            name: 'Lý thuyết',
+            description: null,
+            displayOrder: 1,
+            isActive: true,
+            usageCount: 2,
+            createdBy: 'head',
+            createdAt: '2026-12-01T00:00:00Z',
+            updatedAt: '2026-12-01T00:00:00Z',
+          },
+        ]}
+        clos={clos}
+        onClose={onClose}
+        onSaved={onSaved}
+      />,
+    )
+
+    // No duplicate "Phần 1: Phần 1:" in sidebar or slot header
+    expect(screen.queryByText(/Phần 1:\s*Phần 1/)).toBeNull()
+    expect(screen.getAllByText('Phần 1: Lý thuyết cốt lõi').length).toBeGreaterThanOrEqual(2)
+
+    // Slot 1 pins Analyze -> shows chip and locks Bloom dropdown
+    expect(screen.getByText('Bloom bắt buộc: Analyze')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Bloom câu hỏi' })).toBeDisabled()
+
+    // Open PaperBankDialog on Slot 1: Analyze is selectable; switch filter to all -> Remember is disabled due to Bloom mismatch
+    fireEvent.click(screen.getByRole('button', { name: 'Ngân hàng câu hỏi' }))
+    expect(await screen.findByRole('checkbox', { name: 'Chọn Ngân hàng bank-analyze' })).toBeEnabled()
+    fireEvent.click(screen.getByRole('button', { name: 'Bloom' }))
+    fireEvent.click(await screen.findByRole('option', { name: 'Tất cả Bloom' }))
+    const rememberBox = await screen.findByRole('checkbox', { name: 'Chọn Ngân hàng bank-remember' })
+    expect(rememberBox).toBeDisabled()
+    expect(
+      screen.getByText('Không khớp Loại câu hỏi / CLO / Bloom của các vị trí trong Khung đề'),
+    ).toBeInTheDocument()
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Chọn câu từ ngân hàng' })).getByRole('button', { name: 'Hủy' }))
+
+    // Slot 2 has bloomLevel = null -> Bloom dropdown remains editable
+    fireEvent.click(screen.getByRole('tab', { name: /Câu 2/ }))
+    expect(screen.queryByText(/Bloom bắt buộc:/)).toBeNull()
+    expect(screen.getByRole('button', { name: 'Bloom câu hỏi' })).toBeEnabled()
+
+    // Author Slot 2 manually so only pinned Slot 1 (bloomLevel='Analyze') remains empty -> AI generateFromClo sends targetBloomLevels=['Analyze']
+    fireEvent.change(screen.getByLabelText('Tiêu đề'), { target: { value: 'Câu 2 tự soạn' } })
+    vi.mocked(questionService.generateFromClo).mockResolvedValueOnce({
+      courseId: 'course',
+      courseCode: 'PRN231',
+      source: 'flm_api',
+      generatedCount: 1,
+      questions: [
+        {
+          tempId: 'ai-analyze',
+          cloCode: 'CLO1',
+          title: 'Câu AI Analyze',
+          content: 'Phân tích đánh đổi giữa consistency và availability.',
+          modelAnswer: answer,
+          keyPoints: [],
+          difficulty: 'easy',
+          bloomLevel: 'Analyze',
+          source: 'flm_api',
+          usageScope: 'exam',
+          hasFollowUp: false,
+          followUpPrompt: null,
+          rubric: {
+            name: 'Rubric AI Analyze',
+            totalMaxScore: 10,
+            criteria: [
+              {
+                criterionName: 'Phân tích',
+                description: '',
+                maxScore: 5,
+                weight: 0.5,
+                bloomLevel: 'Analyze',
+                orderIndex: 1,
+              },
+              {
+                criterionName: 'Ví dụ',
+                description: '',
+                maxScore: 5,
+                weight: 0.5,
+                bloomLevel: 'Analyze',
+                orderIndex: 2,
+              },
+            ],
+          },
+        },
+      ],
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Tạo bằng AI (1)' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Tạo 1 câu hỏi' }))
+    await waitFor(() =>
+      expect(questionService.generateFromClo).toHaveBeenCalledWith(
+        expect.objectContaining({
+          numberOfQuestions: 1,
+          targetBloomLevels: ['Analyze'],
+        }),
+      ),
+    )
   })
 })

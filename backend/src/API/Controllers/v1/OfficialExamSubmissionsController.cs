@@ -2,6 +2,7 @@ using System;
 using System.Security.Claims;
 using System.Threading;
 using System.Threading.Tasks;
+using API.Common;
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
@@ -107,7 +108,8 @@ public sealed class OfficialExamSubmissionsController(ISender sender) : Controll
             effectiveRequest.ExpectedSha256Base64,
             ResolveDeviceId(),
             ResolveKioskSessionToken(),
-            DateTime.UtcNow), cancellationToken);
+            DateTime.UtcNow,
+            effectiveRequest.QuestionItemId), cancellationToken);
 
         if (!result.IsSuccess)
         {
@@ -149,15 +151,18 @@ public sealed class OfficialExamSubmissionsController(ISender sender) : Controll
             questionId,
             request.FollowUpIndex,
             request.ParentSubmissionId,
-            request.AudioObjectKey ?? string.Empty,
-            request.AudioHashSha256 ?? string.Empty,
+            request.AudioObjectKey,
+            request.AudioHashSha256,
             request.InitialVoiceTranscript,
             request.TranscriptWhisper,
             request.TimestampsWhisper,
             request.TimeSpentSeconds,
             request.IsManuallyEdited,
             ResolveDeviceId(),
-            ResolveKioskSessionToken()), cancellationToken);
+            ResolveKioskSessionToken(),
+            request.QuestionItemId,
+            request.WrittenAnswerText,
+            request.DraftVersion), cancellationToken);
 
         return result.IsSuccess ? Ok(result.Value) : OfficialExamProblem(result.Error);
     }
@@ -191,6 +196,7 @@ public sealed class OfficialExamSubmissionsController(ISender sender) : Controll
     }
 
     [HttpPut("submission")]
+    [HttpPost("submit")]
     public async Task<IActionResult> Submit(
         Guid ticketId,
         [FromBody] SubmitOfficialExamRequest? request,
@@ -273,12 +279,12 @@ public sealed class OfficialExamSubmissionsController(ISender sender) : Controll
     {
         var claim = User.FindFirst("sub")?.Value
             ?? User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
-        return Guid.TryParse(claim, out var actorId) ? actorId : null;
+        return Guid.TryParse(claim, out var actorId) && actorId != Guid.Empty ? actorId : null;
     }
 
     private IActionResult OfficialExamProblem(string error)
     {
-        var (statusCode, detail) = error switch
+        var (statusCode, rawDetail) = error switch
         {
             _ when error.StartsWith("FORBIDDEN:", StringComparison.OrdinalIgnoreCase) =>
                 (StatusCodes.Status403Forbidden, error["FORBIDDEN:".Length..].Trim()),
@@ -286,11 +292,16 @@ public sealed class OfficialExamSubmissionsController(ISender sender) : Controll
                 (StatusCodes.Status403Forbidden, error),
             _ when error.StartsWith("NOT_FOUND:", StringComparison.OrdinalIgnoreCase) =>
                 (StatusCodes.Status404NotFound, error["NOT_FOUND:".Length..].Trim()),
-            OfficialExamErrors.TicketNotFound or OfficialExamErrors.AudioObjectNotFound =>
+            OfficialExamErrors.TicketNotFound
+                or OfficialExamErrors.AudioObjectNotFound
+                or OfficialExamErrors.SlotNotFound
+                or OfficialExamErrors.SectionNotFound
+                or OfficialExamErrors.StudentNotFound =>
                 (StatusCodes.Status404NotFound, error),
             _ when error.StartsWith("CONFLICT:", StringComparison.OrdinalIgnoreCase) =>
                 (StatusCodes.Status409Conflict, error["CONFLICT:".Length..].Trim()),
             OfficialExamErrors.TicketNotInProgress
+                or OfficialExamErrors.TicketLocked
                 or OfficialExamErrors.AudioAlreadySealed
                 or OfficialExamErrors.AudioHashMismatch
                 or OfficialExamErrors.AudioObjectKeyMismatch
@@ -301,31 +312,34 @@ public sealed class OfficialExamSubmissionsController(ISender sender) : Controll
                 or OfficialExamErrors.ActiveSessionConflict
                 or OfficialExamErrors.DeviceInUseOtherTicket
                 or OfficialExamErrors.FollowUpNotEnabled
-                or OfficialExamErrors.FollowUpParentPromptMissing =>
+                or OfficialExamErrors.FollowUpParentPromptMissing
+                or OfficialExamErrors.SectionLocked
+                or OfficialExamErrors.SlotLocked
+                or OfficialExamErrors.StaleDraftVersion
+                or OfficialExamErrors.ShiftNotOpen
+                or OfficialExamErrors.ShiftClosed
+                or OfficialExamErrors.ExamSetNotAssigned =>
                 (StatusCodes.Status409Conflict, error),
             _ when error.StartsWith("BAD_REQUEST:", StringComparison.OrdinalIgnoreCase) =>
                 (StatusCodes.Status400BadRequest, error["BAD_REQUEST:".Length..].Trim()),
-            OfficialExamErrors.DeviceIdInvalid =>
+            OfficialExamErrors.DeviceIdInvalid
+                or OfficialExamErrors.InvalidDraftVersion =>
                 (StatusCodes.Status400BadRequest, error),
             _ when error.StartsWith("UNPROCESSABLE:", StringComparison.OrdinalIgnoreCase) =>
                 (StatusCodes.Status422UnprocessableEntity, error["UNPROCESSABLE:".Length..].Trim()),
+            OfficialExamErrors.QuestionItemRequired
+                or OfficialExamErrors.QuestionItemInvalid
+                or OfficialExamErrors.WritingNotAllowedForSlot =>
+                (StatusCodes.Status422UnprocessableEntity, error),
             _ => (StatusCodes.Status422UnprocessableEntity, error)
         };
 
-        var errorType = error switch
-        {
-            _ when error.Contains("DEVICE_MISMATCH", StringComparison.OrdinalIgnoreCase) =>
-                "https://oralexam.fpt.edu.vn/errors/device-mismatch",
-            _ when error.Contains("ACTIVE_SESSION_CONFLICT", StringComparison.OrdinalIgnoreCase) =>
-                "https://oralexam.fpt.edu.vn/errors/active-session-conflict",
-            _ when error.Contains("DEVICE_IN_USE_OTHER_TICKET", StringComparison.OrdinalIgnoreCase) =>
-                "https://oralexam.fpt.edu.vn/errors/device-in-use-other-ticket",
-            _ when error.Contains("TICKET_LOCKED", StringComparison.OrdinalIgnoreCase) =>
-                "https://oralexam.fpt.edu.vn/errors/ticket-locked",
-            _ => $"https://oralexam.fpt.edu.vn/errors/official-exam-{statusCode}"
-        };
+        var (machineCode, currentDraftVersion, cleanDetail) = OfficialExamProblemHelper.ParseMachineCodeAndMetadata(rawDetail);
+        var errorType = OfficialExamProblemHelper.BuildErrorTypeUri(
+            machineCode,
+            $"https://oralexam.fpt.edu.vn/errors/official-exam-{statusCode}");
 
-        return StatusCode(statusCode, new ProblemDetails
+        var problem = new ProblemDetails
         {
             Status = statusCode,
             Title = statusCode switch
@@ -336,8 +350,12 @@ public sealed class OfficialExamSubmissionsController(ISender sender) : Controll
                 StatusCodes.Status409Conflict => "Xung đột trạng thái tài nguyên.",
                 _ => "Dữ liệu không thể xử lý."
             },
-            Detail = string.IsNullOrWhiteSpace(detail) ? error : detail,
+            Detail = string.IsNullOrWhiteSpace(cleanDetail) ? error : cleanDetail,
             Type = errorType
-        });
+        };
+
+        OfficialExamProblemHelper.ApplyExtensions(problem, machineCode, currentDraftVersion);
+
+        return StatusCode(statusCode, problem);
     }
 }

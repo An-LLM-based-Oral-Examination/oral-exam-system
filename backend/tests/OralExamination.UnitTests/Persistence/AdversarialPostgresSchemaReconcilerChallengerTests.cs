@@ -1,50 +1,64 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
 using FluentAssertions;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
 using OralExamination.Infrastructure.Persistence;
 using Xunit;
 
 namespace OralExamination.UnitTests.Persistence;
 
 /// <summary>
-/// Empirical Adversarial Challenger Test Suite for Milestone M3 (PostgresSchemaReconciler).
-/// Stress-tests idempotency, DDL safety, exception swallowing, dynamic SQL parsing, and edge cases.
-/// Author: teamwork_challenger (Milestone M3 Empirical Adversarial Verification 1).
+/// Empirical Adversarial Challenger Test Suite for PostgresSchemaReconciler v3 & InitialCleanBaseline.
+/// Stress-tests idempotency, DDL safety, extension subtransaction guards, FK integrity, dynamic SQL parsing, and seed safety.
 /// </summary>
 public class AdversarialPostgresSchemaReconcilerChallengerTests
 {
-    private static readonly string[] Required10Tables =
-    {
-        "course_clos",
-        "academic_programs",
-        "course_offerings",
-        "course_lecturers",
-        "in_class_exam_shifts",
-        "in_class_shift_passwords",
-        "in_class_shift_participants",
-        "in_class_exam_submissions",
-        "exam_anti_cheat_logs",
-        "notifications"
-    };
+    private const string BaselineMigrationId = "20261201144056_InitialCleanBaseline";
+    private const string Mf04V4MigrationId = "20261202060757_AddMf04V4MultiArchetypeAndSlotTimers";
+    private const string KioskEmergencyExitMigrationId = "20261204173942_AddKioskEmergencyExitChallenge";
+    private const string AssignedExamCodeMigrationId = "20261205135105_AddAssignedExamCode";
 
-    private static readonly string[] Required11Migrations =
-    {
-        "20261022125559_InitialDB",
-        "20261022214810_AddMockExamAnswerFollowUp",
-        "20261030041911_OptimizePostgresIndexesAndConstraints",
-        "20261102150149_AddCourseClosAndAntiCheatLogsAndExpandRoles",
-        "20261104062322_AddDlqFlowTypeAndRoleSeparation",
-        "20261105061650_AddInClassExamShiftsAndNotifications3NF",
-        "20261105064957_AddAcademicProgramAndCourseOfferings",
-        "20261105073054_AddCourseOfferingLecturerAndClassOwnership",
-        "20261107111940_AddClassJoinPasswordAndShiftExamWindow",
-        "20261108131126_SeedALT",
-        "20261108141117_UpdateDB"
-    };
+    private static readonly string[] RequiredCompositeForeignKeys =
+    [
+        "fk_exam_questions_clo_course",
+        "fk_exam_questions_question_type_course",
+        "fk_exam_structure_slots_section_structure",
+        "fk_exam_authoring_assignments_structure_course",
+        "fk_exam_sets_assignment_structure",
+        "fk_exam_sets_structure_course",
+        "fk_session_sets_exam_set_structure_course",
+        "fk_session_sets_session_semester_course",
+        "fk_tickets_candidate_student"
+    ];
 
-    [Fact(DisplayName = "ADV-SCENARIO-01: Reconciler SQL is deterministic and idempotent across 10 repeated invocations")]
+    private static string LoadBaselineMigrationSource()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null)
+        {
+            var candidate = Path.Combine(
+                dir.FullName,
+                "src",
+                "Infrastructure",
+                "Migrations",
+                $"{BaselineMigrationId}.cs");
+            if (File.Exists(candidate))
+            {
+                return File.ReadAllText(candidate);
+            }
+
+            dir = dir.Parent;
+        }
+
+        throw new FileNotFoundException($"Could not locate {BaselineMigrationId}.cs from {AppContext.BaseDirectory}.");
+    }
+
+    [Fact(DisplayName = "ADV-SCENARIO-01: Reconciler v3 SQL is deterministic and idempotent across 10 repeated invocations")]
     public void Scenario1_ReconcilerSql_IsDeterministic_Across10RepeatedCalls()
     {
         // Act
@@ -60,100 +74,118 @@ public class AdversarialPostgresSchemaReconcilerChallengerTests
             post.Should().Be(baselinePost, "Post-migration SQL must be purely deterministic across multiple invocations");
         }
 
-        // Assert all CREATE TABLE statements contain IF NOT EXISTS
-        var createTableMatches = Regex.Matches(baselinePost, @"CREATE\s+TABLE\s+([^\(]+)", RegexOptions.IgnoreCase);
-        createTableMatches.Should().NotBeEmpty();
-        foreach (Match match in createTableMatches)
+        // Assert all CREATE EXTENSION statements contain IF NOT EXISTS
+        var createExtensionMatches = Regex.Matches(baselinePre, @"CREATE\s+EXTENSION\s+[^;]+;", RegexOptions.IgnoreCase);
+        createExtensionMatches.Should().HaveCount(2);
+        foreach (Match match in createExtensionMatches)
         {
             match.Value.Should().Contain("IF NOT EXISTS",
-                $"Table creation statement '{match.Value.Trim()}' must be guarded by IF NOT EXISTS for repeat execution");
+                $"Extension creation '{match.Value.Trim()}' must be guarded by IF NOT EXISTS for repeat execution");
         }
 
         // Assert all CREATE INDEX statements contain IF NOT EXISTS
         var createIndexMatches = Regex.Matches(baselinePost, @"CREATE\s+(?:UNIQUE\s+)?INDEX\s+([^\s]+)", RegexOptions.IgnoreCase);
-        createIndexMatches.Should().NotBeEmpty();
+        createIndexMatches.Should().HaveCountGreaterOrEqualTo(6);
         foreach (Match match in createIndexMatches)
         {
             var line = baselinePost.Substring(match.Index, Math.Min(120, baselinePost.Length - match.Index));
             line.Should().Contain("IF NOT EXISTS",
                 $"Index creation statement '{line.Trim()}' must be guarded by IF NOT EXISTS for repeat execution");
         }
+
+        // Assert table existence guards wrap every post-migration index group
+        baselinePost.Should().Contain("IF to_regclass('public.users') IS NOT NULL THEN");
+        baselinePost.Should().Contain("IF to_regclass('public.course_question_types') IS NOT NULL THEN");
+        baselinePost.Should().Contain("IF to_regclass('public.exam_questions') IS NOT NULL AND EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'pg_trgm') THEN");
     }
 
-    [Fact(DisplayName = "ADV-SCENARIO-02: Every ADD COLUMN statement on existing tables must be NULL or have explicit DEFAULT")]
-    public void Scenario2_AddColumn_MustBeNullableOrHaveExplicitDefault_ToPreventNotNullViolations()
+    [Fact(DisplayName = "ADV-SCENARIO-02: Reconciler v3 protects optional pg_trgm extension with subtransaction and emits zero unsafe NOT NULL ADD COLUMN statements")]
+    public void Scenario2_OptionalExtensionSubtransactionGuard_AndNoUnsafeNotNullAddColumn()
     {
-        var sql = PostgresSchemaReconciler.GetPostMigrationSql();
+        var preSql = PostgresSchemaReconciler.GetPreMigrationSql();
+        var postSql = PostgresSchemaReconciler.GetPostMigrationSql();
 
-        // Extract all "ALTER TABLE ... ADD COLUMN IF NOT EXISTS <col> <type> ..."
-        var addColumnMatches = Regex.Matches(sql, @"ALTER\s+TABLE\s+(\w+)\s+ADD\s+COLUMN\s+IF\s+NOT\s+EXISTS\s+([^;]+);", RegexOptions.IgnoreCase);
-        addColumnMatches.Should().NotBeEmpty("There must be ADD COLUMN statements to reconcile schema drift");
+        // Optional pg_trgm extension must be isolated in BEGIN ... EXCEPTION WHEN OTHERS THEN NULL; END;
+        preSql.Should().MatchRegex(
+            @"(?is)BEGIN\s+CREATE\s+EXTENSION\s+IF\s+NOT\s+EXISTS\s+pg_trgm;\s+EXCEPTION\s+WHEN\s+OTHERS\s+THEN\s+NULL;\s+END;",
+            "pg_trgm creation must be isolated in a subtransaction so hosts without contrib extension do not abort migration");
 
+        // Post-migration SQL must never issue unguarded NOT NULL ADD COLUMN without DEFAULT
+        var addColumnMatches = Regex.Matches(postSql, @"ALTER\s+TABLE\s+(\w+)\s+ADD\s+COLUMN\s+IF\s+NOT\s+EXISTS\s+([^;]+);", RegexOptions.IgnoreCase);
         var dangerousNotNullColumns = new List<string>();
-
         foreach (Match match in addColumnMatches)
         {
-            var fullStatement = match.Value;
             var columnDef = match.Groups[2].Value.Trim();
-
-            // Check if column is NOT NULL
-            if (Regex.IsMatch(columnDef, @"\bNOT\s+NULL\b", RegexOptions.IgnoreCase))
+            if (Regex.IsMatch(columnDef, @"\bNOT\s+NULL\b", RegexOptions.IgnoreCase) &&
+                !Regex.IsMatch(columnDef, @"\bDEFAULT\b", RegexOptions.IgnoreCase))
             {
-                // Must have a DEFAULT clause
-                if (!Regex.IsMatch(columnDef, @"\bDEFAULT\b", RegexOptions.IgnoreCase))
-                {
-                    dangerousNotNullColumns.Add(fullStatement);
-                }
+                dangerousNotNullColumns.Add(match.Value);
             }
         }
 
         dangerousNotNullColumns.Should().BeEmpty(
-            "Adding a NOT NULL column without DEFAULT to an existing populated table will fail with 23502 (column contains null values). " +
-            $"Violations found: {string.Join(" | ", dangerousNotNullColumns)}");
+            "Adding a NOT NULL column without DEFAULT to an existing populated table will fail with 23502.");
     }
 
-    [Fact(DisplayName = "ADV-SCENARIO-03: Every Foreign Key constraint must be protected inside a BEGIN ... EXCEPTION WHEN OTHERS THEN NULL block")]
-    public void Scenario3_ForeignKeys_MustBeWrappedInSubtransactionExceptionBlocks_ToSwallowOrphanErrors()
+    [Fact(DisplayName = "ADV-SCENARIO-03: InitialCleanBaseline enforces full FK and composite-FK integrity across 50 tables and subtransaction-guards pg_trgm")]
+    public void Scenario3_InitialCleanBaseline_EnforcesForeignKeysCompositeKeysAndExtensionGuards()
     {
-        var sql = PostgresSchemaReconciler.GetPostMigrationSql();
+        var baselineSource = LoadBaselineMigrationSource();
 
-        // Find all foreign key statements
-        var fkMatches = Regex.Matches(sql, @"ALTER\s+TABLE\s+\w+\s+ADD\s+CONSTRAINT\s+""?FK_[^;]+FOREIGN\s+KEY[^;]+;", RegexOptions.IgnoreCase);
-        fkMatches.Should().NotBeEmpty("There must be Foreign Key constraint additions");
+        var fkCount = Regex.Matches(baselineSource, @"table\.ForeignKey\(", RegexOptions.None).Count;
+        fkCount.Should().BeGreaterOrEqualTo(60, "Clean-slate 50-table 3NF schema must enforce referential integrity across all entities");
 
-        // Verify that in the entire script, every ADD CONSTRAINT is preceded by BEGIN and followed by EXCEPTION WHEN OTHERS THEN NULL; END;
-        var blocks = sql.Split(new[] { "BEGIN", "END;" }, StringSplitOptions.RemoveEmptyEntries);
-
-        var protectedFkCount = 0;
-        foreach (var block in blocks)
+        foreach (var compositeFk in RequiredCompositeForeignKeys)
         {
-            if (block.Contains("FOREIGN KEY", StringComparison.OrdinalIgnoreCase))
-            {
-                block.Should().Contain("EXCEPTION WHEN OTHERS THEN",
-                    "Any subtransaction declaring a FOREIGN KEY constraint must catch OTHERS to prevent aborting if dirty/orphaned rows exist");
-                block.Should().Contain("NULL;",
-                    "The exception handler must safely execute NULL to proceed without crashing");
-                protectedFkCount++;
-            }
+            baselineSource.Should().Contain(
+                $"name: \"{compositeFk}\"",
+                because: $"composite FK '{compositeFk}' is required to enforce tenant/course/structure/session ownership invariants in 3NF");
         }
 
-        protectedFkCount.Should().BeGreaterOrEqualTo(10,
-            "All core foreign key declarations across academic programs, course offerings, classes, and shifts must be protected");
+        baselineSource.Should().Contain("CREATE EXTENSION IF NOT EXISTS pgcrypto;");
+        baselineSource.Should().MatchRegex(
+            @"(?is)BEGIN\s+CREATE\s+EXTENSION\s+IF\s+NOT\s+EXISTS\s+pg_trgm;\s+EXCEPTION\s+WHEN\s+OTHERS\s+THEN\s+NULL;\s+END;?");
+        baselineSource.Should().Contain("IF EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'pg_trgm') THEN");
     }
 
-    [Fact(DisplayName = "ADV-SCENARIO-04: __EFMigrationsHistory insert must use ON CONFLICT (\"MigrationId\") DO NOTHING")]
-    public void Scenario4_MigrationHistorySync_MustUseOnConflictDoNothing_WithAll11Migrations()
+    [Fact(DisplayName = "ADV-SCENARIO-04: Baseline + additive MF-04 v4.1 migration generate reversible SQL with PG 16 NULLS NOT DISTINCT & fillfactor=80")]
+    public void Scenario4_SingleSquashedBaseline_GeneratesReversibleSql_AndBackfillIsIdempotent()
     {
-        var sql = PostgresSchemaReconciler.GetPostMigrationSql();
+        var options = new DbContextOptionsBuilder<OralExamDbContext>()
+            .UseNpgsql("Host=localhost;Database=oral_exam_adv_reconciler;Username=postgres;Password=postgres")
+            .Options;
+        using var db = new OralExamDbContext(options);
 
-        sql.Should().Contain("__EFMigrationsHistory", "Must reference the EF Core migrations table");
-        sql.Should().Contain("ON CONFLICT (\"MigrationId\") DO NOTHING",
-            "Must use exact ON CONFLICT clause matching EF Core primary key to ensure idempotency when migrations already exist");
+        var migrations = db.Database.GetMigrations().ToList();
+        migrations.Should().Equal(BaselineMigrationId, Mf04V4MigrationId, KioskEmergencyExitMigrationId, AssignedExamCodeMigrationId);
 
-        foreach (var migrationId in Required11Migrations)
-        {
-            sql.Should().Contain(migrationId, $"Migration '{migrationId}' must be present in the history sync list");
-        }
+        var migrator = db.GetService<IMigrator>();
+        var upSql = migrator.GenerateScript(fromMigration: Migration.InitialDatabase, toMigration: KioskEmergencyExitMigrationId);
+        var v4DeltaSql = migrator.GenerateScript(fromMigration: BaselineMigrationId, toMigration: Mf04V4MigrationId);
+        var downSql = migrator.GenerateScript(fromMigration: KioskEmergencyExitMigrationId, toMigration: Migration.InitialDatabase);
+
+        upSql.Should().Contain("CREATE TABLE course_question_types");
+        upSql.Should().Contain("CREATE TABLE official_exam_session_sets");
+        upSql.Should().Contain("CREATE TABLE ticket_section_states");
+        upSql.Should().Contain("CREATE TABLE exam_question_items");
+        upSql.Should().Contain("CREATE TABLE ticket_slot_states");
+        upSql.Should().Contain("CREATE TABLE kiosk_emergency_exit_challenges");
+        upSql.Should().Contain("ck_users_role");
+        v4DeltaSql.Should().Contain("NULLS NOT DISTINCT");
+        v4DeltaSql.Should().Contain("fillfactor=80");
+        v4DeltaSql.Should().NotContain("DROP TABLE");
+        v4DeltaSql.Should().NotContain("DROP COLUMN");
+        downSql.Should().Contain("DROP TABLE users");
+        downSql.Should().Contain("DROP TABLE official_exam_session_sets");
+        downSql.Should().Contain("DROP TABLE ticket_slot_states");
+        downSql.Should().Contain("DROP TABLE exam_question_items");
+        downSql.Should().Contain("DROP TABLE kiosk_emergency_exit_challenges");
+
+        var postSql = PostgresSchemaReconciler.GetPostMigrationSql();
+        postSql.Should().NotContain("__EFMigrationsHistory",
+            "Clean-slate v3/v4 uses EF Core native migration history instead of manual __EFMigrationsHistory inserts");
+        postSql.Should().Contain("INSERT INTO question_review_request_items");
+        postSql.Should().Contain("ON CONFLICT DO NOTHING;");
     }
 
     [Fact(DisplayName = "ADV-PARSER-05: All DML statements inside PL/pgSQL must use dynamic EXECUTE to prevent plan cache failures")]

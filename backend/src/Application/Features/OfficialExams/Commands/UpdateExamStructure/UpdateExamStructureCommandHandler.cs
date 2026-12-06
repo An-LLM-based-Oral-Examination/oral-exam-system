@@ -9,6 +9,7 @@ using Microsoft.EntityFrameworkCore;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Authorization;
 using OralExamination.Application.Common.Models;
+using OralExamination.Application.Features.OfficialExams.Common;
 using OralExamination.Application.Features.OfficialExams.DTOs;
 using OralExamination.Domain.Entities;
 using OralExamination.Domain.Enums;
@@ -67,47 +68,18 @@ public sealed class UpdateExamStructureCommandHandler(IApplicationDbContext cont
         }
 
         if (string.IsNullOrWhiteSpace(request.Name) ||
-            request.Name.Trim().Length > 200 ||
-            request.TotalQuestions is < 1 or > 20 ||
-            request.DurationMinutes is < 5 or > 180)
+            request.Name.Trim().Length > ExamStructureBounds.MaxNameLength ||
+            request.TotalQuestions is < ExamStructureBounds.MockMinTotalQuestions or > ExamStructureBounds.MockMaxTotalQuestions ||
+            request.DurationMinutes is < ExamStructureBounds.MockMinDurationMinutes or > ExamStructureBounds.MockMaxDurationMinutes)
         {
             return Result<ExamStructureDto>.Failure(
-                "VALIDATION: Tên cấu trúc đề (1-200 ký tự), số lượng câu hỏi (1-20) hoặc thời lượng (5-180 phút) không hợp lệ.");
+                $"VALIDATION: Tên cấu trúc đề (1-{ExamStructureBounds.MaxNameLength} ký tự), số lượng câu hỏi ({ExamStructureBounds.MockMinTotalQuestions}-{ExamStructureBounds.MockMaxTotalQuestions}) hoặc thời lượng ({ExamStructureBounds.MockMinDurationMinutes}-{ExamStructureBounds.MockMaxDurationMinutes} phút) không hợp lệ.");
         }
 
-        if (request.RequiredSetCount is < 1 or > 20)
+        if (request.RequiredSetCount is < ExamStructureBounds.MinRequiredSetCount or > ExamStructureBounds.MaxRequiredSetCount)
         {
             return Result<ExamStructureDto>.Failure(
-                "VALIDATION: Số lượng bộ đề cần soạn (RequiredSetCount) phải nằm trong khoảng từ 1 đến 20.");
-        }
-
-        string? validatedSlotDefinitions = null;
-        if (request.SlotDefinitions is not null)
-        {
-            if (string.IsNullOrWhiteSpace(request.SlotDefinitions))
-            {
-                validatedSlotDefinitions = "[]";
-            }
-            else
-            {
-                var trimmedSlots = request.SlotDefinitions.Trim();
-                try
-                {
-                    using var slotsDoc = JsonDocument.Parse(trimmedSlots);
-                    if (slotsDoc.RootElement.ValueKind != JsonValueKind.Array)
-                    {
-                        return Result<ExamStructureDto>.Failure(
-                            "VALIDATION: Danh sách cấu hình vị trí câu hỏi (SlotDefinitions) phải là chuỗi JSON Array hợp lệ.");
-                    }
-                }
-                catch (JsonException)
-                {
-                    return Result<ExamStructureDto>.Failure(
-                        "VALIDATION: Danh sách cấu hình vị trí câu hỏi (SlotDefinitions) phải là chuỗi JSON Array hợp lệ.");
-                }
-
-                validatedSlotDefinitions = trimmedSlots;
-            }
+                $"VALIDATION: Số lượng bộ đề cần soạn (RequiredSetCount) phải nằm trong khoảng từ {ExamStructureBounds.MinRequiredSetCount} đến {ExamStructureBounds.MaxRequiredSetCount}.");
         }
 
         var effectiveBloomDistribution = !string.IsNullOrWhiteSpace(request.BloomDistribution)
@@ -173,9 +145,9 @@ public sealed class UpdateExamStructureCommandHandler(IApplicationDbContext cont
             parsedEffectiveBloom = bloomMap;
         }
 
-        if (await _context.ExamAuthoringAssignments.AsNoTracking().AnyAsync(x => x.StructureId == structure.Id, cancellationToken) ||
-            await _context.ExamStructureClos.AsNoTracking().AnyAsync(x => x.StructureId == structure.Id, cancellationToken))
-            return Result<ExamStructureDto>.Failure("CONFLICT: Cấu trúc theo kỳ thi là phiên bản cố định. Hãy tạo phiên bản mới trong hồ sơ chuẩn bị đề.");
+        if (structure.StructureKind == ExamStructureKind.Official ||
+            await _context.ExamAuthoringAssignments.AsNoTracking().AnyAsync(x => x.StructureId == structure.Id, cancellationToken))
+            return Result<ExamStructureDto>.Failure("CONFLICT: Khung đề thi thật (OFFICIAL) phải cập nhật qua API Official Blueprint để quản lý phiên bản v1 -> v2.");
 
         var isChangingTotalQuestions = request.TotalQuestions != structure.TotalQuestions;
         var isChangingBloomDistribution = !AreBloomDistributionsEquivalent(
@@ -190,13 +162,36 @@ public sealed class UpdateExamStructureCommandHandler(IApplicationDbContext cont
                 .AnyAsync(es =>
                     es.StructureId == structure.Id
                     && es.IsActive
-                    && (es.Status == ExamSetStatus.Official || es.Status == ExamSetStatus.HandedOver),
+                    && es.Status == ExamSetStatus.Official,
                     cancellationToken);
 
             if (hasLockedExamSet)
             {
                 return Result<ExamStructureDto>.Failure(
-                    "CONFLICT: Không thể thay đổi tổng số câu hỏi (TotalQuestions) hoặc phân bổ Bloom (BloomDistribution) vì cấu trúc đề đã có bộ đề chính thức (OFFICIAL) hoặc đã bàn giao (HANDED_OVER) đang hoạt động.");
+                    "CONFLICT: Không thể thay đổi tổng số câu hỏi (TotalQuestions) hoặc phân bổ Bloom (BloomDistribution) vì cấu trúc đề đã có bộ đề chính thức (OFFICIAL) đang hoạt động.");
+            }
+        }
+
+        if (request.IsActive)
+        {
+            var isOfficial = await ExamStructureClassification.IsOfficialStructureAsync(
+                _context,
+                structure.Id,
+                cancellationToken);
+
+            if (!isOfficial)
+            {
+                var otherActiveMockStructures = await _context.ExamStructures
+                    .Where(s => s.CourseId == structure.CourseId
+                        && s.Id != structure.Id
+                        && s.IsActive)
+                    .WhereMockOnly(_context)
+                    .ToListAsync(cancellationToken);
+
+                foreach (var other in otherActiveMockStructures)
+                {
+                    other.IsActive = false;
+                }
             }
         }
 
@@ -214,14 +209,6 @@ public sealed class UpdateExamStructureCommandHandler(IApplicationDbContext cont
             structure.BloomDistribution = "{}";
         }
         structure.RequiredSetCount = request.RequiredSetCount;
-        if (validatedSlotDefinitions is not null)
-        {
-            structure.SlotDefinitions = validatedSlotDefinitions;
-        }
-        else if (string.IsNullOrWhiteSpace(structure.SlotDefinitions))
-        {
-            structure.SlotDefinitions = "[]";
-        }
         structure.IsActive = request.IsActive;
 
         _context.AuditLogs.Add(new AuditLog
@@ -250,7 +237,11 @@ public sealed class UpdateExamStructureCommandHandler(IApplicationDbContext cont
             structure.IsActive,
             structure.CreatedAt,
             structure.RequiredSetCount,
-            structure.SlotDefinitions));
+            "[]")
+        {
+            StructureKind = structure.StructureKind,
+            Version = structure.Version
+        });
     }
 
     private static bool AreBloomDistributionsEquivalent(

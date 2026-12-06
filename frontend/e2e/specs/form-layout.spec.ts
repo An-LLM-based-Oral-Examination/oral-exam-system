@@ -64,7 +64,9 @@ for (const viewport of [
     await dialog.getByRole('button', { name: 'Tiếp tục', exact: true }).click()
     await dialog.getByPlaceholder('Ví dụ: Rubric đánh giá kiến trúc').fill('c'.repeat(300))
     const criterion = dialog.locator('details').filter({ hasText: 'Tiêu chí 1' }).first()
-    await criterion.locator('summary').click()
+    if ((await criterion.getAttribute('open')) === null) {
+      await criterion.locator('summary').click()
+    }
     await criterion.getByPlaceholder('Tên tiêu chí đánh giá').fill('d'.repeat(1000))
     await criterion
       .getByPlaceholder('Mô tả biểu hiện đạt điểm của tiêu chí...')

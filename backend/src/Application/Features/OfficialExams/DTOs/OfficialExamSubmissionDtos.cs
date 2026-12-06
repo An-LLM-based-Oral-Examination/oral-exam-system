@@ -40,28 +40,34 @@ public sealed record SubmitOfficialExamResponse(
 
 public sealed record CreateQuestionAudioUploadAuthorizationRequest(
     int FollowUpIndex = 0,
-    string? ExpectedSha256Base64 = null);
+    string? ExpectedSha256Base64 = null,
+    Guid? QuestionItemId = null);
 
 public sealed record SubmitOfficialQuestionAnswerRequest(
-    int FollowUpIndex,
-    Guid? ParentSubmissionId,
-    string AudioObjectKey,
-    string AudioHashSha256,
+    int FollowUpIndex = 0,
+    Guid? ParentSubmissionId = null,
+    string? AudioObjectKey = null,
+    string? AudioHashSha256 = null,
     string? InitialVoiceTranscript = null,
     string? TranscriptWhisper = null,
     string? TimestampsWhisper = null,
     int TimeSpentSeconds = 0,
-    bool IsManuallyEdited = false);
+    bool IsManuallyEdited = false,
+    Guid? QuestionItemId = null,
+    string? WrittenAnswerText = null,
+    int? DraftVersion = null);
 
 public sealed record SubmitOfficialQuestionAnswerResponse(
     Guid SubmissionId,
     Guid TicketId,
     Guid ExamQuestionId,
     int FollowUpIndex,
-    string AudioObjectKey,
-    string AudioHashSha256,
+    string? AudioObjectKey,
+    string? AudioHashSha256,
     string Status,
-    bool CanRequestFollowUp);
+    bool CanRequestFollowUp,
+    Guid? QuestionItemId = null,
+    string? WrittenAnswerText = null);
 
 public sealed record OfficialExamNextFollowUpResponse(
     bool HasMoreFollowUp,
@@ -69,7 +75,8 @@ public sealed record OfficialExamNextFollowUpResponse(
     int MaxFollowUpQuestions,
     Guid ParentSubmissionId,
     Guid QuestionId,
-    string? FollowUpPrompt);
+    string? FollowUpPrompt,
+    Guid? QuestionItemId = null);
 
 public sealed record OfficialExamSubmissionStatusResponse(
     Guid TicketId,

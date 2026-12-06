@@ -82,7 +82,142 @@ public static class ExamSetStatus
     public const string HandedOver = "HANDED_OVER";
     public const string Rejected = "REJECTED";
 
-    public static readonly string[] All = { Draft, SubmittedForReview, Official, HandedOver, Rejected, NeedsRevision };
+    public static readonly string[] All = { Draft, SubmittedForReview, Official, Rejected, NeedsRevision };
+}
+
+public static class ExamStructureKind
+{
+    public const string Mock = "MOCK";
+    public const string Official = "OFFICIAL";
+
+    public static readonly string[] All = { Mock, Official };
+}
+
+public static class SessionSetSourceType
+{
+    public const string FromBank = "FROM_BANK";
+    public const string NewAuthored = "NEW_AUTHORED";
+
+    public static readonly string[] All = { FromBank, NewAuthored };
+}
+
+public static class TicketSectionStatus
+{
+    public const string NotStarted = "NOT_STARTED";
+    public const string InProgress = "IN_PROGRESS";
+    public const string Completed = "COMPLETED";
+    public const string TimedOut = "TIMED_OUT";
+
+    public static readonly string[] All = { NotStarted, InProgress, Completed, TimedOut };
+}
+
+public static class SectionCompletionReason
+{
+    public const string ManualNext = "MANUAL_NEXT";
+    public const string SectionTimeout = "SECTION_TIMEOUT";
+    public const string ExamSubmitted = "EXAM_SUBMITTED";
+    public const string TicketLocked = "TICKET_LOCKED";
+
+    public static readonly string[] All = { ManualNext, SectionTimeout, ExamSubmitted, TicketLocked };
+}
+
+public static class QuestionArchetype
+{
+    public const string OralStandard = "ORAL_STANDARD";
+    public const string StimulusMultiOral = "STIMULUS_MULTI_ORAL";
+    public const string OralClozeReadAloud = "ORAL_CLOZE_READ_ALOUD";
+    public const string TextWriting = "TEXT_WRITING";
+    public const string OralReproduction = "ORAL_REPRODUCTION";
+    public const string AiRoleplay = "AI_ROLEPLAY";
+    public const string AudioPromptOral = "AUDIO_PROMPT_ORAL";
+
+    public static readonly string[] All =
+    {
+        OralStandard,
+        StimulusMultiOral,
+        OralClozeReadAloud,
+        TextWriting,
+        OralReproduction,
+        AiRoleplay,
+        AudioPromptOral
+    };
+
+    public static bool IsValid(string? value) =>
+        value is OralStandard
+            or StimulusMultiOral
+            or OralClozeReadAloud
+            or TextWriting
+            or OralReproduction
+            or AiRoleplay
+            or AudioPromptOral;
+
+    public static string GetDefaultGradingMode(string? archetypeCode) =>
+        archetypeCode switch
+        {
+            TextWriting => SlotGradingMode.TextRubric,
+            OralReproduction => SlotGradingMode.CrossBlockCheck,
+            OralClozeReadAloud => SlotGradingMode.AudioNativeRubric,
+            _ => SlotGradingMode.TranscriptRubric
+        };
+
+    public static bool IsCompatibleWithGradingMode(string? archetypeCode, string? gradingMode) =>
+        archetypeCode switch
+        {
+            OralStandard => gradingMode is SlotGradingMode.TranscriptRubric or SlotGradingMode.AudioNativeRubric,
+            StimulusMultiOral => gradingMode is SlotGradingMode.TranscriptRubric or SlotGradingMode.AudioNativeRubric,
+            TextWriting => gradingMode == SlotGradingMode.TextRubric,
+            OralClozeReadAloud => gradingMode is SlotGradingMode.AudioNativeRubric or SlotGradingMode.TranscriptRubric,
+            OralReproduction => gradingMode == SlotGradingMode.CrossBlockCheck,
+            AiRoleplay => gradingMode is SlotGradingMode.TranscriptRubric or SlotGradingMode.AudioNativeRubric,
+            AudioPromptOral => gradingMode is SlotGradingMode.TranscriptRubric or SlotGradingMode.AudioNativeRubric,
+            _ => false
+        };
+}
+
+public static class SlotGradingMode
+{
+    public const string TranscriptRubric = "TRANSCRIPT_RUBRIC";
+    public const string AudioNativeRubric = "AUDIO_NATIVE_RUBRIC";
+    public const string TextRubric = "TEXT_RUBRIC";
+    public const string CrossBlockCheck = "CROSS_BLOCK_CHECK";
+
+    public static readonly string[] All =
+    {
+        TranscriptRubric,
+        AudioNativeRubric,
+        TextRubric,
+        CrossBlockCheck
+    };
+
+    public static bool IsValid(string? value) =>
+        value is TranscriptRubric or AudioNativeRubric or TextRubric or CrossBlockCheck;
+}
+
+public static class TicketSlotStatus
+{
+    public const string NotStarted = "NOT_STARTED";
+    public const string InProgress = "IN_PROGRESS";
+    public const string Completed = "COMPLETED";
+    public const string TimedOut = "TIMED_OUT";
+
+    public static readonly string[] All = { NotStarted, InProgress, Completed, TimedOut };
+
+    public static bool IsValid(string? value) =>
+        value is NotStarted or InProgress or Completed or TimedOut;
+}
+
+public static class SlotCompletionReason
+{
+    public const string ManualNext = "MANUAL_NEXT";
+    public const string SlotTimeout = "SLOT_TIMEOUT";
+    public const string SectionTimeout = "SECTION_TIMEOUT";
+    public const string ExamSubmitted = "EXAM_SUBMITTED";
+    public const string TicketLocked = "TICKET_LOCKED";
+
+    public static readonly string[] All = { ManualNext, SlotTimeout, SectionTimeout, ExamSubmitted, TicketLocked };
+
+    public static bool IsValid(string? value) =>
+        value is ManualNext or SlotTimeout or SectionTimeout or ExamSubmitted or TicketLocked;
 }
 
 public static class AntiCheatEventType
@@ -123,7 +258,6 @@ public static class AntiCheatEventType
     public static readonly string[] ProctorAllowed =
     {
         TabSwitch,
-        WindowBlur,
         FullscreenExit,
         MultipleFaces,
         VoiceDetected,

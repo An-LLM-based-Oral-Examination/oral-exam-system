@@ -104,6 +104,12 @@ public class JoinClassCommandHandler(
                 "JOIN_DISABLED: Môn học của lớp hiện đang bị vô hiệu hóa.");
         }
 
+        if (targetClass.Semester is null || !targetClass.Semester.IsActive)
+        {
+            return Result<JoinClassResponseDto>.Failure(
+                "JOIN_DISABLED: Học kỳ của lớp hiện đang bị vô hiệu hóa.");
+        }
+
         // Kiểm tra is_join_enabled
         if (!targetClass.IsJoinEnabled)
         {
@@ -164,6 +170,12 @@ public class JoinClassCommandHandler(
             {
                 return Result<JoinClassResponseDto>.Failure(
                     "JOIN_DISABLED: Môn học của lớp hiện đang bị vô hiệu hóa.");
+            }
+
+            if (trackedClass.Semester is null || !trackedClass.Semester.IsActive)
+            {
+                return Result<JoinClassResponseDto>.Failure(
+                    "JOIN_DISABLED: Học kỳ của lớp hiện đang bị vô hiệu hóa.");
             }
 
             if (!trackedClass.IsJoinEnabled)

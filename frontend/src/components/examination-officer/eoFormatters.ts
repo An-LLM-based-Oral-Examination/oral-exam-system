@@ -21,7 +21,12 @@ export function formatEoDateTime(value?: string | null): string {
 
 export function formatEoDate(value?: string | null): string {
   if (!value) return '—'
-  const date = new Date(value)
+  const trimmed = value.trim()
+  const dateOnlyMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed)
+  if (dateOnlyMatch) {
+    return `${dateOnlyMatch[3]}/${dateOnlyMatch[2]}/${dateOnlyMatch[1]}`
+  }
+  const date = new Date(trimmed)
   if (Number.isNaN(date.getTime())) return value
   return new Intl.DateTimeFormat('vi-VN', {
     day: '2-digit',
@@ -34,24 +39,26 @@ export function formatEoTimeRange(startTime?: string | null, endTime?: string | 
   if (!startTime) return '—'
   const start = new Date(startTime)
   if (Number.isNaN(start.getTime())) return startTime
-  const datePart = new Intl.DateTimeFormat('vi-VN', {
+  const dateFormatter = new Intl.DateTimeFormat('vi-VN', {
     day: '2-digit',
     month: '2-digit',
     year: 'numeric',
-  }).format(start)
-  const startClock = new Intl.DateTimeFormat('vi-VN', {
+  })
+  const clockFormatter = new Intl.DateTimeFormat('vi-VN', {
     hour: '2-digit',
     minute: '2-digit',
     hour12: false,
-  }).format(start)
+  })
+  const datePart = dateFormatter.format(start)
+  const startClock = clockFormatter.format(start)
   if (!endTime) return `${datePart} · ${startClock}`
   const end = new Date(endTime)
   if (Number.isNaN(end.getTime())) return `${datePart} · ${startClock}`
-  const endClock = new Intl.DateTimeFormat('vi-VN', {
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  }).format(end)
+  const endDatePart = dateFormatter.format(end)
+  const endClock = clockFormatter.format(end)
+  if (endDatePart !== datePart) {
+    return `${datePart} ${startClock} – ${endDatePart} ${endClock}`
+  }
   return `${datePart} · ${startClock}–${endClock}`
 }
 
@@ -70,6 +77,38 @@ export function getShiftStatusMeta(status?: string | null): StatusMeta {
     case 'scheduled':
     default:
       return { label: 'Đã lên lịch', chipClass: ds.infoChip }
+  }
+}
+
+export function getSessionStatusMeta(status?: string | null): StatusMeta {
+  switch ((status ?? '').trim().toLowerCase()) {
+    case 'in_progress':
+      return {
+        label: 'Đang diễn ra',
+        chipClass:
+          'inline-flex items-center rounded-full border border-[#edca8c] bg-[#fff8e7] px-2.5 py-0.5 text-xs font-bold text-[#946200]',
+      }
+    case 'grading':
+      return {
+        label: 'Đang chấm bài',
+        chipClass:
+          'inline-flex items-center rounded-full border border-[#c4afe8] bg-[#f4effc] px-2.5 py-0.5 text-xs font-bold text-[#5a3b8c]',
+      }
+    case 'auditing':
+      return {
+        label: 'Đang hậu kiểm',
+        chipClass:
+          'inline-flex items-center rounded-full border border-[#c4afe8] bg-[#f4effc] px-2.5 py-0.5 text-xs font-bold text-[#5a3b8c]',
+      }
+    case 'concluded':
+    case 'completed':
+      return { label: 'Đã kết thúc', chipClass: ds.successChip }
+    case 'cancelled':
+      return { label: 'Đã hủy', chipClass: ds.dangerChip }
+    case 'scheduled':
+      return { label: 'Đã lên lịch', chipClass: ds.infoChip }
+    default:
+      return { label: 'Chưa xác định', chipClass: ds.infoChip }
   }
 }
 
@@ -112,6 +151,12 @@ export function formatAttemptTypeLabel(attempt?: string | null): string {
   return (attempt ?? '').trim().toUpperCase() === 'RE' ? 'Thi lại' : 'Thi lần 1'
 }
 
+export function formatRoomLabLabel(roomLab?: string | null): string {
+  const trimmed = (roomLab ?? '').trim()
+  if (!trimmed) return '—'
+  return /^(phòng|phong)(?:[\s-]|$)/i.test(trimmed) ? trimmed : `Phòng ${trimmed}`
+}
+
 export function formatExamWaveBlockLabel(block?: string | null): string {
   return block === 'B3W' ? 'Học kỳ rút gọn (3 tuần)' : 'Học kỳ chính (10 tuần)'
 }
@@ -120,8 +165,12 @@ export function formatPreparationStatusLabel(status?: string | null): string {
   switch ((status ?? '').trim().toUpperCase()) {
     case 'HANDED_OVER':
       return 'Đã bàn giao đề'
+    case 'READY_FOR_HANDOVER':
+      return 'Đủ đề bàn giao'
     case 'APPROVED':
       return 'Đã duyệt đủ đề'
+    case 'CONFIGURED':
+      return 'Đã cấu hình khung đề'
     case 'IN_PROGRESS':
       return 'Đang chuẩn bị đề'
     case 'REQUESTED':
@@ -148,6 +197,7 @@ export function formatDlqTaskTypeLabel(taskType?: string | null): string {
   switch ((taskType ?? '').trim().toUpperCase()) {
     case 'OFFICIAL_GRADING':
     case 'OFFICIAL_EXAM_GRADING':
+    case 'OFFICIALEXAMGRADING':
       return 'Chấm bài thi chính thức'
     case 'STT_TRANSCRIPTION':
     case 'WHISPER_STT':
@@ -157,23 +207,50 @@ export function formatDlqTaskTypeLabel(taskType?: string | null): string {
   }
 }
 
+export const OFFICIAL_ANTI_CHEAT_EVENT_LABELS: Readonly<Record<string, string>> = {
+  WINDOW_BLUR: 'Rời cửa sổ thi',
+  TAB_SWITCH: 'Chuyển cửa sổ / tab',
+  TAB_SWITCH_OR_BLUR: 'Chuyển cửa sổ / rời màn hình',
+  FULLSCREEN_EXIT: 'Thoát toàn màn hình',
+  MULTI_MONITOR: 'Phát hiện nhiều màn hình',
+  VM_DETECTED: 'Phát hiện máy ảo',
+  REMOTE_CONTROL: 'Phát hiện điều khiển từ xa',
+  REMOTE_DESKTOP: 'Phát hiện điều khiển từ xa',
+  DISALLOWED_PROCESS: 'Phát hiện ứng dụng bị cấm',
+  AUDIO_TAMPER: 'Nghi vấn can thiệp âm thanh',
+  HEARTBEAT_TIMEOUT: 'Mất tín hiệu kết nối thiết bị',
+  DEVICE_DISCONNECTION: 'Ngắt kết nối thiết bị',
+  MULTIPLE_FACES: 'Phát hiện nhiều khuôn mặt',
+  VOICE_DETECTED: 'Phát hiện giọng nói lạ',
+  UNAUTHORIZED_DEVICE: 'Sử dụng thiết bị / tài liệu cấm',
+  IDENTITY_MISMATCH: 'Sai lệch thẻ SV / CCCD',
+  PROCTOR_REPORTED_VIOLATION: 'Giám thị lập biên bản vi phạm',
+  PROCTOR_REPORT: 'Giám thị lập biên bản',
+}
+
 export function formatAntiCheatEventLabel(eventType?: string | null): string {
-  switch ((eventType ?? '').trim().toUpperCase()) {
-    case 'WINDOW_BLUR':
-      return 'Rời cửa sổ thi'
-    case 'TAB_SWITCH':
-      return 'Chuyển cửa sổ'
-    case 'MULTI_MONITOR':
-      return 'Phát hiện nhiều màn hình'
-    case 'VM_DETECTED':
-      return 'Phát hiện máy ảo'
-    case 'REMOTE_DESKTOP':
-      return 'Phát hiện điều khiển từ xa'
-    case 'PROCTOR_REPORT':
-      return 'Giám thị lập biên bản'
-    default:
-      return eventType || 'Cảnh báo quy chế'
+  const normalized = (eventType ?? '').trim().toUpperCase()
+  if (!normalized) return 'Cảnh báo quy chế'
+  return OFFICIAL_ANTI_CHEAT_EVENT_LABELS[normalized] ?? 'Cảnh báo quy chế'
+}
+
+export function formatSuspensionReason(reason?: string | null): string {
+  const trimmed = (reason ?? '').trim()
+  if (!trimmed) return ''
+  const withBlur = /^\[SUSPENDED\s*-\s*Blur\s*=\s*(\d+)\]\s*(.*)$/i.exec(trimmed)
+  if (withBlur) {
+    const count = withBlur[1]
+    const detail = withBlur[2]?.trim()
+    return detail
+      ? `Đình chỉ (${count} lần rời màn hình): ${detail}`
+      : `Đình chỉ do rời màn hình ${count} lần`
   }
+  const plainPrefix = /^\[SUSPENDED[^\]]*\]\s*(.*)$/i.exec(trimmed)
+  if (plainPrefix) {
+    const detail = plainPrefix[1]?.trim()
+    return detail ? `Đình chỉ thi: ${detail}` : 'Đã đình chỉ thi do vi phạm quy chế'
+  }
+  return trimmed
 }
 
 export function formatSeverityLabel(severity?: string | null): string {
@@ -217,6 +294,51 @@ export interface ShiftRoomRecommendation {
 
 export const STANDARD_STUDENTS_PER_ROOM = 24
 const MAX_ROOMS_PER_SHIFT = 3
+
+/**
+ * Mặc định số bộ đề cần yêu cầu TBM chuẩn bị = số sinh viên tối đa trong 1 phòng thi
+ * (vì mỗi thí sinh trong cùng phòng cần 1 bộ đề không trùng nhau).
+ */
+export function computeDefaultRequiredExamSets({
+  shifts,
+  eligibleStudentCount,
+  maxStudentsPerRoom = STANDARD_STUDENTS_PER_ROOM,
+  recommendedRoomCount,
+}: {
+  shifts?: ReadonlyArray<{ maxSeats?: number | null; status?: string | null }>
+  eligibleStudentCount?: number | null
+  maxStudentsPerRoom?: number | null
+  recommendedRoomCount?: number | null
+}): number {
+  const roomCap = Math.max(
+    1,
+    Math.min(40, Math.floor(Number(maxStudentsPerRoom) || STANDARD_STUDENTS_PER_ROOM)),
+  )
+  const activeShiftSeats = (shifts ?? [])
+    .filter((shift) => (shift.status ?? '').trim().toLowerCase() !== 'cancelled')
+    .map((shift) => Math.ceil(Number(shift.maxSeats ?? 0)))
+    .filter((seats) => Number.isFinite(seats) && seats > 0)
+  if (activeShiftSeats.length > 0) {
+    return Math.max(1, Math.min(50, Math.max(...activeShiftSeats)))
+  }
+
+  const students = Math.floor(Number(eligibleStudentCount ?? 0))
+  if (Number.isFinite(students) && students > 0) {
+    const minRoomsForCap = Math.ceil(students / roomCap)
+    const rooms = Math.max(
+      1,
+      minRoomsForCap,
+      recommendedRoomCount && recommendedRoomCount > 0 ? Math.floor(recommendedRoomCount) : 0,
+    )
+    // Khi cần >= 2 ca (> MAX_ROOMS_PER_SHIFT phòng), các ca trước ca cuối xếp đủ trần roomCap SV/phòng.
+    if (Math.ceil(rooms / MAX_ROOMS_PER_SHIFT) > 1) {
+      return Math.max(1, Math.min(50, roomCap))
+    }
+    return Math.max(1, Math.min(50, Math.min(roomCap, Math.ceil(students / rooms))))
+  }
+
+  return Math.max(1, Math.min(50, roomCap))
+}
 
 function formatRoomSplit(students: number, rooms: number): {
   roomsCount: number

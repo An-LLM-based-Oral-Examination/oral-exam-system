@@ -72,6 +72,7 @@ public class UpdateExamShiftStatusTests
         {
             Id = Guid.NewGuid(),
             CourseId = course.Id,
+            SemesterId = semester.Id,
             ExamStructureId = structure.Id,
             Title = "Kỳ thi chính thức PRN231",
             ExamDate = new DateOnly(2026, 10, 20),
@@ -117,19 +118,31 @@ public class UpdateExamShiftStatusTests
             Id = Guid.NewGuid(),
             CourseId = shift.Session.CourseId,
             StructureId = shift.Session.ExamStructureId!.Value,
-            SessionId = shift.SessionId,
             SetCode = "SET-STATUS-01",
-            Status = ExamSetStatus.HandedOver,
+            Status = ExamSetStatus.Official,
             IsActive = true
+        };
+        var sessionSet = new OfficialExamSessionSet
+        {
+            Id = Guid.NewGuid(),
+            SessionId = shift.SessionId,
+            SemesterId = shift.Session.SemesterId,
+            CourseId = shift.Session.CourseId,
+            ExamSetId = examSet.Id,
+            StructureId = shift.Session.ExamStructureId!.Value,
+            SourceType = SessionSetSourceType.FromBank,
+            HandedOverBy = officer.Id,
+            HandedOverAt = DateTime.UtcNow
         };
         context.Users.Add(student);
         context.ExamSets.Add(examSet);
+        context.OfficialExamSessionSets.Add(sessionSet);
         context.StudentExamTickets.Add(new StudentExamTicket
         {
             Id = Guid.NewGuid(),
             ShiftId = shift.Id,
             StudentId = student.Id,
-            ExamSetId = examSet.Id,
+            SessionSetId = sessionSet.Id,
             SeatNumber = 1,
             Status = ExamTicketStatus.Scheduled
         });
@@ -170,6 +183,52 @@ public class UpdateExamShiftStatusTests
 
         var updatedShift = await context.RealExamSessionShifts.FindAsync(shift.Id);
         updatedShift!.Status.Should().Be("completed");
+    }
+
+    [Theory]
+    [InlineData(ExamShiftWindow.InProgress)]
+    [InlineData(ExamShiftWindow.Completed)]
+    public async Task UpdateStatus_Completed_AutoSubmitsActiveTicketsOnlyOnce(string initialStatus)
+    {
+        await using var context = CreateDbContext();
+        var (officer, shift) = await SeedOfficerAndShift(context);
+        shift.Status = initialStatus;
+        shift.IsExamPublished = true;
+        var student = new User
+        {
+            Id = Guid.NewGuid(), Email = "shift-close-student@fpt.edu.vn",
+            FullName = "Sinh viên ca thi", Role = UserRole.Student, IsActive = true
+        };
+        var candidate = new OfficialExamCandidate
+        {
+            Id = Guid.NewGuid(), SessionId = shift.SessionId, StudentId = student.Id,
+            ImportedBy = officer.Id
+        };
+        var activeTicket = new StudentExamTicket
+        {
+            Id = Guid.NewGuid(), ShiftId = shift.Id, StudentId = student.Id,
+            CandidateId = candidate.Id, SeatNumber = 1,
+            Status = ExamTicketStatus.InProgress,
+            DeviceId = "KIOSK-SHIFT-CLOSE-0001",
+            DeviceLockedAt = DateTime.UtcNow.AddMinutes(-15)
+        };
+        context.Users.Add(student);
+        context.OfficialExamCandidates.Add(candidate);
+        context.StudentExamTickets.Add(activeTicket);
+        await context.SaveChangesAsync();
+
+        var handler = new UpdateExamShiftStatusCommandHandler(context);
+        var command = new UpdateExamShiftStatusCommand(officer.Id, officer.Role, shift.Id, ExamShiftWindow.Completed);
+        var first = await handler.Handle(command, CancellationToken.None);
+        first.IsSuccess.Should().BeTrue(first.Error);
+        activeTicket.Status.Should().Be(ExamTicketStatus.Submitted);
+        activeTicket.SubmittedAt.Should().NotBeNull();
+        var submittedAt = activeTicket.SubmittedAt;
+
+        var repeated = await handler.Handle(command, CancellationToken.None);
+        repeated.IsSuccess.Should().BeTrue(repeated.Error);
+        activeTicket.SubmittedAt.Should().Be(submittedAt);
+        (await context.StudentExamTickets.CountAsync(ticket => ticket.ShiftId == shift.Id && ticket.Status == ExamTicketStatus.InProgress)).Should().Be(0);
     }
 
     [Fact]

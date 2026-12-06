@@ -10,6 +10,7 @@ using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
 using OralExamination.Application.Features.OfficialExams;
 using OralExamination.Application.Features.OfficialExams.Common;
+using OralExamination.Domain.Entities;
 using OralExamination.Domain.Enums;
 
 namespace OralExamination.Application.Features.OfficialExams.Commands.KioskHeartbeat;
@@ -17,10 +18,12 @@ namespace OralExamination.Application.Features.OfficialExams.Commands.KioskHeart
 public sealed class KioskHeartbeatCommandHandler(
     IApplicationDbContext context,
     TimeProvider? clock = null,
-    ILogger<KioskHeartbeatCommandHandler>? logger = null)
+    ILogger<KioskHeartbeatCommandHandler>? logger = null,
+    KioskSecurityOptions? kioskSecurityOptions = null)
     : IRequestHandler<KioskHeartbeatCommand, Result<KioskHeartbeatResponse>>
 {
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
+    private readonly KioskSecurityOptions _kioskSecurityOptions = kioskSecurityOptions ?? new KioskSecurityOptions();
 
     public async Task<Result<KioskHeartbeatResponse>> Handle(
         KioskHeartbeatCommand request,
@@ -29,6 +32,13 @@ public sealed class KioskHeartbeatCommandHandler(
         if (request.ActorUserId == Guid.Empty)
         {
             return Result<KioskHeartbeatResponse>.Failure(OfficialExamErrors.Forbidden);
+        }
+
+        if (_kioskSecurityOptions.EnforceMinimumVersion
+            && !KioskVersionPolicy.IsSupported(request.KioskVersion, _kioskSecurityOptions.MinimumSupportedVersion))
+        {
+            return Result<KioskHeartbeatResponse>.Failure(
+                KioskVersionPolicy.UpgradeRequiredError(_kioskSecurityOptions.MinimumSupportedVersion));
         }
 
         if (request.AudioLevelDb is < 0 or > 150)
@@ -56,6 +66,9 @@ public sealed class KioskHeartbeatCommandHandler(
         var ticket = await context.StudentExamTickets
             .AsNoTracking()
             .Include(t => t.Shift)
+            .Include(t => t.SectionStates)
+            .Include(t => t.SlotStates)
+            .AsSplitQuery()
             .FirstOrDefaultAsync(t => t.Id == request.TicketId, cancellationToken);
 
         if (ticket is null)
@@ -93,39 +106,175 @@ public sealed class KioskHeartbeatCommandHandler(
             request.RemoteIpAddress ?? "unknown",
             request.AudioLevelDb);
 
-        var nowUtc = _clock.GetUtcNow().UtcDateTime;
+        var nowUtc = AsUtc(_clock.GetUtcNow().UtcDateTime);
+        var currentStatus = ticket.Status;
+        var currentShiftStatus = ticket.Shift.Status;
+        var currentIsLocked = ticket.IsLocked;
+        var currentExamDeadlineField = ticket.ExamDeadlineUtc;
+        IReadOnlyList<TicketSectionState> currentSectionStates = ticket.SectionStates.ToList();
+        IReadOnlyList<TicketSlotState> currentSlotStates = ticket.SlotStates.ToList();
+
+        // Khởi tạo đồng hồ 2 tầng (trường hợp SV check-in ở Lobby trước khi Khảo thí mở ca),
+        // Fast-forward 2 tầng (Section → Slot) khi quá ân hạn 5s, hoặc tự nộp khi đã vượt tổng hạn bài thi/ca thi (+5s grace) kể cả lúc ActiveSectionId == null.
+        var preActiveSection = TicketSectionClockHelper.GetActiveSection(currentSectionStates);
+        var preActiveSlot = TicketSlotClockHelper.GetActiveTimedSlot(currentSlotStates);
+        var preEffectiveDeadline = TicketSectionClockHelper.ResolveEffectiveExamDeadline(ticket, ticket.Shift);
+        var needsSectionFastForward = preActiveSection is not null
+            && preActiveSection.DeadlineUtc.HasValue
+            && nowUtc > TicketSectionClockHelper.AsUtc(preActiveSection.DeadlineUtc.Value).AddSeconds(OfficialExamRules.SectionSubmissionGraceSeconds);
+        var needsSlotFastForward = preActiveSlot is not null
+            && preActiveSlot.DeadlineUtc.HasValue
+            && nowUtc > TicketSectionClockHelper.AsUtc(preActiveSlot.DeadlineUtc.Value).AddSeconds(OfficialExamRules.SlotSubmissionGraceSeconds);
+        var needsExamDeadlineAutoSubmit = preEffectiveDeadline.HasValue
+            && nowUtc > preEffectiveDeadline.Value.AddSeconds(OfficialExamRules.SectionSubmissionGraceSeconds);
+
+        var isPublishedInProgressTicket = !currentIsLocked
+            && string.Equals(currentStatus, ExamTicketStatus.InProgress, StringComparison.Ordinal)
+            && ticket.Shift.IsExamPublished
+            && string.Equals(currentShiftStatus, ExamShiftWindow.InProgress, StringComparison.OrdinalIgnoreCase);
+
+        var needsSectionInit = isPublishedInProgressTicket
+            && currentSectionStates.Count == 0
+            && ticket.SessionSetId.HasValue
+            && (!ticket.ExamStartedAt.HasValue
+                || await context.OfficialExamSessionSets
+                    .AsNoTracking()
+                    .AnyAsync(
+                        ss => ss.Id == ticket.SessionSetId.Value && ss.Structure.Sections.Any(),
+                        cancellationToken));
+
+        if (isPublishedInProgressTicket
+            && (needsSectionInit || needsSectionFastForward || needsSlotFastForward || needsExamDeadlineAutoSubmit))
+        {
+            var synced = await context.ExecuteTicketDecisionAsync(
+                ticket.Id,
+                async ct =>
+                {
+                    var tracked = await context.StudentExamTickets
+                        .Include(t => t.Shift)
+                        .FirstOrDefaultAsync(t => t.Id == ticket.Id, ct);
+
+                    if (tracked is null || tracked.Shift is null)
+                    {
+                        return ((
+                            string Status,
+                            string ShiftStatus,
+                            bool IsLocked,
+                            DateTime? ExamDeadlineUtc,
+                            IReadOnlyList<TicketSectionState> SectionStates,
+                            IReadOnlyList<TicketSlotState> SlotStates)?)null;
+                    }
+
+                    if (tracked.IsLocked
+                        || !string.Equals(tracked.Status, ExamTicketStatus.InProgress, StringComparison.Ordinal)
+                        || !tracked.Shift.IsExamPublished
+                        || !string.Equals(tracked.Shift.Status, ExamShiftWindow.InProgress, StringComparison.OrdinalIgnoreCase))
+                    {
+                        var latestSections = await context.TicketSectionStates
+                            .AsNoTracking()
+                            .Where(s => s.TicketId == tracked.Id)
+                            .OrderBy(s => s.SectionOrderIndex)
+                            .ToListAsync(ct);
+                        var latestSlots = await context.TicketSlotStates
+                            .AsNoTracking()
+                            .Where(s => s.TicketId == tracked.Id)
+                            .OrderBy(s => s.SlotOrderInSection)
+                            .ToListAsync(ct);
+
+                        return (
+                            tracked.Status,
+                            tracked.Shift.Status,
+                            tracked.IsLocked,
+                            tracked.ExamDeadlineUtc,
+                            (IReadOnlyList<TicketSectionState>)latestSections,
+                            (IReadOnlyList<TicketSlotState>)latestSlots);
+                    }
+
+                    var outcome = await TicketSectionClockHelper.InitializeOrFastForwardSectionsAsync(
+                        context,
+                        tracked,
+                        tracked.Shift,
+                        nowUtc,
+                        ct);
+
+                    return (
+                        tracked.Status,
+                        tracked.Shift.Status,
+                        tracked.IsLocked,
+                        tracked.ExamDeadlineUtc,
+                        outcome.States,
+                        outcome.SlotStates ?? []);
+                },
+                cancellationToken);
+
+            if (synced.HasValue)
+            {
+                currentStatus = synced.Value.Status;
+                currentShiftStatus = synced.Value.ShiftStatus;
+                currentIsLocked = synced.Value.IsLocked;
+                currentExamDeadlineField = synced.Value.ExamDeadlineUtc;
+                currentSectionStates = synced.Value.SectionStates;
+                currentSlotStates = synced.Value.SlotStates;
+            }
+        }
+
         var shiftEndUtc = AsUtc(ticket.Shift.EndTime);
         var rawRemainingSeconds = Math.Floor((shiftEndUtc - nowUtc).TotalSeconds);
         var remainingShiftSeconds = rawRemainingSeconds <= 0
             ? 0
             : (rawRemainingSeconds >= int.MaxValue ? int.MaxValue : (int)rawRemainingSeconds);
 
-        var isLocked = ticket.IsLocked
-            || string.Equals(ticket.Status, ExamTicketStatus.Locked, StringComparison.Ordinal);
+        var examDeadlineUtc = currentExamDeadlineField.HasValue && ticket.Shift.EndTime != default
+            ? TicketSectionClockHelper.MinUtc(currentExamDeadlineField.Value, ticket.Shift.EndTime)
+            : (currentExamDeadlineField.HasValue ? AsUtc(currentExamDeadlineField.Value) : (ticket.Shift.EndTime != default ? shiftEndUtc : (DateTime?)null));
+        var remainingExamSeconds = TicketSectionClockHelper.ComputeRemainingSeconds(examDeadlineUtc, nowUtc);
+        var sectionStateDtos = TicketSectionClockHelper.ToDtos(currentSectionStates, nowUtc);
+        var activeSection = TicketSectionClockHelper.GetActiveSection(currentSectionStates);
+        var activeSectionRemainingSeconds = TicketSectionClockHelper.ComputeRemainingSeconds(activeSection?.DeadlineUtc, nowUtc);
+
+        var slotStateDtos = TicketSlotClockHelper.ToDtos(currentSlotStates, currentSectionStates, nowUtc);
+        var activeSlot = TicketSlotClockHelper.GetActiveTimedSlot(currentSlotStates);
+        var activeSlotRemainingSeconds = TicketSectionClockHelper.ComputeRemainingSeconds(activeSlot?.DeadlineUtc, nowUtc);
+
+        var isLocked = currentIsLocked
+            || string.Equals(currentStatus, ExamTicketStatus.Locked, StringComparison.Ordinal);
         // ValidateBoundDeviceAndSession(requireBoundDevice: true) đã xác nhận thiết bị đang khớp nên không yêu cầu mở khóa tại nhánh thành công.
         const bool deviceUnlockRequired = false;
+        var shiftExpired = ticket.Shift.EndTime != default && nowUtc >= shiftEndUtc;
+        var examExpired = currentExamDeadlineField.HasValue && examDeadlineUtc.HasValue && nowUtc >= examDeadlineUtc.Value;
         var shouldTerminateExam = isLocked
-            || ticket.Status is ExamTicketStatus.Locked
+            || currentStatus is ExamTicketStatus.Locked
                 or ExamTicketStatus.Submitted
                 or ExamTicketStatus.AiGraded
                 or ExamTicketStatus.Audited
                 or ExamTicketStatus.Published
-            || remainingShiftSeconds == 0
-            || !ExamShiftWindow.IsOpenStatus(ticket.Shift.Status);
+            || shiftExpired
+            || examExpired
+            || !ExamShiftWindow.IsOpenStatus(currentShiftStatus);
 
         var notice = BuildNotice(isLocked, shouldTerminateExam, request.DisplayCount, request.IsFullscreen, request.AudioLevelDb);
 
         return Result<KioskHeartbeatResponse>.Success(new KioskHeartbeatResponse(
             TicketId: ticket.Id,
             ShiftId: ticket.ShiftId,
-            TicketStatus: ticket.Status,
-            ShiftStatus: ticket.Shift.Status,
+            TicketStatus: currentStatus,
+            ShiftStatus: currentShiftStatus,
             ServerUtcNow: nowUtc,
             RemainingShiftSeconds: remainingShiftSeconds,
             IsLocked: isLocked,
             DeviceUnlockRequired: deviceUnlockRequired,
             ShouldTerminateExam: shouldTerminateExam,
-            Notice: notice));
+            Notice: notice,
+            ExamDeadlineUtc: examDeadlineUtc,
+            RemainingExamSeconds: remainingExamSeconds,
+            ActiveSectionId: activeSection?.SectionId,
+            ActiveSectionDeadlineUtc: activeSection?.DeadlineUtc,
+            ActiveSectionRemainingSeconds: activeSectionRemainingSeconds,
+            SectionStates: sectionStateDtos,
+            ActiveSlotId: activeSlot?.SlotId,
+            ActiveSlotDeadlineUtc: activeSlot?.DeadlineUtc,
+            ActiveSlotRemainingSeconds: activeSlotRemainingSeconds,
+            SlotStates: slotStateDtos));
     }
 
     private static string? BuildNotice(

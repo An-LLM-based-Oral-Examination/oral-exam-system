@@ -272,7 +272,7 @@ public sealed class Pr1SecurityAuthBolaAndLockTests
         var progA = new AcademicProgram { Id = Guid.NewGuid(), Code = "SE", Name = "SE", DepartmentHeadUserId = headA.Id, IsActive = true };
         var progB = new AcademicProgram { Id = Guid.NewGuid(), Code = "ENT", Name = "ENT", DepartmentHeadUserId = headB.Id, IsActive = true };
         var courseA = new Course { Id = Guid.NewGuid(), Code = "SWD392", Name = "Architecture", AcademicProgramId = progA.Id, IsActive = true };
-        var structureA = new ExamStructure { Id = Guid.NewGuid(), CourseId = courseA.Id, Name = "Struct A", TotalQuestions = 1, IsActive = true };
+        var structureA = new ExamStructure { Id = Guid.NewGuid(), CourseId = courseA.Id, CreatedBy = headA.Id, Name = "Struct A", StructureKind = ExamStructureKind.Official, TotalQuestions = 1, IsActive = true };
         var questionA = new ExamQuestion { Id = Guid.NewGuid(), CourseId = courseA.Id, RubricId = Guid.NewGuid(), Title = "Q1", Content = "Content", ApprovalStatus = ApprovalStatus.Draft, IsActive = true };
 
         db.Users.AddRange(headA, headB, lecA, lecA2, lecB, officer);
@@ -300,8 +300,9 @@ public sealed class Pr1SecurityAuthBolaAndLockTests
             .Error.Should().Be(OfficialExamErrors.Forbidden);
 
         // Assigned lecturer A creates draft set
+        var templateAssignment = await db.ExamAuthoringAssignments.SingleAsync(a => a.Id == preparationTemplate.AssignmentId);
         var createdByLecA = await createHandler.Handle(
-            new CreateExamSetCommand(structureA.Id, courseA.Id, preparationTemplate.SessionId, "SET-LECA", [questionA.Id], lecA.Id, UserRole.Lecturer, preparationTemplate.AssignmentId),
+            new CreateExamSetCommand(structureA.Id, courseA.Id, templateAssignment.SessionId, "SET-LECA", [questionA.Id], lecA.Id, UserRole.Lecturer, preparationTemplate.AssignmentId),
             CancellationToken.None);
         createdByLecA.IsSuccess.Should().BeTrue();
 
@@ -349,10 +350,22 @@ public sealed class Pr1SecurityAuthBolaAndLockTests
         (await getHandler.Handle(new GetExamSetsQuery(courseA.Id, null, ExamSetStatus.Draft, officer.Id, UserRole.ExaminationOfficer), CancellationToken.None))
             .Error.Should().Be(OfficialExamErrors.Forbidden);
 
-        // After Department Head hands over the set -> ExaminationOfficer CAN read HANDED_OVER set
+        // After Department Head hands over the set via OfficialExamSessionSet -> ExaminationOfficer CAN read handed-over set
         var storedSet = await db.ExamSets.FirstAsync(es => es.Id == createdByLecA.Value.Id);
-        storedSet.Status = ExamSetStatus.HandedOver;
-        storedSet.HandedOverAt = DateTime.UtcNow;
+        storedSet.Status = ExamSetStatus.Official;
+        var templateSession = await db.OfficialExamSessions.FirstAsync(s => s.Id == templateAssignment.SessionId);
+        db.OfficialExamSessionSets.Add(new OfficialExamSessionSet
+        {
+            Id = Guid.NewGuid(),
+            SessionId = templateSession.Id,
+            SemesterId = templateSession.SemesterId,
+            CourseId = courseA.Id,
+            ExamSetId = storedSet.Id,
+            StructureId = storedSet.StructureId,
+            SourceType = SessionSetSourceType.NewAuthored,
+            HandedOverBy = headA.Id,
+            HandedOverAt = DateTime.UtcNow
+        });
         await db.SaveChangesAsync();
 
         var officerAfterHandOver = await getHandler.Handle(new GetExamSetsQuery(courseA.Id, null, ExamSetStatus.HandedOver, officer.Id, UserRole.ExaminationOfficer), CancellationToken.None);
@@ -381,8 +394,8 @@ public sealed class Pr1SecurityAuthBolaAndLockTests
         var courseA = new Course { Id = Guid.NewGuid(), Code = "SWD392", Name = "SWD", AcademicProgramId = progA.Id, IsActive = true };
         var courseB = new Course { Id = Guid.NewGuid(), Code = "ENT104", Name = "ENT", AcademicProgramId = progB.Id, IsActive = true };
 
-        var sessionA = new OfficialExamSession { Id = Guid.NewGuid(), CourseId = courseA.Id, Title = "Session SE", ExamDate = DateOnly.FromDateTime(DateTime.UtcNow), Status = "scheduled" };
-        var sessionB = new OfficialExamSession { Id = Guid.NewGuid(), CourseId = courseB.Id, Title = "Session ENT", ExamDate = DateOnly.FromDateTime(DateTime.UtcNow), Status = "scheduled" };
+        var sessionA = new OfficialExamSession { Id = Guid.NewGuid(), CourseId = courseA.Id, SemesterId = Guid.NewGuid(), Title = "Session SE", ExamDate = DateOnly.FromDateTime(DateTime.UtcNow), Status = "scheduled" };
+        var sessionB = new OfficialExamSession { Id = Guid.NewGuid(), CourseId = courseB.Id, SemesterId = Guid.NewGuid(), Title = "Session ENT", ExamDate = DateOnly.FromDateTime(DateTime.UtcNow), Status = "scheduled" };
 
         var hashA = new string('a', 64);
         var hashB = new string('b', 64);
@@ -633,11 +646,11 @@ public sealed class Pr1SecurityAuthBolaAndLockTests
         httpContext.Connection.RemoteIpAddress = IPAddress.Parse("10.20.30.40");
         httpContext.Request.Headers["X-Forwarded-For"] = "198.51.100.99, 1.2.3.4";
 
-        var checkInController = new OfficialExamCheckInController(senderMock.Object)
+        var officialExamsController = new OfficialExamsController(senderMock.Object)
         {
             ControllerContext = new ControllerContext { HttpContext = httpContext }
         };
-        await checkInController.GetCurrentTicket(CancellationToken.None);
+        await officialExamsController.GetMyWorkstationTicket(CancellationToken.None);
         capturedCheckInIp.Should().Be("10.20.30.40");
 
         var submissionsController = new OfficialExamSubmissionsController(senderMock.Object)
@@ -732,7 +745,7 @@ public sealed class Pr1SecurityAuthBolaAndLockTests
 
         var program = new AcademicProgram { Id = Guid.NewGuid(), Code = "SE", Name = "SE", DepartmentHeadUserId = programHead.Id, IsActive = true };
         var course = new Course { Id = Guid.NewGuid(), Code = "SWD392", Name = "SWD392", AcademicProgramId = program.Id, DepartmentHeadUserId = null, IsActive = true };
-        var session = new OfficialExamSession { Id = Guid.NewGuid(), CourseId = course.Id, Title = "FE SWD392", ExamDate = DateOnly.FromDateTime(DateTime.UtcNow), Status = "published" };
+        var session = new OfficialExamSession { Id = Guid.NewGuid(), CourseId = course.Id, SemesterId = Guid.NewGuid(), Title = "FE SWD392", ExamDate = DateOnly.FromDateTime(DateTime.UtcNow), Status = "published" };
         var shift = new RealExamSessionShift
         {
             Id = Guid.NewGuid(),

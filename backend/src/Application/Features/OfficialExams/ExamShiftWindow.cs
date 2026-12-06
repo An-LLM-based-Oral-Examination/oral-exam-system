@@ -21,19 +21,35 @@ public static class ExamShiftWindow
             || string.Equals(status, InProgress, StringComparison.OrdinalIgnoreCase);
     }
 
+    private static bool IsActivelyOpened(RealExamSessionShift shift)
+    {
+        return string.Equals(shift.Status, InProgress, StringComparison.OrdinalIgnoreCase)
+            && shift.IsExamPublished;
+    }
+
     public static bool Contains(RealExamSessionShift shift, DateTime atUtc)
     {
         var at = AsUtc(atUtc);
-        var start = AsUtc(shift.StartTime);
         var end = AsUtc(shift.EndTime);
+        if (IsActivelyOpened(shift))
+        {
+            return at < end;
+        }
+
+        var start = AsUtc(shift.StartTime);
         return at >= start && at < end;
     }
 
     public static bool ContainsWithSubmissionGrace(RealExamSessionShift shift, DateTime atUtc)
     {
         var at = AsUtc(atUtc);
-        var start = AsUtc(shift.StartTime);
         var endWithGrace = AsUtc(shift.EndTime).Add(SubmissionGracePeriod);
+        if (IsActivelyOpened(shift))
+        {
+            return at <= endWithGrace;
+        }
+
+        var start = AsUtc(shift.StartTime);
         return at >= start && at <= endWithGrace;
     }
 
@@ -53,6 +69,11 @@ public static class ExamShiftWindow
             string.Equals(shift.Status, Completed, StringComparison.OrdinalIgnoreCase))
         {
             return "CONFLICT: Ca thi đã kết thúc hoặc bị hủy, không thể tiếp tục nộp bài.";
+        }
+
+        if (!string.Equals(shift.Status, InProgress, StringComparison.OrdinalIgnoreCase))
+        {
+            return "CONFLICT: Ca thi chưa mở sang trạng thái đang diễn ra (in_progress), không thể thực hiện thao tác làm bài.";
         }
 
         if (shift.EndTime != default && AsUtc(utcNow) > AsUtc(shift.EndTime).Add(SubmissionGracePeriod))

@@ -25,6 +25,9 @@ public class OfficialExamCheckInTests
         await using var context = CreateDbContext();
         var head = await SeedUser(context, UserRole.ExaminationOfficer);
         var course = await SeedCourse(context);
+        course.ExamInputMode = ExamInputMode.VoiceOnly;
+        course.TranscriptBufferSeconds = 45;
+        await context.SaveChangesAsync();
         var structure = await SeedStructure(context, course.Id, head.Id);
 
         var result = await new CreateOfficialExamSessionCommandHandler(context, new CreateOfficialExamSessionCommandValidator())
@@ -36,11 +39,12 @@ public class OfficialExamCheckInTests
                 new DateOnly(2026, 10, 20),
                 false,
                 2,
-                ExamInputMode.VoiceOnly,
-                60), CancellationToken.None);
+                ExamInputMode.VoiceWithTranscriptEdit,
+                90), CancellationToken.None);
 
         result.IsSuccess.Should().BeTrue();
         result.Value.ExamInputMode.Should().Be(ExamInputMode.VoiceOnly);
+        result.Value.TranscriptBufferSeconds.Should().Be(45);
         result.Value.MaxFollowUpQuestions.Should().Be(2);
         result.Value.HasFollowUp.Should().BeFalse();
         (await context.OfficialExamSessions.CountAsync()).Should().Be(1);
@@ -158,15 +162,27 @@ public class OfficialExamCheckInTests
         var second = await SeedUser(context, UserRole.Student);
         var session = await SeedSession(context, head.Id);
         var shift = await SeedShift(context, session.Id, head.Id);
-        context.ExamSets.Add(new ExamSet
+        var examSet = new ExamSet
         {
             Id = Guid.NewGuid(),
             CourseId = session.CourseId,
             StructureId = session.ExamStructureId!.Value,
-            SessionId = session.Id,
             SetCode = "HANDED-OVER-01",
-            Status = ExamSetStatus.HandedOver,
+            Status = ExamSetStatus.Official,
             IsActive = true
+        };
+        context.ExamSets.Add(examSet);
+        context.OfficialExamSessionSets.Add(new OfficialExamSessionSet
+        {
+            Id = Guid.NewGuid(),
+            SessionId = session.Id,
+            SemesterId = session.SemesterId,
+            CourseId = session.CourseId,
+            ExamSetId = examSet.Id,
+            StructureId = session.ExamStructureId!.Value,
+            SourceType = SessionSetSourceType.FromBank,
+            HandedOverBy = head.Id,
+            HandedOverAt = DateTime.UtcNow
         });
         await context.SaveChangesAsync();
         var handler = new AssignExamTicketCommandHandler(context, new AssignExamTicketCommandValidator());
@@ -434,6 +450,7 @@ public class OfficialExamCheckInTests
             CourseId = courseId,
             CreatedBy = createdBy,
             Name = "Cấu trúc vấn đáp",
+            StructureKind = ExamStructureKind.Official,
             IsActive = true
         };
         context.ExamStructures.Add(structure);
@@ -452,10 +469,6 @@ public class OfficialExamCheckInTests
             ExamStructureId = structure.Id,
             Title = "Kỳ thi mẫu",
             ExamDate = new DateOnly(2026, 10, 20),
-            HasFollowUp = true,
-            MaxFollowUpQuestions = 2,
-            ExamInputMode = ExamInputMode.VoiceOnly,
-            TranscriptBufferSeconds = 60,
             Status = "scheduled",
             CreatedBy = createdBy
         };
@@ -491,17 +504,29 @@ public class OfficialExamCheckInTests
             Id = Guid.NewGuid(),
             CourseId = session.CourseId,
             StructureId = session.ExamStructureId!.Value,
-            SessionId = session.Id,
             SetCode = "HANDED-SEED-01",
-            Status = ExamSetStatus.HandedOver,
+            Status = ExamSetStatus.Official,
             IsActive = true
         };
+        var sessionSet = new OfficialExamSessionSet
+        {
+            Id = Guid.NewGuid(),
+            SessionId = session.Id,
+            SemesterId = session.SemesterId,
+            CourseId = session.CourseId,
+            ExamSetId = examSet.Id,
+            StructureId = session.ExamStructureId!.Value,
+            SourceType = SessionSetSourceType.FromBank,
+            HandedOverBy = head.Id,
+            HandedOverAt = DateTime.UtcNow
+        };
         context.ExamSets.Add(examSet);
+        context.OfficialExamSessionSets.Add(sessionSet);
         var ticket = new StudentExamTicket
         {
             ShiftId = shift.Id,
             StudentId = studentId,
-            ExamSetId = examSet.Id,
+            SessionSetId = sessionSet.Id,
             SeatNumber = 1,
             IpAddress = ipAddress,
             Status = ExamTicketStatus.Scheduled

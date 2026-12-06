@@ -50,6 +50,7 @@ const baseTicket = {
   shiftStatus: 'in_progress',
   examSetId: 'set-1',
   examSetCode: 'SET-01',
+  examCode: 'PRN231-FA26-CA1-FE-012345',
   examInputMode: 'VoiceWithTranscriptEdit',
   transcriptBufferSeconds: 60,
   hasFollowUp: false,
@@ -663,6 +664,7 @@ describe('OfficialExamPage — FE-3 & FE-4 Kiosk BYOD, VoiceOnly/35% & Per-Turn 
     await screen.findByText(/Clean Architecture · Trung bình · Đã lưu bản ghi âm/)
 
     fireEvent.click(screen.getByRole('button', { name: /Nộp bài và niêm phong/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Xác nhận nộp bài' }))
     await waitFor(() =>
       expect(kioskExamService.submitExam).toHaveBeenCalledWith(
         'ticket-1',
@@ -681,6 +683,7 @@ describe('OfficialExamPage — FE-3 & FE-4 Kiosk BYOD, VoiceOnly/35% & Per-Turn 
     render(<OfficialExamPage />)
     await screen.findByText(/Clean Architecture · Trung bình · Đã lưu bản ghi âm/)
     fireEvent.click(screen.getByRole('button', { name: /Nộp bài và niêm phong/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Xác nhận nộp bài' }))
     await waitFor(() =>
       expect(kioskExamService.submitExam).toHaveBeenLastCalledWith(
         'ticket-1',
@@ -692,6 +695,8 @@ describe('OfficialExamPage — FE-3 & FE-4 Kiosk BYOD, VoiceOnly/35% & Per-Turn 
     expect(
       await screen.findByText(/Toàn bộ các lượt trả lời & câu phụ đã được chốt sổ và niêm phong an toàn/),
     ).toBeInTheDocument()
+    expect(screen.getByText(/Nội dung đề thi đã được ẩn sau khi nộp bài/)).toBeInTheDocument()
+    expect(screen.queryByText(/Vui lòng bấm "Xác nhận nhận máy"/)).not.toBeInTheDocument()
   })
 
   it('extracts TICKET_LOCKED from detail even when generic transport code ERR_BAD_REQUEST is present and omits sealed banners', async () => {
@@ -750,6 +755,7 @@ describe('OfficialExamPage — FE-3 & FE-4 Kiosk BYOD, VoiceOnly/35% & Per-Turn 
     await screen.findByText(/Clean Architecture · Trung bình · Đã lưu bản ghi âm/)
 
     fireEvent.click(screen.getByRole('button', { name: /Nộp bài và niêm phong/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Xác nhận nộp bài' }))
 
     expect(
       await screen.findByText(/Vé thi đã bị khóa\. Bạn không thể tiếp tục ghi âm hoặc nộp bài/),
@@ -757,5 +763,192 @@ describe('OfficialExamPage — FE-3 & FE-4 Kiosk BYOD, VoiceOnly/35% & Per-Turn 
     expect(screen.queryByText(/Bài thi đã được tiếp nhận và niêm phong an toàn/)).not.toBeInTheDocument()
     expect(screen.queryByText(/Bản ghi âm đã được tải lên và niêm phong an toàn/)).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Nộp bài và niêm phong/ })).not.toBeInTheDocument()
+  })
+
+  it('renders amber alert banner (not green notice), avoids 6/3 blur mismatch on right-click, deduplicates room label, and locks question text/image selection', async () => {
+    vi.mocked(useAudioRecorder).mockReturnValue({
+      isRecording: true,
+      error: null,
+      startRecording,
+      stopRecording,
+      cancelRecording,
+    } as never)
+    vi.mocked(kioskExamService.getCurrentTicket).mockResolvedValue({
+      ...baseTicket,
+      roomLab: 'Phòng 101',
+      questions: [
+        {
+          ...baseTicket.questions[0],
+          imageUrl: '/uploads/q1.png',
+          imageDescription: 'Sơ đồ kiến trúc',
+        },
+      ],
+    })
+    vi.mocked(kioskExamService.logAntiCheat).mockResolvedValue({
+      id: 'log-rc-6',
+      clientEventId: 'evt-rc-6',
+      ticketId: 'ticket-1',
+      shiftId: 'shift-1',
+      studentId: 'student-1',
+      studentCode: 'SE170001',
+      studentName: 'Sinh viên A',
+      eventType: 'DISALLOWED_PROCESS',
+      severity: 'medium',
+      details: 'Thí sinh mở menu chuột phải bị chặn trong phòng thi.',
+      violationCount: 6,
+      occurredAt: '2026-11-20T08:12:00.000Z',
+      isLocked: false,
+      maxViolations: 3,
+      lockThreshold: 4,
+      remainingStrikes: 4,
+    })
+
+    render(<OfficialExamPage />)
+    await screen.findByText('PRN231 Final Oral Exam')
+
+    // Deduplicated room label (no "Phòng Phòng 101")
+    expect(screen.getByText(/Phòng 101 · Ghế #5/)).toBeInTheDocument()
+    expect(screen.getByText('Mã đề: PRN231-FA26-CA1-FE-012345')).toBeInTheDocument()
+    expect(screen.queryByText(/Phòng Phòng 101/)).not.toBeInTheDocument()
+
+    // Question text locked from selection and image non-draggable
+    const questionHeading = screen.getByRole('heading', {
+      name: /Trình bày Dependency Inversion Principle/,
+    })
+    expect(questionHeading.className).toContain('select-none')
+    const questionImg = screen.getByAltText('Sơ đồ kiến trúc')
+    expect(questionImg).toHaveAttribute('draggable', 'false')
+
+    // Trigger blocked context menu where backend reports per-event count=6 but blur remainingStrikes=4
+    fireEvent.contextMenu(document)
+
+    const alertBanner = await screen.findByRole('alert')
+    expect(alertBanner).toHaveTextContent(/Cảnh báo quy chế phòng thi:/)
+    expect(alertBanner).toHaveTextContent(/mất tiêu điểm: 0\/3, còn 4 lần/)
+    expect(alertBanner.className).toContain('bg-[#fffaf0]')
+    expect(screen.queryByText(/6\/3/)).not.toBeInTheDocument()
+    expect(screen.getByText(/Mất tiêu điểm: 0\/3 · Còn 4 lần trước khi khóa/)).toBeInTheDocument()
+  })
+
+  it('scopes R2/CORS message strictly to audio upload failures and keeps lockdown active while questions remain visible after upload error', async () => {
+    vi.mocked(kioskExamService.getCurrentTicket).mockRejectedValueOnce({
+      code: 'ERR_NETWORK',
+      message: 'Network Error',
+    })
+    const { unmount } = render(<OfficialExamPage />)
+    const apiNetErr = await screen.findByRole('alert')
+    expect(apiNetErr).not.toHaveTextContent(/tải tệp âm thanh lên máy chủ lưu trữ/i)
+    unmount()
+
+    let recordingActive = true
+    const stopRec = vi.fn().mockImplementation(async () => {
+      recordingActive = false
+      return new Blob(['exam-audio-1'], { type: 'audio/webm' })
+    })
+    vi.mocked(useAudioRecorder).mockImplementation(
+      () =>
+        ({
+          isRecording: recordingActive,
+          error: null,
+          startRecording,
+          stopRecording: stopRec,
+          cancelRecording,
+        }) as never,
+    )
+    vi.mocked(kioskExamService.getCurrentTicket).mockResolvedValue(baseTicket)
+    vi.mocked(kioskExamService.createAudioUploadAuthorization).mockResolvedValue({
+      objectKey: 'official-exams/shift-1/ticket-1/05_SE170001.webm',
+      fileName: '05_SE170001.webm',
+      uploadUrl: 'https://r2.example.com/upload',
+      expiresAt: '2026-11-20T09:00:00.000Z',
+      requiredHeaders: { 'Content-Type': 'audio/webm' },
+    })
+    vi.mocked(kioskExamService.uploadAudio).mockRejectedValueOnce({
+      code: 'ERR_NETWORK',
+      message: 'Network Error',
+    })
+    vi.mocked(kioskExamService.logAntiCheat).mockResolvedValue({
+      id: 'log-post-upload-err',
+      clientEventId: 'evt-post-upload-err',
+      ticketId: 'ticket-1',
+      shiftId: 'shift-1',
+      studentId: 'student-1',
+      studentCode: 'SE170001',
+      studentName: 'Sinh viên A',
+      eventType: 'WINDOW_BLUR',
+      severity: 'high',
+      details: 'Cửa sổ làm bài mất tiêu điểm.',
+      violationCount: 1,
+      occurredAt: '2026-11-20T08:15:00.000Z',
+      isLocked: false,
+      maxViolations: 3,
+      lockThreshold: 4,
+      remainingStrikes: 3,
+    })
+
+    render(<OfficialExamPage />)
+    await screen.findByText('PRN231 Final Oral Exam')
+
+    fireEvent.click(screen.getByRole('button', { name: /Nộp bài và niêm phong/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Xác nhận nộp bài' }))
+    expect(
+      await screen.findByText(/Không thể tải tệp âm thanh lên máy chủ lưu trữ từ trình duyệt/),
+    ).toBeInTheDocument()
+
+    // Questions are still visible via hasRecordedAudioBlob -> lockdown MUST remain active
+    fireEvent(window, new Event('blur'))
+    await waitFor(() =>
+      expect(kioskExamService.logAntiCheat).toHaveBeenCalledWith(
+        expect.objectContaining({ eventType: 'WINDOW_BLUR' }),
+        expect.any(Object),
+      ),
+    )
+  })
+
+  it('shows contextual shift status heading on 409 error and excludes examSetCode from STT vocabularyHint', async () => {
+    vi.mocked(kioskExamService.getCurrentTicket).mockRejectedValueOnce({
+      title: 'Shift not open',
+      status: 409,
+      detail: 'Không nằm trong khung giờ mở ca thi.',
+      errorCode: 'SHIFT_NOT_OPEN',
+    })
+
+    const { unmount } = render(<OfficialExamPage />)
+
+    expect(await screen.findByText('Ca thi chưa mở hoặc đã kết thúc')).toBeInTheDocument()
+    expect(screen.queryByText('Chưa có vé thi trên máy tính này')).not.toBeInTheDocument()
+    expect(await screen.findByRole('alert')).toHaveTextContent('Không nằm trong khung giờ mở ca thi.')
+    unmount()
+
+    vi.mocked(useAudioRecorder).mockReturnValue({
+      isRecording: true,
+      error: null,
+      startRecording,
+      stopRecording: vi.fn().mockResolvedValue(new Blob(['voice-chunk'], { type: 'audio/webm' })),
+      cancelRecording,
+    } as never)
+    vi.mocked(kioskExamService.getCurrentTicket).mockResolvedValue({
+      ...baseTicket,
+      examSetCode: 'BANK-PRN231-SECRET-09',
+    })
+    vi.mocked(transcribeSpeech).mockResolvedValue({
+      transcript: 'Dependency Inversion giúp giảm phụ thuộc.',
+      rawText: null,
+      provider: 'whisper',
+      usedFallback: false,
+      confidenceScore: 0.96,
+      timestampsJson: null,
+    })
+
+    render(<OfficialExamPage />)
+    await screen.findByText('PRN231 Final Oral Exam')
+
+    fireEvent.click(screen.getByRole('button', { name: /Thu âm trả lời câu này/ }))
+    fireEvent.click(await screen.findByRole('button', { name: /Dừng & Bóc băng câu này/ }))
+
+    await waitFor(() => expect(transcribeSpeech).toHaveBeenCalled())
+    const [, sttOptions] = vi.mocked(transcribeSpeech).mock.calls[0]
+    expect(sttOptions?.vocabularyHint ?? '').not.toContain('BANK-PRN231-SECRET-09')
+    expect(sttOptions?.vocabularyHint ?? '').toContain('Clean Architecture')
   })
 })

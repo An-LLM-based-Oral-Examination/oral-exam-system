@@ -6,6 +6,9 @@ import { cn } from '@/lib/utils'
 
 interface ScoreOverrideFormProps {
   initialScore?: number | null
+  maxPoints?: number | null
+  sectionLabel?: string | null
+  questionTypeName?: string | null
   isLocked: boolean
   isSaving?: boolean
   persistenceAvailable?: boolean
@@ -14,35 +17,54 @@ interface ScoreOverrideFormProps {
 
 export function ScoreOverrideForm({
   initialScore,
+  maxPoints = null,
+  sectionLabel = null,
+  questionTypeName = null,
   isLocked,
   isSaving = false,
   persistenceAvailable = true,
   onSaveOverride,
 }: ScoreOverrideFormProps) {
-  const [score, setScore] = useState(initialScore ?? 0)
+  const [scoreInput, setScoreInput] = useState(() =>
+    initialScore !== null && initialScore !== undefined && Number.isFinite(initialScore)
+      ? String(initialScore)
+      : '0',
+  )
   const [reason, setReason] = useState('')
   const [scoreError, setScoreError] = useState('')
   const [reasonError, setReasonError] = useState('')
 
+  const parsedScore = scoreInput.trim() === '' ? Number.NaN : Number(scoreInput)
   const isReadOnly = isLocked || !persistenceAvailable || !onSaveOverride
+  const isScoreInRange = Number.isFinite(parsedScore) && parsedScore >= 0 && parsedScore <= 10
+  const convertedWeightedScore =
+    typeof maxPoints === 'number' &&
+    Number.isFinite(maxPoints) &&
+    maxPoints > 0 &&
+    isScoreInRange
+      ? Math.round(((parsedScore * maxPoints) / 10) * 100) / 100
+      : null
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     if (isReadOnly || !onSaveOverride) return
 
     const nextScoreError =
-      score < 0 || score > 10 ? 'Điểm chính thức phải nằm trong khoảng từ 0 đến 10.' : ''
+      !Number.isFinite(parsedScore) || parsedScore < 0 || parsedScore > 10
+        ? 'Điểm chính thức phải nằm trong khoảng từ 0 đến 10.'
+        : ''
     const nextReasonError =
       reason.trim().length < 10 ? 'Bắt buộc nhập lý do giải trình khi điều chỉnh điểm (tối thiểu 10 ký tự).' : ''
     setScoreError(nextScoreError)
     setReasonError(nextReasonError)
     if (nextScoreError || nextReasonError) return
 
-    await onSaveOverride(score, reason.trim())
+    await onSaveOverride(parsedScore, reason.trim())
   }
 
   return (
     <form
+      noValidate
       onSubmit={handleSubmit}
       className="overflow-hidden rounded-2xl border border-[#9EB7D2] bg-white shadow-[0_8px_22px_rgba(31,61,105,0.06)]"
       aria-labelledby="score-review-title"
@@ -99,10 +121,10 @@ export function ScoreOverrideForm({
                 min="0"
                 max="10"
                 step="0.1"
-                value={score}
+                value={scoreInput}
                 aria-invalid={Boolean(scoreError)}
                 onChange={(event) => {
-                  setScore(Number(event.target.value))
+                  setScoreInput(event.target.value)
                   setScoreError('')
                 }}
                 disabled={isReadOnly || isSaving}
@@ -110,6 +132,16 @@ export function ScoreOverrideForm({
               />
               <span className="text-xs font-bold text-[#1E3A5F]">/10</span>
             </div>
+            {convertedWeightedScore !== null && typeof maxPoints === 'number' && (
+              <div className="mt-2 rounded-lg border border-[#9EB7D2] bg-[#E7F3FB] px-2.5 py-1.5 text-xs font-bold text-[#1C4D8D] tabular-nums">
+                Quy đổi: {convertedWeightedScore.toFixed(2)} / {maxPoints.toFixed(2)} đ
+                {sectionLabel || questionTypeName ? (
+                  <span className="mt-0.5 block font-medium text-[#1E3A5F]">
+                    {[sectionLabel, questionTypeName].filter(Boolean).join(' · ')}
+                  </span>
+                ) : null}
+              </div>
+            )}
             <FieldError message={scoreError} />
           </label>
 

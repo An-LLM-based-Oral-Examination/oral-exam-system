@@ -1,9 +1,24 @@
 import { DialogScope } from '@/design/DialogContext'
 import { BackLink } from '@/components/common/BackLink'
 import { useEffect, useState } from 'react'
-import { BookOpen, BookOpenCheck, CalendarDays, GraduationCap, Layers, Settings2, UsersRound } from 'lucide-react'
+import {
+  BookOpen,
+  BookOpenCheck,
+  CalendarDays,
+  FileStack,
+  GraduationCap,
+  Layers,
+  Library,
+  Settings2,
+  Tag,
+  UsersRound,
+} from 'lucide-react'
 import { useParams, useSearchParams } from 'react-router-dom'
 import { EmptyState } from '@/components/common/EmptyState'
+import { LoadingState } from '@/components/common/LoadingState'
+import { CourseExamSetBankPanel } from '@/components/official-exams/CourseExamSetBankPanel'
+import { CourseQuestionTypesPanel } from '@/components/official-exams/CourseQuestionTypesPanel'
+import { OfficialBlueprintEditorPanel } from '@/components/official-exams/OfficialBlueprintEditorPanel'
 import { ds } from '@/design/system'
 import { cn } from '@/lib/utils'
 import { userMessage } from '@/lib/userMessage'
@@ -19,15 +34,30 @@ import type { AssignmentOffering } from '@/types/lecturerAssignment.types'
 const tabs = [
   { id: 'lecturers', label: 'Giảng viên', icon: UsersRound },
   { id: 'clos', label: 'Chuẩn đầu ra CLO', icon: BookOpenCheck },
+  { id: 'question-types', label: 'Loại câu hỏi', icon: Tag },
+  { id: 'blueprint', label: 'Khung đề thi thật', icon: FileStack },
+  { id: 'exam-bank', label: 'Ngân hàng Bộ Đề', icon: Library },
 ] as const
+
+type DepartmentCourseTabId = (typeof tabs)[number]['id']
+
+function resolveCourseTab(value: string | null): DepartmentCourseTabId {
+  return tabs.some((item) => item.id === value) ? (value as DepartmentCourseTabId) : 'lecturers'
+}
 
 export default function DepartmentCourseDetailPage() {
   const { courseId = '' } = useParams()
   const [searchParams, setSearchParams] = useSearchParams()
-  const tab = searchParams.get('tab') === 'clos' ? 'clos' : 'lecturers'
+  const tab = resolveCourseTab(searchParams.get('tab'))
   const [configurationOpen, setConfigurationOpen] = useState(false)
+  const [courseReload, setCourseReload] = useState(0)
+  const [termReload, setTermReload] = useState(0)
   const [result, setResult] = useState<{ id: string; course?: ManagedCloCourse; error?: string }>()
-  const [termResult, setTermResult] = useState<{ id: string; offerings: AssignmentOffering[] }>()
+  const [termResult, setTermResult] = useState<{
+    id: string
+    offerings: AssignmentOffering[]
+    error?: string
+  }>()
   const [assignmentRevision, setAssignmentRevision] = useState(0)
   const [cloRevision, setCloRevision] = useState(0)
   const [assignmentSummary, setAssignmentSummary] = useState<{ key: string; count: number }>()
@@ -35,10 +65,15 @@ export default function DepartmentCourseDetailPage() {
   const detail = result?.id === courseId ? result : undefined
   const managedCourseId = detail?.course?.id
   const offerings = termResult?.id === courseId ? termResult.offerings : undefined
+  const termError = termResult?.id === courseId ? (termResult.error ?? '') : ''
+  const offeringsLoading = Boolean(managedCourseId && termResult?.id !== courseId)
   const semesterCodes = [...new Set(offerings?.map((offering) => offering.semesterCode).filter(Boolean))]
   const requestedSemester = searchParams.get('semester')
   const semester = offerings?.find((offering) => offering.semesterId === requestedSemester) ?? offerings?.[0]
   const semesterId = semester?.semesterId
+  const allCourseOfferingIds = [
+    ...new Set((offerings ?? []).map((offering) => offering.courseOfferingId).filter(Boolean)),
+  ]
   const assignmentKey = `${courseId}:${semesterId}:${assignmentRevision}`
   const cloKey = `${courseId}:${cloRevision}`
 
@@ -52,7 +87,7 @@ export default function DepartmentCourseDetailPage() {
         if (active) setResult({ id: courseId, error: userMessage(failure, 'Không tải được thông tin môn học.') })
       })
     return () => { active = false }
-  }, [courseId])
+  }, [courseId, courseReload])
 
   useEffect(() => {
     if (!managedCourseId) return
@@ -65,11 +100,17 @@ export default function DepartmentCourseDetailPage() {
           offerings: offerings.filter((offering) => offering.courseId === managedCourseId && offering.isOfferingEnabled),
         })
       })
-      .catch(() => {
-        if (!controller.signal.aborted) setTermResult(undefined)
+      .catch((failure) => {
+        if (!controller.signal.aborted) {
+          setTermResult({
+            id: managedCourseId,
+            offerings: [],
+            error: userMessage(failure, 'Không tải được danh sách học kỳ mở môn.'),
+          })
+        }
       })
     return () => controller.abort()
-  }, [managedCourseId])
+  }, [managedCourseId, termReload])
 
   useEffect(() => {
     if (!offerings || !semesterId) return
@@ -104,9 +145,24 @@ export default function DepartmentCourseDetailPage() {
       <BackLink
         to={ROUTE_PATHS.departmentHead.courses}>Về danh sách</BackLink>
       {!detail ? (
-        <p role="status" className={cn(ds.section, 'p-5 text-sm text-[#1E3A5F]')}>Đang tải môn học…</p>
+        <LoadingState label="Đang tải môn học…" className={cn(ds.section, 'p-5')} />
       ) : detail.error ? (
-        <p role="alert" className={cn(ds.section, 'p-5 text-sm text-[#9f1239]')}>{detail.error}</p>
+        <div
+          role="alert"
+          className={cn(ds.section, 'flex flex-wrap items-center justify-between gap-3 p-5 text-sm text-[#9f1239]')}
+        >
+          <span>{detail.error}</span>
+          <button
+            type="button"
+            className={ds.outlineButton}
+            onClick={() => {
+              setResult(undefined)
+              setCourseReload((count) => count + 1)
+            }}
+          >
+            Thử lại
+          </button>
+        </div>
       ) : !detail.course ? (
         <EmptyState icon={BookOpen} title="Không tìm thấy môn học thuộc bộ môn" />
       ) : (
@@ -118,7 +174,7 @@ export default function DepartmentCourseDetailPage() {
                 <h1 className={ds.sectionTitle}>{detail.course.name}</h1>
                 <span className={ds.sectionBadge}>{detail.course.code}</span>
                 <button type="button" className={cn(ds.outlineButton, 'ml-auto')} onClick={() => setConfigurationOpen(true)}>
-                  <Settings2 className="size-4" aria-hidden="true" /> Cấu hình môn học
+                  <Settings2 className="size-4" aria-hidden="true" /> Cấu hình Luyện tập &amp; Thi thử
                 </button>
               </div>
               {detail.course.description?.trim() && (
@@ -140,6 +196,24 @@ export default function DepartmentCourseDetailPage() {
                   )}
                 </div>
               )}
+              {termError && (
+                <div
+                  role="alert"
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#f3bdc9] bg-[#fff1f3] px-3.5 py-2.5 text-xs font-semibold text-[#9f1239]"
+                >
+                  <span>{termError}</span>
+                  <button
+                    type="button"
+                    className={cn(ds.outlineButton, 'h-8 px-3 text-xs')}
+                    onClick={() => {
+                      setTermResult(undefined)
+                      setTermReload((count) => count + 1)
+                    }}
+                  >
+                    Thử lại
+                  </button>
+                </div>
+              )}
               <div className="flex flex-wrap items-center gap-2">
                 {detail.course.credits != null && (
                   <span className={ds.infoChip}><Layers className="size-3.5" aria-hidden="true" /> {detail.course.credits} tín chỉ</span>
@@ -155,8 +229,12 @@ export default function DepartmentCourseDetailPage() {
                   </span>
                 )}
               </div>
-            <div role="tablist" aria-label="Quản lý môn học" className="grid grid-cols-2 gap-1 rounded-2xl border border-[#9EB7D2] bg-white p-1">
-              {tabs.map(({ id, label, icon: Icon }) => (
+            <div
+              role="tablist"
+              aria-label="Quản lý môn học"
+              className="grid grid-cols-2 gap-1 rounded-2xl border border-[#9EB7D2] bg-white p-1 sm:grid-cols-3 lg:grid-cols-5"
+            >
+              {tabs.map(({ id, label, icon: Icon }, index) => (
                 <button
                   key={id}
                   type="button"
@@ -164,19 +242,34 @@ export default function DepartmentCourseDetailPage() {
                   role="tab"
                   aria-selected={tab === id}
                   aria-controls="course-tab-panel"
+                  tabIndex={tab === id ? 0 : -1}
                   onClick={() => {
                     const params = new URLSearchParams(searchParams)
                     params.set('tab', id)
                     setSearchParams(params, { replace: true })
                   }}
+                  onKeyDown={(e) => {
+                    let nextIndex: number | null = null
+                    if (e.key === 'ArrowRight') nextIndex = (index + 1) % tabs.length
+                    else if (e.key === 'ArrowLeft') nextIndex = (index - 1 + tabs.length) % tabs.length
+                    else if (e.key === 'Home') nextIndex = 0
+                    else if (e.key === 'End') nextIndex = tabs.length - 1
+                    if (nextIndex === null) return
+                    e.preventDefault()
+                    const nextId = tabs[nextIndex].id
+                    const params = new URLSearchParams(searchParams)
+                    params.set('tab', nextId)
+                    setSearchParams(params, { replace: true })
+                    document.getElementById(`course-tab-${nextId}`)?.focus()
+                  }}
                   className={cn(
-                    'group inline-flex min-h-10 items-center justify-center gap-2 rounded-[14px] px-2 py-2 text-center text-sm font-bold transition sm:text-[15px]',
+                    'group inline-flex min-h-10 items-center justify-center gap-1.5 rounded-[14px] border px-2.5 py-2 text-center text-xs leading-tight font-bold transition xl:text-sm',
                     tab === id
-                      ? 'bg-[#1C4D8D] text-white shadow-[0_8px_18px_rgba(28,77,141,0.28)]'
-                      : 'text-[#1E3A5F] hover:bg-[#F4FBFD] hover:text-[#0F2854]',
+                      ? 'border-[#1C4D8D] bg-[#1C4D8D] text-white shadow-[0_6px_14px_rgba(28,77,141,0.26)]'
+                      : 'border-transparent bg-[#F4F8FC] text-[#0F2854] hover:border-[#9EB7D2] hover:bg-[#E7F3FB] hover:text-[#0F2854]',
                   )}
                 >
-                  <Icon className={cn('size-4 shrink-0', tab === id ? 'text-[#BDE8F5]' : 'text-[#1E3A5F]')} aria-hidden="true" />
+                  <Icon className={cn('size-4 shrink-0', tab === id ? 'text-white' : 'text-[#1C4D8D]')} aria-hidden="true" />
                   {label}
                 </button>
               ))}
@@ -196,11 +289,37 @@ export default function DepartmentCourseDetailPage() {
               }}
               onAssignmentsChanged={() => setAssignmentRevision((revision) => revision + 1)}
             />
-          ) : (
+          ) : tab === 'clos' ? (
             <DepartmentCourseClosPage
               key={courseId}
               managedCourse={detail.course}
               onClosChanged={() => setCloRevision((revision) => revision + 1)}
+            />
+          ) : tab === 'question-types' ? (
+            <CourseQuestionTypesPanel
+              key={courseId}
+              courseId={detail.course.id}
+              courseCode={detail.course.code}
+            />
+          ) : tab === 'blueprint' ? (
+            <OfficialBlueprintEditorPanel
+              key={courseId}
+              courseId={detail.course.id}
+              courseCode={detail.course.code}
+              onOpenQuestionTypesTab={() => {
+                const params = new URLSearchParams(searchParams)
+                params.set('tab', 'question-types')
+                setSearchParams(params, { replace: true })
+              }}
+            />
+          ) : (
+            <CourseExamSetBankPanel
+              key={courseId}
+              courseId={detail.course.id}
+              courseCode={detail.course.code}
+              offeringId={semester?.courseOfferingId}
+              offeringIds={allCourseOfferingIds}
+              offeringsLoading={offeringsLoading}
             />
           )}
           </div>

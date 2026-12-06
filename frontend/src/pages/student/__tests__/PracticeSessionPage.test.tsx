@@ -266,7 +266,7 @@ describe('PracticeSessionPage M3 fixes', () => {
       await screen.findByText(/Kết nối thời gian thực đang ngoại tuyến — bạn vẫn có thể nộp bài bình thường/i),
     ).toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: /Chuyển sang trả lời bằng text/i }))
+    fireEvent.click(screen.getByRole('button', { name: /Chuyển sang trả lời bằng văn bản/i }))
     const textarea = screen.getByLabelText(/Nhập câu trả lời bằng văn bản/i)
     fireEvent.change(textarea, {
       target: { value: 'Black-box kiểm thử theo đặc tả còn White-box kiểm thử dựa trên cấu trúc mã nguồn.' },
@@ -871,7 +871,7 @@ describe('PracticeSessionPage M3 fixes', () => {
     })
 
     const recordBtn = screen.getByRole('button', { name: /Bắt đầu ghi âm/i })
-    const switchModeBtn = screen.getByRole('button', { name: /Chuyển sang trả lời bằng text/i })
+    const switchModeBtn = screen.getByRole('button', { name: /Chuyển sang trả lời bằng văn bản/i })
     expect(recordBtn).toBeDisabled()
     expect(switchModeBtn).toBeDisabled()
 
@@ -904,7 +904,7 @@ describe('PracticeSessionPage M3 fixes', () => {
     ).toBeInTheDocument()
 
     expect(screen.getByRole('button', { name: /Bắt đầu ghi âm/i })).toBeDisabled()
-    expect(screen.getByRole('button', { name: /Chuyển sang trả lời bằng text/i })).toBeDisabled()
+    expect(screen.getByRole('button', { name: /Chuyển sang trả lời bằng văn bản/i })).toBeDisabled()
     fireEvent.keyDown(document.body, { code: 'Space', key: ' ', bubbles: true })
     expect(mockRecorderState.startRecording).not.toHaveBeenCalled()
     expect(
@@ -1265,5 +1265,174 @@ describe('PracticeSessionPage M3 fixes', () => {
     const saved = loadPracticeRuntime(SESSION_ID)
     expect(saved?.fullSessionSubmitted).toBe(false)
     expect(saved?.mainQuestionsCompleted).toBe(1)
+  })
+
+  it('guards PracticeSessionPage backdrop against drag-select, transcribing/submitting states, and allows direct idle backdrop click', async () => {
+    setupRuntime()
+    let resolveUpload!: (value: { transcript: string }) => void
+    vi.mocked(storageService.uploadPracticeAudio).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveUpload = resolve
+        }),
+    )
+
+    renderPracticeSession()
+    const sessionDialog = await screen.findByRole('dialog', { name: 'Software Testing' })
+    const outerBackdrop = sessionDialog.parentElement!
+
+    // Drag from inside dialog out onto backdrop must NOT open stop confirmation
+    fireEvent.mouseDown(screen.getByText(/Phân biệt Black-box testing và White-box testing/i))
+    fireEvent.click(outerBackdrop)
+    expect(screen.queryByRole('alertdialog', { name: 'Kết thúc phiên luyện tập?' })).toBeNull()
+
+    // Direct click on outer backdrop while idle opens stop confirmation
+    fireEvent.mouseDown(outerBackdrop)
+    fireEvent.click(outerBackdrop)
+    expect(
+      await screen.findByRole('alertdialog', { name: 'Kết thúc phiên luyện tập?' }),
+    ).toBeInTheDocument()
+
+    // Dismiss stop confirmation
+    fireEvent.click(screen.getByRole('button', { name: 'Tiếp tục luyện' }))
+    expect(screen.queryByRole('alertdialog', { name: 'Kết thúc phiên luyện tập?' })).toBeNull()
+
+    // While transcribing, clicking outer backdrop must NOT open stop confirmation
+    fireEvent.click(screen.getByRole('button', { name: /Bắt đầu ghi âm/i }))
+    await waitFor(() => expect(mockRecorderState.startRecording).toHaveBeenCalledTimes(1))
+    fireEvent.click(screen.getByRole('button', { name: /Dừng ghi âm/i }))
+    await waitFor(() => expect(storageService.uploadPracticeAudio).toHaveBeenCalledTimes(1))
+
+    fireEvent.mouseDown(outerBackdrop)
+    fireEvent.click(outerBackdrop)
+    expect(screen.queryByRole('alertdialog', { name: 'Kết thúc phiên luyện tập?' })).toBeNull()
+
+    await act(async () => {
+      resolveUpload({ transcript: 'Black-box kiểm thử theo đặc tả yêu cầu phần mềm.' })
+    })
+    const bufferDialog = await screen.findByRole('dialog', { name: 'Hiệu đính bản trả lời' })
+    expect(bufferDialog).toBeInTheDocument()
+
+    // Clicking BufferScreen backdrop must NOT cancel or wipe transcript
+    fireEvent.click(bufferDialog.parentElement!)
+    expect(screen.getByRole('dialog', { name: 'Hiệu đính bản trả lời' })).toBeInTheDocument()
+  })
+
+  it('expires practice session UI when synchronizeSession receives HTTP 200 status timed_out', async () => {
+    setupRuntime()
+    const baseRuntime = loadPracticeRuntime(SESSION_ID)!
+    savePracticeRuntime({
+      ...baseRuntime,
+      pendingAnswerId: ANSWER_ID,
+      resolvedAnswer: null,
+    })
+    vi.mocked(practiceService.getSession).mockResolvedValue({
+      ...buildSessionDetail([]),
+      status: 'timed_out',
+    })
+
+    renderPracticeSession()
+
+    expect(
+      await screen.findByText(/Phiên luyện tập đã tự động kết thúc do quá thời gian không tương tác/i),
+    ).toBeInTheDocument()
+  })
+
+  it('persists answered Q1 immediately in FULL_SESSION progressive mode and submits only remaining Q2 in batch', async () => {
+    const q2Id = '66666666-6666-4666-8666-666666666666'
+    savePracticeRuntime({
+      version: 1,
+      sessionId: SESSION_ID,
+      studentId: STUDENT_ID,
+      transcriptBufferSeconds: 60,
+      config: {
+        courseId: COURSE_ID,
+        courseCode: 'SWT301',
+        courseName: 'Software Testing',
+        mode: 'FULL_SESSION',
+        selectedDifficulties: [],
+        questionCount: 2,
+        microphoneName: '',
+      },
+      questions: [
+        {
+          questionId: QUESTION_ID,
+          content: 'Câu 1 Full Session Progressive',
+          rubricCriteria: ['Tiêu chí 1'],
+        },
+        {
+          questionId: q2Id,
+          content: 'Câu 2 Full Session Progressive',
+          rubricCriteria: ['Tiêu chí 2'],
+        },
+      ],
+      drafts: [],
+      currentQuestionIndex: 0,
+      mainQuestionsCompleted: 0,
+      questionDifficulties: {},
+      activeFollowUp: null,
+      pendingSubmission: null,
+      pendingAnswerId: null,
+      resolvedAnswer: null,
+      submittedAnswerIdsByQuestion: {},
+      fullSessionSubmitted: false,
+      draftAnswerText: '',
+      draftAnswerMode: 'text',
+      showBuffer: false,
+      bufferDeadlineTimestamp: null,
+    })
+
+    vi.mocked(practiceService.getSession).mockResolvedValue({
+      ...buildSessionDetail([]),
+      practiceMode: 'full_session',
+    })
+    vi.mocked(practiceService.submitAnswer).mockResolvedValueOnce({
+      answerId: 'ans-prog-q1',
+      status: 'pending',
+    } as never)
+    vi.mocked(practiceService.submitBatchAnswers).mockResolvedValueOnce({
+      submittedCount: 1,
+      answerIds: ['ans-prog-q2'],
+    } as never)
+
+    renderPracticeSession()
+    await screen.findByText(/Câu 1 Full Session Progressive/i)
+
+    fireEvent.change(screen.getByLabelText(/Nhập câu trả lời bằng văn bản/i), {
+      target: { value: 'Câu trả lời hợp lệ cho câu hỏi một cần được lưu dần lên máy chủ.' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: /Gửi câu trả lời bằng văn bản/i }))
+
+    await waitFor(() => {
+      expect(practiceService.submitAnswer).toHaveBeenCalledWith(
+        SESSION_ID,
+        expect.objectContaining({
+          questionId: QUESTION_ID,
+          isFollowUp: false,
+        }),
+      )
+    })
+
+    expect(await screen.findByText(/Câu 2 Full Session Progressive/i)).toBeInTheDocument()
+
+    fireEvent.change(screen.getByLabelText(/Nhập câu trả lời bằng văn bản/i), {
+      target: { value: 'Câu trả lời hợp lệ cho câu hỏi hai nộp ở bước chốt phiên.' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: /Gửi câu trả lời bằng văn bản/i }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Xác nhận nộp bài' }))
+
+    await waitFor(() => {
+      expect(practiceService.submitBatchAnswers).toHaveBeenCalledTimes(1)
+    })
+    expect(practiceService.submitBatchAnswers).toHaveBeenCalledWith(
+      SESSION_ID,
+      expect.objectContaining({
+        answers: [
+          expect.objectContaining({
+            questionId: q2Id,
+          }),
+        ],
+      }),
+    )
   })
 })

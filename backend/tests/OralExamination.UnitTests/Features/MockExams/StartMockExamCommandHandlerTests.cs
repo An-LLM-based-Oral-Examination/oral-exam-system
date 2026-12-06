@@ -214,6 +214,26 @@ public class StartMockExamCommandHandlerTests
         result.Value.ExpiresAt.Should().BeCloseTo(result.Value.StartedAt.AddMinutes(45), TimeSpan.FromSeconds(5));
     }
 
+    [Theory(DisplayName = "Follow-up áp dụng thời lượng tối thiểu 45 phút hoặc cộng 15 phút vào cấu hình dài hơn")]
+    [InlineData(15, 45)]
+    [InlineData(60, 75)]
+    public async Task Handle_WithFollowUp_AppliesConfiguredDurationRule(int baseDuration, int expectedDuration)
+    {
+        using var context = CreateDbContext();
+        var (course, student, structure, _, _) = await SeedDataAsync(context);
+        structure.DurationMinutes = baseDuration;
+        await context.SaveChangesAsync();
+
+        var result = await new StartMockExamCommandHandler(context)
+            .Handle(new StartMockExamCommand(course.Id, student.Id, HasFollowUp: true), CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+        result.Value.DurationMinutes.Should().Be(expectedDuration);
+        result.Value.ExpiresAt.Should().BeCloseTo(
+            result.Value.StartedAt.AddMinutes(expectedDuration),
+            TimeSpan.FromSeconds(5));
+    }
+
     [Fact(DisplayName = "3. Chặn thi và trả lỗi QUOTA_EXCEEDED khi sinh viên dùng hết hạn ngạch")]
     public async Task Handle_QuotaExceeded_ReturnsQuotaExceededFailure()
     {
@@ -241,6 +261,8 @@ public class StartMockExamCommandHandlerTests
         result.IsSuccess.Should().BeFalse();
         result.Error.Should().StartWith("QUOTA_EXCEEDED:");
         result.Error.Should().Contain("3/3 lượt");
+        (await context.MockExamSessions.CountAsync()).Should().Be(0);
+        (await context.MockExamQuotas.SingleAsync(q => q.Id == existingQuota.Id)).UsedCount.Should().Be(3);
     }
 
     [Fact(DisplayName = "4. Tuân thủ hạn ngạch động do Admin cấu hình trong Course.MaxMockExamsPerDay")]
@@ -293,6 +315,8 @@ public class StartMockExamCommandHandlerTests
 
         result.IsSuccess.Should().BeFalse();
         result.Error.Should().Contain("Môn học không tồn tại");
+        (await context.MockExamSessions.CountAsync()).Should().Be(0);
+        (await context.MockExamQuotas.CountAsync()).Should().Be(0);
     }
 
     [Fact(DisplayName = "6. Báo lỗi khi môn học đã bị vô hiệu hóa (IsActive = false)")]
@@ -310,6 +334,8 @@ public class StartMockExamCommandHandlerTests
 
         result.IsSuccess.Should().BeFalse();
         result.Error.Should().Contain("vô hiệu hóa");
+        (await context.MockExamSessions.CountAsync()).Should().Be(0);
+        (await context.MockExamQuotas.CountAsync()).Should().Be(0);
     }
 
     [Fact(DisplayName = "7. CÔ LẬP TUYỆT ĐỐI: 100% câu hỏi rút từ practice_questions, 0 câu từ exam_questions")]

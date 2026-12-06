@@ -45,12 +45,96 @@ public class Mf03ReconciliationTests
             .UseInMemoryDatabase($"mf03-reconcile-{Guid.NewGuid():N}")
             .Options);
 
+    [Fact]
+    public async Task GetExamPreparation_BeforeRequest_ReturnsEmptyForOfficerAndForbiddenForLecturer()
+    {
+        await using var db = CreateDb();
+        var officer = new User { Id = Guid.NewGuid(), Username = "officer", Email = "officer@example.test", FullName = "Exam Officer", Role = UserRole.ExaminationOfficer, IsActive = true };
+        var lecturer = new User { Id = Guid.NewGuid(), Username = "lecturer", Email = "lecturer@example.test", FullName = "Lecturer", Role = UserRole.Lecturer, IsActive = true };
+        var session = new OfficialExamSession
+        {
+            Id = Guid.NewGuid(), CourseId = Guid.NewGuid(), SemesterId = Guid.NewGuid(),
+            Title = "Kỳ thi chưa yêu cầu đề", ExamDate = new DateOnly(2026, 12, 20)
+        };
+        db.Users.AddRange(officer, lecturer);
+        db.OfficialExamSessions.Add(session);
+        await db.SaveChangesAsync();
+
+        var handler = new GetExamPreparationQueryHandler(db);
+        var officerResult = await handler.Handle(new(session.Id, officer.Id, officer.Role), default);
+        officerResult.IsSuccess.Should().BeTrue(officerResult.Error);
+        ((IEnumerable<object>)officerResult.Value!).Should().BeEmpty();
+
+        var lecturerResult = await handler.Handle(new(session.Id, lecturer.Id, lecturer.Role), default);
+        lecturerResult.IsSuccess.Should().BeFalse();
+        lecturerResult.Error.Should().Be(OfficialExamErrors.Forbidden);
+    }
+
     private static RubricDraftDto ValidRubric(string name = "Rubric Chấm Thi") =>
         new(name, "Barem 10 điểm", 10.00m,
         [
             new("Hiểu khái niệm", 5.00m, 0.50m, BloomLevel.Understand, "Trình bày đúng bản chất", 1),
             new("Phân tích tình huống", 5.00m, 0.50m, BloomLevel.Analyze, "Lập luận và ví dụ rõ ràng", 2)
         ]);
+
+    [Fact]
+    public async Task AssignAuthors_UsesSessionPinnedBlueprintAfterCourseCreatesNewVersion()
+    {
+        var db = CreateDb();
+        await using var _ = db;
+        var head = new User { Id = Guid.NewGuid(), Email = "head@reconcile.local", FullName = "Department Head", Role = UserRole.DepartmentHead, IsActive = true };
+        var semester = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new(2026, 9, 1), EndDate = new(2026, 12, 31) };
+        var course = new Course { Id = Guid.NewGuid(), Code = "PRN231", Name = "Building Cross-Platform", SemesterId = semester.Id, DepartmentHeadUserId = head.Id, IsActive = true };
+        var pinnedId = Guid.NewGuid();
+        var oldBlueprint = new ExamStructure
+        {
+            Id = pinnedId, CourseId = course.Id, CreatedBy = head.Id, Name = "Khung đề đã gắn kỳ thi",
+            StructureKind = ExamStructureKind.Official, Version = 1, TotalQuestions = 1,
+            DurationMinutes = 30, IsActive = false
+        };
+        var activeBlueprint = new ExamStructure
+        {
+            Id = Guid.NewGuid(), CourseId = course.Id, CreatedBy = head.Id, Name = "Khung đề cho kỳ sau",
+            StructureKind = ExamStructureKind.Official, Version = oldBlueprint.Version + 1,
+            ParentStructureId = pinnedId,
+            TotalQuestions = 1, DurationMinutes = 30, IsActive = true
+        };
+        var session = new OfficialExamSession
+        {
+            Id = Guid.NewGuid(), CourseId = course.Id, SemesterId = semester.Id,
+            ExamStructureId = pinnedId, Title = "Final FE", ExamDate = new DateOnly(2026, 12, 20),
+            Status = "scheduled", RequiredSetCount = 2,
+            PreparationRequestedAt = DateTime.UtcNow.AddDays(-1),
+            PreparationDeadline = DateTime.UtcNow.AddDays(10)
+        };
+        var batchLecturer = new User { Id = Guid.NewGuid(), Email = "batch@reconcile.local", FullName = "Batch Lecturer", Role = UserRole.Lecturer, IsActive = true };
+        var singleLecturer = new User { Id = Guid.NewGuid(), Email = "single@reconcile.local", FullName = "Single Lecturer", Role = UserRole.Lecturer, IsActive = true };
+        db.Users.AddRange(head, batchLecturer, singleLecturer);
+        db.Semesters.Add(semester);
+        db.Courses.Add(course);
+        db.ExamStructures.AddRange(oldBlueprint, activeBlueprint);
+        db.OfficialExamSessions.Add(session);
+        db.CourseLecturers.AddRange(
+            new CourseLecturer { Id = Guid.NewGuid(), CourseId = course.Id, SemesterId = session.SemesterId, LecturerUserId = batchLecturer.Id, AssignedByUserId = head.Id, IsActive = true },
+            new CourseLecturer { Id = Guid.NewGuid(), CourseId = course.Id, SemesterId = session.SemesterId, LecturerUserId = singleLecturer.Id, AssignedByUserId = head.Id, IsActive = true });
+        await db.SaveChangesAsync();
+
+        var workflow = new ExamPreparationCommandHandler(db);
+        var deadline = DateTime.UtcNow.AddDays(4);
+        var wrongVersion = await workflow.Handle(new(session.Id, head.Id, head.Role, PreparationAction.AssignBatch,
+            Assignments: new(activeBlueprint.Id, [new(batchLecturer.Id, 1)], deadline)), default);
+        wrongVersion.IsSuccess.Should().BeFalse();
+
+        var batch = await workflow.Handle(new(session.Id, head.Id, head.Role, PreparationAction.AssignBatch,
+            Assignments: new(pinnedId, [new(batchLecturer.Id, 1)], deadline)), default);
+        batch.IsSuccess.Should().BeTrue(batch.Error);
+
+        var single = await workflow.Handle(new(session.Id, head.Id, head.Role, PreparationAction.Assign,
+            Assignment: new(pinnedId, singleLecturer.Id, 1, deadline)), default);
+        single.IsSuccess.Should().BeTrue(single.Error);
+        (await db.ExamAuthoringAssignments.CountAsync(x => x.SessionId == session.Id && x.StructureId == pinnedId)).Should().Be(2);
+        session.ExamStructureId.Should().Be(pinnedId);
+    }
 
     private static async Task<(
         OralExamDbContext Db,
@@ -83,6 +167,17 @@ public class Mf03ReconciliationTests
             new CourseLecturer { Id = Guid.NewGuid(), CourseId = course.Id, SemesterId = semester.Id, LecturerUserId = lecA.Id, AssignedByUserId = head.Id, IsActive = true },
             new CourseLecturer { Id = Guid.NewGuid(), CourseId = course.Id, SemesterId = semester.Id, LecturerUserId = lecB.Id, AssignedByUserId = head.Id, IsActive = true });
         db.OfficialExamSessions.Add(session);
+        db.RealExamSessionShifts.Add(new RealExamSessionShift
+        {
+            Id = Guid.NewGuid(),
+            SessionId = session.Id,
+            ShiftName = "Ca 1",
+            RoomLab = "Lab 101",
+            StartTime = new DateTime(2026, 12, 20, 8, 0, 0, DateTimeKind.Utc),
+            EndTime = new DateTime(2026, 12, 20, 10, 0, 0, DateTimeKind.Utc),
+            Status = ExamShiftWindow.Scheduled,
+            MaxSeats = 24
+        });
         await db.SaveChangesAsync();
 
         var workflow = new ExamPreparationCommandHandler(db);
@@ -107,6 +202,12 @@ public class Mf03ReconciliationTests
         return (db, head, lecA, lecB, officer, course, clo, session, structureId, assignmentAId, assignmentBId);
     }
 
+    private static Task<Guid> GetDefaultQuestionTypeIdAsync(OralExamDbContext db, Guid courseId) =>
+        db.CourseQuestionTypes.AsNoTracking()
+            .Where(qt => qt.CourseId == courseId && qt.IsActive)
+            .Select(qt => qt.Id)
+            .FirstAsync();
+
     private static async Task<ExamQuestion> SeedBankQuestionAsync(
         OralExamDbContext db,
         Guid courseId,
@@ -115,6 +216,7 @@ public class Mf03ReconciliationTests
         string title,
         string content)
     {
+        var questionTypeId = await GetDefaultQuestionTypeIdAsync(db, courseId);
         var rubric = new Rubric
         {
             Id = Guid.NewGuid(),
@@ -133,6 +235,7 @@ public class Mf03ReconciliationTests
             Id = Guid.NewGuid(),
             CourseId = courseId,
             CloId = cloId,
+            QuestionTypeId = questionTypeId,
             RubricId = rubric.Id,
             Rubric = rubric,
             Title = title,
@@ -230,11 +333,11 @@ public class Mf03ReconciliationTests
         storedSet.IsActive.Should().BeFalse();
         storedSet.ExamSetQuestions.Should().BeEmpty();
 
-        var revisions = await db.ExamSetRevisions.AsNoTracking()
-            .Where(r => r.ExamSetId == created.Value.Id)
-            .Select(r => r.Action)
+        var auditActions = await db.AuditLogs.AsNoTracking()
+            .Where(a => a.EntityName == "ExamSet" && a.EntityId == created.Value.Id)
+            .Select(a => a.Action)
             .ToListAsync();
-        revisions.Should().Contain("ARCHIVED");
+        auditActions.Should().Contain("EXAM_SET_ARCHIVED");
 
         // Có thể tạo lại bộ đề mới với cùng SetCode và câu hỏi vừa giải phóng
         var recreated = await createHandler.Handle(new CreateExamSetCommand(
@@ -307,6 +410,7 @@ public class Mf03ReconciliationTests
         await SeedBankQuestionAsync(db, course.Id, clo.Id, head.Id, "Câu kho kiến trúc REST",
             "Trình bày nguyên tắc thiết kế RESTful API idempotent và phân biệt PUT với PATCH trong ASP.NET Core.");
 
+        var questionTypeId = await GetDefaultQuestionTypeIdAsync(db, course.Id);
         var createDraftHandler = new CreateDraftQuestionCommandHandler(db);
         var private1Id = (await createDraftHandler.Handle(new CreateDraftQuestionCommand(
             course.Id, lecA.Id, "Câu tạo tay 1",
@@ -314,7 +418,7 @@ public class Mf03ReconciliationTests
             new string('C', 65),
             ["Idempotency", "PUT vs PATCH"],
             QuestionDifficulty.Medium, BloomLevel.Apply, QuestionSource.Manual, "exam",
-            false, null, ValidRubric("R-Priv1"), null, null, null, null, clo.Id, null, lecA.Id, IsPaperPrivate: true), default)).Value;
+            false, null, ValidRubric("R-Priv1"), null, null, null, null, clo.Id, null, lecA.Id, IsPaperPrivate: true, QuestionTypeId: questionTypeId), default)).Value;
 
         var private2Id = (await createDraftHandler.Handle(new CreateDraftQuestionCommand(
             course.Id, lecA.Id, "Câu tạo tay 2",
@@ -322,7 +426,7 @@ public class Mf03ReconciliationTests
             new string('D', 65),
             ["RowVersion", "Serializable"],
             QuestionDifficulty.Medium, BloomLevel.Apply, QuestionSource.Manual, "exam",
-            false, null, ValidRubric("R-Priv2"), null, null, null, null, clo.Id, null, lecA.Id, IsPaperPrivate: true), default)).Value;
+            false, null, ValidRubric("R-Priv2"), null, null, null, null, clo.Id, null, lecA.Id, IsPaperPrivate: true, QuestionTypeId: questionTypeId), default)).Value;
 
         var stored1Before = await db.ExamQuestions.AsNoTracking().SingleAsync(x => x.Id == private1Id);
         stored1Before.BankCurationStatus.Should().Be(BankCurationStatus.PendingCuration);
@@ -354,11 +458,11 @@ public class Mf03ReconciliationTests
         candidates.Value.TotalPendingCount.Should().Be(2);
 
         var cand1 = candidates.Value.Items.Single(x => x.QuestionId == private1Id);
-        cand1.SourceSetCodes.Should().Contain("PRN-S1");
+        cand1.SourceSetCodes.Should().Contain(set1.SetCode);
         cand1.HighestBand.Should().Be("RED_80_PLUS");
 
         var cand2 = candidates.Value.Items.Single(x => x.QuestionId == private2Id);
-        cand2.SourceSetCodes.Should().Contain("PRN-S2");
+        cand2.SourceSetCodes.Should().Contain(set2.SetCode);
         cand2.HighestBand.Should().Be("CLEAR");
 
         // Promote câu 2 từ drawer (PaperBankPromotionDialog) -> đánh dấu nguồn CuratedIntoBank (không xuất hiện lại ở Lọc kho kỳ sau)
@@ -468,13 +572,14 @@ public class Mf03ReconciliationTests
             await CreateAssignedPreparationAsync(requiredSetCount: 2, reusePercent: 30, totalQuestions: 1);
         await using var _ = db;
 
+        var questionTypeId = await GetDefaultQuestionTypeIdAsync(db, course.Id);
         var privateId = (await new CreateDraftQuestionCommandHandler(db).Handle(new CreateDraftQuestionCommand(
             course.Id, lecA.Id, "Câu tạo tay bị loại",
             "Phân tích kiến trúc hướng sự kiện và hàng đợi thông điệp trong hệ thống phân tán.",
             new string('E', 65),
             ["Event-driven", "Message queue"],
             QuestionDifficulty.Medium, BloomLevel.Analyze, QuestionSource.Manual, "exam",
-            false, null, ValidRubric("R-Excl"), null, null, null, null, clo.Id, null, lecA.Id, IsPaperPrivate: true), default)).Value;
+            false, null, ValidRubric("R-Excl"), null, null, null, null, clo.Id, null, lecA.Id, IsPaperPrivate: true, QuestionTypeId: questionTypeId), default)).Value;
 
         var examSet = (await new CreateExamSetCommandHandler(db).Handle(new(
             structureId, course.Id, session.Id, "PRN-EXCL", [privateId], lecA.Id, lecA.Role, assignmentAId), default)).Value;
@@ -514,13 +619,14 @@ public class Mf03ReconciliationTests
         inactiveCurated.IsActive = false;
         await db.SaveChangesAsync();
 
+        var questionTypeId = await GetDefaultQuestionTypeIdAsync(db, course.Id);
         var privateId = (await new CreateDraftQuestionCommandHandler(db).Handle(new CreateDraftQuestionCommand(
             course.Id, lecA.Id, "Câu tạo tay mới",
             identicalContent,
             new string('F', 65),
             ["Partial Index", "GIN Index"],
             QuestionDifficulty.Medium, BloomLevel.Apply, QuestionSource.Manual, "exam",
-            false, null, ValidRubric("R-Sim"), null, null, null, null, clo.Id, null, lecA.Id, IsPaperPrivate: true), default)).Value;
+            false, null, ValidRubric("R-Sim"), null, null, null, null, clo.Id, null, lecA.Id, IsPaperPrivate: true, QuestionTypeId: questionTypeId), default)).Value;
 
         var examSet = (await new CreateExamSetCommandHandler(db).Handle(new(
             structureId, course.Id, session.Id, "PRN-SIM", [privateId], lecA.Id, lecA.Role, assignmentAId), default)).Value;
@@ -542,13 +648,14 @@ public class Mf03ReconciliationTests
             await CreateAssignedPreparationAsync(requiredSetCount: 2, reusePercent: 30, totalQuestions: 1);
         await using var _ = db;
 
+        var questionTypeId = await GetDefaultQuestionTypeIdAsync(db, course.Id);
         var privateId = (await new CreateDraftQuestionCommandHandler(db).Handle(new CreateDraftQuestionCommand(
             course.Id, lecA.Id, "Câu tạo tay nạp kho",
             "Trình bày sự khác biệt giữa Optimistic Concurrency và Pessimistic Locking trong PostgreSQL.",
             new string('G', 65),
             ["Optimistic", "Pessimistic"],
             QuestionDifficulty.Medium, BloomLevel.Analyze, QuestionSource.Manual, "exam",
-            false, null, ValidRubric("R-Prom"), null, null, null, null, clo.Id, null, lecA.Id, IsPaperPrivate: true), default)).Value;
+            false, null, ValidRubric("R-Prom"), null, null, null, null, clo.Id, null, lecA.Id, IsPaperPrivate: true, QuestionTypeId: questionTypeId), default)).Value;
 
         var examSet = (await new CreateExamSetCommandHandler(db).Handle(new(
             structureId, course.Id, session.Id, "PRN-PROM", [privateId], lecA.Id, lecA.Role, assignmentAId), default)).Value;
@@ -596,9 +703,8 @@ public class Mf03ReconciliationTests
         {
             StructureId = structureId,
             CourseId = course.Id,
-            SessionId = null,
             SetCode = "SAMPLE-01",
-            Status = ExamSetStatus.HandedOver,
+            Status = ExamSetStatus.Official,
             IsSampleSet = true,
             IsActive = true,
             CreatedBy = head.Id
@@ -630,12 +736,13 @@ public class Mf03ReconciliationTests
             await CreateAssignedPreparationAsync(requiredSetCount: 2, reusePercent: 30, totalQuestions: 1);
         await using var _ = db;
 
+        var questionTypeId = await GetDefaultQuestionTypeIdAsync(db, course.Id);
         var privateId = (await new CreateDraftQuestionCommandHandler(db).Handle(new CreateDraftQuestionCommand(
             course.Id, lecA.Id, "Private Q",
             "Trình bày sự khác biệt giữa Optimistic Lock và Pessimistic Lock trong Entity Framework Core.",
             new string('A', 65), ["Lock", "EF Core"],
             QuestionDifficulty.Medium, BloomLevel.Apply, QuestionSource.Manual, "exam",
-            false, null, ValidRubric("R-Priv"), null, null, null, null, clo.Id, null, lecA.Id, IsPaperPrivate: true), default)).Value;
+            false, null, ValidRubric("R-Priv"), null, null, null, null, clo.Id, null, lecA.Id, IsPaperPrivate: true, QuestionTypeId: questionTypeId), default)).Value;
 
         var createdSet = (await new CreateExamSetCommandHandler(db).Handle(new(
             structureId, course.Id, session.Id, "SET-USE-01", [privateId], lecA.Id, lecA.Role, assignmentAId), default)).Value;
@@ -668,7 +775,7 @@ public class Mf03ReconciliationTests
             "Other valid question content before trying copy rubric.",
             new string('D', 65), ["K1"],
             QuestionDifficulty.Medium, BloomLevel.Apply, QuestionSource.Manual, "exam",
-            false, null, ValidRubric("R-Other"), null, null, null, null, clo.Id, null, lecA.Id, IsPaperPrivate: false), default)).Value;
+            false, null, ValidRubric("R-Other"), null, null, null, null, clo.Id, null, lecA.Id, IsPaperPrivate: false, QuestionTypeId: questionTypeId), default)).Value;
         var updateWithCopyRubric = await mutateHandler.Handle(new(otherDraftId, lecA.Id, lecA.Role, QuestionMutationKind.Update,
             Draft: new UpdateQuestionDraftDto("Title", "Other valid content updated.", new string('C', 65), ["K1"],
                 QuestionDifficulty.Medium, BloomLevel.Apply, null, clo.Id, RubricId: copyQuestion.RubricId)), default);
@@ -745,11 +852,12 @@ public class Mf03ReconciliationTests
         availableLowerBloomQ.BloomLevel = "apply"; // lowercase mismatch vs CourseClo/Structure "Apply"
         await db.SaveChangesAsync();
 
-        // Structure-level Sample Set (SessionId == null) referencing sampleBankQ via OriginQuestionId only (SourceQuestionId == null)
+        // Structure-level Sample Set referencing sampleBankQ via OriginQuestionId only (SourceQuestionId == null)
         var legacySampleCopy = new ExamQuestion
         {
             CourseId = course.Id,
             CloId = clo.Id,
+            QuestionTypeId = sampleBankQ.QuestionTypeId,
             StructureId = structureId,
             RubricId = sampleBankQ.RubricId,
             Title = sampleBankQ.Title,
@@ -766,7 +874,6 @@ public class Mf03ReconciliationTests
         {
             StructureId = structureId,
             CourseId = course.Id,
-            SessionId = null,
             SetCode = "SAMPLE-STRUCT",
             Status = ExamSetStatus.Official,
             IsSampleSet = true,
@@ -808,8 +915,8 @@ public class Mf03ReconciliationTests
         availRes.Value.Items.Select(x => x.QuestionId).Should().NotContain(sampleBankQ.Id);
     }
 
-    [Fact(DisplayName = "BE-M1-07(a)(c): BatchApproveQuestions gắn cờ IsPaperPrivate đúng trạng thái và QuestionsController.ReviewDecision trả 422 cho INVARIANT/VALIDATION")]
-    public async Task BatchApprove_WiresIsPaperPrivate_AndQuestionsControllerMapsInvariantTo422()
+    [Fact(DisplayName = "BE-M1-07(a)(c): Trưởng BM không được tạo câu thi thật qua BatchApprove và ReviewDecision trả 422 cho INVARIANT")]
+    public async Task BatchApprove_BlocksOfficialAuthoring_AndQuestionsControllerMapsInvariantTo422()
     {
         var (db, head, _, _, _, course, clo, _, structureId, _, _) =
             await CreateAssignedPreparationAsync(requiredSetCount: 2, reusePercent: 30, totalQuestions: 1);
@@ -831,16 +938,10 @@ public class Mf03ReconciliationTests
                     new string('N', 60), ["Key2"], false, null, ValidRubric("R-PubBatch"),
                     CloId: clo.Id, StructureId: structureId, IsPaperPrivate: false)
             ]), default);
-        res.IsSuccess.Should().BeTrue(res.Error);
-        res.Value.TotalApproved.Should().Be(2);
-
-        var privQ = await db.ExamQuestions.AsNoTracking().SingleAsync(q => q.Title == "Private Batch Q");
-        privQ.BankCurationStatus.Should().Be(BankCurationStatus.PendingCuration);
-        privQ.IsActive.Should().BeFalse();
-
-        var pubQ = await db.ExamQuestions.AsNoTracking().SingleAsync(q => q.Title == "Public Batch Q");
-        pubQ.BankCurationStatus.Should().Be(BankCurationStatus.BankReady);
-        pubQ.IsActive.Should().BeTrue();
+        res.IsSuccess.Should().BeFalse();
+        res.Error.Should().StartWith("FORBIDDEN:");
+        (await db.ExamQuestions.CountAsync()).Should().Be(0);
+        var questionId = Guid.NewGuid();
 
         var senderMock = new Mock<ISender>();
         var controller = new QuestionsController(senderMock.Object)
@@ -860,12 +961,12 @@ public class Mf03ReconciliationTests
 
         senderMock.Setup(s => s.Send(It.IsAny<ReviewQuestionDecisionCommand>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(Result<QuestionReviewDecisionResponseDto>.Failure("INVARIANT: Tổng điểm rubric phải bằng 10.0."));
-        var invResp = await controller.ReviewDecision(pubQ.Id, new QuestionReviewDecisionRequestDto("APPROVED"));
+        var invResp = await controller.ReviewDecision(questionId, new QuestionReviewDecisionRequestDto("APPROVED"));
         invResp.Should().BeOfType<UnprocessableEntityObjectResult>().Which.StatusCode.Should().Be(422);
 
         senderMock.Setup(s => s.Send(It.IsAny<ReviewQuestionDecisionCommand>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(Result<QuestionReviewDecisionResponseDto>.Failure("NOT_FOUND: Không tìm thấy câu hỏi."));
-        var nfResp = await controller.ReviewDecision(pubQ.Id, new QuestionReviewDecisionRequestDto("APPROVED"));
+        var nfResp = await controller.ReviewDecision(questionId, new QuestionReviewDecisionRequestDto("APPROVED"));
         nfResp.Should().BeOfType<NotFoundObjectResult>().Which.StatusCode.Should().Be(404);
     }
 
@@ -885,7 +986,7 @@ public class Mf03ReconciliationTests
             [
                 new ApprovedQuestionItemDto(
                     "Invalid Q Bloom", "Content for invalid question bloom level check.",
-                    QuestionDifficulty.Medium, "INVALID_QUESTION_BLOOM_25", "exam", QuestionSource.Manual,
+                    QuestionDifficulty.Medium, "INVALID_QUESTION_BLOOM_25", "practice", QuestionSource.Manual,
                     new string('M', 60), ["Key1"], false, null, ValidRubric("R-BadQ"),
                     CloId: clo.Id, StructureId: structureId)
             ]), default);
@@ -927,7 +1028,7 @@ public class Mf03ReconciliationTests
             [
                 new ApprovedQuestionItemDto(
                     "Canonical Exam Q", "Content for canonical bloom on exam scope.",
-                    QuestionDifficulty.Medium, "  apply ", "exam", QuestionSource.Manual,
+                    QuestionDifficulty.Medium, "  apply ", "practice", QuestionSource.Manual,
                     new string('E', 60), ["KeyE"], false, null, mixedCritRubric,
                     CloId: clo.Id, StructureId: structureId),
                 new ApprovedQuestionItemDto(
@@ -938,7 +1039,7 @@ public class Mf03ReconciliationTests
             ]), default);
         validMixed.IsSuccess.Should().BeTrue(validMixed.Error);
 
-        var eq = await db.ExamQuestions.Include(q => q.Rubric).ThenInclude(r => r.Criteria)
+        var eq = await db.PracticeQuestions.Include(q => q.Rubric).ThenInclude(r => r.Criteria)
             .AsNoTracking().SingleAsync(q => q.Title == "Canonical Exam Q");
         eq.BloomLevel.Should().Be(BloomLevel.Apply);
         eq.Rubric.Criteria.OrderBy(c => c.OrderIndex).Select(c => c.BloomLevel)
@@ -1099,7 +1200,7 @@ public class Mf03ReconciliationTests
             "Valid question content for atomic validation.",
             QuestionDifficulty.Medium,
             BloomLevel.Apply,
-            "exam",
+            "practice",
             QuestionSource.Manual,
             new string('M', 60),
             ["Key1"],
@@ -1170,7 +1271,7 @@ public class Mf03ReconciliationTests
                     Content = "  Trimmed valid content  ",
                     Difficulty = "  HARD ",
                     Source = "  manual  ",
-                    UsageScope = "exam"
+                    UsageScope = "practice"
                 },
                 ValidItem("Practice Defaulted") with
                 {
@@ -1182,7 +1283,7 @@ public class Mf03ReconciliationTests
             ]), default);
         okRes.IsSuccess.Should().BeTrue(okRes.Error);
 
-        var savedEq = await db.ExamQuestions.AsNoTracking().SingleAsync(q => q.Title == maxTitle);
+        var savedEq = await db.PracticeQuestions.AsNoTracking().SingleAsync(q => q.Title == maxTitle);
         savedEq.Difficulty.Should().Be(QuestionDifficulty.Hard);
         savedEq.Source.Should().Be(QuestionSource.Manual);
         savedEq.Content.Should().Be("Trimmed valid content");
@@ -1535,6 +1636,7 @@ public class Mf03ReconciliationTests
             await CreateAssignedPreparationAsync(requiredSetCount: 2, reusePercent: 30, totalQuestions: 1);
         await using var _ = db;
 
+        var questionTypeId = await GetDefaultQuestionTypeIdAsync(db, course.Id);
         var validator = new CreateDraftQuestionCommandValidator();
         var handler = new CreateDraftQuestionCommandHandler(db);
 
@@ -1558,7 +1660,8 @@ public class Mf03ReconciliationTests
             CloId: clo.Id,
             StructureId: structureId,
             ActorUserId: lecA.Id,
-            ImageUrl: imageUrl);
+            ImageUrl: imageUrl,
+            QuestionTypeId: questionTypeId);
 
         // 1. Progressive difficulty rejected by both validator and handler
         var progressiveCmd = MakeCmd(difficulty: QuestionDifficulty.Progressive);
@@ -1675,6 +1778,7 @@ public class Mf03ReconciliationTests
         mutateRes.IsSuccess.Should().BeFalse();
         mutateRes.Error.Should().StartWith("VALIDATION:");
 
+        var questionTypeId = await GetDefaultQuestionTypeIdAsync(db, course.Id);
         var createDraftRes = await new CreateDraftQuestionCommandHandler(db).Handle(
             new CreateDraftQuestionCommand(
                 course.Id,
@@ -1692,7 +1796,8 @@ public class Mf03ReconciliationTests
                 new RubricDraftDto("Bad Rubric", null, 10.00m, criteriaWithNull),
                 CloId: clo.Id,
                 StructureId: structureId,
-                ActorUserId: lecA.Id),
+                ActorUserId: lecA.Id,
+                QuestionTypeId: questionTypeId),
             default);
         createDraftRes.IsSuccess.Should().BeFalse();
     }
@@ -1704,13 +1809,13 @@ public class Mf03ReconciliationTests
             await CreateAssignedPreparationAsync(requiredSetCount: 2, reusePercent: 30, totalQuestions: 1);
         await using var _ = db;
 
+        var questionTypeId = await GetDefaultQuestionTypeIdAsync(db, course.Id);
         var bankQ = await SeedBankQuestionAsync(db, course.Id, clo.Id, lecA.Id, "Base Bank Q", "Base Bank Q Content");
         var examSet = new ExamSet
         {
             Id = Guid.NewGuid(),
             CourseId = course.Id,
             StructureId = structureId,
-            SessionId = session.Id,
             AssignmentId = null,
             SetCode = "SET-INLINE-01",
             Status = ExamSetStatus.Draft,
@@ -1751,6 +1856,7 @@ public class Mf03ReconciliationTests
             Difficulty = QuestionDifficulty.Medium,
             BloomLevel = BloomLevel.Apply,
             CloId = clo.Id,
+            QuestionTypeId = questionTypeId,
             Rubric = new RubricDraftDto(
                 "Inline Rubric",
                 null,
@@ -1785,7 +1891,7 @@ public class Mf03ReconciliationTests
             "Question content with image validation.",
             QuestionDifficulty.Medium,
             BloomLevel.Apply,
-            "exam",
+            "practice",
             source!,
             new string('M', 60),
             ["Key1"],
@@ -1820,6 +1926,6 @@ public class Mf03ReconciliationTests
             new BatchApproveQuestionsCommand(course.Id, head.Id, [MakeItem(QuestionSource.Manual, "/uploads/questions/q1.png")]),
             default);
         validImgRes.IsSuccess.Should().BeTrue(validImgRes.Error);
-        (await db.ExamQuestions.CountAsync()).Should().Be(1);
+        (await db.PracticeQuestions.CountAsync()).Should().Be(1);
     }
 }

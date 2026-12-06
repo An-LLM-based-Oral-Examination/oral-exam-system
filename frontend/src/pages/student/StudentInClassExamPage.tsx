@@ -1,3 +1,4 @@
+import { HubConnectionState } from '@microsoft/signalr'
 import { DialogScope } from '@/design/DialogContext'
 import { StatusTabs } from '@/components/common/StatusTabs'
 import { BackLink } from '@/components/common/BackLink'
@@ -16,6 +17,7 @@ import { DialogFooter, FormDialog } from '@/design/overlays'
 import { BannerFact, PageBanner } from '@/design/ui'
 import { ds } from '@/design/system'
 import { scheduleUi } from '@/lib/scheduleUi'
+import { shouldIgnoreRowClick } from '@/lib/interactiveRow'
 import { cn } from '@/lib/utils'
 import { userMessage } from '@/lib/userMessage'
 import { inClassShiftService } from '@/services/inClassShift.service'
@@ -207,6 +209,30 @@ const STATUS_FILTERS: Array<{
   },
 ]
 
+function resolveInClassSessionTiming(
+  result: { examEndsAt: string; joinedAt: string; remainingSeconds?: number | null },
+  durationMs: number,
+) {
+  const nowMs = Date.now()
+  const endsMs = Date.parse(result.examEndsAt)
+  const joinedMs = Date.parse(result.joinedAt)
+  const hasServerRemaining =
+    typeof result.remainingSeconds === 'number' &&
+    Number.isFinite(result.remainingSeconds) &&
+    result.remainingSeconds >= 0
+  const remainingSeconds = hasServerRemaining ? Math.floor(result.remainingSeconds as number) : null
+  const examEndsAt =
+    remainingSeconds !== null
+      ? nowMs + remainingSeconds * 1000
+      : Number.isFinite(endsMs)
+        ? endsMs
+        : Number.isFinite(joinedMs)
+          ? joinedMs + durationMs
+          : nowMs + durationMs
+  const startedAt = Number.isFinite(joinedMs) ? joinedMs : examEndsAt - durationMs
+  return { examEndsAt, startedAt, remainingSeconds }
+}
+
 export function StudentInClassExamPage() {
   const navigate = useNavigate()
   const location = useLocation()
@@ -242,6 +268,7 @@ export function StudentInClassExamPage() {
   const [resultsShift, setResultsShift] = useState<InClassShift | null>(null)
   const [results, setResults] = useState<StudentExamResult[]>([])
   const [resultsLoading, setResultsLoading] = useState(false)
+  const hubConnectedRef = useRef(false)
   const micStatus = MIC_STATUS[micState]
 
   const load = useCallback(async () => {
@@ -249,10 +276,12 @@ export function StudentInClassExamPage() {
     setError('')
     try {
       const list = await inClassShiftService.listStudentShifts()
-      await reconcileCompletedInClassShifts(list, (shiftId) =>
-        inClassShiftService.finishStudentExam(shiftId),
-      )
-      const latest = await inClassShiftService.listStudentShifts()
+      let reconciledAny = false
+      await reconcileCompletedInClassShifts(list, async (shiftId) => {
+        await inClassShiftService.finishStudentExam(shiftId)
+        reconciledAny = true
+      })
+      const latest = reconciledAny ? await inClassShiftService.listStudentShifts() : list
       setShifts(applyCompletedInClassShifts(latest))
     } catch (loadError) {
       setError(getErrorMessage(loadError))
@@ -272,15 +301,23 @@ export function StudentInClassExamPage() {
     const cancelLoad = scheduleUi(() => {
       void load()
     })
+    let expired = false
     const timer = window.setInterval(() => {
+      if (expired || hubConnectedRef.current) return
       void inClassShiftService
         .listStudentShifts()
         .then((list) => setShifts(applyCompletedInClassShifts(list)))
         .catch(() => undefined)
     }, 15000)
+    const onSessionExpired = () => {
+      expired = true
+      window.clearInterval(timer)
+    }
+    window.addEventListener('auth:session-expired', onSessionExpired)
     return () => {
       cancelLoad()
       window.clearInterval(timer)
+      window.removeEventListener('auth:session-expired', onSessionExpired)
     }
   }, [load, navigate])
 
@@ -440,20 +477,17 @@ export function StudentInClassExamPage() {
       return false
     }
 
-    const endsMs = Date.parse(result.examEndsAt)
-    const joinedMs = Date.parse(result.joinedAt)
     const durationMs = examDurationMinutesOf(shift) * 60 * 1000
-    const examEndsAt = Number.isFinite(endsMs)
-      ? endsMs
-      : Number.isFinite(joinedMs)
-        ? joinedMs + Math.max(durationMs, Math.max(0, result.remainingSeconds) * 1000)
-        : 0
-    const startedAt = Number.isFinite(joinedMs)
-      ? joinedMs
-      : examEndsAt - durationMs
+    const { examEndsAt, startedAt, remainingSeconds } = resolveInClassSessionTiming(
+      result,
+      durationMs,
+    )
 
     saveInClassExamSession({
-      shift,
+      shift: {
+        ...shift,
+        ...(remainingSeconds !== null ? { myRemainingSeconds: remainingSeconds } : {}),
+      },
       questions: result.questions,
       startedAt,
       examEndsAt,
@@ -664,19 +698,46 @@ export function StudentInClassExamPage() {
   }, [location.search, location.pathname, location.state, navigate, openJoin, openResults, routeClassId, shifts])
 
   const resultsShiftId = resultsShift?.id ?? null
+  const watchedShiftIdsKey = Array.from(
+    new Set([
+      ...(resultsShiftId ? [resultsShiftId] : []),
+      ...shifts
+        .filter((item) => participationDone(item.myParticipationStatus) && !canViewPublishedResults(item))
+        .map((item) => item.id),
+    ]),
+  )
+    .sort()
+    .join(',')
+
   useEffect(() => {
-    if (!resultsShiftId) return
-    const activeShiftId = resultsShiftId
+    if (!watchedShiftIdsKey) {
+      hubConnectedRef.current = false
+      return
+    }
+    const targetShiftIds = watchedShiftIdsKey.split(',').filter(Boolean)
+    const activeResultsShiftId = resultsShiftId
     let disposed = false
-    const hubUrl = import.meta.env.VITE_IN_CLASS_SIGNALR_HUB_URL || '/hubs/in-class-shift'
-    const connection = createInClassShiftHubConnection(
-      hubUrl,
-      () => ensureFreshAccessToken(90),
-    )
+    let reconnectTimer: number | null = null
+    let signalRRefreshTimer: number | null = null
+    const rawHubUrl = import.meta.env.VITE_IN_CLASS_SIGNALR_HUB_URL || '/hubs/in-class-shift'
+    const hubUrl =
+      rawHubUrl.startsWith('/') &&
+      typeof window !== 'undefined' &&
+      window.location?.origin &&
+      window.location.origin !== 'null'
+        ? `${window.location.origin}${rawHubUrl}`
+        : rawHubUrl
+    let connection: ReturnType<typeof createInClassShiftHubConnection> | null = null
+    try {
+      connection = createInClassShiftHubConnection(hubUrl, () => ensureFreshAccessToken(90))
+    } catch {
+      connection = null
+    }
 
     const refreshResults = async () => {
+      if (!activeResultsShiftId) return
       try {
-        const latest = await inClassShiftService.listStudentResults(activeShiftId)
+        const latest = await inClassShiftService.listStudentResults(activeResultsShiftId)
         if (!disposed) {
           setResults(latest)
         }
@@ -685,46 +746,127 @@ export function StudentInClassExamPage() {
       }
     }
 
-    connection.on('InClassSubmissionGraded', () => {
-      void refreshResults()
-    })
-    connection.on('ReceiveGradingResult', () => {
-      void refreshResults()
-    })
-    connection.on('InClassShiftGradesFinalized', () => {
-      void refreshResults()
-      void load()
-    })
-    connection.onreconnected(() => {
-      if (disposed) return
-      void connection.invoke('JoinShift', activeShiftId)
-        .then(() => Promise.all([refreshResults(), load()]))
-        .catch(() => undefined)
-    })
+    const joinWatchedShifts = async () => {
+      if (!connection) return
+      await Promise.all(
+        targetShiftIds.map((id) =>
+          Promise.resolve(connection?.invoke('JoinShift', id)).catch(() => undefined),
+        ),
+      )
+    }
 
-    void connection
-      .start()
-      .then(() => {
+    const startConnection = async () => {
+      if (!connection || disposed) return
+      const token = await ensureFreshAccessToken(90).catch(() => null)
+      if (disposed || !token) {
+        hubConnectedRef.current = false
+        return
+      }
+      try {
+        await connection.start()
         if (disposed) return
-        return connection.invoke('JoinShift', activeShiftId)
+        await joinWatchedShifts()
+        hubConnectedRef.current = true
+      } catch {
+        hubConnectedRef.current = false
+        // Fallback polling sẽ tiếp quản cho tới chu kỳ nối lại tiếp theo.
+      }
+    }
+
+    const scheduleSignalRRefresh = () => {
+      if (disposed) return
+      if (signalRRefreshTimer !== null) {
+        window.clearTimeout(signalRRefreshTimer)
+      }
+      signalRRefreshTimer = window.setTimeout(() => {
+        signalRRefreshTimer = null
+        if (disposed) return
+        void refreshResults()
+        void load()
+      }, 800)
+    }
+
+    if (connection) {
+      connection.on('InClassSubmissionGraded', scheduleSignalRRefresh)
+      connection.on('ReceiveGradingResult', scheduleSignalRRefresh)
+      connection.on('InClassShiftGradesFinalized', scheduleSignalRRefresh)
+      connection.onreconnected(() => {
+        if (disposed) return
+        hubConnectedRef.current = true
+        void joinWatchedShifts()
+          .then(() => scheduleSignalRRefresh())
+          .catch(() => undefined)
       })
-      .catch(() => undefined)
+      connection.onclose?.(() => {
+        hubConnectedRef.current = false
+        if (disposed) return
+        if (reconnectTimer !== null) {
+          window.clearTimeout(reconnectTimer)
+        }
+        reconnectTimer = window.setTimeout(() => {
+          reconnectTimer = null
+          void startConnection()
+        }, 5000)
+      })
+    }
+
+    const onSessionExpired = () => {
+      disposed = true
+      hubConnectedRef.current = false
+      window.clearInterval(pollTimer)
+      if (signalRRefreshTimer !== null) {
+        window.clearTimeout(signalRRefreshTimer)
+        signalRRefreshTimer = null
+      }
+      if (reconnectTimer !== null) {
+        window.clearTimeout(reconnectTimer)
+        reconnectTimer = null
+      }
+      if (connection) {
+        void Promise.resolve(connection.stop()).catch(() => undefined)
+      }
+    }
+    window.addEventListener('auth:session-expired', onSessionExpired)
+
+    void startConnection()
 
     const pollTimer = window.setInterval(() => {
-      void refreshResults()
+      if (disposed) return
+      if (!connection || connection.state !== HubConnectionState.Connected) {
+        hubConnectedRef.current = false
+        if (activeResultsShiftId) {
+          void refreshResults()
+        }
+      }
     }, 4000)
 
     return () => {
       disposed = true
+      hubConnectedRef.current = false
+      window.removeEventListener('auth:session-expired', onSessionExpired)
       window.clearInterval(pollTimer)
-      connection.off('InClassSubmissionGraded')
-      connection.off('ReceiveGradingResult')
-      connection.off('InClassShiftGradesFinalized')
-      void connection.invoke('LeaveShift', activeShiftId)
-        .catch(() => undefined)
-        .finally(() => connection.stop().catch(() => undefined))
+      if (signalRRefreshTimer !== null) {
+        window.clearTimeout(signalRRefreshTimer)
+        signalRRefreshTimer = null
+      }
+      if (reconnectTimer !== null) {
+        window.clearTimeout(reconnectTimer)
+        reconnectTimer = null
+      }
+      if (connection) {
+        connection.off('InClassSubmissionGraded')
+        connection.off('ReceiveGradingResult')
+        connection.off('InClassShiftGradesFinalized')
+        void Promise.all(
+          targetShiftIds.map((id) =>
+            Promise.resolve(connection?.invoke('LeaveShift', id)).catch(() => undefined),
+          ),
+        ).finally(() => {
+          void Promise.resolve(connection?.stop()).catch(() => undefined)
+        })
+      }
     }
-  }, [load, resultsShiftId])
+  }, [load, resultsShiftId, watchedShiftIdsKey])
 
   const classId = routeClassId ?? new URLSearchParams(location.search).get('classId')
   const classDetail = classDetails?.find((item) => item.classId === classId)
@@ -752,12 +894,14 @@ export function StudentInClassExamPage() {
     }
   })
   const examScoreLabel =
-    effectiveQuestionScores.length === 0
-      ? '—'
-      : (
-          effectiveQuestionScores.reduce((sum, score) => sum + score, 0) /
-          effectiveQuestionScores.length
-        ).toFixed(1)
+    typeof resultsShift?.myFinalScore === 'number' && Number.isFinite(resultsShift.myFinalScore)
+      ? resultsShift.myFinalScore.toFixed(2)
+      : effectiveQuestionScores.length === 0
+        ? '—'
+        : (
+            effectiveQuestionScores.reduce((sum, score) => sum + score, 0) /
+            Math.max(resultsShift?.questionCount || 1, effectiveQuestionScores.length)
+          ).toFixed(2)
   const examLecturerNote = [
     ...new Set(results.map((item) => item.lecturerNotes?.trim()).filter((note): note is string => Boolean(note))),
   ].join(' ')
@@ -890,9 +1034,26 @@ export function StudentInClassExamPage() {
                     : myStatus ?? SHIFT_STATUS[shift.status]
                 const inProgress = myStatusKey === 'JOINED' || myStatusKey === 'IN_PROGRESS'
                 const canSeeScores = canViewPublishedResults(shift)
+                const canOpenResults = alreadyDone && canSeeScores
+                const canOpenJoin = !alreadyDone && myStatusKey !== 'ABSENT' && shift.status === 'ACTIVE'
+                const isInteractive = canOpenResults || canOpenJoin
                 const factClass = 'inline-flex items-center gap-1.5 rounded-lg bg-[#D1EFF8] px-2.5 py-1.5 text-xs font-semibold text-[#1C4D8D]'
                 return (
-                  <li key={shift.id} className="flex flex-col gap-3 bg-white px-4 py-4 transition hover:bg-[#F8FBFD] sm:flex-row sm:items-center sm:justify-between sm:px-5">
+                  <li
+                    key={shift.id}
+                    onClick={(event) => {
+                      if (!isInteractive || shouldIgnoreRowClick(event)) return
+                      if (canOpenResults) {
+                        void openResults(shift)
+                      } else if (canOpenJoin) {
+                        openJoin(shift, inProgress ? 'resume' : 'enter')
+                      }
+                    }}
+                    className={cn(
+                      'flex flex-col gap-3 bg-white px-4 py-4 transition sm:flex-row sm:items-center sm:justify-between sm:px-5',
+                      isInteractive && 'cursor-pointer hover:bg-[#EBF5FC]',
+                    )}
+                  >
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className={cn('inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-bold', status.chip)}>
@@ -914,7 +1075,10 @@ export function StudentInClassExamPage() {
                         </span>
                       </div>
                     </div>
-                    <div className="flex shrink-0 flex-wrap items-center gap-2">
+                    <div
+                      data-row-click-ignore="true"
+                      className="flex shrink-0 flex-wrap items-center gap-2"
+                    >
                     {alreadyDone ? (
                       <div className="flex flex-wrap gap-2">
                         {canSeeScores ? (

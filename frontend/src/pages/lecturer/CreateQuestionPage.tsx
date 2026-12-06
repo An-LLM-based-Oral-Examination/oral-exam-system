@@ -1,5 +1,5 @@
 import { TwoStepProgress } from '@/design/TwoStepProgress'
-import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type FormEvent } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import {
   AlertCircle,
@@ -25,12 +25,21 @@ import { FilterDropMenu } from '@/components/common/FilterDropMenu'
 import { FieldError } from '@/components/common/formField'
 import { fieldInvalidClass, fieldLabelClass } from '@/components/common/formFieldClasses'
 import { toast } from '@/components/common/toastStore'
+import { QuestionAudioStimulusField } from '@/components/official-exams/QuestionAudioStimulusField'
+import {
+  QuestionSubItemsEditor,
+  type ExamQuestionItemDraft,
+} from '@/components/official-exams/QuestionSubItemsEditor'
 import { QuestionImage } from '@/components/question/QuestionImage'
 import { useAuth } from '@/hooks/useAuth'
+import { canonicalRole } from '@/routes/routeAccess'
+import { ROUTE_PATHS } from '@/routes/routePaths'
 import { courseService } from '@/services/course.service'
 import { courseCloService } from '@/services/courseClo.service'
+import { courseQuestionTypeService } from '@/services/courseQuestionType.service'
 import { questionService } from '@/services/question.service'
 import type { CourseClo } from '@/types/courseClo.types'
+import type { CourseQuestionTypeDto } from '@/types/mf04V3.types'
 import type {
   BloomLevel,
   GenerateQuestionsFromFlmResponse,
@@ -40,8 +49,16 @@ import type {
   RubricCriterionDraft,
   UsageScope,
 } from '@/types/rubric.types'
+import {
+  createEmptySubItems,
+  serializeQuestionItems,
+  validateAuthoringConfigJson,
+} from '@/lib/examPaperAuthoring'
+import { getArchetypeMeta, normalizeQuestionArchetype } from '@/lib/mf04V4Archetypes'
 import { cn } from '@/lib/utils'
+import { extractClipboardImageFile, useDocumentImagePaste } from '@/lib/questionImageClipboard'
 import { userMessage } from '@/lib/userMessage'
+import { resolvePublicAssetUrl } from '@/utils/mediaUrl'
 import {
   hasValidScorePrecision,
   isSafeQuestionImageUrl,
@@ -57,6 +74,7 @@ import { ds } from '@/design/system'
 
 export interface CreatePracticeQuestionFormProps {
   presentation?: 'page' | 'dialog'
+  initialUsageScope?: UsageScope
   onClose?: () => void
   onCreated?: (questionId?: string) => void
 }
@@ -65,6 +83,7 @@ type StudioMode = 'manual' | 'ai'
 
 interface CriterionForm extends RubricCriterionDraft {
   localId: string
+  maxScoreInput: string
 }
 
 const SESSION_INVALID_MESSAGE =
@@ -73,14 +92,30 @@ const SESSION_INVALID_MESSAGE =
 type ManualFieldErrors = {
   courseId?: string
   cloId?: string
+  questionTypeId?: string
   title?: string
   content?: string
   imageUrl?: string
   imageDescription?: string
+  authoringConfig?: string
+  items?: string
   sampleAnswer?: string
   rubricName?: string
   criteria?: string
   rubricTotal?: string
+}
+
+const NON_NEGATIVE_INT_PATTERN = /^\d*$/
+const BLOCKED_INTEGER_KEYS = new Set(['-', '+', '.', ',', 'e', 'E'])
+
+function buildWritingWordLimitsJson(minRaw: string, maxRaw: string): string | null {
+  const minTrim = minRaw.trim()
+  const maxTrim = maxRaw.trim()
+  if (!minTrim && !maxTrim) return null
+  const config: Record<string, number> = {}
+  if (minTrim && /^\d+$/.test(minTrim)) config.minWords = Number(minTrim)
+  if (maxTrim && /^\d+$/.test(maxTrim)) config.maxWords = Number(maxTrim)
+  return Object.keys(config).length > 0 ? JSON.stringify(config) : null
 }
 
 type CriterionFieldErrors = Record<string, { name?: string; score?: string }>
@@ -88,6 +123,7 @@ type CriterionFieldErrors = Record<string, { name?: string; score?: string }>
 type AiFieldErrors = {
   courseId?: string
   clo?: string
+  questionTypeId?: string
   numberOfQuestions?: string
 }
 
@@ -111,10 +147,17 @@ function createCriterion(maxScore = 5, bloomLevel: BloomLevel = 'Apply'): Criter
     localId: crypto.randomUUID(),
     criterionName: '',
     maxScore,
+    maxScoreInput: String(maxScore),
     weight: maxScore / 10,
     bloomLevel,
     description: '',
   }
+}
+
+function parseDifficultyCountInput(raw: string): number {
+  const trimmed = raw.trim()
+  if (!trimmed) return Number.NaN
+  return Number(trimmed)
 }
 
 function getErrorMessage(error: unknown) {
@@ -143,27 +186,63 @@ function getDifficultyLabel(value: QuestionDifficulty) {
 
 export function CreatePracticeQuestionForm({
   presentation = 'page',
+  initialUsageScope = 'practice',
   onClose,
   onCreated,
 }: CreatePracticeQuestionFormProps) {
   const { user } = useAuth()
+  const isDepartmentHead = canonicalRole(user?.role) === 'DepartmentHead'
   const isDialog = presentation === 'dialog'
   const [mode, setMode] = useState<StudioMode | null>(null)
   const [step, setStep] = useState<1 | 2>(1)
   const [courseId, setCourseId] = useState('')
-  /** Luồng này cố định kho luyện tập (practice_questions). */
-  const usageScope: UsageScope = 'practice'
+  const [usageScope, setUsageScope] = useState<UsageScope>(isDepartmentHead ? 'practice' : initialUsageScope)
+  const effectiveUsageScope: UsageScope = isDepartmentHead ? 'practice' : usageScope
+  const isExamScope = effectiveUsageScope === 'exam' || effectiveUsageScope === 'official_exam'
   const [availableCourses, setAvailableCourses] = useState<Array<{ id: string; code: string; name: string }>>([])
   const [availableClos, setAvailableClos] = useState<CourseClo[]>([])
   const [selectedCloId, setSelectedCloId] = useState('')
+  const [selectedQuestionTypeId, setSelectedQuestionTypeId] = useState('')
   const [isLoadingClos, setIsLoadingClos] = useState(false)
   const [cloLoadError, setCloLoadError] = useState('')
+  const [qtLoadState, setQtLoadState] = useState<{
+    scopeKey: string
+    items: CourseQuestionTypeDto[]
+    error: string
+  }>({ scopeKey: '', items: [], error: '' })
+  const qtScopeKey = isExamScope && isUuid(courseId) ? courseId : ''
+  const isLoadingQuestionTypes = Boolean(qtScopeKey) && qtLoadState.scopeKey !== qtScopeKey
+  const availableQuestionTypes = useMemo(
+    () => (qtScopeKey && qtLoadState.scopeKey === qtScopeKey ? qtLoadState.items : []),
+    [qtLoadState.items, qtLoadState.scopeKey, qtScopeKey],
+  )
+  const questionTypeLoadError =
+    qtScopeKey && qtLoadState.scopeKey === qtScopeKey ? qtLoadState.error : ''
   const [isSubmittingReview, setIsSubmittingReview] = useState(false)
   const firstCloId = availableClos[0]?.id
   const cloOptions = useMemo(
     () => availableClos.map((clo) => ({ value: clo.id, label: `${clo.cloCode} · ${clo.description}` })),
     [availableClos],
   )
+  const questionTypeOptions = useMemo(
+    () =>
+      availableQuestionTypes.map((qt) => {
+        const shortLabel = getArchetypeMeta(qt.archetypeCode).shortLabel
+        const baseLabel = qt.code ? `${qt.name} (${qt.code})` : qt.name
+        return {
+          value: qt.id,
+          label: `${baseLabel} · ${shortLabel}`,
+        }
+      }),
+    [availableQuestionTypes],
+  )
+  const questionTypeStatus =
+    questionTypeLoadError ||
+    (!courseId
+      ? 'Chọn môn học để xem Loại câu hỏi.'
+      : isLoadingQuestionTypes
+        ? 'Đang tải Loại câu hỏi…'
+        : 'Môn học chưa có Loại câu hỏi thi thật nào đang hoạt động.')
   const cloStatus =
     cloLoadError ||
     (!courseId
@@ -213,6 +292,28 @@ export function CreatePracticeQuestionForm({
     }
   }, [courseId])
 
+  useEffect(() => {
+    if (!qtScopeKey) return
+    const controller = new AbortController()
+    void courseQuestionTypeService
+      .list(qtScopeKey, false, controller.signal)
+      .then((types) => {
+        if (controller.signal.aborted) return
+        const activeTypes = types.filter((item) => item.isActive)
+        setQtLoadState({ scopeKey: qtScopeKey, items: activeTypes, error: '' })
+        setSelectedQuestionTypeId((current) =>
+          activeTypes.some((item) => item.id === current) ? current : '',
+        )
+      })
+      .catch((error: unknown) => {
+        if (controller.signal.aborted) return
+        setQtLoadState({ scopeKey: qtScopeKey, items: [], error: getErrorMessage(error) })
+      })
+    return () => {
+      controller.abort()
+    }
+  }, [qtScopeKey])
+
   const courseOptions = useMemo(
     () =>
       availableCourses.map((course) => ({
@@ -236,30 +337,69 @@ export function CreatePracticeQuestionForm({
   ])
   const [manualErrors, setManualErrors] = useState<ManualFieldErrors>({})
   const [criterionErrors, setCriterionErrors] = useState<CriterionFieldErrors>({})
+  const [collapsedCriteriaIds, setCollapsedCriteriaIds] = useState<Record<string, boolean>>({})
   const [manualNotice, setManualNotice] = useState('')
   const [isSaving, setIsSaving] = useState(false)
   const [savedQuestionId, setSavedQuestionId] = useState('')
   const [imageUrl, setImageUrl] = useState<string | null>(null)
   const [imageDescription, setImageDescription] = useState('')
   const [isUploadingImage, setIsUploadingImage] = useState(false)
+  const [audioObjectKey, setAudioObjectKey] = useState<string | null>(null)
+  const [audioPreviewUrl, setAudioPreviewUrl] = useState<string | null>(null)
+  const [isUploadingAudio, setIsUploadingAudio] = useState(false)
+  const [subItems, setSubItems] = useState<ExamQuestionItemDraft[]>([])
+  const [subItemErrors, setSubItemErrors] = useState<Record<string, string>>({})
+  const [minWordsInput, setMinWordsInput] = useState('')
+  const [maxWordsInput, setMaxWordsInput] = useState('')
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const pasteScopeRef = useRef<HTMLElement>(null)
+  const isUploadingImageRef = useRef(false)
 
-  const handleImageFileChange = async (event: React.ChangeEvent<HTMLInputElement>) => {
-    if (manualSource !== 'manual') return
-    const file = event.target.files?.[0]
-    if (!file) return
+  const selectedQuestionType = useMemo(
+    () => availableQuestionTypes.find((qt) => qt.id === selectedQuestionTypeId),
+    [availableQuestionTypes, selectedQuestionTypeId],
+  )
+  const selectedArchetype = isExamScope
+    ? normalizeQuestionArchetype(selectedQuestionType?.archetypeCode)
+    : 'ORAL_STANDARD'
+  const selectedArchetypeMeta = getArchetypeMeta(selectedArchetype)
+  const supportsAudioStimulus = isExamScope && selectedArchetype === 'STIMULUS_MULTI_ORAL'
+  const showAudioField = supportsAudioStimulus
+  const requiresSubItems =
+    isExamScope &&
+    (selectedArchetype === 'STIMULUS_MULTI_ORAL' || selectedArchetype === 'AUDIO_PROMPT_ORAL')
+  const showSubItemsEditor = requiresSubItems
+  const supportsWritingConfig = isExamScope && selectedArchetype === 'TEXT_WRITING'
+  const showWritingConfig = supportsWritingConfig
+
+  const clearManualError = (...keys: Array<keyof ManualFieldErrors>) => {
+    setManualErrors((current) => {
+      if (!keys.some((key) => current[key])) return current
+      const next = { ...current }
+      for (const key of keys) delete next[key]
+      return next
+    })
+  }
+
+  const uploadImageFile = async (file: File) => {
+    if (manualSource !== 'manual' || isSaving || isUploadingImage || isUploadingImageRef.current) {
+      return
+    }
 
     if (file.size > 5 * 1024 * 1024) {
       toast.error('Kích thước tệp vượt quá 5MB. Vui lòng chọn ảnh nhỏ hơn.')
+      if (fileInputRef.current) fileInputRef.current.value = ''
       return
     }
 
     const validTypes = ['image/png', 'image/jpeg', 'image/jpg', 'image/webp']
-    if (!validTypes.includes(file.type)) {
+    if (!validTypes.includes(file.type.toLowerCase())) {
       toast.error('Định dạng tệp không được hỗ trợ. Chỉ chấp nhận PNG, JPG, JPEG hoặc WEBP.')
+      if (fileInputRef.current) fileInputRef.current.value = ''
       return
     }
 
+    isUploadingImageRef.current = true
     setIsUploadingImage(true)
     try {
       const uploadRes = await questionService.uploadQuestionImage(file, imageDescription)
@@ -269,10 +409,35 @@ export function CreatePracticeQuestionForm({
     } catch (uploadErr) {
       toast.error(getErrorMessage(uploadErr) || 'Không thể tải hình ảnh lên.')
     } finally {
+      isUploadingImageRef.current = false
       setIsUploadingImage(false)
       if (fileInputRef.current) fileInputRef.current.value = ''
     }
   }
+
+  const handleImageFileChange = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0]
+    if (!file) return
+    await uploadImageFile(file)
+  }
+
+  const handleImagePaste = (event: ClipboardEvent<HTMLElement>) => {
+    if (manualSource !== 'manual' || isSaving || isUploadingImage || isUploadingImageRef.current) {
+      return
+    }
+    const file = extractClipboardImageFile(event)
+    if (!file) return
+    event.preventDefault()
+    void uploadImageFile(file)
+  }
+
+  useDocumentImagePaste(
+    mode === 'manual' && step === 1 && manualSource === 'manual' && !isSaving && !isUploadingImage,
+    pasteScopeRef,
+    (file) => {
+      void uploadImageFile(file)
+    },
+  )
 
   const handleRemoveImage = () => {
     setImageUrl(null)
@@ -284,9 +449,12 @@ export function CreatePracticeQuestionForm({
   const [aiCloSelection, setSelectedCloIds] = useState<string[]>()
   const selectedCloIds = aiCloSelection ?? (firstCloId ? [firstCloId] : [])
   const [generatedClos, setGeneratedClos] = useState<CourseClo[]>([])
-  const [easyCount, setEasyCount] = useState(1)
-  const [mediumCount, setMediumCount] = useState(1)
-  const [hardCount, setHardCount] = useState(1)
+  const [easyCountInput, setEasyCountInput] = useState('1')
+  const [mediumCountInput, setMediumCountInput] = useState('1')
+  const [hardCountInput, setHardCountInput] = useState('1')
+  const easyCount = parseDifficultyCountInput(easyCountInput)
+  const mediumCount = parseDifficultyCountInput(mediumCountInput)
+  const hardCount = parseDifficultyCountInput(hardCountInput)
   const [targetBloomLevels, setTargetBloomLevels] = useState<BloomLevel[]>([
     'Understand',
     'Apply',
@@ -302,21 +470,19 @@ export function CreatePracticeQuestionForm({
   const [isSavingGenerated, setIsSavingGenerated] = useState(false)
 
   const totalRubricScore = useMemo(
-    () => criteria.reduce((sum, criterion) => sum + criterion.maxScore, 0),
+    () =>
+      criteria.reduce(
+        (sum, criterion) => sum + (Number.isFinite(criterion.maxScore) ? criterion.maxScore : 0),
+        0,
+      ),
     [criteria],
   )
   const rubricIsValid = Math.abs(totalRubricScore - 10) < 0.001
   const sampleAnswerIsValid = sampleAnswer.trim().length >= 50
-  const numberOfQuestions = easyCount + mediumCount + hardCount
-
-  const clearManualError = (...keys: Array<keyof ManualFieldErrors>) => {
-    setManualErrors((current) => {
-      if (!keys.some((key) => current[key])) return current
-      const next = { ...current }
-      for (const key of keys) delete next[key]
-      return next
-    })
-  }
+  const numberOfQuestions =
+    (Number.isFinite(easyCount) ? easyCount : 0) +
+    (Number.isFinite(mediumCount) ? mediumCount : 0) +
+    (Number.isFinite(hardCount) ? hardCount : 0)
 
   const clearAiError = (...keys: Array<keyof AiFieldErrors>) => {
     setAiErrors((current) => {
@@ -340,6 +506,13 @@ export function CreatePracticeQuestionForm({
     if (value === courseId) return
     setAvailableClos([])
     setSelectedCloId('')
+    setSelectedQuestionTypeId('')
+    setAudioObjectKey(null)
+    setAudioPreviewUrl(null)
+    setSubItems([])
+    setSubItemErrors({})
+    setMinWordsInput('')
+    setMaxWordsInput('')
     setSelectedCloIds(undefined)
     setGeneration(null)
     setSelectedGenerated(new Set())
@@ -347,8 +520,8 @@ export function CreatePracticeQuestionForm({
     setCloLoadError('')
     setIsLoadingClos(isUuid(value))
     setCourseId(value)
-    clearManualError('courseId', 'cloId')
-    clearAiError('courseId', 'clo')
+    clearManualError('courseId', 'cloId', 'questionTypeId', 'items', 'authoringConfig')
+    clearAiError('courseId', 'clo', 'questionTypeId')
   }
 
   const updateCriterion = <Key extends keyof CriterionForm>(
@@ -357,7 +530,7 @@ export function CreatePracticeQuestionForm({
     value: CriterionForm[Key],
   ) => {
     if (key === 'criterionName') clearCriterionError(localId, 'name')
-    if (key === 'maxScore') {
+    if (key === 'maxScore' || key === 'maxScoreInput') {
       clearCriterionError(localId, 'score')
       clearManualError('rubricTotal')
     }
@@ -365,8 +538,29 @@ export function CreatePracticeQuestionForm({
       current.map((criterion) => {
         if (criterion.localId !== localId) return criterion
         const next = { ...criterion, [key]: value }
-        if (key === 'maxScore') next.weight = Number(value) / 10
+        if (key === 'maxScore') {
+          const parsed = Number(value)
+          next.weight = Number.isFinite(parsed) ? parsed / 10 : 0
+        }
         return next
+      }),
+    )
+  }
+
+  const updateCriterionScore = (localId: string, rawValue: string) => {
+    clearCriterionError(localId, 'score')
+    clearManualError('rubricTotal')
+    const trimmed = rawValue.trim()
+    const parsed = trimmed === '' ? Number.NaN : Number(trimmed)
+    setCriteria((current) =>
+      current.map((criterion) => {
+        if (criterion.localId !== localId) return criterion
+        return {
+          ...criterion,
+          maxScoreInput: rawValue,
+          maxScore: parsed,
+          weight: Number.isFinite(parsed) ? parsed / 10 : 0,
+        }
       }),
     )
   }
@@ -385,6 +579,31 @@ export function CreatePracticeQuestionForm({
     clearManualError('rubricTotal')
     setCriteria((current) =>
       current.length <= 2 ? current : current.filter((criterion) => criterion.localId !== localId),
+    )
+  }
+
+  const distributeRubricEvenly = () => {
+    if (criteria.length === 0) return
+    clearManualError('rubricTotal')
+    setCriterionErrors((current) => {
+      const next: typeof current = {}
+      for (const [id, err] of Object.entries(current)) {
+        if (err.name) next[id] = { name: err.name }
+      }
+      return next
+    })
+    const baseCents = Math.floor(1000 / criteria.length)
+    const remainder = 1000 % criteria.length
+    setCriteria((current) =>
+      current.map((criterion, idx) => {
+        const score = (baseCents + (idx < remainder ? 1 : 0)) / 100
+        return {
+          ...criterion,
+          maxScore: score,
+          maxScoreInput: score.toFixed(2).replace(/\.00$/, ''),
+          weight: score / 10,
+        }
+      }),
     )
   }
 
@@ -408,6 +627,12 @@ export function CreatePracticeQuestionForm({
     setSavedQuestionId('')
     setImageUrl(null)
     setImageDescription('')
+    setAudioObjectKey(null)
+    setAudioPreviewUrl(null)
+    setSubItems(requiresSubItems ? createEmptySubItems(1) : [])
+    setSubItemErrors({})
+    setMinWordsInput('')
+    setMaxWordsInput('')
     if (fileInputRef.current) fileInputRef.current.value = ''
     setManualErrors({})
     setCriterionErrors({})
@@ -443,6 +668,7 @@ export function CreatePracticeQuestionForm({
       question.rubric.criteria.map((criterion) => ({
         ...criterion,
         localId: crypto.randomUUID(),
+        maxScoreInput: String(criterion.maxScore),
         description: criterion.description ?? '',
         weight: criterion.maxScore / 10,
         bloomLevel: nextBloom,
@@ -468,10 +694,14 @@ export function CreatePracticeQuestionForm({
   const validateManualForm = () => {
     const errors: ManualFieldErrors = {}
     const nextCriterionErrors: CriterionFieldErrors = {}
+    const nextSubItemErrors: Record<string, string> = {}
 
     if (!isUuid(courseId.trim())) errors.courseId = 'Vui lòng chọn môn học hợp lệ.'
     if (!availableClos.some((clo) => clo.id === selectedCloId)) {
       errors.cloId = 'Chọn CLO đang hoạt động của môn học trước khi lưu câu hỏi.'
+    }
+    if (isExamScope && !availableQuestionTypes.some((qt) => qt.id === selectedQuestionTypeId)) {
+      errors.questionTypeId = 'Chọn Loại câu hỏi thi thật đang hoạt động của môn học trước khi lưu.'
     }
     const trimmedTitle = title.trim()
     if (!trimmedTitle) errors.title = 'Vui lòng nhập tiêu đề câu hỏi.'
@@ -495,6 +725,34 @@ export function CreatePracticeQuestionForm({
         errors.imageDescription = 'Mô tả ảnh không được vượt quá 2000 ký tự.'
       }
     }
+    if (showSubItemsEditor) {
+      if (requiresSubItems && subItems.length < 1) {
+        errors.items = 'Loại câu hỏi này cần ít nhất 1 câu hỏi con.'
+      } else if (subItems.length > 20) {
+        errors.items = 'Một câu hỏi chỉ được tối đa 20 câu hỏi con.'
+      }
+      subItems.forEach((item, idx) => {
+        if (!item.promptText.trim()) {
+          nextSubItemErrors[`item-${idx}-prompt`] = 'Vui lòng nhập nội dung câu hỏi con.'
+        }
+        if (!item.expectedAnswer.trim()) {
+          nextSubItemErrors[`item-${idx}-expected`] = 'Vui lòng nhập đáp án chuẩn cho câu hỏi con.'
+        }
+        if (item.scoringNotes.trim().length > 500) {
+          nextSubItemErrors[`item-${idx}-notes`] = 'Tiêu chí/điểm bán phần tối đa 500 ký tự.'
+        }
+        if (!Number.isFinite(item.internalWeight) || item.internalWeight <= 0) {
+          nextSubItemErrors[`item-${idx}-weight`] = 'Điểm nội bộ phải lớn hơn 0.'
+        } else if (!hasValidScorePrecision(item.internalWeight)) {
+          nextSubItemErrors[`item-${idx}-weight`] = 'Điểm nội bộ tối đa 2 chữ số thập phân.'
+        }
+      })
+    }
+    if (showWritingConfig) {
+      const configJson = buildWritingWordLimitsJson(minWordsInput, maxWordsInput)
+      const configError = validateAuthoringConfigJson(configJson)
+      if (configError) errors.authoringConfig = configError
+    }
     if (!sampleAnswerIsValid) errors.sampleAnswer = 'Đáp án mẫu bắt buộc có ít nhất 50 ký tự.'
     const trimmedRubricName = rubricName.trim()
     if (!trimmedRubricName) errors.rubricName = 'Vui lòng đặt tên cho Barem Rubric.'
@@ -515,31 +773,50 @@ export function CreatePracticeQuestionForm({
     }
     if (!rubricIsValid) errors.rubricTotal = 'Tổng điểm các tiêu chí phải bằng chính xác 10.0.'
 
-    return { errors, criterionErrors: nextCriterionErrors }
+    return { errors, criterionErrors: nextCriterionErrors, subItemErrors: nextSubItemErrors }
   }
 
   const saveManualDraft = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    if (isSaving || isUploadingImage || savedQuestionId) return
+    if (isSaving || isUploadingImage || isUploadingAudio || savedQuestionId) return
     if (step === 1) {
-      const { courseId, cloId, title, content, imageUrl: imageUrlError, imageDescription: imageDescError, sampleAnswer } =
-        validateManualForm().errors
-      setManualErrors({
+      const validation = validateManualForm()
+      const {
         courseId,
         cloId,
+        questionTypeId,
         title,
         content,
         imageUrl: imageUrlError,
         imageDescription: imageDescError,
+        authoringConfig: authoringConfigError,
+        items: itemsError,
+        sampleAnswer,
+      } = validation.errors
+      setManualErrors({
+        courseId,
+        cloId,
+        questionTypeId,
+        title,
+        content,
+        imageUrl: imageUrlError,
+        imageDescription: imageDescError,
+        authoringConfig: authoringConfigError,
+        items: itemsError,
         sampleAnswer,
       })
+      setSubItemErrors(validation.subItemErrors)
       if (
         !courseId &&
         !cloId &&
+        !questionTypeId &&
         !title &&
         !content &&
         !imageUrlError &&
         !imageDescError &&
+        !authoringConfigError &&
+        !itemsError &&
+        Object.keys(validation.subItemErrors).length === 0 &&
         !sampleAnswer
       )
         setStep(2)
@@ -548,7 +825,12 @@ export function CreatePracticeQuestionForm({
     const validation = validateManualForm()
     setManualErrors(validation.errors)
     setCriterionErrors(validation.criterionErrors)
-    if (Object.keys(validation.errors).length > 0 || Object.keys(validation.criterionErrors).length > 0) {
+    setSubItemErrors(validation.subItemErrors)
+    if (
+      Object.keys(validation.errors).length > 0 ||
+      Object.keys(validation.criterionErrors).length > 0 ||
+      Object.keys(validation.subItemErrors).length > 0
+    ) {
       return
     }
     if (!isUuid(user?.id ?? '')) {
@@ -560,13 +842,20 @@ export function CreatePracticeQuestionForm({
       manualSource === 'manual' && imageUrl?.trim() ? imageUrl.trim() : null
     const safeImageDescription =
       safeImageUrl && imageDescription.trim() ? imageDescription.trim() : null
+    const safeAudioObjectKey =
+      supportsAudioStimulus && audioObjectKey?.trim() ? audioObjectKey.trim() : null
+    const safeAuthoringConfigJson = supportsWritingConfig
+      ? buildWritingWordLimitsJson(minWordsInput, maxWordsInput)
+      : null
+    const serializedItems = requiresSubItems ? serializeQuestionItems(subItems) : []
 
     setManualNotice('')
     setIsSaving(true)
     try {
-      const result = await questionService.createPracticeQuestion({
+      const requestPayload = {
         courseId: courseId.trim(),
         cloId: selectedCloId,
+        ...(isExamScope ? { questionTypeId: selectedQuestionTypeId } : {}),
         title: title.trim(),
         content: content.trim(),
         sampleAnswer: sampleAnswer.trim(),
@@ -574,12 +863,15 @@ export function CreatePracticeQuestionForm({
         difficulty,
         bloomLevel,
         source: manualSource,
-        usageScope: 'practice',
+        usageScope: effectiveUsageScope,
         hasFollowUp: false,
         followUpPrompt: null,
         lecturerId: isUuid(user?.id ?? '') ? user?.id : undefined,
         imageUrl: safeImageUrl,
         imageDescription: safeImageDescription,
+        ...(safeAudioObjectKey ? { audioObjectKey: safeAudioObjectKey } : {}),
+        ...(safeAuthoringConfigJson ? { authoringConfigJson: safeAuthoringConfigJson } : {}),
+        ...(serializedItems.length > 0 ? { items: serializedItems } : {}),
         rubric: {
           name: rubricName.trim(),
           description: rubricDescription.trim() || null,
@@ -593,7 +885,10 @@ export function CreatePracticeQuestionForm({
             orderIndex: index + 1,
           })),
         },
-      })
+      }
+      const result = isExamScope
+        ? await questionService.createDraft(requestPayload)
+        : await questionService.createPracticeQuestion(requestPayload)
       setSavedQuestionId(result.questionId)
       if (editingGeneratedTempId) {
         setSavedGeneratedIds((current) => new Set([...current, editingGeneratedTempId]))
@@ -610,7 +905,9 @@ export function CreatePracticeQuestionForm({
         return
       }
       setManualNotice(
-        `Đã lưu bản nháp luyện tập.`,
+        isExamScope
+          ? 'Đã lưu bản nháp câu hỏi vào kho đề thi thật.'
+          : 'Đã lưu bản nháp luyện tập.',
       )
       onCreated?.(result.questionId)
       if (isDialog) onClose?.()
@@ -634,12 +931,16 @@ export function CreatePracticeQuestionForm({
       const result = await questionService.batchSubmitForReview({
         courseId: courseId.trim(),
         questionIds: [savedQuestionId],
-        submissionNotes: 'Giảng viên gửi câu hỏi luyện tập lên Trưởng Bộ môn thẩm định.',
+        submissionNotes: isExamScope
+          ? 'Giảng viên gửi câu hỏi đề thi thật lên Trưởng Bộ môn thẩm định.'
+          : 'Giảng viên gửi câu hỏi luyện tập lên Trưởng Bộ môn thẩm định.',
         lecturerId: user?.id,
       })
       setManualNotice(
         result.message ||
-          'Đã gửi câu hỏi luyện tập lên Trưởng Bộ môn. Trạng thái: Chờ duyệt.',
+          (isExamScope
+            ? 'Đã gửi câu hỏi đề thi thật lên Trưởng Bộ môn. Trạng thái: Chờ duyệt.'
+            : 'Đã gửi câu hỏi luyện tập lên Trưởng Bộ môn. Trạng thái: Chờ duyệt.'),
       )
     } catch (submitError) {
       toast.error(getErrorMessage(submitError))
@@ -660,10 +961,15 @@ export function CreatePracticeQuestionForm({
 
   const generateQuestions = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
+    if (isGenerating || isLoadingClos || (isExamScope && isLoadingQuestionTypes)) return
     const selectedClos = availableClos.filter((clo) => selectedCloIds.includes(clo.id))
     const errors: AiFieldErrors = {}
     if (!isUuid(courseId.trim())) errors.courseId = 'Vui lòng chọn môn học hợp lệ.'
     if (selectedClos.length === 0) errors.clo = 'Chọn ít nhất một CLO của môn học.'
+    if (isExamScope && !availableQuestionTypes.some((qt) => qt.id === selectedQuestionTypeId)) {
+      errors.questionTypeId =
+        'Vui lòng chọn Loại câu hỏi thi thật đang hoạt động trước khi tạo bằng AI.'
+    }
     if ([easyCount, mediumCount, hardCount].some((count) => !Number.isInteger(count) || count < 0) || numberOfQuestions < 1 || numberOfQuestions > 10) {
       errors.numberOfQuestions = 'Số câu cần sinh phải từ 1 đến 10.'
     }
@@ -686,7 +992,7 @@ export function CreatePracticeQuestionForm({
         selectedCloCodes: selectedClos.map((clo) => clo.cloCode),
         topics: [],
         numberOfQuestions,
-        usageScope,
+        usageScope: effectiveUsageScope,
         targetBloomLevels,
         difficultyDistribution: {
           easy: easyCount,
@@ -766,30 +1072,58 @@ export function CreatePracticeQuestionForm({
             (item) => item.cloCode.toLocaleLowerCase() === (question.cloCode ?? '').trim().toLocaleLowerCase(),
           )
         if (!clo) throw new Error('CLO chưa khớp. Mở bản nháp để chọn CLO trước khi lưu.')
-        await questionService.createPracticeQuestion({
-          courseId: generation.courseId,
-          cloId: clo.id,
-          title: question.title,
-          content: question.content,
-          sampleAnswer: question.modelAnswer,
-          keyPoints: question.keyPoints,
-          difficulty: question.difficulty,
-          bloomLevel: question.bloomLevel,
-          source: 'flm_api',
-          usageScope: 'practice',
-          hasFollowUp: false,
-          followUpPrompt: null,
-          lecturerId: isUuid(user?.id ?? '') ? user?.id : undefined,
-          rubric: {
-            ...question.rubric,
-            totalMaxScore: 10,
-            criteria: question.rubric.criteria.map((criterion, index) => ({
-              ...criterion,
-              weight: criterion.maxScore / 10,
-              orderIndex: index + 1,
-            })),
-          },
-        })
+        if (
+          isExamScope &&
+          !availableQuestionTypes.some((qt) => qt.id === selectedQuestionTypeId)
+        ) {
+          throw new Error(
+            'Bắt buộc chọn Loại câu hỏi thi thật đang hoạt động trước khi lưu vào kho đề thi thật.',
+          )
+        }
+        const rubricPayload = {
+          ...question.rubric,
+          totalMaxScore: 10,
+          criteria: question.rubric.criteria.map((criterion, index) => ({
+            ...criterion,
+            weight: criterion.maxScore / 10,
+            orderIndex: index + 1,
+          })),
+        }
+        if (isExamScope) {
+          await questionService.createDraft({
+            courseId: generation.courseId,
+            cloId: clo.id,
+            questionTypeId: selectedQuestionTypeId.trim(),
+            title: question.title,
+            content: question.content,
+            sampleAnswer: question.modelAnswer,
+            keyPoints: question.keyPoints,
+            difficulty: question.difficulty,
+            bloomLevel: question.bloomLevel,
+            source: 'flm_api',
+            usageScope: 'exam',
+            hasFollowUp: false,
+            followUpPrompt: null,
+            rubric: rubricPayload,
+          })
+        } else {
+          await questionService.createPracticeQuestion({
+            courseId: generation.courseId,
+            cloId: clo.id,
+            title: question.title,
+            content: question.content,
+            sampleAnswer: question.modelAnswer,
+            keyPoints: question.keyPoints,
+            difficulty: question.difficulty,
+            bloomLevel: question.bloomLevel,
+            source: 'flm_api',
+            usageScope: 'practice',
+            hasFollowUp: false,
+            followUpPrompt: null,
+            lecturerId: isUuid(user?.id ?? '') ? user?.id : undefined,
+            rubric: rubricPayload,
+          })
+        }
         savedCount += 1
         successfulIds.add(question.tempId)
       } catch (saveError) {
@@ -799,7 +1133,9 @@ export function CreatePracticeQuestionForm({
 
     if (savedCount > 0) {
       setAiNotice(
-        `Đã lưu ${savedCount}/${selected.length} bản nháp câu hỏi AI vào kho luyện tập. Tiếp tục gửi duyệt tại Ngân hàng câu hỏi luyện tập.`,
+        isExamScope
+          ? `Đã lưu ${savedCount}/${selected.length} bản nháp câu hỏi AI vào kho đề thi thật. Tiếp tục gửi duyệt tại Ngân hàng câu hỏi.`
+          : `Đã lưu ${savedCount}/${selected.length} bản nháp câu hỏi AI vào kho luyện tập. Tiếp tục gửi duyệt tại Ngân hàng câu hỏi luyện tập.`,
       )
       setSavedGeneratedIds((current) => new Set([...current, ...successfulIds]))
       setSelectedGenerated(
@@ -813,7 +1149,14 @@ export function CreatePracticeQuestionForm({
     setIsSavingGenerated(false)
   }
 
-  const dialogBusy = isSaving || isSubmittingReview || isGenerating || isSavingGenerated || isUploadingImage
+  const dialogBusy =
+    isSaving ||
+    isSubmittingReview ||
+    isGenerating ||
+    isSavingGenerated ||
+    isUploadingImage ||
+    isUploadingAudio
+  const metaLoading = isLoadingClos || (isExamScope && isLoadingQuestionTypes)
   const flowName = mode === 'manual' ? 'Soạn câu hỏi thủ công' : 'Tạo bộ câu hỏi bằng AI'
   const stepNames = mode === 'manual' ? ['Nội dung', 'Barem và gửi duyệt'] : ['Thiết lập', 'Rà soát']
 
@@ -960,7 +1303,7 @@ export function CreatePracticeQuestionForm({
                 <button type="button" onClick={onClose} disabled={dialogBusy} className={cn(ds.outlineButton, 'enabled:hover:border-[#1C4D8D] enabled:hover:bg-[#E7F3FB]')}>
                   Hủy
                 </button>
-                <button type="submit" form="create-practice-manual-form" disabled={dialogBusy} className={cn(ds.primaryButton, 'border border-transparent enabled:hover:border-[#0F2854] enabled:hover:bg-[#0F2854]')}>
+                <button type="submit" form="create-practice-manual-form" disabled={dialogBusy || metaLoading} className={cn(ds.primaryButton, 'border border-transparent enabled:hover:border-[#0F2854] enabled:hover:bg-[#0F2854]')}>
                   {isSaving ? (
                     <LoaderCircle className="size-4 animate-spin motion-reduce:animate-none" />
                   ) : (
@@ -974,7 +1317,7 @@ export function CreatePracticeQuestionForm({
         </>
       ) : mode === 'ai' ? (
         step === 1 ? (
-          <button type="submit" form="create-practice-ai-form" disabled={dialogBusy} className={cn(ds.primaryButton, 'border border-transparent enabled:hover:border-[#0F2854] enabled:hover:bg-[#0F2854]')}>
+          <button type="submit" form="create-practice-ai-form" disabled={dialogBusy || metaLoading} className={cn(ds.primaryButton, 'border border-transparent enabled:hover:border-[#0F2854] enabled:hover:bg-[#0F2854]')}>
             {isGenerating ? 'Đang tạo…' : 'Tạo bộ câu hỏi'}
           </button>
         ) : (
@@ -991,7 +1334,7 @@ export function CreatePracticeQuestionForm({
     <>
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <Link
-          to="/question-bank"
+          to={ROUTE_PATHS.lecturer.questionBank}
           className="inline-flex min-h-10 w-fit items-center gap-1.5 text-sm font-bold text-[#1C4D8D] transition duration-200 hover:-translate-y-0.5 hover:text-[#0F2854] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] motion-reduce:transform-none"
         >
           <ArrowLeft className="size-4" aria-hidden="true" />
@@ -1043,6 +1386,105 @@ export function CreatePracticeQuestionForm({
             />
             <FieldError message={mode === 'manual' ? manualErrors.courseId : aiErrors.courseId} />
           </div>
+          <div className="min-w-0 sm:col-span-full">
+            <span className={fieldLabelClass(false)}>Kho lưu câu hỏi</span>
+            <FilterDropMenu
+              label="Kho lưu câu hỏi"
+              value={isExamScope ? 'exam' : 'practice'}
+              onChange={(value) => {
+                const nextScope = (value === 'exam' ? 'exam' : 'practice') as UsageScope
+                setUsageScope(nextScope)
+                if (nextScope === 'practice') {
+                  setSelectedQuestionTypeId('')
+                  setAudioObjectKey(null)
+                  setAudioPreviewUrl(null)
+                  setSubItems([])
+                  setSubItemErrors({})
+                  setMinWordsInput('')
+                  setMaxWordsInput('')
+                  clearManualError('questionTypeId', 'items', 'authoringConfig')
+                  setAiErrors((current) => ({ ...current, questionTypeId: undefined }))
+                }
+              }}
+              options={[
+                { value: 'practice', label: 'Kho Luyện tập & Thi thử (MF-01/02/05)' },
+                ...(!isDepartmentHead ? [{ value: 'exam', label: 'Kho Đề thi thật (MF-04 — bắt buộc chọn Loại câu hỏi)' }] : []),
+              ]}
+              disabled={dialogBusy || Boolean(editingGeneratedTempId)}
+              className="mt-1.5 w-full"
+              menuMinWidth={0}
+            />
+          </div>
+          {isExamScope && (
+            <div className="min-w-0 sm:col-span-full">
+              <span
+                className={fieldLabelClass(
+                  Boolean(
+                    mode === 'manual' ? manualErrors.questionTypeId : aiErrors.questionTypeId,
+                  ),
+                )}
+              >
+                Loại câu hỏi thi thật <span className="text-[#c2415b]">*</span>
+              </span>
+              <FilterDropMenu
+                label="Chọn Loại câu hỏi thi thật"
+                value={selectedQuestionTypeId}
+                onChange={(value) => {
+                  setSelectedQuestionTypeId(value)
+                  const nextQt = availableQuestionTypes.find((qt) => qt.id === value)
+                  const nextArchetype = normalizeQuestionArchetype(nextQt?.archetypeCode)
+                  const nextSupportsAudio = nextArchetype === 'STIMULUS_MULTI_ORAL'
+                  const nextSupportsSubItems =
+                    nextArchetype === 'STIMULUS_MULTI_ORAL' ||
+                    nextArchetype === 'AUDIO_PROMPT_ORAL'
+                  const nextSupportsWriting = nextArchetype === 'TEXT_WRITING'
+
+                  if (!nextSupportsAudio) {
+                    setAudioObjectKey(null)
+                    setAudioPreviewUrl(null)
+                  }
+                  if (nextSupportsSubItems) {
+                    setSubItems((current) =>
+                      current.length > 0 ? current : createEmptySubItems(1),
+                    )
+                  } else {
+                    setSubItems([])
+                  }
+                  if (!nextSupportsWriting) {
+                    setMinWordsInput('')
+                    setMaxWordsInput('')
+                  }
+                  setSubItemErrors({})
+                  clearManualError('questionTypeId', 'items', 'authoringConfig')
+                  setAiErrors((current) => ({ ...current, questionTypeId: undefined }))
+                }}
+                options={questionTypeOptions}
+                menuMinWidth={0}
+                wrapOptions
+                disabled={dialogBusy || isLoadingQuestionTypes}
+                invalid={Boolean(
+                  mode === 'manual' ? manualErrors.questionTypeId : aiErrors.questionTypeId,
+                )}
+                emptyText={questionTypeStatus}
+                className="mt-1.5 w-full"
+              />
+              {!selectedArchetypeMeta.isSimpleStandard && selectedQuestionType && (
+                <p className="mt-1.5 text-xs text-[#1E3A5F]">
+                  Kiểu tương tác:{' '}
+                  <span className="font-semibold text-[#1C4D8D]">
+                    {selectedArchetypeMeta.label}
+                  </span>{' '}
+                  · {selectedArchetypeMeta.description}
+                </p>
+              )}
+              <FieldError
+                message={
+                  (mode === 'manual' ? manualErrors.questionTypeId : aiErrors.questionTypeId) ||
+                  questionTypeLoadError
+                }
+              />
+            </div>
+          )}
           {mode === 'manual' && (
             <>
               <div className="block">
@@ -1069,7 +1511,7 @@ export function CreatePracticeQuestionForm({
                   options={cloOptions}
                   menuMinWidth={0}
                   wrapOptions
-                  disabled={dialogBusy}
+                  disabled={dialogBusy || isLoadingClos}
                   invalid={Boolean(manualErrors.cloId)}
                   emptyText={cloStatus}
                   className="mt-1.5 w-full"
@@ -1103,7 +1545,9 @@ export function CreatePracticeQuestionForm({
         {!isDialog && (
           <p className="mt-2 flex items-start gap-1.5 text-xs leading-relaxed text-[#1E3A5F]">
             <CircleHelp className="mt-0.5 size-3.5 shrink-0 text-[#1C4D8D]" aria-hidden="true" />
-            Chọn môn học được phân công. Câu hỏi sẽ được lưu ở dạng bản nháp trong kho luyện tập.
+            {isExamScope
+              ? 'Chọn môn học được phân công và Loại câu hỏi thi thật. Câu hỏi sẽ được lưu ở dạng bản nháp trong kho đề thi thật.'
+              : 'Chọn môn học được phân công. Câu hỏi sẽ được lưu ở dạng bản nháp trong kho luyện tập.'}
           </p>
         )}
       </section>}
@@ -1141,7 +1585,12 @@ export function CreatePracticeQuestionForm({
                 </div>
               </details>
             )}
-            {step === 1 && <section className={cn('rounded-2xl border border-[#9EB7D2] bg-white p-3 sm:p-4', ds.panelShadow)}>
+            {step === 1 && (
+              <section
+                ref={pasteScopeRef}
+                onPaste={handleImagePaste}
+                className={cn('rounded-2xl border border-[#9EB7D2] bg-white p-3 sm:p-4', ds.panelShadow)}
+              >
               <div
                 className={cn(
                   'grid gap-3',
@@ -1172,7 +1621,7 @@ export function CreatePracticeQuestionForm({
                   Nội dung câu hỏi
                 </span>
                 <textarea
-                  rows={2}
+                  rows={4}
                   value={content}
                   onChange={(event) => {
                     setContent(event.target.value)
@@ -1181,7 +1630,7 @@ export function CreatePracticeQuestionForm({
                   placeholder="Viết đầy đủ yêu cầu mà sinh viên cần trình bày..."
                   aria-invalid={Boolean(manualErrors.content)}
                   className={cn(
-                    'mt-1.5 min-h-[calc(2lh+1.25rem+2px)] w-full min-w-0 max-w-full resize-y [field-sizing:content] rounded-xl border border-[#4988C4] bg-white px-3 py-2.5 text-sm leading-relaxed text-[#0F2854] placeholder:text-[#27476E] transition outline-none focus:border-[#4988C4] focus:ring-2 focus:ring-[#4988C4]/30',
+                    'mt-1.5 min-h-28 w-full min-w-0 max-w-full resize-y [field-sizing:content] rounded-xl border border-[#4988C4] bg-white px-3 py-2.5 text-sm leading-relaxed text-[#0F2854] placeholder:text-[#27476E] transition outline-none focus:border-[#4988C4] focus:ring-2 focus:ring-[#4988C4]/30',
                     manualErrors.content && fieldInvalidClass,
                   )}
                 />
@@ -1197,25 +1646,28 @@ export function CreatePracticeQuestionForm({
                     accept="image/png,image/jpeg,image/webp"
                     className="hidden"
                   />
-                  {imageUrl && (
-                    <div className="relative w-full">
-                      <img
-                        src={imageUrl}
-                        alt={imageDescription || 'Ảnh đính kèm'}
-                        className="h-auto w-full rounded-lg border border-slate-200 object-contain"
-                      />
-                      <button
-                        type="button"
-                        aria-label="Xóa ảnh đính kèm"
-                        title="Xóa ảnh đính kèm"
-                        onClick={handleRemoveImage}
-                        disabled={isUploadingImage}
-                        className="absolute top-2 right-2 grid size-7 place-items-center rounded-full border border-rose-500 bg-red-50 text-red-700 enabled:hover:border-red-500 enabled:hover:bg-red-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] disabled:opacity-50"
-                      >
-                        <X className="size-3.5" aria-hidden="true" />
-                      </button>
-                    </div>
-                  )}
+                  {(() => {
+                    const safePreviewImageUrl = resolvePublicAssetUrl(imageUrl)
+                    return safePreviewImageUrl ? (
+                      <div className="relative w-full">
+                        <img
+                          src={safePreviewImageUrl}
+                          alt={imageDescription || 'Ảnh đính kèm'}
+                          className="h-auto w-full rounded-lg border border-slate-200 object-contain"
+                        />
+                        <button
+                          type="button"
+                          aria-label="Xóa ảnh đính kèm"
+                          title="Xóa ảnh đính kèm"
+                          onClick={handleRemoveImage}
+                          disabled={isUploadingImage}
+                          className="absolute top-2 right-2 grid size-7 place-items-center rounded-full border border-rose-500 bg-red-50 text-red-700 enabled:hover:border-red-500 enabled:hover:bg-red-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] disabled:opacity-50"
+                        >
+                          <X className="size-3.5" aria-hidden="true" />
+                        </button>
+                      </div>
+                    ) : null
+                  })()}
                   <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
@@ -1251,7 +1703,9 @@ export function CreatePracticeQuestionForm({
                         )}
                       />
                     ) : (
-                      <span className="text-xs text-[#1E3A5F]">PNG, JPG, WebP · tối đa 5 MB</span>
+                      <span className="text-xs text-[#1E3A5F]">
+                        PNG, JPG, WebP · tối đa 5 MB · Dán ảnh bằng Ctrl+V
+                      </span>
                     )}
                   </div>
                   <FieldError message={manualErrors.imageUrl || manualErrors.imageDescription} />
@@ -1274,6 +1728,107 @@ export function CreatePracticeQuestionForm({
                 </div>
               )}
 
+              {showAudioField && (
+                <div className="mt-3">
+                  <QuestionAudioStimulusField
+                    courseId={courseId || undefined}
+                    audioObjectKey={audioObjectKey}
+                    initialPreviewUrl={audioPreviewUrl}
+                    disabled={dialogBusy}
+                    onUploading={setIsUploadingAudio}
+                    onChange={({ audioObjectKey: nextKey, previewUrl }) => {
+                      setAudioObjectKey(nextKey)
+                      setAudioPreviewUrl(previewUrl ?? null)
+                    }}
+                  />
+                </div>
+              )}
+
+              {showSubItemsEditor && (
+                <div className="mt-3">
+                  <QuestionSubItemsEditor
+                    items={subItems}
+                    minItems={requiresSubItems ? 1 : 0}
+                    maxItems={20}
+                    disabled={dialogBusy}
+                    errors={{
+                      ...(manualErrors.items ? { items: manualErrors.items } : {}),
+                      ...subItemErrors,
+                    }}
+                    onChange={(nextItems) => {
+                      setSubItems(nextItems)
+                      setSubItemErrors({})
+                      clearManualError('items')
+                    }}
+                  />
+                </div>
+              )}
+
+              {showWritingConfig && (
+                <div className="mt-3 space-y-2 rounded-xl border border-[#9EB7D2] bg-[#F8FBFE] p-3">
+                  <p className={fieldLabelClass(Boolean(manualErrors.authoringConfig))}>
+                    Giới hạn số từ bài viết (tùy chọn)
+                  </p>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <label className="block min-w-0">
+                      <span className="text-xs font-semibold text-[#1E3A5F]">
+                        Số từ tối thiểu (minWords)
+                      </span>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        pattern="[0-9]*"
+                        value={minWordsInput}
+                        disabled={dialogBusy}
+                        aria-label="Số từ tối thiểu"
+                        placeholder="Ví dụ: 150"
+                        onKeyDown={(event) => {
+                          if (BLOCKED_INTEGER_KEYS.has(event.key)) event.preventDefault()
+                        }}
+                        onChange={(event) => {
+                          const nextRaw = event.target.value.trim()
+                          if (!NON_NEGATIVE_INT_PATTERN.test(nextRaw)) return
+                          setMinWordsInput(nextRaw)
+                          clearManualError('authoringConfig')
+                        }}
+                        className={cn(
+                          'mt-1 min-h-9 w-full rounded-xl border border-[#4988C4] bg-white px-3 text-xs text-[#0F2854] outline-none focus:ring-2 focus:ring-[#4988C4]/30',
+                          manualErrors.authoringConfig && fieldInvalidClass,
+                        )}
+                      />
+                    </label>
+                    <label className="block min-w-0">
+                      <span className="text-xs font-semibold text-[#1E3A5F]">
+                        Số từ tối đa (maxWords)
+                      </span>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        pattern="[0-9]*"
+                        value={maxWordsInput}
+                        disabled={dialogBusy}
+                        aria-label="Số từ tối đa"
+                        placeholder="Ví dụ: 300"
+                        onKeyDown={(event) => {
+                          if (BLOCKED_INTEGER_KEYS.has(event.key)) event.preventDefault()
+                        }}
+                        onChange={(event) => {
+                          const nextRaw = event.target.value.trim()
+                          if (!NON_NEGATIVE_INT_PATTERN.test(nextRaw)) return
+                          setMaxWordsInput(nextRaw)
+                          clearManualError('authoringConfig')
+                        }}
+                        className={cn(
+                          'mt-1 min-h-9 w-full rounded-xl border border-[#4988C4] bg-white px-3 text-xs text-[#0F2854] outline-none focus:ring-2 focus:ring-[#4988C4]/30',
+                          manualErrors.authoringConfig && fieldInvalidClass,
+                        )}
+                      />
+                    </label>
+                  </div>
+                  <FieldError message={manualErrors.authoringConfig} />
+                </div>
+              )}
+
               <label className="mt-3 block">
                 <span
                   className={cn(
@@ -1292,7 +1847,7 @@ export function CreatePracticeQuestionForm({
                   </span>
                 </span>
                 <textarea
-                  rows={2}
+                  rows={4}
                   value={sampleAnswer}
                   onChange={(event) => {
                     setSampleAnswer(event.target.value)
@@ -1301,7 +1856,7 @@ export function CreatePracticeQuestionForm({
                   placeholder="Câu trả lời chuẩn mực dùng làm mốc chấm..."
                   aria-invalid={Boolean(manualErrors.sampleAnswer)}
                   className={cn(
-                    'mt-1.5 min-h-[calc(2lh+1.25rem+2px)] w-full min-w-0 max-w-full resize-y [field-sizing:content] rounded-xl border border-[#4988C4] bg-white px-3 py-2.5 text-sm leading-relaxed text-[#0F2854] placeholder:text-[#27476E] transition outline-none focus:border-[#4988C4] focus:ring-2 focus:ring-[#4988C4]/30',
+                    'mt-1.5 min-h-28 w-full min-w-0 max-w-full resize-y [field-sizing:content] rounded-xl border border-[#4988C4] bg-white px-3 py-2.5 text-sm leading-relaxed text-[#0F2854] placeholder:text-[#27476E] transition outline-none focus:border-[#4988C4] focus:ring-2 focus:ring-[#4988C4]/30',
                     manualErrors.sampleAnswer && fieldInvalidClass,
                   )}
                 />
@@ -1321,28 +1876,56 @@ export function CreatePracticeQuestionForm({
                 />
               </details>
 
-            </section>}
+            </section>
+            )}
 
-            {step === 2 && <section className={cn('rounded-2xl border-2 bg-white p-3 sm:p-4', rubricIsValid ? 'border-[#8bd6bd]' : 'border-[#e46a74]', ds.panelShadow)}>
+            {step === 2 && (() => {
+              const rubricDiff = Number((totalRubricScore - 10).toFixed(2))
+              const rubricDeltaLabel =
+                rubricDiff > 0
+                  ? `Dư ${rubricDiff.toFixed(2)} đ`
+                  : `Thiếu ${Math.abs(rubricDiff).toFixed(2)} đ`
+              const allCriteriaScoresValid = criteria.every(
+                (c) => Number.isFinite(c.maxScore) && c.maxScore >= 0.01 && c.maxScore <= 10,
+              )
+              const rubricHealthy = rubricIsValid && allCriteriaScoresValid
+              return (
+            <section className={cn('rounded-2xl border-2 bg-white p-3 sm:p-4', rubricHealthy ? 'border-[#8bd6bd]' : 'border-[#c2415b]', ds.panelShadow)}>
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <div className="flex items-center gap-3">
                   <div>
                     <h2 className="text-sm font-bold text-[#0F2854] sm:text-base">Tiêu chí chấm điểm</h2>
                     <p className="mt-0.5 text-xs text-[#1E3A5F]">
-                      Tối thiểu hai tiêu chí, tổng điểm bằng chính xác 10.0.
+                      Tối thiểu hai tiêu chí, tổng điểm bằng chính xác 10.00.
                     </p>
                   </div>
                 </div>
-                <div className="flex shrink-0 items-center gap-2 whitespace-nowrap">
+                <div className="flex shrink-0 flex-wrap items-center gap-2 whitespace-nowrap">
                   <span
                     className={cn(
-                      'inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-bold tabular-nums',
-                      rubricIsValid ? 'bg-[#eaf9f4] text-[#14765c]' : 'bg-[#fff0f1] text-[#ae3945]',
+                      'inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-bold tabular-nums',
+                      rubricHealthy
+                        ? 'border-[#8bd6bd] bg-[#eaf9f4] text-[#14765c]'
+                        : 'border-[#c2415b] bg-[#fff0f1] text-[#9f1239]',
                     )}
                   >
-                    {rubricIsValid && <Check className="size-3" aria-hidden="true" />}
-                    {totalRubricScore.toFixed(1)} / 10 điểm
+                    {rubricHealthy ? (
+                      <Check className="size-3" aria-hidden="true" />
+                    ) : (
+                      <AlertCircle className="size-3" aria-hidden="true" />
+                    )}
+                    {totalRubricScore.toFixed(2)} / 10.00 điểm
+                    {!rubricIsValid && ` · ${rubricDeltaLabel}`}
                   </span>
+                  {!rubricHealthy && criteria.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={distributeRubricEvenly}
+                      className="inline-flex min-h-9 items-center justify-center rounded-xl border border-[#c2415b] bg-[#fff1f3] px-3 text-xs font-bold text-[#9f1239] transition-colors hover:bg-[#fdecec]"
+                    >
+                      Chia đều 10.00 đ
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={addCriterion}
@@ -1353,6 +1936,27 @@ export function CreatePracticeQuestionForm({
                   </button>
                 </div>
               </div>
+
+              {!rubricHealthy && (
+                <div className="mt-3 flex items-start gap-2 rounded-xl border border-[#c2415b] bg-[#fff1f3] px-3.5 py-2.5 text-xs font-semibold text-[#9f1239]">
+                  <AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+                  <span>
+                    {!rubricIsValid ? (
+                      <>
+                        Tổng điểm các tiêu chí đang lệch (<strong>{rubricDeltaLabel}</strong>). Hãy
+                        điều chỉnh các ô <strong>Điểm</strong> được đánh dấu đỏ bên dưới hoặc bấm{' '}
+                        <strong>Chia đều 10.00 đ</strong>.
+                      </>
+                    ) : (
+                      <>
+                        Có tiêu chí đang có điểm không hợp lệ (cần từ 0.01 đến 10.00). Hãy chỉnh ô{' '}
+                        <strong>Điểm</strong> được đánh dấu đỏ hoặc bấm{' '}
+                        <strong>Chia đều 10.00 đ</strong>.
+                      </>
+                    )}
+                  </span>
+                </div>
+              )}
 
               <div className="mt-3 grid gap-3 sm:grid-cols-2">
                 <label className="block">
@@ -1385,14 +1989,45 @@ export function CreatePracticeQuestionForm({
               </div>
 
               <div className="mt-3 space-y-3">
-                {criteria.map((criterion, index) => (
+                {criteria.map((criterion, index) => {
+                  const scoreInvalid =
+                    Boolean(criterionErrors[criterion.localId]?.score) ||
+                    !Number.isFinite(criterion.maxScore) ||
+                    criterion.maxScore < 0.01 ||
+                    criterion.maxScore > 10 ||
+                    !rubricIsValid
+                  return (
                   <div key={criterion.localId} className="relative">
                     <details
-                      open={criterionErrors[criterion.localId] ? true : undefined}
-                      className="min-w-0 rounded-2xl border border-[#9EB7D2] bg-white p-3.5"
+                      open={
+                        Boolean(criterionErrors[criterion.localId]) ||
+                        !rubricIsValid ||
+                        !collapsedCriteriaIds[criterion.localId]
+                      }
+                      onToggle={(event) => {
+                        const isOpen = (event.currentTarget as HTMLDetailsElement).open
+                        setCollapsedCriteriaIds((current) => {
+                          const nextCollapsed = !isOpen
+                          if (Boolean(current[criterion.localId]) === nextCollapsed) return current
+                          return { ...current, [criterion.localId]: nextCollapsed }
+                        })
+                      }}
+                      className={cn(
+                        'min-w-0 rounded-2xl border bg-white p-3.5',
+                        scoreInvalid ? 'border-[#e58fa1] bg-[#fffafa]' : 'border-[#9EB7D2]',
+                      )}
                     >
                       <summary className="cursor-pointer rounded-lg py-1 pr-10 wrap-anywhere text-sm font-semibold text-[#0F2854]">
-                        {criterion.criterionName || `Tiêu chí ${index + 1}`} · {criterion.maxScore} điểm
+                        {criterion.criterionName || `Tiêu chí ${index + 1}`} ·{' '}
+                        <span
+                          className={cn(
+                            'tabular-nums',
+                            scoreInvalid &&
+                              'rounded border border-[#c2415b] bg-[#fff1f3] px-1.5 py-0.5 font-extrabold text-[#9f1239]',
+                          )}
+                        >
+                          {Number.isFinite(criterion.maxScore) ? criterion.maxScore : '—'} điểm
+                        </span>
                       </summary>
                       <div className="grid grid-cols-1 gap-3 sm:grid-cols-[minmax(0,1fr)_100px]">
                         <label className="block min-w-0">
@@ -1415,7 +2050,7 @@ export function CreatePracticeQuestionForm({
                           <FieldError message={criterionErrors[criterion.localId]?.name} />
                         </label>
                         <label className="block">
-                          <span className={fieldLabelClass(Boolean(criterionErrors[criterion.localId]?.score))}>
+                          <span className={fieldLabelClass(scoreInvalid)}>
                             Điểm
                           </span>
                           <input
@@ -1423,18 +2058,16 @@ export function CreatePracticeQuestionForm({
                             min="0.01"
                             max="10"
                             step="0.01"
-                            value={criterion.maxScore}
+                            value={criterion.maxScoreInput}
                             onChange={(event) =>
-                              updateCriterion(
-                                criterion.localId,
-                                'maxScore',
-                                Number(event.target.value),
-                              )
+                              updateCriterionScore(criterion.localId, event.target.value)
                             }
-                            aria-invalid={Boolean(criterionErrors[criterion.localId]?.score)}
+                            aria-invalid={scoreInvalid}
                             className={cn(
-                              'mt-1 min-h-10 w-full min-w-0 max-w-full rounded-xl border border-[#4988C4] bg-white px-2 text-center font-mono text-sm font-black text-[#0F2854] outline-none focus:border-[#4988C4] focus:ring-2 focus:ring-[#4988C4]/30',
-                              criterionErrors[criterion.localId]?.score && fieldInvalidClass,
+                              'mt-1 min-h-10 w-full min-w-0 max-w-full rounded-xl border px-2 text-center font-mono text-sm font-black outline-none',
+                              scoreInvalid
+                                ? 'border-[#c2415b] bg-[#fff1f3] text-[#9f1239] ring-2 ring-[#f3bdc9] focus:border-[#be123c]'
+                                : 'border-[#4988C4] bg-white text-[#0F2854] focus:border-[#4988C4] focus:ring-2 focus:ring-[#4988C4]/30',
                             )}
                           />
                           <FieldError message={criterionErrors[criterion.localId]?.score} />
@@ -1463,11 +2096,14 @@ export function CreatePracticeQuestionForm({
                       <Trash2 className="size-4" />
                     </button>
                   </div>
-                ))}
+                  )
+                })}
                 <FieldError message={manualErrors.criteria} />
                 <FieldError message={manualErrors.rubricTotal} />
               </div>
-            </section>}
+            </section>
+              )
+            })()}
           </div>
 
           {step === 2 && !isDialog && <aside
@@ -1523,10 +2159,10 @@ export function CreatePracticeQuestionForm({
                         {isSubmittingReview ? 'Đang gửi duyệt...' : 'Gửi Trưởng Bộ môn duyệt'}
                       </button>
                       <Link
-                        to="/question-bank"
+                        to={ROUTE_PATHS.lecturer.questionBank}
                         className="inline-flex min-h-10 w-full items-center justify-center gap-2 rounded-xl border border-[#4988C4] bg-white px-4 text-xs font-bold text-[#1C4D8D] transition duration-200 hover:-translate-y-0.5 hover:border-[#1C4D8D] hover:bg-[#E7F3FB] hover:shadow-[0_8px_16px_rgba(15,40,84,0.14)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] motion-reduce:transform-none"
                       >
-                        Đến ngân hàng luyện tập
+                        {isExamScope ? 'Đến ngân hàng câu hỏi' : 'Đến ngân hàng luyện tập'}
                         <ChevronRight className="size-3.5" />
                       </Link>
                       <button
@@ -1542,14 +2178,15 @@ export function CreatePracticeQuestionForm({
                 </div>
 
                 <p className="rounded-xl border border-[#9EB7D2] bg-[#4988C4]/16 p-3 text-xs leading-relaxed text-[#1E3A5F]">
-                  Câu hỏi sẽ được lưu ở dạng bản nháp trong kho luyện tập. Sau khi lưu, nhấn
-                  “Gửi Trưởng Bộ môn duyệt” hoặc chọn nhiều bản nháp tại Ngân hàng câu hỏi luyện tập.
+                  {isExamScope
+                    ? 'Câu hỏi sẽ được lưu ở dạng bản nháp trong kho đề thi thật. Sau khi lưu, nhấn “Gửi Trưởng Bộ môn duyệt” hoặc chọn nhiều bản nháp tại Ngân hàng câu hỏi.'
+                    : 'Câu hỏi sẽ được lưu ở dạng bản nháp trong kho luyện tập. Sau khi lưu, nhấn “Gửi Trưởng Bộ môn duyệt” hoặc chọn nhiều bản nháp tại Ngân hàng câu hỏi luyện tập.'}
                 </p>
               </>
             )}
           </aside>}
           {step === 1 && !isDialog && (
-            <button type="submit" disabled={dialogBusy} className={cn(ds.primaryButton, 'justify-self-start border border-transparent enabled:hover:border-[#0F2854] enabled:hover:bg-[#0F2854]')}>
+            <button type="submit" disabled={dialogBusy || metaLoading} className={cn(ds.primaryButton, 'justify-self-start border border-transparent enabled:hover:border-[#0F2854] enabled:hover:bg-[#0F2854]')}>
               Tiếp tục
               <ChevronRight className="size-4" />
             </button>
@@ -1580,7 +2217,7 @@ export function CreatePracticeQuestionForm({
                       : [...selectedCloIds, value])
                     clearAiError('clo')
                   }}
-                  disabled={isGenerating}
+                  disabled={isGenerating || isLoadingClos}
                   invalid={Boolean(aiErrors.clo)}
                   emptyText={cloStatus}
                   className="mt-1.5 w-full"
@@ -1625,9 +2262,9 @@ export function CreatePracticeQuestionForm({
                 </div>
                 <div className="mt-2 grid w-full grid-cols-3 gap-x-3 sm:gap-x-8">
                   {[
-                    { label: 'Dễ', value: easyCount, setValue: setEasyCount },
-                    { label: 'Trung bình', value: mediumCount, setValue: setMediumCount },
-                    { label: 'Khó', value: hardCount, setValue: setHardCount },
+                    { label: 'Dễ', value: easyCountInput, setValue: setEasyCountInput },
+                    { label: 'Trung bình', value: mediumCountInput, setValue: setMediumCountInput },
+                    { label: 'Khó', value: hardCountInput, setValue: setHardCountInput },
                   ].map(({ label, value, setValue }) => (
                     <label key={label} className="grid min-w-0 grid-cols-[minmax(0,max-content)_auto] items-center gap-1.5 first:justify-self-start last:justify-self-end nth-2:justify-self-center">
                       <span aria-hidden="true" className="invisible col-start-1 row-start-1 text-sm font-bold">Trung bình:</span>
@@ -1638,7 +2275,7 @@ export function CreatePracticeQuestionForm({
                         max={10}
                         value={value}
                         onChange={(event) => {
-                          setValue(Number(event.target.value))
+                          setValue(event.target.value)
                           clearAiError('numberOfQuestions')
                         }}
                         aria-invalid={Boolean(aiErrors.numberOfQuestions)}
@@ -1660,7 +2297,7 @@ export function CreatePracticeQuestionForm({
             >
               <button
                 type="submit"
-                disabled={isGenerating}
+                disabled={isGenerating || metaLoading}
                 className="inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#1C4D8D] px-4 text-sm font-bold text-white shadow-[0_10px_24px_rgba(28,77,141,0.28)] transition hover:-translate-y-0.5 hover:bg-[#0F2854] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] disabled:cursor-not-allowed disabled:opacity-60 border border-transparent enabled:hover:border-[#1C4D8D]"
               >
                 {isGenerating ? (
@@ -1851,7 +2488,7 @@ export function CreatePracticeQuestionForm({
                 hàng đề để gửi Trưởng Bộ môn thẩm định.
                 {!isDialog && (
                   <Link
-                    to="/question-bank"
+                    to={ROUTE_PATHS.lecturer.questionBank}
                     className="ml-auto inline-flex shrink-0 items-center gap-1 font-bold text-[#1C4D8D] hover:underline"
                   >
                     Đến ngân hàng đề
@@ -1870,13 +2507,13 @@ export function CreatePracticeQuestionForm({
     return (
       <FormDialog
         titleId="create-practice-question-title"
-        eyebrow="Câu hỏi luyện tập"
+        eyebrow={isExamScope ? 'Câu hỏi thi thật' : 'Câu hỏi luyện tập'}
         title={mode ? flowName : 'Chọn cách tạo câu hỏi'}
         icon={Sparkles}
         onClose={() => onClose?.()}
         busy={dialogBusy}
-        size="md"
-        maxHeight="max-h-[min(94dvh,800px)]"
+        size={mode ? '3xl' : 'lg'}
+        maxHeight="max-h-[min(94dvh,920px)]"
         beforeBody={progress}
         footer={mode ? dialogFooter : undefined}
       >
@@ -1895,10 +2532,12 @@ export function CreatePracticeQuestionForm({
 
 export function CreatePracticeQuestionDialog({
   open,
+  initialUsageScope,
   onClose,
   onCreated,
 }: {
   open: boolean
+  initialUsageScope?: UsageScope
   onClose: () => void
   onCreated?: (questionId?: string) => void
 }) {
@@ -1906,17 +2545,18 @@ export function CreatePracticeQuestionDialog({
   return (
     <CreatePracticeQuestionForm
       presentation="dialog"
+      initialUsageScope={initialUsageScope}
       onClose={onClose}
       onCreated={onCreated}
     />
   )
 }
 
-/** Route `/question-bank/create` chuyển về ngân hàng và mở popup tạo câu hỏi. */
+/** Route `/lecturer/question-bank/create` chuyển về ngân hàng và mở popup tạo câu hỏi. */
 export function CreateQuestionPage() {
   const navigate = useNavigate()
   useEffect(() => {
-    navigate('/question-bank', { replace: true, state: { openCreate: true } })
+    navigate(ROUTE_PATHS.lecturer.questionBank, { replace: true, state: { openCreate: true } })
   }, [navigate])
   return null
 }

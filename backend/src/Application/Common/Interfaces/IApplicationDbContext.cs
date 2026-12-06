@@ -1,11 +1,12 @@
 using Microsoft.EntityFrameworkCore;
 using OralExamination.Domain.Entities;
+using OralExamination.Domain.Enums;
 
 namespace OralExamination.Application.Common.Interfaces;
 
 /// <summary>
 /// Abstraction interface cho DbContext phục vụ nguyên lý Dependency Inversion trong Clean Architecture.
-/// Định nghĩa đủ 33 DbSets và SaveChangesAsync cho tầng Application.
+/// Định nghĩa đủ 52 DbSets và SaveChangesAsync cho tầng Application.
 /// </summary>
 public interface IApplicationDbContext
 {
@@ -25,17 +26,21 @@ public interface IApplicationDbContext
     DbSet<RubricCriterion> RubricCriteria { get; }
     DbSet<PracticeQuestion> PracticeQuestions { get; }
     DbSet<ExamQuestion> ExamQuestions { get; }
+    DbSet<ExamQuestionItem> ExamQuestionItems { get; }
     DbSet<PracticeSession> PracticeSessions { get; }
     DbSet<PracticeAnswer> PracticeAnswers { get; }
     DbSet<AiEvaluation> AiEvaluations { get; }
     DbSet<AiEvaluationDetail> AiEvaluationDetails { get; }
     DbSet<ExamStructure> ExamStructures { get; }
-    DbSet<ExamPreparation> ExamPreparations { get; }
+    DbSet<CourseQuestionType> CourseQuestionTypes { get; }
+    DbSet<ExamStructureSection> ExamStructureSections { get; }
+    DbSet<ExamStructureSlot> ExamStructureSlots { get; }
     DbSet<ExamAuthoringAssignment> ExamAuthoringAssignments { get; }
-    DbSet<ExamStructureClo> ExamStructureClos { get; }
-    DbSet<ExamSetRevision> ExamSetRevisions { get; }
     DbSet<ExamSet> ExamSets { get; }
     DbSet<ExamSetQuestion> ExamSetQuestions { get; }
+    DbSet<OfficialExamSessionSet> OfficialExamSessionSets { get; }
+    DbSet<TicketSectionState> TicketSectionStates { get; }
+    DbSet<TicketSlotState> TicketSlotStates { get; }
     DbSet<MockExamQuota> MockExamQuotas { get; }
     DbSet<MockExamSession> MockExamSessions { get; }
     DbSet<MockExamAnswer> MockExamAnswers { get; }
@@ -45,6 +50,8 @@ public interface IApplicationDbContext
     DbSet<StudentExamTicket> StudentExamTickets { get; }
     DbSet<ExamQuestionSubmission> ExamQuestionSubmissions { get; }
     DbSet<ExamAntiCheatLog> ExamAntiCheatLogs { get; }
+    DbSet<KioskEmergencyExitChallenge> KioskEmergencyExitChallenges =>
+        throw new NotSupportedException("This context does not expose kiosk emergency exit challenges.");
     DbSet<LecturerAudit> LecturerAudits { get; }
     DbSet<LecturerAuditDetail> LecturerAuditDetails { get; }
     DbSet<AppealRequest> AppealRequests { get; }
@@ -93,6 +100,10 @@ public interface IApplicationDbContext
     Task<T> ExecuteBulkExamTicketImportAsync<T>(Guid shiftId, Func<CancellationToken, Task<T>> import, CancellationToken cancellationToken = default);
     /// <summary>Serialize batch creation of official exam sessions within a semester.</summary>
     Task<T> ExecuteOfficialSemesterBatchAsync<T>(Guid semesterId, Func<CancellationToken, Task<T>> action, CancellationToken cancellationToken = default);
+    /// <summary>Sharded lock per course for Blueprint versioning, Question Types, ExamSet authoring/approval (FPT-Scale).</summary>
+    Task<T> ExecuteCourseBlueprintLockAsync<T>(Guid courseId, Func<CancellationToken, Task<T>> action, CancellationToken cancellationToken = default);
+    /// <summary>Sharded lock per (course, semester) for multi-semester ExamSet handover/revocation (FPT-Scale).</summary>
+    Task<T> ExecuteCourseSemesterHandoverLockAsync<T>(Guid courseId, Guid semesterId, Func<CancellationToken, Task<T>> action, CancellationToken cancellationToken = default);
     /// <summary>Serialize batch creation of official exam shifts to prevent room/proctor/examiner time-overlap races.</summary>
     Task<T> ExecuteOfficialShiftScheduleBatchAsync<T>(Func<CancellationToken, Task<T>> action, CancellationToken cancellationToken = default);
     /// <summary>Serialize candidate roster import/removal for one official exam session.</summary>
@@ -132,6 +143,111 @@ public interface IApplicationDbContext
         await SaveChangesAsync(cancellationToken);
         return unread.Count;
     }
+
+    /// <summary>
+    /// Tải toàn bộ ngữ cảnh đọc cho hot-path nộp bài MF-05 trong 1 truy vấn duy nhất (có override EF.CompileAsyncQuery tại OralExamDbContext).
+    /// </summary>
+    Task<InClassSubmissionSnapshot?> LoadInClassSubmissionSnapshotAsync(
+        Guid shiftId,
+        Guid studentId,
+        Guid questionId,
+        int followUpIndex,
+        CancellationToken cancellationToken = default) =>
+        InClassExamShifts
+            .Where(s => s.Id == shiftId)
+            .Select(s => new InClassSubmissionSnapshot
+            {
+                ShiftId = s.Id,
+                Status = s.Status,
+                IsLocked = s.IsLocked,
+                EndTime = s.EndTime,
+                ExamDurationMinutes = s.ExamDurationMinutes,
+                HasFollowUp = s.HasFollowUp,
+                MaxFollowUpQuestions = s.MaxFollowUpQuestions,
+                UpdatedAt = s.UpdatedAt,
+                ClassIsOperational = s.Class != null
+                    && s.Class.IsActive
+                    && s.Class.Course != null
+                    && s.Class.Course.IsActive
+                    && (s.Class.CourseOffering == null || s.Class.CourseOffering.IsEnabled),
+                Participant = InClassShiftParticipants
+                    .FirstOrDefault(p => p.ShiftId == s.Id && p.StudentId == studentId),
+                ExistingSubmission = InClassExamSubmissions
+                    .Where(sub => sub.ShiftId == s.Id
+                        && sub.StudentId == studentId
+                        && sub.QuestionId == questionId
+                        && sub.FollowUpIndex == followUpIndex)
+                    .Select(sub => new InClassExistingSubmissionSnapshot
+                    {
+                        Id = sub.Id,
+                        ShiftId = sub.ShiftId,
+                        StudentId = sub.StudentId,
+                        QuestionId = sub.QuestionId,
+                        Status = sub.Status,
+                        SubmittedAt = sub.SubmittedAt,
+                        IsFollowUp = sub.IsFollowUp,
+                        ParentSubmissionId = sub.ParentSubmissionId,
+                        FollowUpIndex = sub.FollowUpIndex,
+                        Transcript = sub.Transcript
+                    })
+                    .FirstOrDefault(),
+                IsValidQuestion = s.Class != null && PracticeQuestions.Any(q =>
+                    q.Id == questionId
+                    && q.CourseId == s.Class.CourseId
+                    && q.ApprovalStatus == ApprovalStatus.Approved
+                    && q.IsActive
+                    && !q.IsDeleted)
+            })
+            .FirstOrDefaultAsync(cancellationToken);
+
+    /// <summary>
+    /// Lưu nguyên tử bài nộp MF-05 kèm cập nhật trạng thái participant và kiểm soát khóa một chiều OneWayLock.
+    /// Trên PostgreSQL được override bằng NpgsqlBatch 1 round-trip tự chuẩn bị (auto-prepared); mặc định fallback về EF Core SaveChangesAsync.
+    /// </summary>
+    async Task PersistInClassSubmissionAtomicAsync(
+        InClassExamSubmission submission,
+        InClassShiftParticipant participant,
+        string? updatedParticipantStatus,
+        CancellationToken cancellationToken = default)
+    {
+        InClassExamSubmissions.Add(submission);
+        if (updatedParticipantStatus is not null)
+        {
+            participant.Status = updatedParticipantStatus;
+        }
+
+        await SaveChangesAsync(cancellationToken);
+    }
+}
+
+public sealed class InClassSubmissionSnapshot
+{
+    public Guid ShiftId { get; init; }
+    public string Status { get; init; } = string.Empty;
+    public bool IsLocked { get; init; }
+    public DateTime EndTime { get; init; }
+    public int? ExamDurationMinutes { get; init; }
+    public bool HasFollowUp { get; init; }
+    public int MaxFollowUpQuestions { get; init; }
+    public DateTime? UpdatedAt { get; init; }
+    public bool ClassIsOperational { get; init; }
+    public InClassShiftParticipant? Participant { get; init; }
+    public InClassExistingSubmissionSnapshot? ExistingSubmission { get; init; }
+    public bool IsValidQuestion { get; init; }
+}
+
+public sealed class InClassExistingSubmissionSnapshot
+{
+    public Guid Id { get; init; }
+    public Guid ShiftId { get; init; }
+    public Guid StudentId { get; init; }
+    public Guid QuestionId { get; init; }
+    public string Status { get; init; } = string.Empty;
+    public DateTime SubmittedAt { get; init; }
+    public bool IsFollowUp { get; init; }
+    public Guid? ParentSubmissionId { get; init; }
+    public int FollowUpIndex { get; init; }
+    public string Transcript { get; init; } = string.Empty;
 }
 
 /// <summary>

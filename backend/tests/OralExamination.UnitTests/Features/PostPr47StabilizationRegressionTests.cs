@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Security.Claims;
@@ -70,7 +71,7 @@ public sealed class PostPr47StabilizationRegressionTests
         return services.BuildServiceProvider();
     }
 
-    [Fact(DisplayName = "PR47-01: Model EF và PostgresSchemaReconciler loại bỏ index không lọc uq_exam_sets_course_code, giữ partial unique index và đối soát NEEDS_REVISION")]
+    [Fact(DisplayName = "PR47-01: Model EF và InitialCleanBaseline loại bỏ index không lọc uq_exam_sets_course_code, giữ partial unique index và đối soát NEEDS_REVISION")]
     public void Pr47RootCause_EfModelAndReconciler_DropUnfilteredExamSetCourseCodeIndex_AndKeepPartialActiveIndex()
     {
         using var db = CreateDbContext();
@@ -84,12 +85,29 @@ public sealed class PostPr47StabilizationRegressionTests
             && idx.IsUnique
             && idx.GetFilter() == "is_active = true");
 
-        var postSql = PostgresSchemaReconciler.GetPostMigrationSql();
-        postSql.Should().Contain("DROP INDEX IF EXISTS uq_exam_sets_course_code;");
-        postSql.Should().Contain("uq_exam_sets_active_course_set_code");
-        postSql.Should().Contain("ck_exam_sets_status");
-        postSql.Should().Contain("'NEEDS_REVISION'");
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        string? baselinePath = null;
+        while (dir is not null)
+        {
+            var candidate = Path.Combine(dir.FullName, "src", "Infrastructure", "Migrations", "20261201144056_InitialCleanBaseline.cs");
+            if (File.Exists(candidate))
+            {
+                baselinePath = candidate;
+                break;
+            }
 
+            dir = dir.Parent;
+        }
+
+        baselinePath.Should().NotBeNull("InitialCleanBaseline migration file must exist in src/Infrastructure/Migrations");
+        var baselineSource = File.ReadAllText(baselinePath!);
+        baselineSource.Should().NotContain("uq_exam_sets_course_code");
+        baselineSource.Should().Contain("name: \"uq_exam_sets_active_course_set_code\"");
+        baselineSource.Should().Contain("filter: \"is_active = true\"");
+        baselineSource.Should().Contain("ck_exam_sets_status");
+        baselineSource.Should().Contain("'NEEDS_REVISION'");
+
+        var postSql = PostgresSchemaReconciler.GetPostMigrationSql();
         Action formatCheck = () => _ = string.Format(CultureInfo.InvariantCulture, postSql, Array.Empty<object>());
         formatCheck.Should().NotThrow();
     }
@@ -107,11 +125,39 @@ public sealed class PostPr47StabilizationRegressionTests
         var course = new Course { Id = Guid.NewGuid(), Code = "SWP391", Name = "SWP391", SemesterId = semester.Id, DepartmentHeadUserId = deptHead.Id, IsActive = true };
         var courseLecturer = new CourseLecturer { Id = Guid.NewGuid(), CourseId = course.Id, LecturerUserId = lecturer.Id, AssignedByUserId = deptHead.Id, SemesterId = semester.Id, IsActive = true };
         var clo = new CourseClo { Id = Guid.NewGuid(), CourseId = course.Id, CloCode = "CLO1", Description = "Design", BloomLevel = BloomLevel.Apply, OrderIndex = 1, IsActive = true };
-        var structure = new ExamStructure { Id = Guid.NewGuid(), CourseId = course.Id, CreatedBy = deptHead.Id, Name = "Struct 1", TotalQuestions = 1, DurationMinutes = 20, EasyCount = 1, MediumCount = 0, HardCount = 0, RequiredSetCount = 2, IsActive = true };
-        var structureClo = new ExamStructureClo { StructureId = structure.Id, CloId = clo.Id };
-        var session = new OfficialExamSession { Id = Guid.NewGuid(), SemesterId = semester.Id, CourseId = course.Id, ExamStructureId = structure.Id, Title = "FE SWP391", ExamDate = DateOnly.FromDateTime(now.AddDays(5)), Status = "scheduled", CreatedBy = officer.Id };
-        var preparation = new ExamPreparation { Id = Guid.NewGuid(), SessionId = session.Id, RequiredSetCount = 2, ReusePercent = 30, Deadline = now.AddDays(3), RequestedBy = officer.Id };
-        var assignment = new ExamAuthoringAssignment { Id = Guid.NewGuid(), PreparationId = preparation.Id, StructureId = structure.Id, LecturerId = lecturer.Id, AssignedBy = deptHead.Id, SetCount = 1, Deadline = now.AddDays(2) };
+        var qType = new CourseQuestionType { Id = Guid.NewGuid(), CourseId = course.Id, Code = "THEORY", Name = "Lý thuyết", DisplayOrder = 1, IsActive = true, CreatedBy = deptHead.Id };
+        var structure = new ExamStructure { Id = Guid.NewGuid(), CourseId = course.Id, CreatedBy = deptHead.Id, Name = "Struct 1", StructureKind = ExamStructureKind.Official, TotalQuestions = 1, DurationMinutes = 20, EasyCount = 1, MediumCount = 0, HardCount = 0, RequiredSetCount = 2, IsActive = true };
+        var section = new ExamStructureSection { Id = Guid.NewGuid(), StructureId = structure.Id, OrderIndex = 1, Title = "Phần 1", DurationMinutes = 20 };
+        var slot = new ExamStructureSlot
+        {
+            Id = Guid.NewGuid(),
+            SectionId = section.Id,
+            StructureId = structure.Id,
+            SlotOrderInSection = 1,
+            GlobalOrderIndex = 1,
+            QuestionTypeId = qType.Id,
+            CloId = clo.Id,
+            Difficulty = "easy",
+            BloomLevel = BloomLevel.Apply,
+            MaxPoints = 10m
+        };
+        var session = new OfficialExamSession
+        {
+            Id = Guid.NewGuid(),
+            SemesterId = semester.Id,
+            CourseId = course.Id,
+            ExamStructureId = structure.Id,
+            Title = "FE SWP391",
+            ExamDate = DateOnly.FromDateTime(now.AddDays(5)),
+            Status = "scheduled",
+            RequiredSetCount = 2,
+            ReusePercent = 30,
+            PreparationDeadline = now.AddDays(3),
+            PreparationRequestedBy = officer.Id,
+            PreparationRequestedAt = now,
+            CreatedBy = officer.Id
+        };
+        var assignment = new ExamAuthoringAssignment { Id = Guid.NewGuid(), CourseId = course.Id, SessionId = session.Id, StructureId = structure.Id, LecturerId = lecturer.Id, AssignedBy = deptHead.Id, SetCount = 1, Deadline = now.AddDays(2) };
 
         var rubric = new Rubric { Id = Guid.NewGuid(), CourseId = course.Id, Name = "Rubric 10", TotalMaxScore = 10m, IsActive = true };
         rubric.Criteria.Add(new RubricCriterion { Id = Guid.NewGuid(), RubricId = rubric.Id, CriterionName = "Accuracy", MaxScore = 5m, Weight = 0.5m, BloomLevel = BloomLevel.Apply, OrderIndex = 1 });
@@ -122,6 +168,7 @@ public sealed class PostPr47StabilizationRegressionTests
             Id = Guid.NewGuid(),
             CourseId = course.Id,
             CloId = clo.Id,
+            QuestionTypeId = qType.Id,
             RubricId = rubric.Id,
             Rubric = rubric,
             Title = "Clean Architecture",
@@ -141,7 +188,6 @@ public sealed class PostPr47StabilizationRegressionTests
             Id = Guid.NewGuid(),
             CourseId = course.Id,
             StructureId = structure.Id,
-            SessionId = session.Id,
             CreatedBy = lecturer.Id,
             SetCode = "DE-01",
             Status = ExamSetStatus.Draft,
@@ -153,10 +199,11 @@ public sealed class PostPr47StabilizationRegressionTests
         db.Courses.Add(course);
         db.CourseLecturers.Add(courseLecturer);
         db.CourseClos.Add(clo);
+        db.CourseQuestionTypes.Add(qType);
         db.ExamStructures.Add(structure);
-        db.ExamStructureClos.Add(structureClo);
+        db.ExamStructureSections.Add(section);
+        db.ExamStructureSlots.Add(slot);
         db.OfficialExamSessions.Add(session);
-        db.ExamPreparations.Add(preparation);
         db.ExamAuthoringAssignments.Add(assignment);
         db.Rubrics.Add(rubric);
         db.ExamQuestions.Add(bankQuestion);
@@ -177,7 +224,7 @@ public sealed class PostPr47StabilizationRegressionTests
             CancellationToken.None);
 
         result.IsSuccess.Should().BeTrue(result.Error);
-        result.Value.SetCode.Should().Be("DE-01");
+        result.Value.SetCode.Should().StartWith("BANK-");
         result.Value.IsActive.Should().BeTrue();
     }
 
@@ -198,7 +245,6 @@ public sealed class PostPr47StabilizationRegressionTests
             CourseId = course.Id,
             StructureId = structure.Id,
             AssignmentId = Guid.NewGuid(),
-            SessionId = Guid.NewGuid(),
             CreatedBy = lecturer.Id,
             SetCode = "ASSIGN-01",
             Status = ExamSetStatus.Draft,
@@ -246,13 +292,29 @@ public sealed class PostPr47StabilizationRegressionTests
 
         var course = new Course { Id = Guid.NewGuid(), Code = "PRN222", Name = "PRN222", IsActive = true };
         var clo = new CourseClo { Id = Guid.NewGuid(), CourseId = course.Id, CloCode = "CLO2", Description = "EF Core", BloomLevel = BloomLevel.Apply, OrderIndex = 1, IsActive = true };
-        var structure = new ExamStructure { Id = Guid.NewGuid(), CourseId = course.Id, Name = "Struct", TotalQuestions = 2, DurationMinutes = 30, IsActive = true };
-        var link = new ExamStructureClo { StructureId = structure.Id, CloId = clo.Id };
+        var qType = new CourseQuestionType { Id = Guid.NewGuid(), CourseId = course.Id, Code = "THEORY", Name = "Lý thuyết", DisplayOrder = 1, IsActive = true, CreatedBy = Guid.NewGuid() };
+        var structure = new ExamStructure { Id = Guid.NewGuid(), CourseId = course.Id, Name = "Struct", StructureKind = ExamStructureKind.Official, TotalQuestions = 2, DurationMinutes = 30, IsActive = true };
+        var section = new ExamStructureSection { Id = Guid.NewGuid(), StructureId = structure.Id, OrderIndex = 1, Title = "Phần 1", DurationMinutes = 30 };
+        var slot = new ExamStructureSlot
+        {
+            Id = Guid.NewGuid(),
+            SectionId = section.Id,
+            StructureId = structure.Id,
+            SlotOrderInSection = 1,
+            GlobalOrderIndex = 1,
+            QuestionTypeId = qType.Id,
+            CloId = clo.Id,
+            Difficulty = QuestionDifficulty.Medium,
+            BloomLevel = BloomLevel.Apply,
+            MaxPoints = 10m
+        };
 
         db.Courses.Add(course);
         db.CourseClos.Add(clo);
+        db.CourseQuestionTypes.Add(qType);
         db.ExamStructures.Add(structure);
-        db.ExamStructureClos.Add(link);
+        db.ExamStructureSections.Add(section);
+        db.ExamStructureSlots.Add(slot);
         await db.SaveChangesAsync();
 
         var handler = new DeleteCourseCloCommandHandler(db);
@@ -274,19 +336,31 @@ public sealed class PostPr47StabilizationRegressionTests
         var officer = new User { Id = Guid.NewGuid(), Email = "eo.wf@fpt.edu.vn", FullName = "EO", Role = UserRole.ExaminationOfficer, IsActive = true };
         var course = new Course { Id = Guid.NewGuid(), Code = "SWT301", Name = "SWT301", DepartmentHeadUserId = deptHead.Id, IsActive = true };
         var clo = new CourseClo { Id = Guid.NewGuid(), CourseId = course.Id, CloCode = "CLO1", Description = "Testing", BloomLevel = BloomLevel.Apply, OrderIndex = 1, IsActive = true };
-        var session = new OfficialExamSession { Id = Guid.NewGuid(), CourseId = course.Id, Title = "FE SWT301", ExamDate = DateOnly.FromDateTime(now.AddDays(5)), Status = "scheduled", CreatedBy = officer.Id };
-        var preparation = new ExamPreparation { Id = Guid.NewGuid(), SessionId = session.Id, RequiredSetCount = 2, ReusePercent = 30, Deadline = now.AddDays(4), RequestedBy = officer.Id };
-        var structure = new ExamStructure { Id = Guid.NewGuid(), CourseId = course.Id, CreatedBy = deptHead.Id, Name = "S1", TotalQuestions = 2, DurationMinutes = 30, IsActive = true };
-        var assignment = new ExamAuthoringAssignment { Id = Guid.NewGuid(), PreparationId = preparation.Id, StructureId = structure.Id, LecturerId = Guid.NewGuid(), AssignedBy = deptHead.Id, SetCount = 1, Deadline = now.AddDays(2) };
+        var session = new OfficialExamSession
+        {
+            Id = Guid.NewGuid(),
+            SemesterId = Guid.NewGuid(),
+            CourseId = course.Id,
+            Title = "FE SWT301",
+            ExamDate = DateOnly.FromDateTime(now.AddDays(5)),
+            Status = "scheduled",
+            RequiredSetCount = 2,
+            ReusePercent = 30,
+            PreparationDeadline = now.AddDays(4),
+            PreparationRequestedBy = officer.Id,
+            PreparationRequestedAt = now,
+            CreatedBy = officer.Id
+        };
+        var structure = new ExamStructure { Id = Guid.NewGuid(), CourseId = course.Id, CreatedBy = deptHead.Id, Name = "S1", StructureKind = ExamStructureKind.Official, TotalQuestions = 2, DurationMinutes = 30, IsActive = true };
+        var assignment = new ExamAuthoringAssignment { Id = Guid.NewGuid(), CourseId = course.Id, SessionId = session.Id, StructureId = structure.Id, LecturerId = Guid.NewGuid(), AssignedBy = deptHead.Id, SetCount = 1, Deadline = now.AddDays(2) };
 
-        var inactiveSet = new ExamSet { Id = Guid.NewGuid(), CourseId = course.Id, StructureId = structure.Id, SessionId = session.Id, AssignmentId = assignment.Id, SetCode = "INACTIVE-01", Status = ExamSetStatus.SubmittedForReview, IsActive = false };
-        var sampleSet = new ExamSet { Id = Guid.NewGuid(), CourseId = course.Id, StructureId = structure.Id, SessionId = session.Id, AssignmentId = assignment.Id, SetCode = "SAMPLE-01", Status = ExamSetStatus.SubmittedForReview, IsActive = true, IsSampleSet = true };
+        var inactiveSet = new ExamSet { Id = Guid.NewGuid(), CourseId = course.Id, StructureId = structure.Id, AssignmentId = assignment.Id, SetCode = "INACTIVE-01", Status = ExamSetStatus.SubmittedForReview, IsActive = false };
+        var sampleSet = new ExamSet { Id = Guid.NewGuid(), CourseId = course.Id, StructureId = structure.Id, AssignmentId = assignment.Id, SetCode = "SAMPLE-01", Status = ExamSetStatus.SubmittedForReview, IsActive = true, IsSampleSet = true };
 
         db.Users.AddRange(deptHead, officer);
         db.Courses.Add(course);
         db.CourseClos.Add(clo);
         db.OfficialExamSessions.Add(session);
-        db.ExamPreparations.Add(preparation);
         db.ExamStructures.Add(structure);
         db.ExamAuthoringAssignments.Add(assignment);
         db.ExamSets.AddRange(inactiveSet, sampleSet);
@@ -437,24 +511,62 @@ public sealed class PostPr47StabilizationRegressionTests
 
         var student = new User { Id = Guid.NewGuid(), Email = "sv.race@fpt.edu.vn", FullName = "SV Race", StudentCode = "SE180101", Role = UserRole.Student, IsActive = true };
         var course = new Course { Id = Guid.NewGuid(), Code = "SWP391", Name = "SWP391", IsActive = true };
-        var structure = new ExamStructure { Id = Guid.NewGuid(), CourseId = course.Id, Name = "S1", TotalQuestions = 2, DurationMinutes = 30, IsActive = true };
+        var qType = new CourseQuestionType { Id = Guid.NewGuid(), CourseId = course.Id, Code = "THEORY", Name = "Lý thuyết", DisplayOrder = 1, IsActive = true, CreatedBy = student.Id };
+        var structure = new ExamStructure { Id = Guid.NewGuid(), CourseId = course.Id, Name = "S1", StructureKind = ExamStructureKind.Official, TotalQuestions = 2, DurationMinutes = 30, IsActive = true };
+        var section = new ExamStructureSection { Id = Guid.NewGuid(), StructureId = structure.Id, OrderIndex = 1, Title = "Phần 1", DurationMinutes = 30 };
+        var slot1 = new ExamStructureSlot
+        {
+            Id = Guid.NewGuid(),
+            SectionId = section.Id,
+            StructureId = structure.Id,
+            SlotOrderInSection = 1,
+            GlobalOrderIndex = 1,
+            QuestionTypeId = qType.Id,
+            Difficulty = "medium",
+            BloomLevel = BloomLevel.Apply,
+            MaxPoints = 5m,
+            InputMode = ExamInputMode.VoiceWithTranscriptEdit,
+            TranscriptBufferSeconds = 60,
+            HasFollowUp = true,
+            MaxFollowUpQuestions = 2
+        };
+        var slot2 = new ExamStructureSlot
+        {
+            Id = Guid.NewGuid(),
+            SectionId = section.Id,
+            StructureId = structure.Id,
+            SlotOrderInSection = 2,
+            GlobalOrderIndex = 2,
+            QuestionTypeId = qType.Id,
+            Difficulty = "medium",
+            BloomLevel = BloomLevel.Apply,
+            MaxPoints = 5m,
+            InputMode = ExamInputMode.VoiceWithTranscriptEdit,
+            TranscriptBufferSeconds = 60,
+            HasFollowUp = true,
+            MaxFollowUpQuestions = 2
+        };
         var rubric = new Rubric { Id = Guid.NewGuid(), CourseId = course.Id, Name = "R10", TotalMaxScore = 10m, IsActive = true };
         rubric.Criteria.Add(new RubricCriterion { Id = Guid.NewGuid(), RubricId = rubric.Id, CriterionName = "C1", MaxScore = 5m, Weight = 0.5m, OrderIndex = 1 });
         rubric.Criteria.Add(new RubricCriterion { Id = Guid.NewGuid(), RubricId = rubric.Id, CriterionName = "C2", MaxScore = 5m, Weight = 0.5m, OrderIndex = 2 });
 
-        var q1 = new ExamQuestion { Id = Guid.NewGuid(), CourseId = course.Id, RubricId = rubric.Id, Rubric = rubric, Title = "Q1", Content = "Explain CAP theorem", SampleAnswer = new string('X', 80), Difficulty = "medium", BloomLevel = BloomLevel.Apply, ApprovalStatus = ApprovalStatus.Approved, IsActive = true };
-        var q2 = new ExamQuestion { Id = Guid.NewGuid(), CourseId = course.Id, RubricId = rubric.Id, Rubric = rubric, Title = "Q2", Content = "Explain ACID properties", SampleAnswer = new string('Y', 80), Difficulty = "medium", BloomLevel = BloomLevel.Apply, ApprovalStatus = ApprovalStatus.Approved, IsActive = true };
-        var examSet = new ExamSet { Id = Guid.NewGuid(), CourseId = course.Id, StructureId = structure.Id, SetCode = "RACE-01", Status = ExamSetStatus.HandedOver, IsActive = true };
-        var esq1 = new ExamSetQuestion { Id = Guid.NewGuid(), ExamSetId = examSet.Id, ExamQuestionId = q1.Id, OrderIndex = 1 };
-        var esq2 = new ExamSetQuestion { Id = Guid.NewGuid(), ExamSetId = examSet.Id, ExamQuestionId = q2.Id, OrderIndex = 2 };
-        var session = new OfficialExamSession { Id = Guid.NewGuid(), CourseId = course.Id, ExamStructureId = structure.Id, Title = "FE Race", ExamDate = DateOnly.FromDateTime(now), HasFollowUp = true, MaxFollowUpQuestions = 2, ExamInputMode = ExamInputMode.VoiceWithTranscriptEdit, Status = "in_progress" };
+        var q1 = new ExamQuestion { Id = Guid.NewGuid(), CourseId = course.Id, QuestionTypeId = qType.Id, RubricId = rubric.Id, Rubric = rubric, Title = "Q1", Content = "Explain CAP theorem", SampleAnswer = new string('X', 80), Difficulty = "medium", BloomLevel = BloomLevel.Apply, ApprovalStatus = ApprovalStatus.Approved, IsActive = true };
+        var q2 = new ExamQuestion { Id = Guid.NewGuid(), CourseId = course.Id, QuestionTypeId = qType.Id, RubricId = rubric.Id, Rubric = rubric, Title = "Q2", Content = "Explain ACID properties", SampleAnswer = new string('Y', 80), Difficulty = "medium", BloomLevel = BloomLevel.Apply, ApprovalStatus = ApprovalStatus.Approved, IsActive = true };
+        var examSet = new ExamSet { Id = Guid.NewGuid(), CourseId = course.Id, StructureId = structure.Id, SetCode = "RACE-01", Status = ExamSetStatus.Official, IsActive = true };
+        var esq1 = new ExamSetQuestion { Id = Guid.NewGuid(), ExamSetId = examSet.Id, StructureSlotId = slot1.Id, ExamQuestionId = q1.Id, OrderIndex = 1 };
+        var esq2 = new ExamSetQuestion { Id = Guid.NewGuid(), ExamSetId = examSet.Id, StructureSlotId = slot2.Id, ExamQuestionId = q2.Id, OrderIndex = 2 };
+        var semesterId = Guid.NewGuid();
+        var session = new OfficialExamSession { Id = Guid.NewGuid(), CourseId = course.Id, SemesterId = semesterId, ExamStructureId = structure.Id, Title = "FE Race", ExamDate = DateOnly.FromDateTime(now), Status = "in_progress" };
+        var sessionSet = new OfficialExamSessionSet { Id = Guid.NewGuid(), SessionId = session.Id, SemesterId = semesterId, CourseId = course.Id, ExamSetId = examSet.Id, StructureId = structure.Id, SourceType = SessionSetSourceType.FromBank, HandedOverBy = Guid.NewGuid(), HandedOverAt = now };
+        var candidate = new OfficialExamCandidate { Id = Guid.NewGuid(), SessionId = session.Id, StudentId = student.Id, ImportedBy = Guid.NewGuid(), ImportedAt = now };
         var shift = new RealExamSessionShift { Id = Guid.NewGuid(), SessionId = session.Id, ShiftName = "Ca 1", RoomLab = "Lab 1", StartTime = now.AddMinutes(-10), EndTime = now.AddMinutes(50), Status = ExamShiftWindow.InProgress, IsExamPublished = true };
         var ticket = new StudentExamTicket
         {
             Id = Guid.NewGuid(),
             ShiftId = shift.Id,
             StudentId = student.Id,
-            ExamSetId = examSet.Id,
+            CandidateId = candidate.Id,
+            SessionSetId = sessionSet.Id,
             SeatNumber = 1,
             Status = ExamTicketStatus.InProgress,
             DeviceId = deviceId,
@@ -463,12 +575,17 @@ public sealed class PostPr47StabilizationRegressionTests
 
         db.Users.Add(student);
         db.Courses.Add(course);
+        db.CourseQuestionTypes.Add(qType);
         db.ExamStructures.Add(structure);
+        db.ExamStructureSections.Add(section);
+        db.ExamStructureSlots.AddRange(slot1, slot2);
         db.Rubrics.Add(rubric);
         db.ExamQuestions.AddRange(q1, q2);
         db.ExamSets.Add(examSet);
         db.ExamSetQuestions.AddRange(esq1, esq2);
         db.OfficialExamSessions.Add(session);
+        db.OfficialExamSessionSets.Add(sessionSet);
+        db.OfficialExamCandidates.Add(candidate);
         db.RealExamSessionShifts.Add(shift);
         db.StudentExamTickets.Add(ticket);
         await db.SaveChangesAsync();
@@ -571,18 +688,40 @@ public sealed class PostPr47StabilizationRegressionTests
 
         var student = new User { Id = Guid.NewGuid(), Email = "sv.final@fpt.edu.vn", FullName = "SV Final", StudentCode = "SE180202", Role = UserRole.Student, IsActive = true };
         var course = new Course { Id = Guid.NewGuid(), Code = "PRN231", Name = "PRN231", IsActive = true };
-        var structure = new ExamStructure { Id = Guid.NewGuid(), CourseId = course.Id, Name = "S1", TotalQuestions = 1, DurationMinutes = 20, IsActive = true };
-        var q1 = new ExamQuestion { Id = Guid.NewGuid(), CourseId = course.Id, RubricId = Guid.NewGuid(), Title = "Q1", Content = "Explain JWT", SampleAnswer = new string('Z', 70), ApprovalStatus = ApprovalStatus.Approved, IsActive = true };
-        var examSet = new ExamSet { Id = Guid.NewGuid(), CourseId = course.Id, StructureId = structure.Id, SetCode = "FIN-01", Status = ExamSetStatus.HandedOver, IsActive = true };
-        var esq1 = new ExamSetQuestion { Id = Guid.NewGuid(), ExamSetId = examSet.Id, ExamQuestionId = q1.Id, OrderIndex = 1 };
-        var session = new OfficialExamSession { Id = Guid.NewGuid(), CourseId = course.Id, ExamStructureId = structure.Id, Title = "FE Final", ExamDate = DateOnly.FromDateTime(now), HasFollowUp = true, MaxFollowUpQuestions = 2, Status = "in_progress" };
+        var qType = new CourseQuestionType { Id = Guid.NewGuid(), CourseId = course.Id, Code = "THEORY", Name = "Lý thuyết", DisplayOrder = 1, IsActive = true, CreatedBy = student.Id };
+        var structure = new ExamStructure { Id = Guid.NewGuid(), CourseId = course.Id, Name = "S1", StructureKind = ExamStructureKind.Official, TotalQuestions = 1, DurationMinutes = 20, IsActive = true };
+        var section = new ExamStructureSection { Id = Guid.NewGuid(), StructureId = structure.Id, OrderIndex = 1, Title = "Phần 1", DurationMinutes = 20 };
+        var slot1 = new ExamStructureSlot
+        {
+            Id = Guid.NewGuid(),
+            SectionId = section.Id,
+            StructureId = structure.Id,
+            SlotOrderInSection = 1,
+            GlobalOrderIndex = 1,
+            QuestionTypeId = qType.Id,
+            Difficulty = QuestionDifficulty.Medium,
+            BloomLevel = BloomLevel.Understand,
+            MaxPoints = 10m,
+            InputMode = ExamInputMode.VoiceWithTranscriptEdit,
+            TranscriptBufferSeconds = 60,
+            HasFollowUp = true,
+            MaxFollowUpQuestions = 2
+        };
+        var q1 = new ExamQuestion { Id = Guid.NewGuid(), CourseId = course.Id, QuestionTypeId = qType.Id, RubricId = Guid.NewGuid(), Title = "Q1", Content = "Explain JWT", SampleAnswer = new string('Z', 70), ApprovalStatus = ApprovalStatus.Approved, IsActive = true };
+        var examSet = new ExamSet { Id = Guid.NewGuid(), CourseId = course.Id, StructureId = structure.Id, SetCode = "FIN-01", Status = ExamSetStatus.Official, IsActive = true };
+        var esq1 = new ExamSetQuestion { Id = Guid.NewGuid(), ExamSetId = examSet.Id, StructureSlotId = slot1.Id, ExamQuestionId = q1.Id, OrderIndex = 1 };
+        var semesterId = Guid.NewGuid();
+        var session = new OfficialExamSession { Id = Guid.NewGuid(), CourseId = course.Id, SemesterId = semesterId, ExamStructureId = structure.Id, Title = "FE Final", ExamDate = DateOnly.FromDateTime(now), Status = "in_progress" };
+        var sessionSet = new OfficialExamSessionSet { Id = Guid.NewGuid(), SessionId = session.Id, SemesterId = semesterId, CourseId = course.Id, ExamSetId = examSet.Id, StructureId = structure.Id, SourceType = SessionSetSourceType.FromBank, HandedOverBy = Guid.NewGuid(), HandedOverAt = now };
+        var candidate = new OfficialExamCandidate { Id = Guid.NewGuid(), SessionId = session.Id, StudentId = student.Id, ImportedBy = Guid.NewGuid(), ImportedAt = now };
         var shift = new RealExamSessionShift { Id = Guid.NewGuid(), SessionId = session.Id, ShiftName = "Ca 1", RoomLab = "Lab 1", StartTime = now.AddMinutes(-10), EndTime = now.AddMinutes(40), Status = ExamShiftWindow.InProgress, IsExamPublished = true };
         var ticket = new StudentExamTicket
         {
             Id = Guid.NewGuid(),
             ShiftId = shift.Id,
             StudentId = student.Id,
-            ExamSetId = examSet.Id,
+            CandidateId = candidate.Id,
+            SessionSetId = sessionSet.Id,
             SeatNumber = 1,
             Status = ExamTicketStatus.InProgress,
             DeviceId = deviceId,
@@ -614,11 +753,16 @@ public sealed class PostPr47StabilizationRegressionTests
 
         db.Users.Add(student);
         db.Courses.Add(course);
+        db.CourseQuestionTypes.Add(qType);
         db.ExamStructures.Add(structure);
+        db.ExamStructureSections.Add(section);
+        db.ExamStructureSlots.Add(slot1);
         db.ExamQuestions.Add(q1);
         db.ExamSets.Add(examSet);
         db.ExamSetQuestions.Add(esq1);
         db.OfficialExamSessions.Add(session);
+        db.OfficialExamSessionSets.Add(sessionSet);
+        db.OfficialExamCandidates.Add(candidate);
         db.RealExamSessionShifts.Add(shift);
         db.StudentExamTickets.Add(ticket);
         db.ExamQuestionSubmissions.Add(submission);

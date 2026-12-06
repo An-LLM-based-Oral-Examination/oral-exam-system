@@ -143,6 +143,31 @@ public sealed class DesktopKioskAuthAndSubmissionTests
     }
 
     [Fact]
+    public async Task KioskPasswordLogin_UnsupportedVersion_Returns426WithoutCallingMediator()
+    {
+        var sender = new Mock<ISender>(MockBehavior.Strict);
+        var controller = CreateAuthController(
+            sender.Object,
+            ValidDeviceId,
+            "1.1.9",
+            kioskSecurityOptions: new KioskSecurityOptions
+            {
+                EnforceMinimumVersion = true,
+                MinimumSupportedVersion = "1.2.0"
+            });
+
+        var actionResult = await controller.KioskPasswordLogin(
+            new PasswordLoginRequest("sv01", "PassWord#123"),
+            CancellationToken.None);
+
+        var objectResult = actionResult.Should().BeOfType<ObjectResult>().Subject;
+        objectResult.StatusCode.Should().Be(StatusCodes.Status426UpgradeRequired);
+        var problem = objectResult.Value.Should().BeOfType<ProblemDetails>().Subject;
+        problem.Extensions["errorCode"].Should().Be("KIOSK_UPGRADE_REQUIRED");
+        problem.Extensions["minimumSupportedVersion"].Should().Be("1.2.0");
+    }
+
+    [Fact]
     public async Task KioskRefreshToken_DoesNotReadBrowserCookie_PreventsCookieToJsonDowngrade()
     {
         var sender = new Mock<ISender>(MockBehavior.Strict);
@@ -516,7 +541,8 @@ public sealed class DesktopKioskAuthAndSubmissionTests
         string? kioskVersion,
         string? cookieHeader = null,
         Guid? authenticatedUserId = null,
-        string? role = null)
+        string? role = null,
+        KioskSecurityOptions? kioskSecurityOptions = null)
     {
         var httpContext = new DefaultHttpContext();
         if (deviceId is not null)
@@ -543,7 +569,7 @@ public sealed class DesktopKioskAuthAndSubmissionTests
             ], "test"));
         }
 
-        return new AuthController(sender)
+        return new AuthController(sender, kioskSecurityOptions)
         {
             ControllerContext = new ControllerContext { HttpContext = httpContext }
         };
@@ -587,10 +613,32 @@ public sealed class DesktopKioskAuthAndSubmissionTests
             Role = UserRole.Student,
             IsActive = true
         };
+        var courseId = Guid.NewGuid();
+        var semesterId = Guid.NewGuid();
+        var structure = new ExamStructure
+        {
+            Id = Guid.NewGuid(),
+            CourseId = courseId,
+            Name = "Struct Kiosk",
+            StructureKind = ExamStructureKind.Official,
+            TotalQuestions = Math.Max(1, questionCount),
+            DurationMinutes = 45,
+            IsActive = true
+        };
+        var session = new OfficialExamSession
+        {
+            Id = Guid.NewGuid(),
+            CourseId = courseId,
+            SemesterId = semesterId,
+            ExamStructureId = structure.Id,
+            Title = "Kỳ thi Kiosk",
+            ExamDate = DateOnly.FromDateTime(DateTime.UtcNow),
+            Status = "in_progress"
+        };
         var shift = new RealExamSessionShift
         {
             Id = Guid.NewGuid(),
-            SessionId = Guid.NewGuid(),
+            SessionId = session.Id,
             ShiftName = "Ca thi Kiosk",
             RoomLab = "Lab 301",
             StartTime = DateTime.UtcNow.AddMinutes(-30),
@@ -601,10 +649,31 @@ public sealed class DesktopKioskAuthAndSubmissionTests
         var examSet = new ExamSet
         {
             Id = Guid.NewGuid(),
-            StructureId = Guid.NewGuid(),
-            CourseId = Guid.NewGuid(),
+            StructureId = structure.Id,
+            CourseId = courseId,
             SetCode = $"KIOSK-{Guid.NewGuid():N}"[..14],
+            Status = ExamSetStatus.Official,
             IsActive = true
+        };
+        var sessionSet = new OfficialExamSessionSet
+        {
+            Id = Guid.NewGuid(),
+            SessionId = session.Id,
+            SemesterId = semesterId,
+            CourseId = courseId,
+            ExamSetId = examSet.Id,
+            StructureId = structure.Id,
+            SourceType = SessionSetSourceType.FromBank,
+            HandedOverBy = Guid.NewGuid(),
+            HandedOverAt = DateTime.UtcNow
+        };
+        var candidate = new OfficialExamCandidate
+        {
+            Id = Guid.NewGuid(),
+            SessionId = session.Id,
+            StudentId = student.Id,
+            ImportedBy = Guid.NewGuid(),
+            ImportedAt = DateTime.UtcNow
         };
 
         var questions = Enumerable.Range(1, questionCount).Select(i => new ExamQuestion
@@ -619,8 +688,12 @@ public sealed class DesktopKioskAuthAndSubmissionTests
         }).ToList();
 
         context.Users.Add(student);
+        context.ExamStructures.Add(structure);
+        context.OfficialExamSessions.Add(session);
         context.RealExamSessionShifts.Add(shift);
         context.ExamSets.Add(examSet);
+        context.OfficialExamSessionSets.Add(sessionSet);
+        context.OfficialExamCandidates.Add(candidate);
         context.ExamQuestions.AddRange(questions);
         context.ExamSetQuestions.AddRange(questions.Select((q, index) => new ExamSetQuestion
         {
@@ -634,7 +707,8 @@ public sealed class DesktopKioskAuthAndSubmissionTests
             Id = Guid.NewGuid(),
             ShiftId = shift.Id,
             StudentId = student.Id,
-            ExamSetId = examSet.Id,
+            CandidateId = candidate.Id,
+            SessionSetId = sessionSet.Id,
             SeatNumber = 1,
             Status = ExamTicketStatus.InProgress,
             DeviceId = ValidDeviceId,

@@ -14,6 +14,7 @@ public sealed record ProctorSeatItemDto
     public string? FullName { get; init; }
     public string? IpAddress { get; init; }
     public string? Status { get; init; }
+    public bool IsLocked { get; init; }
     public bool IsCheckedIn { get; init; }
     public bool IsSuspended { get; init; }
     public string? SuspensionReason { get; init; }
@@ -21,6 +22,7 @@ public sealed record ProctorSeatItemDto
     public DateTime? SubmittedAt { get; init; }
     public Guid? ExamSetId { get; init; }
     public string? ExamSetCode { get; init; }
+    public string? ExamCode { get; init; }
     public string? DeviceId { get; init; }
     public DateTime? DeviceLockedAt { get; init; }
     public int DeviceUnlockCount { get; init; }

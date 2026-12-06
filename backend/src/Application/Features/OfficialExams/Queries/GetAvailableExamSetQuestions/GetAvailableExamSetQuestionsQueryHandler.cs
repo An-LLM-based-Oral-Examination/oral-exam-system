@@ -9,7 +9,9 @@ using OralExamination.Application.Common.Authorization;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
 using OralExamination.Application.Features.OfficialExams.Commands;
+using OralExamination.Application.Features.OfficialExams.Common;
 using OralExamination.Application.Features.OfficialExams.DTOs;
+using OralExamination.Domain.Entities;
 using OralExamination.Domain.Enums;
 
 namespace OralExamination.Application.Features.OfficialExams.Queries.GetAvailableExamSetQuestions;
@@ -57,6 +59,7 @@ public sealed class GetAvailableExamSetQuestionsQueryHandler(IApplicationDbConte
             .AsNoTracking()
             .Include(s => s.Course)
                 .ThenInclude(c => c.AcademicProgram)
+            .Include(s => s.Slots)
             .FirstOrDefaultAsync(s => s.Id == request.StructureId, cancellationToken);
 
         if (structure is null || structure.Course is null || !structure.Course.IsActive)
@@ -76,85 +79,37 @@ public sealed class GetAvailableExamSetQuestionsQueryHandler(IApplicationDbConte
             return Result<AvailableExamSetQuestionsResponseDto>.Failure(OfficialExamErrors.Forbidden);
         }
 
-        var preparationSessions = await context.ExamAuthoringAssignments.AsNoTracking()
-            .Where(a => a.StructureId == structure.Id).Select(a => a.Preparation.SessionId).Distinct().ToListAsync(cancellationToken);
-        if (preparationSessions.Count > 0)
+        // Nếu chỉ định SlotId -> tự động khớp Loại câu, Độ khó, CLO, BloomLevel, hành lang sub-items & yêu cầu Audio (v4.1)
+        ExamStructureSlot? targetSlot = null;
+        Guid? effectiveQuestionTypeId = request.QuestionTypeId;
+        Guid? effectiveCloId = request.CloId;
+        string? effectiveDifficulty = request.Difficulty;
+        string? effectiveBloomLevel = request.BloomLevel;
+        if (request.SlotId.HasValue && request.SlotId.Value != Guid.Empty)
         {
-            var sessionId = request.SessionId ?? (preparationSessions.Count == 1 ? preparationSessions[0] : (Guid?)null);
-            if (sessionId is null || !preparationSessions.Contains(sessionId.Value))
-                return Result<AvailableExamSetQuestionsResponseDto>.Failure("VALIDATION: Chọn kỳ thi để tính lượt sử dụng câu hỏi.");
-            if (isLecturer && !await context.ExamAuthoringAssignments.AsNoTracking().AnyAsync(a => a.StructureId == structure.Id &&
-                a.Preparation.SessionId == sessionId && a.LecturerId == actor.Id, cancellationToken))
-                return Result<AvailableExamSetQuestionsResponseDto>.Failure(OfficialExamErrors.Forbidden);
-            var preparation = await context.ExamPreparations.AsNoTracking().SingleAsync(x => x.SessionId == sessionId, cancellationToken);
-            var counts = await Common.ExamReuseRules.Counts(context, sessionId.Value, cancellationToken,
-                isLecturer ? actor.Id : null, request.ExcludeExamSetId);
-            var limit = Common.ExamReuseRules.Limit(preparation.RequiredSetCount, preparation.ReusePercent);
-            var clos = await context.ExamStructureClos.AsNoTracking().Where(x => x.StructureId == structure.Id && x.Clo.IsActive)
-                .Select(x => x.CloId).ToListAsync(cancellationToken);
-            var activeSampleQuestionIds = await context.ExamSetQuestions
-                .AsNoTracking()
-                .Where(esq =>
-                    esq.ExamSet.CourseId == structure.CourseId
-                    && esq.ExamSet.IsSampleSet
-                    && esq.ExamSet.IsActive
-                    && esq.ExamSet.Status != ExamSetStatus.Rejected)
-                .Select(esq => esq.SourceQuestionId ?? esq.ExamQuestion.OriginQuestionId ?? esq.ExamQuestionId)
-                .Distinct()
-                .ToListAsync(cancellationToken);
-            var assignmentYellowPendingIds = (await context.ExamSetQuestions
-                .AsNoTracking()
-                .Where(esq =>
-                    esq.ExamSet.SessionId == sessionId.Value
-                    && esq.ExamSet.IsActive
-                    && !esq.ExamSet.IsSampleSet
-                    && esq.ExamSet.Status == ExamSetStatus.SubmittedForReview
-                    && (!esq.ExamSet.CreatedBy.HasValue || esq.ExamSet.CreatedBy.Value != actor.Id))
-                .Select(esq => esq.SourceQuestionId ?? esq.ExamQuestion.OriginQuestionId ?? esq.ExamQuestionId)
-                .Distinct()
-                .ToListAsync(cancellationToken))
-                .ToHashSet();
-            var query = context.ExamQuestions.AsNoTracking().Where(q => q.CourseId == structure.CourseId && !q.IsPaperCopy && !q.IsDeleted && q.IsActive &&
-                q.ApprovalStatus == ApprovalStatus.Approved && q.CloId != null && clos.Contains(q.CloId.Value) &&
-                !activeSampleQuestionIds.Contains(q.Id) &&
-                (!q.OriginQuestionId.HasValue || !activeSampleQuestionIds.Contains(q.OriginQuestionId.Value)) &&
-                (q.BankCurationStatus == BankCurationStatus.BankReady || q.BankCurationStatus == BankCurationStatus.CuratedIntoBank));
-            if (request.CloId.HasValue) query = query.Where(q => q.CloId == request.CloId);
-            if (!string.IsNullOrWhiteSpace(request.Difficulty))
+            targetSlot = structure.Slots.FirstOrDefault(sl => sl.Id == request.SlotId.Value);
+            if (targetSlot is null)
             {
-                var normalizedDifficulty = request.Difficulty.Trim().ToLowerInvariant();
-                query = query.Where(q => q.Difficulty.ToLower() == normalizedDifficulty);
+                return Result<AvailableExamSetQuestionsResponseDto>.Failure(
+                    "VALIDATION: SlotId không thuộc Khung đề thi thật này.");
             }
-            if (!string.IsNullOrWhiteSpace(request.BloomLevel))
+
+            // Ràng buộc bắt buộc trên Slot (QuestionTypeId, Difficulty, và CloId/BloomLevel nếu Slot đã khóa)
+            // luôn được áp dụng nghiêm ngặt, không cho query param ghi đè trả về câu sai chuẩn Slot.
+            effectiveQuestionTypeId = targetSlot.QuestionTypeId;
+            effectiveDifficulty = targetSlot.Difficulty;
+            if (targetSlot.CloId.HasValue)
             {
-                var normalizedBloom = request.BloomLevel.Trim().ToLowerInvariant();
-                query = query.Where(q => q.BloomLevel.ToLower() == normalizedBloom);
+                effectiveCloId = targetSlot.CloId;
             }
-            var rows = await query.Select(q => new AvailableExamSetQuestionDto { QuestionId = q.Id, SourceQuestionId = q.OriginQuestionId ?? q.Id,
-                Title = q.Title, Content = q.Content, Difficulty = q.Difficulty, BloomLevel = q.BloomLevel, CloId = q.CloId, CloCode = q.Clo!.CloCode,
-                RubricId = q.RubricId, Source = q.Source, ApprovalStatus = q.ApprovalStatus, BankCurationStatus = q.BankCurationStatus,
-                ImageUrl = q.ImageUrl, ImageDescription = q.ImageDescription, CreatedAt = q.CreatedAt }).ToListAsync(cancellationToken);
-            if (!string.IsNullOrWhiteSpace(request.Search)) rows = rows.Where(q => q.Title.Contains(request.Search, StringComparison.OrdinalIgnoreCase) ||
-                q.Content.Contains(request.Search, StringComparison.OrdinalIgnoreCase)).ToList();
-            foreach (var row in rows)
+            if (!string.IsNullOrWhiteSpace(targetSlot.BloomLevel))
             {
-                var sourceId = row.SourceQuestionId ?? row.QuestionId;
-                var isYellow = assignmentYellowPendingIds.Contains(sourceId);
-                row.UsedCount = counts.GetValueOrDefault(sourceId);
-                row.MaxUses = limit;
-                row.RemainingUses = Math.Max(0, limit - row.UsedCount);
-                row.CanSelect = row.RemainingUses > 0;
-                row.IsYellowPendingByOtherLecturer = isYellow;
-                row.YellowWarningLabel = isYellow ? YellowWarningText : null;
-                row.DisabledReason = row.CanSelect ? null : $"Đã dùng {row.UsedCount}/{limit} đề trong kỳ thi{(isLecturer ? " (gồm bản nháp của bạn)" : "")}.";
+                effectiveBloomLevel = targetSlot.BloomLevel;
             }
-            return Result<AvailableExamSetQuestionsResponseDto>.Success(new() { StructureId = structure.Id, CourseId = structure.CourseId,
-                CourseCode = structure.Course.Code, RequiredSetCount = preparation.RequiredSetCount, YellowThresholdPercent = 70,
-                TotalAvailable = rows.Count(q => q.CanSelect), YellowCount = rows.Count(q => q.IsYellowPendingByOtherLecturer), Items = rows });
         }
 
         // 1. Ẩn toàn bộ câu hỏi thuộc Đề mẫu đang hoạt động của môn học
-        var sampleQuestionIds = await context.ExamSetQuestions
+        var activeSampleQuestionIds = (await context.ExamSetQuestions
             .AsNoTracking()
             .Where(esq =>
                 esq.ExamSet.CourseId == structure.CourseId
@@ -163,49 +118,14 @@ public sealed class GetAvailableExamSetQuestionsQueryHandler(IApplicationDbConte
                 && esq.ExamSet.Status != ExamSetStatus.Rejected)
             .Select(esq => esq.SourceQuestionId ?? esq.ExamQuestion.OriginQuestionId ?? esq.ExamQuestionId)
             .Distinct()
-            .ToListAsync(cancellationToken);
+            .ToListAsync(cancellationToken))
+            .ToHashSet();
 
-        // 2. Ẩn toàn bộ câu hỏi đã được duyệt trong bộ đề OFFICIAL / HANDED_OVER của cùng cấu trúc đề và cùng phiên thi (cô lập legacy SessionId == null)
-        var approvedInStructureIds = await context.ExamSetQuestions
-            .AsNoTracking()
-            .Where(esq =>
-                esq.ExamSet.StructureId == structure.Id
-                && esq.ExamSet.SessionId == request.SessionId
-                && esq.ExamSet.IsActive
-                && !esq.ExamSet.IsSampleSet
-                && (esq.ExamSet.Status == ExamSetStatus.Official || esq.ExamSet.Status == ExamSetStatus.HandedOver))
-            .Select(esq => esq.SourceQuestionId ?? esq.ExamQuestion.OriginQuestionId ?? esq.ExamQuestionId)
-            .Distinct()
-            .ToListAsync(cancellationToken);
-
-        // 3. Với Giảng viên: ẩn câu hỏi chính GV đó đã chọn ở các bộ đề trước (khác REJECTED) trong cùng cấu trúc và cùng phiên thi
-        List<Guid> ownSelectedIds = [];
-        if (isLecturer)
-        {
-            ownSelectedIds = await context.ExamSetQuestions
-                .AsNoTracking()
-                .Where(esq =>
-                    esq.ExamSet.StructureId == structure.Id
-                    && esq.ExamSet.SessionId == request.SessionId
-                    && esq.ExamSet.IsActive
-                    && !esq.ExamSet.IsSampleSet
-                    && esq.ExamSet.CreatedBy == actor.Id
-                    && esq.ExamSet.Status != ExamSetStatus.Rejected)
-                .Select(esq => esq.SourceQuestionId ?? esq.ExamQuestion.OriginQuestionId ?? esq.ExamQuestionId)
-                .Distinct()
-                .ToListAsync(cancellationToken);
-        }
-
-        var hiddenIds = new HashSet<Guid>(sampleQuestionIds);
-        hiddenIds.UnionWith(approvedInStructureIds);
-        hiddenIds.UnionWith(ownSelectedIds);
-
-        // 4. Nhãn vàng ẩn danh: câu đang nằm trong bộ đề SUBMITTED_FOR_REVIEW của GV khác trong cùng cấu trúc và cùng phiên thi
+        // 2. Nhãn vàng ẩn danh: câu đang nằm trong bộ đề SUBMITTED_FOR_REVIEW của GV khác cùng Blueprint
         var yellowPendingIds = (await context.ExamSetQuestions
             .AsNoTracking()
             .Where(esq =>
                 esq.ExamSet.StructureId == structure.Id
-                && esq.ExamSet.SessionId == request.SessionId
                 && esq.ExamSet.IsActive
                 && !esq.ExamSet.IsSampleSet
                 && esq.ExamSet.Status == ExamSetStatus.SubmittedForReview
@@ -215,10 +135,73 @@ public sealed class GetAvailableExamSetQuestionsQueryHandler(IApplicationDbConte
             .ToListAsync(cancellationToken))
             .ToHashSet();
 
+        // 2b. Chế độ soạn MF-03 độc lập (không gắn SessionId ReusePercent): ẩn câu đã chọn bởi chính GV & câu đã thuộc đề OFFICIAL cùng Structure
+        HashSet<Guid> standaloneHiddenIds = [];
+        if (!request.SessionId.HasValue || request.SessionId.Value == Guid.Empty)
+        {
+            var ownUsedIds = await context.ExamSetQuestions
+                .AsNoTracking()
+                .Where(esq =>
+                    esq.ExamSet.StructureId == structure.Id
+                    && (!request.ExcludeExamSetId.HasValue || esq.ExamSetId != request.ExcludeExamSetId.Value)
+                    && esq.ExamSet.IsActive
+                    && !esq.ExamSet.IsSampleSet
+                    && esq.ExamSet.Status != ExamSetStatus.Rejected
+                    && esq.ExamSet.CreatedBy == actor.Id)
+                .Select(esq => esq.SourceQuestionId ?? esq.ExamQuestion.OriginQuestionId ?? esq.ExamQuestionId)
+                .Distinct()
+                .ToListAsync(cancellationToken);
+
+            var approvedLockedIds = await context.ExamSetQuestions
+                .AsNoTracking()
+                .Where(esq =>
+                    esq.ExamSet.StructureId == structure.Id
+                    && (!request.ExcludeExamSetId.HasValue || esq.ExamSetId != request.ExcludeExamSetId.Value)
+                    && esq.ExamSet.IsActive
+                    && !esq.ExamSet.IsSampleSet
+                    && esq.ExamSet.Status == ExamSetStatus.Official)
+                .Select(esq => esq.SourceQuestionId ?? esq.ExamQuestion.OriginQuestionId ?? esq.ExamQuestionId)
+                .Distinct()
+                .ToListAsync(cancellationToken);
+
+            standaloneHiddenIds = ownUsedIds.Concat(approvedLockedIds).ToHashSet();
+        }
+
+        // 3. Đếm số bộ đề trong Ngân hàng môn đang dùng mỗi câu hỏi gốc (badge kho đề)
+        var bankUsageCounts = await ExamReuseRules.BankUsageCountsAsync(
+            context,
+            structure.CourseId,
+            cancellationToken,
+            isLecturer ? actor.Id : null,
+            request.ExcludeExamSetId);
+
+        // 4. Nếu gắn SessionId cụ thể -> tính thêm định mức ReusePercent của kỳ thi
+        int requiredSetCount = structure.RequiredSetCount;
+        int? sessionLimit = null;
+        Dictionary<Guid, int> sessionUsageCounts = [];
+        if (request.SessionId.HasValue && request.SessionId.Value != Guid.Empty)
+        {
+            var session = await context.OfficialExamSessions.AsNoTracking()
+                .FirstOrDefaultAsync(s => s.Id == request.SessionId.Value && s.CourseId == structure.CourseId, cancellationToken);
+            if (session is not null && session.RequiredSetCount.HasValue)
+            {
+                requiredSetCount = session.RequiredSetCount.Value;
+                sessionLimit = ExamReuseRules.Limit(session.RequiredSetCount.Value, session.ReusePercent);
+                sessionUsageCounts = await ExamReuseRules.Counts(
+                    context,
+                    session.Id,
+                    cancellationToken,
+                    isLecturer ? actor.Id : null,
+                    request.ExcludeExamSetId);
+            }
+        }
+
+        // 5. Truy vấn kho câu hỏi thi thật khả dụng (chỉ lấy nguồn, không lấy Paper Copy)
         var questionQuery = context.ExamQuestions
             .AsNoTracking()
             .Where(q =>
                 q.CourseId == structure.CourseId
+                && !q.IsPaperCopy
                 && !q.IsDeleted
                 && q.BankCurationStatus != BankCurationStatus.ExcludedFromBank
                 && (q.BankCurationStatus == BankCurationStatus.BankReady
@@ -228,21 +211,38 @@ public sealed class GetAvailableExamSetQuestionsQueryHandler(IApplicationDbConte
                     || (q.SubmittedBy == actor.Id
                         && (q.ApprovalStatus == ApprovalStatus.Draft || q.ApprovalStatus == ApprovalStatus.SubmittedForReview))));
 
-        if (request.CloId.HasValue && request.CloId.Value != Guid.Empty)
+        if (effectiveQuestionTypeId.HasValue && effectiveQuestionTypeId.Value != Guid.Empty)
         {
-            questionQuery = questionQuery.Where(q => q.CloId == request.CloId.Value);
+            questionQuery = questionQuery.Where(q => q.QuestionTypeId == effectiveQuestionTypeId.Value);
         }
 
-        if (!string.IsNullOrWhiteSpace(request.Difficulty))
+        if (effectiveCloId.HasValue && effectiveCloId.Value != Guid.Empty)
         {
-            var normalizedDifficulty = request.Difficulty.Trim().ToLowerInvariant();
+            questionQuery = questionQuery.Where(q => q.CloId == effectiveCloId.Value);
+        }
+
+        if (!string.IsNullOrWhiteSpace(effectiveDifficulty))
+        {
+            var normalizedDifficulty = effectiveDifficulty.Trim().ToLowerInvariant();
             questionQuery = questionQuery.Where(q => q.Difficulty.ToLower() == normalizedDifficulty);
         }
 
-        if (!string.IsNullOrWhiteSpace(request.BloomLevel))
+        if (!string.IsNullOrWhiteSpace(effectiveBloomLevel))
         {
-            var normalizedBloom = request.BloomLevel.Trim().ToLowerInvariant();
+            var normalizedBloom = effectiveBloomLevel.Trim().ToLowerInvariant();
             questionQuery = questionQuery.Where(q => q.BloomLevel.ToLower() == normalizedBloom);
+        }
+
+        if (targetSlot is not null)
+        {
+            var minSubItems = targetSlot.MinSubItems;
+            var maxSubItems = targetSlot.MaxSubItems;
+            questionQuery = questionQuery.Where(q => q.Items.Count() >= minSubItems && q.Items.Count() <= maxSubItems);
+
+            if (targetSlot.MaxAudioPlays.HasValue)
+            {
+                questionQuery = questionQuery.Where(q => q.AudioObjectKey != null && q.AudioObjectKey.Trim() != "");
+            }
         }
 
         var rawQuestions = await questionQuery
@@ -257,6 +257,7 @@ public sealed class GetAvailableExamSetQuestionsQueryHandler(IApplicationDbConte
                 q.BloomLevel,
                 q.CloId,
                 CloCode = q.Clo != null ? q.Clo.CloCode : null,
+                q.QuestionTypeId,
                 q.RubricId,
                 q.Source,
                 q.ApprovalStatus,
@@ -264,16 +265,32 @@ public sealed class GetAvailableExamSetQuestionsQueryHandler(IApplicationDbConte
                 q.SubmittedBy,
                 q.ImageUrl,
                 q.ImageDescription,
+                HasAudio = q.AudioObjectKey != null && q.AudioObjectKey.Trim() != "",
+                ItemCount = q.Items.Count(),
                 q.CreatedAt
             })
             .ToListAsync(cancellationToken);
 
-        var search = string.IsNullOrWhiteSpace(request.Search) ? null : request.Search.Trim();
+        var questionTypeIds = rawQuestions
+            .Where(q => q.QuestionTypeId != Guid.Empty)
+            .Select(q => q.QuestionTypeId)
+            .Distinct()
+            .ToList();
+        var questionTypeMeta = questionTypeIds.Count == 0
+            ? new Dictionary<Guid, (string Name, string ArchetypeCode)>()
+            : await context.CourseQuestionTypes
+                .AsNoTracking()
+                .Where(qt => questionTypeIds.Contains(qt.Id))
+                .ToDictionaryAsync(qt => qt.Id, qt => (qt.Name, qt.ArchetypeCode), cancellationToken);
 
+        var search = string.IsNullOrWhiteSpace(request.Search) ? null : request.Search.Trim();
         var items = new List<AvailableExamSetQuestionDto>(rawQuestions.Count);
+
         foreach (var q in rawQuestions)
         {
-            if (hiddenIds.Contains(q.Id) || (q.OriginQuestionId.HasValue && hiddenIds.Contains(q.OriginQuestionId.Value)))
+            var sourceId = q.OriginQuestionId ?? q.Id;
+            if (activeSampleQuestionIds.Contains(q.Id) || activeSampleQuestionIds.Contains(sourceId)
+                || standaloneHiddenIds.Contains(q.Id) || standaloneHiddenIds.Contains(sourceId))
             {
                 continue;
             }
@@ -285,16 +302,44 @@ public sealed class GetAvailableExamSetQuestionsQueryHandler(IApplicationDbConte
                 continue;
             }
 
-            var isYellow = yellowPendingIds.Contains(q.Id) || (q.OriginQuestionId.HasValue && yellowPendingIds.Contains(q.OriginQuestionId.Value));
+            var isYellow = yellowPendingIds.Contains(q.Id) || yellowPendingIds.Contains(sourceId);
+            var bankUsage = bankUsageCounts.GetValueOrDefault(sourceId);
+
+            int usedCount = bankUsage;
+            int remainingUses = sessionLimit.HasValue ? Math.Max(0, sessionLimit.Value - sessionUsageCounts.GetValueOrDefault(sourceId)) : 99;
+            bool canSelect = true;
+            string? disabledReason = null;
+
+            if (sessionLimit.HasValue)
+            {
+                usedCount = sessionUsageCounts.GetValueOrDefault(sourceId);
+                remainingUses = Math.Max(0, sessionLimit.Value - usedCount);
+                canSelect = remainingUses > 0;
+                disabledReason = canSelect
+                    ? null
+                    : $"Đã dùng {usedCount}/{sessionLimit.Value} đề trong kỳ thi{(isLecturer ? " (gồm bản nháp của bạn)" : "")}.";
+            }
+
+            var hasTypeMeta = questionTypeMeta.TryGetValue(q.QuestionTypeId, out var typeInfo);
             items.Add(new AvailableExamSetQuestionDto
             {
                 QuestionId = q.Id,
+                SourceQuestionId = sourceId,
+                UsedCount = usedCount,
+                MaxUses = sessionLimit ?? 0,
+                RemainingUses = remainingUses,
+                CanSelect = canSelect,
+                DisabledReason = disabledReason,
                 Title = q.Title,
                 Content = q.Content,
                 Difficulty = q.Difficulty,
                 BloomLevel = q.BloomLevel,
                 CloId = q.CloId,
                 CloCode = q.CloCode,
+                QuestionTypeId = q.QuestionTypeId,
+                QuestionTypeName = hasTypeMeta ? typeInfo.Name : null,
+                ArchetypeCode = hasTypeMeta ? typeInfo.ArchetypeCode : QuestionArchetype.OralStandard,
+                BankUsageCount = bankUsage,
                 RubricId = q.RubricId,
                 Source = q.Source,
                 ApprovalStatus = q.ApprovalStatus,
@@ -304,6 +349,8 @@ public sealed class GetAvailableExamSetQuestionsQueryHandler(IApplicationDbConte
                 YellowWarningLabel = isYellow ? YellowWarningText : null,
                 ImageUrl = q.ImageUrl,
                 ImageDescription = q.ImageDescription,
+                HasAudio = q.HasAudio,
+                ItemCount = q.ItemCount,
                 CreatedAt = q.CreatedAt
             });
         }
@@ -313,9 +360,9 @@ public sealed class GetAvailableExamSetQuestionsQueryHandler(IApplicationDbConte
             StructureId = structure.Id,
             CourseId = structure.CourseId,
             CourseCode = structure.Course.Code,
-            RequiredSetCount = structure.RequiredSetCount,
+            RequiredSetCount = requiredSetCount,
             YellowThresholdPercent = 70,
-            TotalAvailable = items.Count,
+            TotalAvailable = items.Count(i => i.CanSelect),
             YellowCount = items.Count(i => i.IsYellowPendingByOtherLecturer),
             Items = items
         });

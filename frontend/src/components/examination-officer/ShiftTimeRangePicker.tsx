@@ -1,12 +1,11 @@
 import { useEffect, useMemo, useState } from 'react'
-import { AlertTriangle, CalendarClock, Clock, Zap } from 'lucide-react'
+import { AlertTriangle, Zap } from 'lucide-react'
 import { ds } from '@/design/system'
 import { cn } from '@/lib/utils'
 import {
   addMinutesToLocalDateTime,
   computeDurationMinutes,
   formatLocalDateTimeInput,
-  formatShiftTimeSummaryVi,
   getLocalTodayDate,
   shiftEndPreservingDuration,
 } from './shiftStaffHelpers'
@@ -87,11 +86,6 @@ export function ShiftTimeRangePicker({
     const minutes = computeDurationMinutes(startTime, endTime)
     return minutes && minutes > 0 ? minutes : 60
   }, [startTime, endTime])
-
-  const summaryText = useMemo(
-    () => formatShiftTimeSummaryVi(startTime, endTime),
-    [startTime, endTime],
-  )
 
   const warnings = useMemo(() => {
     const list: Array<{ tone: 'danger' | 'warning'; text: string }> = []
@@ -211,13 +205,9 @@ export function ShiftTimeRangePicker({
   const exactDuration = computeDurationMinutes(startTime, endTime)
 
   return (
-    <div className="space-y-2.5">
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#CBD8E6] bg-[#F8FBFD] px-3 py-2">
+    <div className="space-y-2">
+      <div className="flex flex-wrap items-center justify-between gap-1.5">
         <div className="flex flex-wrap items-center gap-1.5">
-          <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#1E3A5F]">
-            <Clock className="size-3.5 text-[#1C4D8D]" aria-hidden="true" />
-            Chọn nhanh:
-          </span>
           <button
             type="button"
             disabled={disabled}
@@ -265,8 +255,8 @@ export function ShiftTimeRangePicker({
         </div>
       </div>
 
-      <div className="grid gap-3 sm:grid-cols-2">
-        <label className="grid gap-1.5 text-xs font-bold text-[#1E3A5F]" htmlFor={startId}>
+      <div className="grid gap-2.5 sm:grid-cols-2">
+        <label className="grid gap-1 text-xs font-bold text-[#1E3A5F]" htmlFor={startId}>
           {startLabel}
           <input
             id={startId}
@@ -279,7 +269,7 @@ export function ShiftTimeRangePicker({
             onChange={(event) => applyStartAndKeepDuration(event.target.value)}
           />
         </label>
-        <label className="grid gap-1.5 text-xs font-bold text-[#1E3A5F]" htmlFor={endId}>
+        <label className="grid gap-1 text-xs font-bold text-[#1E3A5F]" htmlFor={endId}>
           {endLabel}
           <input
             id={endId}
@@ -294,33 +284,24 @@ export function ShiftTimeRangePicker({
         </label>
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-        <div className="flex flex-wrap items-center gap-1.5">
-          <span className="font-bold text-[#1E3A5F]">Thời lượng:</span>
-          {DURATION_PRESETS.map((minutes) => (
-            <button
-              key={minutes}
-              type="button"
-              disabled={disabled}
-              onClick={() => applyDurationPreset(minutes)}
-              className={cn(
-                'rounded-md border px-2 py-0.5 font-bold transition disabled:opacity-50',
-                exactDuration === minutes
-                  ? 'border-[#1C4D8D] bg-[#eef7fd] text-[#1C4D8D]'
-                  : 'border-[#7290B0] bg-white text-[#1E3A5F] hover:border-[#4988C4] hover:text-[#0F2854]',
-              )}
-            >
-              {minutes}p
-            </button>
-          ))}
-        </div>
-
-        {summaryText ? (
-          <span className="inline-flex items-center gap-1.5 rounded-lg bg-[#f3f8fd] px-2.5 py-1 font-semibold text-[#0F2854]">
-            <CalendarClock className="size-3.5 text-[#1C4D8D]" aria-hidden="true" />
-            {summaryText}
-          </span>
-        ) : null}
+      <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+        <span className="font-bold text-[#1E3A5F]">Thời lượng:</span>
+        {DURATION_PRESETS.map((minutes) => (
+          <button
+            key={minutes}
+            type="button"
+            disabled={disabled}
+            onClick={() => applyDurationPreset(minutes)}
+            className={cn(
+              'rounded-md border px-2 py-0.5 font-bold transition disabled:opacity-50',
+              exactDuration === minutes
+                ? 'border-[#1C4D8D] bg-[#eef7fd] text-[#1C4D8D]'
+                : 'border-[#7290B0] bg-white text-[#1E3A5F] hover:border-[#4988C4] hover:text-[#0F2854]',
+            )}
+          >
+            {minutes}p
+          </button>
+        ))}
       </div>
 
       {warnings.length > 0 ? (

@@ -139,6 +139,7 @@ public class CreateAppealCommandHandlerTests
         {
             Id = Guid.NewGuid(),
             CourseId = course.Id,
+            SemesterId = semester.Id,
             ExamStructureId = Guid.NewGuid(),
             Title = "Ca thi Vấn đáp Chính thức PRN231",
             ExamDate = new DateOnly(2026, 10, 10),
@@ -179,7 +180,16 @@ public class CreateAppealCommandHandlerTests
             GradingStatus = "audited"
         };
 
-        context.Users.AddRange(student, deptHead);
+        var examinationOfficer = new User
+        {
+            Id = Guid.NewGuid(),
+            Email = "examofficer.test@fpt.edu.vn",
+            FullName = "Cán Bộ Khảo Thí",
+            Role = UserRole.ExaminationOfficer,
+            IsActive = true
+        };
+
+        context.Users.AddRange(student, deptHead, examinationOfficer);
         context.Semesters.Add(semester);
         context.Courses.Add(course);
         context.Rubrics.Add(rubric);
@@ -355,6 +365,7 @@ public class CreateAppealCommandHandlerTests
 
         // Đổi role deptHead thành lecturer để không có Officer hay DeptHead nào
         deptHead.Role = UserRole.Lecturer;
+        var examinationOfficer = await context.Users.SingleAsync(user => user.Role == UserRole.ExaminationOfficer);
 
         var admin = new User
         {
@@ -433,5 +444,217 @@ public class CreateAppealCommandHandlerTests
         result.IsSuccess.Should().BeTrue();
         result.Value.Should().NotBeNull();
         result.Value.TicketId.Should().Be(ticket.Id);
+    }
+
+    [Fact(DisplayName = "8. Chặn mở thêm đơn phúc khảo chéo phạm vi (toàn vé <-> từng câu) khi đã có đơn đang mở")]
+    public async Task Handle_Should_Block_CrossScope_OpenAppeal_Between_WholeTicket_And_PerSubmission()
+    {
+        // Case A: Đã có đơn toàn vé (SubmissionId = null) đang mở -> chặn tạo thêm đơn theo từng câu
+        using (var contextA = CreateDbContext())
+        {
+            var (student, _, ticket, submission) = await SeedDataAsync(contextA);
+            contextA.AppealRequests.Add(new AppealRequest
+            {
+                Id = Guid.NewGuid(),
+                TicketId = ticket.Id,
+                StudentId = student.Id,
+                SessionId = ticket.Shift.SessionId,
+                SubmissionId = null,
+                Reason = "Đơn toàn vé đang chờ Khảo thí phân công.",
+                Status = AppealStatus.SubmittedToExamOffice
+            });
+            await contextA.SaveChangesAsync();
+
+            var resultA = await new CreateAppealCommandHandler(contextA).Handle(
+                new CreateAppealCommand(student.Id, ticket.Id, submission.Id, "Cố tạo thêm đơn đích danh câu hỏi."),
+                CancellationToken.None);
+
+            resultA.IsSuccess.Should().BeFalse();
+            resultA.Error.Should().StartWith("CONFLICT:");
+            resultA.Error.Should().Contain("đã tồn tại và đang chờ xử lý");
+        }
+
+        // Case B: Đã có đơn theo câu (SubmissionId != null) đang AssignedToLecturer -> chặn tạo thêm đơn toàn vé
+        using (var contextB = CreateDbContext())
+        {
+            var (student, _, ticket, submission) = await SeedDataAsync(contextB);
+            contextB.AppealRequests.Add(new AppealRequest
+            {
+                Id = Guid.NewGuid(),
+                TicketId = ticket.Id,
+                StudentId = student.Id,
+                SessionId = ticket.Shift.SessionId,
+                SubmissionId = submission.Id,
+                Reason = "Đơn theo câu đang được GV độc lập chấm lại.",
+                Status = AppealStatus.AssignedToLecturer,
+                AssignedTo = Guid.NewGuid()
+            });
+            await contextB.SaveChangesAsync();
+
+            var resultB = await new CreateAppealCommandHandler(contextB).Handle(
+                new CreateAppealCommand(student.Id, ticket.Id, null, "Cố tạo thêm đơn toàn vé khi đơn câu hỏi đang mở."),
+                CancellationToken.None);
+
+            resultB.IsSuccess.Should().BeFalse();
+            resultB.Error.Should().StartWith("CONFLICT:");
+            resultB.Error.Should().Contain("đã tồn tại và đang chờ xử lý");
+        }
+    }
+
+    [Fact(DisplayName = "9. Chặn nộp lặp lại cùng phạm vi sau khi đã REJECTED/APPROVED và chặn chéo phạm vi sau APPROVED")]
+    public async Task Handle_Should_Block_ReAppeal_After_Resolved_And_CrossScope_After_Approved()
+    {
+        // Case A: Đơn câu 1 đã REJECTED -> chặn nộp lại câu 1, nhưng vẫn cho phép nộp cho câu 2 khác phạm vi
+        using (var contextA = CreateDbContext())
+        {
+            var (student, _, ticket, sub1) = await SeedDataAsync(contextA);
+            var sub2 = new ExamQuestionSubmission
+            {
+                Id = Guid.NewGuid(),
+                TicketId = ticket.Id,
+                ExamQuestionId = sub1.ExamQuestionId,
+                TranscriptWhisper = "Câu trả lời số 2 đầy đủ.",
+                AiScore = 5.50m,
+                FinalScore = 5.50m,
+                GradingStatus = "ai_graded"
+            };
+            contextA.ExamQuestionSubmissions.Add(sub2);
+            contextA.AppealRequests.Add(new AppealRequest
+            {
+                Id = Guid.NewGuid(),
+                TicketId = ticket.Id,
+                StudentId = student.Id,
+                SessionId = ticket.Shift.SessionId,
+                SubmissionId = sub1.Id,
+                Reason = "Đơn câu 1 trước đó đã bị từ chối.",
+                Status = AppealStatus.Rejected
+            });
+            await contextA.SaveChangesAsync();
+
+            var handler = new CreateAppealCommandHandler(contextA);
+            var retrySame = await handler.Handle(
+                new CreateAppealCommand(student.Id, ticket.Id, sub1.Id, "Nộp lặp lại câu 1 sau khi bị từ chối."),
+                CancellationToken.None);
+            retrySame.IsSuccess.Should().BeFalse();
+            retrySame.Error.Should().StartWith("CONFLICT:");
+
+            var appealSub2 = await handler.Handle(
+                new CreateAppealCommand(student.Id, ticket.Id, sub2.Id, "Nộp phúc khảo hợp lệ cho câu 2."),
+                CancellationToken.None);
+            appealSub2.IsSuccess.Should().BeTrue(appealSub2.Error);
+            appealSub2.Value.SubmissionId.Should().Be(sub2.Id);
+        }
+
+        // Case B: Đơn toàn vé đã APPROVED -> chặn tạo thêm đơn đích danh câu hỏi
+        using (var contextB = CreateDbContext())
+        {
+            var (student, _, ticket, submission) = await SeedDataAsync(contextB);
+            contextB.AppealRequests.Add(new AppealRequest
+            {
+                Id = Guid.NewGuid(),
+                TicketId = ticket.Id,
+                StudentId = student.Id,
+                SessionId = ticket.Shift.SessionId,
+                SubmissionId = null,
+                Reason = "Đơn toàn vé đã được phê duyệt.",
+                Status = AppealStatus.Approved
+            });
+            await contextB.SaveChangesAsync();
+
+            var crossRes = await new CreateAppealCommandHandler(contextB).Handle(
+                new CreateAppealCommand(student.Id, ticket.Id, submission.Id, "Thử nộp thêm đơn câu lẻ sau khi đơn toàn vé đã duyệt."),
+                CancellationToken.None);
+            crossRes.IsSuccess.Should().BeFalse();
+            crossRes.Error.Should().StartWith("CONFLICT:");
+        }
+
+        // Case C: Đơn theo câu đã APPROVED -> chặn tạo thêm đơn toàn vé
+        using (var contextC = CreateDbContext())
+        {
+            var (student, _, ticket, submission) = await SeedDataAsync(contextC);
+            contextC.AppealRequests.Add(new AppealRequest
+            {
+                Id = Guid.NewGuid(),
+                TicketId = ticket.Id,
+                StudentId = student.Id,
+                SessionId = ticket.Shift.SessionId,
+                SubmissionId = submission.Id,
+                Reason = "Đơn theo câu đã được phê duyệt.",
+                Status = AppealStatus.Approved
+            });
+            await contextC.SaveChangesAsync();
+
+            var crossRes = await new CreateAppealCommandHandler(contextC).Handle(
+                new CreateAppealCommand(student.Id, ticket.Id, null, "Thử nộp thêm đơn toàn vé sau khi đơn theo câu đã duyệt."),
+                CancellationToken.None);
+            crossRes.IsSuccess.Should().BeFalse();
+            crossRes.Error.Should().StartWith("CONFLICT:");
+        }
+    }
+
+    [Fact(DisplayName = "10. Chặn nộp đơn phúc khảo trỏ trực tiếp vào câu hỏi phụ (IsFollowUp == true)")]
+    public async Task Handle_Should_Reject_Appeal_Targeting_FollowUpSubmission()
+    {
+        using var context = CreateDbContext();
+        var (student, _, ticket, submission) = await SeedDataAsync(context);
+
+        var followUp = new ExamQuestionSubmission
+        {
+            Id = Guid.NewGuid(),
+            TicketId = ticket.Id,
+            ExamQuestionId = submission.ExamQuestionId,
+            IsFollowUp = true,
+            ParentSubmissionId = submission.Id,
+            FollowUpIndex = 1,
+            FollowUpPrompt = "Hãy phân tích sâu hơn tầng Domain.",
+            TranscriptWhisper = "Tầng Domain chứa Entities và Enums không phụ thuộc hạ tầng.",
+            AiScore = 8.00m,
+            FinalScore = 8.00m,
+            GradingStatus = "ai_graded"
+        };
+        context.ExamQuestionSubmissions.Add(followUp);
+        await context.SaveChangesAsync();
+
+        var result = await new CreateAppealCommandHandler(context).Handle(
+            new CreateAppealCommand(student.Id, ticket.Id, followUp.Id, "Thử phúc khảo trực tiếp câu hỏi phụ."),
+            CancellationToken.None);
+
+        result.IsSuccess.Should().BeFalse();
+        result.Error.Should().StartWith("UNPROCESSABLE:");
+    }
+
+    [Fact(DisplayName = "11. Ghi nhận OriginalScore theo điểm hiệu dụng đã gộp follow-up đồng bộ Student Portal")]
+    public async Task Handle_Should_Record_EffectiveOriginalScore_IncludingFollowUpBonus()
+    {
+        using var context = CreateDbContext();
+        var (student, _, ticket, submission) = await SeedDataAsync(context);
+
+        submission.GradingStatus = "ai_graded";
+        submission.AiScore = 6.00m;
+        submission.FinalScore = 6.00m;
+
+        var followUp = new ExamQuestionSubmission
+        {
+            Id = Guid.NewGuid(),
+            TicketId = ticket.Id,
+            ExamQuestionId = submission.ExamQuestionId,
+            IsFollowUp = true,
+            ParentSubmissionId = submission.Id,
+            FollowUpIndex = 1,
+            FollowUpPrompt = "Nêu quy tắc phụ thuộc của Clean Architecture.",
+            TranscriptWhisper = "Mọi phụ thuộc hướng vào Domain ở tâm.",
+            AiScore = 8.00m,
+            FinalScore = 8.00m,
+            GradingStatus = "ai_graded"
+        };
+        context.ExamQuestionSubmissions.Add(followUp);
+        await context.SaveChangesAsync();
+
+        var result = await new CreateAppealCommandHandler(context).Handle(
+            new CreateAppealCommand(student.Id, ticket.Id, submission.Id, "Kính mong chấm lại câu hỏi chính kèm phần trả lời phụ."),
+            CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue(result.Error);
+        result.Value.OriginalScore.Should().Be(8.00m, "OriginalScore của đơn theo câu phải phản ánh điểm hiệu dụng có cộng hưởng follow-up giống Student Portal");
     }
 }

@@ -5,6 +5,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
 using OralExamination.Application.Common.Interfaces;
+using OralExamination.Application.Features.OfficialExams.Common;
 using OralExamination.Domain.Entities;
 
 namespace OralExamination.Application.Features.MockExams.Common;
@@ -16,18 +17,16 @@ namespace OralExamination.Application.Features.MockExams.Common;
 public static class MockExamClockHelper
 {
     public const int MaxPauseExtensionMinutes = 15;
-    public const int DefaultFallbackDurationMinutes = 15;
+    public const int DefaultFallbackDurationMinutes = 30;
 
     public static int ResolveBaseDurationMinutes(MockExamSession session) =>
         ResolveBaseDurationMinutes(session, activeStructureDurationMinutes: null);
 
     public static int ResolveBaseDurationMinutes(MockExamSession session, int? activeStructureDurationMinutes)
     {
-        var structureDuration = session.ExamSet?.Structure?.DurationMinutes ?? 0;
-        if (structureDuration <= 0 && activeStructureDurationMinutes is > 0)
-        {
-            structureDuration = activeStructureDurationMinutes.Value;
-        }
+        var structureDuration = activeStructureDurationMinutes is > 0
+            ? activeStructureDurationMinutes.Value
+            : 0;
 
         var rawBase = structureDuration > 0
             ? structureDuration
@@ -45,16 +44,13 @@ public static class MockExamClockHelper
         MockExamSession session,
         CancellationToken cancellationToken = default)
     {
-        var structureDuration = session.ExamSet?.Structure?.DurationMinutes ?? 0;
-        if (structureDuration <= 0)
-        {
-            structureDuration = await context.ExamStructures
-                .AsNoTracking()
-                .Where(s => s.CourseId == session.CourseId && s.IsActive)
-                .OrderByDescending(s => s.CreatedAt)
-                .Select(s => s.DurationMinutes)
-                .FirstOrDefaultAsync(cancellationToken);
-        }
+        var structureDuration = await context.ExamStructures
+            .AsNoTracking()
+            .Where(s => s.CourseId == session.CourseId && s.IsActive)
+            .WhereMockOnly(context)
+            .OrderByDescending(s => s.CreatedAt)
+            .Select(s => s.DurationMinutes)
+            .FirstOrDefaultAsync(cancellationToken);
 
         return ResolveBaseDurationMinutes(session, structureDuration > 0 ? structureDuration : null);
     }
@@ -73,6 +69,7 @@ public static class MockExamClockHelper
         var rows = await context.ExamStructures
             .AsNoTracking()
             .Where(s => distinctIds.Contains(s.CourseId) && s.IsActive)
+            .WhereMockOnly(context)
             .OrderByDescending(s => s.CreatedAt)
             .Select(s => new { s.CourseId, s.DurationMinutes })
             .ToListAsync(cancellationToken);

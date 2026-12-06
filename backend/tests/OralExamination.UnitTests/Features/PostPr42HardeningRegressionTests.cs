@@ -152,21 +152,81 @@ public sealed class PostPr42HardeningRegressionTests
             .Should().Be("upload");
     }
 
-    [Fact(DisplayName = "DotA-04: PostgresSchemaReconciler có đủ grades_published_at, paused_at, varchar(50), FK parity và an toàn composite format")]
+    [Fact(DisplayName = "DotA-04: PostgresSchemaReconciler v3 fail-closed + InitialCleanBaseline có đủ grades_published_at, paused_at, varchar(50), FK parity và an toàn composite format")]
     public void DotA_04_PostgresSchemaReconciler_HasParityAndCompositeFormatSafety()
     {
+        var preSql = PostgresSchemaReconciler.GetPreMigrationSql();
         var postSql = PostgresSchemaReconciler.GetPostMigrationSql();
 
-        postSql.Should().Contain("grades_published_at");
-        postSql.Should().Contain("paused_at");
-        postSql.Should().Contain("character varying(50)");
-        postSql.Should().Contain("uq_exam_sets_active_course_set_code");
-        postSql.Should().Contain("ix_question_review_request_items_reviewed_by");
-        postSql.Should().Contain("REFERENCES users(id) ON DELETE RESTRICT");
-        postSql.Should().Contain("REFERENCES exam_question_submissions(id) ON DELETE SET NULL");
+        // 1. Fail-closed PostgresSchemaReconciler v3: extension/functional indexes + startup verification probes
+        preSql.Should().Contain("CREATE EXTENSION IF NOT EXISTS pgcrypto");
+        preSql.Should().Contain("CREATE EXTENSION IF NOT EXISTS pg_trgm");
 
-        Action format = () => _ = string.Format(CultureInfo.InvariantCulture, postSql, Array.Empty<object>());
-        format.Should().NotThrow();
+        postSql.Should().Contain("ix_users_email_lower");
+        postSql.Should().Contain("ix_users_username_lower");
+        postSql.Should().Contain("ix_users_student_code_lower");
+        postSql.Should().Contain("uq_course_question_types_course_name_ci");
+        postSql.Should().Contain("ix_exam_questions_content_trgm");
+        postSql.Should().Contain("ix_exam_questions_title_trgm");
+
+        typeof(PostgresSchemaReconciler)
+            .GetMethod(nameof(PostgresSchemaReconciler.VerifyPracticeAnswersUniqueConstraintsAsync), BindingFlags.Public | BindingFlags.Static)
+            .Should().NotBeNull();
+        typeof(PostgresSchemaReconciler)
+            .GetMethod(nameof(PostgresSchemaReconciler.VerifyOfficialExamSchemaInvariantsAsync), BindingFlags.Public | BindingFlags.Static)
+            .Should().NotBeNull();
+
+        Action formatPre = () => _ = string.Format(CultureInfo.InvariantCulture, preSql, Array.Empty<object>());
+        formatPre.Should().NotThrow();
+
+        Action formatPost = () => _ = string.Format(CultureInfo.InvariantCulture, postSql, Array.Empty<object>());
+        formatPost.Should().NotThrow();
+
+        // 2. InitialCleanBaseline migration (v3 Clean-Slate 50 bảng 3NF) có đủ grades_published_at, paused_at, varchar(50)/maxLength: 50, indexes và FK parity
+        var migrationPath = Path.GetFullPath(Path.Combine(
+            AppContext.BaseDirectory,
+            "..", "..", "..", "..", "..",
+            "src", "Infrastructure", "Migrations", "20261201144056_InitialCleanBaseline.cs"));
+        File.Exists(migrationPath).Should().BeTrue($"File migration InitialCleanBaseline phải tồn tại tại '{migrationPath}'");
+        var migrationCode = File.ReadAllText(migrationPath);
+
+        migrationCode.Should().Contain("grades_published_at");
+        migrationCode.Should().Contain("paused_at");
+        migrationCode.Should().Contain("character varying(50)");
+        migrationCode.Should().Contain("maxLength: 50");
+        migrationCode.Should().Contain("uq_exam_sets_active_course_set_code");
+        migrationCode.Should().Contain("ix_question_review_request_items_reviewed_by");
+        migrationCode.Should().Contain("uq_official_exam_sessions_id_semester_course");
+        migrationCode.Should().Contain("FK_appeal_requests_users_assigned_to");
+        migrationCode.Should().Contain("FK_lecturer_audits_users_lecturer_id");
+        migrationCode.Should().Contain("FK_appeal_requests_exam_question_submissions_submission_id");
+        migrationCode.Should().Contain("FK_lecturer_audit_details_exam_question_submissions_submission");
+        migrationCode.Should().Contain("onDelete: ReferentialAction.Restrict");
+        migrationCode.Should().Contain("onDelete: ReferentialAction.SetNull");
+
+        // 3. Đối soát trực tiếp DeleteBehavior trên EF Core Model (FK parity)
+        using var db = CreateDbContext();
+        var appealEntity = db.Model.FindEntityType(typeof(AppealRequest))!;
+        appealEntity.GetForeignKeys().Should().Contain(fk =>
+            fk.PrincipalEntityType.ClrType == typeof(User)
+            && fk.Properties.Any(p => p.Name == nameof(AppealRequest.AssignedTo))
+            && fk.DeleteBehavior == DeleteBehavior.Restrict);
+        appealEntity.GetForeignKeys().Should().Contain(fk =>
+            fk.PrincipalEntityType.ClrType == typeof(ExamQuestionSubmission)
+            && fk.Properties.Any(p => p.Name == nameof(AppealRequest.SubmissionId))
+            && fk.DeleteBehavior == DeleteBehavior.SetNull);
+
+        var lecturerAuditEntity = db.Model.FindEntityType(typeof(LecturerAudit))!;
+        lecturerAuditEntity.GetForeignKeys().Should().Contain(fk =>
+            fk.PrincipalEntityType.ClrType == typeof(User)
+            && fk.Properties.Any(p => p.Name == nameof(LecturerAudit.LecturerId))
+            && fk.DeleteBehavior == DeleteBehavior.Restrict);
+
+        var auditDetailEntity = db.Model.FindEntityType(typeof(LecturerAuditDetail))!;
+        auditDetailEntity.GetForeignKeys().Should().Contain(fk =>
+            fk.PrincipalEntityType.ClrType == typeof(ExamQuestionSubmission)
+            && fk.Properties.Any(p => p.Name == nameof(LecturerAuditDetail.SubmissionId))
+            && fk.DeleteBehavior == DeleteBehavior.SetNull);
     }
 
     // =========================================================================
@@ -189,11 +249,30 @@ public sealed class PostPr42HardeningRegressionTests
             IsActive = true
         };
         var course = new Course { Id = Guid.NewGuid(), Code = "PRN231", Name = "PRN231", IsActive = true };
-        var structure = new ExamStructure { Id = Guid.NewGuid(), CourseId = course.Id, Name = "Struct", IsActive = true };
+        var qType = new CourseQuestionType { Id = Guid.NewGuid(), CourseId = course.Id, Code = "THEORY", Name = "Lý thuyết", DisplayOrder = 1, IsActive = true, CreatedBy = student.Id };
+        var structure = new ExamStructure { Id = Guid.NewGuid(), CourseId = course.Id, Name = "Struct", StructureKind = ExamStructureKind.Official, TotalQuestions = 1, DurationMinutes = 30, IsActive = true };
+        var section = new ExamStructureSection { Id = Guid.NewGuid(), StructureId = structure.Id, OrderIndex = 1, Title = "Phần 1", DurationMinutes = 30 };
+        var slot = new ExamStructureSlot
+        {
+            Id = Guid.NewGuid(),
+            SectionId = section.Id,
+            StructureId = structure.Id,
+            SlotOrderInSection = 1,
+            GlobalOrderIndex = 1,
+            QuestionTypeId = qType.Id,
+            Difficulty = QuestionDifficulty.Medium,
+            BloomLevel = BloomLevel.Understand,
+            MaxPoints = 10m,
+            InputMode = ExamInputMode.VoiceWithTranscriptEdit,
+            TranscriptBufferSeconds = 60,
+            HasFollowUp = true,
+            MaxFollowUpQuestions = 2
+        };
         var question = new ExamQuestion
         {
             Id = Guid.NewGuid(),
             CourseId = course.Id,
+            QuestionTypeId = qType.Id,
             RubricId = Guid.NewGuid(),
             Title = "Q1 Secret",
             Content = "Explain CAP theorem",
@@ -206,19 +285,39 @@ public sealed class PostPr42HardeningRegressionTests
             CourseId = course.Id,
             StructureId = structure.Id,
             SetCode = "P001-SET",
-            Status = ExamSetStatus.HandedOver,
+            Status = ExamSetStatus.Official,
             IsActive = true
         };
+        var semesterId = Guid.NewGuid();
         var session = new OfficialExamSession
         {
             Id = Guid.NewGuid(),
             CourseId = course.Id,
+            SemesterId = semesterId,
             ExamStructureId = structure.Id,
             Title = "FE PRN231",
             ExamDate = DateOnly.FromDateTime(now),
-            HasFollowUp = true,
-            MaxFollowUpQuestions = 2,
             Status = "in_progress"
+        };
+        var sessionSet = new OfficialExamSessionSet
+        {
+            Id = Guid.NewGuid(),
+            SessionId = session.Id,
+            SemesterId = semesterId,
+            CourseId = course.Id,
+            ExamSetId = examSet.Id,
+            StructureId = structure.Id,
+            SourceType = SessionSetSourceType.FromBank,
+            HandedOverBy = Guid.NewGuid(),
+            HandedOverAt = now
+        };
+        var candidate = new OfficialExamCandidate
+        {
+            Id = Guid.NewGuid(),
+            SessionId = session.Id,
+            StudentId = student.Id,
+            ImportedBy = Guid.NewGuid(),
+            ImportedAt = now
         };
         var shift = new RealExamSessionShift
         {
@@ -237,7 +336,8 @@ public sealed class PostPr42HardeningRegressionTests
             Id = Guid.NewGuid(),
             ShiftId = shift.Id,
             StudentId = student.Id,
-            ExamSetId = examSet.Id,
+            CandidateId = candidate.Id,
+            SessionSetId = sessionSet.Id,
             SeatNumber = 1,
             Status = ExamTicketStatus.InProgress,
             DeviceId = null,
@@ -259,11 +359,16 @@ public sealed class PostPr42HardeningRegressionTests
 
         db.Users.Add(student);
         db.Courses.Add(course);
+        db.CourseQuestionTypes.Add(qType);
         db.ExamStructures.Add(structure);
+        db.ExamStructureSections.Add(section);
+        db.ExamStructureSlots.Add(slot);
         db.ExamQuestions.Add(question);
         db.ExamSets.Add(examSet);
-        db.ExamSetQuestions.Add(new ExamSetQuestion { Id = Guid.NewGuid(), ExamSetId = examSet.Id, ExamQuestionId = question.Id, OrderIndex = 1 });
+        db.ExamSetQuestions.Add(new ExamSetQuestion { Id = Guid.NewGuid(), ExamSetId = examSet.Id, StructureSlotId = slot.Id, ExamQuestionId = question.Id, OrderIndex = 1 });
         db.OfficialExamSessions.Add(session);
+        db.OfficialExamSessionSets.Add(sessionSet);
+        db.OfficialExamCandidates.Add(candidate);
         db.RealExamSessionShifts.Add(shift);
         db.StudentExamTickets.Add(ticket);
         db.ExamQuestionSubmissions.Add(existingSub);
@@ -343,17 +448,22 @@ public sealed class PostPr42HardeningRegressionTests
         var student = new User { Id = Guid.NewGuid(), Email = "sv.rebound@fpt.edu.vn", FullName = "SV Rebound", StudentCode = "SE181222", Role = UserRole.Student, IsActive = true };
         var officer = new User { Id = Guid.NewGuid(), Email = "eo.rebound@fpt.edu.vn", FullName = "EO", Role = UserRole.ExaminationOfficer, IsActive = true };
         var course = new Course { Id = Guid.NewGuid(), Code = "SWP391", Name = "Capstone", IsActive = true };
-        var structure = new ExamStructure { Id = Guid.NewGuid(), CourseId = course.Id, Name = "Struct", IsActive = true };
-        var examSet = new ExamSet { Id = Guid.NewGuid(), CourseId = course.Id, StructureId = structure.Id, SetCode = "RB-01", Status = ExamSetStatus.HandedOver, IsActive = true };
-        var session = new OfficialExamSession { Id = Guid.NewGuid(), CourseId = course.Id, ExamStructureId = structure.Id, Title = "FE", ExamDate = DateOnly.FromDateTime(now) };
+        var structure = new ExamStructure { Id = Guid.NewGuid(), CourseId = course.Id, Name = "Struct", StructureKind = ExamStructureKind.Official, TotalQuestions = 1, DurationMinutes = 30, IsActive = true };
+        var examSet = new ExamSet { Id = Guid.NewGuid(), CourseId = course.Id, StructureId = structure.Id, SetCode = "RB-01", Status = ExamSetStatus.Official, IsActive = true };
+        var semesterId = Guid.NewGuid();
+        var session = new OfficialExamSession { Id = Guid.NewGuid(), CourseId = course.Id, SemesterId = semesterId, ExamStructureId = structure.Id, Title = "FE", ExamDate = DateOnly.FromDateTime(now) };
+        var sessionSet = new OfficialExamSessionSet { Id = Guid.NewGuid(), SessionId = session.Id, SemesterId = semesterId, CourseId = course.Id, ExamSetId = examSet.Id, StructureId = structure.Id, SourceType = SessionSetSourceType.FromBank, HandedOverBy = officer.Id, HandedOverAt = now };
+        var candidate = new OfficialExamCandidate { Id = Guid.NewGuid(), SessionId = session.Id, StudentId = student.Id, ImportedBy = officer.Id, ImportedAt = now };
         var shift = new RealExamSessionShift { Id = Guid.NewGuid(), SessionId = session.Id, ShiftName = "Ca 1", RoomLab = "Lab 1", StartTime = now.AddMinutes(-5), EndTime = now.AddMinutes(55), Status = ExamShiftWindow.InProgress, IsExamPublished = true };
-        var ticket = new StudentExamTicket { Id = Guid.NewGuid(), ShiftId = shift.Id, StudentId = student.Id, ExamSetId = examSet.Id, SeatNumber = 1, Status = ExamTicketStatus.Scheduled };
+        var ticket = new StudentExamTicket { Id = Guid.NewGuid(), ShiftId = shift.Id, StudentId = student.Id, CandidateId = candidate.Id, SessionSetId = sessionSet.Id, SeatNumber = 1, Status = ExamTicketStatus.Scheduled };
 
         db.Users.AddRange(student, officer);
         db.Courses.Add(course);
         db.ExamStructures.Add(structure);
         db.ExamSets.Add(examSet);
         db.OfficialExamSessions.Add(session);
+        db.OfficialExamSessionSets.Add(sessionSet);
+        db.OfficialExamCandidates.Add(candidate);
         db.RealExamSessionShifts.Add(shift);
         db.StudentExamTickets.Add(ticket);
         await db.SaveChangesAsync();
@@ -657,7 +767,7 @@ public sealed class PostPr42HardeningRegressionTests
         var student1 = new User { Id = Guid.NewGuid(), Email = "sv1.ap@fpt.edu.vn", FullName = "SV1", Role = UserRole.Student, IsActive = true };
         var student2 = new User { Id = Guid.NewGuid(), Email = "sv2.ap@fpt.edu.vn", FullName = "SV2", Role = UserRole.Student, IsActive = true };
         var officer = new User { Id = Guid.NewGuid(), Email = "eo.ap@fpt.edu.vn", FullName = "EO", Role = UserRole.ExaminationOfficer, IsActive = true };
-        var session = new OfficialExamSession { Id = Guid.NewGuid(), CourseId = Guid.NewGuid(), Title = "FE Appeal", ExamDate = DateOnly.FromDateTime(DateTime.UtcNow) };
+        var session = new OfficialExamSession { Id = Guid.NewGuid(), CourseId = Guid.NewGuid(), SemesterId = Guid.NewGuid(), Title = "FE Appeal", ExamDate = DateOnly.FromDateTime(DateTime.UtcNow) };
         var shift = new RealExamSessionShift { Id = Guid.NewGuid(), SessionId = session.Id, ShiftName = "Ca 1", RoomLab = "Lab 1", StartTime = DateTime.UtcNow.AddHours(-3), EndTime = DateTime.UtcNow.AddHours(-1), Status = "completed" };
         var ticket = new StudentExamTicket { Id = Guid.NewGuid(), ShiftId = shift.Id, StudentId = student1.Id, SeatNumber = 1, Status = ExamTicketStatus.Published, IsLocked = true };
         db.Users.AddRange(student1, student2, officer);
@@ -936,18 +1046,21 @@ public sealed class PostPr42HardeningRegressionTests
         var lecturer = new User { Id = Guid.NewGuid(), Email = "gv.rt03@fpt.edu.vn", FullName = "GV RT03", Role = UserRole.Lecturer, IsActive = true };
         var deptHead = new User { Id = Guid.NewGuid(), Email = "tbm.rt03@fpt.edu.vn", FullName = "TBM RT03", Role = UserRole.DepartmentHead, IsActive = true };
         var course = new Course { Id = Guid.NewGuid(), Code = "PRN231", Name = "PRN", IsActive = true };
-        var structure = new ExamStructure { Id = Guid.NewGuid(), CourseId = course.Id, Name = "S", IsActive = true };
-        var examSet = new ExamSet { Id = Guid.NewGuid(), CourseId = course.Id, StructureId = structure.Id, SetCode = "RT03-SET-01", Status = ExamSetStatus.HandedOver, IsActive = true };
-        var session = new OfficialExamSession { Id = Guid.NewGuid(), CourseId = course.Id, ExamStructureId = structure.Id, Title = "FE RT03", ExamDate = DateOnly.FromDateTime(now) };
+        var structure = new ExamStructure { Id = Guid.NewGuid(), CourseId = course.Id, Name = "S", StructureKind = ExamStructureKind.Official, TotalQuestions = 1, DurationMinutes = 30, IsActive = true };
+        var examSet = new ExamSet { Id = Guid.NewGuid(), CourseId = course.Id, StructureId = structure.Id, SetCode = "RT03-SET-01", Status = ExamSetStatus.Official, IsActive = true };
+        var semesterId = Guid.NewGuid();
+        var session = new OfficialExamSession { Id = Guid.NewGuid(), CourseId = course.Id, SemesterId = semesterId, ExamStructureId = structure.Id, Title = "FE RT03", ExamDate = DateOnly.FromDateTime(now) };
+        var sessionSet = new OfficialExamSessionSet { Id = Guid.NewGuid(), SessionId = session.Id, SemesterId = semesterId, CourseId = course.Id, ExamSetId = examSet.Id, StructureId = structure.Id, SourceType = SessionSetSourceType.FromBank, HandedOverBy = deptHead.Id, HandedOverAt = now };
         var shift = new RealExamSessionShift { Id = Guid.NewGuid(), SessionId = session.Id, ShiftName = "Ca 1", RoomLab = "Lab 1", StartTime = now.AddMinutes(-5), EndTime = now.AddMinutes(55), Status = ExamShiftWindow.InProgress, IsExamPublished = true };
-        // Proctor đã điểm danh -> IN_PROGRESS nhưng chưa gắn ExamSetId lẫn DeviceId
-        var ticket = new StudentExamTicket { Id = Guid.NewGuid(), ShiftId = shift.Id, StudentId = student.Id, ExamSetId = null, SeatNumber = 1, Status = ExamTicketStatus.InProgress };
+        // Proctor đã điểm danh -> IN_PROGRESS nhưng chưa gắn SessionSetId lẫn DeviceId
+        var ticket = new StudentExamTicket { Id = Guid.NewGuid(), ShiftId = shift.Id, StudentId = student.Id, SessionSetId = null, SeatNumber = 1, Status = ExamTicketStatus.InProgress };
 
         db.Users.AddRange(student, lecturer, deptHead);
         db.Courses.Add(course);
         db.ExamStructures.Add(structure);
         db.ExamSets.Add(examSet);
         db.OfficialExamSessions.Add(session);
+        db.OfficialExamSessionSets.Add(sessionSet);
         db.RealExamSessionShifts.Add(shift);
         db.StudentExamTickets.Add(ticket);
         await db.SaveChangesAsync();
@@ -1045,20 +1158,51 @@ public sealed class PostPr42HardeningRegressionTests
         var rawToken = OfficialExamDeviceGuard.GenerateSessionToken();
         var student = new User { Id = Guid.NewGuid(), Email = "sv.rt05@fpt.edu.vn", FullName = "SV RT05", StudentCode = "SE185005", Role = UserRole.Student, IsActive = true };
         var course = new Course { Id = Guid.NewGuid(), Code = "PRN231", Name = "PRN", IsActive = true };
+        var qType = new CourseQuestionType { Id = Guid.NewGuid(), CourseId = course.Id, Code = "THEORY", Name = "Lý thuyết", DisplayOrder = 1, IsActive = true, CreatedBy = student.Id };
+        var structure = new ExamStructure { Id = Guid.NewGuid(), CourseId = course.Id, Name = "Struct RT05", StructureKind = ExamStructureKind.Official, TotalQuestions = 1, DurationMinutes = 30, IsActive = true };
+        var section = new ExamStructureSection { Id = Guid.NewGuid(), StructureId = structure.Id, OrderIndex = 1, Title = "Phần 1", DurationMinutes = 30 };
+        var slot = new ExamStructureSlot
+        {
+            Id = Guid.NewGuid(),
+            SectionId = section.Id,
+            StructureId = structure.Id,
+            SlotOrderInSection = 1,
+            GlobalOrderIndex = 1,
+            QuestionTypeId = qType.Id,
+            Difficulty = QuestionDifficulty.Medium,
+            BloomLevel = BloomLevel.Understand,
+            MaxPoints = 10m,
+            InputMode = ExamInputMode.VoiceWithTranscriptEdit,
+            TranscriptBufferSeconds = 60,
+            HasFollowUp = true,
+            MaxFollowUpQuestions = 2
+        };
         var rubric = new Rubric { Id = Guid.NewGuid(), CourseId = course.Id, Name = "Rubric", TotalMaxScore = 10m, IsActive = true };
         var criterion = new RubricCriterion { Id = Guid.NewGuid(), RubricId = rubric.Id, CriterionName = "Chuẩn ACID", Description = "Đúng định nghĩa", MaxScore = 10m, Weight = 1m, OrderIndex = 1 };
-        var question = new ExamQuestion { Id = Guid.NewGuid(), CourseId = course.Id, RubricId = rubric.Id, Title = "ACID", Content = "Giải thích tính chất ACID của giao dịch CSDL", SampleAnswer = "ACID gồm Atomicity, Consistency, Isolation và Durability đảm bảo toàn vẹn dữ liệu.", ApprovalStatus = ApprovalStatus.Approved, IsActive = true };
-        var session = new OfficialExamSession { Id = Guid.NewGuid(), CourseId = course.Id, Title = "FE RT05", ExamDate = DateOnly.FromDateTime(now), HasFollowUp = true, MaxFollowUpQuestions = 2 };
+        var question = new ExamQuestion { Id = Guid.NewGuid(), CourseId = course.Id, QuestionTypeId = qType.Id, RubricId = rubric.Id, Title = "ACID", Content = "Giải thích tính chất ACID của giao dịch CSDL", SampleAnswer = "ACID gồm Atomicity, Consistency, Isolation và Durability đảm bảo toàn vẹn dữ liệu.", ApprovalStatus = ApprovalStatus.Approved, IsActive = true };
+        var examSet = new ExamSet { Id = Guid.NewGuid(), CourseId = course.Id, StructureId = structure.Id, SetCode = "RT05-SET-01", Status = ExamSetStatus.Official, IsActive = true };
+        var semesterId = Guid.NewGuid();
+        var session = new OfficialExamSession { Id = Guid.NewGuid(), CourseId = course.Id, SemesterId = semesterId, ExamStructureId = structure.Id, Title = "FE RT05", ExamDate = DateOnly.FromDateTime(now) };
+        var sessionSet = new OfficialExamSessionSet { Id = Guid.NewGuid(), SessionId = session.Id, SemesterId = semesterId, CourseId = course.Id, ExamSetId = examSet.Id, StructureId = structure.Id, SourceType = SessionSetSourceType.FromBank, HandedOverBy = Guid.NewGuid(), HandedOverAt = now };
+        var candidate = new OfficialExamCandidate { Id = Guid.NewGuid(), SessionId = session.Id, StudentId = student.Id, ImportedBy = Guid.NewGuid(), ImportedAt = now };
         var shift = new RealExamSessionShift { Id = Guid.NewGuid(), SessionId = session.Id, ShiftName = "Ca 1", RoomLab = "Lab 1", StartTime = now.AddMinutes(-10), EndTime = now.AddMinutes(50), Status = ExamShiftWindow.InProgress, IsExamPublished = true };
-        var ticket = new StudentExamTicket { Id = Guid.NewGuid(), ShiftId = shift.Id, StudentId = student.Id, SeatNumber = 1, Status = ExamTicketStatus.InProgress, DeviceId = laptopA, DeviceSessionTokenHash = OfficialExamDeviceGuard.HashSessionToken(rawToken) };
+        var ticket = new StudentExamTicket { Id = Guid.NewGuid(), ShiftId = shift.Id, StudentId = student.Id, CandidateId = candidate.Id, SessionSetId = sessionSet.Id, SeatNumber = 1, Status = ExamTicketStatus.InProgress, DeviceId = laptopA, DeviceSessionTokenHash = OfficialExamDeviceGuard.HashSessionToken(rawToken) };
         var submission = new ExamQuestionSubmission { Id = Guid.NewGuid(), TicketId = ticket.Id, ExamQuestionId = question.Id, TranscriptWhisper = "ACID đảm bảo tính nguyên tử và nhất quán cho giao dịch cơ sở dữ liệu.", GradingStatus = "pending", SubmittedAt = now };
 
         db.Users.Add(student);
         db.Courses.Add(course);
+        db.CourseQuestionTypes.Add(qType);
+        db.ExamStructures.Add(structure);
+        db.ExamStructureSections.Add(section);
+        db.ExamStructureSlots.Add(slot);
         db.Rubrics.Add(rubric);
         db.RubricCriteria.Add(criterion);
         db.ExamQuestions.Add(question);
+        db.ExamSets.Add(examSet);
+        db.ExamSetQuestions.Add(new ExamSetQuestion { Id = Guid.NewGuid(), ExamSetId = examSet.Id, StructureSlotId = slot.Id, ExamQuestionId = question.Id, OrderIndex = 1 });
         db.OfficialExamSessions.Add(session);
+        db.OfficialExamSessionSets.Add(sessionSet);
+        db.OfficialExamCandidates.Add(candidate);
         db.RealExamSessionShifts.Add(shift);
         db.StudentExamTickets.Add(ticket);
         db.ExamQuestionSubmissions.Add(submission);

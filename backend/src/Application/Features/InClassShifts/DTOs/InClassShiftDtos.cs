@@ -66,7 +66,8 @@ public sealed record InClassShiftDetailResponse(
     IReadOnlyList<string>? SelectedDifficulties = null,
     IReadOnlyList<Guid>? SelectedCloIds = null,
     IReadOnlyList<string>? SelectedCloCodes = null,
-    string? CourseCode = null
+    string? CourseCode = null,
+    string? CourseName = null
 );
 
 public sealed record InClassDifficultyCountsDto(
@@ -153,7 +154,7 @@ public sealed record ActiveShiftPasswordResponse(
     int RemainingSeconds,
     DateTime ValidFrom,
     DateTime ValidTo,
-    int GracePeriodSeconds = 45
+    int GracePeriodSeconds = OralExamination.Application.Common.Security.TotpPasswordHelper.DefaultGracePeriodSeconds
 );
 
 public sealed record JoinInClassShiftResponse(

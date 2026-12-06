@@ -66,6 +66,13 @@ const LEGACY_DEV_USER_IDS: Record<string, string> = {
   'usr-adm-01': '11111111-1111-1111-1111-111111111111',
 }
 
+function normalizeOptionalCreatedAt(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const trimmed = value.trim()
+  if (!trimmed || trimmed.startsWith('0001-01-01')) return undefined
+  return Number.isNaN(Date.parse(trimmed)) ? undefined : trimmed
+}
+
 function normalizeResponse(data: LoginResponse): LoginResponse {
   const role = normalizePortalRole(data.user?.role)
   if (!data.accessToken || !data.user || !role) {
@@ -82,10 +89,49 @@ function normalizeResponse(data: LoginResponse): LoginResponse {
     jwtMustChange ??
     (data.user as { mustChangePassword?: boolean })?.mustChangePassword,
   )
+  const createdAt = normalizeOptionalCreatedAt(data.user.createdAt)
   return {
     ...data,
     mustChangePassword: mustChange,
-    user: { ...data.user, role, mustChangePassword: mustChange },
+    user: {
+      ...data.user,
+      role,
+      mustChangePassword: mustChange,
+      ...(createdAt ? { createdAt } : {}),
+    },
+  }
+}
+
+const memorySessionFallback = new Map<string, string>()
+
+function safeSessionGet(key: string): string | null {
+  try {
+    if (typeof sessionStorage === 'undefined') return memorySessionFallback.get(key) ?? null
+    return sessionStorage.getItem(key)
+  } catch {
+    return memorySessionFallback.get(key) ?? null
+  }
+}
+
+function safeSessionSet(key: string, value: string): void {
+  memorySessionFallback.set(key, value)
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      sessionStorage.setItem(key, value)
+    }
+  } catch {
+    // Bỏ qua SecurityError / QuotaExceededError và giữ bản sao trong bộ nhớ RAM.
+  }
+}
+
+function safeSessionRemove(key: string): void {
+  memorySessionFallback.delete(key)
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      sessionStorage.removeItem(key)
+    }
+  } catch {
+    // Bỏ qua lỗi truy cập storage.
   }
 }
 
@@ -93,13 +139,14 @@ function persistSession(data: LoginResponse): LoginResponse {
   const normalized = normalizeResponse(data)
   clearPracticeRuntimes()
   rotateSessionEpoch()
-  sessionStorage.setItem('access_token', normalized.accessToken)
-  sessionStorage.removeItem('refresh_token')
-  sessionStorage.setItem('user_profile', JSON.stringify(normalized.user))
+  safeSessionSet('access_token', normalized.accessToken)
+  safeSessionRemove('refresh_token')
+  safeSessionSet('user_profile', JSON.stringify(normalized.user))
   return normalized
 }
 
 function toUser(data: CurrentUserResponse): User {
+  const createdAt = normalizeOptionalCreatedAt(data.createdAt)
   return {
     loginMethod: browserAuthSession.getLoginMethod?.(data.id),
     id: data.id,
@@ -107,6 +154,7 @@ function toUser(data: CurrentUserResponse): User {
     fullName: data.fullName,
     role: data.role,
     studentCode: data.studentCode ?? undefined,
+    ...(createdAt ? { createdAt } : {}),
     mustChangePassword: data.mustChangePassword,
   }
 }
@@ -193,6 +241,7 @@ export const authService = {
       this.getToken() !== sentToken
     )
       return null
+    const createdAt = normalizeOptionalCreatedAt(data.createdAt) ?? expectedUser.createdAt
     const user: User = {
       loginMethod: expectedUser.loginMethod ?? browserAuthSession.getLoginMethod?.(data.id),
       id: data.id,
@@ -200,15 +249,17 @@ export const authService = {
       fullName: data.fullName,
       role,
       studentCode: data.studentCode ?? undefined,
+      ...(createdAt ? { createdAt } : {}),
       mustChangePassword: data.mustChangePassword,
     }
-    sessionStorage.setItem('user_profile', JSON.stringify(user))
+    safeSessionSet('user_profile', JSON.stringify(user))
     return user
   },
 
   async passwordLogin(request: LoginRequest): Promise<LoginResponse> {
     const response = await apiClient.post<LoginResponse>('/auth/password-login', request)
     clearMockExamSession()
+    clearInClassExamSession(undefined, { includeDrafts: true })
     return persistSession({ ...response.data, user: { ...response.data.user, loginMethod: 'password' } })
   },
 
@@ -221,6 +272,7 @@ export const authService = {
     })
     signal?.throwIfAborted()
     clearMockExamSession()
+    clearInClassExamSession(undefined, { includeDrafts: true })
     return persistSession({ ...response.data, user: { ...response.data.user, loginMethod: 'google' } })
   },
 
@@ -252,12 +304,12 @@ export const authService = {
     }>('/auth/change-password', request)
 
     rotateSessionEpoch()
-    sessionStorage.setItem('access_token', response.data.accessToken)
-    sessionStorage.removeItem('refresh_token')
+    safeSessionSet('access_token', response.data.accessToken)
+    safeSessionRemove('refresh_token')
     const currentUser = this.getCurrentUser()
     if (currentUser) {
       const updatedUser: User = { ...currentUser, mustChangePassword: false }
-      sessionStorage.setItem('user_profile', JSON.stringify(updatedUser))
+      safeSessionSet('user_profile', JSON.stringify(updatedUser))
     }
   },
 
@@ -280,8 +332,8 @@ export const authService = {
 
     const user = this.getCurrentUser()
     if (!user) throw new Error('Không có hồ sơ người dùng')
-    sessionStorage.setItem('access_token', response.data.accessToken)
-    sessionStorage.removeItem('refresh_token')
+    safeSessionSet('access_token', response.data.accessToken)
+    safeSessionRemove('refresh_token')
     return normalizeResponse({ ...response.data, user })
   },
 
@@ -322,8 +374,8 @@ export const authService = {
       throw new Error('Backend không trả về access token hợp lệ')
     }
 
-    sessionStorage.setItem('access_token', response.data.accessToken)
-    sessionStorage.removeItem('refresh_token')
+    safeSessionSet('access_token', response.data.accessToken)
+    safeSessionRemove('refresh_token')
     let profile: CurrentUserResponse
     try {
       profile = await this.fetchCurrentUser({
@@ -332,7 +384,7 @@ export const authService = {
       })
     } catch (error) {
       if (this.getToken() === response.data.accessToken) {
-        sessionStorage.removeItem('access_token')
+        safeSessionRemove('access_token')
       }
       const status = readFailureStatus(error)
       if (status === 400 || status === 401 || status === 403 || status === 404) {
@@ -346,13 +398,13 @@ export const authService = {
       this.getToken() !== response.data.accessToken
     ) {
       if (this.getToken() === response.data.accessToken) {
-        sessionStorage.removeItem('access_token')
+        safeSessionRemove('access_token')
       }
       return null
     }
 
     const user = toUser(profile)
-    sessionStorage.setItem('user_profile', JSON.stringify(user))
+    safeSessionSet('user_profile', JSON.stringify(user))
     return { accessToken: response.data.accessToken, user }
   },
 
@@ -379,14 +431,14 @@ export const authService = {
     rotateSessionEpoch()
     clearPracticeRuntimes()
     clearMockExamSession()
-    clearInClassExamSession()
-    sessionStorage.removeItem('access_token')
-    sessionStorage.removeItem('refresh_token')
-    sessionStorage.removeItem('user_profile')
+    clearInClassExamSession(undefined, { includeDrafts: true })
+    safeSessionRemove('access_token')
+    safeSessionRemove('refresh_token')
+    safeSessionRemove('user_profile')
   },
 
   getCurrentUser(): User | null {
-    const userStr = sessionStorage.getItem('user_profile')
+    const userStr = safeSessionGet('user_profile')
     if (!userStr) return null
 
     try {
@@ -405,7 +457,7 @@ export const authService = {
       const migratedId = import.meta.env.DEV
         ? (LEGACY_DEV_USER_IDS[parsed.id] ?? parsed.id)
         : parsed.id
-      const jwtMustChange = extractMustChangePasswordFromJwt(sessionStorage.getItem('access_token'))
+      const jwtMustChange = extractMustChangePasswordFromJwt(safeSessionGet('access_token'))
       // /me can be newer than the issued JWT. Do not replace its verified flag
       // with an older token claim; legacy profiles without a flag may fall back.
       const mustChangePassword =
@@ -418,7 +470,7 @@ export const authService = {
         role !== parsed.role ||
         mustChangePassword !== Boolean(parsed.mustChangePassword)
       ) {
-        sessionStorage.setItem('user_profile', JSON.stringify(user))
+        safeSessionSet('user_profile', JSON.stringify(user))
       }
       return user
     } catch {
@@ -427,6 +479,6 @@ export const authService = {
   },
 
   getToken(): string | null {
-    return sessionStorage.getItem('access_token')
+    return safeSessionGet('access_token')
   },
 }

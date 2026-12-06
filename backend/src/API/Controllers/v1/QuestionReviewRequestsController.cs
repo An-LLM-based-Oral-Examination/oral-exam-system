@@ -2,6 +2,7 @@ using MediatR;
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using OralExamination.API.Configuration;
 using OralExamination.Application.Features.QuestionBank.ReviewRequests;
 
 namespace OralExamination.API.Controllers.v1;
@@ -27,7 +28,9 @@ public sealed class QuestionReviewRequestsController(ISender sender) : Controlle
     {
         if (ActorId == Guid.Empty) return Unauthorized();
         var result = await sender.Send(new GetQuestionReviewRequest(ActorId, id), cancellationToken);
-        return result.IsSuccess ? Ok(result.Value) : NotFound(new ProblemDetails { Detail = result.Error, Status = 404 });
+        if (result.IsSuccess) return Ok(result.Value);
+        var status = result.Error.StartsWith("FORBIDDEN:", StringComparison.OrdinalIgnoreCase) ? 403 : 404;
+        return Mf03ProblemHelper.CreateProblemResult(HttpContext, status, "Không thể tải yêu cầu duyệt câu hỏi", result.Error);
     }
 
     [HttpPost("{id:guid}/decisions")]
@@ -39,7 +42,8 @@ public sealed class QuestionReviewRequestsController(ISender sender) : Controlle
         var status = result.Error.StartsWith("FORBIDDEN:", StringComparison.OrdinalIgnoreCase) ? 403
             : result.Error.StartsWith("CONFLICT:", StringComparison.OrdinalIgnoreCase) ? 409
             : result.Error.StartsWith("NOT_FOUND:", StringComparison.OrdinalIgnoreCase) ? 404
+            : result.Error.StartsWith("UNPROCESSABLE:", StringComparison.OrdinalIgnoreCase) ? 422
             : 400;
-        return StatusCode(status, new ProblemDetails { Detail = result.Error, Status = status });
+        return Mf03ProblemHelper.CreateProblemResult(HttpContext, status, "Không thể xử lý quyết định thẩm định câu hỏi", result.Error);
     }
 }

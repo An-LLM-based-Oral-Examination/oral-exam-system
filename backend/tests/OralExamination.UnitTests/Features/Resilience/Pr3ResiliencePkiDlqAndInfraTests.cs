@@ -844,6 +844,18 @@ public sealed class Pr3ResiliencePkiDlqAndInfraTests
         ExternalDependencyHttpHandler.ResolveDependency(
                 ExternalDependency.GoogleTts,
                 new Uri("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent"))
+            .Should().Be(ExternalDependency.GeminiTts);
+        ExternalDependencyHttpHandler.ResolveDependency(
+                ExternalDependency.Gemini,
+                new Uri("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent"))
+            .Should().Be(ExternalDependency.GeminiTts);
+        ExternalDependencyHttpHandler.ResolveDependency(
+                ExternalDependency.GoogleTts,
+                new Uri("https://gateway.internal/v1/tts-proxy"))
+            .Should().Be(ExternalDependency.GeminiTts);
+        ExternalDependencyHttpHandler.ResolveDependency(
+                ExternalDependency.Gemini,
+                new Uri("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent"))
             .Should().Be(ExternalDependency.Gemini);
         ExternalDependencyHttpHandler.ResolveDependency(
                 ExternalDependency.Gemini,
@@ -911,7 +923,7 @@ public sealed class Pr3ResiliencePkiDlqAndInfraTests
         gradingGeminiResp.StatusCode.Should().Be(HttpStatusCode.OK);
         geminiCalls.Should().Be(2);
 
-        // Xác nhận appsettings.Production.json có cấu hình độc lập cho GoogleTts
+        // Xác nhận appsettings.Production.json có cấu hình độc lập cho GoogleTts và GeminiTts, và tắt PreferGeminiTtsFallback
         var productionSettingsPath = Path.GetFullPath(
             Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "src", "API", "appsettings.Production.json"));
         var prodConfig = new ConfigurationBuilder()
@@ -923,6 +935,122 @@ public sealed class Pr3ResiliencePkiDlqAndInfraTests
         prodConfig["Resilience:GoogleTts:TotalTimeoutSeconds"].Should().Be("30");
         prodConfig["Resilience:GoogleTts:BreakDurationSeconds"].Should().Be("15");
         prodConfig["Resilience:GoogleTts:MinimumThroughput"].Should().Be("20");
+
+        prodConfig["Resilience:GeminiTts:RetryCount"].Should().Be("1");
+        prodConfig["Resilience:GeminiTts:RetryDelayMilliseconds"].Should().Be("500");
+        prodConfig["Resilience:GeminiTts:AttemptTimeoutSeconds"].Should().Be("10");
+        prodConfig["Resilience:GeminiTts:TotalTimeoutSeconds"].Should().Be("25");
+        prodConfig["Resilience:GeminiTts:BreakDurationSeconds"].Should().Be("30");
+        prodConfig["Resilience:GeminiTts:MinimumThroughput"].Should().Be("10");
+
+        prodConfig["Resilience:GeminiStt:RetryCount"].Should().Be("1");
+        prodConfig["Resilience:GeminiStt:RetryDelayMilliseconds"].Should().Be("500");
+        prodConfig["Resilience:GeminiStt:AttemptTimeoutSeconds"].Should().Be("15");
+        prodConfig["Resilience:GeminiStt:TotalTimeoutSeconds"].Should().Be("35");
+        prodConfig["Resilience:GeminiStt:BreakDurationSeconds"].Should().Be("15");
+        prodConfig["Resilience:GeminiStt:MinimumThroughput"].Should().Be("10");
+
+        prodConfig["Speech:PrimarySttProvider"].Should().Be("Cloudflare");
+        prodConfig.GetValue<bool>("Speech:PreferGeminiTtsFallback").Should().BeFalse();
+        prodConfig["Speech:MaxCacheEntries"].Should().Be("500");
+        prodConfig["Speech:MaxCacheTotalBytes"].Should().Be("100663296");
+        prodConfig["Speech:CacheTtlHours"].Should().Be("12");
+        prodConfig["Speech:GeminiTtsCooldownSeconds"].Should().Be("60");
+    }
+
+    [Fact(DisplayName = "Speech-P0: Cầu dao GeminiTts bị mở do 429 tuyệt đối KHÔNG làm ngắt cầu dao Gemini chấm điểm AI")]
+    public async Task ExternalDependencyHttpHandler_GeminiTts429CircuitTrip_DoesNotAffectGeminiGradingCircuit()
+    {
+        var config = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Resilience:Defaults:RetryCount"] = "0",
+                ["Resilience:Defaults:RetryDelayMilliseconds"] = "0",
+                ["Resilience:Defaults:MinimumThroughput"] = "2",
+                ["Resilience:Defaults:FailureRatio"] = "1",
+                ["Resilience:Defaults:BreakDurationSeconds"] = "30"
+            })
+            .Build();
+
+        using var resilience = new ExternalDependencyResilience(config, NullLogger<ExternalDependencyResilience>.Instance);
+        var geminiTtsCalls = 0;
+        var geminiGradingCalls = 0;
+
+        HttpResponseMessage HandleRequest(HttpRequestMessage req)
+        {
+            if (req.RequestUri?.AbsolutePath.Contains("-tts:", StringComparison.OrdinalIgnoreCase) == true)
+            {
+                geminiTtsCalls++;
+                return new HttpResponseMessage(HttpStatusCode.TooManyRequests);
+            }
+
+            geminiGradingCalls++;
+            return new HttpResponseMessage(HttpStatusCode.OK);
+        }
+
+        using var ttsClient = new HttpClient(
+            new ExternalDependencyHttpHandler(resilience, ExternalDependency.GoogleTts)
+            {
+                InnerHandler = new StubHttpMessageHandler(HandleRequest)
+            });
+        using var gradingClient = new HttpClient(
+            new ExternalDependencyHttpHandler(resilience, ExternalDependency.Gemini)
+            {
+                InnerHandler = new StubHttpMessageHandler(HandleRequest)
+            });
+
+        // 2 lỗi 429 trên Gemini Preview TTS làm mở cầu dao GeminiTts
+        for (var i = 0; i < 2; i++)
+        {
+            var act = async () => await ttsClient.GetAsync("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent");
+            await act.Should().ThrowAsync<HttpRequestException>();
+        }
+
+        // Lần gọi thứ 3 tới Gemini TTS bị chặn ngay bởi mạch mở GeminiTts (không chạm mạng)
+        var openCircuitAct = async () => await ttsClient.GetAsync("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent");
+        await openCircuitAct.Should().ThrowAsync<HttpRequestException>().WithMessage("*GeminiTts*");
+        geminiTtsCalls.Should().Be(2);
+
+        // Cầu dao Gemini chấm điểm AI & Gemini 3.5 Transcribe STT (/v1beta/interactions) vẫn hoàn toàn ĐÓNG và hoạt động 200 OK
+        using var gradingResponse = await gradingClient.GetAsync("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent");
+        using var sttInteractionsResponse = await gradingClient.GetAsync("https://generativelanguage.googleapis.com/v1beta/interactions");
+        gradingResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+        sttInteractionsResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+        geminiGradingCalls.Should().Be(2);
+
+        // Ngược lại, request TTS qua /v1beta/interactions (gắn DependencyOptionKey = GeminiTts) vẫn bị chặn bởi cầu dao GeminiTts đang mở
+        using var blockedTtsInteractionsReq = new HttpRequestMessage(HttpMethod.Post, "https://generativelanguage.googleapis.com/v1beta/interactions");
+        blockedTtsInteractionsReq.Options.Set(ExternalDependencyHttpHandler.DependencyOptionKey, ExternalDependency.GeminiTts);
+        var blockedTtsInteractionsAct = async () => await ttsClient.SendAsync(blockedTtsInteractionsReq);
+        await blockedTtsInteractionsAct.Should().ThrowAsync<HttpRequestException>().WithMessage("*GeminiTts*");
+        geminiTtsCalls.Should().Be(2);
+
+        // Ngắt mạch GeminiStt (/v1beta/interactions) cũng tuyệt đối KHÔNG làm ảnh hưởng cầu dao chấm điểm AI Gemini
+        var sttFailCalls = 0;
+        using var sttClient = new HttpClient(
+            new ExternalDependencyHttpHandler(resilience, ExternalDependency.Gemini)
+            {
+                InnerHandler = new StubHttpMessageHandler(_ =>
+                {
+                    sttFailCalls++;
+                    return new HttpResponseMessage(HttpStatusCode.TooManyRequests);
+                })
+            });
+        for (var i = 0; i < 2; i++)
+        {
+            using var sttReq = new HttpRequestMessage(HttpMethod.Post, "https://generativelanguage.googleapis.com/v1beta/interactions");
+            sttReq.Options.Set(ExternalDependencyHttpHandler.DependencyOptionKey, ExternalDependency.GeminiStt);
+            var sttFailAct = async () => await sttClient.SendAsync(sttReq);
+            await sttFailAct.Should().ThrowAsync<HttpRequestException>();
+        }
+        using var sttBlockedReq = new HttpRequestMessage(HttpMethod.Post, "https://generativelanguage.googleapis.com/v1beta/interactions");
+        sttBlockedReq.Options.Set(ExternalDependencyHttpHandler.DependencyOptionKey, ExternalDependency.GeminiStt);
+        var sttBlockedAct = async () => await sttClient.SendAsync(sttBlockedReq);
+        await sttBlockedAct.Should().ThrowAsync<HttpRequestException>().WithMessage("*GeminiStt*");
+        sttFailCalls.Should().Be(2);
+
+        using var gradingStillHealthy = await gradingClient.GetAsync("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent");
+        gradingStillHealthy.StatusCode.Should().Be(HttpStatusCode.OK);
     }
 
     [Fact(DisplayName = "PR3-A4: InClassShiftPassword.GraceUntil cho vào khi còn hạn, chặn khi quá hạn và hỗ trợ fallback ValidTo + 45s cho bản ghi legacy")]

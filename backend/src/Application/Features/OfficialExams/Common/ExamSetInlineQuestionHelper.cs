@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
+using OralExamination.Application.Features.OfficialExams.Commands;
 using OralExamination.Application.Features.OfficialExams.DTOs;
 using OralExamination.Application.Features.QuestionBank;
 using OralExamination.Domain.Entities;
@@ -26,6 +27,105 @@ internal static class ExamSetInlineQuestionHelper
     public sealed record BuiltInlineQuestions(
         List<ExamQuestion> Questions,
         List<Rubric> Rubrics);
+
+    public static Result<(List<ExamSetSlotAssignmentInput>? SlotAssignments, List<Guid> QuestionIds)> MergeInlineSlotAssignments(
+        IEnumerable<ExamStructureSlot> structureSlots,
+        IReadOnlyList<ExamSetSlotAssignmentInput>? currentSlotAssignments,
+        IReadOnlyList<Guid> currentQuestionIds,
+        IReadOnlyList<CreateInlineExamQuestionDto> inlineInputs,
+        IReadOnlyList<ExamQuestion> builtInlineQuestions)
+    {
+        if (builtInlineQuestions.Count == 0)
+        {
+            return Result<(List<ExamSetSlotAssignmentInput>? SlotAssignments, List<Guid> QuestionIds)>.Success((
+                currentSlotAssignments?.ToList(),
+                currentQuestionIds.ToList()));
+        }
+
+        var slotList = structureSlots as IReadOnlyList<ExamStructureSlot> ?? structureSlots.ToList();
+        var validSlotIds = slotList.Select(s => s.Id).ToHashSet();
+        var seenInlineSlotIds = new HashSet<Guid>();
+        var paired = new List<(ExamQuestion Question, Guid? TargetSlotId)>(builtInlineQuestions.Count);
+        var hasExplicitInlineSlot = false;
+
+        for (var i = 0; i < builtInlineQuestions.Count; i++)
+        {
+            var targetSlotId = i < inlineInputs.Count ? inlineInputs[i].StructureSlotId : null;
+            if (targetSlotId.HasValue)
+            {
+                hasExplicitInlineSlot = true;
+                if (targetSlotId.Value == Guid.Empty || !validSlotIds.Contains(targetSlotId.Value))
+                {
+                    return Result<(List<ExamSetSlotAssignmentInput>? SlotAssignments, List<Guid> QuestionIds)>.Failure(
+                        "VALIDATION: Một hoặc nhiều StructureSlotId trên câu hỏi tạo tay (inlineManualQuestions) không thuộc Khung đề của bộ đề này.");
+                }
+
+                if (!seenInlineSlotIds.Add(targetSlotId.Value))
+                {
+                    return Result<(List<ExamSetSlotAssignmentInput>? SlotAssignments, List<Guid> QuestionIds)>.Failure(
+                        "VALIDATION: Không được gán trùng StructureSlotId giữa các câu hỏi tạo tay (inlineManualQuestions).");
+                }
+            }
+
+            paired.Add((builtInlineQuestions[i], targetSlotId));
+        }
+
+        var hasBaseSlotAssignments = currentSlotAssignments is { Count: > 0 };
+        if (hasBaseSlotAssignments || hasExplicitInlineSlot)
+        {
+            var merged = hasBaseSlotAssignments
+                ? new List<ExamSetSlotAssignmentInput>(currentSlotAssignments!)
+                : [];
+            var usedSlotIds = merged.Select(s => s.StructureSlotId).ToHashSet();
+
+            var untargetedInline = new List<ExamQuestion>();
+            foreach (var (question, targetSlotId) in paired)
+            {
+                if (targetSlotId.HasValue)
+                {
+                    if (!usedSlotIds.Add(targetSlotId.Value))
+                    {
+                        return Result<(List<ExamSetSlotAssignmentInput>? SlotAssignments, List<Guid> QuestionIds)>.Failure(
+                            "VALIDATION: Không được gán trùng StructureSlotId giữa slotAssignments và câu hỏi tạo tay (inlineManualQuestions).");
+                    }
+
+                    merged.Add(new ExamSetSlotAssignmentInput(targetSlotId.Value, question.Id));
+                }
+                else
+                {
+                    untargetedInline.Add(question);
+                }
+            }
+
+            var remainingSlots = slotList
+                .OrderBy(sl => sl.GlobalOrderIndex)
+                .Where(sl => !usedSlotIds.Contains(sl.Id))
+                .ToList();
+
+            var pendingIds = hasBaseSlotAssignments
+                ? untargetedInline.Select(q => q.Id).ToList()
+                : currentQuestionIds.Concat(untargetedInline.Select(q => q.Id)).ToList();
+
+            if (pendingIds.Count > remainingSlots.Count)
+            {
+                return Result<(List<ExamSetSlotAssignmentInput>? SlotAssignments, List<Guid> QuestionIds)>.Failure(
+                    $"UNPROCESSABLE: Số lượng câu hỏi tạo tay ({pendingIds.Count}) vượt quá số Slot còn trống của Khung đề ({remainingSlots.Count}).");
+            }
+
+            for (var i = 0; i < pendingIds.Count; i++)
+            {
+                merged.Add(new ExamSetSlotAssignmentInput(remainingSlots[i].Id, pendingIds[i]));
+            }
+
+            return Result<(List<ExamSetSlotAssignmentInput>? SlotAssignments, List<Guid> QuestionIds)>.Success((
+                merged,
+                currentQuestionIds.ToList()));
+        }
+
+        return Result<(List<ExamSetSlotAssignmentInput>? SlotAssignments, List<Guid> QuestionIds)>.Success((
+            null,
+            currentQuestionIds.Concat(builtInlineQuestions.Select(q => q.Id)).ToList()));
+    }
 
     public static async Task<Result<BuiltInlineQuestions>> BuildAsync(
         IApplicationDbContext context,
@@ -59,6 +159,21 @@ internal static class ExamSetInlineQuestionHelper
                 .ToHashSet()
             : new HashSet<Guid>();
 
+        var inlineTypeIds = inlineQuestions
+            .Where(q => q is not null && q.QuestionTypeId.HasValue && q.QuestionTypeId.Value != Guid.Empty)
+            .Select(q => q.QuestionTypeId!.Value)
+            .Distinct()
+            .ToList();
+
+        var validTypeIds = inlineTypeIds.Count > 0
+            ? (await context.CourseQuestionTypes
+                .AsNoTracking()
+                .Where(qt => inlineTypeIds.Contains(qt.Id) && qt.CourseId == courseId && qt.IsActive)
+                .Select(qt => qt.Id)
+                .ToListAsync(cancellationToken))
+                .ToHashSet()
+            : new HashSet<Guid>();
+
         var referencedRubricIds = inlineQuestions
             .Where(q => q is not null && q.Rubric is null && q.RubricId.HasValue && q.RubricId.Value != Guid.Empty)
             .Select(q => q.RubricId!.Value)
@@ -69,7 +184,10 @@ internal static class ExamSetInlineQuestionHelper
             ? await context.Rubrics
                 .AsNoTracking()
                 .Include(r => r.Criteria)
-                .Where(r => referencedRubricIds.Contains(r.Id) && r.CourseId == courseId && r.IsActive)
+                .Where(r => referencedRubricIds.Contains(r.Id)
+                    && r.CourseId == courseId
+                    && r.IsActive
+                    && !context.ExamQuestions.Any(q => q.IsPaperCopy && q.RubricId == r.Id))
                 .ToDictionaryAsync(r => r.Id, cancellationToken)
             : new Dictionary<Guid, Rubric>();
 
@@ -122,6 +240,12 @@ internal static class ExamSetInlineQuestionHelper
                     $"UNPROCESSABLE: {QuestionImageUrlValidator.InvalidImageUrlError}");
             }
 
+            if (item.ImageDescription is not null && item.ImageDescription.Trim().Length > 2000)
+            {
+                return Result<BuiltInlineQuestions>.Failure(
+                    "UNPROCESSABLE: Mô tả hình ảnh câu hỏi tạo tay không được vượt quá 2000 ký tự.");
+            }
+
             if (!item.CloId.HasValue || item.CloId.Value == Guid.Empty)
             {
                 return Result<BuiltInlineQuestions>.Failure(
@@ -134,6 +258,19 @@ internal static class ExamSetInlineQuestionHelper
                     "UNPROCESSABLE: CLO của câu hỏi tạo tay không tồn tại, đã ngừng hoạt động hoặc không thuộc môn học này.");
             }
             Guid? resolvedCloId = item.CloId.Value;
+
+            if (!item.QuestionTypeId.HasValue || item.QuestionTypeId.Value == Guid.Empty)
+            {
+                return Result<BuiltInlineQuestions>.Failure(
+                    "UNPROCESSABLE: QUESTION_TYPE_REQUIRED: Câu hỏi tạo tay bắt buộc phải chọn Loại câu hỏi thuộc môn học.");
+            }
+
+            if (!validTypeIds.Contains(item.QuestionTypeId.Value))
+            {
+                return Result<BuiltInlineQuestions>.Failure(
+                    "UNPROCESSABLE: Loại câu hỏi của câu hỏi tạo tay không tồn tại, đã ngừng hoạt động hoặc không thuộc môn học này.");
+            }
+            var resolvedQuestionTypeId = item.QuestionTypeId.Value;
 
             Guid resolvedRubricId;
             if (item.Rubric is not null)
@@ -258,11 +395,31 @@ internal static class ExamSetInlineQuestionHelper
                     "UNPROCESSABLE: Câu hỏi tạo tay phải cung cấp Barem Rubric hợp lệ (Rubric) hoặc mã RubricId sẵn có.");
             }
 
+            var (normalizedAudioKey, audioErrCode, audioErrMsg) = QuestionAuthoringV4Validator.ValidateAudioObjectKey(item.AudioObjectKey, courseId);
+            if (audioErrCode is not null)
+            {
+                return Result<BuiltInlineQuestions>.Failure($"UNPROCESSABLE:{audioErrCode}: {audioErrMsg}");
+            }
+
+            var (normalizedConfigJson, configErrCode, configErrMsg) = QuestionAuthoringV4Validator.ValidateAuthoringConfigJson(item.AuthoringConfigJson);
+            if (configErrCode is not null)
+            {
+                return Result<BuiltInlineQuestions>.Failure($"UNPROCESSABLE:{configErrCode}: {configErrMsg}");
+            }
+
+            var newQuestionId = Guid.NewGuid();
+            var (builtItems, itemsErrCode, itemsErrMsg) = QuestionAuthoringV4Validator.ValidateAndBuildItems(newQuestionId, courseId, item.Items);
+            if (itemsErrCode is not null)
+            {
+                return Result<BuiltInlineQuestions>.Failure($"UNPROCESSABLE:{itemsErrCode}: {itemsErrMsg}");
+            }
+
             var newQuestion = new ExamQuestion
             {
-                Id = Guid.NewGuid(),
+                Id = newQuestionId,
                 CourseId = courseId,
                 CloId = resolvedCloId,
+                QuestionTypeId = resolvedQuestionTypeId,
                 StructureId = structureId,
                 RubricId = resolvedRubricId,
                 Title = item.Title.Trim(),
@@ -276,6 +433,9 @@ internal static class ExamSetInlineQuestionHelper
                 SubmittedBy = actorId,
                 ImageUrl = string.IsNullOrWhiteSpace(item.ImageUrl) ? null : item.ImageUrl.Trim(),
                 ImageDescription = string.IsNullOrWhiteSpace(item.ImageDescription) ? null : item.ImageDescription.Trim(),
+                AudioObjectKey = normalizedAudioKey,
+                AuthoringConfigJson = normalizedConfigJson,
+                Items = builtItems,
                 BankCurationStatus = BankCurationStatus.PendingCuration,
                 IsActive = false,
                 IsDeleted = false,

@@ -11,7 +11,7 @@ import { DividedList } from '@/components/common/DividedList'
 import { ProgressBar } from '@/components/common/ProgressBar'
 import { BackLink } from '@/components/common/BackLink'
 import { QuestionManagementTabs } from './QuestionManagementTabs'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   AlertCircle,
   BookOpenCheck,
@@ -23,7 +23,7 @@ import {
   Send,
   X,
 } from 'lucide-react'
-import { Link, useParams, useSearchParams } from 'react-router-dom'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { EmptyState } from '@/components/common/EmptyState'
 import { FilterDropMenu } from '@/components/common/FilterDropMenu'
 import { ListPagination } from '@/components/common/ListPagination'
@@ -31,6 +31,7 @@ import { toast } from '@/components/common/toastStore'
 import { QuestionDetailContent } from '@/components/question/QuestionDetailContent'
 import { FormDialog } from '@/design/overlays'
 import { ds } from '@/design/system'
+import { shouldIgnoreRowClick } from '@/lib/interactiveRow'
 import { cn } from '@/lib/utils'
 import { userMessage } from '@/lib/userMessage'
 import { scheduleUi } from '@/lib/scheduleUi'
@@ -92,11 +93,12 @@ function DecisionChip({ value }: { value: keyof typeof decisionLabels }) {
 }
 
 export default function QuestionReviewRequestsPage() {
+  const navigate = useNavigate()
   const { requestId } = useParams()
   const [params, setParams] = useSearchParams()
   const status = params.get('status') ?? 'PENDING'
   const courseId = params.get('course') ?? ''
-  const page = Math.max(1, Number(params.get('page')) || 1)
+  const page = Math.max(1, Math.trunc(Number(params.get('page')) || 1))
   const changeFilter = (key: string, value: string) => {
     const next = new URLSearchParams(params)
     next.set(key, value)
@@ -122,20 +124,21 @@ export default function QuestionReviewRequestsPage() {
   const [notes, setNotes] = useState('')
   const [noteError, setNoteError] = useState('')
   const [saving, setSaving] = useState(false)
+  const decidePendingRef = useRef(false)
 
   useEffect(() => {
-    let active = true
+    const controller = new AbortController()
     void courseCloService
-      .getCurrentSemesterManagedCourses()
+      .getManagedCourses()
       .then((rows) => {
-        if (active)
+        if (!controller.signal.aborted)
           setCourses(
             rows.map((course) => ({ value: course.id, label: `${course.code} – ${course.name}` })),
           )
       })
       .catch(() => {})
     return () => {
-      active = false
+      controller.abort()
     }
   }, [])
 
@@ -146,6 +149,7 @@ export default function QuestionReviewRequestsPage() {
       setError('')
       setEndpointUnavailable(false)
       setSelected([])
+      let redirected = false
       try {
         if (requestId) {
           const result = await service.detail(requestId, controller.signal)
@@ -155,7 +159,24 @@ export default function QuestionReviewRequestsPage() {
             { courseId: courseId || undefined, status, keyword: search.query || undefined, page },
             controller.signal,
           )
-          if (!controller.signal.aborted) setData(result)
+          if (controller.signal.aborted) return
+          const maxPage = Math.max(
+            1,
+            Math.ceil(result.totalCount / Math.max(1, result.pageSize || 10)),
+          )
+          if (result.items.length === 0 && page > maxPage) {
+            redirected = true
+            setParams(
+              (current) => {
+                const next = new URLSearchParams(current)
+                next.set('page', String(maxPage))
+                return next
+              },
+              { replace: true },
+            )
+            return
+          }
+          setData(result)
         }
       } catch (failure) {
         if (!controller.signal.aborted) {
@@ -169,7 +190,7 @@ export default function QuestionReviewRequestsPage() {
           setError(userMessage(failure, 'Không tải được yêu cầu gửi duyệt.'))
         }
       } finally {
-        if (!controller.signal.aborted) setLoading(false)
+        if (!controller.signal.aborted && !redirected) setLoading(false)
       }
     }
     const cancel = scheduleUi(() => {
@@ -179,7 +200,7 @@ export default function QuestionReviewRequestsPage() {
       cancel()
       controller.abort()
     }
-  }, [requestId, courseId, status, search.query, page, revision])
+  }, [requestId, courseId, status, search.query, page, revision, setParams])
 
   const beginDecision = (ids: string[], decision: ReviewDecision) => {
     setNotes('')
@@ -187,11 +208,12 @@ export default function QuestionReviewRequestsPage() {
     setAction({ ids, decision })
   }
   const confirmDecision = async () => {
-    if (!action || !detail || saving) return
+    if (!action || !detail || saving || decidePendingRef.current) return
     if (action.decision !== 'APPROVED' && notes.trim().length < 10) {
       setNoteError('Nhập nhận xét từ 10 ký tự để hướng dẫn giảng viên.')
       return
     }
+    decidePendingRef.current = true
     setSaving(true)
     setNoteError('')
     try {
@@ -208,6 +230,7 @@ export default function QuestionReviewRequestsPage() {
     } catch (failure) {
       setNoteError(userMessage(failure, 'Không lưu được quyết định.'))
     } finally {
+      decidePendingRef.current = false
       setSaving(false)
     }
   }
@@ -427,7 +450,11 @@ export default function QuestionReviewRequestsPage() {
                   {data.items.map((item) => (
                     <li
                       key={item.id}
-                      className="grid items-center gap-3 px-4 py-4 transition hover:bg-[#F4FBFD] sm:grid-cols-2 sm:gap-x-6 sm:px-5 xl:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_minmax(7rem,0.55fr)_minmax(10rem,0.85fr)_max-content]"
+                      onClick={(event) => {
+                        if (shouldIgnoreRowClick(event)) return
+                        navigate(`${ROUTE_PATHS.departmentHead.questionReview}/${item.id}${filterQuery}`)
+                      }}
+                      className="grid cursor-pointer items-center gap-3 px-4 py-4 transition hover:bg-[#EBF5FC] sm:grid-cols-2 sm:gap-x-6 sm:px-5 xl:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_minmax(7rem,0.55fr)_minmax(10rem,0.85fr)_max-content]"
                     >
                       <div className="min-w-0 sm:col-span-2 xl:col-span-1">
                         <div className="flex flex-wrap items-center gap-2">
@@ -504,7 +531,7 @@ export default function QuestionReviewRequestsPage() {
                 <ListPagination
                   label="Phân trang yêu cầu"
                   page={data.page}
-                  pageCount={Math.max(1, Math.ceil(data.totalCount / data.pageSize))}
+                  pageCount={Math.max(1, Math.ceil(data.totalCount / Math.max(1, data.pageSize)))}
                   onPageChange={(value) => {
                     const next = new URLSearchParams(params)
                     next.set('page', String(value))
@@ -576,11 +603,7 @@ export default function QuestionReviewRequestsPage() {
                       <li
                         key={item.id}
                         onClick={(event) => {
-                          if (
-                            item.question &&
-                            event.target instanceof Element &&
-                            !event.target.closest('button, input, label')
-                          ) {
+                          if (item.question && !shouldIgnoreRowClick(event)) {
                             setViewing(item)
                           }
                         }}

@@ -39,6 +39,10 @@ public sealed class GetOfficialExamTicketStateQueryHandler(IApplicationDbContext
 
         var ticket = await context.StudentExamTickets
             .AsNoTracking()
+            .Include(t => t.Shift)
+            .Include(t => t.SectionStates)
+            .Include(t => t.SlotStates)
+            .AsSplitQuery()
             .FirstOrDefaultAsync(t => t.Id == request.TicketId, cancellationToken);
 
         if (ticket is null)
@@ -64,17 +68,13 @@ public sealed class GetOfficialExamTicketStateQueryHandler(IApplicationDbContext
             return Result<OfficialExamTicketStateResponse>.Failure(deviceError);
         }
 
-        var isExamPublished = await context.RealExamSessionShifts
-            .AsNoTracking()
-            .Where(s => s.Id == ticket.ShiftId)
-            .Select(s => s.IsExamPublished)
-            .FirstOrDefaultAsync(cancellationToken);
+        var isExamPublished = ticket.Shift?.IsExamPublished ?? false;
 
-        var violationCount = await context.ExamAntiCheatLogs
-            .AsNoTracking()
-            .CountAsync(
-                l => l.TicketId == ticket.Id && l.EventType == AntiCheatEventType.WindowBlur,
-                cancellationToken);
+        var violationCount = await OfficialExamAntiCheatHelper.CountActiveWindowBlursAsync(
+            context,
+            ticket.Id,
+            ticket.LastDeviceUnlockedAt,
+            cancellationToken);
 
         var hasBoundDevice = !string.IsNullOrWhiteSpace(ticket.DeviceId)
             && !string.IsNullOrWhiteSpace(ticket.DeviceSessionTokenHash);
@@ -88,9 +88,12 @@ public sealed class GetOfficialExamTicketStateQueryHandler(IApplicationDbContext
             ExamTicketStatus.Published or
             ExamTicketStatus.Locked;
 
+        var isShiftInProgress = string.Equals(ticket.Shift?.Status, ExamShiftWindow.InProgress, StringComparison.OrdinalIgnoreCase);
+
         var canExposeFollowUps = sessionTokenSatisfied
             && !isKioskLocked
             && isExamPublished
+            && isShiftInProgress
             && string.Equals(ticket.Status, ExamTicketStatus.InProgress, StringComparison.Ordinal);
 
         var followUps = canExposeFollowUps
@@ -108,11 +111,33 @@ public sealed class GetOfficialExamTicketStateQueryHandler(IApplicationDbContext
                     s.GeneratedFollowUpPrompt,
                     s.TranscriptWhisper,
                     s.AudioObjectKey ?? s.AudioR2Url,
-                    s.AudioHashSha256))
+                    s.AudioHashSha256,
+                    s.QuestionItemId))
                 .ToListAsync(cancellationToken)
             : [];
 
+        var submittedQuestionItemIds = canExposeFollowUps
+            ? await context.ExamQuestionSubmissions
+                .AsNoTracking()
+                .Where(s => s.TicketId == ticket.Id
+                    && s.QuestionItemId != null
+                    && s.FollowUpIndex == 0
+                    && s.GradingStatus != "draft")
+                .Select(s => s.QuestionItemId!.Value)
+                .Distinct()
+                .ToListAsync(cancellationToken)
+            : new System.Collections.Generic.List<Guid>();
+
+        var nowUtc = DateTime.UtcNow;
         var remainingStrikes = Math.Max(0, OfficialExamRules.WindowBlurLockThreshold - violationCount);
+        var examDeadlineUtc = TicketSectionClockHelper.ResolveEffectiveExamDeadline(ticket, ticket.Shift);
+        var remainingExamSeconds = TicketSectionClockHelper.ComputeRemainingSeconds(examDeadlineUtc, nowUtc);
+        var activeSection = TicketSectionClockHelper.GetActiveSection(ticket.SectionStates);
+        var activeSectionRemainingSeconds = TicketSectionClockHelper.ComputeRemainingSeconds(activeSection?.DeadlineUtc, nowUtc);
+        var sectionStateDtos = TicketSectionClockHelper.ToDtos(ticket.SectionStates, nowUtc);
+        var activeSlot = TicketSlotClockHelper.GetActiveTimedSlot(ticket.SlotStates);
+        var activeSlotRemainingSeconds = TicketSectionClockHelper.ComputeRemainingSeconds(activeSlot?.DeadlineUtc, nowUtc);
+        var slotStateDtos = TicketSlotClockHelper.ToDtos(ticket.SlotStates, ticket.SectionStates, nowUtc);
 
         return Result<OfficialExamTicketStateResponse>.Success(new OfficialExamTicketStateResponse(
             ticket.Id,
@@ -124,10 +149,22 @@ public sealed class GetOfficialExamTicketStateQueryHandler(IApplicationDbContext
             OfficialExamRules.MaxAllowedWindowBlurs,
             OfficialExamRules.WindowBlurLockThreshold,
             remainingStrikes,
-            DateTime.UtcNow,
+            nowUtc,
             ticket.DeviceId,
             ticket.DeviceLockedAt,
             ticket.DeviceUnlockCount,
-            followUps));
+            followUps,
+            examDeadlineUtc,
+            remainingExamSeconds,
+            activeSection?.SectionId,
+            activeSection?.DeadlineUtc,
+            activeSectionRemainingSeconds,
+            sectionStateDtos,
+            ActiveSlotId: activeSlot?.SlotId,
+            ActiveSlotDeadlineUtc: activeSlot?.DeadlineUtc,
+            ActiveSlotRemainingSeconds: activeSlotRemainingSeconds,
+            SlotStates: slotStateDtos,
+            SubmittedQuestionItemIds: submittedQuestionItemIds,
+            ExamCode: ticket.ExamCode));
     }
 }

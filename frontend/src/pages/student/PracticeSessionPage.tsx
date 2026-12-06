@@ -2,13 +2,10 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import {
   AlertCircle,
-  AudioLines,
   ArrowLeft,
   BookOpenText,
   CheckCircle2,
-  Headphones,
   Keyboard,
-  Layers,
   LoaderCircle,
   LockKeyhole,
   Mic,
@@ -477,6 +474,7 @@ export const PracticeSessionPage: React.FC = () => {
   const hasOpenFullSessionScorecardRef = useRef(false)
   const pendingSkipFollowUpRef = useRef(false)
   const runtimeRef = useRef<StoredPracticeRuntime | null>(runtime)
+  const backdropPointerDownInsideRef = useRef(false)
   const activeResolvedAnswerIdRef = useRef<string | null>(
     runtime?.resolvedAnswer?.answerId ?? null,
   )
@@ -589,8 +587,14 @@ export const PracticeSessionPage: React.FC = () => {
   const mode = runtime?.config.mode ?? null
   const currentQuestion = runtime?.questions[runtime.currentQuestionIndex] ?? null
   const currentDifficulty = currentQuestion
-    ? runtime?.questionDifficulties[currentQuestion.questionId]
+    ? (runtime?.questionDifficulties[currentQuestion.questionId] ??
+      currentQuestion.difficulty ??
+      (runtime?.config.mode === 'PER_QUESTION' &&
+      runtime.config.selectedDifficulties.length === 1
+        ? runtime.config.selectedDifficulties[0]
+        : undefined))
     : undefined
+  const currentCloCode = currentQuestion?.cloCode?.trim() || null
   const activePrompt = runtime?.activeFollowUp?.prompt ?? currentQuestion?.content ?? ''
   const practiceVocabularyHint = useMemo(() => {
     const parts = [
@@ -671,6 +675,46 @@ export const PracticeSessionPage: React.FC = () => {
 
   const userId = user?.id ?? null
 
+  const isClosedSessionError = useCallback(
+    (problem: { status?: number; message: string }) =>
+      problem.status === 404 ||
+      problem.status === 410 ||
+      (problem.status === 409 &&
+        /(đã kết thúc|đã đóng|đã hoàn thành|hết hạn|timed_out|completed|abandoned)/i.test(
+          problem.message,
+        )),
+    [],
+  )
+
+  const applyExpiredSessionState = useCallback(
+    (message: string, notice: string) => {
+      clearScorecardRevealTimer()
+      clearFullSessionScorecardTimer()
+      isSessionExpiredRef.current = true
+      setIsSessionExpired(true)
+      scorecardDismissedRef.current = false
+      setScorecardDismissed(false)
+      pendingSkipFollowUpRef.current = false
+      hasOpenFullSessionScorecardRef.current = false
+      setFullSessionSubmitConfirmation(null)
+      setScorecard(null)
+      setLatestResult(null)
+      setShowGradingComplete(false)
+      activeResolvedAnswerIdRef.current = null
+      updateRuntime((current) => ({
+        ...current,
+        pendingAnswerId: null,
+        pendingSubmission: null,
+        resolvedAnswer: null,
+        fullSessionSubmitted: false,
+      }))
+      setIsSubmitting(false)
+      setPageError(message)
+      setSessionNotice(notice)
+    },
+    [clearFullSessionScorecardTimer, clearScorecardRevealTimer, updateRuntime],
+  )
+
   const synchronizeSession = useCallback(
     async (notifyUser = false) => {
       const activeRuntime = runtimeRef.current
@@ -689,20 +733,38 @@ export const PracticeSessionPage: React.FC = () => {
             await practiceService.completeSession(sessionId, userId)
           } catch (completeError) {
             const completeProblem = getErrorInfo(completeError)
-            if (completeProblem.status === 404 || completeProblem.status === 410) {
+            if (isClosedSessionError(completeProblem)) {
               throw completeError
             }
           }
         }
         const session = await practiceService.getSession(sessionId)
         setSyncedResults(session.answers)
+        const normalizedStatus = session.status?.trim().toLowerCase() ?? ''
+        const isExpectedCompletedFullSession =
+          normalizedStatus === 'completed' &&
+          activeRuntime.config.mode === 'FULL_SESSION' &&
+          (activeRuntime.fullSessionSubmitted || hasOpenFullSessionScorecardRef.current)
+        if (
+          normalizedStatus === 'timed_out' ||
+          normalizedStatus === 'abandoned' ||
+          (normalizedStatus === 'completed' && !isExpectedCompletedFullSession)
+        ) {
+          applyExpiredSessionState(
+            normalizedStatus === 'timed_out'
+              ? 'Phiên luyện tập đã tự động kết thúc do quá thời gian không tương tác.'
+              : 'Phiên luyện tập đã kết thúc trên máy chủ.',
+            'Phiên luyện tập đã kết thúc trên máy chủ. Bạn có thể bấm Kết thúc phiên (X) hoặc Thoát phiên để tạo phiên mới.',
+          )
+          return
+        }
         if (notifyUser) {
           setPageError('')
           setSessionNotice('Đã đồng bộ trạng thái chấm mới nhất từ máy chủ.')
         }
       } catch (syncError) {
         const problem = getErrorInfo(syncError)
-        if (problem.status === 404 || problem.status === 410) {
+        if (isClosedSessionError(problem)) {
           if (
             !notifyUser &&
             activeRuntime.config.mode === 'FULL_SESSION' &&
@@ -710,28 +772,8 @@ export const PracticeSessionPage: React.FC = () => {
           ) {
             return
           }
-          clearScorecardRevealTimer()
-          clearFullSessionScorecardTimer()
-          isSessionExpiredRef.current = true
-          setIsSessionExpired(true)
-          scorecardDismissedRef.current = false
-          setScorecardDismissed(false)
-          pendingSkipFollowUpRef.current = false
-          hasOpenFullSessionScorecardRef.current = false
-          setScorecard(null)
-          setLatestResult(null)
-          setShowGradingComplete(false)
-          activeResolvedAnswerIdRef.current = null
-          updateRuntime((current) => ({
-            ...current,
-            pendingAnswerId: null,
-            pendingSubmission: null,
-            resolvedAnswer: null,
-            fullSessionSubmitted: false,
-          }))
-          setIsSubmitting(false)
-          setPageError(problem.message)
-          setSessionNotice(
+          applyExpiredSessionState(
+            problem.message,
             problem.status === 404
               ? 'Phiên luyện tập này không còn tồn tại trên máy chủ. Bạn có thể bấm Kết thúc phiên (X) hoặc Thoát phiên để tạo phiên mới.'
               : 'Phiên luyện tập đã hết hạn không tương tác. Bạn có thể bấm Kết thúc phiên (X) hoặc Thoát phiên để tạo phiên mới.',
@@ -744,13 +786,7 @@ export const PracticeSessionPage: React.FC = () => {
         if (notifyUser) setIsManualSyncing(false)
       }
     },
-    [
-      clearFullSessionScorecardTimer,
-      clearScorecardRevealTimer,
-      sessionId,
-      updateRuntime,
-      userId,
-    ],
+    [applyExpiredSessionState, isClosedSessionError, sessionId, userId],
   )
 
   useEffect(() => {
@@ -1015,7 +1051,7 @@ export const PracticeSessionPage: React.FC = () => {
   const hasOpenScorecard = Boolean(scorecard)
 
   useEffect(() => {
-    if (isSessionExpired || hasOpenScorecard) return
+    if (isSessionExpired || hasOpenScorecard || isHubConnected) return
     const needsPerQuestionPoll = Boolean(runtime?.pendingAnswerId && !runtime?.resolvedAnswer)
     const needsFullSessionPoll = Boolean(runtime?.fullSessionSubmitted)
     if (!needsPerQuestionPoll && !needsFullSessionPoll) return
@@ -1034,6 +1070,7 @@ export const PracticeSessionPage: React.FC = () => {
     }
   }, [
     hasOpenScorecard,
+    isHubConnected,
     isSessionExpired,
     runtime?.fullSessionSubmitted,
     runtime?.pendingAnswerId,
@@ -1902,18 +1939,29 @@ export const PracticeSessionPage: React.FC = () => {
       answersByQuestionId.set(currentQuestion.questionId, finalAnswer)
     }
 
-    const drafts = runtime.questions.map((question) => ({
-      questionId: question.questionId,
-      answerText: answersByQuestionId.get(question.questionId) ?? '',
-      isFollowUp: false,
-      parentAnswerId: null,
-    }))
+    const alreadySubmittedMap = runtime.submittedAnswerIdsByQuestion ?? {}
+    const drafts = runtime.questions.map((question) => {
+      const rawText = answersByQuestionId.get(question.questionId) ?? ''
+      return {
+        questionId: question.questionId,
+        answerText: rawText.length >= 10 ? rawText : '',
+        isFollowUp: false,
+        parentAnswerId: null,
+      }
+    })
+    const remainingBatchAnswers = drafts.filter(
+      (answer) => !alreadySubmittedMap[answer.questionId],
+    )
 
     try {
-      await practiceService.submitBatchAnswers(runtime.sessionId, {
-        studentId: user.id,
-        answers: drafts,
-      })
+      if (remainingBatchAnswers.length > 0) {
+        await practiceService.submitBatchAnswers(runtime.sessionId, {
+          studentId: user.id,
+          answers: remainingBatchAnswers,
+        })
+      } else {
+        await practiceService.completeSession(runtime.sessionId, user.id)
+      }
       updateRuntime((current) => ({
         ...current,
         drafts,
@@ -1934,32 +1982,13 @@ export const PracticeSessionPage: React.FC = () => {
       setSessionNotice('')
     } catch (batchError) {
       const problem = getErrorInfo(batchError)
-      if (problem.status === 410 || problem.status === 404) {
-        clearScorecardRevealTimer()
-        clearFullSessionScorecardTimer()
-        setFullSessionSubmitConfirmation(null)
-        isSessionExpiredRef.current = true
-        setIsSessionExpired(true)
-        setShowBuffer(false)
-        setBufferDeadlineTimestamp(null)
-        setBufferWarning('')
-        setBufferError('')
-        updateRuntime((current) => ({
-          ...current,
-          pendingAnswerId: null,
-          pendingSubmission: null,
-          resolvedAnswer: null,
-          showBuffer: false,
-          bufferDeadlineTimestamp: null,
-          fullSessionSubmitted: false,
-        }))
-        setPageError(problem.message)
-        setSessionNotice(
+      if (isClosedSessionError(problem)) {
+        applyExpiredSessionState(
+          problem.message,
           problem.status === 404
             ? 'Phiên luyện tập này không còn tồn tại trên máy chủ. Bạn có thể bấm Kết thúc phiên (X) hoặc Thoát phiên để tạo phiên mới.'
             : 'Phiên luyện tập đã hết hạn không tương tác. Bạn có thể bấm Kết thúc phiên (X) hoặc Thoát phiên để tạo phiên mới.',
         )
-        setIsSubmitting(false)
         return
       }
       setBufferError(problem.message)
@@ -2029,12 +2058,51 @@ export const PracticeSessionPage: React.FC = () => {
         currentDraft,
       ]
       const nextIndex = Math.min(runtime.currentQuestionIndex + 1, runtime.questions.length - 1)
+      let savedAnswerId = runtime.submittedAnswerIdsByQuestion?.[currentQuestion.questionId] ?? ''
+      let persistedOnServer = Boolean(savedAnswerId)
+
+      // Gửi dần câu vừa xác nhận lên BE để bảo toàn dữ liệu & làm mới LastActivityAt (chống quá hạn 5 phút ở chế độ Trọn gói).
+      if (!persistedOnServer) {
+        try {
+          const savedResponse = await practiceService.submitAnswer(runtime.sessionId, {
+            questionId: currentQuestion.questionId,
+            studentId: user.id,
+            answerText: normalizedAnswer,
+            isFollowUp: false,
+            parentAnswerId: null,
+          })
+          savedAnswerId = savedResponse.answerId || `submitted:${currentQuestion.questionId}`
+          persistedOnServer = true
+        } catch (progressiveError) {
+          const problem = getErrorInfo(progressiveError)
+          if (isClosedSessionError(problem)) {
+            applyExpiredSessionState(
+              problem.message,
+              problem.status === 404
+                ? 'Phiên luyện tập này không còn tồn tại trên máy chủ. Hãy tạo phiên mới.'
+                : 'Phiên luyện tập đã hết hạn không tương tác. Các câu đã lưu trước đó vẫn được bảo toàn.',
+            )
+            return
+          }
+          if (problem.status === 409) {
+            savedAnswerId = `submitted:${currentQuestion.questionId}`
+            persistedOnServer = true
+          }
+          // Nếu lỗi mạng tạm thời, vẫn lưu cục bộ vào drafts để nộp lại ở bước chốt phiên.
+        }
+      }
 
       updateRuntime((current) => ({
         ...current,
         drafts,
         currentQuestionIndex: nextIndex,
         mainQuestionsCompleted: Math.max(current.mainQuestionsCompleted, drafts.length),
+        submittedAnswerIdsByQuestion: persistedOnServer
+          ? {
+              ...(current.submittedAnswerIdsByQuestion ?? {}),
+              [currentQuestion.questionId]: savedAnswerId,
+            }
+          : (current.submittedAnswerIdsByQuestion ?? {}),
         draftAnswerText: '',
         voiceBaselineTranscript: '',
         showBuffer: false,
@@ -2048,7 +2116,9 @@ export const PracticeSessionPage: React.FC = () => {
       setTextAnswer('')
       setIsSubmitting(false)
       setSessionNotice(
-        `Đã lưu cục bộ câu ${drafts.length}/${runtime.questions.length}. Tiếp tục câu kế tiếp.`,
+        persistedOnServer
+          ? `Đã lưu an toàn câu ${drafts.length}/${runtime.questions.length} lên máy chủ. Tiếp tục câu kế tiếp.`
+          : `Đã lưu cục bộ câu ${drafts.length}/${runtime.questions.length}. Tiếp tục câu kế tiếp.`,
       )
       return
     }
@@ -2090,18 +2160,9 @@ export const PracticeSessionPage: React.FC = () => {
     } catch (submitError) {
       submissionRequestInFlightRef.current = false
       const problem = getErrorInfo(submitError)
-      if (problem.status === 410 || problem.status === 404) {
-        clearScorecardRevealTimer()
-        isSessionExpiredRef.current = true
-        setIsSessionExpired(true)
-        pendingSkipFollowUpRef.current = false
-        updateRuntime((current) => ({ ...current, pendingSubmission: null }))
-        setBufferError(problem.message)
-        setPageError(problem.message)
-        setIsSubmitting(false)
-        setShowBuffer(false)
-        setBufferDeadlineTimestamp(null)
-        setSessionNotice(
+      if (isClosedSessionError(problem)) {
+        applyExpiredSessionState(
+          problem.message,
           problem.status === 404
             ? 'Phiên luyện tập này không còn tồn tại trên máy chủ. Hãy tạo phiên mới.'
             : 'Phiên đã hết hạn do không có tương tác. Hãy tạo phiên mới.',
@@ -2133,14 +2194,26 @@ export const PracticeSessionPage: React.FC = () => {
     setPageError('')
     try {
       if (user && !(runtime.config.mode === 'FULL_SESSION' && runtime.fullSessionSubmitted)) {
-        if (
-          runtime.config.mode === 'FULL_SESSION' &&
-          runtime.drafts.some((answer) => answer.answerText.trim().length >= 10)
-        ) {
+        const alreadySubmittedMap = runtime.submittedAnswerIdsByQuestion ?? {}
+        const validUnsentDrafts =
+          runtime.config.mode === 'FULL_SESSION'
+            ? runtime.drafts
+                .filter(
+                  (answer) =>
+                    !answer.isFollowUp &&
+                    !alreadySubmittedMap[answer.questionId] &&
+                    answer.answerText.trim().length >= 10,
+                )
+                .map((answer) => ({
+                  ...answer,
+                  answerText: answer.answerText.trim(),
+                }))
+            : []
+        if (validUnsentDrafts.length > 0) {
           try {
             await practiceService.submitBatchAnswers(runtime.sessionId, {
               studentId: user.id,
-              answers: runtime.drafts,
+              answers: validUnsentDrafts,
             })
           } catch {
             // Tiếp tục đóng phiên kể cả khi batch đã nộp hoặc phiên đã đóng.
@@ -2187,7 +2260,6 @@ export const PracticeSessionPage: React.FC = () => {
     if (!effectiveSkipFollowUp && targetResult.needsFollowUp && trimmedFollowUpPrompt) {
       const parentAnswerId = targetResult.answerId
       pendingSkipFollowUpRef.current = false
-      pendingSkipFollowUpRef.current = false
       scorecardDismissedRef.current = false
       setScorecardDismissed(false)
       activeResolvedAnswerIdRef.current = null
@@ -2219,7 +2291,10 @@ export const PracticeSessionPage: React.FC = () => {
     try {
       const response = await practiceService.getNextQuestion(runtime.sessionId, user?.id)
       if (!response.hasMoreQuestions || !response.question) {
-        setSessionNotice(response.message ?? 'Kho câu hỏi phù hợp đã hết.')
+        const exhaustedMessage =
+          response.message ?? 'Kho câu hỏi phù hợp cho phiên luyện tập này đã hết.'
+        toast.info(exhaustedMessage)
+        setSessionNotice(exhaustedMessage)
         await completeAndExit()
         return
       }
@@ -2229,6 +2304,9 @@ export const PracticeSessionPage: React.FC = () => {
         content: response.question.content,
         imageUrl: response.question.imageUrl,
         imageAlt: response.question.imageAlt,
+        difficulty: response.question.difficulty,
+        cloCode: response.question.cloCode ?? null,
+        bloomLevel: response.question.bloomLevel ?? null,
         rubricCriteria: response.question.rubricCriteria,
       }
       pendingSkipFollowUpRef.current = false
@@ -2258,25 +2336,9 @@ export const PracticeSessionPage: React.FC = () => {
       setSessionNotice('')
     } catch (nextError) {
       const problem = getErrorInfo(nextError)
-      if (problem.status === 410 || problem.status === 404) {
-        clearScorecardRevealTimer()
-        isSessionExpiredRef.current = true
-        setIsSessionExpired(true)
-        pendingSkipFollowUpRef.current = false
-        scorecardDismissedRef.current = false
-        setScorecardDismissed(false)
-        setScorecard(null)
-        setLatestResult(null)
-        setShowGradingComplete(false)
-        activeResolvedAnswerIdRef.current = null
-        updateRuntime((current) => ({
-          ...current,
-          pendingAnswerId: null,
-          pendingSubmission: null,
-          resolvedAnswer: null,
-        }))
-        setPageError(problem.message)
-        setSessionNotice(
+      if (isClosedSessionError(problem)) {
+        applyExpiredSessionState(
+          problem.message,
           problem.status === 404
             ? 'Phiên luyện tập này không còn tồn tại trên máy chủ. Bạn có thể bấm Kết thúc phiên luyện tập để quay lại.'
             : 'Phiên luyện tập đã hết hạn do quá thời gian không tương tác. Bạn có thể bấm Kết thúc phiên luyện tập để tạo phiên mới.',
@@ -2533,7 +2595,29 @@ export const PracticeSessionPage: React.FC = () => {
           : 'Nội dung sẽ được gửi trực tiếp để AI chấm sau khi bạn xác nhận.'
 
   return (
-    <div className="fixed inset-0 z-[70] flex items-center justify-center overflow-hidden bg-[#6f8099]/70 p-3 font-sans text-[#0F2854] sm:p-4">
+    <div
+      onMouseDown={(event) => {
+        backdropPointerDownInsideRef.current = event.target !== event.currentTarget
+      }}
+      onPointerDown={(event) => {
+        backdropPointerDownInsideRef.current = event.target !== event.currentTarget
+      }}
+      onClick={(event) => {
+        const startedInside = backdropPointerDownInsideRef.current
+        backdropPointerDownInsideRef.current = false
+        if (startedInside) return
+        if (
+          event.target === event.currentTarget &&
+          !isCompleting &&
+          !isRecording &&
+          !isSubmitting &&
+          !isTranscribing
+        ) {
+          openStopConfirmation()
+        }
+      }}
+      className="fixed inset-0 z-[70] flex items-center justify-center overflow-hidden bg-[#6f8099]/70 p-3 font-sans text-[#0F2854] sm:p-4"
+    >
       <div
         role="dialog"
         aria-modal="true"
@@ -2659,10 +2743,10 @@ export const PracticeSessionPage: React.FC = () => {
         </div>
       </section>
 
-      <main
+      <div
         className={cn(
-          'flex min-h-0 flex-1 flex-col gap-2 overflow-x-hidden overflow-y-auto bg-white px-5 py-5 sm:px-8 sm:py-7',
-          hasQuestionImage && 'gap-1 px-3 py-3 sm:px-6 sm:py-4',
+          'flex min-h-0 flex-1 flex-col gap-2 overflow-x-hidden overflow-y-auto bg-white px-5 py-3.5 sm:px-7 sm:py-4',
+          hasQuestionImage && 'gap-1 px-3 py-3 sm:px-6 sm:py-3.5',
         )}
       >
       {showSignalRFallbackBanner && (
@@ -2834,15 +2918,20 @@ export const PracticeSessionPage: React.FC = () => {
                           ? 'Luyện tập'
                           : 'Câu hỏi luyện tập'}
                     </span>
+                    {currentCloCode && (
+                      <span className="rounded-full border border-[#9EB7D2] bg-[#F4FBFD] px-2.5 py-0.5 text-xs font-bold text-[#1C4D8D]">
+                        {currentCloCode}
+                      </span>
+                    )}
                     {currentDifficulty && (
                       <span
-                        className={`rounded-full border px-2.5 py-1 text-sm font-semibold ${DIFFICULTY_META[currentDifficulty].className}`}
+                        className={`rounded-full border px-2.5 py-0.5 text-xs font-semibold ${DIFFICULTY_META[currentDifficulty].className}`}
                       >
                         {DIFFICULTY_META[currentDifficulty].label}
                       </span>
                     )}
                     {runtime.activeFollowUp && (
-                      <span className="rounded-lg border border-violet-200 bg-violet-50 px-2.5 py-1.5 text-sm font-semibold text-violet-700">
+                      <span className="rounded-lg border border-violet-200 bg-violet-50 px-2.5 py-1 text-xs font-semibold text-violet-700">
                         Đào sâu theo câu trả lời
                       </span>
                     )}
@@ -3090,7 +3179,7 @@ export const PracticeSessionPage: React.FC = () => {
                       <p className="text-sm font-semibold text-[#0F2854]">
                         {answerInputMode === 'voice'
                           ? 'Bản trả lời nhận diện từ giọng nói'
-                          : 'Nhập câu trả lời bằng text'}
+                          : 'Nhập câu trả lời bằng văn bản'}
                       </p>
                     <p className="mt-0.5 text-xs text-[#1E3A5F]">
                       {answerInputMode === 'voice'
@@ -3118,7 +3207,7 @@ export const PracticeSessionPage: React.FC = () => {
                   className={cn(
                     'w-full rounded-xl border border-[#4988C4] bg-white text-sm leading-relaxed text-[#0F2854] outline-none placeholder:text-[#27476E] disabled:cursor-not-allowed disabled:bg-[#f3f6fa]',
                     isTextLayout
-                      ? 'mt-2 h-[clamp(18rem,38vh,30rem)] min-h-[18rem] flex-none resize-none overflow-y-auto p-4 focus:border-[#1C4D8D] focus:ring-3 focus:ring-[#1C4D8D]/10'
+                      ? 'mt-2 h-[clamp(8.5rem,23vh,15rem)] min-h-[8.5rem] flex-1 resize-none overflow-y-auto p-3.5 focus:border-[#1C4D8D] focus:ring-3 focus:ring-[#1C4D8D]/10'
                       : 'mt-3 min-h-28 max-h-32 p-3.5',
                     answerInputMode === 'text'
                       ? 'resize-none overflow-y-auto focus:border-[#1C4D8D] focus:ring-3 focus:ring-[#1C4D8D]/10'
@@ -3256,7 +3345,7 @@ export const PracticeSessionPage: React.FC = () => {
             >
               {answerInputMode === 'voice' ? (
                 <>
-                  <Keyboard className="size-3.5 shrink-0" /> Chuyển sang trả lời bằng text
+                  <Keyboard className="size-3.5 shrink-0" /> Chuyển sang trả lời bằng văn bản
                 </>
               ) : (
                 <>
@@ -3332,139 +3421,9 @@ export const PracticeSessionPage: React.FC = () => {
             </div>
           </div>
         </div>
-
-        <aside className="hidden">
-          <section className="overflow-hidden rounded-2xl border border-[#9EB7D2] bg-white shadow-[0_10px_30px_rgba(31,61,105,0.055)]">
-            <div className="border-b border-[#9EB7D2] px-4 py-3.5">
-              <div className="flex items-center gap-2">
-                <Layers className="size-4 text-[#1C4D8D]" />
-                <h2 className="text-base font-bold text-[#0F2854] sm:text-lg">Tóm tắt phiên luyện tập</h2>
-              </div>
-            </div>
-            <div className="space-y-4 p-4">
-              <div className="grid grid-cols-2 gap-2">
-                <div className="rounded-xl border border-[#9EB7D2] bg-[#4988C4]/16 p-3">
-                  <p className="text-xs font-semibold text-[#1E3A5F]">Câu hiện tại</p>
-                  <p className="mt-1 text-sm font-black text-[#1C4D8D]">
-                    {mode === 'PER_QUESTION'
-                      ? currentQuestionNumber
-                      : `${currentQuestionNumber}/${totalMainQuestions}`}
-                  </p>
-                </div>
-                <div className="rounded-xl border border-[#9EB7D2] bg-[#4988C4]/16 p-3">
-                  <p className="text-xs font-semibold text-[#1E3A5F]">Đã hoàn thành</p>
-                  <p className="mt-1 text-sm font-black text-[#0f765b]">
-                    {mode === 'PER_QUESTION'
-                      ? completedMainQuestions
-                      : `${completedMainQuestions}/${totalMainQuestions}`}
-                  </p>
-                </div>
-              </div>
-
-              <div>
-                <p className="text-xs font-bold tracking-[0.06em] text-[#1E3A5F] uppercase">
-                  Chế độ
-                </p>
-                <p className="mt-1.5 text-sm font-bold text-[#0F2854]">{modeLabel}</p>
-                <p className="mt-1 text-xs leading-relaxed text-[#1E3A5F]">
-                  {mode === 'PER_QUESTION'
-                    ? 'Nhận phản hồi sau từng câu không giới hạn; phiên dừng khi hết câu phù hợp hoặc bạn kết thúc.'
-                    : 'Hoàn thành toàn bộ câu hỏi trước khi nhận bảng điểm tổng kết.'}
-                </p>
-              </div>
-
-              <div>
-                <p className="text-xs font-bold tracking-[0.06em] text-[#1E3A5F] uppercase">
-                  Mức độ trong phiên
-                </p>
-                <div className="mt-2 flex flex-wrap gap-1.5">
-                  {runtime.config.selectedDifficulties.map((difficulty) => (
-                    <span
-                      key={difficulty}
-                      className={`rounded-full border px-2.5 py-1 text-xs font-bold ${DIFFICULTY_META[difficulty].className}`}
-                    >
-                      {DIFFICULTY_META[difficulty].label}
-                    </span>
-                  ))}
-                </div>
-              </div>
-            </div>
-          </section>
-
-          <section className="rounded-2xl border border-[#9EB7D2] bg-white p-4 shadow-[0_10px_30px_rgba(31,61,105,0.05)]">
-            <div className="flex items-center gap-2">
-              <AudioLines className="size-4 text-[#1C4D8D]" />
-              <h2 className="text-base font-bold text-[#0F2854] sm:text-lg">Ba bước trả lời</h2>
-            </div>
-            <ol className="mt-4 space-y-3">
-              {(answerInputMode === 'voice'
-                ? [
-                    ['1', 'Trả lời bằng giọng nói', 'Nói rõ ràng và đúng trọng tâm.'],
-                    [
-                      '2',
-                      'Rà soát nội dung',
-                      `Hiệu đính trong ${runtime.transcriptBufferSeconds} giây.`,
-                    ],
-                    ['3', 'Nhận phản hồi', 'Hệ thống chấm theo tiêu chí của câu hỏi.'],
-                  ]
-                : [
-                    ['1', 'Nhập câu trả lời', 'Soạn nội dung trực tiếp bằng bàn phím.'],
-                    ['2', 'Kiểm tra và gửi', 'Đảm bảo câu trả lời đầy đủ và đúng trọng tâm.'],
-                    ['3', 'Nhận phản hồi', 'Hệ thống chấm theo tiêu chí của câu hỏi.'],
-                  ]
-              ).map(([step, title, description]) => (
-                <li key={step} className="flex gap-3">
-                  <span className="flex size-6 shrink-0 items-center justify-center rounded-full border border-[#9EB7D2] bg-[#4988C4]/16 text-xs font-black text-[#1C4D8D]">
-                    {step}
-                  </span>
-                  <div>
-                    <p className="text-xs font-bold text-[#0F2854]">{title}</p>
-                    <p className="mt-0.5 text-xs leading-relaxed text-[#1E3A5F]">
-                      {description}
-                    </p>
-                  </div>
-                </li>
-              ))}
-            </ol>
-          </section>
-
-          <section className="rounded-2xl border border-[#cfe7e5] bg-[linear-gradient(145deg,#f6fcfc,#eff9f8)] p-4">
-            <div className="flex gap-3">
-              <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-white text-[#127176] shadow-sm">
-                {answerInputMode === 'voice' ? (
-                  <Headphones className="size-4" />
-                ) : (
-                  <Keyboard className="size-4" />
-                )}
-              </span>
-              <div>
-                <p className="text-xs font-bold text-[#266368]">Quyền riêng tư được bảo vệ</p>
-                <p className="mt-1 text-xs leading-relaxed text-[#1E3A5F]">
-                  {answerInputMode === 'voice'
-                    ? 'Bản ghi chỉ dùng để nhận diện giọng nói và được xóa sau khi tạo văn bản.'
-                    : 'Hệ thống chỉ lưu nội dung văn bản cuối cùng mà bạn gửi.'}
-                </p>
-              </div>
-            </div>
-          </section>
-
-          {runtime.fullSessionSubmitted && !scorecard && (
-            <button
-              type="button"
-              onClick={() => void synchronizeSession(true)}
-              disabled={isManualSyncing}
-              className="flex h-10 w-full items-center justify-center gap-2 rounded-xl border border-[#4988C4] bg-white px-4 text-sm font-bold text-[#1C4D8D] shadow-sm transition duration-200 hover:-translate-y-0.5 hover:bg-[#f1f6ff] focus-visible:outline-2 focus-visible:outline-[#1C4D8D] disabled:cursor-wait disabled:opacity-60 motion-reduce:transform-none"
-            >
-              <RefreshCw
-                className={`size-3.5 ${isManualSyncing ? 'animate-spin motion-reduce:animate-none' : ''}`}
-              />
-              {isManualSyncing ? 'Đang kiểm tra…' : 'Kiểm tra tiến độ chấm'}
-            </button>
-          )}
-        </aside>
       </div>
 
-      </main>
+      </div>
 
       {showBuffer && answerInputMode === 'voice' && (
         <BufferScreen

@@ -310,6 +310,7 @@ test.describe('Area 1 — Auth & Dual Login (WAVE-01)', () => {
     await expect(page).toHaveURL(/\/student\/overview$/)
 
     await page.getByRole('button', { name: 'Đăng xuất', exact: true }).click()
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Đăng xuất', exact: true }).click()
     await expect(page).toHaveURL(/\/login$/)
 
     const cleared = await page.evaluate(() => ({
@@ -394,7 +395,7 @@ test.describe('Area 1 — Auth & Dual Login (WAVE-01)', () => {
   }) => {
     await page.goto('/login', { waitUntil: 'domcontentloaded' })
     await page.getByRole('button', { name: 'Đăng nhập', exact: true }).click()
-    await expect(page.getByText('Vui lòng nhập username.')).toBeVisible()
+    await expect(page.getByText('Vui lòng nhập tên đăng nhập.')).toBeVisible()
     await expect(page.getByText('Vui lòng nhập mật khẩu.')).toBeVisible()
 
     if (!isLiveApiMode()) {
@@ -646,6 +647,7 @@ test.describe('Area 1 — Auth & Dual Login (WAVE-01)', () => {
     await expect(pageB.getByRole('button', { name: 'Đăng xuất', exact: true })).toBeVisible()
 
     await page.getByRole('button', { name: 'Đăng xuất', exact: true }).click()
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Đăng xuất', exact: true }).click()
     await expect(page).toHaveURL(/\/login$/)
     await expect(pageB).toHaveURL(/\/login$/)
     await pageB.close()

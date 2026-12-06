@@ -222,12 +222,14 @@ export interface BoundedQueueStats {
 
 export interface BoundedChannelsStats {
   gradingQueue: BoundedQueueStats
+  officialExamGradingQueue?: BoundedQueueStats
 }
 
 export interface DlqByFlowTypeStats {
   practice: number
   mockExam: number
   inClassExam: number
+  officialExam?: number
 }
 
 export interface DeadLetterQueueStats {
@@ -253,6 +255,16 @@ export interface SystemStats {
   workingSetMb: number
   gcTotalMemoryMb: number
   threadCount: number
+}
+
+export interface OfficialExamDataResetStatus {
+  enabled: boolean
+  confirmationPhrase: string
+}
+
+export interface OfficialExamDataResetResult {
+  totalDeletedRows: number
+  deletedRows: Record<string, number>
 }
 
 export interface RuntimeDiagnosticsDto {
@@ -329,15 +341,23 @@ export interface DispatchAdminNotificationResult {
   createdAt: string
 }
 
+const ADMIN_USER_IMPORT_TIMEOUT_MS = 120_000
+
 export const adminService = {
-  async getUsers(params?: {
-    search?: string
-    role?: string
-    isActive?: boolean
-    page?: number
-    pageSize?: number
-  }): Promise<PagedAdminUsersResponse> {
-    const response = await apiClient.get<PagedAdminUsersResponse>('/admin/users', { params })
+  async getUsers(
+    params?: {
+      search?: string
+      role?: string
+      isActive?: boolean
+      page?: number
+      pageSize?: number
+    },
+    signal?: AbortSignal,
+  ): Promise<PagedAdminUsersResponse> {
+    const response = await apiClient.get<PagedAdminUsersResponse>('/admin/users', {
+      params,
+      ...(signal ? { signal } : {}),
+    })
     return response.data
   },
 
@@ -346,7 +366,10 @@ export const adminService = {
     return response.data
   },
 
-  async downloadUsersImportTemplate(format: 'xlsx' | 'csv' = 'xlsx'): Promise<{
+  async downloadUsersImportTemplate(
+    format: 'xlsx' | 'csv' = 'xlsx',
+    signal?: AbortSignal,
+  ): Promise<{
     blob: Blob
     fileName: string
   }> {
@@ -354,6 +377,7 @@ export const adminService = {
       const response = await apiClient.get<Blob>('/admin/users/import/template', {
         params: { format },
         responseType: 'blob',
+        ...(signal ? { signal } : {}),
       })
       const disposition = String(response.headers?.['content-disposition'] ?? '')
       const match = /filename\*?=(?:UTF-8''|")?([^";]+)/i.exec(disposition)
@@ -394,6 +418,7 @@ export const adminService = {
   async previewUsersImport(
     file: File,
     defaultPassword?: string,
+    signal?: AbortSignal,
   ): Promise<AdminUserImportPreviewResponse> {
     const formData = new FormData()
     formData.append('file', file)
@@ -403,7 +428,11 @@ export const adminService = {
     const response = await apiClient.post<AdminUserImportPreviewResponse>(
       '/admin/users/import/preview',
       formData,
-      { headers: { 'Content-Type': 'multipart/form-data' } },
+      {
+        headers: { 'Content-Type': 'multipart/form-data' },
+        timeout: ADMIN_USER_IMPORT_TIMEOUT_MS,
+        ...(signal ? { signal } : {}),
+      },
     )
     return response.data
   },
@@ -411,6 +440,7 @@ export const adminService = {
   async commitUsersImport(
     file: File,
     defaultPassword?: string,
+    signal?: AbortSignal,
   ): Promise<AdminUserImportCommitResponse> {
     const formData = new FormData()
     formData.append('file', file)
@@ -420,13 +450,20 @@ export const adminService = {
     const response = await apiClient.post<AdminUserImportCommitResponse>(
       '/admin/users/import/commit',
       formData,
-      { headers: { 'Content-Type': 'multipart/form-data' } },
+      {
+        headers: { 'Content-Type': 'multipart/form-data' },
+        timeout: ADMIN_USER_IMPORT_TIMEOUT_MS,
+        ...(signal ? { signal } : {}),
+      },
     )
     return response.data
   },
 
   async updateUser(id: string, payload: UpdateUserPayload): Promise<AdminUserItem> {
-    const response = await apiClient.put<AdminUserItem>(`/admin/users/${id}`, payload)
+    const response = await apiClient.put<AdminUserItem>(
+      `/admin/users/${encodeURIComponent(id)}`,
+      payload,
+    )
     return response.data
   },
 
@@ -434,7 +471,10 @@ export const adminService = {
     id: string,
     payload: { isActive: boolean; reason?: string },
   ): Promise<AdminUserItem> {
-    const response = await apiClient.put<AdminUserItem>(`/admin/users/${id}/status`, payload)
+    const response = await apiClient.put<AdminUserItem>(
+      `/admin/users/${encodeURIComponent(id)}/status`,
+      payload,
+    )
     return response.data
   },
 
@@ -442,7 +482,10 @@ export const adminService = {
     id: string,
     payload: { role: string; studentCode?: string | null },
   ): Promise<AdminUserItem> {
-    const response = await apiClient.put<AdminUserItem>(`/admin/users/${id}/role`, payload)
+    const response = await apiClient.put<AdminUserItem>(
+      `/admin/users/${encodeURIComponent(id)}/role`,
+      payload,
+    )
     return response.data
   },
 
@@ -451,14 +494,16 @@ export const adminService = {
     payload: { temporaryPassword: string; reason?: string },
   ): Promise<AdminUserItem> {
     const response = await apiClient.post<AdminUserItem>(
-      `/admin/users/${id}/reset-password`,
+      `/admin/users/${encodeURIComponent(id)}/reset-password`,
       payload,
     )
     return response.data
   },
 
-  async getSystemConfigs(): Promise<SystemConfigItem[]> {
-    const response = await apiClient.get<SystemConfigItem[]>('/admin/system-configs')
+  async getSystemConfigs(signal?: AbortSignal): Promise<SystemConfigItem[]> {
+    const response = signal
+      ? await apiClient.get<SystemConfigItem[]>('/admin/system-configs', { signal })
+      : await apiClient.get<SystemConfigItem[]>('/admin/system-configs')
     return response.data
   },
 
@@ -466,31 +511,44 @@ export const adminService = {
     key: string,
     payload: { value: string; description?: string },
   ): Promise<SystemConfigItem> {
-    const response = await apiClient.put<SystemConfigItem>(`/admin/system-configs/${key}`, payload)
+    const response = await apiClient.put<SystemConfigItem>(
+      `/admin/system-configs/${encodeURIComponent(key)}`,
+      payload,
+    )
     return response.data
   },
 
-  async getAuditLogs(params?: {
-    entityName?: string
-    action?: string
-    userId?: string
-    page?: number
-    pageSize?: number
-  }): Promise<PagedAuditLogsResponse> {
-    const response = await apiClient.get<PagedAuditLogsResponse>('/admin/audit-logs', { params })
+  async getAuditLogs(
+    params?: {
+      entityName?: string
+      action?: string
+      userId?: string
+      page?: number
+      pageSize?: number
+    },
+    signal?: AbortSignal,
+  ): Promise<PagedAuditLogsResponse> {
+    const response = await apiClient.get<PagedAuditLogsResponse>('/admin/audit-logs', {
+      params,
+      ...(signal ? { signal } : {}),
+    })
     return response.data
   },
 
-  async getNotifications(params?: {
-    search?: string
-    type?: string
-    role?: string
-    isRead?: boolean
-    page?: number
-    pageSize?: number
-  }): Promise<PagedAdminNotificationsResponse> {
+  async getNotifications(
+    params?: {
+      search?: string
+      type?: string
+      role?: string
+      isRead?: boolean
+      page?: number
+      pageSize?: number
+    },
+    signal?: AbortSignal,
+  ): Promise<PagedAdminNotificationsResponse> {
     const response = await apiClient.get<PagedAdminNotificationsResponse>('/admin/notifications', {
       params,
+      ...(signal ? { signal } : {}),
     })
     return response.data
   },
@@ -506,12 +564,13 @@ export const adminService = {
   },
 
   async deleteNotification(id: string): Promise<void> {
-    await apiClient.delete(`/admin/notifications/${id}`)
+    await apiClient.delete(`/admin/notifications/${encodeURIComponent(id)}`)
   },
 
-  async getSemesters(isActive?: boolean): Promise<SemesterItem[]> {
+  async getSemesters(isActive?: boolean, signal?: AbortSignal): Promise<SemesterItem[]> {
     const response = await apiClient.get<SemesterItem[]>('/semesters', {
       params: isActive !== undefined ? { isActive } : undefined,
+      ...(signal ? { signal } : {}),
     })
     return Array.isArray(response.data) ? response.data : []
   },
@@ -522,17 +581,24 @@ export const adminService = {
   },
 
   async updateSemester(id: string, payload: SaveSemesterPayload): Promise<SemesterItem> {
-    const response = await apiClient.put<SemesterItem>(`/admin/semesters/${id}`, payload)
+    const response = await apiClient.put<SemesterItem>(
+      `/admin/semesters/${encodeURIComponent(id)}`,
+      payload,
+    )
     return response.data
   },
 
   async getSemesterCourseOfferings(
     semesterId: string,
     includeInactive = true,
+    signal?: AbortSignal,
   ): Promise<SemesterCourseOfferingItem[]> {
     const response = await apiClient.get<SemesterCourseOfferingItem[]>(
-      `/semesters/${semesterId}/course-offerings`,
-      { params: { includeInactive } },
+      `/semesters/${encodeURIComponent(semesterId)}/course-offerings`,
+      {
+        params: { includeInactive },
+        ...(signal ? { signal } : {}),
+      },
     )
     return Array.isArray(response.data) ? response.data : []
   },
@@ -542,15 +608,19 @@ export const adminService = {
     selectedCourseIds: string[],
   ): Promise<SyncSemesterCourseOfferingsResult> {
     const response = await apiClient.put<SyncSemesterCourseOfferingsResult>(
-      `/semesters/${semesterId}/course-offerings`,
+      `/semesters/${encodeURIComponent(semesterId)}/course-offerings`,
       { selectedCourseIds },
     )
     return response.data
   },
 
-  async getCourses(includeInactive: boolean = true): Promise<AdminCourseItem[]> {
+  async getCourses(
+    includeInactive: boolean = true,
+    signal?: AbortSignal,
+  ): Promise<AdminCourseItem[]> {
     const response = await apiClient.get<AdminCourseItem[]>('/admin/courses', {
       params: { includeInactive },
+      ...(signal ? { signal } : {}),
     })
     return Array.isArray(response.data) ? response.data : []
   },
@@ -561,7 +631,10 @@ export const adminService = {
   },
 
   async updateCourse(id: string, payload: UpdateCoursePayload): Promise<AdminCourseItem> {
-    const response = await apiClient.put<AdminCourseItem>(`/admin/courses/${id}`, payload)
+    const response = await apiClient.put<AdminCourseItem>(
+      `/admin/courses/${encodeURIComponent(id)}`,
+      payload,
+    )
     return response.data
   },
 
@@ -583,26 +656,50 @@ export const adminService = {
       departmentHeadUserId: string
       departmentHeadName: string
       departmentHeadEmail: string
-    }>(
-      `/admin/courses/${courseId}/assign-department-head`,
-      { departmentHeadUserId },
+    }>(`/admin/courses/${encodeURIComponent(courseId)}/assign-department-head`, {
+      departmentHeadUserId,
+    })
+    return response.data
+  },
+
+  async getDepartmentHeads(signal?: AbortSignal): Promise<AdminUserItem[]> {
+    const res = await this.getUsers(
+      { role: 'department_head', isActive: true, pageSize: 100 },
+      signal,
+    )
+    return res.items || []
+  },
+
+  async getRuntimeDiagnostics(signal?: AbortSignal): Promise<RuntimeDiagnosticsDto> {
+    const response = signal
+      ? await apiClient.get<RuntimeDiagnosticsDto>('/admin/diagnostics/runtime', { signal })
+      : await apiClient.get<RuntimeDiagnosticsDto>('/admin/diagnostics/runtime')
+    return response.data
+  },
+
+  async getOfficialExamDataResetStatus(signal?: AbortSignal): Promise<OfficialExamDataResetStatus> {
+    const response = await apiClient.get<OfficialExamDataResetStatus>(
+      '/admin/maintenance/official-exam-data-reset/status',
+      signal ? { signal } : undefined,
     )
     return response.data
   },
 
-  async getDepartmentHeads(): Promise<AdminUserItem[]> {
-    const res = await this.getUsers({ role: 'department_head', isActive: true, pageSize: 100 })
-    return res.items || []
-  },
-
-  async getRuntimeDiagnostics(): Promise<RuntimeDiagnosticsDto> {
-    const response = await apiClient.get<RuntimeDiagnosticsDto>('/admin/diagnostics/runtime')
+  async resetOfficialExamData(confirmation: string): Promise<OfficialExamDataResetResult> {
+    const response = await apiClient.post<OfficialExamDataResetResult>(
+      '/admin/maintenance/official-exam-data-reset',
+      { confirmation },
+    )
     return response.data
   },
 
-  async getAcademicPrograms(isActive?: boolean): Promise<AcademicProgramItem[]> {
+  async getAcademicPrograms(
+    isActive?: boolean,
+    signal?: AbortSignal,
+  ): Promise<AcademicProgramItem[]> {
     const response = await apiClient.get<AcademicProgramItem[]>('/academic-programs', {
       params: isActive !== undefined ? { isActive } : undefined,
+      ...(signal ? { signal } : {}),
     })
     return Array.isArray(response.data) ? response.data : []
   },
@@ -617,7 +714,7 @@ export const adminService = {
     payload: SaveAcademicProgramPayload,
   ): Promise<AcademicProgramItem> {
     const response = await apiClient.put<AcademicProgramItem>(
-      `/academic-programs/${programId}`,
+      `/academic-programs/${encodeURIComponent(programId)}`,
       payload,
     )
     return response.data
@@ -628,7 +725,7 @@ export const adminService = {
     departmentHeadUserId: string,
   ): Promise<AcademicProgramItem> {
     const response = await apiClient.put<AcademicProgramItem>(
-      `/academic-programs/${programId}/department-head`,
+      `/academic-programs/${encodeURIComponent(programId)}/department-head`,
       { departmentHeadUserId },
     )
     return response.data

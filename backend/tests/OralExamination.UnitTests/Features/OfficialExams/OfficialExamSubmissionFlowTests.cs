@@ -224,7 +224,20 @@ public sealed class OfficialExamSubmissionFlowTests
             StructureId = Guid.NewGuid(),
             CourseId = Guid.NewGuid(),
             SetCode = "BE10-TEST",
+            Status = ExamSetStatus.Official,
             IsActive = true
+        };
+        var sessionSet = new OfficialExamSessionSet
+        {
+            Id = Guid.NewGuid(),
+            SessionId = shift.SessionId,
+            SemesterId = Guid.NewGuid(),
+            CourseId = examSet.CourseId,
+            ExamSetId = examSet.Id,
+            StructureId = examSet.StructureId,
+            SourceType = SessionSetSourceType.FromBank,
+            HandedOverBy = Guid.NewGuid(),
+            HandedOverAt = DateTime.UtcNow
         };
         var questions = new[]
         {
@@ -234,6 +247,7 @@ public sealed class OfficialExamSubmissionFlowTests
         context.Users.Add(student);
         context.RealExamSessionShifts.Add(shift);
         context.ExamSets.Add(examSet);
+        context.OfficialExamSessionSets.Add(sessionSet);
         context.ExamQuestions.AddRange(questions);
         context.ExamSetQuestions.AddRange(questions.Select((question, index) => new ExamSetQuestion
         {
@@ -247,7 +261,7 @@ public sealed class OfficialExamSubmissionFlowTests
             Id = Guid.NewGuid(),
             ShiftId = shift.Id,
             StudentId = student.Id,
-            ExamSetId = examSet.Id,
+            SessionSetId = sessionSet.Id,
             SeatNumber = 1,
             IpAddress = WorkstationIp,
             Status = ExamTicketStatus.InProgress,

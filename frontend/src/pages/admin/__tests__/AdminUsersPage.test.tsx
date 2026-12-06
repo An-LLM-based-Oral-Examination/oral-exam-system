@@ -118,21 +118,24 @@ describe('AdminUsersPage', () => {
     })
   })
 
-  it('handles 409 self-demotion in Edit Role FormDialog and 409 self-lock in ConfirmDialog cleanly', async () => {
+  it('disables Edit Role and Lock buttons with tooltips for self account and handles 409 conflicts on other accounts', async () => {
     vi.mocked(adminService.getUsers).mockResolvedValue({
-      items: [{ ...sampleUser, id: 'admin-self', email: 'admin@fpt.edu.vn', role: 'admin', studentCode: null }],
-      totalCount: 1,
+      items: [
+        { ...sampleUser, id: 'admin-self', email: 'admin@fpt.edu.vn', role: 'admin', studentCode: null },
+        { ...sampleUser, id: 'admin-other', email: 'other@fpt.edu.vn', fullName: 'Admin Other', role: 'admin', studentCode: null },
+      ],
+      totalCount: 2,
       page: 1,
       pageSize: 20,
       totalPages: 1,
     })
     vi.mocked(adminService.updateUserRole).mockRejectedValueOnce({
       status: 409,
-      detail: 'CONFLICT: Không thể tự hạ quyền Admin của chính mình.',
+      detail: 'CONFLICT: Không thể hạ quyền quản trị viên cuối cùng.',
     })
     vi.mocked(adminService.updateUserStatus).mockRejectedValueOnce({
       status: 409,
-      detail: 'CONFLICT: Không thể tự khóa tài khoản Admin đang đăng nhập.',
+      detail: 'CONFLICT: Không thể khóa tài khoản quản trị viên cuối cùng.',
     })
 
     render(
@@ -142,36 +145,39 @@ describe('AdminUsersPage', () => {
     )
 
     const roleButtons = await screen.findAllByRole('button', { name: 'Đổi vai trò' })
-    fireEvent.click(roleButtons[0])
+    const lockButtons = screen.getAllByRole('button', { name: /^Khóa/ })
+
+    // Self row buttons are disabled with clear tooltip
+    expect(roleButtons[0]).toBeDisabled()
+    expect(roleButtons[0]).toHaveAttribute('title', 'Không thể tự đổi vai trò của tài khoản đang đăng nhập')
+    expect(lockButtons[0]).toBeDisabled()
+    expect(lockButtons[0]).toHaveAttribute('title', 'Không thể tự khóa tài khoản đang đăng nhập')
+
+    // Non-self row still handles 409 errors cleanly in dialogs
+    fireEvent.click(roleButtons[1])
     fireEvent.click(screen.getByRole('button', { name: 'Lưu vai trò' }))
 
     const roleAlert = await screen.findByRole('alert')
     expect(roleAlert).toHaveTextContent('[409]')
-    expect(roleAlert).toHaveTextContent('Không thể tự hạ quyền Admin của chính mình.')
+    expect(roleAlert).toHaveTextContent('Không thể hạ quyền quản trị viên cuối cùng.')
 
     fireEvent.keyDown(window, { key: 'Escape' })
     await waitFor(() => {
       expect(screen.queryByRole('dialog')).toBeNull()
     })
 
-    const lockButtons = screen.getAllByRole('button', { name: /^Khóa/ })
-    fireEvent.click(lockButtons[0])
-
-    const confirmDialog = await screen.findByRole('alertdialog')
-    expect(confirmDialog).toHaveTextContent(
-      'Lưu ý: Tài khoản Quản trị viên không thể tự khóa chính mình.',
-    )
-
+    fireEvent.click(lockButtons[1])
+    await screen.findByRole('alertdialog')
     fireEvent.click(screen.getByRole('button', { name: 'Xác nhận khóa tài khoản' }))
 
     await waitFor(() => {
-      expect(adminService.updateUserStatus).toHaveBeenCalledWith('admin-self', {
+      expect(adminService.updateUserStatus).toHaveBeenCalledWith('admin-other', {
         isActive: false,
         reason: undefined,
       })
       const lockAlert = screen.getByRole('alert')
       expect(lockAlert).toHaveTextContent('[409]')
-      expect(lockAlert).toHaveTextContent('Không thể tự khóa tài khoản Admin đang đăng nhập.')
+      expect(lockAlert).toHaveTextContent('Không thể khóa tài khoản quản trị viên cuối cùng.')
     })
     expect(screen.getByRole('alertdialog')).toBeInTheDocument()
   })
@@ -838,5 +844,61 @@ describe('AdminUsersPage', () => {
       totalPages: 1,
     })
     await waitFor(() => expect(adminService.getUsers).toHaveBeenCalledTimes(2))
+  })
+
+  it('Wave 1.5: enforces >= 2 words for student fullName, maxLength=128 on password, and trims password edges', async () => {
+    vi.mocked(adminService.createUser).mockResolvedValueOnce({
+      ...sampleUser,
+      id: 'user-trim',
+      email: 'sv.trim@fpt.edu.vn',
+      fullName: 'Nguyễn Minh',
+      studentCode: 'SE189999',
+    })
+
+    render(
+      <MemoryRouter>
+        <AdminUsersPage />
+      </MemoryRouter>,
+    )
+
+    await screen.findAllByText('Nguyễn Văn A')
+    fireEvent.click(screen.getByRole('button', { name: /Tạo tài khoản mới/i }))
+
+    const passwordInput = screen.getByLabelText(/Mật khẩu tạm thời \(tối thiểu 8 ký tự\)/i)
+    expect(passwordInput).toHaveAttribute('maxLength', '128')
+
+    fireEvent.change(screen.getByLabelText(/Email đăng nhập/i), {
+      target: { value: 'sv.trim@fpt.edu.vn' },
+    })
+    fireEvent.change(screen.getByLabelText(/Họ và tên/i), {
+      target: { value: 'Minh' },
+    })
+    fireEvent.change(passwordInput, {
+      target: { value: '   Temp#2026   ' },
+    })
+    fireEvent.change(screen.getByLabelText(/Mã sinh viên/i), {
+      target: { value: 'SE189999' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Tạo tài khoản' }))
+
+    expect(
+      await screen.findByText(/Họ và tên sinh viên phải có ít nhất 2 từ/i),
+    ).toBeInTheDocument()
+    expect(adminService.createUser).not.toHaveBeenCalled()
+
+    fireEvent.change(screen.getByLabelText(/Họ và tên/i), {
+      target: { value: '  Nguyễn Minh  ' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Tạo tài khoản' }))
+
+    await waitFor(() => {
+      expect(adminService.createUser).toHaveBeenCalledWith({
+        email: 'sv.trim@fpt.edu.vn',
+        fullName: 'Nguyễn Minh',
+        password: 'Temp#2026',
+        role: 'student',
+        studentCode: 'SE189999',
+      })
+    })
   })
 })

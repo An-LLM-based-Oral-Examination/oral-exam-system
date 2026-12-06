@@ -18,9 +18,16 @@ function wait(delay: number) {
   return new Promise<void>((resolve) => window.setTimeout(resolve, delay))
 }
 
+function isTransientSessionHubError(message: string): boolean {
+  return /UNAUTHORIZED|AUTH_VERSION|PHIÊN ĐĂNG NHẬP|PHIÊN ĐÃ HẾT HIỆU LỰC|TOKEN|EXPIRED/i.test(
+    message,
+  )
+}
+
 function isPermanentHubSessionError(error: unknown): boolean {
   const msg = error instanceof Error ? error.message : String(error ?? '')
-  return /NOT_FOUND|FORBIDDEN|BAD_REQUEST/i.test(msg)
+  if (!msg || isTransientSessionHubError(msg)) return false
+  return /\b(NOT_FOUND|BAD_REQUEST)\b/i.test(msg) || /\bFORBIDDEN\s*:/i.test(msg)
 }
 
 export function useSignalR(
@@ -149,10 +156,21 @@ export function useSignalR(
 
     const scheduleConnectionRestart = () => {
       if (disposed || restartTimer !== undefined) return
-      restartTimer = window.setTimeout(() => {
-        restartTimer = undefined
-        void startConnection()
-      }, 10_000)
+      void ensureFreshAccessToken(90)
+        .then((token) => {
+          if (disposed || restartTimer !== undefined) return
+          if (!token) {
+            setStatus('offline')
+            return
+          }
+          restartTimer = window.setTimeout(() => {
+            restartTimer = undefined
+            if (!disposed) void startConnection()
+          }, 10_000)
+        })
+        .catch(() => {
+          if (!disposed) setStatus('offline')
+        })
     }
 
     const startConnection = async () => {
@@ -166,10 +184,13 @@ export function useSignalR(
           return
         }
 
+        let connected = false
         try {
           await connection.start()
+          connected = true
           if (disposed) {
             await connection.stop()
+            isStarting = false
             return
           }
           await connection.invoke('JoinSession', sessionId)
@@ -180,7 +201,7 @@ export function useSignalR(
           if (connection.state !== HubConnectionState.Disconnected) {
             await connection.stop()
           }
-          if (isPermanentHubSessionError(startError)) {
+          if (connected && isPermanentHubSessionError(startError)) {
             isStarting = false
             if (!disposed) {
               disposed = true
@@ -205,10 +226,28 @@ export function useSignalR(
       }
     }
 
+    const handleSessionExpired = () => {
+      disposed = true
+      if (restartTimer !== undefined) {
+        window.clearTimeout(restartTimer)
+        restartTimer = undefined
+      }
+      if (rejoinTimer !== undefined) {
+        window.clearTimeout(rejoinTimer)
+        rejoinTimer = undefined
+      }
+      setStatus('offline')
+      if (connection.state !== HubConnectionState.Disconnected) {
+        void connection.stop().catch(() => undefined)
+      }
+    }
+    window.addEventListener('auth:session-expired', handleSessionExpired)
+
     void startConnection()
 
     return () => {
       disposed = true
+      window.removeEventListener('auth:session-expired', handleSessionExpired)
       window.clearTimeout(resetTimer)
       if (restartTimer !== undefined) window.clearTimeout(restartTimer)
       if (rejoinTimer !== undefined) window.clearTimeout(rejoinTimer)

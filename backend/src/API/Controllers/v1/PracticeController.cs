@@ -75,10 +75,6 @@ public class PracticeController : ControllerBase
             return UnauthorizedProblem();
         }
 
-        var isFullSession = request.IsFullSession
-            || string.Equals(request.PracticeMode, "full_session", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(request.PracticeMode, "progressive", StringComparison.OrdinalIgnoreCase);
-
         var resolvedDifficulties = request.Difficulties is { Count: > 0 }
             ? request.Difficulties
             : request.SelectedDifficulties;
@@ -89,6 +85,18 @@ public class PracticeController : ControllerBase
             ? request.Difficulty
             : (resolvedDifficulties is { Count: > 0 } ? resolvedDifficulties[0] : null);
 
+        var isProgressiveDifficulty = string.Equals(resolvedDifficulty?.Trim(), "progressive", StringComparison.OrdinalIgnoreCase);
+        var isExplicitPerQuestion = string.Equals(request.PracticeMode?.Trim(), "per_question", StringComparison.OrdinalIgnoreCase);
+
+        var isFullSession = request.IsFullSession
+            || string.Equals(request.PracticeMode, "full_session", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(request.PracticeMode, "progressive", StringComparison.OrdinalIgnoreCase)
+            || (isProgressiveDifficulty && !isExplicitPerQuestion);
+
+        var resolvedPracticeMode = isProgressiveDifficulty && !isExplicitPerQuestion
+            ? "full_session"
+            : request.PracticeMode;
+
         var command = new StartPracticeSessionCommand(
             studentId,
             request.CourseId,
@@ -97,7 +105,7 @@ public class PracticeController : ControllerBase
             isFullSession,
             request.Topic,
             resolvedDifficulties,
-            request.PracticeMode
+            resolvedPracticeMode
         );
 
         var result = await _sender.Send(command, cancellationToken);
@@ -202,6 +210,7 @@ public class PracticeController : ControllerBase
         }
 
         if (result.Error.StartsWith("SESSION_TIMEOUT_410:", StringComparison.OrdinalIgnoreCase) ||
+            result.Error.StartsWith("GONE:", StringComparison.OrdinalIgnoreCase) ||
             result.Error.Contains("không có tương tác trong hơn", StringComparison.OrdinalIgnoreCase) ||
             result.Error.Contains("timed out", StringComparison.OrdinalIgnoreCase))
         {
@@ -283,6 +292,7 @@ public class PracticeController : ControllerBase
         if (!result.IsSuccess)
         {
             if (result.Error.StartsWith("SESSION_TIMEOUT_410:", StringComparison.OrdinalIgnoreCase) ||
+                result.Error.StartsWith("GONE:", StringComparison.OrdinalIgnoreCase) ||
                 result.Error.Contains("không có tương tác trong hơn", StringComparison.OrdinalIgnoreCase) ||
                 result.Error.Contains("timed out", StringComparison.OrdinalIgnoreCase))
             {
@@ -363,6 +373,7 @@ public class PracticeController : ControllerBase
         if (!result.IsSuccess)
         {
             if (result.Error.StartsWith("SESSION_TIMEOUT_410:", StringComparison.OrdinalIgnoreCase) ||
+                result.Error.StartsWith("GONE:", StringComparison.OrdinalIgnoreCase) ||
                 result.Error.Contains("không có tương tác trong hơn", StringComparison.OrdinalIgnoreCase) ||
                 result.Error.Contains("timed out", StringComparison.OrdinalIgnoreCase))
             {
@@ -465,6 +476,7 @@ public class PracticeController : ControllerBase
             }
 
             if (result.Error.StartsWith("SESSION_TIMEOUT_410:", StringComparison.OrdinalIgnoreCase) ||
+                result.Error.StartsWith("GONE:", StringComparison.OrdinalIgnoreCase) ||
                 result.Error.Contains("không có tương tác trong hơn", StringComparison.OrdinalIgnoreCase) ||
                 result.Error.Contains("timed out", StringComparison.OrdinalIgnoreCase))
             {

@@ -33,6 +33,12 @@ public sealed class CreateDraftQuestionCommandHandler : IRequestHandler<CreateDr
         if (!course.IsActive)
             return Result<Guid>.Failure("Môn học đã ngừng hoạt động hoặc chưa kích hoạt.");
 
+        var normalizedScope = (request.UsageScope ?? "exam").Trim().ToLowerInvariant();
+        if (normalizedScope is not ("practice" or "exam" or "official_exam"))
+        {
+            return Result<Guid>.Failure("Phạm vi sử dụng câu hỏi không hợp lệ. Chỉ chấp nhận 'practice' (Luyện tập & Thi thử) hoặc 'exam' (Thi thật) tách biệt.");
+        }
+
         var actorUserId = request.ActorUserId.HasValue && request.ActorUserId.Value != Guid.Empty
             ? request.ActorUserId.Value
             : request.LecturerId;
@@ -42,6 +48,11 @@ public sealed class CreateDraftQuestionCommandHandler : IRequestHandler<CreateDr
             .FirstOrDefaultAsync(u => u.Id == actorUserId, cancellationToken);
         if (actor == null || !actor.IsActive || (actor.Role != UserRole.Lecturer && actor.Role != UserRole.DepartmentHead))
             return Result<Guid>.Failure("Người dùng không có quyền biên soạn câu hỏi.");
+
+        if (actor.Role == UserRole.DepartmentHead && normalizedScope != "practice")
+        {
+            return Result<Guid>.Failure("FORBIDDEN: Câu hỏi thi thật do giảng viên soạn; Trưởng bộ môn chỉ tạo Khung đề và duyệt câu hỏi.");
+        }
 
         if (actor.Role == UserRole.Lecturer)
         {
@@ -248,12 +259,6 @@ public sealed class CreateDraftQuestionCommandHandler : IRequestHandler<CreateDr
         // Bất biến MF-03: Mọi câu hỏi do Giảng viên tạo đều phải ở trạng thái DRAFT chờ Trưởng Bộ môn duyệt;
         // PracticeQuestion chỉ được kích hoạt sau khi ReviewQuestionDecision phê duyệt.
         var keyPointsJson = JsonSerializer.Serialize(request.KeyPoints ?? new());
-        var normalizedScope = (request.UsageScope ?? "exam").Trim().ToLowerInvariant();
-        if (normalizedScope is not ("practice" or "exam" or "official_exam"))
-        {
-            return Result<Guid>.Failure("Phạm vi sử dụng câu hỏi không hợp lệ. Chỉ chấp nhận 'practice' (Luyện tập & Thi thử) hoặc 'exam' (Thi thật) tách biệt.");
-        }
-
         var imageUrl = string.IsNullOrWhiteSpace(request.ImageUrl) ? null : request.ImageUrl.Trim();
         var imageDescription = string.IsNullOrWhiteSpace(request.ImageDescription) ? null : request.ImageDescription.Trim();
 
@@ -265,7 +270,56 @@ public sealed class CreateDraftQuestionCommandHandler : IRequestHandler<CreateDr
         bool createPractice = normalizedScope == "practice";
         bool createExam = !createPractice;
 
+        Guid? resolvedQuestionTypeId = null;
+        if (createExam)
+        {
+            if (!request.QuestionTypeId.HasValue || request.QuestionTypeId.Value == Guid.Empty)
+            {
+                return Result<Guid>.Failure(
+                    "VALIDATION: QUESTION_TYPE_REQUIRED: Câu hỏi thuộc kho thi thật bắt buộc phải chọn Loại câu hỏi của môn học.");
+            }
+
+            var validType = await _context.CourseQuestionTypes
+                .AsNoTracking()
+                .AnyAsync(qt => qt.Id == request.QuestionTypeId.Value && qt.CourseId == request.CourseId && qt.IsActive, cancellationToken);
+            if (!validType)
+            {
+                return Result<Guid>.Failure(
+                    "VALIDATION: Loại câu hỏi không tồn tại, đã ngừng hoạt động hoặc không thuộc môn học này.");
+            }
+
+            resolvedQuestionTypeId = request.QuestionTypeId.Value;
+        }
+
         var questionId = Guid.NewGuid();
+
+        string? normalizedAudioObjectKey = null;
+        string? normalizedAuthoringConfigJson = null;
+        List<ExamQuestionItem> builtItems = [];
+        if (createExam)
+        {
+            var (audioKey, audioErrCode, audioErrMsg) = QuestionAuthoringV4Validator.ValidateAudioObjectKey(request.AudioObjectKey, request.CourseId);
+            if (audioErrCode is not null)
+            {
+                return Result<Guid>.Failure($"VALIDATION: {audioErrCode}: {audioErrMsg}");
+            }
+
+            var (configJson, configErrCode, configErrMsg) = QuestionAuthoringV4Validator.ValidateAuthoringConfigJson(request.AuthoringConfigJson);
+            if (configErrCode is not null)
+            {
+                return Result<Guid>.Failure($"VALIDATION: {configErrCode}: {configErrMsg}");
+            }
+
+            var (items, itemsErrCode, itemsErrMsg) = QuestionAuthoringV4Validator.ValidateAndBuildItems(questionId, request.CourseId, request.Items);
+            if (itemsErrCode is not null)
+            {
+                return Result<Guid>.Failure($"VALIDATION: {itemsErrCode}: {itemsErrMsg}");
+            }
+
+            normalizedAudioObjectKey = audioKey;
+            normalizedAuthoringConfigJson = configJson;
+            builtItems = items;
+        }
 
         if (createExam)
         {
@@ -274,6 +328,7 @@ public sealed class CreateDraftQuestionCommandHandler : IRequestHandler<CreateDr
                 Id = questionId,
                 CourseId = request.CourseId,
                 CloId = request.CloId,
+                QuestionTypeId = resolvedQuestionTypeId!.Value,
                 StructureId = request.StructureId,
                 RubricId = rubric.Id,
                 Rubric = rubric,
@@ -290,6 +345,9 @@ public sealed class CreateDraftQuestionCommandHandler : IRequestHandler<CreateDr
                 SubmittedBy = request.LecturerId,
                 ImageUrl = imageUrl,
                 ImageDescription = imageDescription,
+                AudioObjectKey = normalizedAudioObjectKey,
+                AuthoringConfigJson = normalizedAuthoringConfigJson,
+                Items = builtItems,
                 BankCurationStatus = request.IsPaperPrivate
                     ? BankCurationStatus.PendingCuration
                     : BankCurationStatus.BankReady,

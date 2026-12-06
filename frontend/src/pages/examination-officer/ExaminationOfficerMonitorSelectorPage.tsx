@@ -1,12 +1,14 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import { ArrowRight, CalendarDays, RefreshCw, ScanSearch, Users } from 'lucide-react'
-import { Link } from 'react-router-dom'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { ArrowRight, CalendarDays, LoaderCircle, RefreshCw, ScanSearch, Users } from 'lucide-react'
+import { Link, useNavigate } from 'react-router-dom'
 import { officialExamService } from '@/services/officialExam.service'
 import type { ExamShift, OfficialExamSession } from '@/types/officialExam.types'
 import { PageBanner, SectionHeader } from '@/design/ui'
 import { ds } from '@/design/system'
+import { shouldIgnoreRowClick } from '@/lib/interactiveRow'
 import { cn } from '@/lib/utils'
 import { EmptyState } from '@/components/common/EmptyState'
+import { ListPagination } from '@/components/common/ListPagination'
 import { SearchField } from '@/components/common/SearchField'
 import {
   formatEoTimeRange,
@@ -14,38 +16,54 @@ import {
 } from '@/components/examination-officer/eoFormatters'
 import { userMessage } from '@/lib/userMessage'
 
+const SELECTOR_PAGE_SIZE = 12
+
 export function ExaminationOfficerMonitorSelectorPage() {
+  const navigate = useNavigate()
   const [shifts, setShifts] = useState<ExamShift[]>([])
   const [sessions, setSessions] = useState<OfficialExamSession[]>([])
   const [search, setSearch] = useState('')
   const [statusFilter, setStatusFilter] = useState('ALL')
+  const [pageNumber, setPageNumber] = useState(1)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const [sessionsWarning, setSessionsWarning] = useState('')
+  const loadEpochRef = useRef(0)
 
   const load = useCallback(async () => {
+    const epoch = ++loadEpochRef.current
     setLoading(true)
     setError('')
-    try {
-      const [loadedShifts, loadedSessions] = await Promise.all([
-        officialExamService.getShifts(),
-        officialExamService.getSessions().catch(() => [] as OfficialExamSession[]),
-      ])
-      setShifts(loadedShifts)
-      setSessions(loadedSessions)
-    } catch (loadError) {
-      setError(userMessage(loadError, 'Không tải được danh sách ca thi.'))
-    } finally {
-      setLoading(false)
+    setSessionsWarning('')
+    const [shiftsResult, sessionsResult] = await Promise.allSettled([
+      officialExamService.getShifts(),
+      officialExamService.getSessions(),
+    ])
+    if (epoch !== loadEpochRef.current) return
+
+    if (shiftsResult.status === 'fulfilled') {
+      setShifts(shiftsResult.value)
+    } else {
+      setError(userMessage(shiftsResult.reason, 'Không tải được danh sách ca thi.'))
     }
+
+    if (sessionsResult.status === 'fulfilled') {
+      setSessions(sessionsResult.value)
+    } else if (shiftsResult.status === 'fulfilled') {
+      setSessionsWarning(
+        'Chưa tải được tên đợt thi kèm theo. Danh sách ca thi vẫn hiển thị đầy đủ.',
+      )
+    }
+    setLoading(false)
   }, [])
 
   useEffect(() => {
-    let active = true
-    void Promise.resolve().then(() => {
-      if (active) void load()
-    })
+    const timer = window.setTimeout(() => {
+      void load()
+    }, 0)
     return () => {
-      active = false
+      window.clearTimeout(timer)
+      loadEpochRef.current += 1
     }
   }, [load])
 
@@ -70,6 +88,17 @@ export function ExaminationOfficerMonitorSelectorPage() {
       return matchesStatus && matchesSearch
     })
   }, [search, sessionsById, shifts, statusFilter])
+
+  const pageCount = Math.max(1, Math.ceil(filteredShifts.length / SELECTOR_PAGE_SIZE))
+  const safePageNumber = Math.min(pageNumber, pageCount)
+  const pagedShifts = useMemo(
+    () =>
+      filteredShifts.slice(
+        (safePageNumber - 1) * SELECTOR_PAGE_SIZE,
+        safePageNumber * SELECTOR_PAGE_SIZE,
+      ),
+    [filteredShifts, safePageNumber],
+  )
 
   return (
     <div className={ds.page}>
@@ -101,7 +130,10 @@ export function ExaminationOfficerMonitorSelectorPage() {
           <div className="min-w-[220px] flex-1">
             <SearchField
               value={search}
-              onChange={(event) => setSearch(event.target.value)}
+              onChange={(event) => {
+                setSearch(event.target.value)
+                setPageNumber(1)
+              }}
               placeholder="Tìm theo tên ca, phòng thi hoặc kỳ thi…"
             />
           </div>
@@ -109,7 +141,10 @@ export function ExaminationOfficerMonitorSelectorPage() {
             aria-label="Lọc trạng thái ca thi"
             className={cn(ds.field, 'w-auto min-w-[170px]')}
             value={statusFilter}
-            onChange={(event) => setStatusFilter(event.target.value)}
+            onChange={(event) => {
+              setStatusFilter(event.target.value)
+              setPageNumber(1)
+            }}
           >
             <option value="ALL">Tất cả trạng thái</option>
             <option value="in_progress">Đang diễn ra</option>
@@ -119,14 +154,33 @@ export function ExaminationOfficerMonitorSelectorPage() {
           </select>
         </div>
 
+        {sessionsWarning ? (
+          <div
+            role="status"
+            className="mx-5 mt-4 rounded-xl border border-[#f2d091] bg-[#fff9eb] px-4 py-2.5 text-xs font-semibold text-[#8c5a00]"
+          >
+            {sessionsWarning}
+          </div>
+        ) : null}
+
         <div className="grid gap-3 p-5 md:grid-cols-2 xl:grid-cols-3">
-          {filteredShifts.map((shift) => {
+          {loading && shifts.length === 0 ? (
+            <div className="col-span-full flex items-center justify-center gap-2 py-10 text-sm font-semibold text-[#1E3A5F]">
+              <LoaderCircle className="size-5 animate-spin text-[#1C4D8D]" aria-hidden="true" />
+              Đang tải danh sách ca thi…
+            </div>
+          ) : null}
+          {pagedShifts.map((shift) => {
             const statusMeta = getShiftStatusMeta(shift.status)
             const sessionTitle = sessionsById.get(shift.sessionId)?.title
             return (
               <article
                 key={shift.id}
-                className="flex flex-col justify-between rounded-xl border border-[#9EB7D2] bg-[#F8FBFD] p-4"
+                onClick={(event) => {
+                  if (shouldIgnoreRowClick(event)) return
+                  navigate(`/examination-officer/monitor/${shift.id}`)
+                }}
+                className="flex cursor-pointer flex-col justify-between rounded-xl border border-[#9EB7D2] bg-[#F8FBFD] p-4 transition hover:border-[#4988C4] hover:bg-[#EDF6FD]"
               >
                 <div>
                   <div className="flex items-start justify-between gap-2">
@@ -165,7 +219,7 @@ export function ExaminationOfficerMonitorSelectorPage() {
               </article>
             )
           })}
-          {!loading && filteredShifts.length === 0 ? (
+          {!loading && !error && filteredShifts.length === 0 ? (
             <div className="col-span-full">
               <EmptyState
                 compact
@@ -182,12 +236,23 @@ export function ExaminationOfficerMonitorSelectorPage() {
           {error ? (
             <div
               role="alert"
-              className="col-span-full rounded-xl border border-[#f3c2c8] bg-[#fdecec] p-4 text-sm font-semibold text-[#a43d4b]"
+              className="col-span-full flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#f3c2c8] bg-[#fdecec] p-4 text-sm font-semibold text-[#a43d4b]"
             >
-              {error}
+              <span>{error}</span>
+              <button type="button" onClick={() => void load()} className={ds.outlineButton}>
+                <RefreshCw className="size-4" /> Thử lại
+              </button>
             </div>
           ) : null}
         </div>
+        {pageCount > 1 ? (
+          <ListPagination
+            label="Phân trang danh sách ca giám sát"
+            page={safePageNumber}
+            pageCount={pageCount}
+            onPageChange={setPageNumber}
+          />
+        ) : null}
       </section>
     </div>
   )

@@ -5,8 +5,10 @@ using System.Threading;
 using System.Threading.Tasks;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
+using OralExamination.Application.Common.Authorization;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
+using OralExamination.Application.Features.Notifications;
 using OralExamination.Application.Features.QuestionBank.DTOs;
 using OralExamination.Domain.Entities;
 using OralExamination.Domain.Enums;
@@ -52,11 +54,13 @@ public sealed class BatchSubmitQuestionsForReviewCommandHandler
         if (distinctIds.Count == 0)
             return Result<BatchSubmitQuestionsForReviewResponseDto>.Failure("VALIDATION: Phải chọn ít nhất một câu hỏi để gửi thẩm định.");
 
-        // 2. Tìm danh sách câu hỏi trong cả ExamQuestions và PracticeQuestions kèm Rubric và Criteria
+        // 2. Tìm danh sách câu hỏi trong cả ExamQuestions và PracticeQuestions kèm Rubric, Criteria và Items (v4.1)
         var examQuestions = await _context.ExamQuestions
             .Include(q => q.Clo)
+            .Include(q => q.Items)
             .Include(q => q.Rubric)
                 .ThenInclude(r => r.Criteria)
+            .AsSplitQuery()
             .Where(q => distinctIds.Contains(q.Id) && q.CourseId == request.CourseId && !q.IsDeleted && !q.IsPaperCopy)
             .ToListAsync(cancellationToken);
 
@@ -152,6 +156,30 @@ public sealed class BatchSubmitQuestionsForReviewCommandHandler
             pq.ReviewNotes = null;
             pq.ApprovedBy = null;
             pq.ApprovedAt = null;
+        }
+
+        var course = await _context.Courses
+            .AsNoTracking()
+            .Include(c => c.AcademicProgram)
+            .FirstOrDefaultAsync(c => c.Id == request.CourseId, cancellationToken);
+        var departmentHeadId = course is not null ? AcademicCourseOwnership.EffectiveDepartmentHead(course) : null;
+        if (departmentHeadId.HasValue && departmentHeadId.Value != lecturer.Id &&
+            await _context.Users.AsNoTracking().AnyAsync(u => u.Id == departmentHeadId.Value && u.IsActive, cancellationToken))
+        {
+            _context.Notifications.Add(WorkflowNotificationFactory.Create(
+                departmentHeadId.Value,
+                WorkflowNotificationTypes.QuestionReviewSubmitted,
+                $"Có {foundIds.Count} câu hỏi chờ duyệt ({course!.Code})",
+                $"{lecturer.FullName} vừa gửi {foundIds.Count} câu hỏi môn {course.Code} lên Trưởng Bộ môn thẩm định.",
+                "question_review_request",
+                reviewRequest.Id,
+                new Dictionary<string, string?>
+                {
+                    ["requestId"] = reviewRequest.Id.ToString(),
+                    ["courseId"] = request.CourseId.ToString(),
+                    ["courseCode"] = course.Code
+                },
+                now));
         }
 
         try

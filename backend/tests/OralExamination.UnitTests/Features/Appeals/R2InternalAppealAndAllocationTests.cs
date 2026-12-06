@@ -88,6 +88,7 @@ public class R2InternalAppealAndAllocationTests
         {
             Id = Guid.NewGuid(),
             CourseId = course.Id,
+            SemesterId = semester.Id,
             Title = "Kỳ thi Vấn đáp PRN231",
             ExamDate = new DateOnly(2026, 10, 10),
             Status = "published"
@@ -276,6 +277,7 @@ public class R2InternalAppealAndAllocationTests
         {
             Id = Guid.NewGuid(),
             CourseId = courseId,
+            SemesterId = Guid.NewGuid(),
             Title = "Kỳ thi Lab Cân bằng tải",
             ExamDate = new DateOnly(2026, 10, 10)
         };
@@ -382,6 +384,7 @@ public class R2InternalAppealAndAllocationTests
         {
             Id = Guid.NewGuid(),
             CourseId = courseId,
+            SemesterId = Guid.NewGuid(),
             Title = "Kỳ thi Lab Vượt Định Mức",
             ExamDate = new DateOnly(2026, 10, 10)
         };
@@ -488,6 +491,7 @@ public class R2InternalAppealAndAllocationTests
         {
             Id = Guid.NewGuid(),
             CourseId = courseId,
+            SemesterId = Guid.NewGuid(),
             Title = "Kỳ thi Độc lập",
             ExamDate = new DateOnly(2026, 10, 10)
         };

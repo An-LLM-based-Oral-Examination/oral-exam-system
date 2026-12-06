@@ -7,7 +7,16 @@ import { ClassCapacity } from '@/components/common/ClassCapacity'
 import { CompactPagination } from '@/components/common/CompactPagination'
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { ArrowRight, CalendarDays, Eye, EyeOff, Plus, UsersRound } from 'lucide-react'
+import {
+  AlertCircle,
+  ArrowRight,
+  CalendarDays,
+  Eye,
+  EyeOff,
+  Plus,
+  RefreshCw,
+  UsersRound,
+} from 'lucide-react'
 import { EmptyState } from '@/components/common/EmptyState'
 import { FieldError } from '@/components/common/formField'
 import { fieldInvalidClass, fieldLabelClass } from '@/components/common/formFieldClasses'
@@ -51,6 +60,7 @@ function courseCodeTone(code: string) {
 export function LecturerClassManagementPage() {
   const [offerings, setOfferings] = useState<LecturerCourseOffering[]>([])
   const [semesterCatalog, setSemesterCatalog] = useState<SemesterOption[]>([])
+  const [classSemesterEntries, setClassSemesterEntries] = useState<Array<[string, string]>>([])
   const [classes, setClasses] = useState<ManagedClass[]>([])
   const [semesterId, setSemesterId] = useState('')
   const [loading, setLoading] = useState(true)
@@ -87,18 +97,37 @@ export function LecturerClassManagementPage() {
     setLoading(true)
     setError('')
     try {
-      const [offeringResult, semesterResult] = await Promise.all([
+      const [offeringResult, semesterResult, allClassesResult] = await Promise.all([
         classService.listMyOfferings(),
         classService.listSemesters(),
+        selectedSemester ? Promise.resolve(null) : classService.listLecturerClasses(),
       ])
-      const assignedIds = new Set(offeringResult.map((item) => item.semesterId).filter(Boolean))
+      const knownClassSemesters = new Map<string, string>()
+      if (allClassesResult) {
+        for (const cls of allClassesResult) {
+          if (cls.semesterId) knownClassSemesters.set(cls.semesterId, cls.semesterCode)
+        }
+      }
+      const assignedIds = new Set([
+        ...offeringResult.map((item) => item.semesterId).filter(Boolean),
+        ...knownClassSemesters.keys(),
+      ])
       const assignedSemesters = semesterResult.filter((item) => assignedIds.has(item.id))
       const current = pickCurrentSemester(assignedSemesters.length > 0 ? assignedSemesters : semesterResult)
       const nextId = selectedSemester || current?.id || assignedSemesters[0]?.id || semesterResult[0]?.id || ''
-      const classResult = nextId ? await classService.listLecturerClasses(nextId) : []
+      const classResult = selectedSemester
+        ? await classService.listLecturerClasses(nextId)
+        : allClassesResult
+          ? nextId
+            ? allClassesResult.filter((item) => item.semesterId === nextId)
+            : allClassesResult
+          : []
       if (requestId !== loadRequestIdRef.current) return
       setOfferings(offeringResult)
       setSemesterCatalog(semesterResult)
+      if (allClassesResult) {
+        setClassSemesterEntries([...knownClassSemesters.entries()])
+      }
       setSemesterId(nextId)
       setClasses(classResult)
     } catch (loadError) {
@@ -122,11 +151,19 @@ export function LecturerClassManagementPage() {
     for (const item of offerings) {
       if (item.semesterId) assigned.set(item.semesterId, item.semesterCode)
     }
+    for (const [id, code] of classSemesterEntries) {
+      if (id && !assigned.has(id)) assigned.set(id, code)
+    }
+    for (const cls of classes) {
+      if (cls.semesterId && !assigned.has(cls.semesterId)) {
+        assigned.set(cls.semesterId, cls.semesterCode)
+      }
+    }
     return [...assigned.entries()].map(([id, code]) => ({
       value: id,
       label: semesterCatalog.find((item) => item.id === id)?.name || code,
     }))
-  }, [offerings, semesterCatalog])
+  }, [classSemesterEntries, classes, offerings, semesterCatalog])
 
   const visibleOfferings = offerings.filter((item) => item.semesterId === semesterId)
   const courseOptions = useMemo(() => {
@@ -143,7 +180,7 @@ export function LecturerClassManagementPage() {
   const searchTerm = appliedClassSearch.trim().toLocaleLowerCase('vi-VN')
   const visibleClasses = classes.filter((item) => {
     const matchesCourse = courseCode === 'ALL' || item.courseCode === courseCode
-    const matchesSearch = !searchTerm || [item.name, item.code].some(
+    const matchesSearch = !searchTerm || [item.name, item.code, item.courseCode, item.courseName].some(
       (value) => value?.toLocaleLowerCase('vi-VN').includes(searchTerm),
     )
     return matchesCourse && matchesSearch
@@ -165,21 +202,22 @@ export function LecturerClassManagementPage() {
       />
 
       <section className={ds.section}>
-        <div className={cn(ds.sectionHeader, 'flex items-center justify-between gap-4 overflow-x-auto')}>
-            <div className={cn(ds.sectionHeading, 'shrink-0')}>
-              <div className={cn(ds.sectionTitleRow, 'flex-nowrap whitespace-nowrap')}>
+        <div className={cn(ds.sectionHeader, 'flex flex-col gap-3 lg:flex-row lg:flex-wrap lg:items-center lg:justify-between')}>
+            <div className={ds.sectionHeading}>
+              <div className={ds.sectionTitleRow}>
                 <span className={ds.sectionIconWrap}>
                   <UsersRound className={ds.sectionIcon} />
                 </span>
                 <h2 className={ds.sectionTitle}>Lớp học của tôi</h2>
                 <span className={ds.sectionBadge}>{visibleClasses.length} lớp</span>
               </div>
-              <p className={cn(ds.sectionHint, 'whitespace-nowrap')}>Quản lý lớp theo học kỳ và môn được phân công</p>
+              <p className={ds.sectionHint}>Quản lý lớp theo học kỳ và môn được phân công</p>
             </div>
-            <div className="flex shrink-0 items-center gap-2 whitespace-nowrap">
+            <div className="flex flex-wrap items-center gap-2">
               <FilterDropMenu
                 label="Học kỳ"
                 value={semesterId}
+                disabled={loading}
                 onChange={(value) => {
                   setSemesterId(value)
                   setClassPage(1)
@@ -187,44 +225,65 @@ export function LecturerClassManagementPage() {
                   void load(value)
                 }}
                 options={semesters}
-                emptyText="Chưa có học kỳ"
-                className={ds.filterSemester}
+                emptyText={loading ? 'Đang tải…' : 'Chưa có học kỳ'}
+                className="w-40 max-w-full shrink-0"
                 menuMinWidth={ds.filterMenuMinWidth}
               />
               <FilterDropMenu
                 label="Môn"
                 value={courseOptions.some((item) => item.value === courseCode) ? courseCode : 'ALL'}
+                disabled={loading}
                 onChange={(value) => {
                   setCourseCode(value)
                   setClassPage(1)
                 }}
                 options={courseOptions}
-                emptyText="Chưa có môn trong kỳ này"
-                className={ds.filterCourse}
+                emptyText={loading ? 'Đang tải…' : 'Chưa có môn trong kỳ này'}
+                className="w-48 max-w-full shrink-0"
                 menuMinWidth={ds.filterMenuMinWidth}
                 wrapOptions
               />
-              <div className={cn('relative', ds.searchControl)}>
+              <div className="relative w-64 max-w-full shrink-0 sm:w-72">
                 <SearchField
                   type="search"
-                  aria-label="Tìm theo tên lớp hoặc mã lớp"
-                  placeholder="Tìm theo tên lớp hoặc mã lớp"
+                  aria-label="Tìm theo tên lớp, mã lớp hoặc mã môn"
+                  placeholder="Tìm tên lớp, mã lớp, mã môn"
                   value={classSearch.draft}
                   onChange={(event) => classSearch.change(event.target.value)}
                   onKeyDown={classSearch.onKeyDown}
                   className={cn(ds.field, 'h-10 min-h-10 w-full rounded-full pr-3 pl-10 shadow-[0_2px_8px_rgba(23,48,96,0.04)] transition')}
                 />
               </div>
-              <button type="button" className={cn(ds.primaryButton, 'min-h-10 shrink-0')} onClick={() => setCreateOpen(true)}>
+              <button type="button" className={cn(ds.primaryButton, 'min-h-10 shrink-0 whitespace-nowrap')} onClick={() => setCreateOpen(true)}>
                 <Plus className="size-3.5" />
                 Tạo lớp
               </button>
             </div>
         </div>
         <div className={ds.sectionBody}>
+          {error && (
+            <div
+              role="alert"
+              className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#f0c5c9] bg-[#fff5f6] px-4 py-3 text-sm font-semibold text-[#a43c47]"
+            >
+              <span className="flex items-center gap-2">
+                <AlertCircle className="size-4 shrink-0" />
+                {error}
+              </span>
+              <button
+                type="button"
+                disabled={loading}
+                onClick={() => void load(semesterId)}
+                className="inline-flex min-h-8 items-center gap-1.5 rounded-lg border border-[#c2415b] bg-white px-3 text-xs font-bold text-[#a43c47] transition hover:bg-[#ffe9ed] disabled:opacity-50"
+              >
+                <RefreshCw className={cn('size-3.5', loading && 'animate-spin motion-reduce:animate-none')} />
+                Thử lại
+              </button>
+            </div>
+          )}
           {loading ? (
             <LoadingState label="Đang tải lớp…" />
-          ) : visibleClasses.length === 0 ? (
+          ) : error && classes.length === 0 ? null : visibleClasses.length === 0 ? (
             <EmptyState
               icon={UsersRound}
               title={searchTerm ? 'Không tìm thấy lớp phù hợp' : 'Chưa có lớp trong bộ lọc này'}
@@ -379,10 +438,13 @@ function CreateClassDialog({
   const [name, setName] = useState('')
   const [password, setPassword] = useState('')
   const [showPassword, setShowPassword] = useState(false)
-  const [maxStudents, setMaxStudents] = useState(35)
+  const [maxStudentsInput, setMaxStudentsInput] = useState('35')
   const [busy, setBusy] = useState(false)
   const [submitError, setSubmitError] = useState('')
   const [fieldErrors, setFieldErrors] = useState<CreateClassFieldErrors>({})
+  const submitPendingRef = useRef(false)
+  const parsedMaxStudents =
+    maxStudentsInput.trim() === '' ? Number.NaN : Number(maxStudentsInput.trim())
 
   const clearFieldError = (key: keyof CreateClassFieldErrors) => {
     setSubmitError('')
@@ -401,7 +463,11 @@ function CreateClassDialog({
     if (name.trim().length < 2) next.name = 'Tên lớp cần ít nhất 2 ký tự.'
     if (password.trim().length < 8) next.password = 'Mật khẩu cần ít nhất 8 ký tự.'
     else if (password.trim().length > 128) next.password = 'Mật khẩu tối đa 128 ký tự.'
-    if (!Number.isFinite(maxStudents) || maxStudents < 1 || maxStudents > 200) {
+    if (
+      !Number.isInteger(parsedMaxStudents) ||
+      parsedMaxStudents < 1 ||
+      parsedMaxStudents > 200
+    ) {
       next.maxStudents = 'Sĩ số từ 1 đến 200.'
     }
     return next
@@ -409,7 +475,7 @@ function CreateClassDialog({
 
   const submit = async (event: FormEvent) => {
     event.preventDefault()
-    if (busy) return
+    if (busy || submitPendingRef.current) return
 
     const nextErrors = validate()
     if (Object.keys(nextErrors).length > 0) {
@@ -417,6 +483,7 @@ function CreateClassDialog({
       return
     }
 
+    submitPendingRef.current = true
     setBusy(true)
     setSubmitError('')
     setFieldErrors({})
@@ -426,13 +493,14 @@ function CreateClassDialog({
         code: code.trim(),
         name: name.trim(),
         password: password.trim(),
-        maxStudents,
+        maxStudents: parsedMaxStudents,
       })
       onCreated(name.trim())
     } catch (createError) {
       const message = getErrorMessage(createError)
       setSubmitError(message)
       toast.error(message)
+      submitPendingRef.current = false
       setBusy(false)
     }
   }
@@ -469,7 +537,7 @@ function CreateClassDialog({
             }}
             options={offerings.map((item) => ({
               value: item.courseOfferingId,
-              label: `${item.courseCode} · ${item.courseName}`,
+              label: `${item.courseCode} · ${item.courseName}${item.semesterCode ? ` (${item.semesterCode})` : ''}`,
             }))}
             emptyText="Chưa có môn được phân công"
             invalid={Boolean(fieldErrors.offeringId)}
@@ -545,9 +613,9 @@ function CreateClassDialog({
               type="number"
               min={1}
               max={200}
-              value={maxStudents}
+              value={maxStudentsInput}
               onChange={(event) => {
-                setMaxStudents(Number(event.target.value) || 0)
+                setMaxStudentsInput(event.target.value)
                 clearFieldError('maxStudents')
               }}
               aria-invalid={Boolean(fieldErrors.maxStudents) || undefined}

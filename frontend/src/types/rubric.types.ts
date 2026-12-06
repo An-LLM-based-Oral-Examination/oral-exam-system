@@ -1,6 +1,22 @@
 /**
  * MF-03 contracts. Values mirror the .NET question-bank DTOs and domain enums.
  */
+import type {
+  ExamQuestionItemDto,
+  ExamQuestionItemInput,
+  QuestionArchetype,
+  QuestionAudioPreviewUrlResponse,
+  UploadQuestionAudioResponse,
+} from '@/types/mf04V3.types'
+
+export type {
+  ExamQuestionItemDto,
+  ExamQuestionItemInput,
+  QuestionArchetype,
+  QuestionAudioPreviewUrlResponse,
+  UploadQuestionAudioResponse,
+}
+
 export type QuestionApprovalStatus =
   'DRAFT' | 'SUBMITTED_FOR_REVIEW' | 'APPROVED' | 'NEEDS_REVISION' | 'REJECTED'
 
@@ -54,6 +70,14 @@ export interface RubricDetail {
 
 export interface QuestionSummary {
   cloId?: string | null
+  cloCode?: string | null
+  structureId?: string | null
+  questionTypeId?: string | null
+  questionTypeName?: string | null
+  usageScope?: UsageScope | null
+  imageUrl?: string | null
+  imageDescription?: string | null
+  reviewNotes?: string | null
   id: string
   courseId: string
   courseCode: string
@@ -69,6 +93,12 @@ export interface QuestionSummary {
   totalRubricScore: number
   isActive?: boolean
   bankCurationStatus?: string | null
+  archetypeCode?: QuestionArchetype
+  audioObjectKey?: string | null
+  hasAudio?: boolean
+  authoringConfigJson?: string | null
+  itemCount?: number
+  items?: ExamQuestionItemDto[]
 }
 
 export interface QuestionDetail {
@@ -76,6 +106,7 @@ export interface QuestionDetail {
   courseId: string
   courseCode: string
   rubricId: string
+  structureId?: string | null
   title: string
   content: string
   imageUrl?: string | null
@@ -83,6 +114,15 @@ export interface QuestionDetail {
   imageDescription?: string | null
   cloId?: string | null
   cloCode?: string | null
+  questionTypeId?: string | null
+  questionTypeName?: string | null
+  archetypeCode?: QuestionArchetype
+  audioObjectKey?: string | null
+  hasAudio?: boolean
+  authoringConfigJson?: string | null
+  itemCount?: number
+  items?: ExamQuestionItemDto[]
+  usageScope?: UsageScope | null
   sampleAnswer: string | null
   keyPoints: string[]
   difficulty: QuestionDifficulty
@@ -115,6 +155,8 @@ export interface QuestionFilters {
   bloomLevel?: BloomLevel
   source?: QuestionSource
   usageScope?: UsageScope
+  cloId?: string
+  questionTypeId?: string
   search?: string
   submittedBy?: string
   pageNumber?: number
@@ -140,7 +182,13 @@ export interface CreateDraftQuestionRequest {
   imageUrl?: string | null
   imageDescription?: string | null
   cloId?: string | null
+  questionTypeId?: string | null
+  structureId?: string | null
+  rubricId?: string | null
   isPaperPrivate?: boolean
+  audioObjectKey?: string | null
+  authoringConfigJson?: string | null
+  items?: ExamQuestionItemInput[] | null
 }
 
 export interface CreateDraftQuestionResponse {
@@ -156,9 +204,14 @@ export interface UpdateQuestionDraftRequest {
   bloomLevel: BloomLevel
   rubric: RubricDraft
   cloId?: string | null
+  questionTypeId?: string | null
   imageUrl?: string | null
   imageDescription?: string | null
   clearImage?: boolean
+  audioObjectKey?: string | null
+  clearAudio?: boolean
+  authoringConfigJson?: string | null
+  items?: ExamQuestionItemInput[] | null
 }
 
 export interface GeneratedQuestionDraft {
@@ -241,6 +294,7 @@ export interface ApprovedQuestionItemRequest {
   imageUrl?: string | null
   imageDescription?: string | null
   cloId?: string | null
+  questionTypeId?: string | null
   structureId?: string | null
   isPaperPrivate?: boolean
 }

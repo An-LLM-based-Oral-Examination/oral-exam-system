@@ -71,7 +71,7 @@ public sealed class DistributeShiftTicketsCommandHandler(
                     "CONFLICT: Ca thi chưa có thí sinh nào được phân bổ vé để phát đề.");
             }
 
-            var unsetTickets = tickets.Where(t => !t.ExamSetId.HasValue).ToList();
+            var unsetTickets = tickets.Where(t => !t.SessionSetId.HasValue).ToList();
             if (unsetTickets.Count == 0)
             {
                 return Result<DistributeShiftTicketsResponse>.Success(new DistributeShiftTicketsResponse(
@@ -81,52 +81,61 @@ public sealed class DistributeShiftTicketsCommandHandler(
                     Array.Empty<DistributeShiftTicketsItemDto>()));
             }
 
-            var usedExamSetIds = tickets
-                .Where(t => t.ExamSetId.HasValue)
-                .Select(t => t.ExamSetId!.Value)
+            var usedSessionSetIds = tickets
+                .Where(t => t.SessionSetId.HasValue)
+                .Select(t => t.SessionSetId!.Value)
                 .ToHashSet();
 
-            var candidateExamSetsQuery = context.ExamSets
-                .Where(set => set.IsActive
-                    && !set.IsSampleSet
-                    && set.Status == ExamSetStatus.HandedOver
-                    && set.CourseId == shift.Session.CourseId
-                    && (set.SessionId == shift.SessionId || !set.SessionId.HasValue && !context.ExamPreparations.Any(p => p.SessionId == shift.SessionId))
-                    && !usedExamSetIds.Contains(set.Id));
+            var candidateSessionSets = (await OfficialExamHandedOverSetResolver.GetActiveSessionSetsAsync(
+                    context,
+                    shift.SessionId,
+                    ct))
+                .Where(ss => !usedSessionSetIds.Contains(ss.Id))
+                .ToList();
 
-            if (shift.Session.ExamStructureId.HasValue && shift.Session.ExamStructureId.Value != Guid.Empty)
-            {
-                candidateExamSetsQuery = candidateExamSetsQuery.Where(
-                    set => set.StructureId == shift.Session.ExamStructureId.Value);
-            }
-
-            var candidateExamSets = await candidateExamSetsQuery
-                .OrderBy(set => set.HandedOverAt)
-                .ThenBy(set => set.Id)
-                .ToListAsync(ct);
-
-            if (candidateExamSets.Count < unsetTickets.Count)
+            if (candidateSessionSets.Count < unsetTickets.Count)
             {
                 return Result<DistributeShiftTicketsResponse>.Failure(
-                    $"UNPROCESSABLE: Không đủ bộ đề HANDED_OVER khả dụng cho ca thi: cần cấp {unsetTickets.Count} bộ đề không trùng lặp, hiện chỉ có {candidateExamSets.Count} bộ đề khả dụng.");
+                    $"UNPROCESSABLE: Không đủ bộ đề HANDED_OVER khả dụng cho ca thi: cần cấp {unsetTickets.Count} bộ đề không trùng lặp, hiện chỉ có {candidateSessionSets.Count} bộ đề khả dụng.");
             }
 
             if (request.AllowRandomShuffle)
             {
-                OfficialExamSchedulingHelper.ShuffleInPlace(candidateExamSets, _randomGenerator);
+                OfficialExamSchedulingHelper.ShuffleInPlace(candidateSessionSets, _randomGenerator);
             }
 
             var distributedItems = new List<DistributeShiftTicketsItemDto>(unsetTickets.Count);
             for (var i = 0; i < unsetTickets.Count; i++)
             {
                 var ticket = unsetTickets[i];
-                var examSet = candidateExamSets[i];
-                ticket.ExamSetId = examSet.Id;
+                var sessionSet = candidateSessionSets[i];
+                ticket.SessionSetId = sessionSet.Id;
                 distributedItems.Add(new DistributeShiftTicketsItemDto(
                     ticket.Id,
                     ticket.Student?.StudentCode ?? string.Empty,
                     ticket.SeatNumber,
-                    examSet.Id));
+                    sessionSet.ExamSetId));
+            }
+
+            var components = await context.OfficialExamSessions.AsNoTracking()
+                .Where(session => session.Id == shift.SessionId)
+                .Select(session => new
+                {
+                    CourseCode = session.Course.Code,
+                    SemesterCode = session.Semester != null
+                        ? session.Semester.Code
+                        : (session.Course.Semester != null ? session.Course.Semester.Code : null),
+                    session.ExamAttemptType
+                })
+                .SingleOrDefaultAsync(ct);
+
+            List<(StudentExamTicket Ticket, string Prefix)>? codeAllocations = null;
+            if (components is not null
+                && ExamTicketCodeAllocator.TryBuildPrefix(
+                    components.CourseCode, components.SemesterCode, shift.ShiftName, components.ExamAttemptType, out var prefix))
+            {
+                codeAllocations = unsetTickets.Select(ticket => (Ticket: ticket, Prefix: prefix)).ToList();
+                await ExamTicketCodeAllocator.AllocateCodesAsync(context, codeAllocations, ct);
             }
 
             context.AuditLogs.Add(new AuditLog
@@ -145,7 +154,12 @@ public sealed class DistributeShiftTicketsCommandHandler(
                 CreatedAt = DateTime.UtcNow
             });
 
-            await context.SaveChangesAsync(ct);
+            if (codeAllocations is null)
+                await context.SaveChangesAsync(ct);
+            else
+                await ExamTicketCodeAllocator.SaveWithCollisionRetryAsync(context, codeAllocations, ct);
+            distributedItems = distributedItems.Select((item, index) =>
+                item with { ExamCode = unsetTickets[index].ExamCode }).ToList();
 
             return Result<DistributeShiftTicketsResponse>.Success(new DistributeShiftTicketsResponse(
                 shift.Id,

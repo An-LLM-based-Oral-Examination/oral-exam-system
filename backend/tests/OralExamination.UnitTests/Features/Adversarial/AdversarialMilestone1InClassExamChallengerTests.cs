@@ -104,45 +104,48 @@ public class AdversarialMilestone1InClassExamChallengerTests
         statusConstraint!.Sql.Should().Be("status IN ('SUBMITTED', 'AI_GRADED', 'AUDITED')");
     }
 
-    [Fact(DisplayName = "ADV-M1-04: Migration CSDL chứa đúng các định nghĩa Check Constraint và Unique Constraint cho 4 bảng")]
+    [Fact(DisplayName = "ADV-M1-04: Migration CSDL InitialCleanBaseline chứa đúng các định nghĩa Check Constraint và Unique Constraint cho 4 bảng MF-05/Notifications")]
     public void Migration_DDL_Must_Declare_CheckConstraints_And_UniqueIndex()
     {
-        // Kiểm tra file Migration thực tế để đảm bảo DDL của PostgreSQL chứa đúng ràng buộc
+        // Kiểm tra file Migration clean-slate thực tế để đảm bảo DDL của PostgreSQL chứa đúng ràng buộc
         var migrationFiles = Directory.GetFiles(
             Path.Combine(AppContext.BaseDirectory, "../../../../../src/Infrastructure/Migrations"),
-            "*AddInClassExamShiftsAndNotifications3NF.cs");
+            "*_InitialCleanBaseline.cs");
 
-        migrationFiles.Should().NotBeEmpty("File migration AddInClassExamShiftsAndNotifications3NF phải tồn tại");
+        migrationFiles.Should().ContainSingle("File migration InitialCleanBaseline phải tồn tại");
 
         var migrationCode = File.ReadAllText(migrationFiles.First());
 
-        // Ca thi được tạo ở migration gốc; status hiện hành là CLOSED, nằm ở migration nối tiếp.
+        // Bảng 1: in_class_exam_shifts
+        migrationCode.Should().Contain("name: \"in_class_exam_shifts\"");
         migrationCode.Should().Contain("ck_in_class_exam_shifts_status");
-
-        var followUpFiles = Directory.GetFiles(
-            Path.Combine(AppContext.BaseDirectory, "../../../../../src/Infrastructure/Migrations"),
-            "*AddClassJoinPasswordAndShiftExamWindow.cs");
-        followUpFiles.Should().NotBeEmpty("File migration AddClassJoinPasswordAndShiftExamWindow phải tồn tại");
-        var followUpCode = File.ReadAllText(followUpFiles.First());
-        followUpCode.Should().Contain("status IN ('SCHEDULED', 'IN_PROGRESS', 'FINALIZED', 'CLOSED')");
-        followUpCode.Should().Contain("join_password_plain");
-        followUpCode.Should().Contain("ck_in_class_exam_shifts_exam_duration");
-
-        // Check constraint ck_in_class_exam_shifts_time
+        migrationCode.Should().Contain("status IN ('SCHEDULED', 'IN_PROGRESS', 'FINALIZED', 'CLOSED')");
         migrationCode.Should().Contain("ck_in_class_exam_shifts_time");
         migrationCode.Should().Contain("end_time >= start_time");
+        migrationCode.Should().Contain("ck_in_class_exam_shifts_exam_duration");
+        migrationCode.Should().Contain("ck_in_class_exam_shifts_pool_mode");
+        migrationCode.Should().Contain("question_pool_mode IN ('ALL_COURSE_BANK', 'SELECTED_CLOS', 'SELECTED_POOL')");
 
-        // Check constraint ck_in_class_shift_participants_status
+        // Bảng 2: in_class_shift_participants
+        migrationCode.Should().Contain("name: \"in_class_shift_participants\"");
         migrationCode.Should().Contain("ck_in_class_shift_participants_status");
-        migrationCode.Should().Contain("status IN ('JOINED', 'SUBMITTED', 'ABSENT')");
-
-        // Check constraint ck_in_class_exam_submissions_status
-        migrationCode.Should().Contain("ck_in_class_exam_submissions_status");
-        migrationCode.Should().Contain("status IN ('SUBMITTED', 'AI_GRADED', 'AUDITED')");
-
-        // Unique constraint uq_in_class_shift_participants_shift_student
+        migrationCode.Should().Contain("status IN ('JOINED', 'IN_PROGRESS', 'SUBMITTED', 'GRADED', 'FINALIZED', 'ABSENT')");
         migrationCode.Should().Contain("uq_in_class_shift_participants_shift_student");
         migrationCode.Should().Contain("unique: true");
+
+        // Bảng 3: in_class_exam_submissions & in_class_shift_passwords
+        migrationCode.Should().Contain("name: \"in_class_exam_submissions\"");
+        migrationCode.Should().Contain("ck_in_class_exam_submissions_status");
+        migrationCode.Should().Contain("status IN ('SUBMITTED', 'AI_GRADED', 'AUDITED')");
+        migrationCode.Should().Contain("uq_in_class_exam_submissions_shift_student");
+        migrationCode.Should().Contain("name: \"in_class_shift_passwords\"");
+        migrationCode.Should().Contain("uq_in_class_shift_passwords_shift_valid_from");
+
+        // Bảng 4: notifications + classes bảo mật mật khẩu lớp (không còn join_password_plain)
+        migrationCode.Should().Contain("name: \"notifications\"");
+        migrationCode.Should().Contain("IX_notifications_user_id_is_read_created_at");
+        migrationCode.Should().Contain("join_password_hash");
+        migrationCode.Should().NotContain("join_password_plain");
     }
 
     #endregion
@@ -410,7 +413,7 @@ public class AdversarialMilestone1InClassExamChallengerTests
 
         // 3. Kiểm tra Model Snapshot hoặc Migrations Designer
         var snapshotPath = Path.Combine(AppContext.BaseDirectory, "../../../../../src/Infrastructure/Migrations/OralExamDbContextModelSnapshot.cs");
-        var migrationDesignerPath = Path.Combine(AppContext.BaseDirectory, "../../../../../src/Infrastructure/Migrations/20261105061650_AddInClassExamShiftsAndNotifications3NF.Designer.cs");
+        var migrationDesignerPath = Path.Combine(AppContext.BaseDirectory, "../../../../../src/Infrastructure/Migrations/20261201144056_InitialCleanBaseline.Designer.cs");
         var targetFile = File.Exists(snapshotPath) && File.ReadAllText(snapshotPath).Contains("InClassExamSubmission")
             ? snapshotPath
             : (File.Exists(migrationDesignerPath) ? migrationDesignerPath : null);

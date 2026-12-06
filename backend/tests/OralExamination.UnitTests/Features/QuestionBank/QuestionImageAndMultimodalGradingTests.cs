@@ -480,26 +480,66 @@ public sealed class QuestionImageAndMultimodalGradingTests
     public async Task OfficialExamKioskAndAudit_ShouldAutoAssignExamSet_AndDeliverQuestionImageMetadata()
     {
         using var context = CreateDbContext();
+        var semesterId = Guid.NewGuid();
         var courseId = Guid.NewGuid();
         var headId = Guid.NewGuid();
         var studentId = Guid.NewGuid();
         var rubricId = Guid.NewGuid();
+        var questionTypeId = Guid.NewGuid();
         var structureId = Guid.NewGuid();
+        var sectionId = Guid.NewGuid();
+        var slotId = Guid.NewGuid();
         var sessionId = Guid.NewGuid();
         var shiftId = Guid.NewGuid();
         var examQuestionId = Guid.NewGuid();
         var now = DateTime.UtcNow;
 
-        context.Courses.Add(new Course { Id = courseId, Code = "SWD392", Name = "Software Architecture", Credits = 3, IsActive = true });
+        context.Semesters.Add(new Semester { Id = semesterId, Code = "FA26", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = new DateOnly(2026, 12, 31), IsActive = true });
+        context.Courses.Add(new Course { Id = courseId, Code = "SWD392", Name = "Software Architecture", Credits = 3, SemesterId = semesterId, IsActive = true });
         context.Users.AddRange(
             new User { Id = headId, Email = "officer@fpt.edu.vn", FullName = "Cán bộ Khảo thí", Role = UserRole.ExaminationOfficer, IsActive = true },
             new User { Id = studentId, Email = "sv@fpt.edu.vn", StudentCode = "SE170999", FullName = "Nguyễn Văn A", Role = UserRole.Student, IsActive = true });
+        context.CourseQuestionTypes.Add(new CourseQuestionType
+        {
+            Id = questionTypeId,
+            CourseId = courseId,
+            Code = "ORAL_STD",
+            Name = "Vấn đáp chuẩn",
+            DisplayOrder = 1,
+            IsActive = true,
+            CreatedBy = headId
+        });
         context.Rubrics.Add(new Rubric { Id = rubricId, CourseId = courseId, Name = "Rubric 10", TotalMaxScore = 10m, IsActive = true });
-        context.ExamStructures.Add(new ExamStructure { Id = structureId, CourseId = courseId, CreatedBy = headId, Name = "Cấu trúc Kiosk", TotalQuestions = 1, DurationMinutes = 15, IsActive = true });
+        context.ExamStructures.Add(new ExamStructure { Id = structureId, CourseId = courseId, CreatedBy = headId, Name = "Cấu trúc Kiosk", StructureKind = ExamStructureKind.Official, TotalQuestions = 1, DurationMinutes = 15, IsActive = true });
+        context.ExamStructureSections.Add(new ExamStructureSection
+        {
+            Id = sectionId,
+            StructureId = structureId,
+            OrderIndex = 1,
+            Title = "Phần 1",
+            DurationMinutes = 15
+        });
+        context.ExamStructureSlots.Add(new ExamStructureSlot
+        {
+            Id = slotId,
+            SectionId = sectionId,
+            StructureId = structureId,
+            SlotOrderInSection = 1,
+            GlobalOrderIndex = 1,
+            QuestionTypeId = questionTypeId,
+            Difficulty = QuestionDifficulty.Hard,
+            BloomLevel = BloomLevel.Analyze,
+            MaxPoints = 10m,
+            InputMode = ExamInputMode.VoiceWithTranscriptEdit,
+            TranscriptBufferSeconds = 90,
+            HasFollowUp = true,
+            MaxFollowUpQuestions = 2
+        });
         context.ExamQuestions.Add(new ExamQuestion
         {
             Id = examQuestionId,
             CourseId = courseId,
+            QuestionTypeId = questionTypeId,
             RubricId = rubricId,
             Title = "Sơ đồ kiến trúc Microservices",
             Content = "Quan sát sơ đồ API Gateway đính kèm và phân tích luồng định tuyến.",
@@ -515,14 +555,11 @@ public sealed class QuestionImageAndMultimodalGradingTests
         context.OfficialExamSessions.Add(new OfficialExamSession
         {
             Id = sessionId,
+            SemesterId = semesterId,
             CourseId = courseId,
             ExamStructureId = structureId,
             Title = "Kỳ thi Cuối kỳ FA26",
             ExamDate = DateOnly.FromDateTime(now),
-            HasFollowUp = true,
-            MaxFollowUpQuestions = 2,
-            ExamInputMode = "VoiceWithTranscriptEdit",
-            TranscriptBufferSeconds = 90,
             Status = "in_progress"
         });
         var examSetId = Guid.NewGuid();
@@ -532,15 +569,27 @@ public sealed class QuestionImageAndMultimodalGradingTests
             CourseId = courseId,
             StructureId = structureId,
             SetCode = "SWD392-HANDED-01",
-            SessionId = sessionId,
-            Status = ExamSetStatus.HandedOver,
+            Status = ExamSetStatus.Official,
             IsActive = true
+        });
+        context.OfficialExamSessionSets.Add(new OfficialExamSessionSet
+        {
+            Id = Guid.NewGuid(),
+            SessionId = sessionId,
+            SemesterId = semesterId,
+            CourseId = courseId,
+            ExamSetId = examSetId,
+            StructureId = structureId,
+            SourceType = SessionSetSourceType.FromBank,
+            HandedOverBy = headId,
+            HandedOverAt = now.AddMinutes(-30)
         });
         context.ExamSetQuestions.Add(new ExamSetQuestion
         {
             Id = Guid.NewGuid(),
             ExamSetId = examSetId,
             ExamQuestionId = examQuestionId,
+            StructureSlotId = slotId,
             OrderIndex = 1
         });
         context.RealExamSessionShifts.Add(new RealExamSessionShift

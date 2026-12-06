@@ -49,4 +49,23 @@ public static class OfficialExamErrors
     public const string TranscriptEditLimitExceeded = "UNPROCESSABLE: Tỷ lệ chỉnh sửa bản transcript vượt quá ngưỡng tối đa 35%.";
     public const string FollowUpNotEnabled = "CONFLICT: Kỳ thi này không bật tính năng câu hỏi phụ (Follow-up).";
     public const string FollowUpParentPromptMissing = "CONFLICT: Câu hỏi cha chưa có đề câu hỏi phụ hợp lệ do AI sinh ra.";
+    public const string SectionLocked = "CONFLICT: SECTION_LOCKED — Phần thi đã hết thời gian hoặc đã khóa, không thể nộp câu trả lời.";
+    public const string BatchSubmissionNotSupported = "CONFLICT: BATCH_SUBMISSION_NOT_SUPPORTED — Đề thi nhiều phần hoặc có đồng hồ theo từng vị trí câu hỏi không hỗ trợ nộp gộp; vui lòng nộp từng lượt và chốt bài với finalizePerTurn = true.";
+    public const string SectionNotFound = "NOT_FOUND: SECTION_NOT_FOUND — Không tìm thấy phần thi tương ứng trong vé thi.";
+    public const string SectionNotStarted = "CONFLICT: SECTION_NOT_STARTED — Phần thi chưa bắt đầu, không thể đánh dấu hoàn thành.";
+    public const string SlotLocked = "CONFLICT: SLOT_LOCKED — Vị trí câu hỏi đã hết thời gian hoặc đã khóa, không thể thao tác.";
+    public const string SlotNotFound = "NOT_FOUND: SLOT_NOT_FOUND — Không tìm thấy vị trí câu hỏi tương ứng trong vé thi.";
+    public const string SlotNotStarted = "CONFLICT: SLOT_NOT_STARTED — Vị trí câu hỏi chưa bắt đầu, không thể đánh dấu hoàn thành.";
+    public const string SlotNotTimedOut = "CONFLICT: SLOT_NOT_TIMED_OUT — Vị trí câu hỏi chưa hết giờ theo đồng hồ máy chủ, không thể đóng với lý do SLOT_TIMEOUT.";
+    public const string UnansweredQuestionsInSlot = "CONFLICT: UNANSWERED_QUESTIONS_IN_SLOT — Vị trí câu hỏi vẫn còn câu hỏi hoặc câu hỏi con chưa trả lời. Vui lòng xác nhận (confirmUnanswered = true) để chuyển vị trí.";
+    public const string AudioPlayLimitExceeded = "CONFLICT: AUDIO_PLAY_LIMIT_EXCEEDED — Đã hết số lượt nghe Audio tối đa cho vị trí câu hỏi này.";
+    public const string SlotAudioNotConfigured = "UNPROCESSABLE: SLOT_AUDIO_NOT_CONFIGURED — Vị trí câu hỏi này không có tệp Audio ngữ liệu được cấu hình.";
+    public const string WritingNotAllowedForSlot = "UNPROCESSABLE: WRITING_NOT_ALLOWED_FOR_SLOT — Vị trí câu hỏi này không thuộc loại bài viết (TEXT_WRITING / TEXT_RUBRIC).";
+    public const string StaleDraftVersion = "CONFLICT: STALE_DRAFT_VERSION — Phiên bản bản nháp bài viết đã cũ hơn dữ liệu đang lưu trên máy chủ.";
+    public const string QuestionItemRequired = "UNPROCESSABLE: QUESTION_ITEM_REQUIRED — Câu hỏi có danh sách câu hỏi con, bắt buộc truyền questionItemId hợp lệ.";
+    public const string QuestionItemInvalid = "UNPROCESSABLE: QUESTION_ITEM_INVALID — Câu hỏi con (questionItemId) không thuộc câu hỏi này.";
+    public const string InvalidDraftVersion = "BAD_REQUEST: INVALID_DRAFT_VERSION — Phiên bản bản nháp (draftVersion) phải lớn hơn hoặc bằng 1.";
+
+    public static string BuildStaleDraftVersionError(int requestedVersion, int currentDraftVersion) =>
+        $"CONFLICT: STALE_DRAFT_VERSION [currentDraftVersion={currentDraftVersion}]: Phiên bản bản nháp ({requestedVersion}) cũ hơn phiên bản hiện tại ({currentDraftVersion}) trên máy chủ.";
 }

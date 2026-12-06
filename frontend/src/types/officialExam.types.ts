@@ -1,11 +1,68 @@
 /** MF-04 contracts returned by the official-exam, proctor and student APIs. */
+import type {
+  ExamQuestionItemDto,
+  KioskQuestionItemDto,
+  KioskWritingDraftStateDto,
+  QuestionArchetype,
+  SlotGradingMode,
+} from '@/types/mf04V3.types'
+
 type OfficialExamInputMode = string
 export type ExamAttemptType = 'FE' | 'RE'
 export type ExamTicketStatus =
   'SCHEDULED' | 'IN_PROGRESS' | 'SUBMITTED' | 'AI_GRADED' | 'AUDITED' | 'PUBLISHED' | 'LOCKED'
 
+export interface AuditCriterionEvidenceItem {
+  criterionId: string
+  criterionName: string
+  maxScore: number
+  aiScore: number | null
+  auditedScore: number | null
+  comment: string | null
+}
+
+export interface AuditMainSubmissionItem {
+  submissionId: string
+  examQuestionId: string
+  orderIndex: number
+  questionTitle: string | null
+  questionContent: string | null
+  questionImageUrl: string | null
+  questionImageDescription: string | null
+  audioR2Url: string | null
+  audioHashSha256: string | null
+  transcriptWhisper: string | null
+  timestampsWhisper: string | null
+  aiScore: number | null
+  confidenceScore: number | null
+  isSuspicious: boolean
+  suspiciousReason: string | null
+  finalScore: number | null
+  cotTrace: string | null
+  sectionId: string | null
+  sectionOrderIndex: number | null
+  sectionTitle: string | null
+  questionTypeName: string | null
+  maxPoints: number | null
+  effectiveMaxPoints?: number | null
+  weightedAiScore: number | null
+  weightedFinalScore: number | null
+  archetypeCode?: QuestionArchetype | null
+  gradingMode?: SlotGradingMode | null
+  questionItemId?: string | null
+  questionItemOrderIndex?: number | null
+  questionItemPrompt?: string | null
+  questionItemWeight?: number | null
+  questionItemExpectedAnswer?: string | null
+  questionItemScoringNotes?: string | null
+  writtenAnswerText?: string | null
+  criterionDetails?: AuditCriterionEvidenceItem[]
+}
+
 export interface AuditFollowUpEvidenceItem {
   submissionId: string
+  parentSubmissionId?: string | null
+  examQuestionId?: string | null
   followUpIndex: number
   followUpPrompt: string | null
   transcriptWhisper: string | null
@@ -25,6 +82,7 @@ export interface AuditEvidenceItem {
   audioR2Url: string | null
   audioHashSha256: string | null
   transcriptWhisper: string | null
+  timestampsWhisper?: string | null
   aiScore: number | null
   confidenceScore: number | null
   isSuspicious: boolean
@@ -40,6 +98,18 @@ export interface AuditEvidenceItem {
   questionContent?: string | null
   questionImageUrl?: string | null
   questionImageDescription?: string | null
+  sectionId?: string | null
+  sectionOrderIndex?: number | null
+  sectionTitle?: string | null
+  questionTypeName?: string | null
+  maxPoints?: number | null
+  effectiveMaxPoints?: number | null
+  weightedAiScore?: number | null
+  weightedFinalScore?: number | null
+  ticketTotalAiScore?: number | null
+  ticketTotalFinalScore?: number | null
+  criterionDetails?: AuditCriterionEvidenceItem[]
+  mainSubmissions?: AuditMainSubmissionItem[]
   followUpItems?: AuditFollowUpEvidenceItem[]
 }
 
@@ -56,7 +126,11 @@ export interface ExamAntiCheatLog {
   details: string | null
   violationCount: number
   occurredAt: string
+  isLocked?: boolean
+  remainingStrikes?: number
 }
+
+export type AntiCheatLogItem = ExamAntiCheatLog
 
 export interface ExamSetQuestion {
   questionId: string
@@ -67,6 +141,12 @@ export interface ExamSetQuestion {
   difficulty: string
   isDuplicate: boolean
   duplicateInSets: string[]
+  archetypeCode?: QuestionArchetype
+  audioObjectKey?: string | null
+  hasAudio?: boolean
+  authoringConfigJson?: string | null
+  itemCount?: number
+  items?: ExamQuestionItemDto[]
 }
 
 export interface ExamSet {
@@ -123,6 +203,14 @@ export interface OfficialExamSession {
   status: string
   candidateCount?: number
   allocatedCandidateCount?: number
+  requiredSetCount?: number | null
+  reusePercent?: number | null
+  preparationDeadline?: string | null
+  preparationStatus?: string | null
+  handedOverSetCount?: number
+  activeShiftCount?: number
+  blueprintDurationMinutes?: number | null
+  hasShiftDurationMismatch?: boolean
 }
 
 export interface GetOfficialExamSessionsParams {
@@ -150,6 +238,7 @@ export interface ExamStructure {
 export interface GetExamStructuresParams {
   courseId?: string
   isActive?: boolean
+  mockOnly?: boolean
 }
 
 export interface GetExamSetsParams {
@@ -184,10 +273,10 @@ export interface CreateOfficialExamSessionRequest {
   title?: string | null
   examDate: string
   examAttemptType?: ExamAttemptType
-  hasFollowUp: boolean
-  maxFollowUpQuestions: number
+  hasFollowUp?: boolean
+  maxFollowUpQuestions?: number
   examInputMode?: OfficialExamInputMode | null
-  transcriptBufferSeconds: number
+  transcriptBufferSeconds?: number
 }
 
 export interface ExamShift {
@@ -246,12 +335,19 @@ export interface AssignExamTicketRequest {
   studentId?: string
   seatNumber: number
   ipAddress?: string | null
+  allowWithoutExamSet?: boolean
+}
+
+export interface UpdateExamTicketRequest {
+  targetShiftId?: string | null
+  seatNumber?: number | null
 }
 
 export interface ExamTicket {
   id: string
   shiftId: string
   studentId: string
+  candidateId?: string | null
   studentCode: string | null
   fullName?: string | null
   seatNumber: number
@@ -261,8 +357,12 @@ export interface ExamTicket {
   deviceUnlockCount?: number
   status: ExamTicketStatus | string
   checkedInAt: string
+  sessionSetId?: string | null
   examSetId: string | null
   setCode?: string | null
+  examCode?: string | null
+  examStartedAt?: string | null
+  examDeadlineUtc?: string | null
 }
 
 export interface BulkExamTicketImportIssue {
@@ -314,6 +414,32 @@ export interface WorkstationExamQuestion {
   difficulty: string
   imageUrl: string | null
   imageDescription: string | null
+  structureSlotId?: string | null
+  sectionId?: string | null
+  sectionOrderIndex?: number | null
+  slotOrderInSection?: number | null
+  questionTypeName?: string | null
+  maxPoints?: number | null
+  inputMode?: 'VoiceOnly' | 'VoiceWithTranscriptEdit' | null
+  transcriptBufferSeconds?: number | null
+  hasFollowUp?: boolean | null
+  maxFollowUpQuestions?: number | null
+  archetypeCode?: QuestionArchetype
+  gradingMode?: SlotGradingMode
+  durationSeconds?: number | null
+  prepSeconds?: number | null
+  minSubItems?: number
+  maxSubItems?: number
+  contextSourceSlotId?: string | null
+  maxAudioPlays?: number | null
+  allowNotepad?: boolean
+  keepStimulusVisible?: boolean
+  audioObjectKey?: string | null
+  audioPresignedUrl?: string | null
+  audioPresignedExpiresAt?: string | null
+  authoringConfigJson?: string | null
+  items?: KioskQuestionItemDto[]
+  savedWritingDraft?: KioskWritingDraftStateDto | null
 }
 
 export interface StudentWorkstationTicket {
@@ -330,11 +456,13 @@ export interface StudentWorkstationTicket {
   status: ExamTicketStatus | string
   examSetId: string | null
   examSetCode: string | null
+  examCode?: string | null
   examInputMode: OfficialExamInputMode | null
   transcriptBufferSeconds: number
   hasFollowUp: boolean
   maxFollowUpQuestions: number
   questions: WorkstationExamQuestion[]
+  submittedQuestionItemIds?: string[] | null
 }
 
 export interface AudioUploadAuthorization {
@@ -376,6 +504,7 @@ export interface SubmitOfficialExamResponse {
   status: string
   submittedAt: string
   submissionCount: number
+  isKioskLocked?: boolean
 }
 
 export interface OfficialExamSubmissionStatusResponse {
@@ -430,6 +559,7 @@ export interface OfficialExamExportFile {
   fileName: string
   contentType: string
   certificateHash: string | null
+  signatureThumbprint?: string | null
 }
 
 export interface StudentOfficialExamCriterionScore {
@@ -440,6 +570,7 @@ export interface StudentOfficialExamCriterionScore {
 }
 
 export interface StudentOfficialExamQuestionScorecard {
+  submissionId?: string | null
   questionId: string
   score: number
   criteriaScores: StudentOfficialExamCriterionScore[]
@@ -452,6 +583,21 @@ export interface StudentOfficialExamQuestionScorecard {
   questionImageDescription: string | null
   studentTranscript: string | null
   lecturerOverrideReason: string | null
+  sectionOrderIndex?: number | null
+  sectionTitle?: string | null
+  maxPoints?: number | null
+  effectiveMaxPoints?: number | null
+  weightedScore?: number | null
+  slotOrder?: number | null
+  questionTypeCode?: string | null
+  questionTypeName?: string | null
+  archetypeCode?: QuestionArchetype | null
+  gradingMode?: SlotGradingMode | null
+  questionItemId?: string | null
+  questionItemOrderIndex?: number | null
+  questionItemPrompt?: string | null
+  questionItemWeight?: number | null
+  writtenAnswerText?: string | null
 }
 
 export interface StudentInternalAppealInfo {
@@ -472,7 +618,7 @@ export interface StudentOfficialExamGrade {
   isLocked: boolean
   totalScore: number | null
   publishedAt: string | null
-  publishedBy: string
+  publishedBy: string | null
   studentAcknowledgementStatus: string
   detailedScorecard: StudentOfficialExamQuestionScorecard[]
   internalAppeal: StudentInternalAppealInfo
@@ -528,7 +674,7 @@ export interface BatchCreateSessionsRequest {
   examDate: string
   examAttemptType?: ExamAttemptType
   examInputMode?: OfficialExamInputMode | null
-  transcriptBufferSeconds: number
+  transcriptBufferSeconds?: number
   skipExisting?: boolean
   courses: BatchCreateOfficialExamSessionCourseItem[]
 }
@@ -702,6 +848,7 @@ export interface DistributeShiftTicketsItem {
   studentCode: string
   seatNumber: number
   examSetId: string
+  examCode?: string | null
 }
 
 export interface DistributeShiftTicketsResponse {
@@ -736,6 +883,17 @@ export interface UnlockTicketDeviceResponse {
   unlockedBy: string
   unlockedAt: string
   reason: string
+}
+
+export interface IssueKioskEmergencyExitChallengeRequest {
+  reason: string
+}
+
+export interface IssueKioskEmergencyExitChallengeResponse {
+  challengeId: string
+  ticketId: string
+  challenge: string
+  expiresAtUtc: string
 }
 
 export interface OfficialExamAudioPlaybackUrlResponse {

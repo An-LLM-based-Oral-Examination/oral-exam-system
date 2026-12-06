@@ -8,4 +8,5 @@ public sealed record CurrentUserDto(
     string? StudentCode,
     string Role,
     bool IsActive,
-    bool MustChangePassword);
+    bool MustChangePassword,
+    DateTime CreatedAt = default);

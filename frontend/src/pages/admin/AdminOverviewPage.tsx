@@ -17,6 +17,7 @@ import {
 } from 'lucide-react'
 import { ds } from '@/design/system'
 import { extractProblemDetails, type NormalizedProblem } from '@/lib/problemDetails'
+import { pickCurrentSemester } from '@/lib/semester'
 import { cn } from '@/lib/utils'
 import { ROUTE_PATHS } from '@/routes/routePaths'
 import {
@@ -26,6 +27,7 @@ import {
   type SemesterItem,
 } from '@/services/admin.service'
 import { AdminPageHeader } from '@/pages/admin/components/AdminPageHeader'
+import { AdminResetExamDataCard } from '@/pages/admin/AdminResetExamDataCard'
 import { AdminStatCard } from '@/pages/admin/components/AdminStatCard'
 import { AdminStateBanner } from '@/pages/admin/components/AdminStateBanner'
 import { adminUi } from '@/pages/admin/components/adminUi'
@@ -156,7 +158,7 @@ export function AdminOverviewPage() {
         : 'default'
 
   const activeSemesterList = semesters ? semesters.filter((item) => item.isActive) : []
-  const currentSemester = activeSemesterList[0] ?? null
+  const currentSemester = pickCurrentSemester(activeSemesterList, true) ?? null
 
   const unassignedActiveCourses = courses
     ? courses.filter(
@@ -198,10 +200,7 @@ export function AdminOverviewPage() {
       ) : null}
 
       {/* KPI Strip */}
-      <section
-        aria-label="Chỉ số tổng quan quản trị"
-        className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4"
-      >
+      <section aria-label="Chỉ số tổng quan quản trị" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <AdminStatCard
           label="Tài khoản hệ thống"
           value={counts.usersTotal !== null ? counts.usersTotal.toLocaleString('vi-VN') : '—'}
@@ -533,6 +532,9 @@ export function AdminOverviewPage() {
           </div>
         </article>
       </section>
+
+      {/* Khu vực Bảo trì ở cuối trang */}
+      <AdminResetExamDataCard onResetSuccess={() => void loadAllOverview()} />
     </div>
   )
 }

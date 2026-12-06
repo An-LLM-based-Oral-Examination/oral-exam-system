@@ -8,6 +8,31 @@ public partial class OralExamDbContext
 {
     partial void OnModelCreatingOfficialExamWave2(ModelBuilder modelBuilder)
     {
+        modelBuilder.Entity<KioskEmergencyExitChallenge>(entity =>
+        {
+            entity.ToTable("kiosk_emergency_exit_challenges");
+            entity.HasKey(item => item.Id);
+            entity.Property(item => item.Id).HasColumnName("id");
+            entity.Property(item => item.TicketId).HasColumnName("ticket_id");
+            entity.Property(item => item.IssuedBy).HasColumnName("issued_by");
+            entity.Property(item => item.DeviceId).HasColumnName("device_id").HasMaxLength(128).IsRequired();
+            entity.Property(item => item.KioskSessionTokenHash).HasColumnName("kiosk_session_token_hash").HasMaxLength(64).IsRequired();
+            entity.Property(item => item.ChallengeHash).HasColumnName("challenge_hash").HasMaxLength(64).IsRequired();
+            entity.Property(item => item.Reason).HasColumnName("reason").HasMaxLength(500).IsRequired();
+            entity.Property(item => item.CreatedAt).HasColumnName("created_at");
+            entity.Property(item => item.ExpiresAt).HasColumnName("expires_at");
+            entity.Property(item => item.ConsumedAt).HasColumnName("consumed_at");
+            entity.Property(item => item.ConsumedBy).HasColumnName("consumed_by");
+            entity.Property(item => item.RevokedAt).HasColumnName("revoked_at");
+            entity.HasIndex(item => new { item.TicketId, item.ExpiresAt })
+                .HasDatabaseName("ix_kiosk_exit_challenges_ticket_expires");
+            entity.HasIndex(item => item.ChallengeHash).IsUnique()
+                .HasDatabaseName("ux_kiosk_exit_challenges_hash");
+            entity.HasOne<StudentExamTicket>().WithMany().HasForeignKey(item => item.TicketId).OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne<User>().WithMany().HasForeignKey(item => item.IssuedBy).OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<User>().WithMany().HasForeignKey(item => item.ConsumedBy).OnDelete(DeleteBehavior.Restrict);
+        });
+
         // M1: official_exam_sessions — ExamAttemptType (FE/RE), default max_follow_up_questions = 2, partial unique & ESR index
         modelBuilder.Entity<OfficialExamSession>(entity =>
         {
@@ -21,10 +46,6 @@ public partial class OralExamDbContext
                 .HasMaxLength(10)
                 .HasDefaultValue(OfficialExamAttemptType.FinalExam)
                 .IsRequired();
-
-            entity.Property(e => e.MaxFollowUpQuestions)
-                .HasColumnName("max_follow_up_questions")
-                .HasDefaultValue(2);
 
             entity.HasIndex(e => new { e.SemesterId, e.CourseId, e.ExamAttemptType })
                 .IsUnique()
@@ -175,9 +196,9 @@ public partial class OralExamDbContext
             entity.Property(e => e.AudioObjectKey).HasColumnName("audio_object_key").HasMaxLength(512);
             entity.Property(e => e.AudioVerifiedAt).HasColumnName("audio_verified_at");
 
-            entity.HasIndex(e => new { e.TicketId, e.ExamQuestionId, e.FollowUpIndex })
-                .IsUnique()
-                .HasDatabaseName("uq_exam_submissions_ticket_question_turn");
+            // MF-04 v4.1 upgrades uq_exam_submissions_ticket_question_turn to
+            // uq_exam_submissions_ticket_question_item_followup (PG 16 NULLS NOT DISTINCT)
+            // configured in OralExamDbContext.OfficialBlueprint.cs.
             entity.HasIndex(e => new { e.TicketId, e.ParentSubmissionId })
                 .IsUnique()
                 .HasFilter("is_follow_up = true AND parent_submission_id IS NOT NULL")

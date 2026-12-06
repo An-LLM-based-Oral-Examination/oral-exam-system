@@ -113,25 +113,29 @@ public class TotpPasswordHelperTests
         Assert.False(isValid, "Previous step code must NOT be accepted after 60 seconds grace period.");
     }
 
+    [Fact]
+    public void ValidateCode_WellFormedButWrongCode_ReturnsFalse()
+    {
+        var testTime = new DateTime(2026, 11, 5, 10, 15, 30, DateTimeKind.Utc);
+        string actualCurrentCode = TotpPasswordHelper.GenerateCode(TestSecret, testTime);
+        char replacement = actualCurrentCode[0] == '9' ? '0' : (char)(actualCurrentCode[0] + 1);
+        string wrongCode = replacement + actualCurrentCode[1..];
+
+        bool isValid = TotpPasswordHelper.ValidateCode(TestSecret, wrongCode, testTime);
+
+        Assert.False(isValid);
+    }
+
     [Theory]
-    [InlineData("999999")]
-    [InlineData("000000")]
     [InlineData("12345")]
     [InlineData("1234567")]
     [InlineData("")]
     [InlineData(" ")]
     [InlineData(null)]
-    public void ValidateCode_InvalidInputs_ReturnsFalse(string? invalidInput)
+    public void ValidateCode_MalformedInputs_ReturnsFalse(string? invalidInput)
     {
         // Arrange
         var testTime = new DateTime(2026, 11, 5, 10, 15, 30, DateTimeKind.Utc);
-        string actualCurrentCode = TotpPasswordHelper.GenerateCode(TestSecret, testTime);
-
-        if (invalidInput == actualCurrentCode)
-        {
-            return; // skip if accidental collision
-        }
-
         // Act
         bool isValid = TotpPasswordHelper.ValidateCode(TestSecret, invalidInput, testTime);
 

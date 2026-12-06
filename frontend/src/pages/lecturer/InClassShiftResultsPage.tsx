@@ -6,21 +6,26 @@ import { useSearchInput } from '@/hooks/useSearchInput'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import {
+  AlertCircle,
   ArrowLeft,
   ArrowRight,
+  CheckCircle2,
   CircleDashed,
+  CircleStop,
   ClipboardList,
   Clock3,
+  Download,
   Eye,
   Layers3,
   LoaderCircle,
   Lock,
   Pencil,
   Presentation,
+  RefreshCw,
   Save,
-
   Timer,
   UsersRound,
+  UserX,
   X,
 } from 'lucide-react'
 import { EmptyState } from '@/components/common/EmptyState'
@@ -34,11 +39,14 @@ import { ds, overlay } from '@/design/system'
 import { scheduleUi } from '@/lib/scheduleUi'
 import { cn } from '@/lib/utils'
 import { userMessage } from '@/lib/userMessage'
+import { HubConnectionState } from '@microsoft/signalr'
 import { InClassShiftProjectorDialog } from '@/pages/lecturer/InClassShiftProjectorDialog'
+import { classService } from '@/services/class.service'
 import { inClassShiftService } from '@/services/inClassShift.service'
 import { ensureFreshAccessToken } from '@/services/api.client'
 import { createInClassShiftHubConnection } from '@/services/signalr.service'
-import type { InClassShift, InClassSubmission } from '@/types/inClassShift.types'
+import type { ClassStudent } from '@/types/class.types'
+import type { InClassQuestionAnswer, InClassShift, InClassSubmission } from '@/types/inClassShift.types'
 import { formatDifficultyListLabel, formatPoolModeLabel } from '@/utils/inClassShiftPool'
 
 type SubmissionFilter = 'ALL' | 'PENDING' | 'GRADING' | 'AI' | 'OVERRIDE' | 'LOCKED' | 'ABSENT'
@@ -105,12 +113,53 @@ function isAbsent(status: InClassSubmission['status']) {
   return status === 'ABSENT'
 }
 
+function isAllAnswersGraded(item: InClassSubmission): boolean {
+  if (Array.isArray(item.answers) && item.answers.length > 0) {
+    return item.answers.every((answer) => answer.status === 'GRADED' || answer.status === 'AUDITED')
+  }
+  return item.status === 'GRADED' || item.status === 'AUDITED' || item.status === 'FINALIZED'
+}
+
+function canMarkRowAbsent(item: InClassSubmission): boolean {
+  if (isAbsent(item.status) || !isInProgress(item.status)) return false
+  const list = Array.isArray(item.answers) ? item.answers : []
+  return list.every((answer) => answer.status === 'PENDING' || answer.answerId.startsWith('pending-'))
+}
+
+function answerStatusMeta(status: InClassQuestionAnswer['status']): { label: string; className: string } {
+  if (status === 'AUDITED') {
+    return {
+      label: 'Đã hậu kiểm',
+      className: 'border-[#b7e4cf] bg-[#e8f8f1] text-[#14765e]',
+    }
+  }
+  if (status === 'GRADED') {
+    return {
+      label: 'Đã chấm AI',
+      className: 'border-[#b7e4cf] bg-[#e8f8f1] text-[#14765e]',
+    }
+  }
+  if (status === 'GRADING' || status === 'ANSWERED') {
+    return {
+      label: 'Đang chấm AI',
+      className: 'border-[#9EB7D2] bg-[#F4FBFD] text-[#1C4D8D]',
+    }
+  }
+  return {
+    label: 'Chưa nộp',
+    className: 'border-[#f3e0bf] bg-[#fff6e8] text-[#8d6118]',
+  }
+}
+
 function submissionBucket(item: InClassSubmission): SubmissionFilter {
   if (isAbsent(item.status)) return 'ABSENT'
   if (isInProgress(item.status)) return 'PENDING'
   if (item.status === 'FINALIZED') return 'LOCKED'
+  if (item.status === 'GRADING' || item.status === 'SUBMITTED' || !isAllAnswersGraded(item)) {
+    return 'GRADING'
+  }
   if (item.overridden || item.status === 'AUDITED') return 'OVERRIDE'
-  if (item.aiScore != null || item.status === 'GRADED') return 'AI'
+  if (item.status === 'GRADED' || item.aiScore != null) return 'AI'
   return 'GRADING'
 }
 
@@ -216,27 +265,54 @@ export function InClassShiftResultsPage() {
   const searchInput = useSearchInput()
   const search = searchInput.query
   const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState('')
   const [busy, setBusy] = useState(false)
+  const [exporting, setExporting] = useState(false)
+  const [gradeMode, setGradeMode] = useState<'answer' | 'exam'>('answer')
   const [examScore, setExamScore] = useState('')
   const [examScoreError, setExamScoreError] = useState('')
   const [examComment, setExamComment] = useState('')
   const [examCommentError, setExamCommentError] = useState('')
   const [confirmFinalize, setConfirmFinalize] = useState(false)
+  const [confirmCloseShift, setConfirmCloseShift] = useState(false)
+  const [absentTarget, setAbsentTarget] = useState<{
+    studentId: string
+    studentName: string
+    studentCode: string
+  } | null>(null)
+  const [absentPickerOpen, setAbsentPickerOpen] = useState(false)
+  const [classRoster, setClassRoster] = useState<ClassStudent[]>([])
+  const [rosterLoading, setRosterLoading] = useState(false)
+  const [rosterError, setRosterError] = useState('')
   const [gradeDialogOpen, setGradeDialogOpen] = useState(false)
   const [projectorOpen, setProjectorOpen] = useState(false)
   const [reviewOpen, setReviewOpen] = useState(false)
   const [answerCursor, setAnswerCursor] = useState(0)
   const closeReviewButtonRef = useRef<HTMLButtonElement>(null)
+  const gradePendingRef = useRef(false)
+  const finalizePendingRef = useRef(false)
+  const shiftActionPendingRef = useRef(false)
+  const absentPendingRef = useRef(false)
+  const exportPendingRef = useRef(false)
 
   const locked = shift?.status === 'FINALIZED' || Boolean(shift?.isLocked)
+  const effectiveClassId = classId || shift?.classId || ''
+  const canMutateAttendance = Boolean(
+    shift && !locked && (shift.status === 'ACTIVE' || shift.status === 'CLOSED'),
+  )
 
   const load = useCallback(async (showLoading = true) => {
     if (!shiftId) {
-      toast.error('Thiếu mã ca thi. Hãy mở lại từ danh sách ca.')
+      const missingMsg = 'Thiếu mã ca thi. Hãy mở lại từ danh sách ca.'
+      setLoadError(missingMsg)
+      toast.error(missingMsg)
       setLoading(false)
       return
     }
-    if (showLoading) setLoading(true)
+    if (showLoading) {
+      setLoading(true)
+      setLoadError('')
+    }
     try {
       const [shiftResult, submissionResult] = await Promise.all([
         inClassShiftService.getShift(shiftId),
@@ -244,6 +320,7 @@ export function InClassShiftResultsPage() {
       ])
       setShift(shiftResult)
       setSubmissions(submissionResult)
+      setLoadError('')
       setSelectedId((current) => {
         if (current && submissionResult.some((item) => item.id === current)) return current
         const firstReady = submissionResult.find(
@@ -251,8 +328,12 @@ export function InClassShiftResultsPage() {
         )
         return firstReady?.id ?? submissionResult[0]?.id ?? null
       })
-    } catch (loadError) {
-      if (showLoading) toast.error(getErrorMessage(loadError))
+    } catch (err) {
+      if (showLoading) {
+        const message = getErrorMessage(err)
+        setLoadError(message)
+        toast.error(message)
+      }
     } finally {
       if (showLoading) setLoading(false)
     }
@@ -268,6 +349,8 @@ export function InClassShiftResultsPage() {
     if (!shiftId) return
 
     let disposed = false
+    let reconnectTimer: number | undefined
+    let reconnectAttempt = 0
     const hubUrl = import.meta.env.VITE_IN_CLASS_SIGNALR_HUB_URL || '/hubs/in-class-shift'
     const connection = createInClassShiftHubConnection(
       hubUrl,
@@ -277,23 +360,58 @@ export function InClassShiftResultsPage() {
       if (!disposed) void load(false)
     }
 
+    const scheduleReconnect = () => {
+      if (disposed || reconnectTimer !== undefined) return
+      const delayMs = Math.min(30_000, 2_000 * 2 ** Math.min(reconnectAttempt, 4))
+      reconnectAttempt += 1
+      reconnectTimer = window.setTimeout(() => {
+        reconnectTimer = undefined
+        void startHub()
+      }, delayMs)
+    }
+
+    const startHub = async () => {
+      if (disposed || connection.state !== HubConnectionState.Disconnected) return
+      try {
+        const token = await ensureFreshAccessToken(90)
+        if (disposed || !token) {
+          scheduleReconnect()
+          return
+        }
+        await connection.start()
+        if (disposed) return
+        reconnectAttempt = 0
+        await connection.invoke('JoinShift', shiftId)
+      } catch {
+        scheduleReconnect()
+      }
+    }
+
     connection.on('InClassSubmissionGraded', refresh)
     connection.on('ReceiveGradingResult', refresh)
     connection.on('InClassShiftGradesFinalized', refresh)
     connection.onreconnected(() => {
-      if (!disposed) void connection.invoke('JoinShift', shiftId).catch(() => undefined)
+      reconnectAttempt = 0
+      if (!disposed) {
+        void connection.invoke('JoinShift', shiftId).catch(() => undefined)
+        refresh()
+      }
+    })
+    connection.onclose?.(() => {
+      scheduleReconnect()
     })
 
-    void connection
-      .start()
-      .then(() => {
-        if (!disposed) return connection.invoke('JoinShift', shiftId)
-      })
-      .catch(() => undefined)
+    void startHub()
 
-    const pollTimer = window.setInterval(refresh, 10_000)
+    const pollTimer = window.setInterval(() => {
+      if (!disposed && connection.state !== HubConnectionState.Connected) {
+        refresh()
+      }
+    }, 10_000)
+
     return () => {
       disposed = true
+      if (reconnectTimer !== undefined) window.clearTimeout(reconnectTimer)
       window.clearInterval(pollTimer)
       connection.off('InClassSubmissionGraded', refresh)
       connection.off('ReceiveGradingResult', refresh)
@@ -342,7 +460,10 @@ export function InClassShiftResultsPage() {
   const stats = useMemo(() => {
     const activeParticipants = submissions.filter((item) => !isAbsent(item.status))
     const ready = activeParticipants.filter((item) => !isInProgress(item.status))
-    const graded = ready.filter((item) => item.finalScore != null)
+    const graded = ready.filter((item) => {
+      const bucket = submissionBucket(item)
+      return (bucket === 'AI' || bucket === 'OVERRIDE' || bucket === 'LOCKED') && item.finalScore != null
+    })
     const avg =
       graded.length === 0
         ? null
@@ -363,6 +484,35 @@ export function InClassShiftResultsPage() {
     stats.total > 0 &&
     stats.inProgressCount === 0 &&
     stats.graded === stats.total
+
+  const finalizeBlockedReason = useMemo(() => {
+    if (!shift || locked || canFinalize) return ''
+    if (shift.status === 'SCHEDULED') {
+      return 'Cần kích hoạt và đóng ca trước khi chốt bảng điểm.'
+    }
+    if (shift.status === 'ACTIVE') {
+      return 'Cần đóng ca trước khi chốt bảng điểm.'
+    }
+    if (stats.inProgressCount > 0) {
+      return `Còn ${stats.inProgressCount} SV đang làm bài (hoặc chưa đánh dấu vắng mặt).`
+    }
+    if (stats.total === 0) {
+      return 'Chưa có bài nộp hoàn tất để chốt bảng điểm.'
+    }
+    if (stats.graded < stats.total) {
+      return `Còn ${stats.total - stats.graded} bài đang chờ AI chấm xong toàn bộ câu hỏi.`
+    }
+    return ''
+  }, [canFinalize, locked, shift, stats.graded, stats.inProgressCount, stats.total])
+
+  const rosterAbsentCandidates = useMemo(() => {
+    const byStudentId = new Map(submissions.map((item) => [item.studentId, item]))
+    return classRoster.filter((student) => {
+      const existing = byStudentId.get(student.studentId)
+      if (!existing) return true
+      return canMarkRowAbsent(existing)
+    })
+  }, [classRoster, submissions])
 
   const filterCounts = useMemo(() => {
     const counts: Record<SubmissionFilter, number> = {
@@ -444,11 +594,22 @@ export function InClassShiftResultsPage() {
     }
   }, [reviewOpen, gradeDialogOpen, busy, hasPrevReview, hasNextReview, openAdjacentReview])
 
-  const openGradeDialog = () => {
+  const openGradeDialog = (mode: 'answer' | 'exam') => {
     if (!selected || locked || viewingInProgress || viewingAbsent) return
-    const score = selected.finalScore ?? selected.aiScore
-    setExamScore(score != null ? String(score) : '')
-    setExamComment(selected.overrideReason ?? '')
+    if (mode === 'answer') {
+      if (!activeAnswer || activeAnswer.status === 'PENDING' || activeAnswer.answerId.startsWith('pending-')) {
+        return
+      }
+      const score = activeAnswer.lecturerScore ?? activeAnswer.aiScore
+      setGradeMode('answer')
+      setExamScore(score != null ? String(score) : '')
+      setExamComment(activeAnswer.lecturerComment ?? '')
+    } else {
+      const score = selected.finalScore ?? selected.aiScore
+      setGradeMode('exam')
+      setExamScore(score != null ? String(score) : '')
+      setExamComment(selected.overrideReason ?? '')
+    }
     setExamScoreError('')
     setExamCommentError('')
     setGradeDialogOpen(true)
@@ -462,10 +623,24 @@ export function InClassShiftResultsPage() {
   }
 
   const saveExamGrade = async () => {
-    if (!shiftId || !selected || locked || busy || viewingInProgress || viewingAbsent) return
+    if (
+      !shiftId ||
+      !selected ||
+      locked ||
+      busy ||
+      gradePendingRef.current ||
+      viewingInProgress ||
+      viewingAbsent
+    ) {
+      return
+    }
     const score = Number(examScore)
     if (!examScore.trim() || !Number.isFinite(score) || score < 0 || score > 10) {
-      setExamScoreError('Điểm cả bài phải trong khoảng 0–10.')
+      setExamScoreError(
+        gradeMode === 'answer'
+          ? 'Điểm câu hỏi phải trong khoảng 0–10.'
+          : 'Điểm cả bài phải trong khoảng 0–10.',
+      )
       return
     }
     const comment = examComment.trim()
@@ -473,6 +648,45 @@ export function InClassShiftResultsPage() {
       setExamCommentError('Vui lòng nhập nhận xét hoặc lý do hậu kiểm trước khi lưu điểm.')
       return
     }
+
+    if (gradeMode === 'answer') {
+      if (!activeAnswer || activeAnswer.status === 'PENDING' || activeAnswer.answerId.startsWith('pending-')) {
+        setExamScoreError('Câu hỏi này chưa có bài nộp để chấm.')
+        return
+      }
+      setExamScoreError('')
+      setExamCommentError('')
+      gradePendingRef.current = true
+      setBusy(true)
+      try {
+        const updated = await inClassShiftService.gradeAnswer(
+          shiftId,
+          selected.id,
+          activeAnswer.answerId,
+          {
+            lecturerScore: score,
+            lecturerComment: comment,
+          },
+        )
+        setSubmissions((current) =>
+          current.map((item) => (item.id === updated.id ? updated : item)),
+        )
+        const who = updated.studentCode !== '—' ? updated.studentCode : updated.studentName
+        const mainNo = activeAnswer.mainOrderIndex ?? answerIndex + 1
+        const qLabel = activeAnswer.isFollowUp
+          ? `Câu ${mainNo} · Phụ #${activeAnswer.followUpIndex || 1}`
+          : `Câu ${mainNo}`
+        toast.success(`Đã lưu điểm ${qLabel} cho ${who} (${score.toFixed(1)}).`)
+        setGradeDialogOpen(false)
+      } catch (gradeError) {
+        toast.error(userMessage(gradeError, 'Không lưu được điểm câu hỏi. Vui lòng thử lại.'))
+      } finally {
+        gradePendingRef.current = false
+        setBusy(false)
+      }
+      return
+    }
+
     const answerIds = answers
       .filter((answer) => answer.status !== 'PENDING' && !answer.answerId.startsWith('pending-'))
       .map((answer) => answer.answerId)
@@ -482,6 +696,7 @@ export function InClassShiftResultsPage() {
     }
     setExamScoreError('')
     setExamCommentError('')
+    gradePendingRef.current = true
     setBusy(true)
     try {
       const updated = await inClassShiftService.gradeExam(shiftId, selected.id, answerIds, {
@@ -497,18 +712,110 @@ export function InClassShiftResultsPage() {
     } catch (gradeError) {
       toast.error(userMessage(gradeError, 'Không lưu được điểm. Vui lòng thử lại.'))
     } finally {
+      gradePendingRef.current = false
+      setBusy(false)
+    }
+  }
+
+  const activateShift = async () => {
+    if (!shiftId || !shift || shift.status !== 'SCHEDULED' || busy || shiftActionPendingRef.current) {
+      return
+    }
+    shiftActionPendingRef.current = true
+    setBusy(true)
+    try {
+      await inClassShiftService.activateShift(shiftId)
+      toast.success(`Đã kích hoạt ca “${shift.title}”. Có thể chiếu mã vào phòng cho sinh viên.`)
+      await load(false)
+    } catch (activateError) {
+      toast.error(userMessage(activateError, 'Không kích hoạt được ca thi. Vui lòng thử lại.'))
+    } finally {
+      shiftActionPendingRef.current = false
+      setBusy(false)
+    }
+  }
+
+  const closeShift = async () => {
+    if (!shiftId || !shift || locked || busy || shiftActionPendingRef.current) return
+    shiftActionPendingRef.current = true
+    setBusy(true)
+    try {
+      await inClassShiftService.closeShift(shiftId)
+      setConfirmCloseShift(false)
+      setProjectorOpen(false)
+      toast.success(`Đã đóng ca “${shift.title}”. Bạn có thể hoàn tất hậu kiểm và chốt bảng điểm.`)
+      await load(false)
+    } catch (closeError) {
+      toast.error(userMessage(closeError, 'Không đóng được ca thi. Vui lòng thử lại.'))
+    } finally {
+      shiftActionPendingRef.current = false
+      setBusy(false)
+    }
+  }
+
+  const exportExcel = async () => {
+    if (!shiftId || exporting || exportPendingRef.current) return
+    exportPendingRef.current = true
+    setExporting(true)
+    try {
+      const file = await inClassShiftService.exportShiftGrades(shiftId)
+      const url = URL.createObjectURL(file.blob)
+      const anchor = document.createElement('a')
+      anchor.href = url
+      anchor.download = file.fileName
+      anchor.click()
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+      toast.success(`Đã tải bảng điểm Excel (${file.fileName}).`)
+    } catch (exportError) {
+      toast.error(userMessage(exportError, 'Không xuất được bảng điểm Excel. Vui lòng thử lại.'))
+    } finally {
+      exportPendingRef.current = false
+      setExporting(false)
+    }
+  }
+
+  const openAbsentPicker = async () => {
+    if (!effectiveClassId || !canMutateAttendance) return
+    setAbsentPickerOpen(true)
+    setRosterLoading(true)
+    setRosterError('')
+    try {
+      const detail = await classService.getClassDetail(effectiveClassId)
+      setClassRoster(detail.students)
+    } catch (err) {
+      setClassRoster([])
+      setRosterError(userMessage(err, 'Không tải được danh sách sinh viên trong lớp.'))
+    } finally {
+      setRosterLoading(false)
+    }
+  }
+
+  const confirmMarkAbsent = async () => {
+    if (!shiftId || !absentTarget || busy || absentPendingRef.current) return
+    absentPendingRef.current = true
+    setBusy(true)
+    try {
+      await inClassShiftService.markParticipantAbsent(shiftId, absentTarget.studentId)
+      toast.success(`Đã đánh dấu vắng mặt cho ${absentTarget.studentName}.`)
+      setAbsentTarget(null)
+      await load(false)
+    } catch (absentError) {
+      toast.error(userMessage(absentError, 'Không đánh dấu vắng mặt được. Vui lòng thử lại.'))
+    } finally {
+      absentPendingRef.current = false
       setBusy(false)
     }
   }
 
   const finalize = async () => {
-    if (!shiftId || locked || busy) return
+    if (!shiftId || locked || busy || finalizePendingRef.current) return
+    finalizePendingRef.current = true
     setBusy(true)
     try {
       const result = await inClassShiftService.finalizeGrades(shiftId)
       setShift((current) =>
         current
-          ? { ...current, status: 'FINALIZED', finalizedAt: result.finalizedAt }
+          ? { ...current, status: 'FINALIZED', isLocked: true, finalizedAt: result.finalizedAt }
           : current,
       )
       setSubmissions((current) =>
@@ -527,6 +834,7 @@ export function InClassShiftResultsPage() {
     } catch (finalizeError) {
       toast.error(userMessage(finalizeError, 'Không chốt được điểm. Vui lòng thử lại.'))
     } finally {
+      finalizePendingRef.current = false
       setBusy(false)
     }
   }
@@ -616,16 +924,62 @@ export function InClassShiftResultsPage() {
                           : 'Đã khóa'
                         : 'Chưa chốt'}
                     </span>
-                    {shift.status === 'ACTIVE' && !locked && (
+                    {shift.status === 'SCHEDULED' && !locked && (
                       <button
                         type="button"
-                        onClick={() => setProjectorOpen(true)}
-                        className="inline-flex min-h-8 items-center gap-1.5 rounded-lg bg-[#1C4D8D] px-3 py-1.5 text-xs font-bold text-white transition hover:bg-[#0F2854]"
+                        disabled={busy}
+                        onClick={() => void activateShift()}
+                        className="inline-flex min-h-8 items-center gap-1.5 rounded-lg bg-[#1C4D8D] px-3 py-1.5 text-xs font-bold text-white transition hover:bg-[#0F2854] disabled:opacity-50"
                       >
-                        <Presentation className="size-3.5" />
-                        Chiếu mã vào phòng
+                        <CheckCircle2 className="size-3.5" />
+                        Kích hoạt ca
                       </button>
                     )}
+                    {shift.status === 'ACTIVE' && !locked && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => setProjectorOpen(true)}
+                          className="inline-flex min-h-8 items-center gap-1.5 rounded-lg bg-[#1C4D8D] px-3 py-1.5 text-xs font-bold text-white transition hover:bg-[#0F2854]"
+                        >
+                          <Presentation className="size-3.5" />
+                          Chiếu mã vào phòng
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => setConfirmCloseShift(true)}
+                          className="inline-flex min-h-8 items-center gap-1.5 rounded-lg border border-[#c2415b] bg-[#fff5f6] px-3 py-1.5 text-xs font-bold text-[#a43c47] transition hover:bg-[#ffe9ed] disabled:opacity-50"
+                        >
+                          <CircleStop className="size-3.5" />
+                          Đóng ca
+                        </button>
+                      </>
+                    )}
+                    {canMutateAttendance && effectiveClassId && (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void openAbsentPicker()}
+                        className="inline-flex min-h-8 items-center gap-1.5 rounded-lg border border-[#f0c5c9] bg-white px-3 py-1.5 text-xs font-bold text-[#a43c47] transition hover:bg-[#fff5f6] disabled:opacity-50"
+                      >
+                        <UserX className="size-3.5" />
+                        Đánh dấu SV vắng mặt
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={exporting || loading}
+                      onClick={() => void exportExcel()}
+                      className="inline-flex min-h-8 items-center gap-1.5 rounded-lg border border-[#4988C4] bg-white px-3 py-1.5 text-xs font-bold text-[#1C4D8D] transition hover:bg-[#E7F3FB] disabled:opacity-50"
+                    >
+                      {exporting ? (
+                        <LoaderCircle className="size-3.5 animate-spin motion-reduce:animate-none" />
+                      ) : (
+                        <Download className="size-3.5" />
+                      )}
+                      {exporting ? 'Đang xuất Excel...' : 'Xuất Excel'}
+                    </button>
                 </div>
               </div>
             ) : null}
@@ -648,12 +1002,33 @@ export function InClassShiftResultsPage() {
           </div>
         </div>
 
+        {loadError && (
+          <div
+            role="alert"
+            className="mx-4 mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#f0c5c9] bg-[#fff5f6] px-4 py-3 text-sm font-semibold text-[#a43c47] sm:mx-6"
+          >
+            <span className="flex items-center gap-2">
+              <AlertCircle className="size-4 shrink-0" />
+              {loadError}
+            </span>
+            <button
+              type="button"
+              disabled={loading}
+              onClick={() => void load(true)}
+              className="inline-flex min-h-8 items-center gap-1.5 rounded-lg border border-[#c2415b] bg-white px-3 text-xs font-bold text-[#a43c47] transition hover:bg-[#ffe9ed] disabled:opacity-50"
+            >
+              <RefreshCw className={cn('size-3.5', loading && 'animate-spin motion-reduce:animate-none')} />
+              Thử lại
+            </button>
+          </div>
+        )}
+
         {loading ? (
           <div className="flex min-h-72 flex-col items-center justify-center px-5 text-center">
             <LoaderCircle className="size-7 animate-spin text-[#1C4D8D] motion-reduce:animate-none" />
             <p className="mt-3 text-sm font-semibold text-[#1E3A5F]">Đang tải bài nộp...</p>
           </div>
-        ) : filtered.length === 0 ? (
+        ) : loadError && submissions.length === 0 ? null : filtered.length === 0 ? (
           <div className="p-4 sm:p-5">
             <EmptyState
               icon={CircleDashed}
@@ -667,11 +1042,14 @@ export function InClassShiftResultsPage() {
               const viewing = reviewOpen && item.id === selectedId
               const inProgress = isInProgress(item.status)
               const absent = isAbsent(item.status)
+              const bucket = submissionBucket(item)
+              const grading = bucket === 'GRADING'
               const aiLabel =
-                inProgress || absent || item.aiScore == null ? '—' : item.aiScore.toFixed(1)
+                inProgress || absent || grading || item.aiScore == null ? '—' : item.aiScore.toFixed(1)
               const finalLabel =
-                inProgress || absent || item.finalScore == null ? '—' : item.finalScore.toFixed(1)
+                inProgress || absent || grading || item.finalScore == null ? '—' : item.finalScore.toFixed(1)
               const badge = submissionStatusBadge(item)
+              const eligibleAbsent = canMutateAttendance && canMarkRowAbsent(item)
               return (
                 <article
                   key={item.id}
@@ -748,22 +1126,42 @@ export function InClassShiftResultsPage() {
                     <span className="mt-0.5 text-base font-black text-[#0F2854]">{finalLabel}</span>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={(event) => {
-                      event.stopPropagation()
-                      openReview(item.id)
-                    }}
-                    className={cn(
-                      'inline-flex min-h-10 items-center justify-center gap-1.5 rounded-xl border px-3.5 text-sm font-bold transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D]',
-                      viewing
-                        ? 'border-[#1C4D8D] bg-[#1C4D8D] text-white'
-                        : 'border-[#4988C4] bg-white text-[#1E3A5F] hover:border-[#4988C4] hover:bg-[#4988C4]/18',
+                  <div className="flex flex-wrap items-center gap-2">
+                    {eligibleAbsent && (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={(event) => {
+                          event.stopPropagation()
+                          setAbsentTarget({
+                            studentId: item.studentId,
+                            studentName: item.studentName,
+                            studentCode: item.studentCode,
+                          })
+                        }}
+                        className="inline-flex min-h-10 items-center justify-center gap-1.5 rounded-xl border border-[#f0c5c9] bg-[#fff5f6] px-3 text-xs font-bold text-[#a43c47] transition hover:bg-[#ffe9ed] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#c2415b] disabled:opacity-50"
+                      >
+                        <UserX className="size-3.5" aria-hidden="true" />
+                        Đánh dấu vắng
+                      </button>
                     )}
-                  >
-                    <Eye className="size-4" aria-hidden="true" />
-                    {viewing ? 'Đang xem' : 'Xem bài'}
-                  </button>
+                    <button
+                      type="button"
+                      onClick={(event) => {
+                        event.stopPropagation()
+                        openReview(item.id)
+                      }}
+                      className={cn(
+                        'inline-flex min-h-10 items-center justify-center gap-1.5 rounded-xl border px-3.5 text-sm font-bold transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D]',
+                        viewing
+                          ? 'border-[#1C4D8D] bg-[#1C4D8D] text-white'
+                          : 'border-[#4988C4] bg-white text-[#1E3A5F] hover:border-[#4988C4] hover:bg-[#4988C4]/18',
+                      )}
+                    >
+                      <Eye className="size-4" aria-hidden="true" />
+                      {viewing ? 'Đang xem' : 'Xem bài'}
+                    </button>
+                  </div>
                 </article>
               )
             })}
@@ -851,15 +1249,19 @@ export function InClassShiftResultsPage() {
                   {!viewingInProgress && !viewingAbsent && (
                     <div className="mt-3 grid grid-cols-2 gap-3">
                       <div className="rounded-xl bg-[#D7F1F8] px-3 py-3 transition hover:bg-[#BDE8F5]">
-                        <p className="text-[11px] font-bold text-[#1E3A5F] uppercase">Điểm AI</p>
+                        <p className="text-[11px] font-bold text-[#1E3A5F] uppercase">Điểm AI cả bài</p>
                         <p className="mt-1 font-mono text-2xl font-black text-[#1C4D8D]">
-                          {selected.aiScore != null ? selected.aiScore.toFixed(1) : '—'}
+                          {submissionBucket(selected) !== 'GRADING' && selected.aiScore != null
+                            ? selected.aiScore.toFixed(1)
+                            : '—'}
                         </p>
                       </div>
                       <div className="rounded-xl bg-[#D7F1F8] px-3 py-3 transition hover:bg-[#BDE8F5]">
-                        <p className="text-[11px] font-bold text-[#1E3A5F] uppercase">Điểm cuối</p>
+                        <p className="text-[11px] font-bold text-[#1E3A5F] uppercase">Điểm cuối cả bài</p>
                         <p className="mt-1 font-mono text-2xl font-black text-[#0F2854]">
-                          {selected.finalScore != null ? selected.finalScore.toFixed(1) : '—'}
+                          {submissionBucket(selected) !== 'GRADING' && selected.finalScore != null
+                            ? selected.finalScore.toFixed(1)
+                            : '—'}
                         </p>
                       </div>
                     </div>
@@ -916,6 +1318,23 @@ export function InClassShiftResultsPage() {
                           Chưa nộp xong nên chưa mở bảng điểm. Không hiển thị nội dung câu hỏi, câu
                           trả lời, nhận xét AI hay điểm cho đến khi sinh viên hoàn tất bài.
                         </p>
+                        {canMutateAttendance && canMarkRowAbsent(selected) && (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() =>
+                              setAbsentTarget({
+                                studentId: selected.studentId,
+                                studentName: selected.studentName,
+                                studentCode: selected.studentCode,
+                              })
+                            }
+                            className="mt-3 inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-[#f0c5c9] bg-[#fff5f6] px-3 text-xs font-bold text-[#a43c47] transition hover:bg-[#ffe9ed] disabled:opacity-50"
+                          >
+                            <UserX className="size-3.5" />
+                            Đánh dấu vắng mặt
+                          </button>
+                        )}
                       </section>
                     ) : !activeAnswer ? (
                       <EmptyState
@@ -926,6 +1345,62 @@ export function InClassShiftResultsPage() {
                       />
                     ) : (
                       <>
+                        {(() => {
+                          const qStatus = answerStatusMeta(activeAnswer.status)
+                          const qEffectiveScore =
+                            activeAnswer.lecturerScore ?? activeAnswer.aiScore
+                          const qMainNo = activeAnswer.mainOrderIndex ?? answerIndex + 1
+                          const qName = activeAnswer.isFollowUp
+                            ? `Câu ${qMainNo} · Phụ #${activeAnswer.followUpIndex || 1}`
+                            : `Câu ${qMainNo}`
+                          return (
+                            <section className={cn('rounded-2xl border border-[#9EB7D2] bg-white p-4', ds.panelShadow)}>
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <p className="text-xs font-bold tracking-[0.06em] text-[#1E3A5F] uppercase">
+                                  Điểm riêng · {qName}
+                                </p>
+                                <span
+                                  className={cn(
+                                    'inline-flex rounded-full border px-2 py-0.5 text-[11px] font-bold',
+                                    qStatus.className,
+                                  )}
+                                >
+                                  {qStatus.label}
+                                </span>
+                              </div>
+                              <div className="mt-2.5 grid grid-cols-2 gap-2.5">
+                                <div className="rounded-xl border border-[#CBD8E6] bg-[#F8FBFD] px-3 py-2">
+                                  <p className="text-[11px] font-bold text-[#1E3A5F] uppercase">
+                                    Điểm AI câu này
+                                  </p>
+                                  <p className="mt-0.5 font-mono text-lg font-black text-[#1C4D8D]">
+                                    {activeAnswer.aiScore != null
+                                      ? `${activeAnswer.aiScore.toFixed(1)}/10`
+                                      : '—'}
+                                  </p>
+                                </div>
+                                <div className="rounded-xl border border-[#CBD8E6] bg-[#F8FBFD] px-3 py-2">
+                                  <p className="text-[11px] font-bold text-[#1E3A5F] uppercase">
+                                    {activeAnswer.lecturerScore != null
+                                      ? 'Điểm GV hậu kiểm'
+                                      : 'Điểm câu này'}
+                                  </p>
+                                  <p className="mt-0.5 font-mono text-lg font-black text-[#0F2854]">
+                                    {qEffectiveScore != null
+                                      ? `${qEffectiveScore.toFixed(1)}/10`
+                                      : '—'}
+                                  </p>
+                                </div>
+                              </div>
+                              {activeAnswer.lecturerComment?.trim() ? (
+                                <p className="mt-2.5 rounded-xl border border-[#ecd9ab] bg-[#fff9ec] px-3 py-2 text-xs leading-relaxed text-[#755826]">
+                                  <span className="font-bold text-[#8a5e17]">Ghi chú câu này: </span>
+                                  {activeAnswer.lecturerComment}
+                                </p>
+                              ) : null}
+                            </section>
+                          )
+                        })()}
                         <section className={cn('rounded-2xl border border-[#9EB7D2] bg-white p-4', ds.panelShadow)}>
                           <p className="text-xs font-bold tracking-[0.07em] text-[#1E3A5F] uppercase">
                             {activeAnswer.isFollowUp
@@ -969,14 +1444,29 @@ export function InClassShiftResultsPage() {
                 {!viewingInProgress && !viewingAbsent && (
                   <div className={cn(overlay.footer, 'bg-white')}>
                     {!locked ? (
-                      <button
-                        type="button"
-                        onClick={openGradeDialog}
-                        className={cn(ds.primaryButton, 'w-full')}
-                      >
-                        <Pencil className="size-3.5" />
-                        Chỉnh điểm cả bài
-                      </button>
+                      <div className="flex w-full flex-col gap-2 sm:flex-row">
+                        <button
+                          type="button"
+                          disabled={
+                            !activeAnswer ||
+                            activeAnswer.status === 'PENDING' ||
+                            activeAnswer.answerId.startsWith('pending-')
+                          }
+                          onClick={() => openGradeDialog('answer')}
+                          className={cn(ds.primaryButton, 'flex-1')}
+                        >
+                          <Pencil className="size-3.5" />
+                          Chỉnh điểm câu này
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openGradeDialog('exam')}
+                          className={cn(ds.outlineButton, 'sm:shrink-0')}
+                        >
+                          <Pencil className="size-3.5" />
+                          Chỉnh điểm cả bài
+                        </button>
+                      </div>
                     ) : (
                       <p className="w-full rounded-xl border border-[#9EB7D2] bg-[#f3f6fa] px-3 py-2.5 text-center text-xs text-[#1E3A5F]">
                         Ca đã chốt. Không thể chỉnh điểm.
@@ -990,30 +1480,51 @@ export function InClassShiftResultsPage() {
 
       {!locked && (
         <footer className={cn('fixed right-0 bottom-0 left-0 z-40 border-t border-[#9EB7D2] bg-white px-4 py-3 md:left-[220px] xl:left-[240px]', reviewOpen && 'lg:right-[42rem]')}>
-          <div className="mx-auto flex max-w-[1380px] flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <p className="text-sm text-[#1E3A5F]">
-              Đã có điểm <strong className="text-[#0F2854]">{stats.graded}/{stats.total}</strong>
-              {stats.inProgressCount > 0 && (
-                <> · {stats.inProgressCount} SV đang làm (chưa mở điểm)</>
+          <div className="mx-auto flex max-w-[1380px] flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+            <div className="min-w-0">
+              <p className="text-sm text-[#1E3A5F]">
+                Đã chấm đủ <strong className="text-[#0F2854]">{stats.graded}/{stats.total}</strong>
+                {stats.inProgressCount > 0 && (
+                  <> · {stats.inProgressCount} SV đang làm (chưa mở điểm)</>
+                )}
+                {stats.absentCount > 0 && <> · {stats.absentCount} SV vắng mặt</>}
+                {stats.avg != null && (
+                  <>
+                    {' '}
+                    · TB{' '}
+                    <strong className="font-mono text-[#0F2854]">{stats.avg.toFixed(1)}</strong>
+                  </>
+                )}
+              </p>
+              {finalizeBlockedReason ? (
+                <p className="mt-0.5 text-xs font-medium text-[#8d6118]">
+                  {finalizeBlockedReason}
+                </p>
+              ) : null}
+            </div>
+            <div className="flex shrink-0 flex-wrap items-center gap-2">
+              {shift?.status === 'ACTIVE' && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => setConfirmCloseShift(true)}
+                  className="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl border border-[#c2415b] bg-[#fff5f6] px-3.5 text-sm font-bold text-[#a43c47] transition hover:bg-[#ffe9ed] disabled:opacity-50"
+                >
+                  <CircleStop className="size-4" />
+                  Đóng ca
+                </button>
               )}
-              {stats.absentCount > 0 && <> · {stats.absentCount} SV vắng mặt</>}
-              {stats.avg != null && (
-                <>
-                  {' '}
-                  · TB{' '}
-                  <strong className="font-mono text-[#0F2854]">{stats.avg.toFixed(1)}</strong>
-                </>
-              )}
-            </p>
-            <button
-              type="button"
-              disabled={busy || !canFinalize}
-              onClick={() => setConfirmFinalize(true)}
-              className="inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-[#16836a] px-4 text-sm font-bold text-white shadow-[0_8px_18px_rgba(22,131,106,0.22)] transition duration-200 hover:-translate-y-0.5 hover:bg-[#136f5a] disabled:opacity-50 motion-reduce:transform-none"
-            >
-              <Lock className="size-4" />
-              Chốt bảng điểm thành phần
-            </button>
+              <button
+                type="button"
+                disabled={busy || !canFinalize}
+                title={finalizeBlockedReason || undefined}
+                onClick={() => setConfirmFinalize(true)}
+                className="inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-[#16836a] px-4 text-sm font-bold text-white shadow-[0_8px_18px_rgba(22,131,106,0.22)] transition duration-200 hover:-translate-y-0.5 hover:bg-[#136f5a] disabled:cursor-not-allowed disabled:opacity-50 motion-reduce:transform-none"
+              >
+                <Lock className="size-4" />
+                Chốt bảng điểm thành phần
+              </button>
+            </div>
           </div>
         </footer>
       )}
@@ -1021,7 +1532,15 @@ export function InClassShiftResultsPage() {
       {gradeDialogOpen && selected && !locked && !viewingInProgress && !viewingAbsent && (
         <FormDialog
           titleId="grade-exam-dialog-title"
-          eyebrow="Kết quả ca kiểm tra"
+          eyebrow={
+            gradeMode === 'answer' && activeAnswer
+              ? `Hậu kiểm riêng · ${
+                  activeAnswer.isFollowUp
+                    ? `Câu ${activeAnswer.mainOrderIndex ?? answerIndex + 1} · Phụ #${activeAnswer.followUpIndex || 1}`
+                    : `Câu ${activeAnswer.mainOrderIndex ?? answerIndex + 1}`
+                }`
+              : 'Hậu kiểm toàn bài · Kết quả ca kiểm tra'
+          }
           title={selected.studentName}
           icon={Pencil}
           onClose={closeGradeDialog}
@@ -1037,29 +1556,51 @@ export function InClassShiftResultsPage() {
               </button>
               <button type="button" disabled={busy} onClick={() => void saveExamGrade()} className={ds.primaryButton}>
                 {busy ? <LoaderCircle className="size-4 animate-spin" /> : <Save className="size-4" />}
-                Lưu điểm cả bài
+                {gradeMode === 'answer' ? 'Lưu điểm câu này' : 'Lưu điểm cả bài'}
               </button>
             </DialogFooter>
           )}
         >
           <div className="grid grid-cols-2 gap-2">
             <div className="rounded-xl border border-[#9EB7D2] bg-white px-3 py-2.5">
-              <p className="text-[11px] font-bold text-[#1E3A5F] uppercase">Điểm AI</p>
+              <p className="text-[11px] font-bold text-[#1E3A5F] uppercase">
+                {gradeMode === 'answer' ? 'Điểm AI câu này' : 'Điểm AI cả bài'}
+              </p>
               <p className="mt-1 font-mono text-lg font-black text-[#1C4D8D]">
-                {selected.aiScore != null ? selected.aiScore.toFixed(1) : '—'}
+                {gradeMode === 'answer'
+                  ? activeAnswer?.aiScore != null
+                    ? activeAnswer.aiScore.toFixed(1)
+                    : '—'
+                  : selected.aiScore != null
+                    ? selected.aiScore.toFixed(1)
+                    : '—'}
               </p>
             </div>
             <div className="rounded-xl border border-[#9EB7D2] bg-white px-3 py-2.5">
-              <p className="text-[11px] font-bold text-[#1E3A5F] uppercase">Điểm cuối hiện tại</p>
+              <p className="text-[11px] font-bold text-[#1E3A5F] uppercase">
+                {gradeMode === 'answer' ? 'Điểm hiện tại câu này' : 'Điểm cuối hiện tại'}
+              </p>
               <p className="mt-1 font-mono text-lg font-black text-[#0F2854]">
-                {selected.finalScore != null ? selected.finalScore.toFixed(1) : '—'}
+                {gradeMode === 'answer'
+                  ? (activeAnswer?.lecturerScore ?? activeAnswer?.aiScore) != null
+                    ? (activeAnswer?.lecturerScore ?? activeAnswer?.aiScore ?? 0).toFixed(1)
+                    : '—'
+                  : selected.finalScore != null
+                    ? selected.finalScore.toFixed(1)
+                    : '—'}
               </p>
             </div>
           </div>
+          {gradeMode === 'exam' && answers.length > 1 && (
+            <p className="mt-2.5 rounded-xl border border-[#ecd9ab] bg-[#fff9ec] px-3 py-2 text-xs text-[#755826]">
+              Thao tác này áp dụng cùng một mức điểm cho tất cả các câu đã nộp của sinh viên. Nếu
+              chỉ muốn chỉnh riêng từng câu, hãy dùng “Chỉnh điểm câu này”.
+            </p>
+          )}
           <div className="mt-3 space-y-3">
             <div>
               <label htmlFor="exam-grade-score" className={fieldLabelClass(Boolean(examScoreError))}>
-                Điểm cả bài
+                {gradeMode === 'answer' ? 'Điểm câu này (0–10)' : 'Điểm cả bài (0–10)'}
               </label>
               <input
                 id="exam-grade-score"
@@ -1103,6 +1644,129 @@ export function InClassShiftResultsPage() {
         </FormDialog>
       )}
 
+      {absentPickerOpen && canMutateAttendance && (
+        <FormDialog
+          titleId="mark-absent-picker-title"
+          eyebrow={shift?.className || 'Danh sách lớp'}
+          title="Đánh dấu sinh viên vắng mặt"
+          icon={UserX}
+          size="md"
+          busy={busy}
+          onClose={() => {
+            if (!busy) setAbsentPickerOpen(false)
+          }}
+          footer={(
+            <DialogFooter>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => setAbsentPickerOpen(false)}
+                className={ds.outlineButton}
+              >
+                Đóng
+              </button>
+            </DialogFooter>
+          )}
+        >
+          <p className="text-xs leading-relaxed text-[#1E3A5F]">
+            Chọn sinh viên thuộc lớp chưa vào ca hoặc chưa nộp câu trả lời nào để đánh dấu{' '}
+            <strong className="text-[#0F2854]">Vắng mặt (ABSENT)</strong>.
+          </p>
+          {rosterLoading ? (
+            <div className="mt-4 flex items-center justify-center gap-2 py-8 text-xs font-semibold text-[#1E3A5F]">
+              <LoaderCircle className="size-5 animate-spin text-[#1C4D8D] motion-reduce:animate-none" />
+              Đang tải danh sách sinh viên lớp...
+            </div>
+          ) : rosterError ? (
+            <div
+              role="alert"
+              className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#f0c5c9] bg-[#fff5f6] px-3.5 py-2.5 text-xs font-semibold text-[#a43c47]"
+            >
+              <span>{rosterError}</span>
+              <button
+                type="button"
+                onClick={() => void openAbsentPicker()}
+                className="rounded-lg border border-[#c2415b] bg-white px-2.5 py-1 text-xs font-bold text-[#a43c47]"
+              >
+                Thử lại
+              </button>
+            </div>
+          ) : rosterAbsentCandidates.length === 0 ? (
+            <div className="mt-3">
+              <EmptyState
+                compact
+                icon={UsersRound}
+                title="Không có sinh viên đủ điều kiện đánh dấu vắng"
+                description="Tất cả sinh viên trong lớp đã nộp bài hoặc đã được đánh dấu vắng mặt."
+              />
+            </div>
+          ) : (
+            <ul className="mt-3 max-h-80 divide-y divide-[#CBD8E6] overflow-y-auto rounded-xl border border-[#9EB7D2] bg-white">
+              {rosterAbsentCandidates.map((student) => (
+                <li
+                  key={student.studentId}
+                  className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5"
+                >
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-bold text-[#0F2854]">{student.fullName}</p>
+                    <p className="truncate font-mono text-xs text-[#1E3A5F]">
+                      {student.studentCode || 'Chưa có MSSV'} · {student.email}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => {
+                      setAbsentPickerOpen(false)
+                      setAbsentTarget({
+                        studentId: student.studentId,
+                        studentName: student.fullName,
+                        studentCode: student.studentCode || '—',
+                      })
+                    }}
+                    className="inline-flex min-h-8 shrink-0 items-center gap-1 rounded-lg border border-[#f0c5c9] bg-[#fff5f6] px-2.5 text-xs font-bold text-[#a43c47] transition hover:bg-[#ffe9ed] disabled:opacity-50"
+                  >
+                    <UserX className="size-3.5" />
+                    Đánh dấu vắng
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </FormDialog>
+      )}
+
+      {absentTarget && (
+        <ConfirmDialog
+          tone="danger"
+          icon={UserX}
+          title="Đánh dấu sinh viên vắng mặt?"
+          message={`Đánh dấu ${absentTarget.studentName}${absentTarget.studentCode !== '—' ? ` (${absentTarget.studentCode})` : ''} vắng mặt trong ca này. Sinh viên sẽ không có điểm và không thể vào làm bài nữa.`}
+          confirmLabel="Xác nhận vắng mặt"
+          cancelLabel="Hủy"
+          pending={busy}
+          onConfirm={() => void confirmMarkAbsent()}
+          onCancel={() => {
+            if (!busy) setAbsentTarget(null)
+          }}
+        />
+      )}
+
+      {confirmCloseShift && shift && (
+        <ConfirmDialog
+          tone="warning"
+          title="Đóng ca kiểm tra?"
+          message={`Đóng “${shift.title}” ngay. Sinh viên không vào ca hoặc nộp bài được nữa, sau đó bạn có thể hoàn tất hậu kiểm và chốt bảng điểm.`}
+          confirmLabel="Đóng ca"
+          cancelLabel="Hủy"
+          pending={busy}
+          onConfirm={() => void closeShift()}
+          onCancel={() => {
+            if (!busy) setConfirmCloseShift(false)
+          }}
+        />
+      )}
+
       {confirmFinalize && (
         <ConfirmDialog
           tone="warning"
@@ -1113,7 +1777,9 @@ export function InClassShiftResultsPage() {
           cancelLabel="Hủy"
           pending={busy}
           onConfirm={() => void finalize()}
-          onCancel={() => setConfirmFinalize(false)}
+          onCancel={() => {
+            if (!busy) setConfirmFinalize(false)
+          }}
         />
       )}
 

@@ -1,3 +1,4 @@
+using System.Data;
 using Microsoft.EntityFrameworkCore;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
@@ -7,6 +8,7 @@ namespace OralExamination.API.Workers;
 
 /// <summary>
 /// Claims durable jobs in small batches and feeds the bounded in-memory channel.
+/// On PostgreSQL uses atomic FOR UPDATE SKIP LOCKED CTE to prevent cross-pod contention (FPT-Scale).
 /// Expired leases are claimable again, so a process restart cannot lose submissions.
 /// </summary>
 public sealed class OfficialExamGradingDispatcher : BackgroundService
@@ -18,6 +20,13 @@ public sealed class OfficialExamGradingDispatcher : BackgroundService
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly IOfficialExamGradingQueue _queue;
     private readonly ILogger<OfficialExamGradingDispatcher> _logger;
+
+    private sealed class ClaimedGradingJobRow
+    {
+        public Guid JobId { get; set; }
+        public Guid SubmissionId { get; set; }
+        public int AttemptCount { get; set; }
+    }
 
     public OfficialExamGradingDispatcher(
         IServiceScopeFactory scopeFactory,
@@ -62,6 +71,16 @@ public sealed class OfficialExamGradingDispatcher : BackgroundService
         using var scope = _scopeFactory.CreateScope();
         var context = scope.ServiceProvider.GetRequiredService<OralExamDbContext>();
         var now = DateTime.UtcNow;
+
+        if (context.Database.IsNpgsql())
+        {
+            var claimedBatch = await ClaimBatchPostgresAsync(context, now, now.Add(LeaseDuration), cancellationToken);
+            foreach (var task in claimedBatch)
+            {
+                await _queue.EnqueueAsync(task, cancellationToken);
+            }
+            return;
+        }
 
         var candidates = await context.GradingJobs
             .AsNoTracking()
@@ -124,5 +143,39 @@ public sealed class OfficialExamGradingDispatcher : BackgroundService
                     cancellationToken);
             }
         }
+    }
+
+    private static async Task<List<OfficialExamGradingTask>> ClaimBatchPostgresAsync(
+        OralExamDbContext context,
+        DateTime nowUtc,
+        DateTime lockedUntilUtc,
+        CancellationToken cancellationToken)
+    {
+        var rows = await context.Database
+            .SqlQuery<ClaimedGradingJobRow>($"""
+                WITH claimed AS (
+                    SELECT id
+                    FROM grading_jobs
+                    WHERE status IN ('pending', 'processing')
+                      AND (next_attempt_at IS NULL OR next_attempt_at <= {nowUtc})
+                      AND (locked_until IS NULL OR locked_until <= {nowUtc})
+                    ORDER BY created_at
+                    LIMIT {BatchSize}
+                    FOR UPDATE SKIP LOCKED
+                )
+                UPDATE grading_jobs AS g
+                SET status = 'processing',
+                    locked_until = {lockedUntilUtc},
+                    updated_at = {nowUtc},
+                    attempt_count = g.attempt_count + 1
+                FROM claimed
+                WHERE g.id = claimed.id
+                RETURNING g.id AS "JobId", g.submission_id AS "SubmissionId", g.attempt_count AS "AttemptCount"
+                """)
+            .ToListAsync(cancellationToken);
+
+        return rows
+            .Select(r => new OfficialExamGradingTask(r.JobId, r.SubmissionId, r.AttemptCount))
+            .ToList();
     }
 }

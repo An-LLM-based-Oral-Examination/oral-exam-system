@@ -101,4 +101,65 @@ describe('WaveformPlayer presigned R2 audio URL refresh', () => {
     )
     expect(officialExamService.getAudioPlaybackUrl).toHaveBeenCalledTimes(2)
   })
+
+  it('Wave 2C: avoids duplicate fetches for broken R2 audio URL across remounts, renders Vietnamese fallback, and retries on manual click', async () => {
+    const brokenUrl = 'https://r2.example.com/missing-r2-wave2c.webm'
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(null, { status: 404 }))
+      .mockResolvedValueOnce(new Response(new ArrayBuffer(8), { status: 200 }))
+    globalThis.fetch = fetchMock
+
+    const firstRender = render(
+      <WaveformPlayer
+        audioUrl={brokenUrl}
+        hashSha256="hash-missing"
+        studentCode="SE170099"
+        seatNumber={9}
+      />,
+    )
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      /Không thể truy cập bản ghi âm từ kho lưu trữ R2/i,
+    )
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(firstRender.container.querySelector('audio')).toBeNull()
+
+    // Unmount and remount with the exact same broken URL -> must NOT re-fetch!
+    firstRender.unmount()
+    const secondRender = render(
+      <WaveformPlayer
+        audioUrl={brokenUrl}
+        hashSha256="hash-missing"
+        studentCode="SE170099"
+        seatNumber={9}
+      />,
+    )
+
+    expect(await secondRender.findByRole('alert')).toHaveTextContent(
+      /Không thể truy cập bản ghi âm từ kho lưu trữ R2/i,
+    )
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(secondRender.container.querySelector('audio')).toBeNull()
+
+    // Manual retry clears the failed-URL cache and re-fetches cleanly
+    fireEvent.click(secondRender.getByRole('button', { name: 'Thử tải lại bản ghi âm' }))
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2))
+    await waitFor(() =>
+      expect(secondRender.container.querySelector('audio')).toHaveAttribute('src', brokenUrl),
+    )
+  })
+
+  it('keeps native playback available when waveform fetch is blocked by CORS', async () => {
+    const audioUrl = 'https://r2.example.com/cors-blocked.webm'
+    globalThis.fetch = vi.fn<typeof fetch>().mockRejectedValue(new TypeError('Failed to fetch'))
+
+    const view = render(
+      <WaveformPlayer audioUrl={audioUrl} studentCode="SE170099" seatNumber={9} />,
+    )
+
+    expect(await screen.findByText(/Không thể hiển thị dạng sóng lúc này/i)).toBeInTheDocument()
+    expect(view.container.querySelector('audio')).toHaveAttribute('src', audioUrl)
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
 })

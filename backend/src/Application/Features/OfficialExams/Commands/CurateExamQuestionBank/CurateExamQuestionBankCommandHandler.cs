@@ -16,7 +16,17 @@ namespace OralExamination.Application.Features.OfficialExams.Commands.CurateExam
 public sealed class CurateExamQuestionBankCommandHandler(IApplicationDbContext context)
     : IRequestHandler<CurateExamQuestionBankCommand, Result<CurateExamQuestionBankResultDto>>
 {
-    public async Task<Result<CurateExamQuestionBankResultDto>> Handle(
+    public Task<Result<CurateExamQuestionBankResultDto>> Handle(
+        CurateExamQuestionBankCommand request,
+        CancellationToken cancellationToken) =>
+        request.CourseId == Guid.Empty
+            ? CurateAsync(request, cancellationToken)
+            : context.ExecuteCourseBlueprintLockAsync(
+                request.CourseId,
+                ct => CurateAsync(request, ct),
+                cancellationToken);
+
+    private async Task<Result<CurateExamQuestionBankResultDto>> CurateAsync(
         CurateExamQuestionBankCommand request,
         CancellationToken cancellationToken)
     {

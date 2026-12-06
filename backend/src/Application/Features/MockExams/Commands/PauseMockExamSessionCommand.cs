@@ -21,8 +21,6 @@ public sealed class PauseMockExamSessionCommandHandler(IApplicationDbContext con
             var now = DateTime.UtcNow;
             var session = await context.MockExamSessions
                 .Include(s => s.Course)
-                .Include(s => s.ExamSet)
-                    .ThenInclude(es => es!.Structure)
                 .FirstOrDefaultAsync(s => s.Id == request.SessionId, lockCt);
             if (session is null)
             {

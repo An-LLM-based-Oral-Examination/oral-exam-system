@@ -52,26 +52,65 @@ export function InClassShiftProjectorDialog({
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [nowMs, setNowMs] = useState(0)
+  const mountedRef = useRef(true)
+  const sessionEpochRef = useRef(0)
+  const activeShiftIdRef = useRef<string | null>(null)
+  const isOpenRef = useRef(open)
   const isRefreshingRef = useRef(false)
   const lastRefreshedFetchedAtRef = useRef(0)
   const lastRefreshAttemptAtRef = useRef(0)
 
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      sessionEpochRef.current += 1
+    }
+  }, [])
+
+  useEffect(() => {
+    isOpenRef.current = open
+    activeShiftIdRef.current = open ? shiftId : null
+    sessionEpochRef.current += 1
+    isRefreshingRef.current = false
+  }, [open, shiftId])
+
   const refreshPassword = useCallback(
     async (manual = false) => {
-      if (!shiftId || isRefreshingRef.current) return
+      if (!shiftId || !isOpenRef.current || isRefreshingRef.current) return
+      const targetShiftId = shiftId
+      const epoch = sessionEpochRef.current
       isRefreshingRef.current = true
       if (manual) {
         lastRefreshedFetchedAtRef.current = 0
       }
       try {
-        const password = await inClassShiftService.getActivePassword(shiftId)
+        const password = await inClassShiftService.getActivePassword(targetShiftId)
+        if (
+          !mountedRef.current ||
+          !isOpenRef.current ||
+          sessionEpochRef.current !== epoch ||
+          activeShiftIdRef.current !== targetShiftId
+        ) {
+          return
+        }
         setOtp(toOtpDisplayState(password))
         setError('')
       } catch (loadError) {
+        if (
+          !mountedRef.current ||
+          !isOpenRef.current ||
+          sessionEpochRef.current !== epoch ||
+          activeShiftIdRef.current !== targetShiftId
+        ) {
+          return
+        }
         setOtp(null)
         setError(getErrorMessage(loadError))
       } finally {
-        isRefreshingRef.current = false
+        if (sessionEpochRef.current === epoch) {
+          isRefreshingRef.current = false
+        }
       }
     },
     [shiftId],

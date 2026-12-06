@@ -327,7 +327,6 @@ public class ChallengerQuotaAdversarialTests
             Id = Guid.NewGuid(),
             StudentId = student.Id,
             CourseId = course.Id,
-            ExamSetId = Guid.NewGuid(),
             StartedAt = DateTime.UtcNow.AddMinutes(-10),
             ExpiresAt = DateTime.UtcNow.AddMinutes(20),
             Status = "in_progress"

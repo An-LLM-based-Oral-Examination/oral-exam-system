@@ -16,6 +16,17 @@ namespace OralExamination.UnitTests.Features.QuestionBank.Handlers;
 
 public class CreateDraftQuestionCommandHandlerTests
 {
+    [Fact]
+    public void OfficialQuestionRoute_AllowsLecturerAuthoring()
+    {
+        var method = typeof(global::API.Controllers.v1.QuestionsController).GetMethod("CreateOfficialExamQuestion");
+        var authorization = method!.GetCustomAttributes(typeof(Microsoft.AspNetCore.Authorization.AuthorizeAttribute), false)
+            .Cast<Microsoft.AspNetCore.Authorization.AuthorizeAttribute>()
+            .Single();
+
+        authorization.Roles.Should().Be(UserRole.Lecturer);
+    }
+
     private OralExamDbContext CreateDbContext()
     {
         var options = new DbContextOptionsBuilder<OralExamDbContext>()
@@ -70,10 +81,22 @@ public class CreateDraftQuestionCommandHandlerTests
             IsActive = true
         };
 
+        var questionType = new CourseQuestionType
+        {
+            Id = Guid.NewGuid(),
+            CourseId = course.Id,
+            Code = "THEORY",
+            Name = "Lý thuyết",
+            DisplayOrder = 1,
+            IsActive = true,
+            CreatedBy = lecturer.Id
+        };
+
         context.Users.Add(lecturer);
         context.Semesters.Add(semester);
         context.Courses.Add(course);
         context.CourseClos.Add(clo);
+        context.CourseQuestionTypes.Add(questionType);
         if (role == UserRole.Lecturer)
             context.CourseLecturers.Add(new CourseLecturer
             {
@@ -87,6 +110,9 @@ public class CreateDraftQuestionCommandHandlerTests
     private static Guid? ResolveDefaultCloId(OralExamDbContext context, Guid courseId) =>
         context.CourseClos.Local.FirstOrDefault(c => c.CourseId == courseId && c.IsActive)?.Id;
 
+    private static Guid? ResolveDefaultQuestionTypeId(OralExamDbContext context, Guid courseId) =>
+        context.CourseQuestionTypes.Local.FirstOrDefault(qt => qt.CourseId == courseId && qt.IsActive)?.Id;
+
     private CreateDraftQuestionCommand CreateCommand(
         Guid courseId,
         Guid lecturerId,
@@ -94,7 +120,8 @@ public class CreateDraftQuestionCommandHandlerTests
         string? sampleAnswer = "Đây là câu trả lời mẫu đạt chuẩn tối thiểu 50 ký tự cho câu hỏi thi vấn đáp phần mềm.",
         decimal totalRubricScore = 10.00m,
         int criteriaCount = 2,
-        Guid? cloId = null)
+        Guid? cloId = null,
+        Guid? questionTypeId = null)
     {
         var criteria = new List<RubricCriterionDraftDto>();
         decimal scorePerCriteria = totalRubricScore / criteriaCount;
@@ -132,7 +159,8 @@ public class CreateDraftQuestionCommandHandlerTests
             HasFollowUp: true,
             FollowUpPrompt: "Tại sao Domain không được phụ thuộc trực tiếp vào EF Core?",
             Rubric: rubric,
-            CloId: cloId
+            CloId: cloId,
+            QuestionTypeId: questionTypeId
         );
     }
 
@@ -143,7 +171,12 @@ public class CreateDraftQuestionCommandHandlerTests
         var (lecturer, course) = await SeedUserAndCourseAsync(context);
         var handler = new CreateDraftQuestionCommandHandler(context);
 
-        var command = CreateCommand(course.Id, lecturer.Id, usageScope: "official_exam", cloId: ResolveDefaultCloId(context, course.Id));
+        var command = CreateCommand(
+            course.Id,
+            lecturer.Id,
+            usageScope: "official_exam",
+            cloId: ResolveDefaultCloId(context, course.Id),
+            questionTypeId: ResolveDefaultQuestionTypeId(context, course.Id));
 
         var result = await handler.Handle(command, CancellationToken.None);
 
@@ -229,7 +262,12 @@ public class CreateDraftQuestionCommandHandlerTests
         var (lecturer, course) = await SeedUserAndCourseAsync(context);
         var handler = new CreateDraftQuestionCommandHandler(context);
 
-        var command = CreateCommand(course.Id, lecturer.Id, criteriaCount: 1, cloId: ResolveDefaultCloId(context, course.Id));
+        var command = CreateCommand(
+            course.Id,
+            lecturer.Id,
+            criteriaCount: 1,
+            cloId: ResolveDefaultCloId(context, course.Id),
+            questionTypeId: ResolveDefaultQuestionTypeId(context, course.Id));
 
         var result = await handler.Handle(command, CancellationToken.None);
 
@@ -244,7 +282,12 @@ public class CreateDraftQuestionCommandHandlerTests
         var (lecturer, course) = await SeedUserAndCourseAsync(context);
         var handler = new CreateDraftQuestionCommandHandler(context);
 
-        var command = CreateCommand(course.Id, lecturer.Id, totalRubricScore: 9.00m, cloId: ResolveDefaultCloId(context, course.Id));
+        var command = CreateCommand(
+            course.Id,
+            lecturer.Id,
+            totalRubricScore: 9.00m,
+            cloId: ResolveDefaultCloId(context, course.Id),
+            questionTypeId: ResolveDefaultQuestionTypeId(context, course.Id));
 
         var result = await handler.Handle(command, CancellationToken.None);
 
@@ -259,7 +302,12 @@ public class CreateDraftQuestionCommandHandlerTests
         var (lecturer, course) = await SeedUserAndCourseAsync(context);
         var handler = new CreateDraftQuestionCommandHandler(context);
 
-        var command = CreateCommand(course.Id, lecturer.Id, sampleAnswer: "Câu trả lời quá ngắn dưới 50 ký tự.", cloId: ResolveDefaultCloId(context, course.Id));
+        var command = CreateCommand(
+            course.Id,
+            lecturer.Id,
+            sampleAnswer: "Câu trả lời quá ngắn dưới 50 ký tự.",
+            cloId: ResolveDefaultCloId(context, course.Id),
+            questionTypeId: ResolveDefaultQuestionTypeId(context, course.Id));
 
         var result = await handler.Handle(command, CancellationToken.None);
 
@@ -284,22 +332,48 @@ public class CreateDraftQuestionCommandHandlerTests
         (await context.PracticeQuestions.CountAsync()).Should().Be(0);
     }
 
-    [Fact(DisplayName = "9. Trưởng bộ môn không thể tự duyệt bằng ApprovedBy trong lệnh tạo draft")]
-    public async Task Handle_Should_Ignore_ApprovedBy_When_DepartmentHead_CreatesDraft()
+    [Theory(DisplayName = "9. Trưởng bộ môn không được biên soạn câu hỏi thi thật")]
+    [InlineData("exam")]
+    [InlineData("official_exam")]
+    public async Task Handle_Should_Reject_DepartmentHead_OfficialQuestionAuthoring(string usageScope)
     {
         using var context = CreateDbContext();
         var (deptHead, course) = await SeedUserAndCourseAsync(context, role: UserRole.DepartmentHead);
         var handler = new CreateDraftQuestionCommandHandler(context);
 
-        var command = CreateCommand(course.Id, deptHead.Id, sampleAnswer: null, cloId: ResolveDefaultCloId(context, course.Id)) with
+        var command = CreateCommand(
+            course.Id,
+            deptHead.Id,
+            usageScope: usageScope,
+            sampleAnswer: null,
+            cloId: ResolveDefaultCloId(context, course.Id),
+            questionTypeId: ResolveDefaultQuestionTypeId(context, course.Id)) with
         {
             ApprovedBy = deptHead.Id
         };
 
         var result = await handler.Handle(command, CancellationToken.None);
 
-        result.IsSuccess.Should().BeTrue();
-        var question = await context.ExamQuestions.SingleAsync(q => q.Id == result.Value);
+        result.IsSuccess.Should().BeFalse();
+        result.Error.Should().StartWith("FORBIDDEN:");
+        (await context.ExamQuestions.CountAsync()).Should().Be(0);
+        (await context.Rubrics.CountAsync()).Should().Be(0);
+    }
+
+    [Fact(DisplayName = "Trưởng bộ môn vẫn có thể tạo câu hỏi luyện tập thuộc quyền quản lý môn")]
+    public async Task Handle_Should_Preserve_DepartmentHead_PracticeAuthoring()
+    {
+        using var context = CreateDbContext();
+        var (head, course) = await SeedUserAndCourseAsync(context, role: UserRole.DepartmentHead);
+
+        var result = await new CreateDraftQuestionCommandHandler(context).Handle(
+            CreateCommand(course.Id, head.Id, usageScope: "practice", cloId: ResolveDefaultCloId(context, course.Id)) with
+            {
+                ApprovedBy = head.Id
+            }, CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue(result.Error);
+        var question = await context.PracticeQuestions.SingleAsync(q => q.Id == result.Value);
         question.ApprovalStatus.Should().Be(ApprovalStatus.Draft);
         question.ApprovedBy.Should().BeNull();
     }

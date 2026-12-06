@@ -30,6 +30,45 @@ export const NOTIFICATION_TYPE_OPTIONS = [
   { value: 'SECURITY_ALERT', label: 'Cảnh báo bảo mật' },
 ] as const
 
+export const WORKFLOW_NOTIFICATION_TYPE_OPTIONS = [
+  { value: 'EXAM_PREPARATION_REQUESTED', label: 'Yêu cầu chuẩn bị đề thi' },
+  { value: 'EXAM_AUTHORING_ASSIGNED', label: 'Phân công soạn đề thi' },
+  { value: 'EXAM_AUTHORING_ASSIGNMENT_REMOVED', label: 'Hủy phân công soạn đề' },
+  { value: 'EXAM_SET_SUBMITTED', label: 'Nộp bộ đề chờ duyệt' },
+  { value: 'EXAM_SET_APPROVED', label: 'Duyệt bộ đề thi' },
+  { value: 'EXAM_SET_NEEDS_REVISION', label: 'Yêu cầu chỉnh sửa bộ đề' },
+  { value: 'EXAM_SET_RETURNED_FOR_REVISION', label: 'Trả bộ đề về chỉnh sửa' },
+  { value: 'EXAM_SET_REJECTED', label: 'Từ chối bộ đề thi' },
+  { value: 'EXAM_PREPARATION_HANDED_OVER', label: 'Bàn giao bộ đề thi' },
+  { value: 'QUESTION_REVIEW_SUBMITTED', label: 'Gửi duyệt câu hỏi' },
+  { value: 'QUESTION_REVIEW_DECIDED', label: 'Kết quả duyệt câu hỏi' },
+  { value: 'OFFICIAL_GRADE_PUBLISHED', label: 'Công bố điểm thi chính thức' },
+  { value: 'APPEAL_SUBMITTED', label: 'Nộp yêu cầu phúc khảo' },
+  { value: 'APPEAL_FORWARDED', label: 'Chuyển tiếp yêu cầu phúc khảo' },
+  { value: 'APPEAL_ASSIGNED', label: 'Phân công chấm phúc khảo' },
+  { value: 'APPEAL_REGRADED', label: 'Đã chấm lại phúc khảo' },
+  { value: 'APPEAL_DECIDED', label: 'Quyết định phúc khảo' },
+] as const
+
+export const ALL_NOTIFICATION_FILTER_TYPE_OPTIONS = [
+  ...NOTIFICATION_TYPE_OPTIONS,
+  ...WORKFLOW_NOTIFICATION_TYPE_OPTIONS,
+] as const
+
+export const CLO_BLOOM_LEVEL_LABELS: Record<string, string> = {
+  Remember: 'Nhớ',
+  Understand: 'Hiểu',
+  Apply: 'Vận dụng',
+  Analyze: 'Phân tích',
+  Evaluate: 'Đánh giá',
+  Create: 'Sáng tạo',
+}
+
+export function getBloomLevelLabel(level: string): string {
+  const trimmed = level.trim()
+  return CLO_BLOOM_LEVEL_LABELS[trimmed] ?? trimmed
+}
+
 export const NOTIFICATION_READ_FILTER_OPTIONS = [
   { value: 'all', label: 'Tất cả trạng thái đọc' },
   { value: 'unread', label: 'Chưa đọc' },
@@ -138,6 +177,54 @@ export function getAdminRoleBadgeClass(role: string): string {
 
 export function getNotificationTypeLabel(type: string): string {
   const normalized = type.trim().toUpperCase()
-  const matched = NOTIFICATION_TYPE_OPTIONS.find((item) => item.value === normalized)
+  const matched = ALL_NOTIFICATION_FILTER_TYPE_OPTIONS.find((item) => item.value === normalized)
   return matched ? matched.label : type
+}
+
+const AUDIT_ENTITY_LABELS: Record<string, string> = {
+  users: 'Tài khoản',
+  semesters: 'Học kỳ',
+  course_offerings: 'Môn mở theo kỳ',
+  academic_programs: 'Chương trình ĐT',
+  courses: 'Môn học',
+  course_clos: 'Chuẩn đầu ra (CLO)',
+  system_configs: 'Cấu hình luyện tập',
+  notifications: 'Thông báo hệ thống',
+  official_exam_sessions: 'Kỳ thi chính thức',
+  real_exam_session_shifts: 'Ca thi chính thức',
+  student_exam_tickets: 'Vé thi chính thức',
+  appeal_requests: 'Yêu cầu phúc khảo',
+  official_exam_data: 'Dữ liệu thi chính thức',
+}
+
+const AUDIT_ACTION_LABELS: Record<string, string> = {
+  USER_CREATED: 'Tạo tài khoản',
+  USERS_BULK_IMPORTED: 'Nhập tài khoản hàng loạt',
+  USER_UPDATED: 'Cập nhật hồ sơ tài khoản',
+  USER_ROLE_CHANGED: 'Đổi vai trò',
+  USER_STATUS_CHANGED: 'Khóa/Mở tài khoản',
+  USER_PASSWORD_RESET: 'Cấp lại mật khẩu',
+  SEMESTER_CREATED: 'Tạo học kỳ',
+  SEMESTER_UPDATED: 'Cập nhật học kỳ',
+  SEMESTER_COURSE_OFFERINGS_SYNCED: 'Đồng bộ môn mở theo kỳ',
+  ACADEMIC_PROGRAM_CREATED: 'Tạo chương trình ĐT',
+  ACADEMIC_PROGRAM_UPDATED: 'Cập nhật chương trình ĐT',
+  ACADEMIC_PROGRAM_DEPARTMENT_HEAD_ASSIGNED: 'Gán Trưởng BM ngành',
+  COURSE_CREATED: 'Tạo môn học',
+  COURSE_UPDATED: 'Cập nhật môn học',
+  COURSE_DEPARTMENT_HEAD_ASSIGNED: 'Gán Trưởng BM môn học',
+  SYSTEM_CONFIG_UPDATED: 'Sửa cấu hình luyện tập',
+  NOTIFICATION_DISPATCHED: 'Phát thông báo',
+  NOTIFICATION_DELETED: 'Thu hồi thông báo',
+  OFFICIAL_EXAM_DATA_RESET: 'Dọn dữ liệu thi thật',
+}
+
+export function getAuditEntityLabel(entityName: string): string {
+  const normalized = entityName.trim().toLowerCase()
+  return AUDIT_ENTITY_LABELS[normalized] ?? entityName
+}
+
+export function getAuditActionLabel(action: string): string {
+  const normalized = action.trim().toUpperCase()
+  return AUDIT_ACTION_LABELS[normalized] ?? action
 }

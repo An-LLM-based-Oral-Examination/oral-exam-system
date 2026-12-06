@@ -9,6 +9,7 @@ import { ds } from '@/design/system'
 import { useUrlQueryState } from '@/hooks/useUrlQueryState'
 import { extractProblemDetails, type NormalizedProblem } from '@/lib/problemDetails'
 import { scheduleUi } from '@/lib/scheduleUi'
+import { shouldIgnoreRowClick } from '@/lib/interactiveRow'
 import { cn } from '@/lib/utils'
 import {
   adminService,
@@ -16,7 +17,12 @@ import {
   type AdminUserItem,
   type AuditLogItem,
 } from '@/services/admin.service'
-import { AUDIT_ACTION_PRESETS, AUDIT_ENTITY_PRESETS } from '@/pages/admin/adminConstants'
+import {
+  AUDIT_ACTION_PRESETS,
+  AUDIT_ENTITY_PRESETS,
+  getAuditActionLabel,
+  getAuditEntityLabel,
+} from '@/pages/admin/adminConstants'
 import {
   buildAuditDiffSummary,
   summarizeAuditDiff,
@@ -123,9 +129,16 @@ export function AdminAuditLogsPage() {
     setActorsLoading(true)
     setActorsError(false)
     try {
-      const res = await adminService.getUsers({ page: 1, pageSize: 100 })
+      const firstPage = await adminService.getUsers({ page: 1, pageSize: 100 })
       if (requestId !== actorsRequestRef.current) return
-      setActors(res.items ?? [])
+
+      const dedupedById = new Map<string, AdminUserItem>()
+      for (const actor of firstPage.items ?? []) {
+        if (!dedupedById.has(actor.id)) {
+          dedupedById.set(actor.id, actor)
+        }
+      }
+      setActors(Array.from(dedupedById.values()))
     } catch {
       if (requestId !== actorsRequestRef.current) return
       setActors([])
@@ -334,7 +347,7 @@ export function AdminAuditLogsPage() {
             className="flex flex-col gap-2 sm:flex-row sm:items-center"
           >
             <input
-              aria-label="Nhập chính xác entity_name"
+              aria-label="Nhập chính xác mã thực thể"
               type="text"
               value={customEntity}
               onChange={(event) => setCustomEntity(event.target.value)}
@@ -346,7 +359,7 @@ export function AdminAuditLogsPage() {
               )}
             />
             <input
-              aria-label="Nhập chính xác action"
+              aria-label="Nhập chính xác mã hành động"
               type="text"
               value={customAction}
               onChange={(event) => setCustomAction(event.target.value)}
@@ -413,50 +426,66 @@ export function AdminAuditLogsPage() {
           <>
             {/* Desktop Table */}
             <div className="hidden overflow-x-auto md:block">
-              <table className={cn(adminUi.table, 'min-w-[860px]')}>
+              <table className={adminUi.table}>
                 <thead className={adminUi.thead}>
                   <tr>
-                    <th className="px-5 py-3.5">Thời điểm</th>
-                    <th className="px-4 py-3.5">Người thực hiện</th>
-                    <th className="px-4 py-3.5">Hành động</th>
-                    <th className="px-4 py-3.5">Thực thể</th>
-                    <th className="px-4 py-3.5">Tóm tắt thay đổi</th>
-                    <th className="px-5 py-3.5 text-right">Chi tiết</th>
+                    <th className="px-3 py-3 whitespace-nowrap">Thời điểm</th>
+                    <th className="px-2.5 py-3">Người thực hiện</th>
+                    <th className="px-2.5 py-3 whitespace-nowrap">Hành động</th>
+                    <th className="px-2.5 py-3 whitespace-nowrap">Thực thể</th>
+                    <th className="px-2.5 py-3">Tóm tắt thay đổi</th>
+                    <th className="px-3 py-3 text-right whitespace-nowrap">Chi tiết</th>
                   </tr>
                 </thead>
                 <tbody className={adminUi.tbody}>
                   {logs.map((log) => (
-                    <tr key={log.id} className={adminUi.tr}>
-                      <td className="px-5 py-3.5 text-[13px] font-medium whitespace-nowrap text-[#1E3A5F] tabular-nums">
+                    <tr
+                      key={log.id}
+                      onClick={(event) => {
+                        if (shouldIgnoreRowClick(event)) return
+                        setSelectedLog(log)
+                        setShowRawPayload(false)
+                      }}
+                      className={cn(adminUi.tr, 'cursor-pointer')}
+                    >
+                      <td className="px-3 py-3 text-xs font-medium whitespace-nowrap text-[#1E3A5F] tabular-nums">
                         {formatDateTime(log.createdAt)}
                       </td>
-                      <td className="px-4 py-3.5">
-                        <p className="text-sm font-semibold text-[#0F2854]">
+                      <td className="max-w-[185px] px-2.5 py-3">
+                        <p className="text-sm leading-snug font-semibold text-[#0F2854]">
                           {log.userFullName || 'Hệ thống'}
                         </p>
-                        <p className="mt-0.5 text-[13px] text-[#1E3A5F]">
+                        <p className="mt-0.5 break-all text-xs text-[#1E3A5F]">
                           {log.userEmail || log.ipAddress || '—'}
                         </p>
                       </td>
-                      <td className="px-4 py-3.5">
-                        <span className={cn(getActionBadgeClass(log.action), 'font-mono')}>
-                          {log.action}
+                      <td className="px-2.5 py-3">
+                        <span
+                          className={cn(getActionBadgeClass(log.action), 'whitespace-nowrap')}
+                          title={log.action}
+                        >
+                          {getAuditActionLabel(log.action)}
                         </span>
                       </td>
-                      <td className="px-4 py-3.5">
-                        <p className="font-mono text-[13px] font-semibold text-[#0F2854]">
-                          {log.entityName}
+                      <td className="max-w-[160px] px-2.5 py-3">
+                        <p
+                          className="truncate text-xs font-semibold text-[#0F2854]"
+                          title={log.entityName}
+                        >
+                          {getAuditEntityLabel(log.entityName)}
                         </p>
                         {log.entityId ? (
-                          <p className="mt-0.5 max-w-[140px] truncate font-mono text-xs text-[#1E3A5F]">
+                          <p className="mt-0.5 truncate font-mono text-[11px] text-[#1E3A5F]">
                             {log.entityId}
                           </p>
                         ) : null}
                       </td>
-                      <td className="max-w-xs px-4 py-3.5 text-[13px] text-[#1E3A5F]">
-                        <p className="truncate">{summarizeAuditDiff(log.oldValues, log.newValues)}</p>
+                      <td className="max-w-[175px] px-2.5 py-3 text-xs text-[#1E3A5F]">
+                        <p className="truncate" title={summarizeAuditDiff(log.oldValues, log.newValues)}>
+                          {summarizeAuditDiff(log.oldValues, log.newValues)}
+                        </p>
                       </td>
-                      <td className="px-5 py-3.5 text-right">
+                      <td className="px-3 py-3 text-right whitespace-nowrap">
                         <button
                           type="button"
                           aria-label={`Xem chi tiết ${log.action} ${log.entityName}`}
@@ -464,7 +493,7 @@ export function AdminAuditLogsPage() {
                             setSelectedLog(log)
                             setShowRawPayload(false)
                           }}
-                          className={adminUi.btnRowPrimary}
+                          className={cn(adminUi.btnRowPrimary, 'min-h-8 px-2.5 text-xs whitespace-nowrap')}
                         >
                           <Eye className="size-3.5" strokeWidth={1.9} aria-hidden="true" />
                           Xem chi tiết
@@ -479,18 +508,34 @@ export function AdminAuditLogsPage() {
             {/* Mobile Card List */}
             <div className="space-y-3 p-4 md:hidden">
               {logs.map((log) => (
-                <article key={log.id} className={adminUi.mobileCard}>
+                <article
+                  key={log.id}
+                  onClick={(event) => {
+                    if (shouldIgnoreRowClick(event)) return
+                    setSelectedLog(log)
+                    setShowRawPayload(false)
+                  }}
+                  className={cn(
+                    adminUi.mobileCard,
+                    'cursor-pointer transition-colors duration-150 hover:border-[#4988C4] hover:bg-[#f2f8fe]',
+                  )}
+                >
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className={cn(getActionBadgeClass(log.action), 'font-mono')}>
-                      {log.action}
+                    <span className={getActionBadgeClass(log.action)} title={log.action}>
+                      {getAuditActionLabel(log.action)}
                     </span>
                     <span className="text-xs font-medium text-[#1E3A5F] tabular-nums">
                       {formatDateTime(log.createdAt)}
                     </span>
                   </div>
-                  <p className="mt-2 break-all [overflow-wrap:anywhere] font-mono text-sm font-semibold text-[#0F2854]">
-                    {log.entityName}
-                    {log.entityId ? ` · ${log.entityId}` : ''}
+                  <p className="mt-2 break-all [overflow-wrap:anywhere] text-sm font-semibold text-[#0F2854]">
+                    {getAuditEntityLabel(log.entityName)}
+                    {log.entityId ? (
+                      <span className="font-mono text-xs font-normal text-[#1E3A5F]">
+                        {' '}
+                        · {log.entityId}
+                      </span>
+                    ) : null}
                   </p>
                   <p className="mt-1 flex items-start gap-1.5 text-[13px] text-[#1E3A5F]">
                     <UserRound className="mt-0.5 size-4 shrink-0" strokeWidth={1.9} aria-hidden="true" />
@@ -536,7 +581,11 @@ export function AdminAuditLogsPage() {
         variant="calm"
         icon={FileText}
         eyebrow="Chi tiết thay đổi"
-        title={selectedLog ? `${selectedLog.action} · ${selectedLog.entityName}` : 'Chi tiết thay đổi'}
+        title={
+          selectedLog
+            ? `${getAuditActionLabel(selectedLog.action)} · ${getAuditEntityLabel(selectedLog.entityName)}`
+            : 'Chi tiết thay đổi'
+        }
         size="lg"
         footer={
           <DialogFooter variant="calm">
@@ -568,9 +617,14 @@ export function AdminAuditLogsPage() {
               </div>
               <div>
                 <dt className="text-xs font-semibold text-[#1E3A5F]">Đối tượng / Mã bản ghi</dt>
-                <dd className="mt-0.5 break-all [overflow-wrap:anywhere] font-mono text-[#0F2854]">
-                  {selectedLog.entityName}
-                  {selectedLog.entityId ? ` · ${selectedLog.entityId}` : ''}
+                <dd className="mt-0.5 break-all [overflow-wrap:anywhere] font-semibold text-[#0F2854]">
+                  {getAuditEntityLabel(selectedLog.entityName)}
+                  {selectedLog.entityId ? (
+                    <span className="font-mono text-xs font-normal text-[#1E3A5F]">
+                      {' '}
+                      · {selectedLog.entityId}
+                    </span>
+                  ) : null}
                 </dd>
               </div>
               <div>

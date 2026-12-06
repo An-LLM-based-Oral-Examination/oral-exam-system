@@ -148,6 +148,260 @@ public sealed class OneWayLockPostgresTests(PostgresFixture fixture)
         (await verify.InClassExamShifts.SingleAsync(item => item.Id == data.ShiftId)).IsLocked.Should().BeTrue();
     }
 
+    [Fact]
+    public async Task LockedInClassShift_AtomicSubmissionPersist_IsRejected_AndPersistsNothing()
+    {
+        await using var database = await fixture.CreateDatabaseAsync();
+        Guid shiftId;
+        Guid studentId;
+        Guid questionId;
+        Guid participantId;
+
+        await using (var seedContext = database.CreateContext())
+        {
+            var academic = await TestData.AcademicAsync(seedContext);
+            var suffix = Guid.NewGuid().ToString("N")[..8];
+            var examClass = new Class
+            {
+                Code = "IT-ALOCK-" + suffix, Name = "Atomic lock class", JoinCode = "AL" + suffix,
+                CourseId = academic.Course.Id, SemesterId = academic.Course.SemesterId,
+                LecturerId = academic.Lecturer.Id
+            };
+            var question = new PracticeQuestion
+            {
+                CourseId = academic.Course.Id, RubricId = academic.Rubric.Id, CloId = academic.Clo.Id,
+                Title = "Atomic lock question", Content = "Explain atomic OneWayLock."
+            };
+            var shift = new InClassExamShift
+            {
+                Class = examClass, LecturerId = academic.Lecturer.Id, ShiftName = "Locked atomic shift",
+                TotpSecretKey = "ATOMIC-LOCK-TEST", StartTime = DateTime.UtcNow.AddHours(-1),
+                EndTime = DateTime.UtcNow, Status = "FINALIZED", IsLocked = true, FinalizedAt = DateTime.UtcNow
+            };
+            var participant = new InClassShiftParticipant
+            {
+                Shift = shift, StudentId = academic.Student.Id, AssignedQuestion = question,
+                AssignedQuestionIdsJson = $"[\"{question.Id}\"]", Status = "JOINED"
+            };
+            seedContext.InClassShiftParticipants.Add(participant);
+            await seedContext.SaveChangesAsync();
+            shiftId = shift.Id;
+            studentId = academic.Student.Id;
+            questionId = question.Id;
+            participantId = participant.Id;
+        }
+
+        await using (var writeContext = database.CreateContext())
+        {
+            var submission = new InClassExamSubmission
+            {
+                Id = Guid.NewGuid(),
+                ShiftId = shiftId,
+                StudentId = studentId,
+                QuestionId = questionId,
+                Transcript = "Unauthorized atomic submit after lock",
+                Status = "SUBMITTED",
+                SubmittedAt = DateTime.UtcNow
+            };
+            var participantStub = new InClassShiftParticipant
+            {
+                Id = participantId,
+                ShiftId = shiftId,
+                StudentId = studentId,
+                Status = "JOINED"
+            };
+
+            var act = () => writeContext.ExecuteInClassSubmissionAsync(
+                shiftId,
+                studentId,
+                async ct =>
+                {
+                    await writeContext.PersistInClassSubmissionAtomicAsync(submission, participantStub, "SUBMITTED", ct);
+                    return true;
+                });
+
+            await act.Should().ThrowAsync<OneWayLockException>();
+        }
+
+        await using var verify = database.CreateContext();
+        (await verify.InClassExamSubmissions.CountAsync(s => s.ShiftId == shiftId)).Should().Be(0);
+        (await verify.InClassShiftParticipants.SingleAsync(p => p.Id == participantId)).Status.Should().Be("JOINED");
+    }
+
+    [Fact]
+    public async Task ConcurrentFinalizeLock_BlocksAtomicSubmissionWithoutStatusUpdate_ViaEvalPlanQual()
+    {
+        await using var database = await fixture.CreateDatabaseAsync();
+        Guid shiftId;
+        Guid studentId;
+        Guid questionId;
+        Guid participantId;
+
+        await using (var seedContext = database.CreateContext())
+        {
+            var academic = await TestData.AcademicAsync(seedContext);
+            var suffix = Guid.NewGuid().ToString("N")[..8];
+            var examClass = new Class
+            {
+                Code = "IT-EPQ-" + suffix, Name = "EPQ lock class", JoinCode = "EP" + suffix,
+                CourseId = academic.Course.Id, SemesterId = academic.Course.SemesterId,
+                LecturerId = academic.Lecturer.Id
+            };
+            var question = new PracticeQuestion
+            {
+                CourseId = academic.Course.Id, RubricId = academic.Rubric.Id, CloId = academic.Clo.Id,
+                Title = "EPQ lock question", Content = "Verify FOR SHARE OF s + EPQ lock."
+            };
+            var shift = new InClassExamShift
+            {
+                Class = examClass, LecturerId = academic.Lecturer.Id, ShiftName = "Concurrent finalize shift",
+                TotpSecretKey = "EPQ-LOCK-TEST", StartTime = DateTime.UtcNow.AddHours(-1),
+                EndTime = DateTime.UtcNow.AddHours(1), Status = "CLOSED", IsLocked = false
+            };
+            var participant = new InClassShiftParticipant
+            {
+                Shift = shift, StudentId = academic.Student.Id, AssignedQuestion = question,
+                AssignedQuestionIdsJson = $"[\"{question.Id}\"]", Status = "IN_PROGRESS"
+            };
+            seedContext.InClassShiftParticipants.Add(participant);
+            await seedContext.SaveChangesAsync();
+            shiftId = shift.Id;
+            studentId = academic.Student.Id;
+            questionId = question.Id;
+            participantId = participant.Id;
+        }
+
+        // Connection 1 simulates FinalizeInClassShiftGrades: acquires FOR UPDATE on in_class_exam_shifts and sets is_locked = true (uncommitted).
+        await using var finalizeConn = new Npgsql.NpgsqlConnection(database.ConnectionString);
+        await finalizeConn.OpenAsync();
+        await using var finalizeTx = await finalizeConn.BeginTransactionAsync();
+        await using (var lockCmd = new Npgsql.NpgsqlCommand(
+            "UPDATE in_class_exam_shifts SET is_locked = TRUE, status = 'FINALIZED' WHERE id = @id",
+            finalizeConn,
+            finalizeTx))
+        {
+            lockCmd.Parameters.AddWithValue("id", shiftId);
+            (await lockCmd.ExecuteNonQueryAsync()).Should().Be(1);
+        }
+
+        // Connection 2 attempts atomic follow-up submission with updatedParticipantStatus = null (insert-only batch) while Connection 1 holds FOR UPDATE.
+        var submitTask = Task.Run(async () =>
+        {
+            await using var writeContext = database.CreateContext();
+            var submission = new InClassExamSubmission
+            {
+                Id = Guid.NewGuid(),
+                ShiftId = shiftId,
+                StudentId = studentId,
+                QuestionId = questionId,
+                IsFollowUp = true,
+                FollowUpIndex = 1,
+                Transcript = "Concurrent follow-up racing finalize",
+                Status = "SUBMITTED",
+                SubmittedAt = DateTime.UtcNow
+            };
+            var participantStub = new InClassShiftParticipant
+            {
+                Id = participantId,
+                ShiftId = shiftId,
+                StudentId = studentId,
+                Status = "IN_PROGRESS"
+            };
+
+            await writeContext.ExecuteInClassSubmissionAsync(
+                shiftId,
+                studentId,
+                async ct =>
+                {
+                    await writeContext.PersistInClassSubmissionAtomicAsync(submission, participantStub, updatedParticipantStatus: null, ct);
+                    return true;
+                });
+        });
+
+        // Give Connection 2 time to hit FOR SHARE OF s and block behind Connection 1's FOR UPDATE row lock.
+        await Task.Delay(250);
+        submitTask.IsCompleted.Should().BeFalse("FOR SHARE OF s must block behind Finalize's FOR UPDATE row lock");
+
+        await finalizeTx.CommitAsync();
+
+        var act = async () => await submitTask.WaitAsync(TimeSpan.FromSeconds(15));
+        await act.Should().ThrowAsync<OneWayLockException>(
+            "after Finalize commits is_locked=true, PostgreSQL EPQ must re-evaluate NOT s.is_locked and reject the insert");
+
+        await using var verify = database.CreateContext();
+        (await verify.InClassExamSubmissions.CountAsync(s => s.ShiftId == shiftId)).Should().Be(0);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ParticipantOfLockedInClassShift_DetachedStubWithUnlockedShiftId_IsRejected(bool asyncSave)
+    {
+        await using var database = await fixture.CreateDatabaseAsync();
+        Guid lockedShiftId;
+        Guid unlockedShiftId;
+        Guid participantId;
+        Guid studentId;
+
+        await using (var seedContext = database.CreateContext())
+        {
+            var academic = await TestData.AcademicAsync(seedContext);
+            var suffix = Guid.NewGuid().ToString("N")[..8];
+            var examClass = new Class
+            {
+                Code = "IT-STUB-" + suffix, Name = "Detached stub class", JoinCode = "ST" + suffix,
+                CourseId = academic.Course.Id, SemesterId = academic.Course.SemesterId,
+                LecturerId = academic.Lecturer.Id
+            };
+            var lockedShift = new InClassExamShift
+            {
+                Class = examClass, LecturerId = academic.Lecturer.Id, ShiftName = "Locked shift",
+                TotpSecretKey = "STUB-LOCKED", StartTime = DateTime.UtcNow.AddHours(-2),
+                EndTime = DateTime.UtcNow.AddHours(-1), Status = "FINALIZED", IsLocked = true, FinalizedAt = DateTime.UtcNow
+            };
+            var unlockedShift = new InClassExamShift
+            {
+                Class = examClass, LecturerId = academic.Lecturer.Id, ShiftName = "Unlocked shift",
+                TotpSecretKey = "STUB-OPEN", StartTime = DateTime.UtcNow.AddMinutes(-10),
+                EndTime = DateTime.UtcNow.AddHours(1), Status = "IN_PROGRESS", IsLocked = false
+            };
+            var participant = new InClassShiftParticipant
+            {
+                Shift = lockedShift, StudentId = academic.Student.Id, Status = "SUBMITTED",
+                AssignedQuestionIdsJson = "[]"
+            };
+            seedContext.InClassExamShifts.AddRange(lockedShift, unlockedShift);
+            seedContext.InClassShiftParticipants.Add(participant);
+            await seedContext.SaveChangesAsync();
+            lockedShiftId = lockedShift.Id;
+            unlockedShiftId = unlockedShift.Id;
+            participantId = participant.Id;
+            studentId = academic.Student.Id;
+        }
+
+        // Detached stub spoofs ShiftId = unlockedShiftId while DB row belongs to lockedShiftId (tests OneWayLockInterceptor Concat fast-path).
+        await using (var writeContext = database.CreateContext())
+        {
+            var spoofedStub = new InClassShiftParticipant
+            {
+                Id = participantId,
+                ShiftId = unlockedShiftId,
+                StudentId = studentId,
+                Status = "JOINED",
+                AssignedQuestionIdsJson = "[]"
+            };
+            writeContext.Attach(spoofedStub);
+            writeContext.Entry(spoofedStub).Property(p => p.Status).IsModified = true;
+
+            await AssertRejectedAsync(writeContext, asyncSave);
+        }
+
+        await using var verify = database.CreateContext();
+        var persisted = await verify.InClassShiftParticipants.SingleAsync(p => p.Id == participantId);
+        persisted.ShiftId.Should().Be(lockedShiftId);
+        persisted.Status.Should().Be("SUBMITTED");
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

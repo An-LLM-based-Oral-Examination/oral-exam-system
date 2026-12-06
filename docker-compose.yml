@@ -74,6 +74,7 @@ services:
       CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-https://oralexam.io.vn}
       Speech__PrimarySttProvider: ${Speech__PrimarySttProvider:-Cloudflare}
       Speech__OfficialTtsOnly: "${SPEECH_OFFICIAL_TTS_ONLY:-${Speech__OfficialTtsOnly:-false}}"
+      Speech__PreferGeminiTtsFallback: "${SPEECH_PREFER_GEMINI_TTS_FALLBACK:-${Speech__PreferGeminiTtsFallback:-false}}"
       ConnectionStrings__DefaultConnection: "Host=postgres;Port=5432;Database=${POSTGRES_DB};Username=${POSTGRES_USER};Password=${POSTGRES_PASSWORD};Maximum Pool Size=200;Minimum Pool Size=10;Timeout=30"
       JWT_SIGNING_KEY: ${JWT_SIGNING_KEY:?Set JWT_SIGNING_KEY in .env}
       CLASS_JOIN_PASSWORD_KEY: ${CLASS_JOIN_PASSWORD_KEY:-}
@@ -84,7 +85,8 @@ services:
       Gemini__FallbackApiKey: ${Gemini__FallbackApiKey:-}
       Gemini__ApiKeys: ${Gemini__ApiKeys:-}
       Gemini__ApiUrl: ${Gemini__ApiUrl:-}
-      Gemini__Model: ${GEMINI_MODEL:-gemini-flash-lite-latest}
+      Gemini__SttApiUrl: ${Gemini__SttApiUrl:-}
+      Gemini__Model: ${GEMINI_MODEL:-gemini-2.5-flash}
       Gemini__FastModel: ${GEMINI_FAST_MODEL:-gemini-2.5-flash}
       Resilience__Gemini__RetryCount: ${RESILIENCE_GEMINI_RETRY_COUNT:-3}
       Resilience__Gemini__RetryDelayMilliseconds: ${RESILIENCE_GEMINI_RETRY_DELAY_MS:-2000}
@@ -119,6 +121,9 @@ services:
       PdfSigning__CertificatePath: ${PDF_SIGNING_CERTIFICATE_PATH:-}
       PdfSigning__CertificatePassword: ${PDF_SIGNING_CERTIFICATE_PASSWORD:-}
       PdfSigning__VerificationBaseUrl: ${PDF_SIGNING_VERIFICATION_BASE_URL:-https://oralexam.io.vn}
+      KioskSecurity__MinimumSupportedVersion: ${KIOSK_MINIMUM_SUPPORTED_VERSION:-0.1.0}
+      KioskSecurity__EmergencyExitLifetimeSeconds: ${KIOSK_EMERGENCY_EXIT_LIFETIME_SECONDS:-120}
+      Admin__AllowDataReset: ${ADMIN_ALLOW_DATA_RESET:-false}
     ports:
       - "127.0.0.1:5000:5000"
     volumes:

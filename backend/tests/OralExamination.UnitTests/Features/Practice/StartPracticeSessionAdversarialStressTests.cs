@@ -297,8 +297,8 @@ public class StartPracticeSessionAdversarialStressTests
         sessionCount.Should().Be(0);
     }
 
-    [Theory(DisplayName = "ADV-07. Kiểm chứng cả 2 chế độ [Per-Question] và [Full-Session] lưu đúng PracticeMode")]
-    [InlineData(false, "per_question")]
+    [Theory(DisplayName = "ADV-07. Chế độ Progressive luôn ép lưu PracticeMode = full_session (đóng bypass follow-up & /next-question)")]
+    [InlineData(false, "full_session")]
     [InlineData(true, "full_session")]
     public async Task Handler_Should_Persist_Correct_PracticeMode_For_Both_Modes_In_Progressive(
         bool isFullSession, string expectedPracticeMode)

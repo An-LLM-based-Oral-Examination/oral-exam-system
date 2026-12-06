@@ -1,5 +1,17 @@
 const STATUS_PREFIX =
-  /^(VALIDATION|CONFLICT|BAD[\s_]*REQUEST|UNAUTHORIZED|FORBIDDEN|NOT[\s_]*FOUND|INTERNAL[\s_]*SERVER[\s_]*ERROR|ERROR|WARNING|INFO)\s*[:\-–—]\s*/i
+  /^(VALIDATION|CONFLICT|BAD[\s_]*REQUEST|UNAUTHORIZED|FORBIDDEN|NOT[\s_]*FOUND|UNPROCESSABLE|LOCKED|INTERNAL[\s_]*SERVER[\s_]*ERROR|ERROR|WARNING|INFO)\s*[:\-–—]\s*/i
+
+const DOMAIN_CODE_PREFIX = /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\s*:\s*/
+
+function stripLeadingErrorPrefixes(raw: string): string {
+  let current = raw.trim()
+  for (let i = 0; i < 4; i += 1) {
+    const next = current.replace(STATUS_PREFIX, '').replace(DOMAIN_CODE_PREFIX, '').trim()
+    if (next === current) break
+    current = next
+  }
+  return current
+}
 
 const TECHNICAL =
   /\b(?:42[0-9A-Z]{3}|22[0-9]{3}|235\d{2}|42703)\b|column\s+.+\s+does not exist|does not exist|POSITION:\s*\d+|Npgsql|PostgresException|EntityFrameworkCore|SqlException|System\.\w*Exception|at\s+\S+\.cs:line\s+\d+/i
@@ -52,13 +64,13 @@ function readDetail(error: unknown) {
 
 /** Câu người dùng đọc được. Lỗi SQL, mã Postgres và stack được thay bằng fallback. */
 export function userMessage(error: unknown, fallback: string) {
-  const detail = readDetail(error).replace(STATUS_PREFIX, '').trim()
+  const detail = stripLeadingErrorPrefixes(readDetail(error))
   if (!detail || TECHNICAL.test(detail)) return fallback
   return detail
 }
 
 export function clarifyToastText(message: string) {
-  const detail = message.replace(STATUS_PREFIX, '').trim()
+  const detail = stripLeadingErrorPrefixes(message)
   if (!detail || TECHNICAL.test(detail)) return 'Không thực hiện được thao tác. Vui lòng thử lại.'
   return detail
 }

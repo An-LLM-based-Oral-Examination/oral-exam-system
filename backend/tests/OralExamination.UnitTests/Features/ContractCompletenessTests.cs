@@ -225,7 +225,7 @@ public class ContractCompletenessTests
         questionResult.IsSuccess.Should().BeTrue();
     }
 
-    [Fact(DisplayName = "4. BatchApproveQuestionsCommandHandler kiểm tra quyền Trưởng BM, Barem 10.0đ và lưu tách biệt theo từng kho đề (R8)")]
+    [Fact(DisplayName = "4. BatchApproveQuestionsCommandHandler chỉ lưu hàng loạt câu hỏi luyện tập và chặn tạo trực tiếp câu hỏi thi thật")]
     public async Task BatchApproveQuestionsCommandHandler_Should_Validate_And_Save_Isolated_Questions()
     {
         await using var db = CreateDbContext();
@@ -236,6 +236,10 @@ public class ContractCompletenessTests
             Name = "Back-End .NET",
             Credits = 3,
             SemesterId = Guid.NewGuid(),
+            HasFollowUp = true,
+            MaxFollowUpQuestions = 2,
+            ExamInputMode = ExamInputMode.VoiceOnly,
+            TranscriptBufferSeconds = 60,
             IsActive = true
         };
         var head = new User
@@ -259,6 +263,15 @@ public class ContractCompletenessTests
         db.Courses.Add(course);
         db.CourseClos.Add(clo);
         db.Users.Add(head);
+        db.CourseQuestionTypes.Add(new CourseQuestionType
+        {
+            Id = Guid.NewGuid(),
+            CourseId = course.Id,
+            Code = "ORAL",
+            Name = "Vấn đáp chuẩn",
+            CreatedBy = head.Id,
+            IsActive = true
+        });
         course.DepartmentHeadUserId = head.Id;
         await db.SaveChangesAsync();
 
@@ -306,10 +319,10 @@ public class ContractCompletenessTests
                     CloId: clo.Id)
             }), CancellationToken.None);
 
-        result.IsSuccess.Should().BeTrue();
-        result.Value.TotalApproved.Should().Be(2);
-        (await db.ExamQuestions.CountAsync()).Should().Be(1);
-        (await db.PracticeQuestions.CountAsync()).Should().Be(1);
+        result.IsSuccess.Should().BeFalse();
+        result.Error.Should().StartWith("FORBIDDEN:");
+        (await db.ExamQuestions.CountAsync()).Should().Be(0);
+        (await db.PracticeQuestions.CountAsync()).Should().Be(0);
     }
 
     [Fact(DisplayName = "5. ExamStructure, OfficialExamSessions, ExamShifts và GetOfficialExamGrade hoạt động đồng bộ")]
@@ -323,6 +336,10 @@ public class ContractCompletenessTests
             Name = "Back-End .NET",
             Credits = 3,
             SemesterId = Guid.NewGuid(),
+            HasFollowUp = true,
+            MaxFollowUpQuestions = 2,
+            ExamInputMode = ExamInputMode.VoiceOnly,
+            TranscriptBufferSeconds = 60,
             IsActive = true
         };
         var head = new User
@@ -383,13 +400,10 @@ public class ContractCompletenessTests
         {
             Id = Guid.NewGuid(),
             CourseId = course.Id,
+            SemesterId = course.SemesterId,
             ExamStructureId = createdStructure.Value.Id,
             Title = "Kỳ thi Cuối kỳ FA26",
             ExamDate = new DateOnly(2026, 11, 15),
-            HasFollowUp = true,
-            MaxFollowUpQuestions = 2,
-            ExamInputMode = ExamInputMode.VoiceOnly,
-            TranscriptBufferSeconds = 60,
             Status = "scheduled"
         };
         var shift = new RealExamSessionShift
@@ -493,6 +507,10 @@ public class ContractCompletenessTests
             Name = "Back-End .NET",
             Credits = 3,
             SemesterId = Guid.NewGuid(),
+            HasFollowUp = true,
+            MaxFollowUpQuestions = 2,
+            ExamInputMode = ExamInputMode.VoiceOnly,
+            TranscriptBufferSeconds = 60,
             IsActive = true
         };
         var lecturer = new User
@@ -545,7 +563,7 @@ public class ContractCompletenessTests
                     "Nội dung câu hỏi",
                     "easy",
                     "Understand",
-                    "exam",
+                    "practice",
                     "manual",
                     new string('M', 60),
                     new List<string> { "Ý 1" },
@@ -1105,6 +1123,10 @@ public class ContractCompletenessTests
             Name = "Back-End .NET",
             Credits = 3,
             SemesterId = Guid.NewGuid(),
+            HasFollowUp = true,
+            MaxFollowUpQuestions = 2,
+            ExamInputMode = ExamInputMode.VoiceOnly,
+            TranscriptBufferSeconds = 60,
             IsActive = true
         };
         course.DepartmentHeadUserId = head.Id;

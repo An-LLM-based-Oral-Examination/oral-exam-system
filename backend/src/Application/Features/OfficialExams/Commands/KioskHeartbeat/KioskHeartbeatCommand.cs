@@ -1,6 +1,8 @@
 using System;
+using System.Collections.Generic;
 using MediatR;
 using OralExamination.Application.Common.Models;
+using OralExamination.Application.Features.OfficialExams.DTOs;
 
 namespace OralExamination.Application.Features.OfficialExams.Commands.KioskHeartbeat;
 
@@ -25,4 +27,14 @@ public sealed record KioskHeartbeatResponse(
     bool IsLocked,
     bool DeviceUnlockRequired,
     bool ShouldTerminateExam,
-    string? Notice);
+    string? Notice,
+    DateTime? ExamDeadlineUtc = null,
+    int RemainingExamSeconds = 0,
+    Guid? ActiveSectionId = null,
+    DateTime? ActiveSectionDeadlineUtc = null,
+    int ActiveSectionRemainingSeconds = 0,
+    IReadOnlyList<KioskSectionStateDto>? SectionStates = null,
+    Guid? ActiveSlotId = null,
+    DateTime? ActiveSlotDeadlineUtc = null,
+    int ActiveSlotRemainingSeconds = 0,
+    IReadOnlyList<KioskSlotStateDto>? SlotStates = null);

@@ -30,26 +30,46 @@ function normalizeTask(value: unknown): DeadLetterQueueTask {
   }
 }
 
+const DLQ_REPLAY_TIMEOUT_MS = 60_000
+
 export const deadLetterQueueService = {
-  async list(status?: string, flowType?: string): Promise<DeadLetterQueueTask[]> {
+  async list(
+    status?: string,
+    flowType?: string,
+    signal?: AbortSignal,
+  ): Promise<DeadLetterQueueTask[]> {
     const params: Record<string, string> = {}
     if (status) params.status = status
     if (flowType && flowType !== 'ALL') params.flowType = flowType
-    const response = await apiClient.get<unknown>('/dlq/tasks', { params })
+    const response = await apiClient.get<unknown>('/dlq/tasks', {
+      params,
+      ...(signal ? { signal } : {}),
+    })
     return asArray(response.data, 'API DLQ không trả về danh sách task.').map(normalizeTask)
   },
 
-  async listForAdmin(status?: string, flowType?: string): Promise<DeadLetterQueueTask[]> {
+  async listForAdmin(
+    status?: string,
+    flowType?: string,
+    signal?: AbortSignal,
+  ): Promise<DeadLetterQueueTask[]> {
     const params: Record<string, string> = {}
     if (status) params.status = status
     if (flowType && flowType !== 'ALL') params.flowType = flowType
-    const response = await apiClient.get<unknown>('/admin/dlq/tasks', { params })
+    const response = await apiClient.get<unknown>('/admin/dlq/tasks', {
+      params,
+      ...(signal ? { signal } : {}),
+    })
     return asArray(response.data, 'API DLQ Admin không trả về danh sách task.').map(normalizeTask)
   },
 
-  async listForExaminationOfficer(status?: string): Promise<DeadLetterQueueTask[]> {
+  async listForExaminationOfficer(
+    status?: string,
+    signal?: AbortSignal,
+  ): Promise<DeadLetterQueueTask[]> {
     const response = await apiClient.get<unknown>('/examination-officer/dlq/tasks', {
       params: status ? { status } : undefined,
+      ...(signal ? { signal } : {}),
     })
     return asArray(response.data, 'API DLQ Khảo thí không trả về danh sách task.').map(
       normalizeTask,
@@ -57,7 +77,11 @@ export const deadLetterQueueService = {
   },
 
   async replay(id: string): Promise<ReplayDeadLetterQueueResponse> {
-    const response = await apiClient.post<unknown>(`/dlq/tasks/${id}/replay`)
+    const response = await apiClient.post<unknown>(
+      `/dlq/tasks/${encodeURIComponent(id)}/replay`,
+      undefined,
+      { timeout: DLQ_REPLAY_TIMEOUT_MS },
+    )
     const record = requireRecord(unwrapPayload(response.data), 'Phản hồi replay DLQ không hợp lệ.')
     return {
       id: requiredString(record, 'id', 'Phản hồi replay thiếu mã task.'),
@@ -68,7 +92,11 @@ export const deadLetterQueueService = {
   },
 
   async replayForAdmin(id: string): Promise<ReplayDeadLetterQueueResponse> {
-    const response = await apiClient.post<unknown>(`/admin/dlq/tasks/${id}/replay`)
+    const response = await apiClient.post<unknown>(
+      `/admin/dlq/tasks/${encodeURIComponent(id)}/replay`,
+      undefined,
+      { timeout: DLQ_REPLAY_TIMEOUT_MS },
+    )
     const record = requireRecord(
       unwrapPayload(response.data),
       'Phản hồi replay DLQ Admin không hợp lệ.',
@@ -82,7 +110,11 @@ export const deadLetterQueueService = {
   },
 
   async replayForExaminationOfficer(id: string): Promise<ReplayDeadLetterQueueResponse> {
-    const response = await apiClient.post<unknown>(`/examination-officer/dlq/tasks/${id}/replay`)
+    const response = await apiClient.post<unknown>(
+      `/examination-officer/dlq/tasks/${encodeURIComponent(id)}/replay`,
+      undefined,
+      { timeout: DLQ_REPLAY_TIMEOUT_MS },
+    )
     const record = requireRecord(
       unwrapPayload(response.data),
       'Phản hồi replay DLQ Khảo thí không hợp lệ.',
@@ -96,9 +128,12 @@ export const deadLetterQueueService = {
   },
 
   async resolve(id: string, resolutionNotes?: string): Promise<ResolveDeadLetterQueueResponse> {
-    const response = await apiClient.post<unknown>(`/dlq/tasks/${id}/resolve`, {
-      resolutionNotes: resolutionNotes?.trim() || undefined,
-    })
+    const response = await apiClient.post<unknown>(
+      `/dlq/tasks/${encodeURIComponent(id)}/resolve`,
+      {
+        resolutionNotes: resolutionNotes?.trim() || undefined,
+      },
+    )
     const record = requireRecord(unwrapPayload(response.data), 'Phản hồi xử lý DLQ không hợp lệ.')
     return {
       id: requiredString(record, 'id', 'Phản hồi xử lý DLQ thiếu mã task.'),
@@ -112,9 +147,12 @@ export const deadLetterQueueService = {
     id: string,
     resolutionNotes?: string,
   ): Promise<ResolveDeadLetterQueueResponse> {
-    const response = await apiClient.post<unknown>(`/admin/dlq/tasks/${id}/resolve`, {
-      resolutionNotes: resolutionNotes?.trim() || undefined,
-    })
+    const response = await apiClient.post<unknown>(
+      `/admin/dlq/tasks/${encodeURIComponent(id)}/resolve`,
+      {
+        resolutionNotes: resolutionNotes?.trim() || undefined,
+      },
+    )
     const record = requireRecord(
       unwrapPayload(response.data),
       'Phản hồi xử lý DLQ Admin không hợp lệ.',
@@ -131,9 +169,12 @@ export const deadLetterQueueService = {
     id: string,
     resolutionNotes?: string,
   ): Promise<ResolveDeadLetterQueueResponse> {
-    const response = await apiClient.post<unknown>(`/examination-officer/dlq/tasks/${id}/resolve`, {
-      resolutionNotes: resolutionNotes?.trim() || undefined,
-    })
+    const response = await apiClient.post<unknown>(
+      `/examination-officer/dlq/tasks/${encodeURIComponent(id)}/resolve`,
+      {
+        resolutionNotes: resolutionNotes?.trim() || undefined,
+      },
+    )
     const record = requireRecord(
       unwrapPayload(response.data),
       'Phản hồi xử lý DLQ Khảo thí không hợp lệ.',

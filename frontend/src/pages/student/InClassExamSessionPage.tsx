@@ -1,4 +1,4 @@
-import { ds } from '@/design/system'
+import { HubConnectionState } from '@microsoft/signalr'
 import { EmptyState } from '@/components/common/EmptyState'
 import { ConfirmDialog } from '@/design/ConfirmDialog'
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -20,7 +20,6 @@ import {
 import { toast } from '@/components/common/toastStore'
 import { QuestionImage } from '@/components/question/QuestionImage'
 import { useAudioRecorder } from '@/hooks/useAudioRecorder'
-import { useSpeechRecognition } from '@/hooks/useSpeechRecognition'
 import { MicrophoneRecoveryBanner } from '@/components/audio/MicrophoneRecoveryBanner'
 import { shouldIgnoreSpaceShortcut } from '@/lib/keyboardShortcuts'
 import { scheduleUi } from '@/lib/scheduleUi'
@@ -30,11 +29,12 @@ import {
   type SttSegmentOutcome,
 } from '@/lib/sttSegments'
 import { isLikelySilentOrInvalidTranscript, looksLikeQuestionEcho } from '@/lib/transcriptGuards'
-import { userMessage } from '@/lib/userMessage'
 import { cn } from '@/lib/utils'
+import { userMessage } from '@/lib/userMessage'
+import { ensureFreshAccessToken } from '@/services/api.client'
 import { inClassShiftService } from '@/services/inClassShift.service'
+import { createInClassShiftHubConnection } from '@/services/signalr.service'
 import {
-  getSpeechRecognitionLangForCourse,
   getTtsVoiceForCourse,
   isSpeechPlaybackCancellation,
   playNaturalSpeech,
@@ -80,26 +80,62 @@ function formatClock(totalSeconds: number) {
   return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`
 }
 
+/** Cao theo nội dung: tối thiểu 4 dòng (~112px), tự giãn tối đa 9 dòng; vượt thì scroll (đồng bộ MF-02). */
 function fitTranscriptTextarea(el: HTMLTextAreaElement | null) {
   if (!el) return
   el.style.height = 'auto'
   const styles = window.getComputedStyle(el)
-  const lineHeight = Number.parseFloat(styles.lineHeight) || 22
+  const lineHeight = Number.parseFloat(styles.lineHeight) || 28
   const paddingY =
     (Number.parseFloat(styles.paddingTop) || 0) + (Number.parseFloat(styles.paddingBottom) || 0)
-  const maxHeight = lineHeight * 3 + paddingY
+  const minHeight = Math.max(112, lineHeight * 4 + paddingY)
+  const maxHeight = lineHeight * 9 + paddingY
   const contentHeight = el.scrollHeight
-  el.style.height = `${Math.min(Math.max(contentHeight, lineHeight + paddingY), maxHeight)}px`
+  el.style.height = `${Math.min(Math.max(contentHeight, minHeight), maxHeight)}px`
   el.style.overflowY = contentHeight > maxHeight + 1 ? 'auto' : 'hidden'
 }
 
-function getErrorMessage(error: unknown) {
-  if (typeof error === 'object' && error !== null && 'detail' in error) {
-    const detail = (error as { detail?: unknown }).detail
-    if (typeof detail === 'string' && detail.trim()) return detail
+const VOCABULARY_HINT_MAX_LENGTH = 160
+
+/** Gợi ý từ vựng cho Server STT: chỉ gửi mã môn + tên môn (tối đa 160 ký tự), tuyệt đối không gửi nội dung đề bài. */
+function buildInClassVocabularyHint(courseCode?: string | null, courseName?: string | null) {
+  const parts = [courseCode?.trim(), courseName?.trim()].filter((part): part is string =>
+    Boolean(part),
+  )
+  return parts.join(' - ').slice(0, VOCABULARY_HINT_MAX_LENGTH).trim()
+}
+
+/** `GET /student/in-class-shifts/{id}` có thể chưa trả `courseName`; giữ tên môn đã biết từ danh sách ca. */
+function keepKnownCourseName(latest: InClassShift, previous: InClassShift | null): InClassShift {
+  if (latest.courseName?.trim() || !previous?.courseName?.trim()) return latest
+  return { ...latest, courseName: previous.courseName }
+}
+
+function getMonotonicNowMs() {
+  if (typeof performance !== 'undefined' && typeof performance.now === 'function') {
+    return performance.now()
   }
-  if (error instanceof Error && error.message) return error.message
-  return 'Không thể xử lý ca thi trên lớp.'
+  return Date.now()
+}
+
+function resolveBootRemainingSeconds(
+  boot: ReturnType<typeof loadInClassExamSession>,
+  fallbackEndsAt: number,
+) {
+  const fromShift = boot?.shift?.myRemainingSeconds
+  if (typeof fromShift === 'number' && Number.isFinite(fromShift) && fromShift >= 0) {
+    return Math.floor(fromShift)
+  }
+  const durationSeconds = Math.max(60, (boot?.shift?.examDurationMinutes || 20) * 60)
+  const wallRemaining = Math.floor((fallbackEndsAt - Date.now()) / 1000)
+  if (!Number.isFinite(wallRemaining) || wallRemaining < 0 || wallRemaining > durationSeconds + 60) {
+    return durationSeconds
+  }
+  return wallRemaining
+}
+
+function getErrorMessage(error: unknown) {
+  return userMessage(error, 'Không thể xử lý ca thi trên lớp.')
 }
 
 function getRecorderErrorMessage(error: unknown) {
@@ -128,15 +164,6 @@ function isParticipationCompleted(status?: string | null) {
 }
 
 const STOP_RECORDING_TIMEOUT_MS = 5_000
-
-function getLatestWebSpeechTranscript(speechNow: {
-  transcript: string
-  getCurrentTranscript?: () => string
-}) {
-  const live =
-    typeof speechNow.getCurrentTranscript === 'function' ? speechNow.getCurrentTranscript() : ''
-  return live.trim() ? live : speechNow.transcript
-}
 
 export function InClassExamSessionPage() {
   const navigate = useNavigate()
@@ -177,9 +204,12 @@ export function InClassExamSessionPage() {
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [reRecording, setReRecording] = useState(false)
   const [recordingSeconds, setRecordingSeconds] = useState(0)
-  const [secondsLeft, setSecondsLeft] = useState(() =>
-    Math.max(0, Math.floor((examEndsAt - Date.now()) / 1000)),
-  )
+  const initialRemainingSeconds = resolveBootRemainingSeconds(matchingBoot, examEndsAt)
+  const clockAnchorRef = useRef<{ remainingSeconds: number; perfMs: number }>({
+    remainingSeconds: initialRemainingSeconds,
+    perfMs: getMonotonicNowMs(),
+  })
+  const [secondsLeft, setSecondsLeft] = useState(() => initialRemainingSeconds)
   const [answerError, setAnswerError] = useState('')
   const [segmentWarning, setSegmentWarning] = useState('')
   const [remoteCloseWarning, setRemoteCloseWarning] = useState<{
@@ -189,7 +219,6 @@ export function InClassExamSessionPage() {
   } | null>(null)
   const [isTranscribing, setIsTranscribing] = useState(false)
   const [isStartingRecording, setIsStartingRecording] = useState(false)
-  const [speechFallbackActive, setSpeechFallbackActive] = useState(false)
   const segmentPromisesRef = useRef<Array<Promise<SttSegmentOutcome>>>([])
   const lastSegmentBlobRef = useRef<Blob | null>(null)
   const vocabularyHintRef = useRef('')
@@ -198,10 +227,6 @@ export function InClassExamSessionPage() {
   const stopTranscribePromiseRef = useRef<Promise<boolean> | null>(null)
   const recorderStartAttemptRef = useRef(0)
   const recordingGenerationRef = useRef(0)
-  const webSpeechActiveRef = useRef(false)
-  const webSpeechFlushedRef = useRef(false)
-  const webSpeechActiveTurnKeyRef = useRef('')
-  const manualEditSeqRef = useRef(0)
   const isMountedRef = useRef(true)
   const remoteCloseHandledRef = useRef(false)
   const handleRecorderSegment = useCallback((segmentBlob: Blob) => {
@@ -233,16 +258,13 @@ export function InClassExamSessionPage() {
       segmentPromisesRef.current.push(segmentPromise)
     }
   }, [])
-  const speech = useSpeechRecognition()
   const recorder = useAudioRecorder({ segmentDurationMs: 20_000, onSegment: handleRecorderSegment })
   const transcriptAreaRef = useRef<HTMLTextAreaElement | null>(null)
   const settingsRef = useRef<HTMLDivElement | null>(null)
   const endedRef = useRef(false)
   const shiftRef = useRef(shift)
   const startedAtRef = useRef(startedAt)
-  const speechRef = useRef(speech)
   const recorderRef = useRef(recorder)
-  const useRecorderFallbackRef = useRef(!speech.isSupported)
   const draftsRef = useRef(drafts)
   const submittedRef = useRef(submitted)
   const questionsRef = useRef(questions)
@@ -256,7 +278,6 @@ export function InClassExamSessionPage() {
       isMountedRef.current = false
       recorderStartAttemptRef.current += 1
       recordingGenerationRef.current += 1
-      webSpeechActiveRef.current = false
     }
   }, [])
 
@@ -278,8 +299,8 @@ export function InClassExamSessionPage() {
       ? currentTurn.followUpPrompt
       : question?.content || question?.title || ''
   const isUrgent = secondsLeft <= 60
-  const useRecorderFallback = !speech.isSupported || speechFallbackActive
-  const isRecordingNow = useRecorderFallback ? recorder.isRecording : speech.isListening
+  // MF-05 đồng bộ MF-01/02/04: MediaRecorder phân đoạn 20s → POST /api/v1/speech/stt là nguồn STT duy nhất trên mọi trình duyệt.
+  const isRecordingNow = recorder.isRecording
   const isInteractionLocked = isRecordingNow || isStartingRecording || isTranscribing || busy
   const hasTranscript = Boolean(draft.trim()) || Boolean(turnKey && submitted[turnKey])
   const showTranscript = !isRecordingNow && hasTranscript
@@ -312,16 +333,22 @@ export function InClassExamSessionPage() {
 
   useEffect(() => {
     if (!shift || hydrating) return
-    const tick = () => setSecondsLeft(Math.max(0, Math.floor((examEndsAt - Date.now()) / 1000)))
+    const tick = () => {
+      const anchor = clockAnchorRef.current
+      const elapsedSeconds = Math.max(
+        0,
+        Math.floor((getMonotonicNowMs() - anchor.perfMs) / 1000),
+      )
+      setSecondsLeft(Math.max(0, anchor.remainingSeconds - elapsedSeconds))
+    }
     tick()
     const timer = window.setInterval(tick, 1000)
     return () => window.clearInterval(timer)
   }, [examEndsAt, hydrating, shift])
 
   useEffect(() => {
-    if (!showTranscript) return
     fitTranscriptTextarea(transcriptAreaRef.current)
-  }, [showTranscript, draft, turnKey])
+  }, [draft, turnKey])
 
   const stopReadingQuestion = useCallback(() => {
     readingGenerationRef.current += 1
@@ -334,15 +361,20 @@ export function InClassExamSessionPage() {
       if (!shift || !text.trim()) return
       const generation = ++readingGenerationRef.current
       setIsReadingQuestion(true)
-      setAnswerError('')
-      void playNaturalSpeech(text, getTtsVoiceForCourse(shift.courseCode, shift.className, text))
+      void playNaturalSpeech(
+        text,
+        getTtsVoiceForCourse(shift.courseCode, shift.courseName, text),
+        0.96,
+      )
         .catch((error: unknown) => {
           const isCancelled =
             typeof isSpeechPlaybackCancellation === 'function'
               ? isSpeechPlaybackCancellation(error)
               : error instanceof Error && error.name === 'AbortError'
           if (generation === readingGenerationRef.current && !isCancelled) {
-            setAnswerError(userMessage(error, 'Không đọc được câu hỏi trên trình duyệt này.'))
+            toast.warning(
+              'Không thể phát giọng đọc câu hỏi lúc này. Bạn vẫn có thể đọc đề trực tiếp trên màn hình.',
+            )
           }
         })
         .finally(() => {
@@ -352,25 +384,9 @@ export function InClassExamSessionPage() {
     [shift],
   )
 
-  const getActiveTurnKey = useCallback(() => {
-    const currentQuestion = questionsRef.current[questionIndexRef.current]
-    if (!currentQuestion) return ''
-    const turn = followUpTurnsRef.current[currentQuestion.questionId]
-    return getTurnKey(currentQuestion.questionId, turn?.followUpIndex ?? 0)
-  }, [])
-
   const collectPendingAnswers = useCallback(() => {
     const pendingDrafts = { ...draftsRef.current }
-    const speechNow = speechRef.current
     const currentQuestion = questionsRef.current[questionIndexRef.current]
-    if (!useRecorderFallbackRef.current && speechNow.isListening && currentQuestion) {
-      const liveTranscript = getLatestWebSpeechTranscript(speechNow)
-      if (liveTranscript.trim()) {
-        const turn = followUpTurnsRef.current[currentQuestion.questionId]
-        const key = getTurnKey(currentQuestion.questionId, turn?.followUpIndex ?? 0)
-        pendingDrafts[key] = liveTranscript
-      }
-    }
     draftsRef.current = pendingDrafts
 
     const pendingMainAnswers: PendingAnswer[] = questionsRef.current
@@ -409,16 +425,6 @@ export function InClassExamSessionPage() {
   const persistDrafts = useCallback(() => {
     if (!shift || endedRef.current) return
     const pendingDrafts = { ...draftsRef.current }
-    const speechNow = speechRef.current
-    const currentQuestion = questionsRef.current[questionIndexRef.current]
-    if (!useRecorderFallbackRef.current && speechNow.isListening && currentQuestion) {
-      const liveTranscript = getLatestWebSpeechTranscript(speechNow)
-      if (liveTranscript.trim()) {
-        const turn = followUpTurnsRef.current[currentQuestion.questionId]
-        const key = getTurnKey(currentQuestion.questionId, turn?.followUpIndex ?? 0)
-        pendingDrafts[key] = liveTranscript
-      }
-    }
     saveInClassExamDrafts(shift.id, {
       drafts: pendingDrafts,
       submittedKeys: submittedRef.current,
@@ -435,7 +441,7 @@ export function InClassExamSessionPage() {
 
   const transcribeAudioWithSegments = useCallback(
     async (
-      tailBlob: Blob,
+      stoppedBlob: Blob,
       vocabularyHint?: string,
     ): Promise<{ speech: SpeechTranscriptionResponse; failedChunkCount: number }> => {
       const segmentGeneration = recordingGenerationRef.current
@@ -444,13 +450,17 @@ export function InClassExamSessionPage() {
       segmentPromisesRef.current = []
       lastSegmentBlobRef.current = null
 
-      const uploadBlob = tailBlob.size >= 1_024 ? tailBlob : (fallbackSegmentBlob ?? tailBlob)
+      // Tôn trọng giá trị null từ getLastTailBlob() khi đã có phân đoạn 20s (bấm Dừng ngay sau mốc cắt):
+      // khi đó stopRecording() trả lại phân đoạn cuối đã gửi qua onSegment, nên tuyệt đối không bóc băng lần 2.
+      const getLastTailBlob = recorderRef.current.getLastTailBlob
+      const tailBlob = getLastTailBlob ? getLastTailBlob() : stoppedBlob
+      const uploadBlob = stoppedBlob.size >= 1_024 ? stoppedBlob : (fallbackSegmentBlob ?? stoppedBlob)
       let preFailedCount = 0
       let firstSegmentErrorDetail: string | undefined
 
       if (preTranscribedPromises.length > 0) {
         const tailPromise: Promise<SttSegmentOutcome> =
-          tailBlob.size >= 2_048
+          tailBlob && tailBlob.size >= 2_048
             ? transcribeSpeech(tailBlob, { vocabularyHint }).then(
                 (result): SttSegmentOutcome => ({
                   transcript: result.transcript,
@@ -665,82 +675,43 @@ export function InClassExamSessionPage() {
     return task
   }, [transcribeAudioWithSegments])
 
-  const startWebSpeechListening = useCallback(
-    (lang: string) => {
-      webSpeechFlushedRef.current = false
-      webSpeechActiveRef.current = true
-      webSpeechActiveTurnKeyRef.current = getActiveTurnKey()
-      speechRef.current.startListening(lang)
-    },
-    [getActiveTurnKey],
-  )
-
-  const stopWebSpeechAndCommit = useCallback(() => {
-    const speechNow = speechRef.current
-    const activeKey = webSpeechActiveTurnKeyRef.current || getActiveTurnKey()
-    const liveTranscript = getLatestWebSpeechTranscript(speechNow)
-    if (!useRecorderFallbackRef.current && activeKey && liveTranscript.trim()) {
-      const nextDrafts = { ...draftsRef.current, [activeKey]: liveTranscript }
-      draftsRef.current = nextDrafts
-      setDrafts(nextDrafts)
-    }
-    const wasActive = speechNow.isListening || webSpeechActiveRef.current
-    webSpeechFlushedRef.current = true
-    webSpeechActiveRef.current = false
-    webSpeechActiveTurnKeyRef.current = ''
-    if (wasActive) {
-      speechNow.stopListening()
-    }
-    speechNow.resetTranscript()
-  }, [getActiveTurnKey])
-
   const cancelActiveRecorder = useCallback(() => {
     recorderStartAttemptRef.current += 1
     recordingGenerationRef.current += 1
     if (recorderRef.current.isRecording) {
       recorderRef.current.cancelRecording()
     }
-    if (!useRecorderFallbackRef.current) {
-      webSpeechFlushedRef.current = true
-      webSpeechActiveTurnKeyRef.current = ''
-      if (speechRef.current.isListening || webSpeechActiveRef.current) {
-        webSpeechActiveRef.current = false
-        speechRef.current.stopListening()
-      }
-      speechRef.current.resetTranscript()
-    }
     segmentPromisesRef.current = []
     lastSegmentBlobRef.current = null
     setIsStartingRecording(false)
   }, [])
 
+  /** Dừng bản ghi đang chạy (hoặc chờ lượt bóc băng đang bay) trước khi gom bài nộp; lỗi STT không chặn nộp bài. */
+  const settleActiveRecordingBeforeSubmit = useCallback(async () => {
+    if (stopTranscribePromiseRef.current) {
+      try {
+        await stopTranscribePromiseRef.current
+      } catch {
+        // Không chặn nộp bài khi bóc băng cuối ca gặp lỗi; bản nháp đã có vẫn được gửi.
+      }
+      return
+    }
+    if (recorderRef.current.isRecording) {
+      try {
+        await stopAndTranscribeFallback()
+      } catch {
+        // Không chặn nộp bài khi bóc băng cuối ca gặp lỗi; bản nháp đã có vẫn được gửi.
+      }
+      return
+    }
+    cancelActiveRecorder()
+  }, [cancelActiveRecorder, stopAndTranscribeFallback])
+
   const submitExamForGrading = useCallback(async () => {
     const activeShift = shiftRef.current
     if (!activeShift) return false
     stopReadingQuestion()
-    const speechNow = speechRef.current
-    if (useRecorderFallbackRef.current) {
-      if (stopTranscribePromiseRef.current) {
-        try {
-          await stopTranscribePromiseRef.current
-        } catch {
-          // Không chặn nộp bài khi hết giờ nếu bóc băng cuối ca gặp lỗi.
-        }
-      } else if (recorderRef.current.isRecording) {
-        try {
-          await stopAndTranscribeFallback()
-        } catch {
-          // Không chặn nộp bài khi hết giờ nếu bóc băng cuối ca gặp lỗi.
-        }
-      } else {
-        cancelActiveRecorder()
-      }
-    } else if (speechNow.isListening || webSpeechActiveRef.current) {
-      stopWebSpeechAndCommit()
-    } else {
-      webSpeechActiveTurnKeyRef.current = ''
-      speechNow.resetTranscript()
-    }
+    await settleActiveRecordingBeforeSubmit()
     const answers = collectPendingAnswers()
     for (const item of answers) {
       try {
@@ -783,13 +754,7 @@ export function InClassExamSessionPage() {
       setAnswerError(getErrorMessage(finishError))
       return false
     }
-  }, [
-    cancelActiveRecorder,
-    collectPendingAnswers,
-    stopAndTranscribeFallback,
-    stopReadingQuestion,
-    stopWebSpeechAndCommit,
-  ])
+  }, [collectPendingAnswers, settleActiveRecordingBeforeSubmit, stopReadingQuestion])
 
   const flushPendingDraftsBestEffort = useCallback(
     async (
@@ -820,29 +785,7 @@ export function InClassExamSessionPage() {
       }
 
       stopReadingQuestion()
-      const speechNow = speechRef.current
-      if (useRecorderFallbackRef.current) {
-        if (stopTranscribePromiseRef.current) {
-          try {
-            await stopTranscribePromiseRef.current
-          } catch {
-            // Giữ các bản nháp còn lại nếu quá trình dừng ghi âm gặp lỗi.
-          }
-        } else if (recorderRef.current.isRecording) {
-          try {
-            await stopAndTranscribeFallback()
-          } catch {
-            // Giữ các bản nháp còn lại nếu quá trình dừng ghi âm gặp lỗi.
-          }
-        } else {
-          cancelActiveRecorder()
-        }
-      } else if (speechNow.isListening || webSpeechActiveRef.current) {
-        stopWebSpeechAndCommit()
-      } else {
-        webSpeechActiveTurnKeyRef.current = ''
-        speechNow.resetTranscript()
-      }
+      await settleActiveRecordingBeforeSubmit()
 
       const pending = collectPendingAnswers()
       if (pending.length === 0) {
@@ -900,25 +843,20 @@ export function InClassExamSessionPage() {
       }
       return { unsubmitted, lastError }
     },
-    [
-      cancelActiveRecorder,
-      collectPendingAnswers,
-      stopAndTranscribeFallback,
-      stopReadingQuestion,
-      stopWebSpeechAndCommit,
-    ],
+    [collectPendingAnswers, settleActiveRecordingBeforeSubmit, stopReadingQuestion],
   )
 
   const syncSessionFromServer = useCallback(async () => {
     if (!targetShiftId || endedRef.current) return
     try {
-      const [latestShift, resumeRes, mySubmissions] = await Promise.all([
+      const [fetchedShift, resumeRes, mySubmissions] = await Promise.all([
         inClassShiftService.getStudentShift(targetShiftId),
         inClassShiftService.resumeStudentShift(targetShiftId),
         inClassShiftService.listStudentResults(targetShiftId).catch(() => []),
       ])
       if (endedRef.current) return
       setIsOffline(false)
+      const latestShift = keepKnownCourseName(fetchedShift, shiftRef.current)
 
       if (
         resumeRes.timedOut ||
@@ -978,9 +916,20 @@ export function InClassExamSessionPage() {
 
       const joinedMs = Date.parse(resumeRes.joinedAt)
       const endsMs = Date.parse(resumeRes.examEndsAt)
-      const resolvedEndsAt = Number.isFinite(endsMs)
-        ? endsMs
-        : Date.now() + Math.max(0, resumeRes.remainingSeconds) * 1000
+      const hasServerRemaining =
+        typeof resumeRes.remainingSeconds === 'number' &&
+        Number.isFinite(resumeRes.remainingSeconds) &&
+        resumeRes.remainingSeconds >= 0
+      const resolvedRemainingSeconds = hasServerRemaining
+        ? Math.floor(resumeRes.remainingSeconds)
+        : Number.isFinite(endsMs)
+          ? Math.max(0, Math.floor((endsMs - Date.now()) / 1000))
+          : Math.max(60, (latestShift.examDurationMinutes || 20) * 60)
+      const resolvedEndsAt = hasServerRemaining
+        ? Date.now() + resolvedRemainingSeconds * 1000
+        : Number.isFinite(endsMs)
+          ? endsMs
+          : Date.now() + resolvedRemainingSeconds * 1000
       const resolvedStartedAt = Number.isFinite(joinedMs) ? joinedMs : startedAtRef.current
 
       const nextSubmitted: Record<string, boolean> = { ...submittedRef.current }
@@ -1053,8 +1002,12 @@ export function InClassExamSessionPage() {
         )
       }
       setStartedAt(resolvedStartedAt)
+      clockAnchorRef.current = {
+        remainingSeconds: resolvedRemainingSeconds,
+        perfMs: getMonotonicNowMs(),
+      }
       setExamEndsAt(resolvedEndsAt)
-      setSecondsLeft(Math.max(0, Math.floor((resolvedEndsAt - Date.now()) / 1000)))
+      setSecondsLeft(resolvedRemainingSeconds)
       setSubmitted(nextSubmitted)
       if (Object.keys(reconstructedFollowUps).length > 0) {
         setFollowUpTurns((current) => {
@@ -1151,9 +1104,7 @@ export function InClassExamSessionPage() {
   useEffect(() => {
     shiftRef.current = shift
     startedAtRef.current = startedAt
-    speechRef.current = speech
     recorderRef.current = recorder
-    useRecorderFallbackRef.current = useRecorderFallback
     draftsRef.current = drafts
     submittedRef.current = submitted
     questionsRef.current = questions
@@ -1162,20 +1113,8 @@ export function InClassExamSessionPage() {
     endExamRef.current = endExam
     submitExamForGradingRef.current = submitExamForGrading
     persistDraftsRef.current = persistDrafts
-    vocabularyHintRef.current = [shift?.courseCode, shift?.className, question?.title, activePromptText]
-      .filter((item): item is string => Boolean(item && item.trim()))
-      .join(' - ')
-      .slice(0, 320)
+    vocabularyHintRef.current = buildInClassVocabularyHint(shift?.courseCode, shift?.courseName)
   })
-
-  useEffect(() => {
-    if (!speech.isSupported) return
-    if (speech.error !== 'network' && speech.error !== 'service-not-allowed') return
-    const timer = window.setTimeout(() => {
-      setSpeechFallbackActive(true)
-    }, 0)
-    return () => window.clearTimeout(timer)
-  }, [speech.error, speech.isSupported])
 
   const shiftId = shift?.id
 
@@ -1261,6 +1200,21 @@ export function InClassExamSessionPage() {
   useEffect(() => {
     if (!shiftId) return
     let cancelled = false
+    let reconnectTimer: number | null = null
+    const rawHubUrl = import.meta.env.VITE_IN_CLASS_SIGNALR_HUB_URL || '/hubs/in-class-shift'
+    const hubUrl =
+      rawHubUrl.startsWith('/') &&
+      typeof window !== 'undefined' &&
+      window.location?.origin &&
+      window.location.origin !== 'null'
+        ? `${window.location.origin}${rawHubUrl}`
+        : rawHubUrl
+    let connection: ReturnType<typeof createInClassShiftHubConnection> | null = null
+    try {
+      connection = createInClassShiftHubConnection(hubUrl, () => ensureFreshAccessToken(90))
+    } catch {
+      connection = null
+    }
     const watch = async () => {
       if (remoteCloseHandledRef.current || endedRef.current) return
       try {
@@ -1311,11 +1265,83 @@ export function InClassExamSessionPage() {
         // Giữ phòng làm bài nếu lần kiểm tra trạng thái bị lỗi mạng.
       }
     }
-    const timer = window.setInterval(() => void watch(), 3000)
+
+    const startConnection = async () => {
+      if (!connection || cancelled || remoteCloseHandledRef.current || endedRef.current) return
+      const token = await ensureFreshAccessToken(90).catch(() => null)
+      if (cancelled || !token) return
+      try {
+        await connection.start()
+        if (cancelled) return
+        await Promise.resolve(connection.invoke('JoinShift', shiftId)).catch(() => undefined)
+      } catch {
+        // Fallback polling 3s sẽ tự chạy khi hub chưa kết nối được.
+      }
+    }
+
+    const handleRemoteStateEvent = () => {
+      void watch()
+    }
+    if (connection) {
+      connection.on('InClassShiftGradesFinalized', handleRemoteStateEvent)
+      connection.on('InClassShiftClosed', handleRemoteStateEvent)
+      connection.on('ShiftClosed', handleRemoteStateEvent)
+      connection.onreconnected(() => {
+        if (cancelled || !connection) return
+        void Promise.resolve(connection.invoke('JoinShift', shiftId))
+          .then(() => watch())
+          .catch(() => undefined)
+      })
+      connection.onclose?.(() => {
+        if (cancelled || remoteCloseHandledRef.current || endedRef.current) return
+        if (reconnectTimer !== null) {
+          window.clearTimeout(reconnectTimer)
+        }
+        reconnectTimer = window.setTimeout(() => {
+          reconnectTimer = null
+          void startConnection()
+        }, 5000)
+      })
+    }
+
+    const onSessionExpired = () => {
+      cancelled = true
+      window.clearInterval(timer)
+      if (reconnectTimer !== null) {
+        window.clearTimeout(reconnectTimer)
+        reconnectTimer = null
+      }
+      if (connection) {
+        void Promise.resolve(connection.stop()).catch(() => undefined)
+      }
+    }
+    window.addEventListener('auth:session-expired', onSessionExpired)
+
+    void startConnection()
+    const timer = window.setInterval(() => {
+      if (!connection || connection.state !== HubConnectionState.Connected) {
+        void watch()
+      }
+    }, 3000)
     void watch()
     return () => {
       cancelled = true
+      window.removeEventListener('auth:session-expired', onSessionExpired)
       window.clearInterval(timer)
+      if (reconnectTimer !== null) {
+        window.clearTimeout(reconnectTimer)
+        reconnectTimer = null
+      }
+      if (connection) {
+        connection.off('InClassShiftGradesFinalized', handleRemoteStateEvent)
+        connection.off('InClassShiftClosed', handleRemoteStateEvent)
+        connection.off('ShiftClosed', handleRemoteStateEvent)
+        void Promise.resolve(connection.invoke('LeaveShift', shiftId))
+          .catch(() => undefined)
+          .finally(() => {
+            void Promise.resolve(connection?.stop()).catch(() => undefined)
+          })
+      }
     }
   }, [flushPendingDraftsBestEffort, leaveWithMessage, shiftId])
 
@@ -1334,61 +1360,6 @@ export function InClassExamSessionPage() {
       setRecordingSeconds(0)
     }
   }, [isRecordingNow])
-
-  useEffect(() => {
-    if (useRecorderFallback || !speech.isListening || !turnKey) return
-    const latestTranscript = speech.transcript
-    if (!latestTranscript.trim()) return
-    const targetKey = webSpeechActiveTurnKeyRef.current || turnKey
-    const editSeq = manualEditSeqRef.current
-    const timer = window.setTimeout(() => {
-      if (manualEditSeqRef.current !== editSeq) return
-      draftsRef.current = { ...draftsRef.current, [targetKey]: latestTranscript }
-      setDrafts((current) => ({ ...current, [targetKey]: latestTranscript }))
-    }, 0)
-    return () => window.clearTimeout(timer)
-  }, [speech.isListening, speech.transcript, turnKey, useRecorderFallback])
-
-  const wasListeningRef = useRef(false)
-  useEffect(() => {
-    if (useRecorderFallback) {
-      wasListeningRef.current = false
-      return
-    }
-    const shouldExitReRecording = wasListeningRef.current && !speech.isListening
-    wasListeningRef.current = speech.isListening
-    if (!shouldExitReRecording) return
-
-    webSpeechActiveRef.current = false
-    const speechNow = speechRef.current
-    const latestTranscript = getLatestWebSpeechTranscript(speechNow)
-    const targetKey = webSpeechActiveTurnKeyRef.current || getActiveTurnKey()
-    const shouldFlushFinalTranscript =
-      !webSpeechFlushedRef.current && Boolean(targetKey) && Boolean(latestTranscript.trim())
-    if (shouldFlushFinalTranscript) {
-      draftsRef.current = { ...draftsRef.current, [targetKey]: latestTranscript }
-    }
-    webSpeechFlushedRef.current = true
-    webSpeechActiveTurnKeyRef.current = ''
-    speechNow.resetTranscript()
-
-    const editSeq = manualEditSeqRef.current
-    const timer = window.setTimeout(() => {
-      if (shouldFlushFinalTranscript && manualEditSeqRef.current === editSeq) {
-        setDrafts((current) => ({ ...current, [targetKey]: latestTranscript }))
-      }
-      setReRecording(false)
-    }, 0)
-    return () => window.clearTimeout(timer)
-  }, [getActiveTurnKey, speech.isListening, useRecorderFallback])
-
-  useEffect(() => {
-    if (useRecorderFallbackRef.current) return
-    if (!speechRef.current.isListening && !webSpeechActiveRef.current) {
-      webSpeechActiveTurnKeyRef.current = ''
-      speechRef.current.resetTranscript()
-    }
-  }, [turnKey])
 
   useEffect(() => {
     if (!question || !autoRead) return
@@ -1424,29 +1395,18 @@ export function InClassExamSessionPage() {
       event.preventDefault()
       if (busy || isStartingRecording || isTranscribing || !question || submitted[turnKey]) return
       if (isRecordingNow) {
-        if (useRecorderFallback) {
-          void stopAndTranscribeFallback()
-        } else {
-          stopWebSpeechAndCommit()
-        }
+        void stopAndTranscribeFallback()
         return
       }
       if (!showFirstMic && hasTranscript && !reRecording) {
         setReRecording(true)
         return
       }
-      if (useRecorderFallback) {
-        void startRecorderFallback()
-        return
-      }
-      startWebSpeechListening(
-        getSpeechRecognitionLangForCourse(shift.courseCode, shift.className, activePromptText),
-      )
+      void startRecorderFallback()
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [
-    activePromptText,
     blocker.state,
     busy,
     confirmSubmit,
@@ -1461,12 +1421,9 @@ export function InClassExamSessionPage() {
     shift,
     showFirstMic,
     startRecorderFallback,
-    startWebSpeechListening,
     stopAndTranscribeFallback,
-    stopWebSpeechAndCommit,
     submitted,
     turnKey,
-    useRecorderFallback,
   ])
 
   const toggleReadQuestion = () => {
@@ -1482,21 +1439,11 @@ export function InClassExamSessionPage() {
     if (!shift || !question || submitted[turnKey] || busy || isStartingRecording || isTranscribing) return
     setAnswerError('')
     setSegmentWarning('')
-    if (useRecorderFallback) {
-      if (recorder.isRecording) {
-        void stopAndTranscribeFallback()
-      } else {
-        void startRecorderFallback()
-      }
-      return
+    if (recorder.isRecording) {
+      void stopAndTranscribeFallback()
+    } else {
+      void startRecorderFallback()
     }
-    if (speech.isListening) {
-      stopWebSpeechAndCommit()
-      return
-    }
-    startWebSpeechListening(
-      getSpeechRecognitionLangForCourse(shift.courseCode, shift.className, activePromptText),
-    )
   }
 
   const beginReRecord = () => {
@@ -1515,15 +1462,9 @@ export function InClassExamSessionPage() {
 
   const submitCurrent = async (): Promise<'DONE' | 'FOLLOW_UP_READY' | 'FAILED'> => {
     if (!shift || !question || submitted[turnKey]) return 'DONE'
-    const transcript = (drafts[turnKey] ?? '').trim()
+    cancelActiveRecorder()
+    const transcript = (draftsRef.current[turnKey] ?? drafts[turnKey] ?? '').trim()
     if (!transcript) return 'FAILED'
-    if (useRecorderFallback) {
-      cancelActiveRecorder()
-    } else if (speech.isListening || webSpeechActiveRef.current) {
-      stopWebSpeechAndCommit()
-    } else {
-      speech.resetTranscript()
-    }
     setBusy(true)
     setAnswerError('')
     try {
@@ -1555,10 +1496,6 @@ export function InClassExamSessionPage() {
           const nextFu = await inClassShiftService.requestNextFollowUp(shift.id, response.submissionId)
           if (nextFu.hasMoreFollowUp && nextFu.followUpPrompt) {
             recordingGenerationRef.current += 1
-            webSpeechActiveTurnKeyRef.current = ''
-            if (!useRecorderFallbackRef.current) {
-              speechRef.current.resetTranscript()
-            }
             setFollowUpTurns((current) => ({
               ...current,
               [question.questionId]: {
@@ -1571,8 +1508,14 @@ export function InClassExamSessionPage() {
             setSegmentWarning('')
             return 'FOLLOW_UP_READY'
           }
-        } catch {
-          // Nếu không sinh được câu hỏi phụ tiếp theo, cho phép chuyển câu bình thường
+        } catch (followUpError) {
+          const message = getErrorMessage(followUpError)
+          setAnswerError(
+            `Đã lưu câu trả lời chính, nhưng tạm chưa tải được câu hỏi phụ: ${message}`,
+          )
+          toast.warning(
+            'Đã lưu câu trả lời chính, nhưng tạm không tải được câu hỏi phụ do lỗi kết nối.',
+          )
         }
       }
 
@@ -1616,6 +1559,12 @@ export function InClassExamSessionPage() {
       unanswered > 0 ? `Bạn còn ${unanswered} câu chính chưa trả lời.` : '',
       unansweredFollowUp ? 'Bạn chưa trả lời câu hỏi phụ hiện tại.' : '',
     ].filter(Boolean)
+  // `Nộp bài` chỉ nổi chính ở câu cuối hoặc khi đã trả lời hết câu chính và không còn câu phụ chờ xử lý;
+  // ngược lại `Câu tiếp` / `Câu hỏi phụ` là hành động chính để sinh viên không bấm nộp sớm.
+  const isSubmitPrimary =
+    (isLast || (questions.length > 0 && unanswered === 0)) &&
+    !unansweredFollowUp &&
+    !shouldRequestFollowUp
   const finish = () => {
     setConfirmSubmit(false)
     if (isInteractionLocked || endedRef.current || secondsLeft <= 0) return
@@ -1848,15 +1797,24 @@ export function InClassExamSessionPage() {
                       {isRecordingNow ? formatClock(recordingSeconds) : 'Ghi âm'}
                     </span>
                   </button>
-                  <p className="text-center text-sm font-bold text-[#0F2854]">
-                    {isTranscribing
-                      ? 'Đang nhận diện giọng nói...'
-                      : isRecordingNow
+                  {isTranscribing ? (
+                    <p
+                      role="status"
+                      aria-live="polite"
+                      className="flex items-center justify-center gap-2 text-center text-sm font-bold text-[#1C4D8D]"
+                    >
+                      <LoaderCircle className="size-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />
+                      <span>Đang nhận diện giọng nói...</span>
+                    </p>
+                  ) : (
+                    <p className="text-center text-sm font-bold text-[#0F2854]">
+                      {isRecordingNow
                         ? 'Nhấn để dừng ghi âm'
                         : currentTurn.followUpIndex > 0
                           ? `Nhấn để ghi âm câu trả lời phụ #${currentTurn.followUpIndex}`
                           : 'Nhấn để bắt đầu ghi âm'}
-                  </p>
+                    </p>
+                  )}
                   {!isRecordingNow && !isTranscribing && (
                     <p className="text-center text-xs leading-relaxed text-[#1E3A5F]">
                       Nhấn nút hoặc phím{' '}
@@ -1867,122 +1825,114 @@ export function InClassExamSessionPage() {
                 </div>
               )}
 
-              {(showTranscript || reRecording || useRecorderFallback) && (
-                <div className="flex flex-col gap-2">
-                  <label htmlFor="in-class-transcript" className="text-sm font-semibold text-[#0F2854]">
-                    {currentTurn.followUpIndex > 0
-                      ? `Nội dung câu trả lời phụ #${currentTurn.followUpIndex}`
-                      : 'Nội dung trả lời để kiểm tra và chỉnh sửa'}
-                  </label>
-                  <p className="text-xs leading-relaxed text-[#1E3A5F]">
-                    Nội dung chỉnh sửa được lưu khi chuyển câu hoặc nộp bài.
-                  </p>
-                  {isTranscribing && (
-                    <div
-                      role="status"
-                      aria-live="polite"
-                      className="flex items-center gap-2 text-xs font-semibold text-[#1C4D8D]"
-                    >
-                      <LoaderCircle className="size-4 animate-spin motion-reduce:animate-none" />
-                      <span>Đang nhận diện giọng nói...</span>
-                    </div>
-                  )}
-                  {(showTranscript || reRecording || useRecorderFallback) && (
-                    <textarea
-                      id="in-class-transcript"
-                      ref={transcriptAreaRef}
-                      data-transcript-fit
+              <div className="flex flex-col gap-2">
+                <label htmlFor="in-class-transcript" className="text-sm font-semibold text-[#0F2854]">
+                  {currentTurn.followUpIndex > 0
+                    ? `Nội dung câu trả lời phụ #${currentTurn.followUpIndex}`
+                    : 'Nội dung trả lời để kiểm tra và chỉnh sửa'}
+                </label>
+                <p className="text-xs leading-relaxed text-[#1E3A5F]">
+                  Nội dung chỉnh sửa được lưu khi chuyển câu hoặc nộp bài.
+                </p>
+                <textarea
+                  id="in-class-transcript"
+                  ref={transcriptAreaRef}
+                  data-transcript-fit
+                  data-space-ignore="true"
+                  rows={4}
+                  value={draft}
+                  disabled={
+                    isRecordingNow ||
+                    isStartingRecording ||
+                    isTranscribing ||
+                    submitted[turnKey] ||
+                    busy ||
+                    secondsLeft <= 0 ||
+                    reRecording
+                  }
+                  onChange={(event) => {
+                    fitTranscriptTextarea(event.currentTarget)
+                    const nextValue = event.target.value
+                    const nextDrafts = { ...draftsRef.current, [turnKey]: nextValue }
+                    draftsRef.current = nextDrafts
+                    setDrafts(nextDrafts)
+                  }}
+                  className="min-h-[112px] w-full resize-y rounded-2xl border border-[#4988C4] bg-white px-4 py-3 text-[15px] leading-7 font-medium text-[#0F2854] outline-none focus:ring-2 focus:ring-[#4988C4]/30 disabled:opacity-60"
+                />
+
+                {showTranscript &&
+                  !reRecording &&
+                  !submitted[turnKey] &&
+                  secondsLeft > 0 && (
+                    <button
+                      type="button"
                       data-space-ignore="true"
-                      rows={1}
-                      value={draft}
-                      disabled={
-                        isRecordingNow ||
-                        isStartingRecording ||
-                        isTranscribing ||
-                        submitted[turnKey] ||
-                        busy ||
-                        secondsLeft <= 0 ||
-                        reRecording
-                      }
-                      onChange={(event) => {
-                        fitTranscriptTextarea(event.currentTarget)
-                        const nextValue = event.target.value
-                        manualEditSeqRef.current += 1
-                        const nextDrafts = { ...draftsRef.current, [turnKey]: nextValue }
-                        draftsRef.current = nextDrafts
-                        setDrafts(nextDrafts)
-                      }}
-                      className="min-h-10 w-full resize-none rounded-2xl border border-[#4988C4] bg-white px-3.5 py-2 text-sm leading-relaxed text-[#0F2854] outline-none focus:ring-2 focus:ring-[#4988C4]/30 disabled:opacity-60"
-                    />
+                      onClick={beginReRecord}
+                      disabled={busy || isStartingRecording || isTranscribing}
+                      className="inline-flex min-h-10 w-fit items-center gap-2 rounded-xl border border-[#4988C4] bg-white px-3.5 text-sm font-bold text-[#1C4D8D] transition hover:-translate-y-0.5 hover:border-[#1C4D8D] hover:bg-[#E7F3FB] hover:shadow-[0_8px_16px_rgba(15,40,84,0.14)] disabled:opacity-50 motion-reduce:transform-none"
+                    >
+                      <Mic className="size-4" />
+                      Ghi âm lại câu trả lời
+                    </button>
                   )}
 
-                  {showTranscript &&
-                    !reRecording &&
-                    !submitted[turnKey] &&
-                    secondsLeft > 0 && (
+                {reRecording && (
+                  <div className="flex flex-col items-center gap-2 pt-1">
+                    <button
+                      type="button"
+                      disabled={
+                        busy ||
+                        isStartingRecording ||
+                        isTranscribing ||
+                        (!isRecordingNow && secondsLeft <= 0)
+                      }
+                      aria-pressed={isRecordingNow}
+                      aria-label={isRecordingNow ? 'Dừng ghi âm' : 'Bắt đầu ghi âm'}
+                      onClick={toggleRecording}
+                      className={cn(
+                        'flex size-[7.5rem] flex-col items-center justify-center gap-1 rounded-full border text-sm font-bold shadow-[0_12px_28px_rgba(28,77,141,0.16)] transition select-none disabled:opacity-60',
+                        isRecordingNow
+                          ? 'border-[#881337] bg-[#b4233c] text-white shadow-[0_12px_28px_rgba(180,35,60,0.24)]'
+                          : 'border-[#7290B0] bg-[#F4FBFD] text-[#0F2854] hover:border-[#1C4D8D] hover:bg-[#BDE8F5]',
+                      )}
+                    >
+                      <Mic
+                        className={cn(
+                          'size-7',
+                          isRecordingNow && 'animate-pulse motion-reduce:animate-none',
+                        )}
+                      />
+                      <span className="text-xs font-bold">
+                        {isRecordingNow ? formatClock(recordingSeconds) : 'Ghi âm'}
+                      </span>
+                    </button>
+                    {isTranscribing ? (
+                      <p
+                        role="status"
+                        aria-live="polite"
+                        className="flex items-center justify-center gap-2 text-center text-sm font-bold text-[#1C4D8D]"
+                      >
+                        <LoaderCircle className="size-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />
+                        <span>Đang nhận diện giọng nói...</span>
+                      </p>
+                    ) : (
+                      <p className="text-center text-sm font-bold text-[#0F2854]">
+                        {isRecordingNow ? 'Nhấn để dừng ghi âm' : 'Ghi âm lại câu trả lời'}
+                      </p>
+                    )}
+                    {!isRecordingNow && !isTranscribing && (
                       <button
                         type="button"
                         data-space-ignore="true"
-                        onClick={beginReRecord}
-                        disabled={busy || isStartingRecording || isTranscribing}
-                        className="inline-flex min-h-10 w-fit items-center gap-2 rounded-xl border border-[#4988C4] bg-white px-3.5 text-sm font-bold text-[#1C4D8D] transition hover:-translate-y-0.5 hover:border-[#1C4D8D] hover:bg-[#E7F3FB] hover:shadow-[0_8px_16px_rgba(15,40,84,0.14)] disabled:opacity-50 motion-reduce:transform-none"
+                        onClick={cancelReRecord}
+                        className="text-sm font-bold text-[#1C4D8D] hover:underline"
                       >
-                        <Mic className="size-4" />
-                        Ghi âm lại câu trả lời
+                        Hủy ghi âm lại
                       </button>
                     )}
-
-                  {reRecording && (
-                    <div className="flex flex-col items-center gap-2 pt-1">
-                      <button
-                        type="button"
-                        disabled={
-                          busy ||
-                          isStartingRecording ||
-                          isTranscribing ||
-                          (!isRecordingNow && secondsLeft <= 0)
-                        }
-                        aria-pressed={isRecordingNow}
-                        aria-label={isRecordingNow ? 'Dừng ghi âm' : 'Bắt đầu ghi âm'}
-                        onClick={toggleRecording}
-                        className={cn(
-                          'flex size-[7.5rem] flex-col items-center justify-center gap-1 rounded-full border text-sm font-bold shadow-[0_12px_28px_rgba(28,77,141,0.16)] transition select-none disabled:opacity-60',
-                          isRecordingNow
-                            ? 'border-[#881337] bg-[#b4233c] text-white shadow-[0_12px_28px_rgba(180,35,60,0.24)]'
-                            : 'border-[#7290B0] bg-[#F4FBFD] text-[#0F2854] hover:border-[#1C4D8D] hover:bg-[#BDE8F5]',
-                        )}
-                      >
-                        <Mic
-                          className={cn(
-                            'size-7',
-                            isRecordingNow && 'animate-pulse motion-reduce:animate-none',
-                          )}
-                        />
-                        <span className="text-xs font-bold">
-                          {isRecordingNow ? formatClock(recordingSeconds) : 'Ghi âm'}
-                        </span>
-                      </button>
-                      <p className="text-center text-sm font-bold text-[#0F2854]">
-                        {isTranscribing
-                          ? 'Đang nhận diện giọng nói...'
-                          : isRecordingNow
-                            ? 'Nhấn để dừng ghi âm'
-                            : 'Ghi âm lại câu trả lời'}
-                      </p>
-                      {!isRecordingNow && !isTranscribing && (
-                        <button
-                          type="button"
-                          data-space-ignore="true"
-                          onClick={cancelReRecord}
-                          className="text-sm font-bold text-[#1C4D8D] hover:underline"
-                        >
-                          Hủy ghi âm lại
-                        </button>
-                      )}
-                    </div>
-                  )}
-                </div>
-              )}
+                  </div>
+                )}
+              </div>
 
               {segmentWarning && (
                 <div
@@ -1995,23 +1945,15 @@ export function InClassExamSessionPage() {
                 </div>
               )}
               <MicrophoneRecoveryBanner
-                issue={useRecorderFallback ? recorder.micIssue : speech.micIssue}
-                connectionState={
-                  useRecorderFallback ? recorder.connectionState : speech.connectionState
-                }
-                deviceLabel={useRecorderFallback ? recorder.activeDeviceLabel : undefined}
+                issue={recorder.micIssue}
+                connectionState={recorder.connectionState}
+                deviceLabel={recorder.activeDeviceLabel}
                 preserveWorkNotice
-                onRetry={async () => {
-                  if (useRecorderFallback) {
-                    return recorder.reconnectMicrophone()
-                  }
-                  await speech.reconnectListening()
-                  return true
-                }}
+                onRetry={() => recorder.reconnectMicrophone()}
               />
-              {(answerError || (useRecorderFallback ? recorder.error : speech.error)) && (
+              {(answerError || recorder.error) && (
                 <p className="text-sm leading-relaxed text-[#9f1239]">
-                  {answerError || (useRecorderFallback ? recorder.error : speech.error)}
+                  {answerError || recorder.error}
                 </p>
               )}
 
@@ -2067,7 +2009,7 @@ export function InClassExamSessionPage() {
                       data-space-ignore="true"
                       onClick={() => void goNext()}
                       disabled={isInteractionLocked || secondsLeft <= 0}
-                      className="inline-flex min-h-10 items-center gap-2 rounded-xl border border-[#1C4D8D] bg-[#EAF4FC] px-4 text-sm font-bold text-[#0F2854] transition hover:bg-[#D7EAF8] disabled:opacity-40"
+                      className="inline-flex min-h-10 items-center gap-2 rounded-xl bg-[#1C4D8D] px-5 text-sm font-bold text-white shadow-[0_8px_16px_rgba(36,94,234,0.22)] transition duration-200 hover:-translate-y-0.5 hover:bg-[#0F2854] hover:shadow-[0_12px_22px_rgba(15,40,84,0.28)] disabled:opacity-40 motion-reduce:transform-none"
                     >
                       {busy
                         ? 'Đang lưu...'
@@ -2083,7 +2025,7 @@ export function InClassExamSessionPage() {
                       data-space-ignore="true"
                       onClick={() => void submitCurrent()}
                       disabled={isInteractionLocked || secondsLeft <= 0}
-                      className={ds.outlineButton}
+                      className="inline-flex min-h-10 items-center gap-2 rounded-xl bg-[#1C4D8D] px-5 text-sm font-bold text-white shadow-[0_8px_16px_rgba(36,94,234,0.22)] transition duration-200 hover:-translate-y-0.5 hover:bg-[#0F2854] hover:shadow-[0_12px_22px_rgba(15,40,84,0.28)] disabled:opacity-40 motion-reduce:transform-none"
                     >
                       Gửi & Câu phụ
                     </button>
@@ -2093,7 +2035,11 @@ export function InClassExamSessionPage() {
                     data-space-ignore="true"
                     onClick={() => setConfirmSubmit(true)}
                     disabled={isInteractionLocked || secondsLeft <= 0}
-                    className="inline-flex min-h-10 items-center justify-center rounded-xl bg-[#1C4D8D] px-5 text-sm font-bold text-white shadow-[0_8px_16px_rgba(36,94,234,0.22)] transition duration-200 hover:-translate-y-0.5 hover:bg-[#0F2854] hover:shadow-[0_12px_22px_rgba(15,40,84,0.28)] disabled:opacity-40 motion-reduce:transform-none"
+                    className={
+                      isSubmitPrimary
+                        ? 'inline-flex min-h-10 items-center justify-center rounded-xl bg-[#1C4D8D] px-5 text-sm font-bold text-white shadow-[0_8px_16px_rgba(36,94,234,0.22)] transition duration-200 hover:-translate-y-0.5 hover:bg-[#0F2854] hover:shadow-[0_12px_22px_rgba(15,40,84,0.28)] disabled:opacity-40 motion-reduce:transform-none'
+                        : 'inline-flex min-h-10 items-center justify-center rounded-xl border border-[#4988C4] bg-white px-5 text-sm font-bold text-[#0F2854] shadow-[0_3px_8px_rgba(23,48,96,0.05)] transition duration-200 hover:-translate-y-0.5 hover:border-[#1C4D8D] hover:bg-[#F4FBFD] disabled:opacity-40 motion-reduce:transform-none'
+                    }
                   >
                     Nộp bài
                   </button>

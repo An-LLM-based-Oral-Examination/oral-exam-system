@@ -31,17 +31,21 @@ public partial class OralExamDbContext : DbContext, IApplicationDbContext
     public virtual DbSet<RubricCriterion> RubricCriteria { get; set; }
     public virtual DbSet<PracticeQuestion> PracticeQuestions { get; set; }
     public virtual DbSet<ExamQuestion> ExamQuestions { get; set; }
+    public DbSet<ExamQuestionItem> ExamQuestionItems => Set<ExamQuestionItem>();
     public virtual DbSet<PracticeSession> PracticeSessions { get; set; }
     public virtual DbSet<PracticeAnswer> PracticeAnswers { get; set; }
     public virtual DbSet<AiEvaluation> AiEvaluations { get; set; }
     public virtual DbSet<AiEvaluationDetail> AiEvaluationDetails { get; set; }
     public virtual DbSet<ExamStructure> ExamStructures { get; set; }
-    public DbSet<ExamPreparation> ExamPreparations => Set<ExamPreparation>();
+    public DbSet<CourseQuestionType> CourseQuestionTypes => Set<CourseQuestionType>();
+    public DbSet<ExamStructureSection> ExamStructureSections => Set<ExamStructureSection>();
+    public DbSet<ExamStructureSlot> ExamStructureSlots => Set<ExamStructureSlot>();
     public DbSet<ExamAuthoringAssignment> ExamAuthoringAssignments => Set<ExamAuthoringAssignment>();
-    public DbSet<ExamStructureClo> ExamStructureClos => Set<ExamStructureClo>();
-    public DbSet<ExamSetRevision> ExamSetRevisions => Set<ExamSetRevision>();
     public virtual DbSet<ExamSet> ExamSets { get; set; }
     public virtual DbSet<ExamSetQuestion> ExamSetQuestions { get; set; }
+    public DbSet<OfficialExamSessionSet> OfficialExamSessionSets => Set<OfficialExamSessionSet>();
+    public DbSet<TicketSectionState> TicketSectionStates => Set<TicketSectionState>();
+    public DbSet<TicketSlotState> TicketSlotStates => Set<TicketSlotState>();
     public virtual DbSet<MockExamQuota> MockExamQuotas { get; set; }
     public virtual DbSet<MockExamSession> MockExamSessions { get; set; }
     public virtual DbSet<MockExamAnswer> MockExamAnswers { get; set; }
@@ -51,6 +55,7 @@ public partial class OralExamDbContext : DbContext, IApplicationDbContext
     public virtual DbSet<StudentExamTicket> StudentExamTickets { get; set; }
     public virtual DbSet<ExamQuestionSubmission> ExamQuestionSubmissions { get; set; }
     public virtual DbSet<ExamAntiCheatLog> ExamAntiCheatLogs { get; set; }
+    public DbSet<KioskEmergencyExitChallenge> KioskEmergencyExitChallenges => Set<KioskEmergencyExitChallenge>();
     public virtual DbSet<LecturerAudit> LecturerAudits { get; set; }
     public virtual DbSet<LecturerAuditDetail> LecturerAuditDetails { get; set; }
     public virtual DbSet<AppealRequest> AppealRequests { get; set; }
@@ -127,7 +132,6 @@ public partial class OralExamDbContext : DbContext, IApplicationDbContext
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
-        ConfigureExamPreparation(modelBuilder);
         base.OnModelCreating(modelBuilder);
         modelBuilder.Entity<QuestionReviewRequest>(entity =>
         {
@@ -667,11 +671,6 @@ public partial class OralExamDbContext : DbContext, IApplicationDbContext
                 .HasForeignKey(d => d.SubmittedBy)
                 .OnDelete(DeleteBehavior.SetNull);
 
-            entity.HasOne(d => d.Clo)
-                .WithMany()
-                .HasForeignKey(d => d.CloId)
-                .OnDelete(DeleteBehavior.Restrict);
-
             entity.HasOne(d => d.Structure)
                 .WithMany()
                 .HasForeignKey(d => d.StructureId)
@@ -887,7 +886,6 @@ public partial class OralExamDbContext : DbContext, IApplicationDbContext
             entity.Property(e => e.TotalQuestions).HasColumnName("total_questions").HasDefaultValue(5);
             entity.Property(e => e.DurationMinutes).HasColumnName("duration_minutes").HasDefaultValue(30);
             entity.Property(e => e.BloomDistribution).HasColumnName("bloom_distribution").HasColumnType("jsonb").HasDefaultValueSql("'{}'::jsonb");
-            entity.Property(e => e.SlotDefinitions).HasColumnName("slot_definitions").HasColumnType("jsonb").HasDefaultValueSql("'[]'::jsonb");
             entity.Property(e => e.RequiredSetCount).HasColumnName("required_set_count").HasDefaultValue(1);
             entity.Property(e => e.IsActive).HasColumnName("is_active").HasDefaultValue(true).ValueGeneratedNever();
             entity.Property(e => e.CreatedAt).HasColumnName("created_at").HasDefaultValueSql("CURRENT_TIMESTAMP");
@@ -910,13 +908,12 @@ public partial class OralExamDbContext : DbContext, IApplicationDbContext
         {
             entity.ToTable("exam_sets", t =>
             {
-                t.HasCheckConstraint("ck_exam_sets_status", "status IN ('DRAFT', 'SUBMITTED_FOR_REVIEW', 'OFFICIAL', 'HANDED_OVER', 'REJECTED', 'NEEDS_REVISION')");
+                t.HasCheckConstraint("ck_exam_sets_status", "status IN ('DRAFT', 'SUBMITTED_FOR_REVIEW', 'OFFICIAL', 'REJECTED', 'NEEDS_REVISION')");
             });
             entity.HasKey(e => e.Id);
             entity.Property(e => e.Id).HasColumnName("id").HasDefaultValueSql("gen_random_uuid()");
             entity.Property(e => e.StructureId).HasColumnName("structure_id").IsRequired();
             entity.Property(e => e.CourseId).HasColumnName("course_id").IsRequired();
-            entity.Property(e => e.SessionId).HasColumnName("session_id");
             entity.Property(e => e.CreatedBy).HasColumnName("created_by");
             entity.Property(e => e.SetCode).HasColumnName("set_code").HasMaxLength(50).IsRequired();
             entity.Property(e => e.Status).HasColumnName("status").HasMaxLength(30).HasDefaultValue("DRAFT").IsRequired();
@@ -924,14 +921,12 @@ public partial class OralExamDbContext : DbContext, IApplicationDbContext
             entity.Property(e => e.ReviewNotes).HasColumnName("review_notes");
             entity.Property(e => e.SubmittedAt).HasColumnName("submitted_at");
             entity.Property(e => e.ApprovedAt).HasColumnName("approved_at");
-            entity.Property(e => e.HandedOverAt).HasColumnName("handed_over_at");
             entity.Property(e => e.GeneratedAt).HasColumnName("generated_at").HasDefaultValueSql("CURRENT_TIMESTAMP");
             entity.Property(e => e.IsSampleSet).HasColumnName("is_sample_set").HasDefaultValue(false);
             entity.Property(e => e.IsActive).HasColumnName("is_active").HasDefaultValue(true).ValueGeneratedNever();
 
             entity.HasIndex(e => e.StructureId).HasDatabaseName("ix_exam_sets_structure");
             entity.HasIndex(e => e.CourseId).HasDatabaseName("ix_exam_sets_course");
-            entity.HasIndex(e => e.SessionId).HasDatabaseName("ix_exam_sets_session");
             entity.HasIndex(e => e.CreatedBy).HasDatabaseName("ix_exam_sets_creator");
             entity.HasIndex(e => e.ApprovedBy).HasDatabaseName("ix_exam_sets_approver");
             entity.HasIndex(e => e.Status).HasDatabaseName("ix_exam_sets_status");
@@ -943,20 +938,10 @@ public partial class OralExamDbContext : DbContext, IApplicationDbContext
                 .IsUnique()
                 .HasFilter("is_active = true");
 
-            entity.HasOne(d => d.Structure)
-                .WithMany(p => p.ExamSets)
-                .HasForeignKey(d => d.StructureId)
-                .OnDelete(DeleteBehavior.Cascade);
-
             entity.HasOne(d => d.Course)
                 .WithMany(p => p.ExamSets)
                 .HasForeignKey(d => d.CourseId)
                 .OnDelete(DeleteBehavior.Cascade);
-
-            entity.HasOne(d => d.Session)
-                .WithMany(p => p.ExamSets)
-                .HasForeignKey(d => d.SessionId)
-                .OnDelete(DeleteBehavior.SetNull);
 
             entity.HasOne(d => d.Creator)
                 .WithMany()
@@ -980,7 +965,6 @@ public partial class OralExamDbContext : DbContext, IApplicationDbContext
             entity.Property(e => e.OrderIndex).HasColumnName("order_index").HasDefaultValue(1);
             entity.HasIndex(e => e.ExamSetId).HasDatabaseName("ix_exam_set_questions_set");
             entity.HasIndex(e => e.ExamQuestionId).HasDatabaseName("ix_exam_set_questions_question");
-            entity.HasIndex(e => new { e.ExamSetId, e.ExamQuestionId }).IsUnique().HasDatabaseName("uq_exam_set_questions");
 
             entity.HasOne(d => d.ExamSet)
                 .WithMany(p => p.ExamSetQuestions)
@@ -1030,7 +1014,6 @@ public partial class OralExamDbContext : DbContext, IApplicationDbContext
             entity.HasKey(e => e.Id);
             entity.Property(e => e.Id).HasColumnName("id").HasDefaultValueSql("gen_random_uuid()");
             entity.Property(e => e.StudentId).HasColumnName("student_id").IsRequired();
-            entity.Property(e => e.ExamSetId).HasColumnName("exam_set_id");
             entity.Property(e => e.CourseId).HasColumnName("course_id").IsRequired();
             entity.Property(e => e.HasFollowUp).HasColumnName("has_follow_up").HasDefaultValue(false);
             entity.Property(e => e.StartedAt).HasColumnName("started_at").HasDefaultValueSql("CURRENT_TIMESTAMP");
@@ -1041,7 +1024,6 @@ public partial class OralExamDbContext : DbContext, IApplicationDbContext
             entity.Property(e => e.TotalScore).HasColumnName("total_score").HasPrecision(4, 2);
             entity.HasIndex(e => new { e.StudentId, e.StartedAt }).HasDatabaseName("ix_mock_exam_sessions_student");
             entity.HasIndex(e => new { e.StudentId, e.Status, e.StartedAt }).HasDatabaseName("ix_mock_exam_sessions_student_status");
-            entity.HasIndex(e => e.ExamSetId).HasDatabaseName("ix_mock_exam_sessions_set");
             entity.HasIndex(e => e.CourseId).HasDatabaseName("ix_mock_exam_sessions_course");
             entity.HasIndex(e => new { e.Status, e.ExpiresAt }).HasDatabaseName("ix_mock_exam_sessions_status_expires");
 
@@ -1049,11 +1031,6 @@ public partial class OralExamDbContext : DbContext, IApplicationDbContext
                 .WithMany(p => p.MockExamSessions)
                 .HasForeignKey(d => d.StudentId)
                 .OnDelete(DeleteBehavior.Cascade);
-
-            entity.HasOne(d => d.ExamSet)
-                .WithMany(p => p.MockExamSessions)
-                .HasForeignKey(d => d.ExamSetId)
-                .OnDelete(DeleteBehavior.SetNull);
 
             entity.HasOne(d => d.Course)
                 .WithMany(p => p.MockExamSessions)
@@ -1107,10 +1084,7 @@ public partial class OralExamDbContext : DbContext, IApplicationDbContext
         {
             entity.ToTable("official_exam_sessions", t =>
             {
-                t.HasCheckConstraint("ck_official_sessions_status", "status IN ('scheduled', 'in_progress', 'grading', 'auditing', 'concluded')");
-                t.HasCheckConstraint("ck_official_sessions_max_follow_up", "max_follow_up_questions >= 1 AND max_follow_up_questions <= 5");
-                t.HasCheckConstraint("ck_official_sessions_input_mode", "exam_input_mode IN ('VoiceOnly', 'VoiceWithTranscriptEdit')");
-                t.HasCheckConstraint("ck_official_sessions_transcript_buffer", "transcript_buffer_seconds >= 10 AND transcript_buffer_seconds <= 300");
+                t.HasCheckConstraint("ck_official_sessions_status", "status IN ('scheduled', 'in_progress', 'grading', 'auditing', 'concluded', 'cancelled')");
             });
             entity.HasKey(e => e.Id);
             entity.Property(e => e.Id).HasColumnName("id").HasDefaultValueSql("gen_random_uuid()");
@@ -1119,10 +1093,6 @@ public partial class OralExamDbContext : DbContext, IApplicationDbContext
             entity.Property(e => e.ExamStructureId).HasColumnName("exam_structure_id");
             entity.Property(e => e.Title).HasColumnName("title").HasMaxLength(255).IsRequired();
             entity.Property(e => e.ExamDate).HasColumnName("exam_date").IsRequired();
-            entity.Property(e => e.HasFollowUp).HasColumnName("has_follow_up").HasDefaultValue(false);
-            entity.Property(e => e.MaxFollowUpQuestions).HasColumnName("max_follow_up_questions").HasDefaultValue(1);
-            entity.Property(e => e.ExamInputMode).HasColumnName("exam_input_mode").HasMaxLength(30).HasDefaultValue("VoiceWithTranscriptEdit").IsRequired();
-            entity.Property(e => e.TranscriptBufferSeconds).HasColumnName("transcript_buffer_seconds").HasDefaultValue(60);
             entity.Property(e => e.Status).HasColumnName("status").HasMaxLength(20).HasDefaultValue("scheduled");
             entity.Property(e => e.CreatedBy).HasColumnName("created_by");
             entity.Property(e => e.CreatedAt).HasColumnName("created_at").HasDefaultValueSql("CURRENT_TIMESTAMP");
@@ -1208,7 +1178,7 @@ public partial class OralExamDbContext : DbContext, IApplicationDbContext
             entity.Property(e => e.Id).HasColumnName("id").HasDefaultValueSql("gen_random_uuid()");
             entity.Property(e => e.ShiftId).HasColumnName("shift_id").IsRequired();
             entity.Property(e => e.StudentId).HasColumnName("student_id").IsRequired();
-            entity.Property(e => e.ExamSetId).HasColumnName("exam_set_id");
+            entity.Property(e => e.ExamCode).HasColumnName("exam_code").HasMaxLength(64);
             entity.Property(e => e.SeatNumber).HasColumnName("seat_number").IsRequired();
             entity.Property(e => e.IpAddress).HasColumnName("ip_address").HasMaxLength(45);
             entity.Property(e => e.AudioObjectKey).HasColumnName("audio_object_key").HasMaxLength(512);
@@ -1223,10 +1193,10 @@ public partial class OralExamDbContext : DbContext, IApplicationDbContext
             entity.Property(e => e.SubmittedAt).HasColumnName("submitted_at");
             entity.HasIndex(e => e.ShiftId).HasDatabaseName("ix_student_exam_tickets_shift");
             entity.HasIndex(e => e.StudentId).HasDatabaseName("ix_student_exam_tickets_student");
-            entity.HasIndex(e => e.ExamSetId).HasDatabaseName("ix_student_exam_tickets_set");
+            entity.HasIndex(e => e.ExamCode).IsUnique().HasFilter("exam_code IS NOT NULL")
+                .HasDatabaseName("uq_student_exam_tickets_exam_code");
             entity.HasIndex(e => new { e.ShiftId, e.SeatNumber }).IsUnique().HasDatabaseName("uq_tickets_seat");
             entity.HasIndex(e => new { e.ShiftId, e.StudentId }).IsUnique().HasDatabaseName("uq_tickets_student");
-            entity.HasIndex(e => new { e.ShiftId, e.ExamSetId }).IsUnique().HasDatabaseName("uq_tickets_shift_exam_set");
 
             entity.HasOne(d => d.Shift)
                 .WithMany(p => p.StudentExamTickets)
@@ -1237,11 +1207,6 @@ public partial class OralExamDbContext : DbContext, IApplicationDbContext
                 .WithMany(p => p.ExamTickets)
                 .HasForeignKey(d => d.StudentId)
                 .OnDelete(DeleteBehavior.Cascade);
-
-            entity.HasOne(d => d.ExamSet)
-                .WithMany(p => p.StudentExamTickets)
-                .HasForeignKey(d => d.ExamSetId)
-                .OnDelete(DeleteBehavior.SetNull);
         });
 
 
@@ -1292,7 +1257,7 @@ public partial class OralExamDbContext : DbContext, IApplicationDbContext
         {
             entity.ToTable("exam_question_submissions", t =>
             {
-                t.HasCheckConstraint("ck_submissions_grading_status", "grading_status IN ('pending', 'transcribing', 'transcribed', 'ai_graded', 'audited', 'failed')");
+                t.HasCheckConstraint("ck_submissions_grading_status", "grading_status IN ('draft', 'pending', 'transcribing', 'transcribed', 'ai_graded', 'audited', 'failed')");
             });
             entity.HasKey(e => e.Id);
             entity.Property(e => e.Id).HasColumnName("id").HasDefaultValueSql("gen_random_uuid()");
@@ -1833,10 +1798,12 @@ public partial class OralExamDbContext : DbContext, IApplicationDbContext
 
         OnModelCreatingOfficialExamWave2(modelBuilder);
         OnModelCreatingQuestionCuration(modelBuilder);
+        OnModelCreatingOfficialBlueprint(modelBuilder);
     }
 
     partial void OnModelCreatingOfficialExamWave2(ModelBuilder modelBuilder);
     partial void OnModelCreatingQuestionCuration(ModelBuilder modelBuilder);
+    partial void OnModelCreatingOfficialBlueprint(ModelBuilder modelBuilder);
 
     public Task<T> ExecuteShiftAllocationAsync<T>(
         Guid shiftId,
@@ -1882,7 +1849,7 @@ public partial class OralExamDbContext : DbContext, IApplicationDbContext
         var transaction = await Database.BeginTransactionAsync(cancellationToken);
         await AcquireShiftAllocationLockAsync(shiftId, cancellationToken);
 
-        return new TransactionLockScope(transaction);
+        return new TransactionLockScope(Database, transaction);
     }
 
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, SemaphoreSlim> InMemoryRefreshTokenLocks = new();
@@ -1920,7 +1887,7 @@ public partial class OralExamDbContext : DbContext, IApplicationDbContext
                 "SELECT pg_try_advisory_xact_lock({0}) as \"Value\"", lockKey)
                 .SingleAsync(cancellationToken);
 
-            return new PostgreSqlRefreshTokenLockScope(transaction, acquiredDb);
+            return new PostgreSqlRefreshTokenLockScope(this, tokenHash, transaction, acquiredDb);
         }
         catch
         {
@@ -1931,12 +1898,18 @@ public partial class OralExamDbContext : DbContext, IApplicationDbContext
 
     private sealed class PostgreSqlRefreshTokenLockScope : IRefreshTokenLockScope
     {
+        private readonly OralExamDbContext _context;
+        private readonly string _tokenHash;
         private readonly Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction _transaction;
         private bool _completed;
+        private bool _commitAttempted;
         public bool HasLock { get; }
 
-        public PostgreSqlRefreshTokenLockScope(Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction transaction, bool hasLock)
+        public PostgreSqlRefreshTokenLockScope(OralExamDbContext context, string tokenHash,
+            Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction transaction, bool hasLock)
         {
+            _context = context;
+            _tokenHash = tokenHash;
             _transaction = transaction;
             HasLock = hasLock;
         }
@@ -1944,8 +1917,51 @@ public partial class OralExamDbContext : DbContext, IApplicationDbContext
         public async Task CommitAsync(CancellationToken cancellationToken = default)
         {
             if (_completed) return;
-            await _transaction.CommitAsync(cancellationToken);
+            var original = _context.ChangeTracker.Entries<RefreshToken>()
+                .Select(entry => entry.Entity).SingleOrDefault(token => token.TokenHash == _tokenHash);
+            var replacement = original?.ReplacedByTokenHash is { } replacementHash
+                ? _context.ChangeTracker.Entries<RefreshToken>().Select(entry => entry.Entity)
+                    .SingleOrDefault(token => token.TokenHash == replacementHash && token.UserId == original.UserId)
+                : null;
+            try
+            {
+                _commitAttempted = true;
+                await _transaction.CommitAsync(cancellationToken);
+            }
+            catch (Exception commitError) when (commitError is TimeoutException or Npgsql.NpgsqlException or System.IO.IOException)
+            {
+                // The server may have committed even though its acknowledgement was lost.
+                // Read the exact proposed hashes on a fresh connection, without the failed
+                // context's transaction, interceptors or tracked entities.
+                if (original is null || replacement is null || !original.RevokedAt.HasValue)
+                    throw;
+                bool committed;
+                try
+                {
+                    committed = await VerifyRotationCommittedAsync(original, replacement, cancellationToken);
+                }
+                catch (Exception verificationError)
+                {
+                    throw new AggregateException("Refresh-token commit outcome could not be verified.", commitError, verificationError);
+                }
+                if (!committed) throw;
+            }
             _completed = true;
+        }
+
+        private async Task<bool> VerifyRotationCommittedAsync(RefreshToken original, RefreshToken replacement,
+            CancellationToken cancellationToken)
+        {
+            var options = new DbContextOptionsBuilder<OralExamDbContext>()
+                .UseNpgsql(_context.Database.GetConnectionString(), database => database.CommandTimeout(5)).Options;
+            await using var verification = new OralExamDbContext(options);
+            return await verification.RefreshTokens.AsNoTracking().AnyAsync(token =>
+                token.Id == original.Id && token.UserId == original.UserId && token.TokenHash == _tokenHash &&
+                token.RevokedAt == original.RevokedAt && token.ReplacedByTokenHash == replacement.TokenHash &&
+                verification.RefreshTokens.Any(next => next.Id == replacement.Id && next.UserId == original.UserId &&
+                    next.TokenHash == replacement.TokenHash && next.RevokedAt == null && next.ExpiresAt > DateTime.UtcNow) &&
+                verification.Users.Any(user => user.Id == original.UserId && user.IsActive &&
+                    user.AuthVersion == original.User.AuthVersion), cancellationToken);
         }
 
         public async Task RollbackAsync(CancellationToken cancellationToken = default)
@@ -1959,7 +1975,10 @@ public partial class OralExamDbContext : DbContext, IApplicationDbContext
         {
             try
             {
-                if (!_completed)
+                // A commit error may mean the server already completed the transaction.
+                // Dispose lets Npgsql roll back only if it is still pending, preserving
+                // the original commit/verification error instead of masking it.
+                if (!_completed && !_commitAttempted)
                 {
                     await _transaction.RollbackAsync();
                 }
@@ -2035,17 +2054,37 @@ public partial class OralExamDbContext : DbContext, IApplicationDbContext
 
     private sealed class TransactionLockScope : IAsyncDisposable
     {
+        private readonly Microsoft.EntityFrameworkCore.Infrastructure.DatabaseFacade _database;
         private readonly Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction _transaction;
+        private bool _disposed;
 
-        public TransactionLockScope(Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction transaction)
+        public TransactionLockScope(
+            Microsoft.EntityFrameworkCore.Infrastructure.DatabaseFacade database,
+            Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction transaction)
         {
+            _database = database;
             _transaction = transaction;
         }
 
         public async ValueTask DisposeAsync()
         {
-            await _transaction.CommitAsync();
-            await _transaction.DisposeAsync();
+            if (_disposed)
+            {
+                return;
+            }
+
+            _disposed = true;
+            try
+            {
+                if (_database.CurrentTransaction == _transaction)
+                {
+                    await _transaction.RollbackAsync();
+                }
+            }
+            finally
+            {
+                await _transaction.DisposeAsync();
+            }
         }
     }
 }

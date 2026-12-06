@@ -218,15 +218,28 @@ public sealed class OfficialExamFourStepSchedulingTests
             CourseId = dbiCourse.Id,
             CreatedBy = officer.Id,
             Name = "Cấu trúc DBI202 FA26",
+            StructureKind = ExamStructureKind.Official,
             IsActive = true
         };
         context.ExamStructures.Add(activeStructure);
         var preparedSession = new OfficialExamSession { CourseId = dbiCourse.Id, SemesterId = semester.Id, Title = "DBI Final",
             ExamStructureId = activeStructure.Id, ExamDate = new DateOnly(2026, 12, 20) };
         context.OfficialExamSessions.Add(preparedSession);
-        context.ExamSets.AddRange(
-            new ExamSet { Id = Guid.NewGuid(), CourseId = dbiCourse.Id, StructureId = activeStructure.Id, SetCode = "SET-01", SessionId = preparedSession.Id, Status = ExamSetStatus.HandedOver, IsActive = true },
-            new ExamSet { Id = Guid.NewGuid(), CourseId = dbiCourse.Id, StructureId = activeStructure.Id, SetCode = "SET-02", Status = ExamSetStatus.Official, IsActive = true });
+        var handedOverSet = new ExamSet { Id = Guid.NewGuid(), CourseId = dbiCourse.Id, StructureId = activeStructure.Id, SetCode = "SET-01", Status = ExamSetStatus.Official, IsActive = true };
+        var bankOnlySet = new ExamSet { Id = Guid.NewGuid(), CourseId = dbiCourse.Id, StructureId = activeStructure.Id, SetCode = "SET-02", Status = ExamSetStatus.Official, IsActive = true };
+        context.ExamSets.AddRange(handedOverSet, bankOnlySet);
+        context.OfficialExamSessionSets.Add(new OfficialExamSessionSet
+        {
+            Id = Guid.NewGuid(),
+            SessionId = preparedSession.Id,
+            SemesterId = semester.Id,
+            CourseId = dbiCourse.Id,
+            ExamSetId = handedOverSet.Id,
+            StructureId = activeStructure.Id,
+            SourceType = SessionSetSourceType.FromBank,
+            HandedOverBy = officer.Id,
+            HandedOverAt = DateTime.UtcNow
+        });
 
         await context.SaveChangesAsync();
 
@@ -273,6 +286,8 @@ public sealed class OfficialExamFourStepSchedulingTests
             SemesterId = semFa26.Id,
             HasFollowUp = true,
             MaxFollowUpQuestions = 4,
+            ExamInputMode = ExamInputMode.VoiceOnly,
+            TranscriptBufferSeconds = 90,
             IsActive = true
         };
         var course2 = new Course
@@ -298,6 +313,7 @@ public sealed class OfficialExamFourStepSchedulingTests
             CourseId = course1.Id,
             CreatedBy = officer.Id,
             Name = "DBI Structure",
+            StructureKind = ExamStructureKind.Official,
             IsActive = true
         };
 
@@ -618,7 +634,7 @@ public sealed class OfficialExamFourStepSchedulingTests
         var persistedTickets = await context.StudentExamTickets.AsNoTracking().ToListAsync();
         persistedTickets.Should().HaveCount(122);
         persistedTickets.Select(t => t.StudentId).Distinct().Should().HaveCount(122);
-        persistedTickets.All(t => t.Status == ExamTicketStatus.Scheduled && t.ExamSetId == null).Should().BeTrue();
+        persistedTickets.All(t => t.Status == ExamTicketStatus.Scheduled && t.SessionSetId == null).Should().BeTrue();
 
         // Kiểm tra xáo trộn ngẫu nhiên: thứ tự sinh viên theo vé không trùng thứ tự ID tăng dần gốc
         var orderedInitialIds = initialStudents.Select(s => s.Id).OrderBy(id => id).ToList();
@@ -698,7 +714,7 @@ public sealed class OfficialExamFourStepSchedulingTests
         // Case 1: 25 SV trong 1 ca duy nhất gồm 2 phòng -> [13, 12] + gán bộ đề HANDED_OVER không trùng
         var courseSingle = new Course { Id = Guid.NewGuid(), Code = "PRN231", Name = "PRN231", SemesterId = semester.Id, IsActive = true };
         var classSingle = new Class { Id = Guid.NewGuid(), Code = "SE1810", Name = "SE1810", JoinCode = "SE1810PRN", CourseId = courseSingle.Id, SemesterId = semester.Id, IsActive = true };
-        var structSingle = new ExamStructure { Id = Guid.NewGuid(), CourseId = courseSingle.Id, CreatedBy = officer.Id, Name = "Struct", IsActive = true };
+        var structSingle = new ExamStructure { Id = Guid.NewGuid(), CourseId = courseSingle.Id, CreatedBy = officer.Id, Name = "Struct", StructureKind = ExamStructureKind.Official, IsActive = true };
         var sessionSingle = new OfficialExamSession { Id = Guid.NewGuid(), CourseId = courseSingle.Id, SemesterId = semester.Id, Title = "PRN231", ExamDate = new DateOnly(2026, 12, 20), Status = "scheduled" };
 
         context.Users.Add(officer);
@@ -724,15 +740,27 @@ public sealed class OfficialExamFourStepSchedulingTests
         // Chưa đủ bộ đề HANDED_OVER (mới có 10 bộ < 13 SV của phòng lớn nhất) -> chặn 422
         for (var idx = 1; idx <= 10; idx++)
         {
-            context.ExamSets.Add(new ExamSet
+            var set = new ExamSet
             {
                 Id = Guid.NewGuid(),
                 CourseId = courseSingle.Id,
                 StructureId = structSingle.Id,
                 SetCode = $"PRN-SET-{idx:D2}",
-                SessionId = sessionSingle.Id,
-                Status = ExamSetStatus.HandedOver,
+                Status = ExamSetStatus.Official,
                 IsActive = true
+            };
+            context.ExamSets.Add(set);
+            context.OfficialExamSessionSets.Add(new OfficialExamSessionSet
+            {
+                Id = Guid.NewGuid(),
+                SessionId = sessionSingle.Id,
+                SemesterId = semester.Id,
+                CourseId = courseSingle.Id,
+                ExamSetId = set.Id,
+                StructureId = structSingle.Id,
+                SourceType = SessionSetSourceType.FromBank,
+                HandedOverBy = officer.Id,
+                HandedOverAt = DateTime.UtcNow
             });
         }
         await context.SaveChangesAsync();
@@ -747,15 +775,27 @@ public sealed class OfficialExamFourStepSchedulingTests
         // Bổ sung thêm 3 bộ đề HANDED_OVER (tổng 13 bộ >= max room 13) -> Thành công [13, 12], không trùng đề trong cùng phòng
         for (var idx = 11; idx <= 13; idx++)
         {
-            context.ExamSets.Add(new ExamSet
+            var set = new ExamSet
             {
                 Id = Guid.NewGuid(),
                 CourseId = courseSingle.Id,
                 StructureId = structSingle.Id,
                 SetCode = $"PRN-SET-{idx:D2}",
-                SessionId = sessionSingle.Id,
-                Status = ExamSetStatus.HandedOver,
+                Status = ExamSetStatus.Official,
                 IsActive = true
+            };
+            context.ExamSets.Add(set);
+            context.OfficialExamSessionSets.Add(new OfficialExamSessionSet
+            {
+                Id = Guid.NewGuid(),
+                SessionId = sessionSingle.Id,
+                SemesterId = semester.Id,
+                CourseId = courseSingle.Id,
+                ExamSetId = set.Id,
+                StructureId = structSingle.Id,
+                SourceType = SessionSetSourceType.FromBank,
+                HandedOverBy = officer.Id,
+                HandedOverAt = DateTime.UtcNow
             });
         }
         await context.SaveChangesAsync();
@@ -772,7 +812,7 @@ public sealed class OfficialExamFourStepSchedulingTests
         {
             var assignedSetsInRoom = await context.StudentExamTickets
                 .Where(t => t.ShiftId == room.ShiftId)
-                .Select(t => t.ExamSetId)
+                .Select(t => t.SessionSetId)
                 .ToListAsync();
             assignedSetsInRoom.Should().NotContainNulls();
             assignedSetsInRoom.Distinct().Should().HaveCount(room.TotalAfter, "không được trùng bộ đề trong cùng một phòng thi");

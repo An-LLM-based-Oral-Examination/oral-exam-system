@@ -29,16 +29,26 @@ public sealed class BulkExamTicketImportPostgresTests(PostgresFixture fixture)
             var student = new User { Email = $"{Guid.NewGuid():N}@student.test", FullName = "Rollback student", StudentCode = "SEIMPROLL", Role = UserRole.Student, IsActive = true };
             var session = await seed.OfficialExamSessions.SingleAsync(item => item.Id == data.Ticket.Shift.SessionId);
             var structureId = session.ExamStructureId ?? throw new InvalidOperationException("Seeded session must have an exam structure.");
-            seed.AddRange(officer, student, new ExamSet
+            var rollbackSet = new ExamSet
             {
                 CourseId = data.Academic.Course.Id,
                 StructureId = structureId,
-                SessionId = session.Id,
                 SetCode = "BULK-ROLLBACK",
-                Status = ExamSetStatus.HandedOver,
-                IsActive = true,
+                Status = ExamSetStatus.Official,
+                IsActive = true
+            };
+            var rollbackSessionSet = new OfficialExamSessionSet
+            {
+                SessionId = session.Id,
+                SemesterId = session.SemesterId,
+                CourseId = data.Academic.Course.Id,
+                ExamSet = rollbackSet,
+                StructureId = structureId,
+                SourceType = SessionSetSourceType.FromBank,
+                HandedOverBy = officer.Id,
                 HandedOverAt = DateTime.UtcNow
-            });
+            };
+            seed.AddRange(officer, student, rollbackSet, rollbackSessionSet);
             await seed.SaveChangesAsync();
             officerId = officer.Id;
             studentId = student.Id;
@@ -93,14 +103,24 @@ public sealed class BulkExamTicketImportPostgresTests(PostgresFixture fixture)
             {
                 CourseId = data.Academic.Course.Id,
                 StructureId = structureId,
-                SessionId = session.Id,
                 SetCode = $"BULK-HANDED-{index}",
-                Status = ExamSetStatus.HandedOver,
-                IsActive = true,
-                HandedOverAt = DateTime.UtcNow.AddMinutes(-index)
+                Status = ExamSetStatus.Official,
+                IsActive = true
+            }).ToList();
+            var sessionSets = sets.Select((set, idx) => new OfficialExamSessionSet
+            {
+                SessionId = session.Id,
+                SemesterId = session.SemesterId,
+                CourseId = data.Academic.Course.Id,
+                ExamSet = set,
+                StructureId = structureId,
+                SourceType = SessionSetSourceType.FromBank,
+                HandedOverBy = officer.Id,
+                HandedOverAt = DateTime.UtcNow.AddMinutes(-(idx + 1))
             }).ToList();
             seed.AddRange(officer, firstStudent, secondStudent);
             seed.ExamSets.AddRange(sets);
+            seed.OfficialExamSessionSets.AddRange(sessionSets);
             await seed.SaveChangesAsync();
             officerId = officer.Id;
             firstStudentId = firstStudent.Id;
@@ -128,7 +148,7 @@ public sealed class BulkExamTicketImportPostgresTests(PostgresFixture fixture)
             .Where(ticket => ticket.ShiftId == shiftId && (ticket.StudentId == firstStudentId || ticket.StudentId == secondStudentId))
             .ToListAsync();
         imported.Should().HaveCount(2);
-        imported.Select(ticket => ticket.ExamSetId).Should().OnlyHaveUniqueItems();
+        imported.Select(ticket => ticket.SessionSetId).Should().OnlyHaveUniqueItems();
         (await verify.AuditLogs.CountAsync(log => log.Action == "BULK_EXAM_TICKETS_IMPORTED" && log.EntityId == shiftId))
             .Should().Be(1);
     }

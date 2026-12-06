@@ -1,6 +1,7 @@
 import type { SystemConfigItem } from '@/services/admin.service'
 
 export interface MF01ConfigRule {
+  label: string
   min: number
   max: number
   defaultValue: string
@@ -10,12 +11,14 @@ export interface MF01ConfigRule {
 
 export const MF01_CONFIG_RULES: Record<string, MF01ConfigRule> = {
   MaxPracticeFollowUpQuestions: {
+    label: 'Số câu hỏi phụ tối đa',
     min: 1,
     max: 5,
     defaultValue: '2',
     description: 'Số câu hỏi phụ tối đa khi điểm câu gốc trong [4.0, 8.0] (1 đến 5, mặc định 2).',
   },
   MaxPracticeQuestionsPerSession: {
+    label: 'Số câu hỏi tối đa mỗi phiên đơn',
     min: 1,
     max: 50,
     defaultValue: '10',
@@ -23,6 +26,7 @@ export const MF01_CONFIG_RULES: Record<string, MF01ConfigRule> = {
       'Số lượng câu hỏi luyện tập tối đa trong một phiên đơn mức độ (1 đến 50 câu, mặc định 10).',
   },
   MinMixedPracticeQuestions: {
+    label: 'Số câu hỏi tối thiểu (phiên hỗn hợp)',
     min: 3,
     max: 50,
     defaultValue: '3',
@@ -42,6 +46,7 @@ export const MF01_CONFIG_RULES: Record<string, MF01ConfigRule> = {
     },
   },
   MaxMixedPracticeQuestions: {
+    label: 'Số câu hỏi tối đa (phiên hỗn hợp)',
     min: 3,
     max: 50,
     defaultValue: '10',
@@ -61,12 +66,14 @@ export const MF01_CONFIG_RULES: Record<string, MF01ConfigRule> = {
     },
   },
   TranscriptBufferSeconds: {
+    label: 'Thời gian đệm nghe lại & sửa đáp án (giây)',
     min: 10,
     max: 300,
     defaultValue: '60',
     description: 'Thời gian đệm nghe lại âm thanh và chỉnh sửa nội dung (10 đến 300 giây, mặc định 60 giây).',
   },
   SessionInactivityTimeoutMinutes: {
+    label: 'Thời gian tự động đóng phiên (phút)',
     min: 1,
     max: 60,
     defaultValue: '5',

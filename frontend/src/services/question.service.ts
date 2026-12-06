@@ -1,4 +1,14 @@
 import apiClient from './api.client'
+import {
+  field,
+  isRecord,
+  readBoolean,
+  readNullableString,
+  readNumber,
+  readString,
+  unwrapPayload,
+} from './mf04.response'
+import { normalizeQuestionArchetype } from '@/lib/mf04V4Archetypes'
 import { userMessage } from '@/lib/userMessage'
 import type {
   BatchApprovePendingFailure,
@@ -7,35 +17,113 @@ import type {
   BatchApproveQuestionsResult,
   BatchSubmitForReviewRequest,
   BatchSubmitForReviewResponse,
+  BloomLevel,
   CreateDraftQuestionRequest,
   CreateDraftQuestionResponse,
+  ExamQuestionItemDto,
   GenerateQuestionsFromFlmRequest,
   GenerateQuestionsFromFlmResponse,
+  GeneratedQuestionDraft,
   PagedResult,
+  QuestionApprovalStatus,
+  QuestionAudioPreviewUrlResponse,
   QuestionBankItem,
   QuestionDetail,
+  QuestionDifficulty,
   QuestionFilters,
+  QuestionSource,
   QuestionSummary,
   ReviewQuestionDecisionRequest,
+  RubricCriterionDetail,
+  RubricCriterionDraft,
+  RubricDetail,
+  RubricDraft,
   UpdateQuestionDraftRequest,
+  UploadQuestionAudioResponse,
   UploadQuestionImageResponse,
+  UsageScope,
 } from '@/types/rubric.types'
 
 type JsonRecord = Record<string, unknown>
 
-function isRecord(value: unknown): value is JsonRecord {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
+const DIFFICULTY_MAP: Record<string, QuestionDifficulty> = {
+  easy: 'easy',
+  medium: 'medium',
+  hard: 'hard',
 }
 
-function readNumber(record: JsonRecord, camelCaseKey: string, pascalCaseKey: string) {
-  const value = record[camelCaseKey] ?? record[pascalCaseKey]
-  return typeof value === 'number' && Number.isFinite(value) ? value : undefined
+const BLOOM_MAP: Record<string, BloomLevel> = {
+  remember: 'Remember',
+  understand: 'Understand',
+  apply: 'Apply',
+  analyze: 'Analyze',
+  evaluate: 'Evaluate',
+  create: 'Create',
+}
+
+const SOURCE_MAP: Record<string, QuestionSource> = {
+  manual: 'manual',
+  flm_api: 'flm_api',
+}
+
+const APPROVAL_STATUS_MAP: Record<string, QuestionApprovalStatus> = {
+  DRAFT: 'DRAFT',
+  SUBMITTED_FOR_REVIEW: 'SUBMITTED_FOR_REVIEW',
+  APPROVED: 'APPROVED',
+  NEEDS_REVISION: 'NEEDS_REVISION',
+  REJECTED: 'REJECTED',
+}
+
+const USAGE_SCOPE_MAP: Record<string, UsageScope> = {
+  practice: 'practice',
+  exam: 'exam',
+  official_exam: 'official_exam',
+}
+
+function normalizeDifficulty(value: unknown): QuestionDifficulty {
+  if (typeof value !== 'string') return 'medium'
+  return DIFFICULTY_MAP[value.trim().toLowerCase()] ?? 'medium'
+}
+
+function normalizeBloom(value: unknown): BloomLevel {
+  if (typeof value !== 'string') return 'Understand'
+  return BLOOM_MAP[value.trim().toLowerCase()] ?? 'Understand'
+}
+
+function normalizeNullableBloom(value: unknown): BloomLevel | null {
+  if (typeof value !== 'string' || !value.trim()) return null
+  return BLOOM_MAP[value.trim().toLowerCase()] ?? null
+}
+
+function normalizeSource(value: unknown): QuestionSource {
+  if (typeof value !== 'string') return 'manual'
+  return SOURCE_MAP[value.trim().toLowerCase()] ?? 'manual'
+}
+
+function normalizeApprovalStatus(value: unknown): QuestionApprovalStatus {
+  if (typeof value !== 'string') return 'DRAFT'
+  return APPROVAL_STATUS_MAP[value.trim().toUpperCase()] ?? 'DRAFT'
+}
+
+function normalizeUsageScope(value: unknown): UsageScope | null {
+  if (typeof value !== 'string' || !value.trim()) return null
+  return USAGE_SCOPE_MAP[value.trim().toLowerCase()] ?? null
+}
+
+function readTrimmedNullable(record: JsonRecord, key: string, ...aliases: string[]): string | null {
+  const raw = readNullableString(record, key, ...aliases)
+  return raw && raw.trim() ? raw.trim() : null
+}
+
+function readStringArray(value: unknown): string[] {
+  return Array.isArray(value)
+    ? value.filter((item): item is string => typeof item === 'string')
+    : []
 }
 
 function unwrapRecord(payload: unknown): JsonRecord | null {
-  if (!isRecord(payload)) return null
-  const nestedPayload = payload.value ?? payload.Value ?? payload.data ?? payload.Data
-  return isRecord(nestedPayload) ? nestedPayload : payload
+  const unwrapped = unwrapPayload(payload)
+  return isRecord(unwrapped) ? unwrapped : null
 }
 
 function invalidApiResponse(detail: string): never {
@@ -46,19 +134,90 @@ function invalidApiResponse(detail: string): never {
   }
 }
 
-function normalizePagedQuestions(payload: unknown): PagedResult<QuestionSummary> {
-  const candidate = unwrapRecord(payload)
+function normalizeExamQuestionItem(value: unknown, index: number): ExamQuestionItemDto {
+  if (!isRecord(value)) {
+    return invalidApiResponse('Dữ liệu câu hỏi con trong ngân hàng câu hỏi không hợp lệ.')
+  }
+  return {
+    id: readString(value, 'id') ?? '',
+    orderIndex: readNumber(value, 'orderIndex') ?? index + 1,
+    promptText: readString(value, 'promptText') ?? '',
+    expectedAnswer: readNullableString(value, 'expectedAnswer'),
+    scoringNotes: readNullableString(value, 'scoringNotes'),
+    internalWeight: readNumber(value, 'internalWeight') ?? 1,
+    promptTtsAudioKey: readTrimmedNullable(value, 'promptTtsAudioKey'),
+  }
+}
 
+function normalizeExamQuestionItemList(value: unknown): ExamQuestionItemDto[] {
+  if (!Array.isArray(value)) return []
+  return value
+    .map(normalizeExamQuestionItem)
+    .sort((left, right) => left.orderIndex - right.orderIndex)
+}
+
+function normalizeQuestionSummary(value: unknown): QuestionSummary {
+  if (!isRecord(value)) {
+    return invalidApiResponse('API trả về phần tử câu hỏi không hợp lệ.')
+  }
+  const usageScope = normalizeUsageScope(field(value, 'usageScope'))
+  const audioObjectKey = readTrimmedNullable(value, 'audioObjectKey')
+  const rawItems = field(value, 'items')
+  const items = Array.isArray(rawItems) ? normalizeExamQuestionItemList(rawItems) : undefined
+  const hasAudio = readBoolean(value, 'hasAudio') ?? (audioObjectKey !== null ? true : undefined)
+  const itemCount = readNumber(value, 'itemCount') ?? (items ? items.length : undefined)
+  const rawArchetype = field(value, 'archetypeCode')
+  return {
+    id: readString(value, 'id') ?? '',
+    courseId: readString(value, 'courseId') ?? '',
+    courseCode: readString(value, 'courseCode') ?? '',
+    title: readString(value, 'title') ?? '',
+    difficulty: normalizeDifficulty(field(value, 'difficulty')),
+    bloomLevel: normalizeBloom(field(value, 'bloomLevel')),
+    source: normalizeSource(field(value, 'source')),
+    approvalStatus: normalizeApprovalStatus(field(value, 'approvalStatus')),
+    submittedBy: readTrimmedNullable(value, 'submittedBy'),
+    approvedBy: readTrimmedNullable(value, 'approvedBy'),
+    approvedAt: readTrimmedNullable(value, 'approvedAt'),
+    createdAt: readString(value, 'createdAt') ?? '',
+    totalRubricScore: readNumber(value, 'totalRubricScore') ?? 0,
+    isActive: readBoolean(value, 'isActive') ?? true,
+    cloId: readTrimmedNullable(value, 'cloId'),
+    cloCode: readTrimmedNullable(value, 'cloCode'),
+    structureId: readTrimmedNullable(value, 'structureId'),
+    questionTypeId: readTrimmedNullable(value, 'questionTypeId'),
+    questionTypeName: readTrimmedNullable(value, 'questionTypeName'),
+    usageScope,
+    bankCurationStatus: readTrimmedNullable(value, 'bankCurationStatus'),
+    reviewNotes: readTrimmedNullable(value, 'reviewNotes'),
+    imageUrl: readTrimmedNullable(value, 'imageUrl'),
+    imageDescription: readTrimmedNullable(value, 'imageDescription'),
+    ...(rawArchetype !== undefined
+      ? { archetypeCode: normalizeQuestionArchetype(rawArchetype) }
+      : {}),
+    ...(audioObjectKey !== null ? { audioObjectKey } : {}),
+    ...(hasAudio !== undefined ? { hasAudio } : {}),
+    ...(field(value, 'authoringConfigJson') !== undefined
+      ? { authoringConfigJson: readNullableString(value, 'authoringConfigJson') }
+      : {}),
+    ...(itemCount !== undefined ? { itemCount } : {}),
+    ...(items !== undefined ? { items } : {}),
+  }
+}
+
+function normalizePagedQuestions(payload: unknown): PagedResult<QuestionSummary> {
   if (Array.isArray(payload)) {
+    const items = payload.map(normalizeQuestionSummary)
     return {
-      items: payload as QuestionSummary[],
-      totalCount: payload.length,
+      items,
+      totalCount: items.length,
       pageNumber: 1,
-      pageSize: payload.length,
-      totalPages: payload.length > 0 ? 1 : 0,
+      pageSize: items.length,
+      totalPages: items.length > 0 ? 1 : 0,
     }
   }
 
+  const candidate = unwrapRecord(payload)
   if (!candidate) {
     throw {
       status: 502,
@@ -68,7 +227,7 @@ function normalizePagedQuestions(payload: unknown): PagedResult<QuestionSummary>
     }
   }
 
-  const rawItems = candidate.items ?? candidate.Items
+  const rawItems = field(candidate, 'items')
   if (!Array.isArray(rawItems)) {
     throw {
       status: 502,
@@ -77,92 +236,218 @@ function normalizePagedQuestions(payload: unknown): PagedResult<QuestionSummary>
     }
   }
 
-  const items = rawItems as QuestionSummary[]
-  const pageSize = readNumber(candidate, 'pageSize', 'PageSize') ?? items.length
-  const totalCount = readNumber(candidate, 'totalCount', 'TotalCount') ?? items.length
-  const pageNumber = readNumber(candidate, 'pageNumber', 'PageNumber') ?? 1
+  const items = rawItems.map(normalizeQuestionSummary)
+  const pageSize = readNumber(candidate, 'pageSize') ?? items.length
+  const totalCount = readNumber(candidate, 'totalCount') ?? items.length
+  const pageNumber = readNumber(candidate, 'pageNumber') ?? 1
   const totalPages =
-    readNumber(candidate, 'totalPages', 'TotalPages') ??
-    (pageSize > 0 ? Math.ceil(totalCount / pageSize) : 0)
+    readNumber(candidate, 'totalPages') ?? (pageSize > 0 ? Math.ceil(totalCount / pageSize) : 0)
 
   return { items, totalCount, pageNumber, pageSize, totalPages }
 }
 
+function normalizeRubricCriterionDetail(value: unknown, index: number): RubricCriterionDetail {
+  if (!isRecord(value)) {
+    return invalidApiResponse('Tiêu chí chấm điểm trong Barem Rubric không hợp lệ.')
+  }
+  return {
+    id: readString(value, 'id') ?? '',
+    criterionName: readString(value, 'criterionName', 'name') ?? '',
+    description: readNullableString(value, 'description'),
+    maxScore: readNumber(value, 'maxScore') ?? 0,
+    weight: readNumber(value, 'weight') ?? 0,
+    bloomLevel: normalizeNullableBloom(field(value, 'bloomLevel')),
+    orderIndex: readNumber(value, 'orderIndex') ?? index + 1,
+  }
+}
+
+function normalizeRubricDetail(record: JsonRecord): RubricDetail {
+  const rawCriteria = field(record, 'criteria')
+  return {
+    id: readString(record, 'id') ?? '',
+    name: readString(record, 'name') ?? '',
+    description: readNullableString(record, 'description'),
+    totalMaxScore: readNumber(record, 'totalMaxScore') ?? 10,
+    criteria: Array.isArray(rawCriteria) ? rawCriteria.map(normalizeRubricCriterionDetail) : [],
+  }
+}
+
 function normalizeQuestion(payload: unknown): QuestionDetail {
   const candidate = unwrapRecord(payload)
-  if (
-    !candidate ||
-    typeof candidate.id !== 'string' ||
-    typeof candidate.title !== 'string' ||
-    !isRecord(candidate.rubric) ||
-    !Array.isArray(candidate.rubric.criteria)
-  ) {
+  const id = candidate ? readString(candidate, 'id') : null
+  const title = candidate ? readString(candidate, 'title') : null
+  const rawRubric = candidate ? field(candidate, 'rubric') : null
+  const rawCriteria = isRecord(rawRubric) ? field(rawRubric, 'criteria') : null
+  if (!candidate || !id || !title || !isRecord(rawRubric) || !Array.isArray(rawCriteria)) {
     return invalidApiResponse('API không trả về chi tiết câu hỏi và Barem Rubric hợp lệ.')
   }
-  const cloIdRaw = candidate.cloId ?? candidate.CloId
-  const cloCodeRaw = candidate.cloCode ?? candidate.CloCode
-  const imageDescRaw = candidate.imageDescription ?? candidate.ImageDescription
+
+  const audioObjectKey = readTrimmedNullable(candidate, 'audioObjectKey')
+  const items = normalizeExamQuestionItemList(field(candidate, 'items'))
+  const hasAudio = readBoolean(candidate, 'hasAudio') ?? audioObjectKey !== null
+  const itemCount = readNumber(candidate, 'itemCount') ?? items.length
+  const rawArchetype = field(candidate, 'archetypeCode')
+
   return {
-    ...(candidate as unknown as QuestionDetail),
-    cloId: typeof cloIdRaw === 'string' && cloIdRaw.trim() ? cloIdRaw : null,
-    cloCode: typeof cloCodeRaw === 'string' && cloCodeRaw.trim() ? cloCodeRaw : null,
-    imageDescription:
-      typeof imageDescRaw === 'string' && imageDescRaw.trim() ? imageDescRaw : null,
+    id,
+    courseId: readString(candidate, 'courseId') ?? '',
+    courseCode: readString(candidate, 'courseCode') ?? '',
+    rubricId: readString(candidate, 'rubricId') ?? readString(rawRubric, 'id') ?? '',
+    structureId: readTrimmedNullable(candidate, 'structureId'),
+    title,
+    content: readString(candidate, 'content') ?? '',
+    imageUrl: readTrimmedNullable(candidate, 'imageUrl'),
+    imageAlt: readTrimmedNullable(candidate, 'imageAlt'),
+    imageDescription: readTrimmedNullable(candidate, 'imageDescription'),
+    cloId: readTrimmedNullable(candidate, 'cloId'),
+    cloCode: readTrimmedNullable(candidate, 'cloCode'),
+    questionTypeId: readTrimmedNullable(candidate, 'questionTypeId'),
+    questionTypeName: readTrimmedNullable(candidate, 'questionTypeName'),
+    ...(rawArchetype !== undefined
+      ? { archetypeCode: normalizeQuestionArchetype(rawArchetype) }
+      : {}),
+    audioObjectKey,
+    hasAudio,
+    authoringConfigJson: readNullableString(candidate, 'authoringConfigJson'),
+    itemCount,
+    items,
+    usageScope: normalizeUsageScope(field(candidate, 'usageScope')),
+    sampleAnswer: readNullableString(candidate, 'sampleAnswer', 'modelAnswer'),
+    keyPoints: readStringArray(field(candidate, 'keyPoints')),
+    difficulty: normalizeDifficulty(field(candidate, 'difficulty')),
+    bloomLevel: normalizeBloom(field(candidate, 'bloomLevel')),
+    source: normalizeSource(field(candidate, 'source')),
+    approvalStatus: normalizeApprovalStatus(field(candidate, 'approvalStatus')),
+    submittedBy: readTrimmedNullable(candidate, 'submittedBy'),
+    submittedByName: readNullableString(candidate, 'submittedByName'),
+    approvedBy: readTrimmedNullable(candidate, 'approvedBy'),
+    approvedByName: readNullableString(candidate, 'approvedByName'),
+    approvedAt: readTrimmedNullable(candidate, 'approvedAt'),
+    reviewNotes: readNullableString(candidate, 'reviewNotes'),
+    isActive: readBoolean(candidate, 'isActive') ?? true,
+    createdAt: readString(candidate, 'createdAt') ?? '',
+    rubric: normalizeRubricDetail(rawRubric),
   }
 }
 
 function normalizeCreateResponse(payload: unknown): CreateDraftQuestionResponse {
   const candidate = unwrapRecord(payload)
-  if (!candidate || typeof candidate.questionId !== 'string') {
+  const questionId = candidate ? readString(candidate, 'questionId') : null
+  if (!questionId) {
     return invalidApiResponse('Backend không trả về mã câu hỏi vừa tạo.')
   }
-  return candidate as unknown as CreateDraftQuestionResponse
+  return { questionId }
+}
+
+function normalizeRubricCriterionDraft(value: unknown, index: number): RubricCriterionDraft {
+  const record = isRecord(value) ? value : {}
+  return {
+    criterionName: readString(record, 'criterionName', 'name') ?? '',
+    maxScore: readNumber(record, 'maxScore') ?? 0,
+    weight: readNumber(record, 'weight') ?? 0,
+    bloomLevel: normalizeBloom(field(record, 'bloomLevel')),
+    description: readString(record, 'description') ?? '',
+    orderIndex: readNumber(record, 'orderIndex') ?? index + 1,
+  }
+}
+
+function normalizeRubricDraft(value: unknown): RubricDraft {
+  const record = isRecord(value) ? value : {}
+  const rawCriteria = field(record, 'criteria')
+  return {
+    name: readString(record, 'name') ?? '',
+    description: readNullableString(record, 'description'),
+    totalMaxScore: readNumber(record, 'totalMaxScore') ?? 10,
+    criteria: Array.isArray(rawCriteria) ? rawCriteria.map(normalizeRubricCriterionDraft) : [],
+  }
+}
+
+function normalizeGeneratedDraft(value: unknown, index: number): GeneratedQuestionDraft {
+  const record = isRecord(value) ? value : {}
+  return {
+    tempId: readString(record, 'tempId') ?? `draft-${index + 1}`,
+    cloId: readTrimmedNullable(record, 'cloId'),
+    cloCode: readTrimmedNullable(record, 'cloCode'),
+    title: readString(record, 'title') ?? '',
+    content: readString(record, 'content') ?? '',
+    imageUrl: readTrimmedNullable(record, 'imageUrl'),
+    imageAlt: readTrimmedNullable(record, 'imageAlt'),
+    difficulty: normalizeDifficulty(field(record, 'difficulty')),
+    bloomLevel: normalizeBloom(field(record, 'bloomLevel')),
+    source: normalizeSource(field(record, 'source')),
+    usageScope: normalizeUsageScope(field(record, 'usageScope')) ?? 'practice',
+    modelAnswer: readString(record, 'modelAnswer', 'sampleAnswer') ?? '',
+    keyPoints: readStringArray(field(record, 'keyPoints')),
+    hasFollowUp: readBoolean(record, 'hasFollowUp') ?? false,
+    followUpPrompt: readNullableString(record, 'followUpPrompt'),
+    rubric: normalizeRubricDraft(field(record, 'rubric')),
+  }
 }
 
 function normalizeGenerationResponse(payload: unknown): GenerateQuestionsFromFlmResponse {
   const candidate = unwrapRecord(payload)
-  if (
-    !candidate ||
-    typeof candidate.courseId !== 'string' ||
-    typeof candidate.courseCode !== 'string' ||
-    typeof candidate.generatedCount !== 'number' ||
-    !Array.isArray(candidate.questions)
-  ) {
+  const courseId = candidate ? readString(candidate, 'courseId') : null
+  const courseCode = candidate ? readString(candidate, 'courseCode') : null
+  const generatedCount = candidate ? readNumber(candidate, 'generatedCount') : null
+  const rawQuestions = candidate ? field(candidate, 'questions') : null
+  if (!candidate || !courseId || !courseCode || generatedCount === null || !Array.isArray(rawQuestions)) {
     return invalidApiResponse('API FLM không trả về danh sách câu hỏi đề xuất hợp lệ.')
   }
-  return candidate as unknown as GenerateQuestionsFromFlmResponse
+  return {
+    courseId,
+    courseCode,
+    generatedCount,
+    source: 'flm_api',
+    questions: rawQuestions.map(normalizeGeneratedDraft),
+  }
 }
 
 function normalizeBatchResponse(payload: unknown): BatchSubmitForReviewResponse {
   const candidate = unwrapRecord(payload)
-  if (
-    !candidate ||
-    typeof candidate.courseId !== 'string' ||
-    typeof candidate.submittedCount !== 'number' ||
-    typeof candidate.message !== 'string'
-  ) {
+  const courseId = candidate ? readString(candidate, 'courseId') : null
+  const submittedCount = candidate ? readNumber(candidate, 'submittedCount') : null
+  const message = candidate ? readString(candidate, 'message') : null
+  if (!candidate || !courseId || submittedCount === null || !message) {
     return invalidApiResponse('Backend không trả về xác nhận gửi thẩm định hợp lệ.')
   }
-  return candidate as unknown as BatchSubmitForReviewResponse
+  return {
+    courseId,
+    submittedCount,
+    approvalStatus: 'SUBMITTED_FOR_REVIEW',
+    submittedBy: readString(candidate, 'submittedBy') ?? '',
+    submittedAt: readString(candidate, 'submittedAt') ?? '',
+    message,
+  }
 }
 
 export const questionService = {
   async getQuestions(
     filters: Readonly<QuestionFilters> = {},
+    signal?: AbortSignal,
   ): Promise<PagedResult<QuestionSummary>> {
     const response = await apiClient.get<unknown>('/questions', {
       params: filters,
+      ...(signal ? { signal } : {}),
     })
     return normalizePagedQuestions(response.data)
   },
 
-  async getMyApprovedQuestions(filters: Readonly<QuestionFilters> = {}, signal?: AbortSignal): Promise<PagedResult<QuestionSummary>> {
-    const response = await apiClient.get<unknown>('/questions/my-approved', { params: filters, signal })
+  async getMyApprovedQuestions(
+    filters: Readonly<QuestionFilters> = {},
+    signal?: AbortSignal,
+  ): Promise<PagedResult<QuestionSummary>> {
+    const response = await apiClient.get<unknown>('/questions/my-approved', {
+      params: filters,
+      ...(signal ? { signal } : {}),
+    })
     return normalizePagedQuestions(response.data)
   },
 
-  async getQuestionById(id: string): Promise<QuestionDetail> {
-    const response = await apiClient.get<unknown>(`/questions/${id}`)
+  async getQuestionById(id: string, signal?: AbortSignal): Promise<QuestionDetail> {
+    const response = await apiClient.get<unknown>(
+      `/questions/${encodeURIComponent(id)}`,
+      ...(signal ? [{ signal }] : []),
+    )
     return normalizeQuestion(response.data)
   },
 
@@ -195,9 +480,79 @@ export const questionService = {
         headers: {
           'Content-Type': 'multipart/form-data',
         },
+        timeout: 60_000,
       },
     )
     return response.data
+  },
+
+  async uploadQuestionAudio(
+    file: File,
+    courseId: string | undefined,
+    signal?: AbortSignal,
+  ): Promise<UploadQuestionAudioResponse> {
+    const trimmedCourseId = courseId?.trim() ?? ''
+    if (!trimmedCourseId) {
+      throw {
+        status: 422,
+        title: 'Thiếu mã môn học',
+        detail: 'Thiếu mã môn học. Vui lòng chọn môn học trước khi tải tệp âm thanh ngữ liệu.',
+        errorCode: 'COURSE_ID_REQUIRED',
+        type: 'https://oralexam.fpt.edu.vn/errors/course-id-required',
+        extensions: { errorCode: 'COURSE_ID_REQUIRED' },
+      }
+    }
+
+    const formData = new FormData()
+    formData.append('file', file)
+    formData.append('courseId', trimmedCourseId)
+
+    const response = await apiClient.post<unknown>('/questions/upload-audio', formData, {
+      headers: {
+        'Content-Type': 'multipart/form-data',
+      },
+      timeout: 120_000,
+      ...(signal ? { signal } : {}),
+    })
+    const record = unwrapRecord(response.data)
+    const audioObjectKey = record ? readString(record, 'audioObjectKey') : null
+    const previewUrl = record ? readString(record, 'previewUrl', 'downloadUrl') : null
+    if (!record || !audioObjectKey || !previewUrl) {
+      return invalidApiResponse('Phản hồi tải tệp âm thanh câu hỏi không hợp lệ.')
+    }
+    return {
+      audioObjectKey,
+      previewUrl,
+      expiresAt: readString(record, 'expiresAt') ?? '',
+      contentType: readString(record, 'contentType') || file.type || 'application/octet-stream',
+      sizeBytes: readNumber(record, 'sizeBytes') ?? file.size,
+    }
+  },
+
+  async getQuestionAudioPreviewUrl(
+    questionId: string,
+    itemId?: string | null,
+    signal?: AbortSignal,
+  ): Promise<QuestionAudioPreviewUrlResponse> {
+    const trimmedItemId = itemId?.trim() || undefined
+    const response = await apiClient.get<unknown>(
+      `/questions/${encodeURIComponent(questionId)}/audio-preview-url`,
+      {
+        ...(trimmedItemId ? { params: { itemId: trimmedItemId } } : {}),
+        ...(signal ? { signal } : {}),
+      },
+    )
+    const record = unwrapRecord(response.data)
+    const audioObjectKey = record ? readString(record, 'audioObjectKey') : null
+    const downloadUrl = record ? readString(record, 'downloadUrl', 'previewUrl') : null
+    if (!record || !audioObjectKey || !downloadUrl) {
+      return invalidApiResponse('Không lấy được liên kết nghe trước âm thanh câu hỏi.')
+    }
+    return {
+      audioObjectKey,
+      downloadUrl,
+      expiresAt: readString(record, 'expiresAt') ?? '',
+    }
   },
 
   async createPracticeQuestion(
@@ -281,17 +636,21 @@ export const questionService = {
     const trimmedNotes = payload.reviewNotes?.trim() ?? ''
     const effectiveNotes = trimmedNotes.length >= 10 ? trimmedNotes : defaultNotes
 
-    const response = await apiClient.post<unknown>(`/questions/${id}/review-decision`, {
-      ...payload,
-      reviewNotes: effectiveNotes,
-    })
+    const response = await apiClient.post<unknown>(
+      `/questions/${encodeURIComponent(id)}/review-decision`,
+      {
+        ...payload,
+        reviewNotes: effectiveNotes,
+      },
+    )
     const candidate = unwrapRecord(response.data)
+    const rawRubric = candidate ? field(candidate, 'rubric') : null
     if (
       candidate &&
-      typeof candidate.id === 'string' &&
-      typeof candidate.title === 'string' &&
-      isRecord(candidate.rubric) &&
-      Array.isArray(candidate.rubric.criteria)
+      readString(candidate, 'id') &&
+      readString(candidate, 'title') &&
+      isRecord(rawRubric) &&
+      Array.isArray(field(rawRubric, 'criteria'))
     ) {
       return normalizeQuestion(response.data)
     }
@@ -310,8 +669,7 @@ export const questionService = {
     })
     const candidate = unwrapRecord(response.data)
     const count =
-      (candidate ? readNumber(candidate, 'totalApproved', 'TotalApproved') : undefined) ??
-      (candidate ? readNumber(candidate, 'approvedCount', 'ApprovedCount') : undefined) ??
+      (candidate ? readNumber(candidate, 'totalApproved', 'approvedCount') : null) ??
       payload.questions.length
     return { approvedCount: count }
   },
@@ -355,15 +713,15 @@ export const questionService = {
     id: string,
     payload: UpdateQuestionDraftRequest,
   ): Promise<CreateDraftQuestionResponse> {
-    const response = await apiClient.put<unknown>(`/questions/${id}`, payload)
+    const response = await apiClient.put<unknown>(`/questions/${encodeURIComponent(id)}`, payload)
     return normalizeCreateResponse(response.data)
   },
 
   async setQuestionActive(id: string, isActive: boolean): Promise<void> {
-    await apiClient.patch(`/questions/${id}/active`, { isActive })
+    await apiClient.patch(`/questions/${encodeURIComponent(id)}/active`, { isActive })
   },
 
   async deleteDraft(id: string): Promise<void> {
-    await apiClient.delete(`/questions/${id}`)
+    await apiClient.delete(`/questions/${encodeURIComponent(id)}`)
   },
 }

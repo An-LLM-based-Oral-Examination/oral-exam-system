@@ -17,7 +17,13 @@ public sealed record UpdateQuestionDraftDto(
     string? ImageUrl = null, string? ImageDescription = null,
     Guid? StructureId = null, bool? HasFollowUp = null,
     string? FollowUpPrompt = null, Guid? RubricId = null,
-    bool ClearImage = false);
+    bool ClearImage = false,
+    Guid? QuestionTypeId = null,
+    string? AudioObjectKey = null,
+    string? AuthoringConfigJson = null,
+    List<ExamQuestionItemInput>? Items = null,
+    bool ClearAudio = false,
+    bool ClearAuthoringConfig = false);
 
 public sealed record MutateQuestionCommand(
     Guid QuestionId, Guid ActorId, string ActorRole, QuestionMutationKind Kind,
@@ -34,14 +40,48 @@ public sealed class MutateQuestionCommandHandler : IRequestHandler<MutateQuestio
         if (request.QuestionId == Guid.Empty || request.ActorId == Guid.Empty)
             return Result<Guid>.Failure("FORBIDDEN: Thiếu định danh hợp lệ.");
 
+        if (request.Kind != QuestionMutationKind.Update)
+        {
+            return await HandleCoreAsync(request, cancellationToken);
+        }
+
+        // Bọc cập nhật câu hỏi (đặc biệt thay thế danh sách ExamQuestionItems theo 2 pha SaveChanges)
+        // trong transaction nguyên tử trên CSDL quan hệ (PG16) để rollback sạch nếu pha 2 thất bại.
+        var courseId = await _context.ExamQuestions.AsNoTracking()
+            .Where(q => q.Id == request.QuestionId && !q.IsDeleted && !q.IsPaperCopy)
+            .Select(q => (Guid?)q.CourseId)
+            .FirstOrDefaultAsync(cancellationToken)
+            ?? await _context.PracticeQuestions.AsNoTracking()
+                .Where(q => q.Id == request.QuestionId && !q.IsDeleted)
+                .Select(q => (Guid?)q.CourseId)
+                .FirstOrDefaultAsync(cancellationToken);
+
+        if (!courseId.HasValue)
+        {
+            return await HandleCoreAsync(request, cancellationToken);
+        }
+
+        return await _context.ExecuteCourseBlueprintLockAsync(
+            courseId.Value,
+            ct => HandleCoreAsync(request, ct),
+            cancellationToken);
+    }
+
+    private async Task<Result<Guid>> HandleCoreAsync(MutateQuestionCommand request, CancellationToken cancellationToken)
+    {
+        if (request.QuestionId == Guid.Empty || request.ActorId == Guid.Empty)
+            return Result<Guid>.Failure("FORBIDDEN: Thiếu định danh hợp lệ.");
+
         var actor = await _context.Users.AsNoTracking().FirstOrDefaultAsync(
             u => u.Id == request.ActorId && u.IsActive, cancellationToken);
         if (actor is null || actor.Role != request.ActorRole ||
             actor.Role is not (UserRole.Lecturer or UserRole.DepartmentHead))
             return Result<Guid>.Failure("FORBIDDEN: Không có quyền sửa câu hỏi.");
 
-        var exam = await _context.ExamQuestions.FirstOrDefaultAsync(
-            q => q.Id == request.QuestionId && !q.IsDeleted && !q.IsPaperCopy, cancellationToken);
+        var exam = await _context.ExamQuestions
+            .Include(q => q.Items)
+            .FirstOrDefaultAsync(
+                q => q.Id == request.QuestionId && !q.IsDeleted && !q.IsPaperCopy, cancellationToken);
         var practice = exam is null
             ? await _context.PracticeQuestions.FirstOrDefaultAsync(
                 q => q.Id == request.QuestionId && !q.IsDeleted, cancellationToken)
@@ -96,6 +136,10 @@ public sealed class MutateQuestionCommandHandler : IRequestHandler<MutateQuestio
                     exam.Difficulty = draft.Difficulty;
                     exam.BloomLevel = draft.BloomLevel;
                     exam.CloId = draft.CloId;
+                    if (draft.QuestionTypeId.HasValue && draft.QuestionTypeId.Value != Guid.Empty)
+                    {
+                        exam.QuestionTypeId = draft.QuestionTypeId.Value;
+                    }
                     if (draft.StructureId.HasValue)
                     {
                         exam.StructureId = draft.StructureId.Value == Guid.Empty ? null : draft.StructureId.Value;
@@ -104,6 +148,43 @@ public sealed class MutateQuestionCommandHandler : IRequestHandler<MutateQuestio
                         draft,
                         v => exam.ImageUrl = v,
                         v => exam.ImageDescription = v);
+                    if (draft.ClearAudio)
+                    {
+                        exam.AudioObjectKey = null;
+                    }
+                    else if (draft.AudioObjectKey is not null)
+                    {
+                        exam.AudioObjectKey = string.IsNullOrWhiteSpace(draft.AudioObjectKey)
+                            ? null
+                            : draft.AudioObjectKey.Trim();
+                    }
+                    if (draft.ClearAuthoringConfig)
+                    {
+                        exam.AuthoringConfigJson = null;
+                    }
+                    else if (draft.AuthoringConfigJson is not null)
+                    {
+                        exam.AuthoringConfigJson = string.IsNullOrWhiteSpace(draft.AuthoringConfigJson)
+                            ? null
+                            : draft.AuthoringConfigJson.Trim();
+                    }
+                    if (draft.Items is not null)
+                    {
+                        if (exam.Items.Count > 0)
+                        {
+                            var oldItems = exam.Items.ToList();
+                            exam.Items.Clear();
+                            _context.ExamQuestionItems.RemoveRange(oldItems);
+                            await _context.SaveChangesAsync(cancellationToken);
+                        }
+
+                        var (builtItems, _, _) = QuestionAuthoringV4Validator.ValidateAndBuildItems(exam.Id, courseId, draft.Items);
+                        foreach (var builtItem in builtItems)
+                        {
+                            exam.Items.Add(builtItem);
+                            _context.ExamQuestionItems.Add(builtItem);
+                        }
+                    }
                     exam.RubricId = rubric.Id;
                     exam.Rubric = rubric;
                     exam.ApprovalStatus = ApprovalStatus.Draft;
@@ -197,6 +278,7 @@ public sealed class MutateQuestionCommandHandler : IRequestHandler<MutateQuestio
                     esq => (esq.ExamQuestionId == questionId || esq.SourceQuestionId == questionId)
                         && esq.ExamSet.IsActive
                         && esq.ExamSet.Status != ExamSetStatus.Draft
+                        && esq.ExamSet.Status != ExamSetStatus.NeedsRevision
                         && esq.ExamSet.Status != ExamSetStatus.Rejected,
                     cancellationToken))
               || await _context.ExamQuestionSubmissions.AnyAsync(q => q.ExamQuestionId == questionId, cancellationToken)
@@ -294,6 +376,42 @@ public sealed class MutateQuestionCommandHandler : IRequestHandler<MutateQuestio
         if (!await _context.CourseClos.AnyAsync(
                 c => c.Id == draft.CloId.Value && c.CourseId == courseId && c.IsActive, cancellationToken))
             return ("CLO không hoạt động hoặc không thuộc môn học.", null);
+
+        if (isExamQuestion)
+        {
+            if (draft.QuestionTypeId == Guid.Empty)
+                return ("QUESTION_TYPE_REQUIRED: QuestionTypeId không được là Guid.Empty.", null);
+            if (draft.QuestionTypeId.HasValue && !await _context.CourseQuestionTypes.AsNoTracking().AnyAsync(
+                    qt => qt.Id == draft.QuestionTypeId.Value && qt.CourseId == courseId && qt.IsActive, cancellationToken))
+                return ("Loại câu hỏi không tồn tại, đã ngừng hoạt động hoặc không thuộc môn học.", null);
+
+            if (!draft.ClearAudio && !string.IsNullOrWhiteSpace(draft.AudioObjectKey))
+            {
+                var (_, audioErrCode, audioErrMsg) = QuestionAuthoringV4Validator.ValidateAudioObjectKey(draft.AudioObjectKey, courseId);
+                if (audioErrCode is not null)
+                {
+                    return ($"{audioErrCode}: {audioErrMsg}", null);
+                }
+            }
+
+            if (!draft.ClearAuthoringConfig && !string.IsNullOrWhiteSpace(draft.AuthoringConfigJson))
+            {
+                var (_, configErrCode, configErrMsg) = QuestionAuthoringV4Validator.ValidateAuthoringConfigJson(draft.AuthoringConfigJson);
+                if (configErrCode is not null)
+                {
+                    return ($"{configErrCode}: {configErrMsg}", null);
+                }
+            }
+
+            if (draft.Items is not null)
+            {
+                var (_, itemsErrCode, itemsErrMsg) = QuestionAuthoringV4Validator.ValidateAndBuildItems(Guid.Empty, courseId, draft.Items);
+                if (itemsErrCode is not null)
+                {
+                    return ($"{itemsErrCode}: {itemsErrMsg}", null);
+                }
+            }
+        }
 
         if (draft.Rubric is null && draft.RubricId.HasValue && draft.RubricId.Value != Guid.Empty)
         {

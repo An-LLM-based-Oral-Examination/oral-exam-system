@@ -69,9 +69,14 @@ function unwrapList(value: unknown): JsonRecord {
 }
 
 export const notificationService = {
-  async list(page = 1, pageSize = 20): Promise<NotificationListResponse> {
+  async list(
+    page = 1,
+    pageSize = 20,
+    signal?: AbortSignal,
+  ): Promise<NotificationListResponse> {
     const response = await apiClient.get<unknown>('/notifications', {
       params: { page, pageSize },
+      ...(signal ? { signal } : {}),
     })
     const record = unwrapList(response.data)
     const rawItems = field(record, 'items')

@@ -14,6 +14,7 @@ vi.mock('@/services/api.client', () => ({
     get: vi.fn(),
     post: vi.fn(),
     put: vi.fn(),
+    delete: vi.fn(),
   },
 }))
 
@@ -478,7 +479,59 @@ describe('MF-05 RC-3 pool selection & service contract', () => {
     const partial = submissions.find((s) => s.studentId === 'stu-partial')
     const absent = submissions.find((s) => s.studentId === 'stu-absent')
     expect(partial?.status).toBe('GRADING')
+    expect(partial?.aiScore).toBeNull()
+    expect(partial?.finalScore).toBeNull()
     expect(absent?.status).toBe('ABSENT')
+  })
+
+  it('Wave 1B: exposes markParticipantAbsent, exportShiftGrades (60s timeout + Content-Disposition), updateShift, and deleteShift', async () => {
+    vi.mocked(apiClient.post).mockResolvedValueOnce({ data: {} } as never)
+    await inClassShiftService.markParticipantAbsent('shift-1', 'stu-2')
+    expect(apiClient.post).toHaveBeenCalledWith(
+      '/lecturer/in-class-shifts/shift-1/participants/stu-2/absent',
+    )
+
+    const blob = new Blob(['xlsx-bytes'], {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    })
+    vi.mocked(apiClient.get).mockResolvedValueOnce({
+      data: blob,
+      headers: {
+        'content-disposition': "attachment; filename*=UTF-8''BangDiem_Ca1.xlsx",
+      },
+    } as never)
+    const exported = await inClassShiftService.exportShiftGrades('shift-1')
+    expect(apiClient.get).toHaveBeenCalledWith('/lecturer/in-class-shifts/shift-1/export', {
+      responseType: 'blob',
+      timeout: 60_000,
+    })
+    expect(exported.blob).toBe(blob)
+    expect(exported.fileName).toBe('BangDiem_Ca1.xlsx')
+
+    vi.mocked(apiClient.put).mockResolvedValueOnce({ data: {} } as never)
+    await inClassShiftService.updateShift('shift-1', {
+      shiftName: 'Ca cập nhật',
+      startTime: '2026-12-05T08:00:00+07:00',
+      endTime: '2026-12-05T09:00:00+07:00',
+      questionPoolMode: 'ALL_COURSE_BANK',
+      totalQuestionsPerStudent: 2,
+      selectedDifficulties: ['easy', 'medium'],
+      hasFollowUp: false,
+      maxFollowUpQuestions: 0,
+      isAutoPublishGrades: false,
+      examDurationMinutes: 20,
+    })
+    expect(apiClient.put).toHaveBeenCalledWith(
+      '/lecturer/in-class-shifts/shift-1',
+      expect.objectContaining({
+        shiftName: 'Ca cập nhật',
+        isAutoPublishGrades: false,
+      }),
+    )
+
+    vi.mocked(apiClient.delete).mockResolvedValueOnce({ data: {} } as never)
+    await inClassShiftService.deleteShift('shift-1')
+    expect(apiClient.delete).toHaveBeenCalledWith('/lecturer/in-class-shifts/shift-1')
   })
 
   it('M5-5 & M5-3: defaults gracePeriodSeconds to 45 and preserves nextFollowUpPrompt while keeping parent followUpPrompt null', async () => {

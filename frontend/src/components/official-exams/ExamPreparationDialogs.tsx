@@ -1,6 +1,6 @@
 import { DateField, ClockField } from '@/components/common/DateTimeFields'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { Check, Layers, Minus, Plus, Save, Send, Settings2, UsersRound, X } from 'lucide-react'
+import { Check, Layers, Minus, Pencil, Plus, Save, Send, Settings2, UserRoundPlus, UsersRound, X } from 'lucide-react'
 import { FormDialog, DialogFooter } from '@/design/overlays'
 import { ds } from '@/design/system'
 import { cn } from '@/lib/utils'
@@ -16,15 +16,17 @@ import { officialExamService } from '@/services/officialExam.service'
 import type { OfficialExamSession } from '@/types/officialExam.types'
 import { lecturerAssignmentService } from '@/services/lecturerAssignment.service'
 import {
+  getHandedOverSetIds,
   isDeliverable,
   isValidExamDeadline,
   localDateTime,
   preparationError,
 } from '@/lib/examPreparation'
-import type { AssignedLecturer } from '@/types/lecturerAssignment.types'
+import type { AssignedLecturer, LecturerDirectoryItem } from '@/types/lecturerAssignment.types'
 import type { CourseClo } from '@/types/courseClo.types'
 import type {
   BlueprintInput,
+  ExamAuthoringAssignment,
   ExamBlueprint,
   ExamPaper,
   ExamPreparation,
@@ -103,8 +105,11 @@ export function ExamBlueprintDialog({
   current,
   clos,
   locked,
+  hasActivePapers = false,
+  initialEditing,
   onClose,
   onSaved,
+  onSavedAndAssign,
   reusePercent: initialReusePercent = 30,
   requiredSetCount,
 }: {
@@ -113,21 +118,27 @@ export function ExamBlueprintDialog({
   current?: ExamBlueprint
   clos: CourseClo[]
   locked: boolean
+  hasActivePapers?: boolean
+  initialEditing?: boolean
   onClose: () => void
   onSaved: () => void
+  onSavedAndAssign?: (updatedInPlace: boolean, structureId: string) => void
   reusePercent?: number
   requiredSetCount?: number
 }) {
-  const [editing, setEditing] = useState(!current || current.cloIds.length === 0)
+  const activeClos = clos.filter((c) => c.isActive)
+  const [editing, setEditing] = useState(initialEditing ?? !current)
   const [reusePercent, setReusePercent] = useState(initialReusePercent)
   const [form, setForm] = useState({
-    name: current?.name ?? '',
+    name: current?.name ?? (session?.title ? `Cấu trúc ${session.title}` : ''),
     durationMinutes: String(current?.durationMinutes ?? 30),
     easyCount: String(current?.easyCount ?? 1),
     mediumCount: String(current?.mediumCount ?? 3),
     hardCount: String(current?.hardCount ?? 1),
   })
-  const [cloIds, setCloIds] = useState<string[]>(current?.cloIds ?? [])
+  const [cloIds, setCloIds] = useState<string[]>(
+    current && current.cloIds.length > 0 ? current.cloIds : activeClos.map((c) => c.id),
+  )
   const [closExpanded, setClosExpanded] = useState(false)
   const [followUp, setFollowUp] = useState(session?.hasFollowUp ?? false)
   const [followUpCount, setFollowUpCount] = useState(String(session?.maxFollowUpQuestions || 2))
@@ -137,7 +148,7 @@ export function ExamBlueprintDialog({
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const pending = useRef(false)
-  const activeClos = clos.filter((c) => c.isActive)
+  const assignAfterSaveRef = useRef(false)
   const total = Number(form.easyCount) + Number(form.mediumCount) + Number(form.hardCount)
   function update(key: keyof typeof form, value: string) {
     setForm((f) => ({ ...f, [key]: value }))
@@ -149,20 +160,26 @@ export function ExamBlueprintDialog({
     const next: Record<string, string> = {}
     if (!form.name.trim() || form.name.length > 200)
       next.name = 'Nhập tên cấu trúc, tối đa 200 ký tự.'
-    for (const key of ['durationMinutes', 'easyCount', 'mediumCount', 'hardCount'] as const)
-      if (!validNumber(form[key], key === 'durationMinutes' ? 1 : 0))
+    if (!validNumber(form.durationMinutes, 5) || Number(form.durationMinutes) > 180)
+      next.durationMinutes = 'Thời gian làm bài phải từ 5 đến 180 phút.'
+    for (const key of ['easyCount', 'mediumCount', 'hardCount'] as const)
+      if (!validNumber(form[key], 0))
         next[key] = 'Nhập số nguyên hợp lệ.'
-    if (!Number.isInteger(total) || total < 1 || total > 2147483647)
-      next.distribution = 'Tổng số câu phải là số nguyên dương hợp lệ.'
+    if (!Number.isInteger(total) || total < 1 || total > 20)
+      next.distribution = 'Tổng số câu phải là số nguyên từ 1 đến 20.'
     if (!cloIds.length || cloIds.some((id) => !activeClos.some((c) => c.id === id)))
       next.clos = 'Chọn ít nhất một CLO đang hoạt động của môn học.'
     if (session && followUp && (!validNumber(followUpCount, 1) || Number(followUpCount) > 5))
       next.followUp = 'Số câu hỏi phụ phải từ 1 đến 5.'
     setErrors(next)
-    if (Object.keys(next).length) return
+    if (Object.keys(next).length) {
+      assignAfterSaveRef.current = false
+      return
+    }
     pending.current = true
     setBusy(true)
     setError('')
+    const requestUpdateInPlace = Boolean(current && !hasActivePapers)
     const input: BlueprintInput = {
       name: form.name.trim(),
       totalQuestions: total,
@@ -172,6 +189,7 @@ export function ExamBlueprintDialog({
       hardCount: Number(form.hardCount),
       cloIds,
       reusePercent,
+      ...(current ? { updateInPlace: requestUpdateInPlace } : {}),
     }
     try {
       if (
@@ -186,11 +204,24 @@ export function ExamBlueprintDialog({
             : session.maxFollowUpQuestions || 2,
         })
       }
-      await service.configure(sessionId, input)
-      toast.success('Đã lưu cấu trúc đề thi.')
-      onSaved()
-      onClose()
+      const result = await service.configure(sessionId, input)
+      const actualUpdatedInPlace = Boolean(result?.updatedInPlace)
+      toast.success(
+        actualUpdatedInPlace
+          ? 'Đã cập nhật cấu trúc đề thi.'
+          : current
+            ? 'Đã tạo phiên bản cấu trúc đề thi mới.'
+            : 'Đã lưu cấu trúc đề thi.',
+      )
+      if (assignAfterSaveRef.current && onSavedAndAssign) {
+        assignAfterSaveRef.current = false
+        onSavedAndAssign(actualUpdatedInPlace, result.structureId)
+      } else {
+        onSaved()
+        onClose()
+      }
     } catch (failure) {
+      assignAfterSaveRef.current = false
       setError(preparationError(failure))
     } finally {
       pending.current = false
@@ -220,38 +251,90 @@ export function ExamBlueprintDialog({
         spacing="custom"
         eyebrow={session?.title ?? 'Chuẩn bị đề thi'}
         icon={Settings2}
-        size="md"
+        size="2xl"
         busy={busy}
         onClose={onClose}
         footer={
           editing && !locked ? (
-            <SubmitDialogFooter
-              form="exam-blueprint"
-              label="Lưu cấu trúc"
-              busyLabel="Đang lưu…"
-              busy={busy}
-              icon={Save}
-              onCancel={onClose}
-            />
+            onSavedAndAssign ? (
+              <DialogFooter key="blueprint-edit-assign-footer">
+                <button
+                  key="blueprint-cancel"
+                  type="button"
+                  className={ds.outlineButton}
+                  disabled={busy}
+                  onClick={onClose}
+                >
+                  Hủy
+                </button>
+                <button
+                  key="blueprint-save"
+                  type="submit"
+                  form="exam-blueprint"
+                  className={ds.outlineButton}
+                  disabled={busy}
+                  onClick={() => {
+                    assignAfterSaveRef.current = false
+                  }}
+                >
+                  <Save className="size-4" />
+                  {busy ? 'Đang lưu…' : 'Lưu cấu trúc'}
+                </button>
+                <button
+                  key="blueprint-save-assign"
+                  type="submit"
+                  form="exam-blueprint"
+                  className={ds.primaryButton}
+                  disabled={busy}
+                  onClick={() => {
+                    assignAfterSaveRef.current = true
+                  }}
+                >
+                  <UsersRound className="size-4" />
+                  {busy ? 'Đang lưu…' : 'Lưu & Giao giảng viên ngay'}
+                </button>
+              </DialogFooter>
+            ) : (
+              <SubmitDialogFooter
+                key="blueprint-edit-footer"
+                form="exam-blueprint"
+                label="Lưu cấu trúc"
+                busyLabel="Đang lưu…"
+                busy={busy}
+                icon={Save}
+                onCancel={onClose}
+              />
+            )
           ) : (
-            <DialogFooter>
-              <button type="button" className={ds.outlineButton} disabled={busy} onClick={onClose}>
+            <DialogFooter key="blueprint-view-footer">
+              <button
+                key="blueprint-close"
+                type="button"
+                className={ds.outlineButton}
+                disabled={busy}
+                onClick={onClose}
+              >
                 Đóng
               </button>
               {!locked && (
                 <button
+                  key="blueprint-start-edit"
                   type="button"
                   className={
                     reusePercent !== initialReusePercent ? ds.outlineButton : ds.primaryButton
                   }
                   disabled={busy}
-                  onClick={() => setEditing(true)}
+                  onClick={(event) => {
+                    event.preventDefault()
+                    setEditing(true)
+                  }}
                 >
-                  Tạo phiên bản mới
+                  {hasActivePapers ? 'Tạo phiên bản mới' : 'Chỉnh sửa cấu trúc'}
                 </button>
               )}
               {!locked && current && reusePercent !== initialReusePercent && (
                 <button
+                  key="blueprint-save-reuse"
                   type="button"
                   className={ds.primaryButton}
                   disabled={busy}
@@ -274,7 +357,11 @@ export function ExamBlueprintDialog({
                     {[
                       { label: 'Số câu mỗi đề', value: current.totalQuestions, unit: 'câu' },
                       { label: 'Thời gian làm bài', value: current.durationMinutes, unit: 'phút' },
-                      { label: 'Phạm vi CLO', value: current.cloIds.length, unit: 'CLO' },
+                      {
+                        label: 'Phạm vi CLO',
+                        value: current.cloIds.length > 0 ? current.cloIds.length : 'Bất kỳ',
+                        unit: current.cloIds.length > 0 ? 'CLO' : 'CLO hoạt động',
+                      },
                     ].map((item) => (
                       <div
                         key={item.label}
@@ -355,7 +442,8 @@ export function ExamBlueprintDialog({
             <section className="rounded-2xl border border-[#9EB7D2] bg-white p-3.5">
               <div className="flex items-center justify-between gap-3">
                 <p className="text-sm font-bold text-[#0F2854]">
-                  Nội dung các CLO · {cloIds.length} CLO
+                  Nội dung các CLO ·{' '}
+                  {cloIds.length > 0 ? `${cloIds.length} CLO` : 'Bất kỳ CLO hoạt động'}
                 </p>
                 <button
                   type="button"
@@ -394,12 +482,26 @@ export function ExamBlueprintDialog({
             onSubmit={(event) => void save(event)}
             className="min-w-0 space-y-3"
           >
-            {current && (
-              <p className="text-sm leading-relaxed text-[#1E3A5F]">
-                Lưu thành phiên bản mới. Các phân công đã giao giữ cấu trúc cũ; bàn giao sử dụng
-                phiên bản hiện tại.
-              </p>
-            )}
+            {current &&
+              (hasActivePapers ? (
+                <div
+                  role="status"
+                  className="rounded-xl border border-[#f3d19a] bg-[#fff8eb] px-3.5 py-2.5 text-sm leading-relaxed text-[#855209]"
+                >
+                  Đợt thi đã có bộ đề đang soạn hoặc đã gửi duyệt. Lưu thay đổi sẽ{' '}
+                  <strong>tạo phiên bản cấu trúc mới</strong>; các phân công và bộ đề cũ giữ
+                  nguyên cấu trúc trước đó, còn bàn giao chỉ sử dụng phiên bản mới nhất.
+                </div>
+              ) : (
+                <div
+                  role="status"
+                  className="rounded-xl border border-[#9EB7D2] bg-[#F4FBFD] px-3.5 py-2.5 text-sm leading-relaxed text-[#1E3A5F]"
+                >
+                  Chưa có bộ đề nào thuộc cấu trúc hiện tại. Thay đổi sẽ{' '}
+                  <strong>cập nhật trực tiếp</strong> cấu trúc hiện hành mà không làm ảnh hưởng
+                  các phân công giảng viên đã giao.
+                </div>
+              ))}
             <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-start gap-3">
               <div className="min-w-0">
                 <label htmlFor="blueprint-name" className={fieldLabelClass(Boolean(errors.name))}>
@@ -428,7 +530,8 @@ export function ExamBlueprintDialog({
                     id="blueprint-duration"
                     label="Thời gian làm bài"
                     value={form.durationMinutes}
-                    min={1}
+                    min={5}
+                    max={180}
                     unit="phút"
                     disabled={busy}
                     onChange={(v) => update('durationMinutes', v)}
@@ -771,6 +874,277 @@ export function ExamBlueprintDialog({
   )
 }
 
+function normalizeLecturerSearchText(value: string) {
+  return value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'D')
+    .toLocaleLowerCase('vi-VN')
+}
+
+function matchesQuickLecturerQuery(row: LecturerDirectoryItem, rawQuery: string) {
+  const trimmed = rawQuery.trim()
+  if (!trimmed) return true
+  const lower = trimmed.toLocaleLowerCase('vi-VN')
+  const haystack = `${row.fullName} ${row.email}`.toLocaleLowerCase('vi-VN')
+  if (haystack.includes(lower)) return true
+  return normalizeLecturerSearchText(haystack).includes(normalizeLecturerSearchText(trimmed))
+}
+
+function QuickCourseLecturerAssignDialog({
+  offeringId,
+  courseCode,
+  existingLecturerIds,
+  onClose,
+  onAssigned,
+}: {
+  offeringId: string
+  courseCode: string
+  existingLecturerIds: string[]
+  onClose: () => void
+  onAssigned: () => void
+}) {
+  const [directory, setDirectory] = useState<LecturerDirectoryItem[]>()
+  const [remoteSearch, setRemoteSearch] = useState<{
+    query: string
+    items: LecturerDirectoryItem[]
+    error: string
+  } | null>(null)
+  const [searchText, setSearchText] = useState('')
+  const [selectedIds, setSelectedIds] = useState<string[]>([])
+  const [loadError, setLoadError] = useState('')
+  const [saveError, setSaveError] = useState('')
+  const [retry, setRetry] = useState(0)
+  const [busy, setBusy] = useState(false)
+  const pending = useRef(false)
+  const trimmedQuery = searchText.trim()
+
+  useEffect(() => {
+    const controller = new AbortController()
+    void lecturerAssignmentService
+      .search(offeringId, '', controller.signal)
+      .then((rows) => {
+        if (!controller.signal.aborted) {
+          setDirectory(rows)
+          setLoadError('')
+        }
+      })
+      .catch((failure) => {
+        if (!controller.signal.aborted) setLoadError(preparationError(failure))
+      })
+    return () => controller.abort()
+  }, [offeringId, retry])
+
+  useEffect(() => {
+    if (trimmedQuery.length < 2) return
+    const controller = new AbortController()
+    const timer = window.setTimeout(() => {
+      void lecturerAssignmentService
+        .search(offeringId, trimmedQuery, controller.signal)
+        .then((rows) => {
+          if (!controller.signal.aborted) {
+            setRemoteSearch({ query: trimmedQuery, items: rows, error: '' })
+          }
+        })
+        .catch((failure) => {
+          if (!controller.signal.aborted) {
+            setRemoteSearch({
+              query: trimmedQuery,
+              items: [],
+              error: preparationError(failure),
+            })
+          }
+        })
+    }, 250)
+    return () => {
+      window.clearTimeout(timer)
+      controller.abort()
+    }
+  }, [offeringId, trimmedQuery, retry])
+
+  const existingSet = new Set(existingLecturerIds)
+  const matchedRemote =
+    trimmedQuery.length >= 2 && remoteSearch?.query === trimmedQuery ? remoteSearch : null
+  const searching = trimmedQuery.length >= 2 && matchedRemote === null
+  const effectiveSearchError = matchedRemote ? matchedRemote.error : loadError
+  const sourceItems =
+    matchedRemote && !matchedRemote.error
+      ? matchedRemote.items
+      : (directory ?? []).filter((item) => matchesQuickLecturerQuery(item, trimmedQuery))
+  const available = sourceItems.filter((item) => !existingSet.has(item.id))
+  const activeSelectedIds = selectedIds.filter((id) => !existingSet.has(id))
+  const allVisibleSelected =
+    available.length > 0 && available.every((item) => activeSelectedIds.includes(item.id))
+
+  function toggleOne(id: string) {
+    setSelectedIds((current) =>
+      current.includes(id) ? current.filter((item) => item !== id) : [...current, id],
+    )
+    setSaveError('')
+  }
+
+  function toggleAllVisible() {
+    setSelectedIds((current) => {
+      if (allVisibleSelected) {
+        const visibleSet = new Set(available.map((item) => item.id))
+        return current.filter((id) => !visibleSet.has(id))
+      }
+      return [...new Set([...current, ...available.map((item) => item.id)])]
+    })
+    setSaveError('')
+  }
+
+  async function submit() {
+    if (pending.current || activeSelectedIds.length === 0) return
+    pending.current = true
+    setBusy(true)
+    setSaveError('')
+    try {
+      const mergedIds = [...new Set([...existingLecturerIds, ...activeSelectedIds])]
+      await lecturerAssignmentService.sync(offeringId, mergedIds)
+      toast.success(`Đã phân công ${activeSelectedIds.length} giảng viên vào môn ${courseCode}.`)
+      onAssigned()
+      onClose()
+    } catch (failure) {
+      setSaveError(preparationError(failure))
+    } finally {
+      pending.current = false
+      setBusy(false)
+    }
+  }
+
+  return (
+    <FormDialog
+      title="Phân công giảng viên vào môn học"
+      eyebrow={courseCode}
+      icon={UserRoundPlus}
+      size="sm"
+      nested
+      busy={busy}
+      onClose={onClose}
+      footer={
+        <DialogFooter className="bg-white">
+          <button type="button" className={ds.outlineButton} disabled={busy} onClick={onClose}>
+            Hủy
+          </button>
+          <button
+            type="button"
+            className={ds.primaryButton}
+            disabled={busy || activeSelectedIds.length === 0 || (Boolean(loadError) && !matchedRemote)}
+            onClick={() => void submit()}
+          >
+            <UserRoundPlus className="size-4" aria-hidden="true" />
+            {busy
+              ? 'Đang lưu…'
+              : activeSelectedIds.length > 0
+                ? `Phân công ${activeSelectedIds.length} giảng viên`
+                : 'Phân công giảng viên'}
+          </button>
+        </DialogFooter>
+      }
+    >
+      <div className="space-y-3">
+        <label className="block">
+          <span className={fieldLabelClass(Boolean(effectiveSearchError))}>Tìm giảng viên</span>
+          <input
+            type="text"
+            maxLength={100}
+            value={searchText}
+            disabled={busy}
+            onChange={(e) => {
+              const nextValue = e.target.value
+              setSearchText(nextValue)
+              if (nextValue.trim() !== trimmedQuery) {
+                setRemoteSearch(null)
+              }
+            }}
+            placeholder="Lọc theo tên hoặc email giảng viên"
+            className={cn(ds.field, 'mt-1.5')}
+          />
+        </label>
+        {effectiveSearchError ? (
+          <ExamLoadError
+            message={effectiveSearchError}
+            onRetry={() => {
+              setRemoteSearch(null)
+              setRetry((n) => n + 1)
+            }}
+          />
+        ) : !directory && !matchedRemote ? (
+          <LoadingState label="Đang tải danh sách giảng viên…" />
+        ) : searching && available.length === 0 ? (
+          <LoadingState label="Đang tìm giảng viên…" />
+        ) : available.length > 0 ? (
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs font-semibold text-[#1E3A5F]">
+                {available.length} giảng viên khả dụng
+                {activeSelectedIds.length > 0 ? ` · Đã chọn ${activeSelectedIds.length}` : ''}
+              </p>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={toggleAllVisible}
+                className="inline-flex items-center gap-1 rounded-lg border border-[#4988C4] bg-[#F4FBFD] px-2.5 py-1 text-xs font-bold text-[#1C4D8D] hover:bg-[#E7F3FB] disabled:opacity-50"
+              >
+                {allVisibleSelected ? 'Bỏ chọn tất cả' : 'Chọn tất cả'}
+              </button>
+            </div>
+            <div className="max-h-60 space-y-1.5 overflow-y-auto">
+              {available.map((item) => {
+                const checked = activeSelectedIds.includes(item.id)
+                return (
+                  <label
+                    key={item.id}
+                    className={cn(
+                      'flex cursor-pointer items-center gap-3 rounded-xl border px-3 py-2.5 transition',
+                      checked
+                        ? 'border-[#4988C4] bg-[#EDF7FC]'
+                        : 'border-[#9EB7D2] bg-white hover:border-[#4988C4]',
+                    )}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      disabled={busy}
+                      onChange={() => toggleOne(item.id)}
+                      className="size-4 shrink-0 accent-[#1C4D8D]"
+                    />
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-sm font-bold wrap-anywhere text-[#0F2854]">
+                        {item.fullName}
+                      </span>
+                      <span className="block text-xs wrap-anywhere text-[#1E3A5F]">
+                        {item.email}
+                      </span>
+                    </span>
+                  </label>
+                )
+              })}
+            </div>
+          </div>
+        ) : (
+          <EmptyState
+            compact
+            title={
+              trimmedQuery
+                ? 'Không tìm thấy giảng viên phù hợp chưa được phân công'
+                : 'Không còn giảng viên khả dụng chưa được phân công'
+            }
+            description={
+              trimmedQuery
+                ? 'Thử nhập từ khóa khác hoặc xóa bộ lọc để xem toàn bộ danh sách giảng viên.'
+                : 'Tất cả giảng viên đang hoạt động đã được gán vào môn học trong học kỳ này.'
+            }
+          />
+        )}
+        {saveError && <ExamLoadError message={saveError} />}
+      </div>
+    </FormDialog>
+  )
+}
+
 export function ExamAssignmentDialog({
   preparation,
   blueprint,
@@ -787,6 +1161,7 @@ export function ExamAssignmentDialog({
   const [lecturers, setLecturers] = useState<AssignedLecturer[]>()
   const [loadError, setLoadError] = useState('')
   const [retry, setRetry] = useState(0)
+  const [courseAssignOpen, setCourseAssignOpen] = useState(false)
   const [selection, setSelection] = useState<Record<string, string>>({})
   const [deadline, setDeadline] = useState(localDateTime(preparation.deadline))
   const [notes, setNotes] = useState('')
@@ -865,6 +1240,7 @@ export function ExamAssignmentDialog({
     }
   }
   return (
+    <>
     <FormDialog
       title="Phân công soạn đề"
       eyebrow={preparation.courseCode}
@@ -906,6 +1282,16 @@ export function ExamAssignmentDialog({
         <EmptyState
           title="Không có giảng viên để phân công"
           description="Các giảng viên đã được giao cấu trúc này hoặc môn học chưa có giảng viên đang hoạt động."
+          action={
+            <button
+              type="button"
+              className={ds.primaryButton}
+              onClick={() => setCourseAssignOpen(true)}
+            >
+              <UserRoundPlus className="size-4" aria-hidden="true" />
+              Thêm giảng viên vào môn
+            </button>
+          }
         />
       ) : (
         <form
@@ -970,11 +1356,49 @@ export function ExamAssignmentDialog({
             </p>
           )}
           <fieldset className="min-w-0">
-            <legend className={fieldLabelClass(Boolean(errors.lecturer))}>
-              Giảng viên được phân công môn học
-            </legend>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <legend className={fieldLabelClass(Boolean(errors.lecturer))}>
+                Giảng viên được phân công môn học
+              </legend>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => setCourseAssignOpen(true)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-[#4988C4] bg-white px-2.5 py-1 text-xs font-bold text-[#1C4D8D] transition hover:bg-[#E7F3FB] disabled:opacity-50"
+                >
+                  <UserRoundPlus className="size-3.5" aria-hidden="true" /> Thêm GV vào môn
+                </button>
+                {candidates.length > 0 ? (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => {
+                      const remaining = Math.max(
+                        candidates.length,
+                        preparation.requiredSetCount - assignedCount,
+                      )
+                      const base = Math.floor(remaining / candidates.length)
+                      const extra = remaining % candidates.length
+                      const nextSelection: Record<string, string> = {}
+                      candidates.forEach((candidate, idx) => {
+                        nextSelection[candidate.lecturerId] = String(
+                          Math.max(1, base + (idx < extra ? 1 : 0)),
+                        )
+                      })
+                      setSelection(nextSelection)
+                      setErrors((old) => ({ ...old, lecturer: '' }))
+                    }}
+                    className="inline-flex items-center gap-1 rounded-lg border border-[#4988C4] bg-[#F4FBFD] px-2.5 py-1 text-xs font-bold text-[#1C4D8D] transition hover:bg-[#E7F3FB] disabled:opacity-50"
+                  >
+                    <Check className="size-3.5" /> Chọn tất cả &amp; chia đều
+                  </button>
+                ) : null}
+              </div>
+            </div>
             <p className="mt-1 text-xs text-[#1E3A5F]">
-              Chọn giảng viên và số bộ đề cần soạn cho từng người.
+              Chọn giảng viên và số bộ đề cần soạn cho từng người. Sau khi giao, hệ thống tự gửi
+              thông báo ngay cho từng giảng viên.
             </p>
             <div className="mt-3 space-y-2.5">
               {lecturers.map((l) => {
@@ -1164,6 +1588,16 @@ export function ExamAssignmentDialog({
         </form>
       )}
     </FormDialog>
+    {courseAssignOpen && offeringId && (
+      <QuickCourseLecturerAssignDialog
+        offeringId={offeringId}
+        courseCode={preparation.courseCode}
+        existingLecturerIds={(lecturers ?? []).map((item) => item.lecturerId)}
+        onClose={() => setCourseAssignOpen(false)}
+        onAssigned={() => setRetry((n) => n + 1)}
+      />
+    )}
+    </>
   )
 }
 
@@ -1178,16 +1612,19 @@ export function ExamDeliveryDialog({
   onClose: () => void
   onSaved: () => void
 }) {
-  const eligible = papers.filter((p) => isDeliverable(p, preparation))
+  const handedOverIds = getHandedOverSetIds(preparation)
+  const alreadyHandedOverCount = Math.max(preparation.handedOverSetCount, handedOverIds.size)
+  const remainingNeeded = Math.max(1, preparation.requiredSetCount - alreadyHandedOverCount)
+  const eligible = papers.filter((p) => isDeliverable(p, preparation, handedOverIds))
   const [selected, setSelected] = useState(() =>
-    eligible.slice(0, preparation.requiredSetCount).map((p) => p.id),
+    eligible.slice(0, remainingNeeded).map((p) => p.id),
   )
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const pending = useRef(false)
   async function send(event: FormEvent) {
     event.preventDefault()
-    if (pending.current || selected.length < preparation.requiredSetCount) return
+    if (pending.current || selected.length < remainingNeeded) return
     pending.current = true
     setBusy(true)
     setError('')
@@ -1217,7 +1654,7 @@ export function ExamDeliveryDialog({
           label="Xác nhận bàn giao"
           busyLabel="Đang bàn giao…"
           busy={busy}
-          disabled={selected.length < preparation.requiredSetCount}
+          disabled={selected.length < remainingNeeded}
           icon={Send}
           onCancel={onClose}
         />
@@ -1227,8 +1664,8 @@ export function ExamDeliveryDialog({
         <div className="grid grid-cols-3 gap-2">
           {[
             {
-              label: 'Cần bàn giao',
-              count: preparation.requiredSetCount,
+              label: alreadyHandedOverCount > 0 ? 'Cần giao thêm' : 'Cần bàn giao',
+              count: remainingNeeded,
               tone: 'border-[#9EB7D2] bg-[#E7F3FB] text-[#1C4D8D]',
             },
             {
@@ -1289,6 +1726,164 @@ export function ExamDeliveryDialog({
         <div className="rounded-xl border border-[#f3d19a] bg-[#fff8eb] p-3 text-sm text-[#92600c]">
           Sau khi bàn giao, nội dung bộ đề sẽ được khóa.
         </div>
+        {error && <ExamLoadError message={error} />}
+      </form>
+    </FormDialog>
+  )
+}
+
+export function ExamAssignmentEditDialog({
+  assignment,
+  preparation,
+  onClose,
+  onSaved,
+}: {
+  assignment: ExamAuthoringAssignment
+  preparation: ExamPreparation
+  onClose: () => void
+  onSaved: () => void
+}) {
+  const [setCount, setSetCount] = useState(String(assignment.setCount))
+  const [deadline, setDeadline] = useState(localDateTime(assignment.deadline))
+  const [notes, setNotes] = useState(assignment.notes ?? '')
+  const [errors, setErrors] = useState<Record<string, string>>({})
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const pending = useRef(false)
+  const completedCount = Math.max(assignment.approved, assignment.handedOver)
+  const activePaperCount =
+    assignment.draft +
+    assignment.pending +
+    assignment.needsRevision +
+    completedCount
+
+  async function save(event: FormEvent) {
+    event.preventDefault()
+    if (pending.current) return
+    const next: Record<string, string> = {}
+    if (!validNumber(setCount, 1)) {
+      next.setCount = 'Nhập số bộ đề là số nguyên lớn hơn 0.'
+    } else if (activePaperCount > 0 && Number(setCount) < activePaperCount) {
+      next.setCount = `Giảng viên đã có ${activePaperCount} bộ đề; số bộ đề được giao không được nhỏ hơn ${activePaperCount}.`
+    }
+    if (notes.length > 2000) next.notes = 'Ghi chú tối đa 2000 ký tự.'
+    const due = new Date(deadline)
+    if (!isValidExamDeadline(deadline, preparation.deadline)) {
+      next.deadline = 'Hạn nộp phải ở tương lai và không sau hạn bàn giao.'
+    }
+    setErrors(next)
+    if (Object.keys(next).length) return
+
+    pending.current = true
+    setBusy(true)
+    setError('')
+    try {
+      await service.updateAssignment(assignment.id, {
+        setCount: Number(setCount),
+        deadline: due.toISOString(),
+        notes: notes.trim() || null,
+      })
+      toast.success(`Đã cập nhật phân công của ${assignment.lecturerName}.`)
+      onSaved()
+      onClose()
+    } catch (failure) {
+      setError(preparationError(failure))
+    } finally {
+      pending.current = false
+      setBusy(false)
+    }
+  }
+
+  return (
+    <FormDialog
+      title="Chỉnh sửa phân công soạn đề"
+      eyebrow={preparation.courseCode}
+      icon={Pencil}
+      size="sm"
+      busy={busy}
+      onClose={onClose}
+      footer={
+        <SubmitDialogFooter
+          form="exam-assignment-edit"
+          label="Lưu thay đổi"
+          busyLabel="Đang lưu…"
+          busy={busy}
+          icon={Save}
+          onCancel={onClose}
+        />
+      }
+    >
+      <form
+        id="exam-assignment-edit"
+        noValidate
+        onSubmit={(event) => void save(event)}
+        className="space-y-3"
+      >
+        <div className="rounded-xl border border-[#9EB7D2] bg-[#F4FBFD] px-3.5 py-2.5">
+          <p className="text-sm font-bold text-[#0F2854]">{assignment.lecturerName}</p>
+          <p className="mt-1 text-xs text-[#1E3A5F]">
+            Hiện có {completedCount} đã duyệt · {assignment.pending} chờ duyệt ·{' '}
+            {assignment.needsRevision} cần sửa · {assignment.draft} nháp
+            {assignment.handedOver > 0 ? ` · ${assignment.handedOver} đã bàn giao` : ''}
+          </p>
+        </div>
+        <div>
+          <label htmlFor="edit-assignment-sets" className={fieldLabelClass(Boolean(errors.setCount))}>
+            Số bộ đề được giao
+          </label>
+          <div className="mt-1.5">
+            <NumberStepper
+              id="edit-assignment-sets"
+              label="Số bộ đề được giao"
+              value={setCount}
+              min={Math.max(1, activePaperCount)}
+              unit="bộ đề"
+              disabled={busy}
+              onChange={(value) => {
+                setSetCount(value)
+                setErrors((old) => ({ ...old, setCount: '' }))
+              }}
+              invalid={Boolean(errors.setCount)}
+            />
+          </div>
+          <FieldError message={errors.setCount} />
+        </div>
+        <div>
+          <div className="grid min-w-0 gap-3 sm:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+            <DateField
+              label="Ngày hạn nộp"
+              value={deadline.split('T')[0]}
+              invalid={Boolean(errors.deadline)}
+              onChange={(value) => {
+                setDeadline(`${value}T${deadline.split('T')[1] || '00:00'}`)
+                setErrors((old) => ({ ...old, deadline: '' }))
+              }}
+            />
+            <ClockField
+              label="Giờ hạn nộp"
+              value={deadline.split('T')[1] || '00:00'}
+              invalid={Boolean(errors.deadline)}
+              onChange={(value) => {
+                setDeadline(`${deadline.split('T')[0]}T${value}`)
+                setErrors((old) => ({ ...old, deadline: '' }))
+              }}
+            />
+          </div>
+          <FieldError message={errors.deadline} />
+        </div>
+        <TextareaField
+          label="Ghi chú cho giảng viên"
+          placeholder="Nhập yêu cầu dành cho giảng viên (không bắt buộc)"
+          value={notes}
+          maxLength={2000}
+          onChange={(e) => {
+            setNotes(e.target.value)
+            setErrors((old) => ({ ...old, notes: '' }))
+          }}
+          rows={3}
+          className="min-h-0"
+        />
+        <FieldError message={errors.notes} />
         {error && <ExamLoadError message={error} />}
       </form>
     </FormDialog>

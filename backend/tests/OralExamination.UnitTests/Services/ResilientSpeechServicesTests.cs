@@ -510,13 +510,14 @@ public class ResilientSpeechServicesTests
         }
     }
 
-    [Fact(DisplayName = "16. Phương án 1 (STT-A): Khi Speech:PrimarySttProvider = Gemini thì ưu tiên gemini-3.5-transcribe (audioTranscriptionConfig + customVocabulary) và tự động fallback sang CloudflareWhisper khi lỗi")]
+    [Fact(DisplayName = "16. Phương án 1 (STT-A): Khi Speech:PrimarySttProvider = Gemini + Gemini:SttApiUrl = gemini-3.5-transcribe thì dùng audioTranscriptionConfig + customVocabulary và tự động fallback sang CloudflareWhisper khi lỗi")]
     public async Task TranscribeDetailedAsync_WhenConfiguredForGeminiPrimary_UsesGemini35TranscribeFirstAndFallsBackToWhisper()
     {
         var config = BuildConfig(new Dictionary<string, string?>
         {
             ["Speech:PrimarySttProvider"] = "Gemini",
             ["Gemini:ApiKey"] = "AQ.Ab8RN6L_PrimaryKey",
+            ["Gemini:SttApiUrl"] = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-transcribe:generateContent",
             ["Cloudflare:AccountId"] = "cf-acc-fallback",
             ["Cloudflare:ApiToken"] = "cf-token-fallback"
         });
@@ -598,7 +599,7 @@ public class ResilientSpeechServicesTests
         fallbackResult.Text.Should().Be("Em dùng Polly Retry và Dead-Letter Queue");
     }
 
-    [Fact(DisplayName = "17. Gemini TTS: Payload đúng schema, đọc nguyên văn và đóng gói audio/wav")]
+    [Fact(DisplayName = "17. Gemini TTS (Plan A+): GA gemini-3.8-flash-lite-tts qua /v1beta/interactions đúng schema, đọc nguyên văn và đóng gói audio/wav")]
     public async Task SynthesizeSpeechAsync_WhenFallingBackToGemini38Tts_SendsVerbatimTextAndReturnsWavAudio()
     {
         var config = BuildConfig(new Dictionary<string, string?>
@@ -617,7 +618,7 @@ public class ResilientSpeechServicesTests
         {
             capturedUrl = req.RequestUri!.ToString();
             capturedPayload = await req.Content!.ReadAsStringAsync(ct);
-            var responseJson = $"{{\"candidates\":[{{\"content\":{{\"parts\":[{{\"inlineData\":{{\"mimeType\":\"audio/L16;rate=24000\",\"data\":\"{base64Pcm}\"}}}}]}}}}]}}";
+            var responseJson = $"{{\"steps\":[{{\"type\":\"model_output\",\"content\":[{{\"type\":\"audio\",\"mime_type\":\"audio/L16;rate=24000\",\"data\":\"{base64Pcm}\"}}]}}]}}";
             return new HttpResponseMessage(HttpStatusCode.OK)
             {
                 Content = new StringContent(responseJson, Encoding.UTF8, "application/json")
@@ -641,20 +642,19 @@ public class ResilientSpeechServicesTests
         Encoding.ASCII.GetString(result.AudioBytes, 0, 4).Should().Be("RIFF");
         Encoding.ASCII.GetString(result.AudioBytes, 8, 4).Should().Be("WAVE");
 
-        capturedUrl.Should().Contain("gemini-2.5-flash-preview-tts:generateContent");
+        capturedUrl.Should().Be("https://generativelanguage.googleapis.com/v1beta/interactions");
         capturedUrl.Should().NotContain("key=");
         capturedPayload.Should().NotBeNull();
         using var payload = JsonDocument.Parse(capturedPayload!);
-        payload.RootElement.TryGetProperty("speech_metadata", out _).Should().BeFalse();
-        var voiceConfig = payload.RootElement.GetProperty("generationConfig")
-            .GetProperty("speechConfig").GetProperty("voiceConfig");
-        voiceConfig.TryGetProperty("voice", out _).Should().BeFalse();
-        voiceConfig.GetProperty("prebuiltVoiceConfig").GetProperty("voiceName").GetString().Should().Be("Kore");
-        capturedPayload.Should().NotContain("Hãy đọc rõ ràng câu hỏi", "Gemini TTS đọc nguyên văn parts[].text nên cấm nhét lời nhắc vào text");
+        payload.RootElement.GetProperty("model").GetString().Should().Be("gemini-3.8-flash-lite-tts");
+        payload.RootElement.GetProperty("response_format").GetProperty("type").GetString().Should().Be("audio");
+        payload.RootElement.GetProperty("generation_config").GetProperty("speech_config")[0].GetProperty("voice").GetString().Should().Be("Kore");
+        payload.RootElement.GetProperty("input")[0].GetProperty("content")[0].GetProperty("text").GetString().Should().Be("Hãy trình bày nguyên lý SOLID.");
+        capturedPayload.Should().NotContain("Hãy đọc rõ ràng câu hỏi", "Gemini TTS đọc nguyên văn text nên cấm nhét lời nhắc vào text");
     }
 
-    [Fact(DisplayName = "18. GeminiSpeechToTextService: Không bị biến Gemini__ApiUrl (gemini-3.6-flash) ghi đè mất ưu tiên của gemini-3.5-transcribe")]
-    public async Task GeminiSpeechToTextService_WhenGeminiApiUrlIsTextModel_StillPrioritizesGemini35Transcribe()
+    [Fact(DisplayName = "18. GeminiSpeechToTextService: Không bị biến Gemini__ApiUrl (gemini-3.6-flash) ghi đè mất GA gemini-3.5-transcribe qua /v1beta/interactions")]
+    public async Task GeminiSpeechToTextService_WhenGeminiApiUrlIsTextModel_StillPrioritizesDefaultMultimodalSttModel()
     {
         var config = BuildConfig(new Dictionary<string, string?>
         {
@@ -663,14 +663,16 @@ public class ResilientSpeechServicesTests
         });
 
         string? firstCalledUrl = null;
-        var httpHandler = new MockHttpMessageHandler((req, ct) =>
+        string? firstPayload = null;
+        var httpHandler = new MockHttpMessageHandler(async (req, ct) =>
         {
             firstCalledUrl ??= req.RequestUri!.ToString();
-            var json = @"{""candidates"":[{""content"":{""parts"":[{""text"":""Em sử dụng Clean Architecture và MediatR""}]}}]}";
-            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            firstPayload ??= await req.Content!.ReadAsStringAsync(ct);
+            var json = @"{""steps"":[{""type"":""model_output"",""content"":[{""type"":""text"",""text"":""Em sử dụng Clean Architecture và MediatR""}]}]}";
+            return new HttpResponseMessage(HttpStatusCode.OK)
             {
                 Content = new StringContent(json, Encoding.UTF8, "application/json")
-            });
+            };
         });
 
         var service = new GeminiSpeechToTextService(new HttpClient(httpHandler), config);
@@ -678,8 +680,10 @@ public class ResilientSpeechServicesTests
 
         var result = await service.TranscribeDetailedAsync(stream, "01_SE170123.webm");
 
-        firstCalledUrl.Should().NotBeNull();
-        firstCalledUrl.Should().Contain("gemini-3.5-transcribe:generateContent");
+        firstCalledUrl.Should().Be(GeminiSpeechToTextService.InteractionsApiUrl);
+        firstCalledUrl.Should().NotContain("gemini-3.5-transcribe:generateContent");
+        firstCalledUrl.Should().NotContain("gemini-3.6-flash");
+        firstPayload.Should().Contain("\"model\":\"gemini-3.5-transcribe\"");
         result.Text.Should().Contain("Clean Architecture");
     }
 
@@ -1581,7 +1585,6 @@ public class ResilientSpeechServicesTests
             Id = Guid.NewGuid(),
             StudentId = studentId,
             CourseId = courseId,
-            ExamSetId = Guid.NewGuid(),
             StartedAt = DateTime.UtcNow.AddMinutes(-5),
             ExpiresAt = DateTime.UtcNow.AddMinutes(25),
             Status = "in_progress"
@@ -1944,7 +1947,6 @@ public class ResilientSpeechServicesTests
             Id = Guid.NewGuid(),
             StudentId = studentId,
             CourseId = courseId,
-            ExamSetId = Guid.NewGuid(),
             StartedAt = DateTime.UtcNow.AddMinutes(-30),
             ExpiresAt = DateTime.UtcNow.AddMinutes(-5), // Đã quá giờ do sinh viên bị mất mạng/tắt máy
             Status = "in_progress",
@@ -2233,7 +2235,7 @@ public class ResilientSpeechServicesTests
     }
 
     [Fact]
-    public async Task GeminiTts_WhenFlashPreviewReturns404_FallsBackToProPreviewTts()
+    public async Task GeminiTts_WhenGa38FlashLiteReturns404_FallsBackToGemini25FlashPreviewTts()
     {
         var config = BuildConfig(new Dictionary<string, string?>
         {
@@ -2247,7 +2249,7 @@ public class ResilientSpeechServicesTests
         {
             var url = request.RequestUri!.ToString();
             requestedUrls.Add(url);
-            if (url.Contains("gemini-2.5-flash-preview-tts", StringComparison.OrdinalIgnoreCase))
+            if (url.EndsWith("/interactions", StringComparison.OrdinalIgnoreCase))
             {
                 return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound)
                 {
@@ -2267,13 +2269,13 @@ public class ResilientSpeechServicesTests
             null,
             (_, _, _, _) => throw new InvalidOperationException("Legacy primary must not be called"));
 
-        var result = await service.SynthesizeSpeechAsync("Fallback to gemini pro preview tts 20261118");
+        var result = await service.SynthesizeSpeechAsync("Fallback to gemini 2.5 flash preview tts 20261203");
 
         result.Provider.Should().Be("GeminiAudioTts");
         result.ContentType.Should().Be("audio/wav");
         requestedUrls.Should().HaveCount(2);
-        requestedUrls[0].Should().Contain("gemini-2.5-flash-preview-tts:generateContent");
-        requestedUrls[1].Should().Contain("gemini-2.5-pro-preview-tts:generateContent");
+        requestedUrls[0].Should().Be("https://generativelanguage.googleapis.com/v1beta/interactions");
+        requestedUrls[1].Should().Contain("gemini-2.5-flash-preview-tts:generateContent");
     }
 
     [Fact]
@@ -2289,15 +2291,17 @@ public class ResilientSpeechServicesTests
 
         string? capturedKey = null;
         string? capturedUrl = null;
+        string? capturedBody = null;
         var audio = Convert.ToBase64String(Encoding.ASCII.GetBytes("RIFF0000WAVE"));
-        var handler = new MockHttpMessageHandler((request, _) =>
+        var handler = new MockHttpMessageHandler(async (request, ct) =>
         {
             capturedKey = request.Headers.GetValues("x-goog-api-key").Single();
             capturedUrl = request.RequestUri!.ToString();
-            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            capturedBody = await request.Content!.ReadAsStringAsync(ct);
+            return new HttpResponseMessage(HttpStatusCode.OK)
             {
-                Content = new StringContent($"{{\"candidates\":[{{\"content\":{{\"parts\":[{{\"inlineData\":{{\"data\":\"{audio}\",\"mimeType\":\"audio/wav\"}}}}]}}}}]}}")
-            });
+                Content = new StringContent($"{{\"steps\":[{{\"type\":\"model_output\",\"content\":[{{\"type\":\"audio\",\"data\":\"{audio}\",\"mime_type\":\"audio/wav\"}}]}}]}}")
+            };
         });
 
         var service = new ResilientTextToSpeechService(
@@ -2312,7 +2316,8 @@ public class ResilientSpeechServicesTests
         result.UsedFallback.Should().BeTrue();
         result.ContentType.Should().Be("audio/wav");
         capturedKey.Should().Be("pool-tts-key-2026");
-        capturedUrl.Should().Contain("gemini-2.5-flash-preview-tts:generateContent");
+        capturedUrl.Should().Be("https://generativelanguage.googleapis.com/v1beta/interactions");
+        capturedBody.Should().Contain("\"model\":\"gemini-3.8-flash-lite-tts\"");
     }
 
     [Fact]
@@ -2497,5 +2502,540 @@ public class ResilientSpeechServicesTests
 
         sw.ElapsedMilliseconds.Should().BeLessThan(100);
         result.Should().Contain("( Y1");
+    }
+
+    [Fact(DisplayName = "Speech-P0: Khi PreferGeminiTtsFallback=false và Edge lỗi, TTS ưu tiên GoogleNeuralTranslateTts mà không đốt quota Gemini")]
+    public async Task SynthesizeSpeechAsync_WhenPreferGeminiFallbackDisabled_UsesGoogleTranslateWithoutCallingGemini()
+    {
+        var config = BuildConfig(new Dictionary<string, string?>
+        {
+            ["Speech:PreferGeminiTtsFallback"] = "false",
+            ["Gemini:ApiKey"] = "test-only-gemini-key"
+        });
+
+        var geminiCalls = 0;
+        var googleCalls = 0;
+        var fakeMp3 = new byte[] { 0x49, 0x44, 0x33, 0x03, 0x00, 0x01 };
+
+        var handler = new MockHttpMessageHandler((request, _) =>
+        {
+            var url = request.RequestUri!.ToString();
+            if (url.Contains("generativelanguage.googleapis.com", StringComparison.OrdinalIgnoreCase))
+            {
+                geminiCalls++;
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.TooManyRequests));
+            }
+
+            if (url.Contains("translate.googleapis.com", StringComparison.OrdinalIgnoreCase))
+            {
+                googleCalls++;
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new ByteArrayContent(fakeMp3)
+                });
+            }
+
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.BadRequest));
+        });
+
+        var service = new ResilientTextToSpeechService(
+            new HttpClient(handler),
+            config,
+            null,
+            (_, _, _, _) => throw new InvalidOperationException("Edge offline"));
+
+        var result = await service.SynthesizeSpeechAsync("Kiểm thử thứ tự ưu tiên phương án A không đốt quota Gemini.");
+
+        result.Provider.Should().Be("GoogleNeuralTranslateTts");
+        result.UsedFallback.Should().BeTrue();
+        googleCalls.Should().Be(1);
+        geminiCalls.Should().Be(0);
+    }
+
+    [Fact(DisplayName = "Speech-P0: Gemini TTS gặp 429 kích hoạt cooldown 60s, bỏ qua gọi lặp ở lượt kế tiếp để không nghẽn fallback")]
+    public async Task SynthesizeSpeechAsync_GeminiTts429_EnablesCooldownAndSkipsSubsequentCalls()
+    {
+        ResilientTextToSpeechService.ResetEdgeCooldown();
+        ResilientTextToSpeechService.ResetGeminiTtsCooldown();
+        try
+        {
+            var config = BuildConfig(new Dictionary<string, string?>
+            {
+                ["Speech:PreferGeminiTtsFallback"] = "true",
+                ["Speech:GeminiTtsCooldownSeconds"] = "60",
+                ["Gemini:ApiKey"] = "test-only-gemini-key"
+            });
+
+            var geminiCalls = 0;
+            var googleCalls = 0;
+            var fakeMp3 = new byte[] { 0x49, 0x44, 0x33, 0x03, 0x00, 0x01 };
+
+            var handler = new MockHttpMessageHandler((request, _) =>
+            {
+                var url = request.RequestUri!.ToString();
+                if (url.Contains("generativelanguage.googleapis.com", StringComparison.OrdinalIgnoreCase))
+                {
+                    geminiCalls++;
+                    return Task.FromResult(new HttpResponseMessage(HttpStatusCode.TooManyRequests)
+                    {
+                        Content = new StringContent("{\"error\":{\"code\":429}}")
+                    });
+                }
+
+                if (url.Contains("translate.googleapis.com", StringComparison.OrdinalIgnoreCase))
+                {
+                    googleCalls++;
+                    return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new ByteArrayContent(fakeMp3)
+                    });
+                }
+
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.BadRequest));
+            });
+
+            var service = new ResilientTextToSpeechService(
+                new HttpClient(handler),
+                config,
+                null,
+                (_, _, _, _) => throw new InvalidOperationException("Edge offline"),
+                enableCooldownForCustom: true);
+
+            var first = await service.SynthesizeSpeechAsync("Câu hỏi kiểm tra cooldown Gemini TTS lần một.");
+            first.Provider.Should().Be("GoogleNeuralTranslateTts");
+            geminiCalls.Should().Be(2);
+            ResilientTextToSpeechService.IsGeminiTtsInCooldown.Should().BeTrue();
+            ResilientTextToSpeechService.GeminiTtsCooldownUntilUtc.Should().NotBeNull();
+
+            var second = await service.SynthesizeSpeechAsync("Câu hỏi kiểm tra cooldown Gemini TTS lần hai.");
+            second.Provider.Should().Be("GoogleNeuralTranslateTts");
+            geminiCalls.Should().Be(2, "Đang trong cooldown 429 nên phải bỏ qua ngay Gemini TTS");
+            googleCalls.Should().Be(2);
+        }
+        finally
+        {
+            ResilientTextToSpeechService.ResetEdgeCooldown();
+            ResilientTextToSpeechService.ResetGeminiTtsCooldown();
+        }
+    }
+
+    [Fact(DisplayName = "Speech-P0: RAM Cache TTS mặc định giữ được trên 250 câu hỏi (tối đa 500) cho lớp 120 SV")]
+    public async Task SynthesizeSpeechAsync_DefaultCacheLimit_RetainsMoreThan250Entries()
+    {
+        var config = BuildConfig(new Dictionary<string, string?>());
+        var fakeMp3 = new byte[] { 0x49, 0x44, 0x33, 0x03, 0x00, 0x01 };
+
+        var service = new ResilientTextToSpeechService(
+            new HttpClient(new MockHttpMessageHandler((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)))),
+            config,
+            null,
+            (_, _, _, _) => Task.FromResult(fakeMp3));
+
+        for (var i = 0; i < 260; i++)
+        {
+            await service.SynthesizeSpeechAsync($"Câu hỏi kiểm tra dung lượng bộ nhớ đệm số {i}");
+        }
+
+        service.CurrentCacheEntryCount.Should().Be(260);
+    }
+
+    [Fact(DisplayName = "Speech-P1: appsettings.json đồng nhất Speech:PrimarySttProvider = Cloudflare với Production")]
+    public void AppSettingsJson_AlignsPrimarySttProviderWithProductionCloudflare()
+    {
+        var appSettingsPath = Path.GetFullPath(
+            Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "src", "API", "appsettings.json"));
+        File.Exists(appSettingsPath).Should().BeTrue();
+
+        var config = new ConfigurationBuilder()
+            .AddJsonFile(appSettingsPath, optional: false)
+            .Build();
+
+        config["Speech:PrimarySttProvider"].Should().Be("Cloudflare");
+    }
+
+    [Fact(DisplayName = "Speech-P0: OfficialTtsOnly=true bỏ qua cooldown đang mở, không set cooldown mới khi 429 và xóa cooldown khi gọi thành công")]
+    public async Task SynthesizeSpeechAsync_OfficialTtsOnly_IgnoresActiveCooldown_AndClearsOnSuccess()
+    {
+        ResilientTextToSpeechService.ResetEdgeCooldown();
+        ResilientTextToSpeechService.ResetGeminiTtsCooldown();
+        try
+        {
+            ResilientTextToSpeechService.SetGeminiTtsCooldown(TimeSpan.FromSeconds(60));
+            ResilientTextToSpeechService.IsGeminiTtsInCooldown.Should().BeTrue();
+
+            var config = BuildConfig(new Dictionary<string, string?>
+            {
+                ["Speech:OfficialTtsOnly"] = "true",
+                ["Gemini:ApiKey"] = "test-only-gemini-key"
+            });
+
+            var fakePcmBase64 = Convert.ToBase64String(new byte[] { 0x01, 0x02, 0x03, 0x04 });
+            var geminiCalls = 0;
+            var handler = new MockHttpMessageHandler((_, _) =>
+            {
+                geminiCalls++;
+                var json = $"{{\"candidates\":[{{\"content\":{{\"parts\":[{{\"inlineData\":{{\"mimeType\":\"audio/L16\",\"data\":\"{fakePcmBase64}\"}}}}]}}}}]}}";
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(json, System.Text.Encoding.UTF8, "application/json")
+                });
+            });
+
+            var service = new ResilientTextToSpeechService(
+                new HttpClient(handler),
+                config,
+                null,
+                (_, _, _, _) => throw new InvalidOperationException("Edge must not run in OfficialTtsOnly"),
+                enableCooldownForCustom: true);
+
+            var result = await service.SynthesizeSpeechAsync("Kiểm thử OfficialTtsOnly vượt qua cooldown và tự xóa cooldown.");
+            result.Provider.Should().Be("GeminiAudioTts");
+            geminiCalls.Should().Be(1);
+            ResilientTextToSpeechService.IsGeminiTtsInCooldown.Should().BeFalse();
+
+            // Khi OfficialTtsOnly=true gặp 429 không kích hoạt cooldown cho fallback
+            var rateLimitedService = new ResilientTextToSpeechService(
+                new HttpClient(new MockHttpMessageHandler((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.TooManyRequests)))),
+                config,
+                null,
+                (_, _, _, _) => throw new InvalidOperationException("Edge must not run"),
+                enableCooldownForCustom: true);
+
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                rateLimitedService.SynthesizeSpeechAsync("Kiểm thử OfficialTtsOnly gặp 429 không khóa cooldown."));
+            ResilientTextToSpeechService.IsGeminiTtsInCooldown.Should().BeFalse();
+        }
+        finally
+        {
+            ResilientTextToSpeechService.ResetEdgeCooldown();
+            ResilientTextToSpeechService.ResetGeminiTtsCooldown();
+        }
+    }
+
+    [Fact(DisplayName = "Speech-P0: Gemini TTS gặp 408 RequestTimeout bật cooldown 60s để tránh treo lặp ở các lượt sau")]
+    public async Task SynthesizeSpeechAsync_GeminiTts408Timeout_TriggersCooldown()
+    {
+        ResilientTextToSpeechService.ResetEdgeCooldown();
+        ResilientTextToSpeechService.ResetGeminiTtsCooldown();
+        try
+        {
+            var config = BuildConfig(new Dictionary<string, string?>
+            {
+                ["Speech:PreferGeminiTtsFallback"] = "true",
+                ["Speech:GeminiTtsCooldownSeconds"] = "60",
+                ["Gemini:ApiKey"] = "test-only-gemini-key"
+            });
+
+            var fakeMp3 = new byte[] { 0x49, 0x44, 0x33, 0x03, 0x00, 0x01 };
+            var handler = new MockHttpMessageHandler((request, _) =>
+            {
+                if (request.RequestUri!.ToString().Contains("generativelanguage.googleapis.com", StringComparison.OrdinalIgnoreCase))
+                {
+                    return Task.FromResult(new HttpResponseMessage(HttpStatusCode.RequestTimeout));
+                }
+
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new ByteArrayContent(fakeMp3)
+                });
+            });
+
+            var service = new ResilientTextToSpeechService(
+                new HttpClient(handler),
+                config,
+                null,
+                (_, _, _, _) => throw new InvalidOperationException("Edge offline"),
+                enableCooldownForCustom: true);
+
+            var result = await service.SynthesizeSpeechAsync("Kiểm thử kích hoạt cooldown khi Gemini TTS gặp 408 RequestTimeout.");
+            result.Provider.Should().Be("GoogleNeuralTranslateTts");
+            ResilientTextToSpeechService.IsGeminiTtsInCooldown.Should().BeTrue();
+        }
+        finally
+        {
+            ResilientTextToSpeechService.ResetEdgeCooldown();
+            ResilientTextToSpeechService.ResetGeminiTtsCooldown();
+        }
+    }
+
+    [Fact(DisplayName = "Speech-A+: GeminiSpeechToTextService gửi chuẩn /v1beta/interactions với gemini-3.5-transcribe, custom_vocabulary SE và giữ nguyên văn (không mode smart)")]
+    public async Task GeminiSpeechToTextService_PlanAPlus_UsesInteractionsGemini35TranscribeWithCustomVocabulary()
+    {
+        var config = BuildConfig(new Dictionary<string, string?>
+        {
+            ["Gemini:ApiKey"] = "gemini-plan-aplus-key"
+        });
+
+        string? capturedUrl = null;
+        string? capturedBody = null;
+        var handler = new MockHttpMessageHandler(async (req, ct) =>
+        {
+            capturedUrl = req.RequestUri!.ToString();
+            capturedBody = await req.Content!.ReadAsStringAsync(ct);
+            var json = "{\"steps\":[{\"type\":\"model_output\",\"content\":[{\"type\":\"text\",\"text\":\"Em dùng MediatR CQRS với Clean Architecture và PostgreSQL.\"}]}]}";
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(json, Encoding.UTF8, "application/json")
+            };
+        });
+
+        var service = new GeminiSpeechToTextService(new HttpClient(handler), config);
+        using var stream = new MemoryStream(Encoding.UTF8.GetBytes("fake-webm-audio-bytes"));
+
+        var result = await service.TranscribeDetailedAsync(stream, "answer.webm", "SWD392");
+
+        capturedUrl.Should().Be(GeminiSpeechToTextService.InteractionsApiUrl);
+        capturedBody.Should().NotBeNull();
+        using var doc = JsonDocument.Parse(capturedBody!);
+        doc.RootElement.GetProperty("model").GetString().Should().Be("gemini-3.5-transcribe");
+        var audioInput = doc.RootElement.GetProperty("input")[0];
+        audioInput.GetProperty("type").GetString().Should().Be("audio");
+        audioInput.GetProperty("mime_type").GetString().Should().Be("audio/webm");
+        audioInput.GetProperty("data").GetString().Should().NotBeNullOrWhiteSpace();
+
+        var transcriptionConfig = doc.RootElement.GetProperty("generation_config").GetProperty("transcription_config");
+        transcriptionConfig.GetProperty("language_codes").EnumerateArray().Select(x => x.GetString())
+            .Should().ContainInOrder("vi-VN", "en-US");
+        transcriptionConfig.GetProperty("custom_vocabulary").GetArrayLength().Should().BeGreaterThan(0);
+        transcriptionConfig.TryGetProperty("timestamp_granularities", out _).Should().BeFalse("API cấm kết hợp custom_vocabulary với word timestamps");
+        transcriptionConfig.TryGetProperty("mode", out _).Should().BeFalse("Phải giữ verbatim mặc định, không bật smart voice-editing trong phòng thi");
+
+        result.Provider.Should().Be("GeminiMultimodalStt");
+        result.ConfidenceScore.Should().Be(0.96);
+        result.Text.Should().Contain("Clean Architecture");
+    }
+
+    [Fact(DisplayName = "Speech-A+: Khi /v1beta/interactions (gemini-3.5-transcribe) trả 404, GeminiSpeechToTextService tự động dự phòng sang gemini-flash-lite-latest:generateContent")]
+    public async Task GeminiSpeechToTextService_PlanAPlus_WhenInteractionsReturns404_FallsBackToGeminiFlashLite()
+    {
+        var config = BuildConfig(new Dictionary<string, string?>
+        {
+            ["Gemini:ApiKey"] = "gemini-plan-aplus-fallback-key"
+        });
+
+        var requestedUrls = new List<string>();
+        var handler = new MockHttpMessageHandler((req, _) =>
+        {
+            var url = req.RequestUri!.ToString();
+            requestedUrls.Add(url);
+            if (url.EndsWith("/interactions", StringComparison.OrdinalIgnoreCase))
+            {
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound)
+                {
+                    Content = new StringContent("{\"error\":{\"code\":404}}")
+                });
+            }
+
+            var json = "{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"Dependency Injection giúp đảo ngược sự phụ thuộc.\"}]}}]}";
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(json, Encoding.UTF8, "application/json")
+            });
+        });
+
+        var service = new GeminiSpeechToTextService(new HttpClient(handler), config);
+        using var stream = new MemoryStream(Encoding.UTF8.GetBytes("fake-webm-audio-bytes"));
+
+        var result = await service.TranscribeDetailedAsync(stream, "answer.webm", "SWD392");
+
+        requestedUrls.Should().HaveCount(2);
+        requestedUrls[0].Should().Be(GeminiSpeechToTextService.InteractionsApiUrl);
+        requestedUrls[1].Should().Contain("gemini-flash-lite-latest:generateContent");
+        result.ConfidenceScore.Should().Be(0.92);
+        result.Text.Should().Contain("Dependency Injection");
+    }
+
+    [Fact(DisplayName = "Speech-A+: Cấu hình Gemini:TtsModel dạng gemini-3.x định tuyến qua /v1beta/interactions kèm đúng tên model")]
+    public async Task GeminiTts_PlanAPlus_WhenGemini3ModelConfigured_UsesInteractionsApiWithConfiguredModel()
+    {
+        var config = BuildConfig(new Dictionary<string, string?>
+        {
+            ["Speech:OfficialTtsOnly"] = "true",
+            ["Gemini:ApiKey"] = "tts-38-key",
+            ["Gemini:TtsModel"] = "gemini-3.8-flash-tts"
+        });
+
+        string? capturedUrl = null;
+        string? capturedBody = null;
+        var audio = Convert.ToBase64String(Encoding.ASCII.GetBytes("RIFF0000WAVE"));
+        var handler = new MockHttpMessageHandler(async (req, ct) =>
+        {
+            capturedUrl = req.RequestUri!.ToString();
+            capturedBody = await req.Content!.ReadAsStringAsync(ct);
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent($"{{\"steps\":[{{\"type\":\"model_output\",\"content\":[{{\"type\":\"audio\",\"data\":\"{audio}\",\"mime_type\":\"audio/wav\"}}]}}]}}")
+            };
+        });
+
+        var service = new ResilientTextToSpeechService(
+            new HttpClient(handler),
+            config,
+            null,
+            (_, _, _, _) => throw new InvalidOperationException("Edge must not be called"));
+
+        var result = await service.SynthesizeSpeechAsync("Thử giọng model Gemini 3.8 Flash TTS", ResilientTextToSpeechService.DefaultMaleVoice);
+
+        capturedUrl.Should().Be("https://generativelanguage.googleapis.com/v1beta/interactions");
+        capturedBody.Should().Contain("\"model\":\"gemini-3.8-flash-tts\"");
+        capturedBody.Should().Contain("\"voice\":\"Puck\"");
+        result.Provider.Should().Be("GeminiAudioTts");
+        result.ContentType.Should().Be("audio/wav");
+    }
+
+    [Theory(DisplayName = "Speech-A+: STT /v1beta/interactions trả JSON hỏng hoặc steps=[null] tự động fallback sang gemini-flash-lite-latest không crash")]
+    [InlineData("{truncated-json")]
+    [InlineData("null")]
+    public async Task GeminiSpeechToTextService_PlanAPlus_WhenInteractionsReturnsMalformedJson_FallsBackCleanly(string malformedBody)
+    {
+        var config = BuildConfig(new Dictionary<string, string?>
+        {
+            ["Gemini:ApiKey"] = "gemini-malformed-stt-key"
+        });
+
+        var requestedUrls = new List<string>();
+        var handler = new MockHttpMessageHandler((req, _) =>
+        {
+            var url = req.RequestUri!.ToString();
+            requestedUrls.Add(url);
+            if (url.EndsWith("/interactions", StringComparison.OrdinalIgnoreCase))
+            {
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(malformedBody, Encoding.UTF8, "application/json")
+                });
+            }
+
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"CQRS tách biệt đọc và ghi.\"}]}}]}", Encoding.UTF8, "application/json")
+            });
+        });
+
+        var service = new GeminiSpeechToTextService(new HttpClient(handler), config);
+        using var stream = new MemoryStream(Encoding.UTF8.GetBytes("webm-audio"));
+
+        var result = await service.TranscribeDetailedAsync(stream, "answer.webm", "SWD392");
+
+        requestedUrls.Should().HaveCount(2);
+        requestedUrls[0].Should().Be(GeminiSpeechToTextService.InteractionsApiUrl);
+        requestedUrls[1].Should().Contain("gemini-flash-lite-latest:generateContent");
+        result.Text.Should().Contain("CQRS");
+    }
+
+    [Fact(DisplayName = "Speech-A+: STT /v1beta/interactions gặp 429 vẫn rơi xuống gemini-flash-lite-latest:generateContent trên cùng API key và steps=[null] không ném InvalidOperationException")]
+    public async Task GeminiSpeechToTextService_PlanAPlus_WhenInteractions429_FallsBackToMultimodal_AndHandlesNullStepSafely()
+    {
+        var config = BuildConfig(new Dictionary<string, string?>
+        {
+            ["Gemini:ApiKey"] = "gemini-429-stt-key"
+        });
+
+        var requestedUrls = new List<string>();
+        var handler = new MockHttpMessageHandler((req, _) =>
+        {
+            var url = req.RequestUri!.ToString();
+            requestedUrls.Add(url);
+            if (url.EndsWith("/interactions", StringComparison.OrdinalIgnoreCase))
+            {
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.TooManyRequests));
+            }
+
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"Fallback 429 thành công.\"}]}}]}", Encoding.UTF8, "application/json")
+            });
+        });
+
+        var service = new GeminiSpeechToTextService(new HttpClient(handler), config);
+        using var stream = new MemoryStream(Encoding.UTF8.GetBytes("webm-audio"));
+        var result = await service.TranscribeDetailedAsync(stream, "answer.webm", "SWD392");
+        requestedUrls.Should().HaveCount(2);
+        result.Text.Should().Contain("Fallback 429");
+
+        // Kiểm chứng {"steps":[null]} không làm văng InvalidOperationException
+        var nullStepHandler = new MockHttpMessageHandler((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent("{\"steps\":[null,{\"type\":\"model_output\",\"content\":[{\"type\":\"text\",\"text\":\"Kháng steps null.\"}]}]}", Encoding.UTF8, "application/json")
+        }));
+        var nullStepService = new GeminiSpeechToTextService(new HttpClient(nullStepHandler), config);
+        using var stream2 = new MemoryStream(Encoding.UTF8.GetBytes("webm-audio"));
+        var nullStepResult = await nullStepService.TranscribeDetailedAsync(stream2, "answer.webm", "SWD392");
+        nullStepResult.Text.Should().Contain("Kháng steps null");
+    }
+
+    [Theory(DisplayName = "Speech-A+: TTS /v1beta/interactions trả JSON hỏng, steps=[null] hoặc Base64 lỗi tự fallback sang gemini-2.5-flash-preview-tts không crash")]
+    [InlineData("{broken-json")]
+    [InlineData("{\"steps\":[null]}")]
+    [InlineData("{\"steps\":[{\"type\":\"model_output\",\"content\":[{\"type\":\"audio\",\"data\":\"!!!not-base64!!!\",\"mime_type\":\"audio/wav\"}]}]}")]
+    public async Task GeminiTts_PlanAPlus_WhenInteractionsPayloadCorrupted_FallsBackToGemini25FlashPreviewTts(string badInteractionsBody)
+    {
+        var config = BuildConfig(new Dictionary<string, string?>
+        {
+            ["Speech:OfficialTtsOnly"] = "true",
+            ["Gemini:ApiKey"] = "tts-corrupted-fallback-key"
+        });
+
+        var requestedUrls = new List<string>();
+        var validWav = Convert.ToBase64String(Encoding.ASCII.GetBytes("RIFF0000WAVE"));
+        var handler = new MockHttpMessageHandler((req, _) =>
+        {
+            var url = req.RequestUri!.ToString();
+            requestedUrls.Add(url);
+            if (url.EndsWith("/interactions", StringComparison.OrdinalIgnoreCase))
+            {
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(badInteractionsBody, Encoding.UTF8, "application/json")
+                });
+            }
+
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent($"{{\"candidates\":[{{\"content\":{{\"parts\":[{{\"inlineData\":{{\"data\":\"{validWav}\",\"mimeType\":\"audio/wav\"}}}}]}}}}]}}")
+            });
+        });
+
+        var service = new ResilientTextToSpeechService(
+            new HttpClient(handler),
+            config,
+            null,
+            (_, _, _, _) => throw new InvalidOperationException("Edge must not run"));
+
+        var result = await service.SynthesizeSpeechAsync($"Fallback payload hỏng {badInteractionsBody.Length}");
+
+        requestedUrls.Should().HaveCount(2);
+        requestedUrls[0].Should().Be("https://generativelanguage.googleapis.com/v1beta/interactions");
+        requestedUrls[1].Should().Contain("gemini-2.5-flash-preview-tts:generateContent");
+        result.Provider.Should().Be("GeminiAudioTts");
+        result.ContentType.Should().Be("audio/wav");
+    }
+
+    [Fact(DisplayName = "Speech-A+: ExtractLastAudioBlock reset lastMime khi block sau không có mime_type để không gán nhầm audio/mpeg cho PCM")]
+    public async Task GeminiTts_PlanAPlus_SecondAudioBlockWithoutMimeType_DoesNotInheritPreviousBlockMime()
+    {
+        var config = BuildConfig(new Dictionary<string, string?>
+        {
+            ["Speech:OfficialTtsOnly"] = "true",
+            ["Gemini:ApiKey"] = "tts-mime-reset-key"
+        });
+
+        var firstMp3 = Convert.ToBase64String(new byte[] { 0x49, 0x44, 0x33, 0x03 });
+        var secondPcm = Convert.ToBase64String(new byte[] { 0x10, 0x00, 0x20, 0x00 });
+        var responseJson = $"{{\"steps\":[{{\"type\":\"model_output\",\"content\":[{{\"type\":\"audio\",\"mime_type\":\"audio/mpeg\",\"data\":\"{firstMp3}\"}},{{\"type\":\"audio\",\"data\":\"{secondPcm}\"}}]}}]}}";
+
+        var service = new ResilientTextToSpeechService(
+            new HttpClient(new MockHttpMessageHandler((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(responseJson, Encoding.UTF8, "application/json")
+            }))),
+            config,
+            null,
+            (_, _, _, _) => throw new InvalidOperationException("Edge must not run"));
+
+        var result = await service.SynthesizeSpeechAsync("Kiểm thử reset lastMime giữa hai block audio.");
+
+        result.ContentType.Should().Be("audio/wav", "Block thứ 2 là PCM không có mime_type nên phải được bọc WAV chứ không kế thừa audio/mpeg của block 1");
+        Encoding.ASCII.GetString(result.AudioBytes, 0, 4).Should().Be("RIFF");
     }
 }

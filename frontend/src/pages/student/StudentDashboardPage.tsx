@@ -1,8 +1,9 @@
 import { coloredCardTones } from '@/design/coloredCardTones'
 import { CompactPagination } from '@/components/common/CompactPagination'
-import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
+  AlertTriangle,
   ArrowRight,
   Award,
   CalendarDays,
@@ -14,6 +15,7 @@ import {
   History,
   MapPin,
   Mic2,
+  RefreshCw,
   ShieldCheck,
   TrendingUp,
   UsersRound,
@@ -23,6 +25,7 @@ import { useAuth } from '@/hooks/useAuth'
 import { cn } from '@/lib/utils'
 import { userMessage } from '@/lib/userMessage'
 import { ds } from '@/design/system'
+import apiClient from '@/services/api.client'
 import {
   studentOverviewService,
   type CourseSummary,
@@ -36,6 +39,7 @@ import { inClassShiftService } from '@/services/inClassShift.service'
 import type { InClassShift } from '@/types/inClassShift.types'
 import { BannerFact, PageBanner, SectionHeader } from '@/design/ui'
 import { classService } from '@/services/class.service'
+import type { SemesterOption } from '@/types/class.types'
 import { mockExamService } from '@/services/mockExam.service'
 import type { MockExamHistoryItem } from '@/types/mockExam.types'
 import { listMockExamSessions, secondsUntilExpiry } from '@/utils/mockExamSessionStorage'
@@ -185,7 +189,7 @@ function buildOverviewStats(
       badgeClassName: 'border border-[#9EB7D2] bg-white text-[#1C4D8D]',
     },
     {
-      label: 'Phiên luyện tập hoàn tất',
+      label: 'Phiên đã hoàn tất',
       value: padCount(completed.length),
       suffix: 'Phiên',
       helper:
@@ -201,7 +205,7 @@ function buildOverviewStats(
       badgeClassName: 'bg-white text-[#14765e]',
     },
     {
-      label: 'Điểm trung bình tích lũy',
+      label: 'Điểm trung bình',
       value: overallAverage === null ? '—' : formatScore(overallAverage),
       suffix: overallAverage === null ? undefined : '/10',
       helper:
@@ -273,20 +277,33 @@ function buildRecentActivities(
     }
   })
 
-  const shiftActivities: Array<RecentActivity & { sortTime: number }> = shifts.filter(hasSubmittedShift).map((shift) => ({
-    id: shift.id,
-    type: 'in-class',
-    typeLabel: 'Ca kiểm tra',
-    courseCode: shift.courseCode,
-    courseName: shift.className,
-    title: shift.title,
-    completedLabel: formatRelativeCompletion(shift.myJoinedAt ?? shift.startTime, now, false),
-    progressLabel: `${shift.questionCount} câu`,
-    resultLabel: shift.status === 'FINALIZED' ? 'Đã có kết quả' : 'Chưa có điểm',
-    score: null,
-    destination: shift.status === 'FINALIZED' ? `/classes/${encodeURIComponent(shift.classId)}?result=${encodeURIComponent(shift.id)}` : '',
-    sortTime: Date.parse(shift.myJoinedAt ?? shift.startTime) || 0,
-  }))
+  const shiftActivities: Array<RecentActivity & { sortTime: number }> = shifts.filter(hasSubmittedShift).map((shift) => {
+    const finalizedScore =
+      shift.status === 'FINALIZED' &&
+      typeof shift.myFinalScore === 'number' &&
+      Number.isFinite(shift.myFinalScore)
+        ? shift.myFinalScore
+        : null
+    return {
+      id: shift.id,
+      type: 'in-class',
+      typeLabel: 'Ca kiểm tra',
+      courseCode: shift.courseCode,
+      courseName: shift.className,
+      title: shift.title,
+      completedLabel: formatRelativeCompletion(shift.myJoinedAt ?? shift.startTime, now, false),
+      progressLabel: `${shift.questionCount} câu`,
+      resultLabel:
+        finalizedScore !== null
+          ? `${finalizedScore.toFixed(2)} / 10`
+          : shift.status === 'FINALIZED'
+            ? 'Đã có kết quả'
+            : 'Chưa có điểm',
+      score: finalizedScore,
+      destination: shift.status === 'FINALIZED' ? `/classes/${encodeURIComponent(shift.classId)}?result=${encodeURIComponent(shift.id)}` : '',
+      sortTime: Date.parse(shift.myJoinedAt ?? shift.startTime) || 0,
+    }
+  })
 
   return [...practiceActivities, ...mockActivities, ...shiftActivities]
     .sort((a, b) => b.sortTime - a.sortTime)
@@ -311,10 +328,127 @@ function getGreeting(hour: number) {
   return 'Chào buổi tối'
 }
 
-function getSemesterLabel(date: Date) {
-  const month = date.getMonth() + 1
-  const semester = month <= 4 ? 'Spring' : month <= 8 ? 'Summer' : 'Fall'
-  return `${semester} ${date.getFullYear()}`
+type JsonRecord = Record<string, unknown>
+
+function isJsonRecord(value: unknown): value is JsonRecord {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function readStringField(record: JsonRecord, ...keys: string[]) {
+  for (const key of keys) {
+    const value = record[key]
+    if (typeof value === 'string') return value
+  }
+  return ''
+}
+
+function readNumberField(record: JsonRecord, ...keys: string[]) {
+  for (const key of keys) {
+    const value = record[key]
+    if (typeof value === 'number' && Number.isFinite(value)) return value
+  }
+  return null
+}
+
+type DashboardOfficialTicket = OfficialExamTicketOverview & {
+  endTime?: string
+}
+
+function extractDashboardOverview(payload: unknown): {
+  officialExamTickets: DashboardOfficialTicket[]
+  courseQuotas: MockExamQuota[]
+} {
+  const root = isJsonRecord(payload)
+    ? (payload.value ?? payload.Value ?? payload.data ?? payload.Data ?? payload)
+    : null
+  if (!isJsonRecord(root)) {
+    return { officialExamTickets: [], courseQuotas: [] }
+  }
+
+  const rawTickets = root.officialExamTickets ?? root.OfficialExamTickets
+  const officialExamTickets: DashboardOfficialTicket[] = Array.isArray(rawTickets)
+    ? rawTickets
+        .filter(isJsonRecord)
+        .map((item) => ({
+          ticketId: readStringField(item, 'ticketId', 'TicketId'),
+          courseCode: readStringField(item, 'courseCode', 'CourseCode'),
+          courseName: readStringField(item, 'courseName', 'CourseName', 'sessionTitle', 'SessionTitle'),
+          shiftName: readStringField(item, 'shiftName', 'ShiftName'),
+          roomLab: readStringField(item, 'roomLab', 'RoomLab'),
+          startTime: readStringField(item, 'startTime', 'StartTime', 'examDate', 'ExamDate'),
+          endTime: readStringField(item, 'endTime', 'EndTime') || undefined,
+          seatNumber: readNumberField(item, 'seatNumber', 'SeatNumber') ?? 0,
+          status: readStringField(item, 'status', 'Status'),
+        }))
+        .filter((ticket) => Boolean(ticket.ticketId))
+    : []
+
+  const rawQuotas = root.courseQuotas ?? root.CourseQuotas
+  const courseQuotas: MockExamQuota[] = Array.isArray(rawQuotas)
+    ? rawQuotas
+        .filter(isJsonRecord)
+        .map((item) => {
+          const courseId = readStringField(item, 'courseId', 'CourseId')
+          if (!courseId) return null
+          const maxDailyQuota =
+            readNumberField(item, 'maxMockExamsPerDay', 'MaxMockExamsPerDay', 'maxDailyQuota', 'MaxDailyQuota') ?? 0
+          const usedCount =
+            readNumberField(item, 'usedMockExamsToday', 'UsedMockExamsToday', 'usedCount', 'UsedCount') ?? 0
+          const remainingCount =
+            readNumberField(
+              item,
+              'remainingMockExamsToday',
+              'RemainingMockExamsToday',
+              'remainingCount',
+              'RemainingCount',
+            ) ?? Math.max(0, maxDailyQuota - usedCount)
+          return {
+            courseId,
+            usedCount,
+            remainingCount,
+            maxDailyQuota,
+            canStartExam: remainingCount > 0,
+          }
+        })
+        .filter((quota): quota is MockExamQuota => quota !== null)
+    : []
+
+  return { officialExamTickets, courseQuotas }
+}
+
+function dateKey(value: string) {
+  const [year, month, day] = value.slice(0, 10).split('-').map(Number)
+  if (!year || !month || !day) return null
+  return year * 10000 + month * 100 + day
+}
+
+function pickCurrentSemester(semesters: SemesterOption[]) {
+  const today = new Date()
+  const todayKey = today.getFullYear() * 10000 + (today.getMonth() + 1) * 100 + today.getDate()
+  const covering = semesters.filter((item) => {
+    const start = dateKey(item.startDate)
+    const end = dateKey(item.endDate)
+    return start !== null && end !== null && todayKey >= start && todayKey <= end
+  })
+  return (
+    covering.find((item) => item.isActive) ??
+    covering[0] ??
+    semesters.find((item) => item.isActive) ??
+    semesters[0] ??
+    null
+  )
+}
+
+function formatSemesterEyebrow(semesterLabel?: string | null) {
+  const trimmed = semesterLabel?.trim() ?? ''
+  if (!trimmed) return 'Tổng quan học tập'
+  return /^học kỳ(?:\s|$)/i.test(trimmed) ? trimmed : `Học kỳ ${trimmed}`
+}
+
+function formatRoomLabel(roomLab?: string | null) {
+  const trimmed = roomLab?.trim() ?? ''
+  if (!trimmed) return 'Chưa xếp phòng'
+  return /^phòng(?:\s|$)/i.test(trimmed) ? trimmed : `Phòng ${trimmed}`
 }
 
 function getActivityBadgeClass(type: RecentActivity['type']) {
@@ -330,86 +464,146 @@ export function StudentDashboardPage() {
   const [courses, setCourses] = useState<CourseSummary[]>([])
   const [history, setHistory] = useState<PracticeHistoryItem[]>([])
   const [mockHistory, setMockHistory] = useState<MockExamHistoryItem[]>([])
-  const [officialTickets, setOfficialTickets] = useState<OfficialExamTicketOverview[]>([])
+  const [officialTickets, setOfficialTickets] = useState<DashboardOfficialTicket[]>([])
   const [quotas, setQuotas] = useState<MockExamQuota[]>([])
   const [shifts, setShifts] = useState<InClassShift[] | null>(null)
   const [classCount, setClassCount] = useState(0)
+  const [activeSemesterLabel, setActiveSemesterLabel] = useState('')
+  const [loadError, setLoadError] = useState('')
+  const [classesLoadFailed, setClassesLoadFailed] = useState(false)
   const [isLoading, setIsLoading] = useState(true)
+  const dashboardEpochRef = useRef(0)
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(new Date()), 60_000)
     return () => window.clearInterval(timer)
   }, [])
 
-  useEffect(() => {
-    let cancelled = false
+  const loadDashboard = useCallback(async () => {
+    const epoch = ++dashboardEpochRef.current
+    setIsLoading(true)
+    setLoadError('')
+    setClassesLoadFailed(false)
 
-    void (async () => {
-      const [coursesResult, classesResult, historyResult, mockHistoryResult, officialTicketsResult, shiftsResult] =
-        await Promise.allSettled([
-          studentOverviewService.getCourses(),
-          classService.listMyClasses(),
-          studentOverviewService.getPracticeHistory(),
-          mockExamService.getHistory({ pageIndex: 1, pageSize: 10 }),
-          studentOverviewService.getOfficialExamTickets(),
-          inClassShiftService.listStudentShifts(),
-        ])
+    const [
+      coursesResult,
+      classesResult,
+      historyResult,
+      mockHistoryResult,
+      dashboardResult,
+      shiftsResult,
+      semestersResult,
+    ] = await Promise.allSettled([
+      studentOverviewService.getCourses(),
+      classService.listMyClasses(),
+      studentOverviewService.getPracticeHistory(),
+      mockExamService.getHistory({ pageIndex: 1, pageSize: 10 }),
+      apiClient.get<unknown>('/student/dashboard'),
+      inClassShiftService.listStudentShifts(),
+      classService.listSemesters(),
+    ])
 
-      if (cancelled) return
+    if (dashboardEpochRef.current !== epoch) return
 
-      const enrolledIds = new Set(
-        classesResult.status === 'fulfilled'
-          ? classesResult.value.map((item) => item.courseId).filter(Boolean)
-          : [],
+    const enrolledIds = new Set(
+      classesResult.status === 'fulfilled'
+        ? classesResult.value.map((item) => item.courseId).filter(Boolean)
+        : [],
+    )
+    const nextCourses =
+      coursesResult.status === 'fulfilled'
+        ? coursesResult.value.filter((course) => enrolledIds.has(course.id))
+        : []
+    const nextHistory = historyResult.status === 'fulfilled' ? historyResult.value : []
+    const nextMockHistory =
+      mockHistoryResult.status === 'fulfilled' ? mockHistoryResult.value.items : []
+    const dashboardOverview =
+      dashboardResult.status === 'fulfilled'
+        ? extractDashboardOverview(dashboardResult.value.data)
+        : { officialExamTickets: [], courseQuotas: [] }
+    const currentSemester =
+      semestersResult.status === 'fulfilled'
+        ? pickCurrentSemester(semestersResult.value)
+        : null
+
+    setClassCount(classesResult.status === 'fulfilled' ? classesResult.value.length : 0)
+    setClassesLoadFailed(classesResult.status === 'rejected')
+    setCourses(nextCourses)
+    setHistory(nextHistory)
+    setMockHistory(nextMockHistory)
+    setOfficialTickets(dashboardOverview.officialExamTickets)
+    setQuotas(dashboardOverview.courseQuotas)
+    setActiveSemesterLabel(currentSemester ? currentSemester.name || currentSemester.code : '')
+    setShifts(shiftsResult.status === 'fulfilled' ? shiftsResult.value : null)
+
+    if (coursesResult.status === 'rejected' && historyResult.status === 'rejected') {
+      const message = userMessage(
+        coursesResult.reason,
+        'Không tải được dữ liệu tổng quan. Vui lòng thử lại.',
       )
-      const nextCourses =
-        coursesResult.status === 'fulfilled'
-          ? coursesResult.value.filter((course) => enrolledIds.has(course.id))
-          : []
-      const nextHistory = historyResult.status === 'fulfilled' ? historyResult.value : []
-      const nextMockHistory =
-        mockHistoryResult.status === 'fulfilled' ? mockHistoryResult.value.items : []
-      const nextOfficialTickets =
-        officialTicketsResult.status === 'fulfilled' ? officialTicketsResult.value : []
-      setClassCount(classesResult.status === 'fulfilled' ? classesResult.value.length : 0)
-      setCourses(nextCourses)
-      setHistory(nextHistory)
-      setMockHistory(nextMockHistory)
-      setOfficialTickets(nextOfficialTickets)
-      if (shiftsResult.status === 'fulfilled') setShifts(shiftsResult.value)
-
-      if (coursesResult.status === 'rejected' && historyResult.status === 'rejected') {
-        toast.error(userMessage(coursesResult.reason, 'Không tải được dữ liệu tổng quan. Vui lòng thử lại.'))
-        setQuotas([])
-        setIsLoading(false)
-        return
-      }
-
-      if (coursesResult.status === 'rejected') {
-        toast.error(userMessage(coursesResult.reason, 'Không tải được dữ liệu tổng quan. Vui lòng thử lại.'))
-      } else if (historyResult.status === 'rejected') {
-        toast.error(userMessage(historyResult.reason, 'Không tải được lịch sử luyện tập. Vui lòng thử lại.'))
-      }
-
-      const quotaResults = await Promise.all(
-        nextCourses.map(async (course) => {
-          try {
-            return await studentOverviewService.getMockExamQuota(course.id)
-          } catch {
-            return null
-          }
-        }),
+      setLoadError(message)
+      toast.error(message)
+    } else if (coursesResult.status === 'rejected') {
+      const message = userMessage(
+        coursesResult.reason,
+        'Không tải được dữ liệu tổng quan. Vui lòng thử lại.',
       )
-
-      if (cancelled) return
-      setQuotas(quotaResults.filter((quota): quota is MockExamQuota => quota !== null))
-      setIsLoading(false)
-    })()
-
-    return () => {
-      cancelled = true
+      setLoadError(message)
+      toast.error(message)
+    } else if (classesResult.status === 'rejected') {
+      const message = userMessage(
+        classesResult.reason,
+        'Không tải được danh sách lớp học. Vui lòng thử lại.',
+      )
+      setLoadError(message)
+      toast.error(message)
+    } else if (dashboardResult.status === 'rejected') {
+      const message = userMessage(
+        dashboardResult.reason,
+        'Không tải được lịch thi chính thức và hạn ngạch thi thử. Vui lòng thử lại.',
+      )
+      setLoadError(message)
+      toast.error(message)
+    } else if (historyResult.status === 'rejected') {
+      const message = userMessage(
+        historyResult.reason,
+        'Không tải được lịch sử luyện tập. Vui lòng thử lại.',
+      )
+      setLoadError(message)
+      toast.error(message)
+    } else if (mockHistoryResult.status === 'rejected') {
+      const message = userMessage(
+        mockHistoryResult.reason,
+        'Không tải được lịch sử thi thử. Vui lòng thử lại.',
+      )
+      setLoadError(message)
+      toast.error(message)
+    } else if (shiftsResult.status === 'rejected') {
+      const message = userMessage(
+        shiftsResult.reason,
+        'Không tải được danh sách ca kiểm tra trên lớp. Vui lòng thử lại.',
+      )
+      setLoadError(message)
+      toast.error(message)
+    } else if (semestersResult.status === 'rejected') {
+      const message = userMessage(
+        semestersResult.reason,
+        'Không tải được thông tin học kỳ hiện tại. Vui lòng thử lại.',
+      )
+      setLoadError(message)
+      toast.error(message)
     }
+
+    setIsLoading(false)
   }, [])
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => void loadDashboard(), 0)
+    return () => {
+      window.clearTimeout(timer)
+      dashboardEpochRef.current += 1
+    }
+  }, [loadDashboard])
 
   const overviewStats = useMemo(
     () => buildOverviewStats(courses, history, quotas, classCount, now),
@@ -451,7 +645,7 @@ export function StudentDashboardPage() {
     <div className={ds.page}>
       <PageBanner
         icon={Award}
-        eyebrow={`Học kỳ ${getSemesterLabel(now)}`}
+        eyebrow={formatSemesterEyebrow(activeSemesterLabel)}
         title={
           <>
             {getGreeting(now.getHours())},{' '}
@@ -474,7 +668,7 @@ export function StudentDashboardPage() {
           <Suspense
             fallback={
               <div className="flex size-full items-center justify-center" aria-hidden="true">
-                <div className="size-28 animate-pulse rounded-full border border-[#7cdff4]/40 bg-[#dffaff]/30" />
+                <div className="size-28 animate-pulse rounded-full border border-[#7cdff4]/40 bg-[#dffaff]/30 motion-reduce:animate-none" />
               </div>
             }
           >
@@ -482,6 +676,26 @@ export function StudentDashboardPage() {
           </Suspense>
         }
       />
+
+      {loadError && !isLoading && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#f0c5c9] bg-[#fff5f6] px-4 py-3 text-sm text-[#a43c47]"
+        >
+          <span className="inline-flex min-w-0 flex-1 items-center gap-2 font-medium">
+            <AlertTriangle className="size-4 shrink-0" aria-hidden="true" />
+            <span>{loadError}</span>
+          </span>
+          <button
+            type="button"
+            onClick={() => void loadDashboard()}
+            className={cn(ds.outlineButton, 'h-8 min-h-8 shrink-0 px-3 text-xs')}
+          >
+            <RefreshCw className="size-3.5" aria-hidden="true" />
+            Thử lại
+          </button>
+        </div>
+      )}
 
       <section aria-label="Tóm tắt học tập" className="relative z-10 grid gap-3 md:grid-cols-3">
         {(isLoading
@@ -500,14 +714,14 @@ export function StudentDashboardPage() {
               <Icon className="size-5" />
             </span>
             <div className="min-w-0">
-              <p className="truncate text-[11px] font-bold tracking-[0.06em] text-[#1E3A5F] uppercase">{label}</p>
+              <p className="text-[11px] leading-snug font-bold tracking-[0.04em] text-[#1E3A5F] uppercase">{label}</p>
               <div className="mt-0.5 flex items-baseline gap-1.5">
                 <strong className="text-[1.65rem] leading-none font-black tracking-[-0.04em] text-[#0F2854]">{value}</strong>
                 {suffix && <span className="text-xs font-bold text-[#1C4D8D]">{suffix}</span>}
               </div>
-              <p className="mt-1 flex items-center gap-1 truncate text-xs font-semibold text-[#1E3A5F]">
-                {trend ? <TrendingUp className="size-3.5 shrink-0 text-[#14765e]" /> : <CheckCircle2 className="size-3.5 shrink-0 text-[#1C4D8D]" />}
-                <span className={cn('truncate', trend && 'text-[#14765e]')}>{helper}</span>
+              <p className="mt-1 flex items-start gap-1 text-xs leading-snug font-semibold text-[#1E3A5F]">
+                {trend ? <TrendingUp className="mt-0.5 size-3.5 shrink-0 text-[#14765e]" /> : <CheckCircle2 className="mt-0.5 size-3.5 shrink-0 text-[#1C4D8D]" />}
+                <span className={cn('min-w-0 break-words', trend && 'text-[#14765e]')}>{helper}</span>
               </p>
             </div>
           </article>
@@ -528,6 +742,8 @@ export function StudentDashboardPage() {
           <ul className="divide-y divide-[#CBD8E6] px-4 py-2 sm:px-5">
             {activeOfficialTickets.map((ticket) => {
               const isInProgress = ticket.status.trim().toUpperCase() === 'IN_PROGRESS'
+              const endTimeMs = ticket.endTime ? Date.parse(ticket.endTime) : Number.NaN
+              const isShiftExpired = Number.isFinite(endTimeMs) && endTimeMs < now.getTime()
               return (
                 <li
                   key={ticket.ticketId}
@@ -546,12 +762,18 @@ export function StudentDashboardPage() {
                       <span
                         className={cn(
                           'inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-bold',
-                          isInProgress
-                            ? 'border-[#b7e4cf] bg-[#e8f8f1] text-[#14765e]'
-                            : 'border-[#9EB7D2] bg-[#E7F3FB] text-[#1C4D8D]',
+                          isShiftExpired
+                            ? 'border-[#CBD8E6] bg-[#F1F5F9] text-[#475569]'
+                            : isInProgress
+                              ? 'border-[#b7e4cf] bg-[#e8f8f1] text-[#14765e]'
+                              : 'border-[#9EB7D2] bg-[#E7F3FB] text-[#1C4D8D]',
                         )}
                       >
-                        {isInProgress ? 'Đang thi' : 'Đã xếp lịch'}
+                        {isShiftExpired
+                          ? 'Đã hết giờ ca thi'
+                          : isInProgress
+                            ? 'Đang thi'
+                            : 'Đã xếp lịch'}
                       </span>
                       <strong className="truncate text-sm font-bold text-[#0F2854]">
                         {ticket.shiftName || ticket.courseName}
@@ -560,7 +782,7 @@ export function StudentDashboardPage() {
                     <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-medium text-[#1E3A5F]">
                       <span className="inline-flex items-center gap-1">
                         <MapPin className="size-3.5 shrink-0 text-[#1C4D8D]" aria-hidden="true" />
-                        Phòng {ticket.roomLab} · Ghế #{String(ticket.seatNumber).padStart(2, '0')}
+                        {formatRoomLabel(ticket.roomLab)} · Ghế #{String(ticket.seatNumber).padStart(2, '0')}
                       </span>
                       {ticket.startTime && (
                         <span className="inline-flex items-center gap-1">
@@ -575,13 +797,19 @@ export function StudentDashboardPage() {
                       )}
                     </div>
                   </div>
-                  <Link
-                    to="/exam"
-                    className={cn(ds.primaryButton, 'w-fit shrink-0')}
-                  >
-                    {isInProgress ? 'Tiếp tục thi (dự phòng)' : 'Vào phòng thi (dự phòng)'}
-                    <ArrowRight className="size-4" aria-hidden="true" />
-                  </Link>
+                  {isShiftExpired ? (
+                    <span className="inline-flex w-fit shrink-0 items-center gap-1.5 rounded-xl border border-[#CBD8E6] bg-[#F8FAFC] px-3 py-2 text-xs font-semibold text-[#475569]">
+                      Ca thi đã kết thúc
+                    </span>
+                  ) : (
+                    <Link
+                      to="/exam"
+                      className={cn(ds.primaryButton, 'w-fit shrink-0')}
+                    >
+                      {isInProgress ? 'Tiếp tục thi (dự phòng)' : 'Vào phòng thi (dự phòng)'}
+                      <ArrowRight className="size-4" aria-hidden="true" />
+                    </Link>
+                  )}
                 </li>
               )
             })}
@@ -710,16 +938,34 @@ export function StudentDashboardPage() {
                 compact
                 className="min-h-[202px] w-full flex-1 justify-center"
                 icon={Mic2}
-                title={classCount === 0 ? 'Chưa tham gia lớp' : 'Chưa có phiên đang dở'}
-                description={classCount === 0 ? 'Tham gia lớp để luyện tập hoặc thi thử.' : 'Bắt đầu luyện tập hoặc thi thử.'}
-                action={classCount === 0 ? (
-                  <Link to="/classes" className={ds.primaryButton}>Tìm lớp</Link>
-                ) : (
-                  <>
-                    <Link to="/practice" className={ds.primaryButton}><Mic2 className="size-4" aria-hidden="true" /> Luyện tập</Link>
-                    <Link to="/mock-exam" className={ds.primaryButton}><FileCheck2 className="size-4" aria-hidden="true" /> Thi thử</Link>
-                  </>
-                )}
+                title={
+                  classesLoadFailed
+                    ? 'Không tải được danh sách lớp'
+                    : classCount === 0
+                      ? 'Chưa tham gia lớp'
+                      : 'Chưa có phiên đang dở'
+                }
+                description={
+                  classesLoadFailed
+                    ? 'Tải lại để kiểm tra các lớp và phiên học của bạn.'
+                    : classCount === 0
+                      ? 'Tham gia lớp để luyện tập hoặc thi thử.'
+                      : 'Bắt đầu luyện tập hoặc thi thử.'
+                }
+                action={
+                  classesLoadFailed ? (
+                    <button type="button" onClick={() => void loadDashboard()} className={ds.primaryButton}>
+                      <RefreshCw className="size-4" aria-hidden="true" /> Thử lại
+                    </button>
+                  ) : classCount === 0 ? (
+                    <Link to="/classes" className={ds.primaryButton}>Tìm lớp</Link>
+                  ) : (
+                    <>
+                      <Link to="/practice" className={ds.primaryButton}><Mic2 className="size-4" aria-hidden="true" /> Luyện tập</Link>
+                      <Link to="/mock-exam" className={ds.primaryButton}><FileCheck2 className="size-4" aria-hidden="true" /> Thi thử</Link>
+                    </>
+                  )
+                }
               />
             )}
           </div>

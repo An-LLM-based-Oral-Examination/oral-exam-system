@@ -28,14 +28,14 @@ public class DomainEntitiesAndDbContextTests
     }
 
 
-    [Fact(DisplayName = "1. OralExamDbContext khởi tạo thành công và chứa đủ 48 thực thể trong Model")]
+    [Fact(DisplayName = "1. OralExamDbContext khởi tạo thành công và chứa đủ 52 thực thể trong Model")]
     public void DbContext_Must_Contain_Exactly_36_Entity_Types()
     {
         using var context = CreateDbContext();
         var entityTypes = context.Model.GetEntityTypes().ToList();
 
-        entityTypes.Should().HaveCount(48,
-            "36 existing entities + 4 in-class exam entities + 1 notification entity + 2 question review request entities + 1 official exam candidate entity (M1) + 4 exam preparation entities");
+        entityTypes.Should().HaveCount(53,
+            "53 clean 3NF entities including the single-use Kiosk emergency-exit challenge");
 
         var expectedEntities = new[]
         {
@@ -46,6 +46,7 @@ public class DomainEntitiesAndDbContextTests
             typeof(Course),
             typeof(CourseOffering),
             typeof(CourseClo),
+            typeof(CourseQuestionType),
             typeof(CourseLecturer),
             typeof(QuestionReviewRequest),
             typeof(QuestionReviewRequestItem),
@@ -55,17 +56,21 @@ public class DomainEntitiesAndDbContextTests
             typeof(RubricCriterion),
             typeof(PracticeQuestion),
             typeof(ExamQuestion),
+            typeof(ExamQuestionItem),
             typeof(PracticeSession),
             typeof(PracticeAnswer),
             typeof(AiEvaluation),
             typeof(AiEvaluationDetail),
             typeof(ExamStructure),
+            typeof(ExamStructureSection),
+            typeof(ExamStructureSlot),
+            typeof(ExamAuthoringAssignment),
             typeof(ExamSet),
             typeof(ExamSetQuestion),
-            typeof(ExamPreparation),
-            typeof(ExamAuthoringAssignment),
-            typeof(ExamStructureClo),
-            typeof(ExamSetRevision),
+            typeof(OfficialExamSessionSet),
+            typeof(TicketSectionState),
+            typeof(TicketSlotState),
+            typeof(KioskEmergencyExitChallenge),
             typeof(MockExamQuota),
             typeof(MockExamSession),
             typeof(MockExamAnswer),
@@ -96,7 +101,7 @@ public class DomainEntitiesAndDbContextTests
         }
     }
 
-    [Fact(DisplayName = "2. 48 Entities ánh xạ chính xác 100% tên bảng PostgreSQL theo chuẩn snake_case")]
+    [Fact(DisplayName = "2. 52 Entities ánh xạ chính xác 100% tên bảng PostgreSQL theo chuẩn snake_case")]
     public void Entities_Must_Map_To_Correct_Database_Tables()
     {
         using var context = CreateDbContext();
@@ -109,6 +114,7 @@ public class DomainEntitiesAndDbContextTests
             (typeof(AcademicProgram), "academic_programs"),
             (typeof(Course), "courses"),
             (typeof(CourseOffering), "course_offerings"),
+            (typeof(CourseQuestionType), "course_question_types"),
             (typeof(CourseLecturer), "course_lecturers"),
             (typeof(QuestionReviewRequest), "question_review_requests"),
             (typeof(QuestionReviewRequestItem), "question_review_request_items"),
@@ -118,17 +124,21 @@ public class DomainEntitiesAndDbContextTests
             (typeof(RubricCriterion), "rubric_criteria"),
             (typeof(PracticeQuestion), "practice_questions"),
             (typeof(ExamQuestion), "exam_questions"),
+            (typeof(ExamQuestionItem), "exam_question_items"),
             (typeof(PracticeSession), "practice_sessions"),
             (typeof(PracticeAnswer), "practice_answers"),
             (typeof(AiEvaluation), "ai_evaluations"),
             (typeof(AiEvaluationDetail), "ai_evaluation_details"),
             (typeof(ExamStructure), "exam_structures"),
+            (typeof(ExamStructureSection), "exam_structure_sections"),
+            (typeof(ExamStructureSlot), "exam_structure_slots"),
+            (typeof(ExamAuthoringAssignment), "exam_authoring_assignments"),
             (typeof(ExamSet), "exam_sets"),
             (typeof(ExamSetQuestion), "exam_set_questions"),
-            (typeof(ExamPreparation), "exam_preparations"),
-            (typeof(ExamAuthoringAssignment), "exam_authoring_assignments"),
-            (typeof(ExamStructureClo), "exam_structure_clos"),
-            (typeof(ExamSetRevision), "exam_set_revisions"),
+            (typeof(OfficialExamSessionSet), "official_exam_session_sets"),
+            (typeof(TicketSectionState), "ticket_section_states"),
+            (typeof(TicketSlotState), "ticket_slot_states"),
+            (typeof(KioskEmergencyExitChallenge), "kiosk_emergency_exit_challenges"),
             (typeof(MockExamQuota), "mock_exam_quotas"),
             (typeof(MockExamSession), "mock_exam_sessions"),
             (typeof(MockExamAnswer), "mock_exam_answers"),
@@ -186,10 +196,21 @@ public class DomainEntitiesAndDbContextTests
         var ticketSeatUnique = ticketType.GetIndexes().FirstOrDefault(i => i.IsUnique && i.Properties.Any(p => p.Name == nameof(StudentExamTicket.SeatNumber)));
         ticketSeatUnique.Should().NotBeNull("Mỗi số máy tại kíp thi chỉ cấp cho duy nhất 1 thí sinh");
 
-        // 5. exam_question_submissions (ticket_id, exam_question_id)
+        // 5. exam_question_submissions: PG 16 NULLS NOT DISTINCT unique index + follow-up parent unique index
         var submissionType = context.Model.FindEntityType(typeof(ExamQuestionSubmission))!;
         var subUnique = submissionType.GetIndexes().FirstOrDefault(i => i.IsUnique && i.Properties.Count == 2);
         subUnique.Should().NotBeNull("Mỗi vé thi chỉ có 1 bản nộp duy nhất cho mỗi câu hỏi");
+        var subNullsNotDistinct = submissionType.GetIndexes()
+            .SingleOrDefault(i => i.GetDatabaseName() == "uq_exam_submissions_ticket_question_item_followup");
+        subNullsNotDistinct.Should().NotBeNull();
+        subNullsNotDistinct!.IsUnique.Should().BeTrue();
+        subNullsNotDistinct.Properties.Should().HaveCount(4);
+        subNullsNotDistinct.GetAreNullsDistinct().Should().BeFalse("PG 16 NULLS NOT DISTINCT bắt buộc trên exam_question_submissions");
+
+        // 5b. exam_question_items: không chứa audio_url công khai trên exam_questions
+        typeof(ExamQuestion).GetProperty("AudioUrl").Should().BeNull("Cấm lưu audio_url công khai trên ExamQuestion");
+        context.Model.FindEntityType(typeof(ExamQuestion))!.FindProperty(nameof(ExamQuestion.AudioObjectKey))!
+            .GetColumnName().Should().Be("audio_object_key");
 
         // 6. course_lecturers (course_id, lecturer_user_id, semester_id)
         var clType = context.Model.FindEntityType(typeof(CourseLecturer))!;
@@ -341,9 +362,13 @@ public class DomainEntitiesAndDbContextTests
         var allCheckConstraints = model.GetEntityTypes()
             .SelectMany(e => e.GetCheckConstraints())
             .ToList();
-        allCheckConstraints.Count.Should().Be(80, "79 existing constraints plus the exam preparation reuse percentage range");
-        model.FindEntityType(typeof(ExamPreparation))!.GetCheckConstraints()
-            .Single(c => c.Name == "ck_exam_preparation_reuse").Sql.Should().Be("reuse_percent BETWEEN 10 AND 50");
+        allCheckConstraints.Count.Should().Be(115, "64 core + 8 Wave 2 M1/M2 + 1 QuestionCuration + 24 MF-04 v3 + 18 MF-04 v4.1 check constraints");
+        model.FindEntityType(typeof(OfficialExamSession))!.GetCheckConstraints()
+            .Single(c => c.Name == "ck_official_sessions_reuse").Sql.Should().Be("reuse_percent BETWEEN 10 AND 50");
+        model.FindEntityType(typeof(TicketSlotState))!.GetCheckConstraints()
+            .Single(c => c.Name == "ck_ticket_slot_states_machine").Sql.Should().Contain("allocated_seconds IS NOT NULL").And.Contain("allocated_seconds IS NULL");
+        model.FindEntityType(typeof(ExamStructureSlot))!.FindProperty(nameof(ExamStructureSlot.KeepStimulusVisible))!
+            .ValueGenerated.Should().Be(ValueGenerated.Never);
         allCheckConstraints.Should().OnlyContain(c => !string.IsNullOrWhiteSpace(c.Name) && !string.IsNullOrWhiteSpace(c.Sql));
     }
 
@@ -482,13 +507,21 @@ public class DomainEntitiesAndDbContextTests
         appDb.RubricCriteria.Should().NotBeNull();
         appDb.PracticeQuestions.Should().NotBeNull();
         appDb.ExamQuestions.Should().NotBeNull();
+        appDb.ExamQuestionItems.Should().NotBeNull();
         appDb.PracticeSessions.Should().NotBeNull();
         appDb.PracticeAnswers.Should().NotBeNull();
         appDb.AiEvaluations.Should().NotBeNull();
         appDb.AiEvaluationDetails.Should().NotBeNull();
         appDb.ExamStructures.Should().NotBeNull();
+        appDb.CourseQuestionTypes.Should().NotBeNull();
+        appDb.ExamStructureSections.Should().NotBeNull();
+        appDb.ExamStructureSlots.Should().NotBeNull();
+        appDb.ExamAuthoringAssignments.Should().NotBeNull();
         appDb.ExamSets.Should().NotBeNull();
         appDb.ExamSetQuestions.Should().NotBeNull();
+        appDb.OfficialExamSessionSets.Should().NotBeNull();
+        appDb.TicketSectionStates.Should().NotBeNull();
+        appDb.TicketSlotStates.Should().NotBeNull();
         appDb.MockExamQuotas.Should().NotBeNull();
         appDb.MockExamSessions.Should().NotBeNull();
         appDb.MockExamAnswers.Should().NotBeNull();

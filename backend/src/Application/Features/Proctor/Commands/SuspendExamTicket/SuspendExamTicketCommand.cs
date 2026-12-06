@@ -6,6 +6,7 @@ using MediatR;
 using Microsoft.EntityFrameworkCore;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
+using OralExamination.Application.Features.OfficialExams.Common;
 using OralExamination.Application.Features.Proctor.DTOs;
 using OralExamination.Domain.Entities;
 using OralExamination.Domain.Enums;
@@ -65,9 +66,12 @@ public sealed class SuspendExamTicketCommandHandler
         CancellationToken cancellationToken)
     {
         var ticket = await _context.StudentExamTickets
+            .AsSplitQuery()
             .Include(t => t.Student)
             .Include(t => t.LecturerAudit)
             .Include(t => t.Submissions)
+            .Include(t => t.SectionStates)
+            .Include(t => t.SlotStates)
             .FirstOrDefaultAsync(t => t.Id == request.TicketId, cancellationToken);
 
         if (ticket is null)
@@ -126,6 +130,22 @@ public sealed class SuspendExamTicketCommandHandler
             ticket.LecturerAudit.AuditedScore = 0.00m;
             ticket.LecturerAudit.OverrideReason = formattedReason;
             ticket.LecturerAudit.AuditedAt = now;
+        }
+
+        if (ticket.SectionStates.Count > 0)
+        {
+            TicketSectionClockHelper.CloseOpenSectionsOnFinalize(
+                ticket.SectionStates,
+                now,
+                SectionCompletionReason.TicketLocked);
+        }
+
+        if (ticket.SlotStates.Count > 0)
+        {
+            TicketSlotClockHelper.CloseOpenSlotsOnFinalize(
+                ticket.SlotStates,
+                now,
+                SlotCompletionReason.TicketLocked);
         }
 
         _context.AuditLogs.Add(new AuditLog

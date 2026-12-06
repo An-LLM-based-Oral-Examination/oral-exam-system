@@ -9,6 +9,7 @@ using Microsoft.EntityFrameworkCore;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Authorization;
 using OralExamination.Application.Common.Models;
+using OralExamination.Application.Features.OfficialExams.Common;
 using OralExamination.Application.Features.OfficialExams.DTOs;
 using OralExamination.Domain.Entities;
 using OralExamination.Domain.Enums;
@@ -65,40 +66,36 @@ public sealed class CreateExamStructureCommandHandler(IApplicationDbContext cont
         }
 
         if (string.IsNullOrWhiteSpace(request.Name) ||
-            request.Name.Trim().Length > 200 ||
-            request.TotalQuestions is < 1 or > 20 ||
-            request.DurationMinutes is < 5 or > 180)
+            request.Name.Trim().Length > ExamStructureBounds.MaxNameLength ||
+            request.TotalQuestions is < ExamStructureBounds.MockMinTotalQuestions or > ExamStructureBounds.MockMaxTotalQuestions ||
+            request.DurationMinutes is < ExamStructureBounds.MockMinDurationMinutes or > ExamStructureBounds.MockMaxDurationMinutes)
         {
             return Result<ExamStructureDto>.Failure(
-                "VALIDATION: Tên cấu trúc đề (1-200 ký tự), số lượng câu hỏi (1-20) hoặc thời lượng (5-180 phút) không hợp lệ.");
+                $"VALIDATION: Tên cấu trúc đề (1-{ExamStructureBounds.MaxNameLength} ký tự), số lượng câu hỏi ({ExamStructureBounds.MockMinTotalQuestions}-{ExamStructureBounds.MockMaxTotalQuestions}) hoặc thời lượng ({ExamStructureBounds.MockMinDurationMinutes}-{ExamStructureBounds.MockMaxDurationMinutes} phút) không hợp lệ.");
         }
 
-        if (request.RequiredSetCount is < 1 or > 20)
+        if (request.RequiredSetCount is < ExamStructureBounds.MinRequiredSetCount or > ExamStructureBounds.MaxRequiredSetCount)
         {
             return Result<ExamStructureDto>.Failure(
-                "VALIDATION: Số lượng bộ đề cần soạn (RequiredSetCount) phải nằm trong khoảng từ 1 đến 20.");
+                $"VALIDATION: Số lượng bộ đề cần soạn (RequiredSetCount) phải nằm trong khoảng từ {ExamStructureBounds.MinRequiredSetCount} đến {ExamStructureBounds.MaxRequiredSetCount}.");
         }
 
-        var normalizedSlotDefinitions = "[]";
         if (!string.IsNullOrWhiteSpace(request.SlotDefinitions))
         {
-            var trimmedSlots = request.SlotDefinitions.Trim();
             try
             {
-                using var slotsDoc = JsonDocument.Parse(trimmedSlots);
-                if (slotsDoc.RootElement.ValueKind != JsonValueKind.Array)
+                using var doc = JsonDocument.Parse(request.SlotDefinitions.Trim());
+                if (doc.RootElement.ValueKind != JsonValueKind.Array)
                 {
                     return Result<ExamStructureDto>.Failure(
-                        "VALIDATION: Danh sách cấu hình vị trí câu hỏi (SlotDefinitions) phải là chuỗi JSON Array hợp lệ.");
+                        "VALIDATION: SlotDefinitions phải là mảng JSON hợp lệ.");
                 }
             }
             catch (JsonException)
             {
                 return Result<ExamStructureDto>.Failure(
-                    "VALIDATION: Danh sách cấu hình vị trí câu hỏi (SlotDefinitions) phải là chuỗi JSON Array hợp lệ.");
+                    "VALIDATION: SlotDefinitions phải là mảng JSON hợp lệ.");
             }
-
-            normalizedSlotDefinitions = trimmedSlots;
         }
 
         if (!string.IsNullOrWhiteSpace(request.BloomDistribution) &&
@@ -158,18 +155,32 @@ public sealed class CreateExamStructureCommandHandler(IApplicationDbContext cont
         }
 
         var now = DateTime.UtcNow;
+        if (request.IsActive)
+        {
+            var otherActiveMockStructures = await _context.ExamStructures
+                .Where(s => s.CourseId == course.Id && s.IsActive)
+                .WhereMockOnly(_context)
+                .ToListAsync(cancellationToken);
+
+            foreach (var other in otherActiveMockStructures)
+            {
+                other.IsActive = false;
+            }
+        }
+
         var structure = new ExamStructure
         {
             Id = Guid.NewGuid(),
             CourseId = course.Id,
             CreatedBy = actor.Id,
             Name = request.Name.Trim(),
+            StructureKind = ExamStructureKind.Mock,
+            Version = 1,
             TotalQuestions = request.TotalQuestions,
             DurationMinutes = request.DurationMinutes,
             BloomDistribution = string.IsNullOrWhiteSpace(request.BloomDistribution)
                 ? "{}"
                 : request.BloomDistribution.Trim(),
-            SlotDefinitions = normalizedSlotDefinitions,
             RequiredSetCount = request.RequiredSetCount,
             IsActive = request.IsActive,
             CreatedAt = now
@@ -201,6 +212,10 @@ public sealed class CreateExamStructureCommandHandler(IApplicationDbContext cont
             structure.IsActive,
             structure.CreatedAt,
             structure.RequiredSetCount,
-            structure.SlotDefinitions));
+            "[]")
+        {
+            StructureKind = structure.StructureKind,
+            Version = structure.Version
+        });
     }
 }

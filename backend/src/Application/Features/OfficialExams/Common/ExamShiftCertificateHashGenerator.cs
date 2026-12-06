@@ -6,6 +6,7 @@ using System.Security.Cryptography;
 using System.Text;
 using OralExamination.Application.Features.OfficialExams.DTOs;
 using OralExamination.Domain.Entities;
+using OralExamination.Domain.Enums;
 
 namespace OralExamination.Application.Features.OfficialExams.Common;
 
@@ -26,7 +27,9 @@ public static class ExamShiftCertificateHashGenerator
         for (int i = 0; i < orderedTickets.Count; i++)
         {
             var ticket = orderedTickets[i];
-            var submissions = ticket.Submissions ?? Array.Empty<ExamQuestionSubmission>();
+            var submissions = (ticket.Submissions ?? Array.Empty<ExamQuestionSubmission>())
+                .Where(s => !string.Equals(s.GradingStatus, "draft", StringComparison.OrdinalIgnoreCase))
+                .ToList();
             var latestSubmission = submissions
                 .OrderByDescending(s => s.SubmittedAt)
                 .FirstOrDefault();
@@ -40,18 +43,27 @@ public static class ExamShiftCertificateHashGenerator
                 .OrderByDescending(e => e.EvaluatedAt)
                 .FirstOrDefault();
 
+            var examSetQuestions = ticket.SessionSet?.ExamSet?.ExamSetQuestions?.ToList();
+            var isSubmittedOrPublished = ticket.Status is ExamTicketStatus.Submitted
+                or ExamTicketStatus.AiGraded
+                or ExamTicketStatus.Audited
+                or ExamTicketStatus.Published
+                or ExamTicketStatus.Locked;
+            var treatEmptyAsZero = isSubmittedOrPublished && !submissions.Any();
+
             decimal? aiScore = ticket.LecturerAudit?.OriginalAiScore
-                ?? OfficialExamScoreAggregator.ComputeTicketAiScore(submissions)
+                ?? OfficialExamScoreAggregator.ComputeWeightedTicketAiScore(submissions, examSetQuestions, treatEmptyAsZero: treatEmptyAsZero)
                 ?? latestSubmission?.AiScore
                 ?? latestEval?.TotalScore;
 
             decimal? finalScore = ticket.LecturerAudit?.AuditedScore
-                ?? OfficialExamScoreAggregator.ComputeTicketFinalScore(submissions)
+                ?? OfficialExamScoreAggregator.ComputeWeightedTicketFinalScore(submissions, examSetQuestions, treatEmptyAsZero: treatEmptyAsZero)
                 ?? latestSubmission?.FinalScore
                 ?? aiScore;
 
             var audioHash = latestSubmission?.AudioHashSha256
-                ?? submissions.FirstOrDefault(s => !string.IsNullOrWhiteSpace(s.AudioHashSha256))?.AudioHashSha256;
+                ?? submissions.FirstOrDefault(s => !string.IsNullOrWhiteSpace(s.AudioHashSha256))?.AudioHashSha256
+                ?? ticket.AudioHashSha256;
 
             rows.Add(new ShiftGradeRowDto
             {

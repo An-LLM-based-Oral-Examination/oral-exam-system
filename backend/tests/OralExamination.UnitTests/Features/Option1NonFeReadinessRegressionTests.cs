@@ -270,8 +270,6 @@ public sealed class Option1NonFeReadinessRegressionTests
             SemesterId = semester.Id,
             Title = "FE SWD392",
             ExamDate = new DateOnly(2026, 11, 25),
-            HasFollowUp = true,
-            MaxFollowUpQuestions = 2,
             CreatedBy = officer.Id
         };
         var shiftLockedPrePublish = new RealExamSessionShift
@@ -719,7 +717,7 @@ public sealed class Option1NonFeReadinessRegressionTests
             CourseId = course.Id,
             StructureId = structure.Id,
             SetCode = "SET-ASSIGN-01",
-            Status = ExamSetStatus.HandedOver,
+            Status = ExamSetStatus.Official,
             IsActive = true
         };
         var session = new OfficialExamSession
@@ -731,6 +729,18 @@ public sealed class Option1NonFeReadinessRegressionTests
             Title = "FE Assign",
             ExamDate = new DateOnly(2026, 11, 25),
             CreatedBy = officer.Id
+        };
+        var sessionSet = new OfficialExamSessionSet
+        {
+            Id = Guid.NewGuid(),
+            SessionId = session.Id,
+            SemesterId = semester.Id,
+            CourseId = course.Id,
+            ExamSetId = handedOverSet.Id,
+            StructureId = structure.Id,
+            SourceType = SessionSetSourceType.FromBank,
+            HandedOverBy = deptHead.Id,
+            HandedOverAt = DateTime.UtcNow
         };
         var shift = new RealExamSessionShift
         {
@@ -752,6 +762,7 @@ public sealed class Option1NonFeReadinessRegressionTests
         context.ExamStructures.Add(structure);
         context.ExamSets.Add(handedOverSet);
         context.OfficialExamSessions.Add(session);
+        context.OfficialExamSessionSets.Add(sessionSet);
         context.RealExamSessionShifts.Add(shift);
         await context.SaveChangesAsync();
 
@@ -909,7 +920,9 @@ public sealed class Option1NonFeReadinessRegressionTests
             CourseId = course.Id,
             CreatedBy = deptHead.Id,
             Name = "Struct Inline",
+            StructureKind = ExamStructureKind.Official,
             TotalQuestions = 1,
+            MediumCount = 1,
             IsActive = true
         };
         var inlineQ = new ExamQuestion
@@ -924,6 +937,7 @@ public sealed class Option1NonFeReadinessRegressionTests
             ApprovalStatus = ApprovalStatus.SubmittedForReview,
             BankCurationStatus = BankCurationStatus.PendingCuration,
             SubmittedBy = lecturer.Id,
+            IsPaperCopy = true,
             IsActive = true
         };
         var set = new ExamSet
@@ -957,7 +971,7 @@ public sealed class Option1NonFeReadinessRegressionTests
 
         // 2. GV sửa bộ đề (giữ lại inlineQ) -> tự reset inlineQ về DRAFT và bộ đề về DRAFT
         var updateRes = await new UpdateExamSetCommandHandler(context)
-            .Handle(new UpdateExamSetCommand(set.Id, "SET-INLINE-01-V2", [inlineQ.Id], lecturer.Id, UserRole.Lecturer), CancellationToken.None);
+            .Handle(new UpdateExamSetCommand(set.Id, null, [inlineQ.Id], lecturer.Id, UserRole.Lecturer), CancellationToken.None);
         updateRes.IsSuccess.Should().BeTrue(updateRes.Error);
         (await context.ExamQuestions.AsNoTracking().SingleAsync(q => q.Id == inlineQ.Id)).ApprovalStatus.Should().Be(ApprovalStatus.Draft);
 

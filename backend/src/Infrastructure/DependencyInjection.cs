@@ -1,4 +1,6 @@
 using System;
+using System.Data.Common;
+using System.Linq;
 using System.Net.Sockets;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
@@ -24,6 +26,19 @@ public static class DependencyInjection
         if (appealHours <= 0 || appealHours > 8760)
             throw new InvalidOperationException("Appeals:WindowHours must be between 1 and 8760.");
         services.AddSingleton(new OralExamination.Application.Features.Appeals.AppealWindowOptions { Hours = appealHours });
+        var minimumKioskVersion = configuration["KioskSecurity:MinimumSupportedVersion"]?.Trim();
+        if (string.IsNullOrWhiteSpace(minimumKioskVersion))
+            minimumKioskVersion = OralExamination.Application.Features.OfficialExams.Common.KioskSecurityOptions.DefaultMinimumSupportedVersion;
+        var emergencyExitLifetimeSeconds = configuration.GetValue<int?>("KioskSecurity:EmergencyExitLifetimeSeconds")
+            ?? OralExamination.Application.Features.OfficialExams.Common.KioskSecurityOptions.DefaultEmergencyExitLifetimeSeconds;
+        if (emergencyExitLifetimeSeconds is < 30 or > 300)
+            throw new InvalidOperationException("KioskSecurity:EmergencyExitLifetimeSeconds must be between 30 and 300.");
+        services.AddSingleton(new OralExamination.Application.Features.OfficialExams.Common.KioskSecurityOptions
+        {
+            MinimumSupportedVersion = minimumKioskVersion,
+            EnforceMinimumVersion = true,
+            EmergencyExitLifetimeSeconds = emergencyExitLifetimeSeconds
+        });
         var connectionString = configuration.GetConnectionString("DefaultConnection")
             ?? throw new InvalidOperationException(
                 "Connection string 'DefaultConnection' is missing.");
@@ -43,7 +58,7 @@ public static class DependencyInjection
             connectionString = EnsureHighConcurrencyPostgresPool(connectionString);
         }
 
-        services.AddScoped<OralExamination.Infrastructure.Persistence.Interceptors.OneWayLockInterceptor>();
+        services.AddSingleton<OralExamination.Infrastructure.Persistence.Interceptors.OneWayLockInterceptor>();
 
         services.AddDbContext<OralExamDbContext>((sp, options) =>
         {
@@ -81,12 +96,14 @@ public static class DependencyInjection
             .AddHttpMessageHandler(sp => new ExternalDependencyHttpHandler(sp.GetRequiredService<ExternalDependencyResilience>(), ExternalDependency.Whisper));
         services.AddHttpClient<OralExamination.Infrastructure.Services.GeminiSpeechToTextService>(
                 client => client.Timeout = System.Threading.Timeout.InfiniteTimeSpan)
-            .AddHttpMessageHandler(sp => new ExternalDependencyHttpHandler(sp.GetRequiredService<ExternalDependencyResilience>(), ExternalDependency.Gemini));
+            .AddHttpMessageHandler(sp => new ExternalDependencyHttpHandler(sp.GetRequiredService<ExternalDependencyResilience>(), ExternalDependency.GeminiStt));
         services.AddScoped<ISpeechToTextService, OralExamination.Infrastructure.Services.ResilientSpeechToTextService>();
         services.AddHttpClient<ITextToSpeechService, OralExamination.Infrastructure.Services.ResilientTextToSpeechService>(
                 client => client.Timeout = System.Threading.Timeout.InfiniteTimeSpan)
             .AddHttpMessageHandler(sp => new ExternalDependencyHttpHandler(sp.GetRequiredService<ExternalDependencyResilience>(), ExternalDependency.GoogleTts));
         services.AddSingleton<IStorageService, OralExamination.Infrastructure.Services.CloudflareR2StorageService>();
+        services.AddScoped<IOfficialExamDataResetService, OralExamination.Infrastructure.Services.OfficialExamDataResetService>();
+        services.AddSingleton<IInClassGradingCompletionTracker, OralExamination.Infrastructure.Channels.InClassGradingCompletionTracker>();
         services.AddSingleton<IGradingQueueChannel, OralExamination.Infrastructure.Channels.BoundedGradingQueueChannel>();
         services.AddSingleton<IRuntimeMetricsTracker, RuntimeMetricsTracker>();
         services.AddSingleton<IOfficialExamGradingQueue, OralExamination.Infrastructure.Channels.BoundedOfficialExamGradingQueue>();
@@ -118,6 +135,24 @@ public static class DependencyInjection
             if (builder.ConnectionIdleLifetime == 300)
             {
                 builder.ConnectionIdleLifetime = 60;
+            }
+
+            var rawKeys = new DbConnectionStringBuilder { ConnectionString = connectionString };
+            bool HasExplicitOption(string normalizedName) =>
+                rawKeys.Keys.Cast<string>().Any(key =>
+                    string.Equals(
+                        key.Replace(" ", string.Empty, StringComparison.Ordinal)
+                           .Replace("_", string.Empty, StringComparison.Ordinal),
+                        normalizedName,
+                        StringComparison.OrdinalIgnoreCase));
+
+            if (!HasExplicitOption("MaxAutoPrepare"))
+            {
+                builder.MaxAutoPrepare = 64;
+                if (!HasExplicitOption("AutoPrepareMinUsages"))
+                {
+                    builder.AutoPrepareMinUsages = 2;
+                }
             }
 
             return builder.ConnectionString;

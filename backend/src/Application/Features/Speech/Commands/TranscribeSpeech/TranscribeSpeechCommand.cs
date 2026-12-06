@@ -59,7 +59,7 @@ public sealed class TranscribeSpeechCommandHandler(ISpeechToTextService speechTo
         }
         bool isUnverifiedSpoofedStream = streamLength >= 256 && !hasRealAudioHeader;
 
-        var sanitizedVocabularyHint = SpeechVocabularyHintSanitizer.Sanitize(request.VocabularyHint);
+        var sanitizedVocabularyHint = SpeechVocabularyHintSanitizer.SanitizeForAsr(request.VocabularyHint);
 
         SpeechTranscriptionResult? detailedResult = null;
         Exception? sttException = null;

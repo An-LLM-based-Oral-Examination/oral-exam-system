@@ -46,6 +46,8 @@ export interface StartMockExamResponse {
   maxFollowUps?: number
   startedAt: string
   expiresAt: string
+  serverNowUtc?: string | null
+  remainingSeconds?: number | null
   usedQuota: number
   remainingQuota: number
   maxDailyQuota: number

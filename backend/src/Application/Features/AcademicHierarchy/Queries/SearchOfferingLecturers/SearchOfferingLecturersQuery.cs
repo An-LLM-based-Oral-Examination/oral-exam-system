@@ -24,14 +24,27 @@ public sealed class SearchOfferingLecturersQueryHandler(IApplicationDbContext co
             !AcademicCourseOwnership.IsOwnedBy(offering.Course, actor.Id))
             return Result<IReadOnlyList<LecturerDirectoryItemDto>>.Failure("FORBIDDEN: Chỉ Trưởng bộ môn phụ trách được tìm giảng viên.");
         var search = request.Search?.Trim() ?? string.Empty;
-        if (search.Length < 2 || search.Length > 100)
+        if (search.Length == 1 || search.Length > 100)
             return Result<IReadOnlyList<LecturerDirectoryItemDto>>.Failure("VALIDATION: Nhập từ 2 đến 100 ký tự để tìm giảng viên.");
         if (!offering.IsEnabled || !offering.Course.IsActive)
             return Result<IReadOnlyList<LecturerDirectoryItemDto>>.Failure("CONFLICT: Môn học trong học kỳ đã bị vô hiệu hóa.");
-        var normalized = search.ToLowerInvariant();
-        var lecturers = await context.Users.AsNoTracking().Where(u => u.IsActive && u.Role == UserRole.Lecturer &&
-                (u.FullName.ToLower().Contains(normalized) || u.Email.ToLower().Contains(normalized)))
-            .OrderBy(u => u.FullName).ThenBy(u => u.Id).Take(20)
+        var query = context.Users.AsNoTracking().Where(u => u.IsActive && u.Role == UserRole.Lecturer);
+        var limit = 50;
+        if (string.IsNullOrEmpty(search))
+        {
+            query = query.Where(u => !context.CourseLecturers.Any(cl =>
+                cl.IsActive
+                && cl.LecturerUserId == u.Id
+                && (cl.CourseOfferingId == offering.Id || (cl.CourseId == offering.CourseId && cl.SemesterId == offering.SemesterId))));
+        }
+        else
+        {
+            var normalized = search.ToLowerInvariant();
+            query = query.Where(u => u.FullName.ToLower().Contains(normalized) || u.Email.ToLower().Contains(normalized));
+            limit = 20;
+        }
+        var lecturers = await query
+            .OrderBy(u => u.FullName).ThenBy(u => u.Id).Take(limit)
             .Select(u => new LecturerDirectoryItemDto(u.Id, u.FullName, u.Email)).ToListAsync(cancellationToken);
         return Result<IReadOnlyList<LecturerDirectoryItemDto>>.Success(lecturers);
     }

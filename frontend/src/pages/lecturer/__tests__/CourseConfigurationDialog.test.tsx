@@ -92,6 +92,13 @@ describe('CourseConfigurationDialog', () => {
       'Thời gian thi thử phải là số nguyên lớn hơn hoặc bằng 1 phút.',
     )
 
+    expect(durationInput).toHaveAttribute('max', '180')
+    fireEvent.change(durationInput, { target: { value: '181' } })
+    fireEvent.click(saveButton)
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Thời gian thi thử không được vượt quá 180 phút.',
+    )
+
     fireEvent.change(durationInput, { target: { value: '20' } })
     fireEvent.change(followUpInput, { target: { value: '6' } })
     fireEvent.click(saveButton)

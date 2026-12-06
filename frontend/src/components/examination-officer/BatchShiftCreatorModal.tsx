@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useRef, useState, type FormEvent } from 'react'
 import { Building2, LoaderCircle, Plus, Wand2 } from 'lucide-react'
 import { officialExamService } from '@/services/officialExam.service'
 import type { ShiftStaffCandidate } from '@/services/course.service'
@@ -11,13 +11,14 @@ import {
   DEFAULT_SHIFT_CAPACITY,
   MAX_SHIFT_CAPACITY,
   MIN_SHIFT_CAPACITY,
+  validateShiftCapacityInput,
 } from '@/lib/shiftCapacity'
 import { getDefaultShiftWindow, getLocalTodayDate } from './shiftStaffHelpers'
 import { ShiftTimeRangePicker } from './ShiftTimeRangePicker'
 
 interface RoomDraftRow {
   roomLab: string
-  maxSeats: number
+  maxSeats: string
   proctorUserId: string
   examinerUserId: string
 }
@@ -37,7 +38,7 @@ function buildInitialRooms(count: number): RoomDraftRow[] {
   const safeCount = Math.max(1, Math.min(50, count))
   return Array.from({ length: safeCount }, (_, index) => ({
     roomLab: `Phòng ${101 + index}`,
-    maxSeats: DEFAULT_SHIFT_CAPACITY,
+    maxSeats: String(DEFAULT_SHIFT_CAPACITY),
     proctorUserId: '',
     examinerUserId: '',
   }))
@@ -68,6 +69,7 @@ export function BatchShiftCreatorModal({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [autoFillNotice, setAutoFillNotice] = useState('')
+  const submitPendingRef = useRef(false)
 
   const applyRoomCount = (nextCount: number, syncInput = true) => {
     const safeCount = Math.max(1, Math.min(50, nextCount))
@@ -76,7 +78,7 @@ export function BatchShiftCreatorModal({
       if (safeCount < current.length) return current.slice(0, safeCount)
       const added = Array.from({ length: safeCount - current.length }, (_, offset) => ({
         roomLab: `Phòng ${101 + current.length + offset}`,
-        maxSeats: DEFAULT_SHIFT_CAPACITY,
+        maxSeats: String(DEFAULT_SHIFT_CAPACITY),
         proctorUserId: '',
         examinerUserId: '',
       }))
@@ -176,11 +178,8 @@ export function BatchShiftCreatorModal({
       if (seenRooms.has(normalizedLab)) return `Phòng "${lab}" bị trùng trong cùng khung giờ.`
       seenRooms.add(normalizedLab)
 
-      if (
-        !Number.isInteger(room.maxSeats) ||
-        room.maxSeats < MIN_SHIFT_CAPACITY ||
-        room.maxSeats > MAX_SHIFT_CAPACITY
-      ) {
+      const seatCheck = validateShiftCapacityInput(room.maxSeats)
+      if (seatCheck.error || seatCheck.value === null) {
         return `Phòng "${lab}": sức chứa mỗi phòng phải từ ${MIN_SHIFT_CAPACITY} đến ${MAX_SHIFT_CAPACITY} ghế.`
       }
       if (!room.proctorUserId || !room.examinerUserId) {
@@ -203,13 +202,14 @@ export function BatchShiftCreatorModal({
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    if (busy) return
+    if (submitPendingRef.current || busy) return
     const validationError = validateRooms()
     if (validationError) {
       setError(validationError)
       return
     }
 
+    submitPendingRef.current = true
     setBusy(true)
     setError('')
     try {
@@ -219,7 +219,8 @@ export function BatchShiftCreatorModal({
         endTime: new Date(endTime).toISOString(),
         rooms: rooms.map((room) => ({
           roomLab: room.roomLab.trim(),
-          maxSeats: room.maxSeats,
+          maxSeats:
+            validateShiftCapacityInput(room.maxSeats).value ?? DEFAULT_SHIFT_CAPACITY,
           proctorUserId: room.proctorUserId,
           examinerUserId: room.examinerUserId,
         })),
@@ -234,6 +235,7 @@ export function BatchShiftCreatorModal({
       setError(message)
       toast.error(message)
     } finally {
+      submitPendingRef.current = false
       setBusy(false)
     }
   }
@@ -413,7 +415,12 @@ export function BatchShiftCreatorModal({
                   aria-label={`Sức chứa phòng ${index + 1}`}
                   className={cn(ds.field, 'h-9 text-xs')}
                   value={room.maxSeats}
-                  onChange={(event) => updateRoom(index, 'maxSeats', Number(event.target.value))}
+                  onChange={(event) => updateRoom(index, 'maxSeats', event.target.value)}
+                  onBlur={() => {
+                    if (!room.maxSeats.trim()) {
+                      updateRoom(index, 'maxSeats', String(DEFAULT_SHIFT_CAPACITY))
+                    }
+                  }}
                 />
               </label>
 

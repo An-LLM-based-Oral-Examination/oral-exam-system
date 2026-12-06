@@ -47,11 +47,18 @@ public sealed class OpenExamShiftCommandHandler : IRequestHandler<OpenExamShiftC
                 var session = await _context.OfficialExamSessions
                     .AsNoTracking()
                     .Where(s => s.Id == request.SessionId)
-                    .Select(s => new { s.Id, s.ExamAttemptType })
+                    .Select(s => new { s.Id, s.Status, s.ExamAttemptType })
                     .FirstOrDefaultAsync(ct);
                 if (session is null)
                 {
                     return Result<ExamShiftResponse>.Failure(OfficialExamErrors.SessionNotFound);
+                }
+
+                if (string.Equals(session.Status, "concluded", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(session.Status, "cancelled", StringComparison.OrdinalIgnoreCase))
+                {
+                    return Result<ExamShiftResponse>.Failure(
+                        "CONFLICT: Không thể mở thêm ca thi cho kỳ thi đã kết thúc hoặc đã hủy.");
                 }
 
                 if (request.ExaminerUserId == request.ProctorUserId)

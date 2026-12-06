@@ -1,6 +1,15 @@
 import { SearchField } from '@/components/common/SearchField'
 import { useEffect, useState } from 'react'
-import { ArrowRight, BookOpen, BookOpenCheck, GraduationCap, Layers, LoaderCircle, UsersRound } from 'lucide-react'
+import {
+  ArrowRight,
+  BookOpen,
+  BookOpenCheck,
+  GraduationCap,
+  Layers,
+  LoaderCircle,
+  RefreshCw,
+  UsersRound,
+} from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { EmptyState } from '@/components/common/EmptyState'
 import { FilterDropMenu } from '@/components/common/FilterDropMenu'
@@ -27,6 +36,7 @@ interface DepartmentCourses {
 export default function DepartmentCoursesPage() {
   const [data, setData] = useState<DepartmentCourses | null>(null)
   const [error, setError] = useState('')
+  const [reloadKey, setReloadKey] = useState(0)
   const [semesterId, setSemesterId] = useState('')
   const [lecturerCounts, setLecturerCounts] = useState<{ semesterId: string; counts: Map<string, number> }>()
   const search = useSearchInput()
@@ -40,7 +50,12 @@ export default function DepartmentCoursesPage() {
     ]).then(([courses, offerings, semesters]) => {
       if (controller.signal.aborted) return
       setData({ courses, offerings, semesters })
-      setSemesterId(pickCurrentSemester(semesters)?.id ?? '')
+      setError('')
+      setSemesterId((current) =>
+        current && semesters.some((semester) => semester.id === current)
+          ? current
+          : (pickCurrentSemester(semesters)?.id ?? ''),
+      )
     }).catch((failure) => {
       if (!controller.signal.aborted) {
         setError(userMessage(failure, 'Không tải được danh sách môn học của bộ môn.'))
@@ -48,7 +63,7 @@ export default function DepartmentCoursesPage() {
     })
 
     return () => controller.abort()
-  }, [])
+  }, [reloadKey])
 
   useEffect(() => {
     if (!data || !semesterId) return
@@ -83,22 +98,32 @@ export default function DepartmentCoursesPage() {
   const semestersByCourse = new Map<string, Map<string, string>>()
   const departmentCourseIds = new Set(data?.courses.map((course) => course.id))
   for (const offering of data?.offerings ?? []) {
-    if (!departmentCourseIds.has(offering.courseId)) continue
+    if (!departmentCourseIds.has(offering.courseId) || !offering.isOfferingEnabled) continue
     const courseSemesters = semestersByCourse.get(offering.courseId) ?? new Map<string, string>()
     courseSemesters.set(offering.semesterId, offering.semesterCode)
     semestersByCourse.set(offering.courseId, courseSemesters)
   }
 
   const keyword = search.query.toLocaleLowerCase('vi')
-  const courses = (data?.courses ?? []).filter((course) =>
-    semestersByCourse.get(course.id)?.has(semesterId) &&
-    (course.code.toLocaleLowerCase('vi').includes(keyword) ||
-      course.name.toLocaleLowerCase('vi').includes(keyword)),
-  )
-  const semesterOptions = (data?.semesters ?? []).map((semester) => ({
-    value: semester.id,
-    label: semester.name || semester.code,
-  }))
+  const courses = (data?.courses ?? [])
+    .filter(
+      (course) =>
+        course.code.toLocaleLowerCase('vi').includes(keyword) ||
+        course.name.toLocaleLowerCase('vi').includes(keyword),
+    )
+    .sort((left, right) => {
+      if (!semesterId) return left.code.localeCompare(right.code, 'vi')
+      const leftOpen = semestersByCourse.get(left.id)?.has(semesterId) ? 1 : 0
+      const rightOpen = semestersByCourse.get(right.id)?.has(semesterId) ? 1 : 0
+      return rightOpen - leftOpen || left.code.localeCompare(right.code, 'vi')
+    })
+  const semesterOptions = [
+    { value: '', label: 'Tất cả học kỳ' },
+    ...(data?.semesters ?? []).map((semester) => ({
+      value: semester.id,
+      label: semester.name || semester.code,
+    })),
+  ]
 
   return (
     <div lang="vi" className={ds.page}>
@@ -138,7 +163,24 @@ export default function DepartmentCoursesPage() {
         </div>
         <div className={ds.sectionBody}>
           {error ? (
-            <p role="alert" className="text-sm text-[#9f1239]">{error}</p>
+            <div
+              role="alert"
+              className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#f5c2c7] bg-[#fff0f1] p-3.5 text-sm text-[#9f1239]"
+            >
+              <span>{error}</span>
+              <button
+                type="button"
+                className={ds.outlineButton}
+                onClick={() => {
+                  setError('')
+                  setData(null)
+                  setReloadKey((current) => current + 1)
+                }}
+              >
+                <RefreshCw className="size-3.5" aria-hidden="true" />
+                Thử lại
+              </button>
+            </div>
           ) : !data ? (
             <p role="status" className="flex min-h-32 items-center justify-center gap-2 text-sm text-[#1E3A5F]">
               <LoaderCircle className="size-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />
@@ -147,20 +189,28 @@ export default function DepartmentCoursesPage() {
           ) : courses.length === 0 ? (
             <EmptyState
               icon={BookOpen}
-              title={keyword ? 'Không tìm thấy môn học phù hợp' : semesterId ? 'Chưa có môn học trong học kỳ này' : 'Chưa có học kỳ'}
-              description={keyword ? 'Thử chọn học kỳ khác hoặc đổi từ khóa tìm kiếm.' : undefined}
+              title={keyword ? 'Không tìm thấy môn học phù hợp' : 'Bạn chưa được phân công phụ trách môn học nào'}
+              description={keyword ? 'Thử đổi từ khóa tìm kiếm.' : undefined}
             />
           ) : (
             <ul className="grid grid-cols-1 gap-3 lg:grid-cols-3">
               {courses.map((course) => {
-                const courseSemesters = Array.from(semestersByCourse.get(course.id) ?? [])
-                  .filter(([id]) => id === semesterId)
+                const allCourseSemesters = Array.from(semestersByCourse.get(course.id) ?? [])
+                const hasOfferingInSemester = Boolean(
+                  semesterId && semestersByCourse.get(course.id)?.has(semesterId),
+                )
+                const courseSemesters = semesterId
+                  ? allCourseSemesters.filter(([id]) => id === semesterId)
+                  : allCourseSemesters.slice(0, 3)
                 return (
                   <li key={course.id}>
                     <Link
                       to={{
                         pathname: `${ROUTE_PATHS.departmentHead.courses}/${encodeURIComponent(course.id)}`,
-                        search: semesterId ? `?semester=${encodeURIComponent(semesterId)}` : '',
+                        search:
+                          semesterId && hasOfferingInSemester
+                            ? `?semester=${encodeURIComponent(semesterId)}`
+                            : '',
                       }}
                       className={cn(ds.softCard, ds.softCardHover, ds.panelShadow, 'group flex flex-col border-[#4988C4] p-4 hover:border-[#1C4D8D] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D]')}
                     >
@@ -176,9 +226,17 @@ export default function DepartmentCoursesPage() {
                               <span className={ds.infoChip}><Layers className="size-3.5" aria-hidden="true" /> {course.credits} tín chỉ</span>
                             )}
                           </div>
-                          {courseSemesters.map(([id, label]) => (
-                            <span key={id} className={ds.infoChip}>{label}</span>
-                          ))}
+                          <div className="flex flex-wrap items-center justify-end gap-1">
+                            {courseSemesters.length > 0 ? (
+                              courseSemesters.map(([id, label]) => (
+                                <span key={id} className={ds.infoChip}>{label}</span>
+                              ))
+                            ) : (
+                              <span className="inline-flex items-center rounded-full border border-[#efdbaf] bg-[#fff8e8] px-2.5 py-0.5 text-xs font-semibold text-[#925812]">
+                                {semesterId ? 'Chưa mở lớp trong kỳ' : 'Chưa mở lớp'}
+                              </span>
+                            )}
+                          </div>
                         </div>
                         <h2 className="mt-3 line-clamp-2 text-lg leading-snug font-bold text-[#0F2854] sm:text-[19px]">{course.name}</h2>
                         {course.academicProgramName && (
@@ -197,14 +255,16 @@ export default function DepartmentCoursesPage() {
                               {course.activeCloCount}/{course.totalCloCount} CLO
                             </span>
                           )}
-                          <span className={ds.infoChip}>
-                            <UsersRound className="size-3.5" aria-hidden="true" />
-                            {lecturerCounts?.semesterId === semesterId
-                              ? lecturerCounts.counts.has(course.id)
-                                ? `${lecturerCounts.counts.get(course.id)} giảng viên`
-                                : 'Chưa tải được số giảng viên'
-                              : 'Đang tải giảng viên…'}
-                          </span>
+                          {semesterId && hasOfferingInSemester && (
+                            <span className={ds.infoChip}>
+                              <UsersRound className="size-3.5" aria-hidden="true" />
+                              {lecturerCounts?.semesterId === semesterId
+                                ? lecturerCounts.counts.has(course.id)
+                                  ? `${lecturerCounts.counts.get(course.id)} giảng viên`
+                                  : 'Chưa tải được số giảng viên'
+                                : 'Đang tải giảng viên…'}
+                            </span>
+                          )}
                         </div>
                         <div className="mt-0.5 flex items-center justify-between gap-2">
                           {course.isActive !== undefined && (

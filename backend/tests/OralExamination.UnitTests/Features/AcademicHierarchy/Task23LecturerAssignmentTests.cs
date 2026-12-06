@@ -155,6 +155,69 @@ public sealed class Task23LecturerAssignmentTests
     }
 
     [Fact]
+    public async Task Directory_EmptyOrNullSearchReturnsActiveLecturersUpTo50_AndStillEnforcesRbacAndValidation()
+    {
+        await using var db = Context();
+        var (head, offering, seededLecturer) = await Seed(db);
+        db.Users.AddRange(Enumerable.Range(0, 55).Select(i => new User
+        {
+            Email = $"dir{i:D2}@example.test",
+            FullName = $"Lecturer {i:D2}",
+            Role = UserRole.Lecturer,
+            IsActive = true
+        }));
+        db.Users.Add(new User { Email = "inactive-dir@example.test", FullName = "Inactive Lecturer", Role = UserRole.Lecturer, IsActive = false });
+        db.Users.Add(new User { Email = "student-dir@example.test", FullName = "Active Student", Role = UserRole.Student, IsActive = true });
+        await db.SaveChangesAsync();
+
+        var handler = new SearchOfferingLecturersQueryHandler(db);
+
+        var nullSearch = await handler.Handle(new(head.Id, offering.Id, null), default);
+        nullSearch.IsSuccess.Should().BeTrue(nullSearch.Error);
+        nullSearch.Value.Should().HaveCount(50);
+        nullSearch.Value.Should().Contain(x => x.Id == seededLecturer.Id);
+        nullSearch.Value.Should().NotContain(x => x.Email == "inactive-dir@example.test" || x.Email == "student-dir@example.test" || x.Email == head.Email);
+
+        var emptySearch = await handler.Handle(new(head.Id, offering.Id, "   "), default);
+        emptySearch.IsSuccess.Should().BeTrue(emptySearch.Error);
+        emptySearch.Value.Should().HaveCount(50);
+
+        // Giảng viên đã được phân công active vào offering phải được lọc bỏ khỏi danh sách mặc định (search rỗng)
+        (await Sync(db).Handle(new(head.Id, offering.Id, [seededLecturer.Id]), default)).IsSuccess.Should().BeTrue();
+        var afterAssignEmpty = await handler.Handle(new(head.Id, offering.Id, ""), default);
+        afterAssignEmpty.IsSuccess.Should().BeTrue(afterAssignEmpty.Error);
+        afterAssignEmpty.Value.Should().HaveCount(50);
+        afterAssignEmpty.Value.Should().NotContain(x => x.Id == seededLecturer.Id);
+
+        // Sau khi gỡ phân công (IsActive = false), giảng viên xuất hiện trở lại trong danh sách khả dụng
+        (await Sync(db).Handle(new(head.Id, offering.Id, []), default)).IsSuccess.Should().BeTrue();
+        var afterUnassignEmpty = await handler.Handle(new(head.Id, offering.Id, null), default);
+        afterUnassignEmpty.IsSuccess.Should().BeTrue(afterUnassignEmpty.Error);
+        afterUnassignEmpty.Value.Should().Contain(x => x.Id == seededLecturer.Id);
+
+        var tooShort = await handler.Handle(new(head.Id, offering.Id, "m"), default);
+        tooShort.IsSuccess.Should().BeFalse();
+        tooShort.Error.Should().StartWith("VALIDATION:");
+
+        var tooLong = await handler.Handle(new(head.Id, offering.Id, new string('a', 101)), default);
+        tooLong.IsSuccess.Should().BeFalse();
+        tooLong.Error.Should().StartWith("VALIDATION:");
+
+        // Non-DH blocked on empty search
+        var nonDh = await handler.Handle(new(seededLecturer.Id, offering.Id, null), default);
+        nonDh.IsSuccess.Should().BeFalse();
+        nonDh.Error.Should().StartWith("FORBIDDEN:");
+
+        // Unowned course blocked on empty search
+        offering.Course.AcademicProgram!.DepartmentHeadUserId = null;
+        offering.Course.DepartmentHeadUserId = null;
+        await db.SaveChangesAsync();
+        var unowned = await handler.Handle(new(head.Id, offering.Id, ""), default);
+        unowned.IsSuccess.Should().BeFalse();
+        unowned.Error.Should().StartWith("FORBIDDEN:");
+    }
+
+    [Fact]
     public async Task AssignmentRead_RequiresOwnerOrAssignedLecturer_AndStudentCannotReadEmails()
     {
         await using var db = Context();

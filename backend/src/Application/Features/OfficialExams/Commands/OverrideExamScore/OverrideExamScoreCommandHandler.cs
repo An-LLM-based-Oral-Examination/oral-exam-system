@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -77,10 +78,26 @@ public sealed class OverrideExamScoreCommandHandler
         CancellationToken cancellationToken)
     {
         var ticket = await _context.StudentExamTickets
+            .AsSplitQuery()
+            .Include(t => t.SessionSet)
+                .ThenInclude(ss => ss!.ExamSet)
+                    .ThenInclude(es => es.ExamSetQuestions)
+                        .ThenInclude(esq => esq.StructureSlot)
+            .Include(t => t.SessionSet)
+                .ThenInclude(ss => ss!.ExamSet)
+                    .ThenInclude(es => es.ExamSetQuestions)
+                        .ThenInclude(esq => esq.ExamQuestion)
+                            .ThenInclude(q => q.Items)
             .Include(t => t.LecturerAudit)
                 .ThenInclude(a => a!.Details)
             .Include(t => t.Submissions)
+                .ThenInclude(s => s.QuestionItem)
+            .Include(t => t.Submissions)
+                .ThenInclude(s => s.GradingJob)
+            .Include(t => t.Submissions)
                 .ThenInclude(s => s.AiEvaluations)
+                    .ThenInclude(e => e.Details)
+                        .ThenInclude(d => d.Criterion)
             .FirstOrDefaultAsync(t => t.Id == request.TicketId, cancellationToken);
 
         if (ticket is null)
@@ -107,33 +124,206 @@ public sealed class OverrideExamScoreCommandHandler
                 "LOCKED: Điểm thi đã được công bố và khóa một chiều (One-Way Lock). Mọi chỉnh sửa điểm sau công bố phải thực hiện qua luồng phúc khảo.");
         }
 
+        if (string.Equals(ticket.Status, ExamTicketStatus.Scheduled, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(ticket.Status, ExamTicketStatus.InProgress, StringComparison.OrdinalIgnoreCase))
+        {
+            return Result<OverrideExamScoreResponseDto>.Failure(
+                "CONFLICT: Không thể hậu kiểm hoặc chỉnh sửa điểm khi thí sinh chưa nộp bài thi.");
+        }
+
+        var nonDraftSubmissions = ticket.Submissions
+            .Where(s => !string.Equals(s.GradingStatus, "draft", StringComparison.OrdinalIgnoreCase))
+            .ToList();
+
+        var hasInFlightGradingJob = nonDraftSubmissions.Any(s =>
+            s.GradingJob is not null
+            && (string.Equals(s.GradingJob.Status, "pending", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(s.GradingJob.Status, "processing", StringComparison.OrdinalIgnoreCase)));
+        if (hasInFlightGradingJob)
+        {
+            return Result<OverrideExamScoreResponseDto>.Failure(
+                "CONFLICT: Không thể hậu kiểm hoặc chỉnh sửa điểm khi bài thi vẫn còn câu hỏi đang trong hàng đợi chấm điểm AI (pending/processing).");
+        }
+
         var trimmedReason = request.OverrideReason.Trim();
         var roundedAuditedScore = Math.Round(request.AuditedScore, 2, MidpointRounding.AwayFromZero);
 
+        var examSetQuestions = ticket.SessionSet?.ExamSet?.ExamSetQuestions?.ToList();
         decimal originalAiScore = ticket.LecturerAudit?.OriginalAiScore
-            ?? OfficialExamScoreAggregator.ComputeTicketAiScore(ticket.Submissions)
-            ?? roundedAuditedScore;
+            ?? OfficialExamScoreAggregator.ComputeWeightedTicketAiScore(
+                ticket.Submissions,
+                examSetQuestions,
+                treatEmptyAsZero: true)
+            ?? 0.00m;
 
+        ExamQuestionSubmission? targetSubmission = null;
         if (request.SubmissionId.HasValue && request.SubmissionId.Value != Guid.Empty)
         {
-            var targetSubmission = ticket.Submissions.FirstOrDefault(s => s.Id == request.SubmissionId.Value);
+            targetSubmission = ticket.Submissions.FirstOrDefault(s => s.Id == request.SubmissionId.Value);
             if (targetSubmission is null)
             {
                 return Result<OverrideExamScoreResponseDto>.Failure(
                     "NOT_FOUND: Bài nộp câu hỏi (SubmissionId) không tồn tại hoặc không thuộc vé thi này.");
             }
 
+            if (string.Equals(targetSubmission.GradingStatus, "draft", StringComparison.OrdinalIgnoreCase))
+            {
+                return Result<OverrideExamScoreResponseDto>.Failure(
+                    "CONFLICT: Không thể hậu kiểm hoặc ghi đè điểm trên bản nháp tự luận (draft) chưa được nộp chính thức.");
+            }
+        }
+
+        if (request.CriterionDetails is { Count: > 0 })
+        {
+            var nonDraftById = nonDraftSubmissions.ToDictionary(s => s.Id);
+            var fallbackSubIdForValidation = targetSubmission is not null
+                ? targetSubmission.Id
+                : (nonDraftSubmissions.Count == 1 ? nonDraftSubmissions[0].Id : (Guid?)null);
+
+            foreach (var detail in request.CriterionDetails)
+            {
+                if (detail.CriterionId == Guid.Empty)
+                {
+                    return Result<OverrideExamScoreResponseDto>.Failure(
+                        "VALIDATION: Mã tiêu chí chấm điểm (CriterionId) không hợp lệ.");
+                }
+
+                if (detail.AuditedScore < 0.0m || detail.AuditedScore > 10.0m)
+                {
+                    return Result<OverrideExamScoreResponseDto>.Failure(
+                        "VALIDATION: Điểm hậu kiểm từng tiêu chí phải nằm trong khoảng từ 0.0 đến 10.0.");
+                }
+
+                if (detail.AiScore.HasValue && (detail.AiScore.Value < 0.0m || detail.AiScore.Value > 10.0m))
+                {
+                    return Result<OverrideExamScoreResponseDto>.Failure(
+                        "VALIDATION: Điểm AI của tiêu chí phải nằm trong khoảng từ 0.0 đến 10.0.");
+                }
+
+                if (detail.SubmissionId.HasValue)
+                {
+                    if (detail.SubmissionId.Value == Guid.Empty || !nonDraftById.ContainsKey(detail.SubmissionId.Value))
+                    {
+                        return Result<OverrideExamScoreResponseDto>.Failure(
+                            "VALIDATION: Mã bài nộp (SubmissionId) trong chi tiết tiêu chí không tồn tại hoặc không thuộc vé thi này.");
+                    }
+
+                    if (targetSubmission is not null && detail.SubmissionId.Value != targetSubmission.Id)
+                    {
+                        return Result<OverrideExamScoreResponseDto>.Failure(
+                            "VALIDATION: Mã bài nộp (SubmissionId) trong chi tiết tiêu chí không khớp với bài nộp đang hậu kiểm.");
+                    }
+                }
+            }
+
+            var scopedQuestionIds = (targetSubmission is not null
+                    ? new[] { targetSubmission.ExamQuestionId }
+                    : nonDraftSubmissions.Select(s => s.ExamQuestionId))
+                .Where(id => id != Guid.Empty)
+                .Distinct()
+                .ToList();
+
+            var criteriaByQuestionId = new Dictionary<Guid, Dictionary<Guid, RubricCriterion>>();
+            var allScopedCriteriaById = new Dictionary<Guid, RubricCriterion>();
+
+            if (scopedQuestionIds.Count > 0)
+            {
+                var scopedQuestions = await _context.ExamQuestions
+                    .AsNoTracking()
+                    .Include(q => q.Rubric)
+                        .ThenInclude(r => r.Criteria)
+                    .Where(q => scopedQuestionIds.Contains(q.Id))
+                    .ToListAsync(cancellationToken);
+
+                foreach (var q in scopedQuestions)
+                {
+                    if (q.Rubric?.Criteria is { Count: > 0 })
+                    {
+                        var map = q.Rubric.Criteria.ToDictionary(c => c.Id);
+                        criteriaByQuestionId[q.Id] = map;
+                        foreach (var c in q.Rubric.Criteria)
+                        {
+                            allScopedCriteriaById[c.Id] = c;
+                        }
+                    }
+                }
+            }
+
+            var requestedCriterionIds = request.CriterionDetails.Select(d => d.CriterionId).Distinct().ToList();
+            var dbCriteriaById = await _context.RubricCriteria
+                .AsNoTracking()
+                .Where(c => requestedCriterionIds.Contains(c.Id))
+                .ToDictionaryAsync(c => c.Id, cancellationToken);
+
+            foreach (var detail in request.CriterionDetails)
+            {
+                var effectiveSubId = detail.SubmissionId ?? fallbackSubIdForValidation;
+                RubricCriterion? matchedCriterion = null;
+
+                if (effectiveSubId.HasValue
+                    && nonDraftById.TryGetValue(effectiveSubId.Value, out var detailSub)
+                    && criteriaByQuestionId.TryGetValue(detailSub.ExamQuestionId, out var questionCriteria))
+                {
+                    if (!questionCriteria.TryGetValue(detail.CriterionId, out matchedCriterion))
+                    {
+                        return Result<OverrideExamScoreResponseDto>.Failure(
+                            $"VALIDATION: Tiêu chí '{detail.CriterionId}' không thuộc Rubric của câu hỏi đang hậu kiểm.");
+                    }
+                }
+                else if (allScopedCriteriaById.Count > 0)
+                {
+                    if (!allScopedCriteriaById.TryGetValue(detail.CriterionId, out matchedCriterion))
+                    {
+                        return Result<OverrideExamScoreResponseDto>.Failure(
+                            $"VALIDATION: Tiêu chí '{detail.CriterionId}' không thuộc Rubric của bài thi đang hậu kiểm.");
+                    }
+                }
+                else if (dbCriteriaById.TryGetValue(detail.CriterionId, out var fallbackCriterion))
+                {
+                    matchedCriterion = fallbackCriterion;
+                }
+
+                if (matchedCriterion is not null && detail.AuditedScore > matchedCriterion.MaxScore)
+                {
+                    return Result<OverrideExamScoreResponseDto>.Failure(
+                        $"VALIDATION: Điểm hậu kiểm ({detail.AuditedScore:F2}) của tiêu chí '{matchedCriterion.CriterionName}' vượt quá điểm tối đa ({matchedCriterion.MaxScore:F2}).");
+                }
+            }
+        }
+
+        if (targetSubmission is not null)
+        {
             targetSubmission.FinalScore = roundedAuditedScore;
             targetSubmission.GradingStatus = "audited";
 
-            foreach (var sibling in ticket.Submissions.Where(s => s.Id != targetSubmission.Id))
+            // Đồng bộ các câu phụ (follow-up) con đã từng bị ghi đè/hậu kiểm trước đó (vd. sau Override toàn vé hoặc Suspend 0đ)
+            // để OfficialExamScoreAggregator không bị giá trị FinalScore cũ của follow-up kéo lệch điểm mới của câu chính.
+            if (!targetSubmission.IsFollowUp)
+            {
+                foreach (var followUp in nonDraftSubmissions.Where(s =>
+                    s.IsFollowUp
+                    && s.ExamQuestionId == targetSubmission.ExamQuestionId
+                    && s.QuestionItemId == targetSubmission.QuestionItemId))
+                {
+                    var wasFollowUpOverridden = string.Equals(followUp.GradingStatus, "audited", StringComparison.OrdinalIgnoreCase)
+                        || (followUp.FinalScore.HasValue && followUp.AiScore.HasValue && followUp.FinalScore.Value != followUp.AiScore.Value)
+                        || (followUp.FinalScore.HasValue && !followUp.AiScore.HasValue);
+                    if (wasFollowUpOverridden)
+                    {
+                        followUp.FinalScore = roundedAuditedScore;
+                        followUp.GradingStatus = "audited";
+                    }
+                }
+            }
+
+            foreach (var sibling in nonDraftSubmissions.Where(s => s.Id != targetSubmission.Id))
             {
                 sibling.FinalScore ??= sibling.AiScore;
             }
         }
         else
         {
-            foreach (var submission in ticket.Submissions)
+            foreach (var submission in nonDraftSubmissions)
             {
                 submission.FinalScore = roundedAuditedScore;
                 submission.GradingStatus = "audited";
@@ -141,9 +331,12 @@ public sealed class OverrideExamScoreCommandHandler
         }
 
         var effectiveTicketAuditedScore = roundedAuditedScore;
-        if (request.SubmissionId.HasValue && request.SubmissionId.Value != Guid.Empty && ticket.Submissions.Count > 1)
+        if (targetSubmission is not null)
         {
-            effectiveTicketAuditedScore = OfficialExamScoreAggregator.ComputeTicketFinalScore(ticket.Submissions)
+            effectiveTicketAuditedScore = OfficialExamScoreAggregator.ComputeWeightedTicketFinalScore(
+                    ticket.Submissions,
+                    examSetQuestions,
+                    treatEmptyAsZero: true)
                 ?? roundedAuditedScore;
         }
 
@@ -177,7 +370,7 @@ public sealed class OverrideExamScoreCommandHandler
         {
             if (audit.Details.Count > 0)
             {
-                if (request.SubmissionId.HasValue && request.SubmissionId.Value != Guid.Empty && ticket.Submissions.Count > 1)
+                if (request.SubmissionId.HasValue && request.SubmissionId.Value != Guid.Empty && nonDraftSubmissions.Count > 1)
                 {
                     var staleDetails = audit.Details
                         .Where(d => d.SubmissionId == request.SubmissionId.Value || d.SubmissionId is null)
@@ -200,7 +393,7 @@ public sealed class OverrideExamScoreCommandHandler
 
             var fallbackSubmissionId = request.SubmissionId.HasValue && request.SubmissionId.Value != Guid.Empty
                 ? request.SubmissionId.Value
-                : (ticket.Submissions.Count == 1 ? ticket.Submissions.First().Id : (Guid?)null);
+                : (nonDraftSubmissions.Count == 1 ? nonDraftSubmissions.First().Id : (Guid?)null);
 
             var deduplicatedDetails = request.CriterionDetails
                 .GroupBy(d => (SubmissionId: d.SubmissionId ?? fallbackSubmissionId, d.CriterionId))

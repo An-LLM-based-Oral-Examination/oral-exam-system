@@ -29,6 +29,7 @@ import {
 } from '@/services/admin.service'
 import {
   ADMIN_ROLE_OPTIONS,
+  ALL_NOTIFICATION_FILTER_TYPE_OPTIONS,
   getAdminRoleShortLabel,
   getNotificationTypeLabel,
   normalizeAdminRoleValue,
@@ -42,7 +43,7 @@ import { adminUi } from '@/pages/admin/components/adminUi'
 
 const TYPE_FILTER_OPTIONS: FilterDropMenuOption[] = [
   { value: '', label: 'Tất cả loại thông báo' },
-  ...NOTIFICATION_TYPE_OPTIONS.map((item) => ({ value: item.value, label: item.label })),
+  ...ALL_NOTIFICATION_FILTER_TYPE_OPTIONS.map((item) => ({ value: item.value, label: item.label })),
 ]
 
 const ROLE_FILTER_OPTIONS: FilterDropMenuOption[] = [
@@ -71,10 +72,28 @@ function formatDateTime(raw: string): string {
 function getNotificationTypeBadgeClass(type: string): string {
   switch (type.trim().toUpperCase()) {
     case 'SECURITY_ALERT':
+    case 'EXAM_SET_REJECTED':
       return adminUi.badgeDanger
     case 'MAINTENANCE_ALERT':
+    case 'EXAM_SET_NEEDS_REVISION':
+    case 'EXAM_SET_RETURNED_FOR_REVISION':
+    case 'EXAM_AUTHORING_ASSIGNMENT_REMOVED':
+    case 'APPEAL_SUBMITTED':
       return adminUi.badgeWarning
+    case 'EXAM_SET_APPROVED':
+    case 'EXAM_PREPARATION_HANDED_OVER':
+    case 'OFFICIAL_GRADE_PUBLISHED':
+    case 'APPEAL_DECIDED':
+      return adminUi.badgeSuccess
     case 'ACADEMIC_NOTICE':
+    case 'EXAM_PREPARATION_REQUESTED':
+    case 'EXAM_AUTHORING_ASSIGNED':
+    case 'EXAM_SET_SUBMITTED':
+    case 'QUESTION_REVIEW_SUBMITTED':
+    case 'QUESTION_REVIEW_DECIDED':
+    case 'APPEAL_FORWARDED':
+    case 'APPEAL_ASSIGNED':
+    case 'APPEAL_REGRADED':
       return adminUi.badgeInfo
     default:
       return adminUi.badgeNeutral
@@ -84,9 +103,9 @@ function getNotificationTypeBadgeClass(type: string): string {
 function getNotificationRowAccentClass(type: string): string {
   switch (type.trim().toUpperCase()) {
     case 'SECURITY_ALERT':
-      return '[box-shadow:inset_4px_0_0_#e11d48]'
+      return 'bg-rose-50/70 hover:bg-rose-100/70'
     case 'MAINTENANCE_ALERT':
-      return '[box-shadow:inset_4px_0_0_#d97706]'
+      return 'bg-[#fffbeb] hover:bg-amber-100/70'
     default:
       return ''
   }
@@ -95,9 +114,9 @@ function getNotificationRowAccentClass(type: string): string {
 function getNotificationMobileAccentClass(type: string): string {
   switch (type.trim().toUpperCase()) {
     case 'SECURITY_ALERT':
-      return 'border-l-4 border-l-rose-600'
+      return 'border-rose-400 bg-rose-50'
     case 'MAINTENANCE_ALERT':
-      return 'border-l-4 border-l-amber-500'
+      return 'border-amber-400 bg-[#fffbeb]'
     default:
       return ''
   }
@@ -114,7 +133,7 @@ export function AdminNotificationsPage() {
 
   const urlQuery = getString('q')
   const rawTypeFilter = getString('type').trim().toUpperCase()
-  const typeFilter = NOTIFICATION_TYPE_OPTIONS.some((item) => item.value === rawTypeFilter)
+  const typeFilter = ALL_NOTIFICATION_FILTER_TYPE_OPTIONS.some((item) => item.value === rawTypeFilter)
     ? rawTypeFilter
     : ''
   const rawRoleFilter = normalizeAdminRoleValue(getString('role'))
@@ -152,6 +171,7 @@ export function AdminNotificationsPage() {
   >({})
   const [dispatchProblem, setDispatchProblem] = useState<NormalizedProblem | null>(null)
   const [isSending, setIsSending] = useState(false)
+  const dispatchPendingRef = useRef(false)
 
   // Recipient search inside USER scope
   const [recipientUsers, setRecipientUsers] = useState<AdminUserItem[]>([])
@@ -164,6 +184,7 @@ export function AdminNotificationsPage() {
   const [deletingNotif, setDeletingNotif] = useState<AdminNotificationItem | null>(null)
   const [deleteProblem, setDeleteProblem] = useState<NormalizedProblem | null>(null)
   const [isDeleting, setIsDeleting] = useState(false)
+  const deletePendingRef = useRef(false)
 
   const loadNotifications = useCallback(async () => {
     const requestId = ++requestIdRef.current
@@ -268,7 +289,7 @@ export function AdminNotificationsPage() {
 
   const handleDispatch = async (event: FormEvent) => {
     event.preventDefault()
-    if (isSending) return
+    if (isSending || dispatchPendingRef.current) return
 
     const errors: Partial<Record<DispatchField, string>> = {}
     if (!dispatchForm.title.trim()) errors.title = 'Vui lòng nhập tiêu đề thông báo.'
@@ -292,6 +313,7 @@ export function AdminNotificationsPage() {
       return
     }
 
+    dispatchPendingRef.current = true
     setIsSending(true)
     setDispatchFieldErrors({})
     setDispatchProblem(null)
@@ -319,12 +341,14 @@ export function AdminNotificationsPage() {
       setDispatchProblem(parsed)
       toast.error(parsed.detail)
     } finally {
+      dispatchPendingRef.current = false
       setIsSending(false)
     }
   }
 
   const handleConfirmDelete = async () => {
-    if (isDeleting || !deletingNotif) return
+    if (isDeleting || deletePendingRef.current || !deletingNotif) return
+    deletePendingRef.current = true
     setIsDeleting(true)
     setDeleteProblem(null)
     try {
@@ -349,6 +373,7 @@ export function AdminNotificationsPage() {
       setDeleteProblem(parsed)
       toast.error(parsed.detail)
     } finally {
+      deletePendingRef.current = false
       setIsDeleting(false)
     }
   }
@@ -427,7 +452,7 @@ export function AdminNotificationsPage() {
             value={roleFilter}
             options={ROLE_FILTER_OPTIONS}
             onChange={(value) => setParams({ role: value })}
-            className="w-full sm:w-44"
+            className="w-full sm:w-48"
             buttonClassName={adminUi.filterButton}
           />
 
@@ -436,7 +461,7 @@ export function AdminNotificationsPage() {
             value={readFilter}
             options={[...NOTIFICATION_READ_FILTER_OPTIONS]}
             onChange={(value) => setParams({ read: value })}
-            className="w-full sm:w-48"
+            className="w-full sm:w-52"
             buttonClassName={adminUi.filterButton}
           />
 
@@ -491,15 +516,15 @@ export function AdminNotificationsPage() {
           <>
             {/* Desktop Table */}
             <div className="hidden overflow-x-auto md:block">
-              <table className={cn(adminUi.table, 'min-w-[840px]')}>
+              <table className={adminUi.table}>
                 <thead className={adminUi.thead}>
                   <tr>
-                    <th className="px-5 py-3.5">Tiêu đề &amp; Nội dung</th>
-                    <th className="px-4 py-3.5">Loại</th>
-                    <th className="px-4 py-3.5">Người nhận</th>
-                    <th className="px-4 py-3.5">Trạng thái</th>
-                    <th className="px-4 py-3.5">Thời điểm</th>
-                    <th className="px-5 py-3.5 text-right">Thao tác</th>
+                    <th className="px-3 py-3">Tiêu đề &amp; Nội dung</th>
+                    <th className="px-2.5 py-3 whitespace-nowrap">Loại</th>
+                    <th className="px-2.5 py-3">Người nhận</th>
+                    <th className="px-2.5 py-3 whitespace-nowrap">Trạng thái</th>
+                    <th className="px-2.5 py-3 whitespace-nowrap">Thời điểm</th>
+                    <th className="px-3 py-3 text-right whitespace-nowrap">Thao tác</th>
                   </tr>
                 </thead>
                 <tbody className={adminUi.tbody}>
@@ -508,39 +533,39 @@ export function AdminNotificationsPage() {
                       key={item.id}
                       className={cn(adminUi.tr, getNotificationRowAccentClass(item.type))}
                     >
-                      <td className="max-w-sm px-5 py-3.5">
-                        <p className="text-sm font-semibold text-[#0F2854]">{item.title}</p>
-                        <p className="mt-0.5 line-clamp-2 text-[13px] text-[#1E3A5F]">
+                      <td className="max-w-[235px] px-3 py-3">
+                        <p className="text-sm leading-snug font-semibold text-[#0F2854]">{item.title}</p>
+                        <p className="mt-0.5 line-clamp-2 text-xs text-[#1E3A5F]">
                           {item.message}
                         </p>
                       </td>
-                      <td className="px-4 py-3.5">
-                        <span className={getNotificationTypeBadgeClass(item.type)}>
+                      <td className="px-2.5 py-3 whitespace-nowrap">
+                        <span className={cn(getNotificationTypeBadgeClass(item.type), 'whitespace-nowrap')}>
                           {getNotificationTypeLabel(item.type)}
                         </span>
                       </td>
-                      <td className="px-4 py-3.5">
-                        <p className="text-sm font-semibold text-[#0F2854]">{item.userFullName}</p>
-                        <p className="mt-0.5 text-[13px] text-[#1E3A5F]">
+                      <td className="max-w-[205px] px-2.5 py-3">
+                        <p className="text-sm leading-snug font-semibold text-[#0F2854]">{item.userFullName}</p>
+                        <p className="mt-0.5 break-all text-xs text-[#1E3A5F]">
                           {item.userEmail} · {getAdminRoleShortLabel(item.userRole)}
                         </p>
                       </td>
-                      <td className="px-4 py-3.5">
-                        <span className={item.isRead ? adminUi.badgeSuccess : adminUi.badgeWarning}>
+                      <td className="px-2.5 py-3 whitespace-nowrap">
+                        <span className={cn(item.isRead ? adminUi.badgeSuccess : adminUi.badgeWarning, 'whitespace-nowrap')}>
                           {item.isRead ? 'Đã đọc' : 'Chưa đọc'}
                         </span>
                       </td>
-                      <td className="px-4 py-3.5 text-[13px] font-medium text-[#1E3A5F] tabular-nums">
+                      <td className="px-2.5 py-3 text-xs font-medium whitespace-nowrap text-[#1E3A5F] tabular-nums">
                         {formatDateTime(item.createdAt)}
                       </td>
-                      <td className="px-5 py-3.5 text-right">
+                      <td className="px-3 py-3 text-right whitespace-nowrap">
                         <button
                           type="button"
                           onClick={() => {
                             setDeletingNotif(item)
                             setDeleteProblem(null)
                           }}
-                          className={adminUi.btnRowDanger}
+                          className={cn(adminUi.btnRowDanger, 'min-h-8 px-2.5 text-xs whitespace-nowrap')}
                         >
                           <Trash2 className="size-3.5" strokeWidth={1.85} aria-hidden="true" />
                           Thu hồi

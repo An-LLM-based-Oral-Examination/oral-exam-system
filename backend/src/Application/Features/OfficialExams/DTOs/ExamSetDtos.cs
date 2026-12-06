@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using OralExamination.Application.Features.OfficialExams.Commands;
 using OralExamination.Application.Features.QuestionBank.DTOs;
 using OralExamination.Domain.Enums;
 
@@ -11,6 +12,7 @@ public sealed class ExamSetDto
     public Guid Id { get; set; }
     public Guid? AssignmentId { get; set; }
     public Guid StructureId { get; set; }
+    public int? StructureVersion { get; set; }
     public Guid CourseId { get; set; }
     public string CourseCode { get; set; } = string.Empty;
     public Guid? SessionId { get; set; }
@@ -37,6 +39,14 @@ public sealed class ExamSetQuestionItemDto
 {
     public Guid QuestionId { get; set; }
     public Guid? SourceQuestionId { get; set; }
+    public Guid? StructureSlotId { get; set; }
+    public Guid? SectionId { get; set; }
+    public int? SectionOrderIndex { get; set; }
+    public string? SectionTitle { get; set; }
+    public int? SlotOrderInSection { get; set; }
+    public Guid? QuestionTypeId { get; set; }
+    public string? QuestionTypeName { get; set; }
+    public decimal? MaxPoints { get; set; }
     public string Source { get; set; } = "manual";
     public bool IsBankQuestion { get; set; }
     public string KeyPoints { get; set; } = "[]";
@@ -57,10 +67,17 @@ public sealed class ExamSetQuestionItemDto
     public List<string> DuplicateInSets { get; set; } = [];
     public string OverlapSeverity { get; set; } = "NONE";
     public string BankCurationStatus { get; set; } = OralExamination.Domain.Enums.BankCurationStatus.BankReady;
+    public string ArchetypeCode { get; set; } = QuestionArchetype.OralStandard;
+    public string? AudioObjectKey { get; set; }
+    public bool HasAudio { get; set; }
+    public string? AuthoringConfigJson { get; set; }
+    public int ItemCount { get; set; }
+    public List<ExamQuestionItemDto> Items { get; set; } = [];
 }
 
 public sealed class CreateInlineExamQuestionDto
 {
+    public Guid? StructureSlotId { get; set; }
     public string Title { get; set; } = string.Empty;
     public string Content { get; set; } = string.Empty;
     public string? SampleAnswer { get; set; }
@@ -68,10 +85,14 @@ public sealed class CreateInlineExamQuestionDto
     public string Difficulty { get; set; } = QuestionDifficulty.Medium;
     public string BloomLevel { get; set; } = OralExamination.Domain.Enums.BloomLevel.Understand;
     public Guid? CloId { get; set; }
+    public Guid? QuestionTypeId { get; set; }
     public Guid? RubricId { get; set; }
     public RubricDraftDto? Rubric { get; set; }
     public string? ImageUrl { get; set; }
     public string? ImageDescription { get; set; }
+    public string? AudioObjectKey { get; set; }
+    public string? AuthoringConfigJson { get; set; }
+    public List<ExamQuestionItemInput>? Items { get; set; }
 }
 
 public sealed class CreateExamSetRequest
@@ -80,7 +101,8 @@ public sealed class CreateExamSetRequest
     public Guid StructureId { get; set; }
     public Guid CourseId { get; set; }
     public Guid? SessionId { get; set; }
-    public string SetCode { get; set; } = string.Empty;
+    public string? SetCode { get; set; }
+    public List<ExamSetSlotAssignmentInput>? SlotAssignments { get; set; }
     public List<Guid> QuestionIds { get; set; } = [];
     public bool IsSampleSet { get; set; }
     public List<CreateInlineExamQuestionDto>? InlineManualQuestions { get; set; }
@@ -89,6 +111,7 @@ public sealed class CreateExamSetRequest
 public sealed class UpdateExamSetRequest
 {
     public string? SetCode { get; set; }
+    public List<ExamSetSlotAssignmentInput>? SlotAssignments { get; set; }
     public List<Guid>? QuestionIds { get; set; }
     public List<CreateInlineExamQuestionDto>? InlineManualQuestions { get; set; }
 }
@@ -153,6 +176,9 @@ public sealed class AvailableExamSetQuestionDto
     public string BloomLevel { get; set; } = string.Empty;
     public Guid? CloId { get; set; }
     public string? CloCode { get; set; }
+    public Guid? QuestionTypeId { get; set; }
+    public string? QuestionTypeName { get; set; }
+    public int BankUsageCount { get; set; }
     public Guid RubricId { get; set; }
     public string Source { get; set; } = string.Empty;
     public string ApprovalStatus { get; set; } = string.Empty;
@@ -162,6 +188,9 @@ public sealed class AvailableExamSetQuestionDto
     public string? YellowWarningLabel { get; set; }
     public string? ImageUrl { get; set; }
     public string? ImageDescription { get; set; }
+    public string ArchetypeCode { get; set; } = QuestionArchetype.OralStandard;
+    public bool HasAudio { get; set; }
+    public int ItemCount { get; set; }
     public DateTime CreatedAt { get; set; }
 }
 

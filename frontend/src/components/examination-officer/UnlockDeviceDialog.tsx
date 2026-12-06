@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useRef, useState, type FormEvent } from 'react'
 import { KeyRound, Laptop, LoaderCircle, ShieldAlert } from 'lucide-react'
 import { officialExamService } from '@/services/officialExam.service'
 import type { UnlockTicketDeviceResponse } from '@/types/officialExam.types'
@@ -27,24 +27,36 @@ interface UnlockDeviceDialogProps {
   onUnlocked: (result: UnlockTicketDeviceResponse) => Promise<void> | void
 }
 
-export function UnlockDeviceDialog({
+export function UnlockDeviceDialog(props: UnlockDeviceDialogProps) {
+  if (!props.open || !props.target) return null
+  return (
+    <UnlockDeviceDialogContent
+      key={props.target.ticketId}
+      open={props.open}
+      target={props.target}
+      onClose={props.onClose}
+      onUnlocked={props.onUnlocked}
+    />
+  )
+}
+
+function UnlockDeviceDialogContent({
   open,
   target,
   onClose,
   onUnlocked,
-}: UnlockDeviceDialogProps) {
+}: Omit<UnlockDeviceDialogProps, 'target'> & { target: UnlockDeviceTarget }) {
   const [reason, setReason] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-
-  if (!open || !target) return null
+  const pendingRef = useRef(false)
 
   const trimmedLength = reason.trim().length
   const isLengthInvalid =
     trimmedLength < MIN_UNLOCK_REASON_LENGTH || trimmedLength > MAX_UNLOCK_REASON_LENGTH
 
   const handleClose = () => {
-    if (busy) return
+    if (pendingRef.current || busy) return
     setReason('')
     setError('')
     onClose()
@@ -52,6 +64,7 @@ export function UnlockDeviceDialog({
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
+    if (pendingRef.current || busy) return
     const trimmed = reason.trim()
     if (trimmed.length < MIN_UNLOCK_REASON_LENGTH) {
       setError(`Lý do mở khóa thiết bị cần ít nhất ${MIN_UNLOCK_REASON_LENGTH} ký tự.`)
@@ -62,6 +75,7 @@ export function UnlockDeviceDialog({
       return
     }
 
+    pendingRef.current = true
     setBusy(true)
     setError('')
     try {
@@ -80,6 +94,7 @@ export function UnlockDeviceDialog({
       setError(message)
       toast.error(message)
     } finally {
+      pendingRef.current = false
       setBusy(false)
     }
   }

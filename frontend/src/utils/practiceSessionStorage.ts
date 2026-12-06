@@ -105,13 +105,26 @@ function isStoredRuntime(value: unknown): value is StoredPracticeRuntime {
   )
 }
 
+function getSafeSessionStorage(): Storage | null {
+  try {
+    if (typeof window === 'undefined') return null
+    return window.sessionStorage ?? null
+  } catch {
+    return null
+  }
+}
+
 export function savePracticeRuntime(runtime: StoredPracticeRuntime) {
-  window.sessionStorage.setItem(storageKey(runtime.sessionId), JSON.stringify(runtime))
+  try {
+    getSafeSessionStorage()?.setItem(storageKey(runtime.sessionId), JSON.stringify(runtime))
+  } catch {
+    // Bỏ qua QuotaExceededError / SecurityError để không làm văng phiên luyện tập.
+  }
 }
 
 export function loadPracticeRuntime(sessionId: string): StoredPracticeRuntime | null {
   try {
-    const rawValue = window.sessionStorage.getItem(storageKey(sessionId))
+    const rawValue = getSafeSessionStorage()?.getItem(storageKey(sessionId))
     if (!rawValue) return null
     const value = safeJsonParse<unknown>(rawValue, null)
     if (!isStoredRuntime(value)) return null
@@ -131,10 +144,28 @@ export function loadPracticeRuntime(sessionId: string): StoredPracticeRuntime | 
 }
 
 export function removePracticeRuntime(sessionId: string) {
-  window.sessionStorage.removeItem(storageKey(sessionId))
+  try {
+    getSafeSessionStorage()?.removeItem(storageKey(sessionId))
+  } catch {
+    // Bỏ qua lỗi truy cập storage.
+  }
 }
 
 export function clearPracticeRuntimes() {
-  const keys = Object.keys(window.sessionStorage).filter((key) => key.startsWith(STORAGE_PREFIX))
-  for (const key of keys) window.sessionStorage.removeItem(key)
+  try {
+    const storage = getSafeSessionStorage()
+    if (!storage) return
+    const keys: string[] = []
+    for (let i = 0; i < storage.length; i += 1) {
+      const key = storage.key(i)
+      if (key && key.startsWith(STORAGE_PREFIX)) {
+        keys.push(key)
+      }
+    }
+    for (const key of keys) {
+      storage.removeItem(key)
+    }
+  } catch {
+    // Bỏ qua lỗi truy cập storage.
+  }
 }

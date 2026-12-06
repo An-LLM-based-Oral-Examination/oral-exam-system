@@ -29,6 +29,7 @@ describe('kioskExamService synchronized MF-04 & BYOD contracts', () => {
           status: 'IN_PROGRESS',
           examSetId: 'set-1',
           examSetCode: 'SET-01',
+          examCode: 'PRN231-FA26-CA1-FE-012345',
           examInputMode: 'VoiceWithTranscriptEdit',
           transcriptBufferSeconds: 60,
           hasFollowUp: true,
@@ -94,6 +95,7 @@ describe('kioskExamService synchronized MF-04 & BYOD contracts', () => {
 
     expect(current).toMatchObject({
       id: ticketId,
+      examCode: 'PRN231-FA26-CA1-FE-012345',
       deviceId: 'OES-DEVICE-1',
       deviceLockedAt: '2026-11-20T07:55:00.000Z',
       deviceUnlockCount: 0,
@@ -368,6 +370,7 @@ describe('kioskExamService synchronized MF-04 & BYOD contracts', () => {
           'X-Device-Id': 'OES-DEVICE-123456789',
           'X-Kiosk-Session-Token': 'sess-token-xyz',
         },
+        timeout: 60_000,
       },
     )
     expect(post).toHaveBeenNthCalledWith(
@@ -432,6 +435,7 @@ describe('kioskExamService synchronized MF-04 & BYOD contracts', () => {
           'X-Device-Id': 'OES-DEVICE-123456789',
           'X-Kiosk-Session-Token': 'sess-token-xyz',
         },
+        timeout: 60_000,
       },
     )
     expect(put).toHaveBeenNthCalledWith(
@@ -451,6 +455,7 @@ describe('kioskExamService synchronized MF-04 & BYOD contracts', () => {
           'X-Device-Id': 'OES-DEVICE-123456789',
           'X-Kiosk-Session-Token': 'sess-token-xyz',
         },
+        timeout: 60_000,
       },
     )
   })

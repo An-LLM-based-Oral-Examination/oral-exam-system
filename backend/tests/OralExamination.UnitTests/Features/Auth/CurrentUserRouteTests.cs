@@ -91,10 +91,10 @@ public sealed class CurrentUserRouteTests : IAsyncLifetime
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         var profile = await response.Content.ReadFromJsonAsync<CurrentUserDto>();
         profile.Should().Be(new CurrentUserDto(user.Id, user.Email, user.Username,
-            user.FullName, user.StudentCode, role, true, true));
+            user.FullName, user.StudentCode, role, true, true, user.CreatedAt));
         using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         json.RootElement.EnumerateObject().Select(property => property.Name).Should()
-            .BeEquivalentTo("id", "email", "username", "fullName", "studentCode", "role", "isActive", "mustChangePassword");
+            .BeEquivalentTo("id", "email", "username", "fullName", "studentCode", "role", "isActive", "mustChangePassword", "createdAt");
     }
 
     [Fact]

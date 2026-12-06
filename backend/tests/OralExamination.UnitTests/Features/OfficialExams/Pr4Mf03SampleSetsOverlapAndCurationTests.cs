@@ -63,7 +63,18 @@ public class Pr4Mf03SampleSetsOverlapAndCurationTests
         new("Phân tích & ví dụ thực tế", 5.00m, 0.50m, BloomLevel.Analyze, "Đưa ví dụ và phân tích trade-off rõ ràng", 2)
     ];
 
-    [Fact(DisplayName = "PR4-01: ExamStructures M3 lưu và trả RequiredSetCount & SlotDefinitions đồng thời chặn dữ liệu sai biên")]
+    private const string ValidSampleAnswer =
+        "Đây là câu trả lời mẫu đạt chuẩn tối thiểu 50 ký tự cho câu hỏi thi vấn đáp chuyên ngành kỹ thuật phần mềm.";
+
+    private static Rubric BuildValidRubric(Guid courseId, string name)
+    {
+        var rubric = new Rubric { Id = Guid.NewGuid(), CourseId = courseId, Name = name, TotalMaxScore = 10.00m, IsActive = true };
+        rubric.Criteria.Add(new RubricCriterion { Id = Guid.NewGuid(), RubricId = rubric.Id, CriterionName = "Tiêu chí 1", MaxScore = 5.00m, Weight = 0.50m, BloomLevel = BloomLevel.Understand, OrderIndex = 1 });
+        rubric.Criteria.Add(new RubricCriterion { Id = Guid.NewGuid(), RubricId = rubric.Id, CriterionName = "Tiêu chí 2", MaxScore = 5.00m, Weight = 0.50m, BloomLevel = BloomLevel.Analyze, OrderIndex = 2 });
+        return rubric;
+    }
+
+    [Fact(DisplayName = "PR4-01: ExamStructures M3 lưu và trả RequiredSetCount, chặn SlotDefinitions sai định dạng và giữ trường legacy [] (slots 3NF ở exam_structure_slots)")]
     public async Task ExamStructures_M3_PersistsRequiredSetCountAndSlotDefinitions_AndRejectsInvalidInputs()
     {
         await using var db = CreateDbContext();
@@ -105,7 +116,7 @@ public class Pr4Mf03SampleSetsOverlapAndCurationTests
 
         created.IsSuccess.Should().BeTrue(because: created.Error);
         created.Value.RequiredSetCount.Should().Be(6);
-        created.Value.SlotDefinitions.Should().Be(slotsJson);
+        created.Value.SlotDefinitions.Should().Be("[]");
 
         var updatedSlotsJson = "[{\"slotIndex\":1,\"cloCode\":\"CLO1\",\"bloomLevel\":\"Apply\",\"difficulty\":\"medium\"}]";
         var updated = await updateHandler.Handle(new UpdateExamStructureCommand(
@@ -113,14 +124,14 @@ public class Pr4Mf03SampleSetsOverlapAndCurationTests
 
         updated.IsSuccess.Should().BeTrue(because: updated.Error);
         updated.Value.RequiredSetCount.Should().Be(8);
-        updated.Value.SlotDefinitions.Should().Be(updatedSlotsJson);
+        updated.Value.SlotDefinitions.Should().Be("[]");
 
         var fetched = await getHandler.Handle(new GetExamStructuresQuery(course.Id), CancellationToken.None);
         fetched.IsSuccess.Should().BeTrue();
         fetched.Value.Should().ContainSingle(s =>
             s.Id == created.Value.Id
             && s.RequiredSetCount == 8
-            && s.SlotDefinitions == updatedSlotsJson);
+            && s.SlotDefinitions == "[]");
     }
 
     [Fact(DisplayName = "PR4-02: Đề mẫu (IsSampleSet) chỉ TBM tạo tối đa 1 bộ/cấu trúc, ẩn khỏi available-questions và chặn ghép vào đề thi thật")]
@@ -131,13 +142,15 @@ public class Pr4Mf03SampleSetsOverlapAndCurationTests
         var head = new User { Id = Guid.NewGuid(), Email = "head-sample@fpt.edu.vn", FullName = "Head", Role = UserRole.DepartmentHead, IsActive = true };
         var lec = new User { Id = Guid.NewGuid(), Email = "lec-sample@fpt.edu.vn", FullName = "Lecturer", Role = UserRole.Lecturer, IsActive = true };
         var course = new Course { Id = Guid.NewGuid(), Code = "PRN231", Name = "PRN231", DepartmentHeadUserId = head.Id, IsActive = true };
-        var structure = new ExamStructure { Id = Guid.NewGuid(), CourseId = course.Id, CreatedBy = head.Id, Name = "Struct Sample", RequiredSetCount = 3, IsActive = true };
-        var rubric = new Rubric { Id = Guid.NewGuid(), CourseId = course.Id, Name = "R1", TotalMaxScore = 10.00m, IsActive = true };
-        var qSample = new ExamQuestion { Id = Guid.NewGuid(), CourseId = course.Id, RubricId = rubric.Id, Title = "Sample Q", Content = "Sample content", ApprovalStatus = ApprovalStatus.Approved, BankCurationStatus = BankCurationStatus.BankReady, IsActive = true };
-        var qRegular = new ExamQuestion { Id = Guid.NewGuid(), CourseId = course.Id, RubricId = rubric.Id, Title = "Regular Q", Content = "Regular content", ApprovalStatus = ApprovalStatus.Approved, BankCurationStatus = BankCurationStatus.BankReady, IsActive = true };
+        var qType = new CourseQuestionType { Id = Guid.NewGuid(), CourseId = course.Id, Code = "THEORY", Name = "Lý thuyết", DisplayOrder = 1, IsActive = true, CreatedBy = head.Id };
+        var structure = new ExamStructure { Id = Guid.NewGuid(), CourseId = course.Id, CreatedBy = head.Id, Name = "Struct Sample", StructureKind = ExamStructureKind.Official, TotalQuestions = 1, MediumCount = 1, RequiredSetCount = 3, IsActive = true };
+        var rubric = BuildValidRubric(course.Id, "R1");
+        var qSample = new ExamQuestion { Id = Guid.NewGuid(), CourseId = course.Id, QuestionTypeId = qType.Id, RubricId = rubric.Id, Title = "Sample Q", Content = "Sample content", SampleAnswer = ValidSampleAnswer, ApprovalStatus = ApprovalStatus.Approved, BankCurationStatus = BankCurationStatus.BankReady, IsActive = true };
+        var qRegular = new ExamQuestion { Id = Guid.NewGuid(), CourseId = course.Id, QuestionTypeId = qType.Id, RubricId = rubric.Id, Title = "Regular Q", Content = "Regular content", SampleAnswer = ValidSampleAnswer, ApprovalStatus = ApprovalStatus.Approved, BankCurationStatus = BankCurationStatus.BankReady, IsActive = true };
 
         db.Users.AddRange(head, lec);
         db.Courses.Add(course);
+        db.CourseQuestionTypes.Add(qType);
         db.CourseLecturers.Add(new CourseLecturer { Id = Guid.NewGuid(), CourseId = course.Id, LecturerUserId = lec.Id, AssignedByUserId = head.Id, IsActive = true });
         db.ExamStructures.Add(structure);
         db.Rubrics.Add(rubric);
@@ -168,7 +181,7 @@ public class Pr4Mf03SampleSetsOverlapAndCurationTests
         var submitSample = await new SubmitExamSetForReviewCommandHandler(db).Handle(
             new SubmitExamSetForReviewCommand(headSample.Value.Id, head.Id, UserRole.DepartmentHead), CancellationToken.None);
         submitSample.IsSuccess.Should().BeFalse();
-        submitSample.Error.Should().StartWith("UNPROCESSABLE:");
+        submitSample.Error.Should().Be(OfficialExamErrors.ExamSetStatusInvalid);
 
         var storedSample = await db.ExamSets.FirstAsync(es => es.Id == headSample.Value.Id);
         storedSample.Status = ExamSetStatus.Official;
@@ -185,11 +198,11 @@ public class Pr4Mf03SampleSetsOverlapAndCurationTests
         available.IsSuccess.Should().BeTrue();
         available.Value.Items.Select(i => i.QuestionId).Should().ContainSingle().Which.Should().Be(qRegular.Id);
 
-        // Chặn ghép câu thuộc đề mẫu vào bộ đề thi thật (422 UNPROCESSABLE)
+        // Chặn ghép câu thuộc đề mẫu vào bộ đề thi thật (VALIDATION)
         var officialWithSampleQ = await createHandler.Handle(new CreateExamSetCommand(
             structure.Id, course.Id, null, "PRN231-SET01", [qSample.Id], lec.Id, UserRole.Lecturer), CancellationToken.None);
         officialWithSampleQ.IsSuccess.Should().BeFalse();
-        officialWithSampleQ.Error.Should().StartWith("UNPROCESSABLE:");
+        officialWithSampleQ.Error.Should().StartWith("VALIDATION:").And.Contain("Đề mẫu");
     }
 
     [Fact(DisplayName = "PR4-03: Loại trừ nội bộ GV giữa các đề và câu tạo tay inline lưu PENDING_CURATION riêng tư")]
@@ -202,14 +215,16 @@ public class Pr4Mf03SampleSetsOverlapAndCurationTests
         var lec2 = new User { Id = Guid.NewGuid(), Email = "lec2-inline@fpt.edu.vn", FullName = "GV 2", Role = UserRole.Lecturer, IsActive = true };
         var course = new Course { Id = Guid.NewGuid(), Code = "SWR302", Name = "Requirements", DepartmentHeadUserId = head.Id, IsActive = true };
         var clo = new CourseClo { Id = Guid.NewGuid(), CourseId = course.Id, CloCode = "CLO1", Description = "Req", BloomLevel = BloomLevel.Understand, IsActive = true };
-        var structure = new ExamStructure { Id = Guid.NewGuid(), CourseId = course.Id, CreatedBy = head.Id, Name = "Struct Inline", RequiredSetCount = 2, IsActive = true };
-        var rubric = new Rubric { Id = Guid.NewGuid(), CourseId = course.Id, Name = "R-Base", TotalMaxScore = 10.00m, IsActive = true };
-        var qBank1 = new ExamQuestion { Id = Guid.NewGuid(), CourseId = course.Id, CloId = clo.Id, RubricId = rubric.Id, Title = "Bank Q1", Content = "Bank content 1", ApprovalStatus = ApprovalStatus.Approved, BankCurationStatus = BankCurationStatus.BankReady, IsActive = true };
-        var qBank2 = new ExamQuestion { Id = Guid.NewGuid(), CourseId = course.Id, CloId = clo.Id, RubricId = rubric.Id, Title = "Bank Q2", Content = "Bank content 2", ApprovalStatus = ApprovalStatus.Approved, BankCurationStatus = BankCurationStatus.BankReady, IsActive = true };
+        var qType = new CourseQuestionType { Id = Guid.NewGuid(), CourseId = course.Id, Code = "THEORY", Name = "Lý thuyết", DisplayOrder = 1, IsActive = true, CreatedBy = head.Id };
+        var structure = new ExamStructure { Id = Guid.NewGuid(), CourseId = course.Id, CreatedBy = head.Id, Name = "Struct Inline", StructureKind = ExamStructureKind.Official, TotalQuestions = 2, MediumCount = 1, HardCount = 1, RequiredSetCount = 2, IsActive = true };
+        var rubric = BuildValidRubric(course.Id, "R-Base");
+        var qBank1 = new ExamQuestion { Id = Guid.NewGuid(), CourseId = course.Id, CloId = clo.Id, QuestionTypeId = qType.Id, RubricId = rubric.Id, Title = "Bank Q1", Content = "Bank content 1", SampleAnswer = ValidSampleAnswer, ApprovalStatus = ApprovalStatus.Approved, BankCurationStatus = BankCurationStatus.BankReady, IsActive = true };
+        var qBank2 = new ExamQuestion { Id = Guid.NewGuid(), CourseId = course.Id, CloId = clo.Id, QuestionTypeId = qType.Id, RubricId = rubric.Id, Title = "Bank Q2", Content = "Bank content 2", SampleAnswer = ValidSampleAnswer, ApprovalStatus = ApprovalStatus.Approved, BankCurationStatus = BankCurationStatus.BankReady, IsActive = true };
 
         db.Users.AddRange(head, lec1, lec2);
         db.Courses.Add(course);
         db.CourseClos.Add(clo);
+        db.CourseQuestionTypes.Add(qType);
         db.CourseLecturers.AddRange(
             new CourseLecturer { Id = Guid.NewGuid(), CourseId = course.Id, LecturerUserId = lec1.Id, AssignedByUserId = head.Id, IsActive = true },
             new CourseLecturer { Id = Guid.NewGuid(), CourseId = course.Id, LecturerUserId = lec2.Id, AssignedByUserId = head.Id, IsActive = true });
@@ -231,6 +246,8 @@ public class Pr4Mf03SampleSetsOverlapAndCurationTests
                     SampleAnswer = new string('A', 60),
                     Difficulty = QuestionDifficulty.Medium,
                     BloomLevel = BloomLevel.Apply,
+                    CloId = clo.Id,
+                    QuestionTypeId = qType.Id,
                     Rubric = new RubricDraftDto("Bad", null, 8m,
                     [
                         new("C1", 4m, 0.5m, BloomLevel.Understand, "D1", 1),
@@ -249,6 +266,8 @@ public class Pr4Mf03SampleSetsOverlapAndCurationTests
                     Title = "Inline Short Answer",
                     Content = "Mô tả bài toán phân rã yêu cầu phi chức năng?",
                     SampleAnswer = "Quá ngắn dưới 50 ký tự",
+                    CloId = clo.Id,
+                    QuestionTypeId = qType.Id,
                     Rubric = new RubricDraftDto("Good", null, 10m, ValidCriteria())
                 }
             ]), CancellationToken.None);
@@ -268,6 +287,7 @@ public class Pr4Mf03SampleSetsOverlapAndCurationTests
                     Difficulty = QuestionDifficulty.Hard,
                     BloomLevel = BloomLevel.Analyze,
                     CloId = clo.Id,
+                    QuestionTypeId = qType.Id,
                     Rubric = new RubricDraftDto("Rubric Inline GV1", "Barem 10đ", 10.00m, ValidCriteria())
                 }
             ]), CancellationToken.None);
@@ -275,7 +295,7 @@ public class Pr4Mf03SampleSetsOverlapAndCurationTests
         set1.IsSuccess.Should().BeTrue(because: set1.Error);
         set1.Value.Questions.Should().HaveCount(2);
 
-        var inlineQId = set1.Value.Questions.Single(q => q.QuestionId != qBank1.Id).QuestionId;
+        var inlineQId = set1.Value.Questions.Single(q => q.SourceQuestionId != qBank1.Id).SourceQuestionId!.Value;
         var storedInline = await db.ExamQuestions.AsNoTracking().SingleAsync(q => q.Id == inlineQId);
         storedInline.Source.Should().Be(QuestionSource.Manual);
         storedInline.ApprovalStatus.Should().Be(ApprovalStatus.Draft);
@@ -305,7 +325,7 @@ public class Pr4Mf03SampleSetsOverlapAndCurationTests
         var lec2StealInline = await createHandler.Handle(new CreateExamSetCommand(
             structure.Id, course.Id, null, "SWR302-L2-STEAL", [inlineQId], lec2.Id, UserRole.Lecturer), CancellationToken.None);
         lec2StealInline.IsSuccess.Should().BeFalse();
-        lec2StealInline.Error.Should().StartWith("UNPROCESSABLE:");
+        lec2StealInline.Error.Should().StartWith("FORBIDDEN:");
     }
 
     [Fact(DisplayName = "PR4-04 & PR4-05: Nhãn vàng ẩn danh, chặn nộp >70% (422), cho nộp <=70%, ẩn câu sau duyệt, cảnh báo đỏ TBM & trả về chỉnh sửa")]
@@ -318,11 +338,13 @@ public class Pr4Mf03SampleSetsOverlapAndCurationTests
         var lecB = new User { Id = Guid.NewGuid(), Email = "lecb-ov@fpt.edu.vn", FullName = "GV B", Role = UserRole.Lecturer, IsActive = true };
         var lecC = new User { Id = Guid.NewGuid(), Email = "lecc-ov@fpt.edu.vn", FullName = "GV C", Role = UserRole.Lecturer, IsActive = true };
         var course = new Course { Id = Guid.NewGuid(), Code = "SWE201c", Name = "Intro SE", DepartmentHeadUserId = head.Id, IsActive = true };
-        var structure = new ExamStructure { Id = Guid.NewGuid(), CourseId = course.Id, CreatedBy = head.Id, Name = "Struct Overlap", TotalQuestions = 10, RequiredSetCount = 4, IsActive = true };
-        var rubric = new Rubric { Id = Guid.NewGuid(), CourseId = course.Id, Name = "R-Ov", TotalMaxScore = 10.00m, IsActive = true };
+        var qType = new CourseQuestionType { Id = Guid.NewGuid(), CourseId = course.Id, Code = "THEORY", Name = "Lý thuyết", DisplayOrder = 1, IsActive = true, CreatedBy = head.Id };
+        var structure = new ExamStructure { Id = Guid.NewGuid(), CourseId = course.Id, CreatedBy = head.Id, Name = "Struct Overlap", StructureKind = ExamStructureKind.Official, TotalQuestions = 10, MediumCount = 10, RequiredSetCount = 4, IsActive = true };
+        var rubric = BuildValidRubric(course.Id, "R-Ov");
 
         db.Users.AddRange(head, lecA, lecB, lecC);
         db.Courses.Add(course);
+        db.CourseQuestionTypes.Add(qType);
         db.CourseLecturers.AddRange(
             new CourseLecturer { Id = Guid.NewGuid(), CourseId = course.Id, LecturerUserId = lecA.Id, AssignedByUserId = head.Id, IsActive = true },
             new CourseLecturer { Id = Guid.NewGuid(), CourseId = course.Id, LecturerUserId = lecB.Id, AssignedByUserId = head.Id, IsActive = true },
@@ -335,9 +357,11 @@ public class Pr4Mf03SampleSetsOverlapAndCurationTests
         {
             Id = Guid.NewGuid(),
             CourseId = course.Id,
+            QuestionTypeId = qType.Id,
             RubricId = rubric.Id,
             Title = $"Q{i}",
             Content = $"Nội dung câu hỏi kiểm thử số {i}",
+            SampleAnswer = ValidSampleAnswer,
             ApprovalStatus = ApprovalStatus.Approved,
             BankCurationStatus = BankCurationStatus.BankReady,
             IsActive = true
@@ -426,11 +450,11 @@ public class Pr4Mf03SampleSetsOverlapAndCurationTests
         var setCForHead = headSets.Value.Single(s => s.Id == setCOk.Value.Id);
         setCForHead.OverlapSeverity.Should().Be("RED_APPROVED");
         setCForHead.RedOverlapQuestionCount.Should().Be(7);
-        setCForHead.Questions.Where(q => setAIds.Contains(q.QuestionId))
+        setCForHead.Questions.Where(q => q.SourceQuestionId.HasValue && setAIds.Contains(q.SourceQuestionId.Value))
             .Should().OnlyContain(q =>
                 q.IsDuplicate
                 && q.OverlapSeverity == "RED_APPROVED"
-                && q.DuplicateInSets.Contains("SWE-SET-A"));
+                && q.DuplicateInSets.Contains(setA.Value.SetCode));
 
         // 7. TBM gọi ReturnExamSetForRevision: chặn lý do < 5 ký tự, thành công chuyển về REJECTED + lưu AuditLog
         var shortReturn = await returnHandler.Handle(new ReturnExamSetForRevisionCommand(
@@ -456,17 +480,21 @@ public class Pr4Mf03SampleSetsOverlapAndCurationTests
 
         var head = new User { Id = Guid.NewGuid(), Email = "head-cur@fpt.edu.vn", FullName = "Head Curation", Role = UserRole.DepartmentHead, IsActive = true };
         var lec = new User { Id = Guid.NewGuid(), Email = "lec-cur@fpt.edu.vn", FullName = "GV Curation", Role = UserRole.Lecturer, IsActive = true };
-        var course = new Course { Id = Guid.NewGuid(), Code = "PRN222", Name = "Advanced .NET", DepartmentHeadUserId = head.Id, IsActive = true };
-        var structure = new ExamStructure { Id = Guid.NewGuid(), CourseId = course.Id, CreatedBy = head.Id, Name = "Struct Cur", IsActive = true };
-        var rubric = new Rubric { Id = Guid.NewGuid(), CourseId = course.Id, Name = "R-Cur", TotalMaxScore = 10.00m, IsActive = true };
+        var semester = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = new DateOnly(2026, 12, 31), IsActive = true };
+        var course = new Course { Id = Guid.NewGuid(), Code = "PRN222", Name = "Advanced .NET", SemesterId = semester.Id, DepartmentHeadUserId = head.Id, IsActive = true };
+        var qType = new CourseQuestionType { Id = Guid.NewGuid(), CourseId = course.Id, Code = "THEORY", Name = "Lý thuyết", DisplayOrder = 1, IsActive = true, CreatedBy = head.Id };
+        var structure = new ExamStructure { Id = Guid.NewGuid(), CourseId = course.Id, CreatedBy = head.Id, Name = "Struct Cur", StructureKind = ExamStructureKind.Official, TotalQuestions = 1, MediumCount = 1, IsActive = true };
+        var rubric = BuildValidRubric(course.Id, "R-Cur");
 
         var bank1 = new ExamQuestion
         {
             Id = Guid.NewGuid(),
             CourseId = course.Id,
+            QuestionTypeId = qType.Id,
             RubricId = rubric.Id,
             Title = "Clean Architecture Dependency Rule",
             Content = "Trình bày nguyên lý phụ thuộc và cách tổ chức 4 tầng Domain Application Infrastructure API trong dự án ASP NET Core",
+            SampleAnswer = ValidSampleAnswer,
             ApprovalStatus = ApprovalStatus.Approved,
             BankCurationStatus = BankCurationStatus.BankReady,
             IsActive = true
@@ -475,9 +503,11 @@ public class Pr4Mf03SampleSetsOverlapAndCurationTests
         {
             Id = Guid.NewGuid(),
             CourseId = course.Id,
+            QuestionTypeId = qType.Id,
             RubricId = rubric.Id,
             Title = "PostgreSQL ESR Indexing",
             Content = "Phân tích quy tắc Equality Sort Range khi thiết kế chỉ mục tổng hợp trong hệ quản trị cơ sở dữ liệu quan hệ",
+            SampleAnswer = ValidSampleAnswer,
             ApprovalStatus = ApprovalStatus.Approved,
             BankCurationStatus = BankCurationStatus.BankReady,
             IsActive = true
@@ -487,9 +517,11 @@ public class Pr4Mf03SampleSetsOverlapAndCurationTests
         {
             Id = Guid.NewGuid(),
             CourseId = course.Id,
+            QuestionTypeId = qType.Id,
             RubricId = rubric.Id,
             Title = "Clean Architecture Dependency Rule",
             Content = "Trình bày nguyên lý phụ thuộc và cách tổ chức 4 tầng Domain Application Infrastructure API trong ASP NET Core 8",
+            SampleAnswer = ValidSampleAnswer,
             ApprovalStatus = ApprovalStatus.Approved,
             BankCurationStatus = BankCurationStatus.PendingCuration,
             SubmittedBy = lec.Id,
@@ -499,9 +531,11 @@ public class Pr4Mf03SampleSetsOverlapAndCurationTests
         {
             Id = Guid.NewGuid(),
             CourseId = course.Id,
+            QuestionTypeId = qType.Id,
             RubricId = rubric.Id,
             Title = "PostgreSQL ESR Indexing",
             Content = "Phân tích quy tắc Equality Sort Range khi thiết kế chỉ mục tổng hợp trong cơ sở báo cáo thương mại",
+            SampleAnswer = ValidSampleAnswer,
             ApprovalStatus = ApprovalStatus.Approved,
             BankCurationStatus = BankCurationStatus.PendingCuration,
             SubmittedBy = lec.Id,
@@ -511,9 +545,11 @@ public class Pr4Mf03SampleSetsOverlapAndCurationTests
         {
             Id = Guid.NewGuid(),
             CourseId = course.Id,
+            QuestionTypeId = qType.Id,
             RubricId = rubric.Id,
             Title = "Cấu trúc dữ liệu cây nhị phân tìm kiếm AVL",
             Content = "và thao tác xoay đơn xoay kép cân bằng chiều cao",
+            SampleAnswer = ValidSampleAnswer,
             ApprovalStatus = ApprovalStatus.Approved,
             BankCurationStatus = BankCurationStatus.PendingCuration,
             SubmittedBy = lec.Id,
@@ -527,7 +563,7 @@ public class Pr4Mf03SampleSetsOverlapAndCurationTests
             CourseId = course.Id,
             CreatedBy = lec.Id,
             SetCode = "PRN222-HIST-01",
-            Status = ExamSetStatus.HandedOver,
+            Status = ExamSetStatus.Official,
             IsActive = true
         };
         historicalSet.ExamSetQuestions.Add(new ExamSetQuestion
@@ -537,11 +573,37 @@ public class Pr4Mf03SampleSetsOverlapAndCurationTests
             ExamQuestionId = redCand.Id,
             OrderIndex = 1
         });
+        var histSession = new OfficialExamSession
+        {
+            Id = Guid.NewGuid(),
+            SemesterId = semester.Id,
+            CourseId = course.Id,
+            ExamStructureId = structure.Id,
+            Title = "FE PRN222",
+            ExamDate = new DateOnly(2026, 12, 10),
+            Status = "scheduled"
+        };
+        var histSessionSet = new OfficialExamSessionSet
+        {
+            Id = Guid.NewGuid(),
+            SessionId = histSession.Id,
+            SemesterId = semester.Id,
+            CourseId = course.Id,
+            ExamSetId = historicalSet.Id,
+            StructureId = structure.Id,
+            SourceType = SessionSetSourceType.FromBank,
+            HandedOverBy = head.Id,
+            HandedOverAt = DateTime.UtcNow
+        };
 
         db.Users.AddRange(head, lec);
+        db.Semesters.Add(semester);
         db.Courses.Add(course);
+        db.CourseQuestionTypes.Add(qType);
         db.CourseLecturers.Add(new CourseLecturer { Id = Guid.NewGuid(), CourseId = course.Id, LecturerUserId = lec.Id, AssignedByUserId = head.Id, IsActive = true });
         db.ExamStructures.Add(structure);
+        db.OfficialExamSessions.Add(histSession);
+        db.OfficialExamSessionSets.Add(histSessionSet);
         db.Rubrics.Add(rubric);
         db.ExamQuestions.AddRange(bank1, bank2, redCand, yellowCand, clearCand);
         db.ExamSets.Add(historicalSet);
@@ -598,7 +660,7 @@ public class Pr4Mf03SampleSetsOverlapAndCurationTests
         db.ExamSetQuestions.Any(esq => esq.ExamSetId == historicalSet.Id && esq.ExamQuestionId == redCand.Id).Should().BeTrue();
 
         // Câu EXCLUDED_FROM_BANK không thể đưa vào bộ đề mới, còn CURATED_INTO_BANK xuất hiện lại trong pool
-        var nextTermStructure = new ExamStructure { Id = Guid.NewGuid(), CourseId = course.Id, CreatedBy = head.Id, Name = "Struct Next Term", IsActive = true };
+        var nextTermStructure = new ExamStructure { Id = Guid.NewGuid(), CourseId = course.Id, CreatedBy = head.Id, Name = "Struct Next Term", StructureKind = ExamStructureKind.Official, TotalQuestions = 1, MediumCount = 1, IsActive = true };
         db.ExamStructures.Add(nextTermStructure);
         await db.SaveChangesAsync();
 
@@ -611,7 +673,7 @@ public class Pr4Mf03SampleSetsOverlapAndCurationTests
         var createWithExcluded = await new CreateExamSetCommandHandler(db).Handle(new CreateExamSetCommand(
             nextTermStructure.Id, course.Id, null, "PRN222-EXCL", [redCand.Id], lec.Id, UserRole.Lecturer), CancellationToken.None);
         createWithExcluded.IsSuccess.Should().BeFalse();
-        createWithExcluded.Error.Should().StartWith("UNPROCESSABLE:");
+        createWithExcluded.Error.Should().StartWith("VALIDATION:");
 
         // 3. Kiểm tra mapping HTTP RFC 7807 trên OfficialExamCurationController
         var senderMock = new Mock<ISender>();
@@ -775,16 +837,18 @@ public class Pr4Mf03SampleSetsOverlapAndCurationTests
         var lecA = new User { Id = Guid.NewGuid(), Email = "leca-rt1@fpt.edu.vn", FullName = "GV A", Role = UserRole.Lecturer, IsActive = true };
         var lecB = new User { Id = Guid.NewGuid(), Email = "lecb-rt1@fpt.edu.vn", FullName = "GV B", Role = UserRole.Lecturer, IsActive = true };
         var course = new Course { Id = Guid.NewGuid(), Code = "SWD392", Name = "Architecture", DepartmentHeadUserId = head.Id, IsActive = true };
-        var structure = new ExamStructure { Id = Guid.NewGuid(), CourseId = course.Id, CreatedBy = head.Id, Name = "Struct RT1", TotalQuestions = 2, RequiredSetCount = 3, IsActive = true };
-        var rubric = new Rubric { Id = Guid.NewGuid(), CourseId = course.Id, Name = "R-RT1", TotalMaxScore = 10.00m, IsActive = true };
+        var qType = new CourseQuestionType { Id = Guid.NewGuid(), CourseId = course.Id, Code = "THEORY", Name = "Lý thuyết", DisplayOrder = 1, IsActive = true, CreatedBy = head.Id };
+        var structure = new ExamStructure { Id = Guid.NewGuid(), CourseId = course.Id, CreatedBy = head.Id, Name = "Struct RT1", StructureKind = ExamStructureKind.Official, TotalQuestions = 2, MediumCount = 2, RequiredSetCount = 3, IsActive = true };
+        var rubric = BuildValidRubric(course.Id, "R-RT1");
 
-        var qSample = new ExamQuestion { Id = Guid.NewGuid(), CourseId = course.Id, RubricId = rubric.Id, Title = "Sample RT1", Content = "Sample", ApprovalStatus = ApprovalStatus.Approved, BankCurationStatus = BankCurationStatus.BankReady, IsActive = true };
-        var q1 = new ExamQuestion { Id = Guid.NewGuid(), CourseId = course.Id, RubricId = rubric.Id, Title = "Q1 RT1", Content = "Content 1", ApprovalStatus = ApprovalStatus.Approved, BankCurationStatus = BankCurationStatus.BankReady, IsActive = true };
-        var q2 = new ExamQuestion { Id = Guid.NewGuid(), CourseId = course.Id, RubricId = rubric.Id, Title = "Q2 RT1", Content = "Content 2", ApprovalStatus = ApprovalStatus.Approved, BankCurationStatus = BankCurationStatus.BankReady, IsActive = true };
-        var q3 = new ExamQuestion { Id = Guid.NewGuid(), CourseId = course.Id, RubricId = rubric.Id, Title = "Q3 RT1", Content = "Content 3", ApprovalStatus = ApprovalStatus.Approved, BankCurationStatus = BankCurationStatus.BankReady, IsActive = true };
+        var qSample = new ExamQuestion { Id = Guid.NewGuid(), CourseId = course.Id, QuestionTypeId = qType.Id, RubricId = rubric.Id, Title = "Sample RT1", Content = "Sample", SampleAnswer = ValidSampleAnswer, ApprovalStatus = ApprovalStatus.Approved, BankCurationStatus = BankCurationStatus.BankReady, IsActive = true };
+        var q1 = new ExamQuestion { Id = Guid.NewGuid(), CourseId = course.Id, QuestionTypeId = qType.Id, RubricId = rubric.Id, Title = "Q1 RT1", Content = "Content 1", SampleAnswer = ValidSampleAnswer, ApprovalStatus = ApprovalStatus.Approved, BankCurationStatus = BankCurationStatus.BankReady, IsActive = true };
+        var q2 = new ExamQuestion { Id = Guid.NewGuid(), CourseId = course.Id, QuestionTypeId = qType.Id, RubricId = rubric.Id, Title = "Q2 RT1", Content = "Content 2", SampleAnswer = ValidSampleAnswer, ApprovalStatus = ApprovalStatus.Approved, BankCurationStatus = BankCurationStatus.BankReady, IsActive = true };
+        var q3 = new ExamQuestion { Id = Guid.NewGuid(), CourseId = course.Id, QuestionTypeId = qType.Id, RubricId = rubric.Id, Title = "Q3 RT1", Content = "Content 3", SampleAnswer = ValidSampleAnswer, ApprovalStatus = ApprovalStatus.Approved, BankCurationStatus = BankCurationStatus.BankReady, IsActive = true };
 
         db.Users.AddRange(head, lecA, lecB);
         db.Courses.Add(course);
+        db.CourseQuestionTypes.Add(qType);
         db.CourseLecturers.AddRange(
             new CourseLecturer { Id = Guid.NewGuid(), CourseId = course.Id, LecturerUserId = lecA.Id, AssignedByUserId = head.Id, IsActive = true },
             new CourseLecturer { Id = Guid.NewGuid(), CourseId = course.Id, LecturerUserId = lecB.Id, AssignedByUserId = head.Id, IsActive = true });
@@ -826,7 +890,7 @@ public class Pr4Mf03SampleSetsOverlapAndCurationTests
         var lecBDraftDto = lecBSets.Value.Single(s => s.Id == setBDraft.Value.Id);
         lecBDraftDto.OverlapSeverity.Should().Be("RED_APPROVED");
         lecBDraftDto.RedOverlapQuestionCount.Should().Be(1);
-        lecBDraftDto.Questions.Single(q => q.QuestionId == q1.Id).OverlapSeverity.Should().Be("RED_APPROVED");
+        lecBDraftDto.Questions.Single(q => q.SourceQuestionId == q1.Id).OverlapSeverity.Should().Be("RED_APPROVED");
         lecBDraftDto.Questions.Should().OnlyContain(q => q.DuplicateInSets.Count == 0);
 
         // 2. GV B cố nộp DRAFT cũ chứa q1 sau khi đề GV A đã OFFICIAL -> bị chặn 422 UNPROCESSABLE
@@ -878,11 +942,13 @@ public class Pr4Mf03SampleSetsOverlapAndCurationTests
         var lec = new User { Id = Guid.NewGuid(), Email = "lec-rt2@fpt.edu.vn", FullName = "GV RT2", Role = UserRole.Lecturer, IsActive = true };
         var course = new Course { Id = Guid.NewGuid(), Code = "PRN222", Name = "PRN222", DepartmentHeadUserId = head.Id, IsActive = true };
         var clo = new CourseClo { Id = Guid.NewGuid(), CourseId = course.Id, CloCode = "CLO1", Description = "CLO 1", BloomLevel = BloomLevel.Analyze, OrderIndex = 1, IsActive = true };
-        var structure = new ExamStructure { Id = Guid.NewGuid(), CourseId = course.Id, CreatedBy = head.Id, Name = "Struct RT2", TotalQuestions = 1, RequiredSetCount = 2, IsActive = true };
+        var qType = new CourseQuestionType { Id = Guid.NewGuid(), CourseId = course.Id, Code = "THEORY", Name = "Lý thuyết", DisplayOrder = 1, IsActive = true, CreatedBy = head.Id };
+        var structure = new ExamStructure { Id = Guid.NewGuid(), CourseId = course.Id, CreatedBy = head.Id, Name = "Struct RT2", StructureKind = ExamStructureKind.Official, TotalQuestions = 1, MediumCount = 1, RequiredSetCount = 2, IsActive = true };
 
         db.Users.AddRange(head, lec);
         db.Courses.Add(course);
         db.CourseClos.Add(clo);
+        db.CourseQuestionTypes.Add(qType);
         db.CourseLecturers.Add(new CourseLecturer { Id = Guid.NewGuid(), CourseId = course.Id, LecturerUserId = lec.Id, AssignedByUserId = head.Id, IsActive = true });
         db.ExamStructures.Add(structure);
         await db.SaveChangesAsync();
@@ -905,12 +971,13 @@ public class Pr4Mf03SampleSetsOverlapAndCurationTests
                     Difficulty = QuestionDifficulty.Medium,
                     BloomLevel = BloomLevel.Analyze,
                     CloId = clo.Id,
+                    QuestionTypeId = qType.Id,
                     Rubric = new RubricDraftDto("Rubric Inline RT2", null, 10.00m, ValidCriteria())
                 }
             ]), CancellationToken.None);
         created.IsSuccess.Should().BeTrue(because: created.Error);
 
-        var inlineQuestionId = created.Value.Questions.Single().QuestionId;
+        var inlineQuestionId = created.Value.Questions.Single().SourceQuestionId!.Value;
 
         // Khi câu còn DRAFT (chưa duyệt) -> KHÔNG xuất hiện trong hàng đợi lọc kho & bị chặn CURATED_INTO_BANK (CONFLICT)
         var beforeApproveCandidates = await candidatesHandler.Handle(
@@ -957,12 +1024,13 @@ public class Pr4Mf03SampleSetsOverlapAndCurationTests
 
         var head = new User { Id = Guid.NewGuid(), Email = "head-rt3@fpt.edu.vn", FullName = "Head RT3", Role = UserRole.DepartmentHead, IsActive = true };
         var course = new Course { Id = Guid.NewGuid(), Code = "SWT301", Name = "Software Testing", DepartmentHeadUserId = head.Id, IsActive = true };
-        var structure = new ExamStructure { Id = Guid.NewGuid(), CourseId = course.Id, CreatedBy = head.Id, Name = "Struct RT3", IsActive = true };
-        var rubric = new Rubric { Id = Guid.NewGuid(), CourseId = course.Id, Name = "R-RT3", TotalMaxScore = 10.00m, IsActive = true };
+        var qType = new CourseQuestionType { Id = Guid.NewGuid(), CourseId = course.Id, Code = "THEORY", Name = "Lý thuyết", DisplayOrder = 1, IsActive = true, CreatedBy = head.Id };
+        var structure = new ExamStructure { Id = Guid.NewGuid(), CourseId = course.Id, CreatedBy = head.Id, Name = "Struct RT3", StructureKind = ExamStructureKind.Official, TotalQuestions = 1, MediumCount = 1, IsActive = true };
+        var rubric = BuildValidRubric(course.Id, "R-RT3");
 
-        var qValid = new ExamQuestion { Id = Guid.NewGuid(), CourseId = course.Id, RubricId = rubric.Id, Title = "Valid Q", Content = "Content", ApprovalStatus = ApprovalStatus.Approved, BankCurationStatus = BankCurationStatus.BankReady, IsActive = true };
-        var qExcluded = new ExamQuestion { Id = Guid.NewGuid(), CourseId = course.Id, RubricId = rubric.Id, Title = "Excluded Q", Content = "Content", ApprovalStatus = ApprovalStatus.Approved, BankCurationStatus = BankCurationStatus.ExcludedFromBank, IsActive = true };
-        var qInSample = new ExamQuestion { Id = Guid.NewGuid(), CourseId = course.Id, RubricId = rubric.Id, Title = "Sample Q", Content = "Content", ApprovalStatus = ApprovalStatus.Approved, BankCurationStatus = BankCurationStatus.BankReady, IsActive = true };
+        var qValid = new ExamQuestion { Id = Guid.NewGuid(), CourseId = course.Id, QuestionTypeId = qType.Id, RubricId = rubric.Id, Title = "Valid Q", Content = "Content", SampleAnswer = ValidSampleAnswer, ApprovalStatus = ApprovalStatus.Approved, BankCurationStatus = BankCurationStatus.BankReady, IsActive = true };
+        var qExcluded = new ExamQuestion { Id = Guid.NewGuid(), CourseId = course.Id, QuestionTypeId = qType.Id, RubricId = rubric.Id, Title = "Excluded Q", Content = "Content", SampleAnswer = ValidSampleAnswer, ApprovalStatus = ApprovalStatus.Approved, BankCurationStatus = BankCurationStatus.ExcludedFromBank, IsActive = true };
+        var qInSample = new ExamQuestion { Id = Guid.NewGuid(), CourseId = course.Id, QuestionTypeId = qType.Id, RubricId = rubric.Id, Title = "Sample Q", Content = "Content", SampleAnswer = ValidSampleAnswer, ApprovalStatus = ApprovalStatus.Approved, BankCurationStatus = BankCurationStatus.BankReady, IsActive = true };
 
         var sampleSet = new ExamSet { Id = Guid.NewGuid(), StructureId = structure.Id, CourseId = course.Id, SetCode = "SWT-SAMPLE", Status = ExamSetStatus.Draft, IsSampleSet = true, IsActive = true };
         sampleSet.ExamSetQuestions.Add(new ExamSetQuestion { Id = Guid.NewGuid(), ExamSetId = sampleSet.Id, ExamQuestionId = qInSample.Id, OrderIndex = 1 });
@@ -983,6 +1051,7 @@ public class Pr4Mf03SampleSetsOverlapAndCurationTests
 
         db.Users.Add(head);
         db.Courses.Add(course);
+        db.CourseQuestionTypes.Add(qType);
         db.ExamStructures.Add(structure);
         db.Rubrics.Add(rubric);
         db.ExamQuestions.AddRange(qValid, qExcluded, qInSample);
@@ -1036,34 +1105,62 @@ public class Pr4Mf03SampleSetsOverlapAndCurationTests
         }
     }
 
-    [Fact(DisplayName = "PR4-RT-04: UpdateRubric chặn đề HANDED_OVER, chặn GV sửa câu APPROVED, chặn MaxScore 3 chữ số thập phân & RubricsController trả ProblemDetails")]
+    [Fact(DisplayName = "PR4-RT-04: UpdateRubric chặn đề OFFICIAL đã bàn giao, chặn GV sửa câu APPROVED, chặn MaxScore 3 chữ số thập phân & RubricsController trả ProblemDetails")]
     public async Task UpdateRubric_EnforcesHandedOverApprovedLecturerPracticeAndPrecisionGuards_AndControllerReturnsProblemDetails()
     {
         await using var db = CreateDbContext();
 
         var head = new User { Id = Guid.NewGuid(), Email = "head-rt4@fpt.edu.vn", FullName = "Head RT4", Role = UserRole.DepartmentHead, IsActive = true };
         var lec = new User { Id = Guid.NewGuid(), Email = "lec-rt4@fpt.edu.vn", FullName = "GV RT4", Role = UserRole.Lecturer, IsActive = true };
-        var course = new Course { Id = Guid.NewGuid(), Code = "PRN231", Name = "PRN231", DepartmentHeadUserId = head.Id, IsActive = true };
-        var structure = new ExamStructure { Id = Guid.NewGuid(), CourseId = course.Id, CreatedBy = head.Id, Name = "Struct RT4", IsActive = true };
+        var semester = new Semester { Id = Guid.NewGuid(), Code = "FA26-RT4", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = new DateOnly(2026, 12, 31), IsActive = true };
+        var course = new Course { Id = Guid.NewGuid(), Code = "PRN231", Name = "PRN231", SemesterId = semester.Id, DepartmentHeadUserId = head.Id, IsActive = true };
+        var qType = new CourseQuestionType { Id = Guid.NewGuid(), CourseId = course.Id, Code = "THEORY", Name = "Lý thuyết", DisplayOrder = 1, IsActive = true, CreatedBy = head.Id };
+        var structure = new ExamStructure { Id = Guid.NewGuid(), CourseId = course.Id, CreatedBy = head.Id, Name = "Struct RT4", StructureKind = ExamStructureKind.Official, TotalQuestions = 1, MediumCount = 1, IsActive = true };
 
         var rubricPrecision = new Rubric { Id = Guid.NewGuid(), CourseId = course.Id, Name = "R-Prec", TotalMaxScore = 10.00m, IsActive = true };
         var rubricHandedOver = new Rubric { Id = Guid.NewGuid(), CourseId = course.Id, Name = "R-Hand", TotalMaxScore = 10.00m, IsActive = true };
         var rubricApprovedOnly = new Rubric { Id = Guid.NewGuid(), CourseId = course.Id, Name = "R-App", TotalMaxScore = 10.00m, IsActive = true };
         var rubricPracticeUsed = new Rubric { Id = Guid.NewGuid(), CourseId = course.Id, Name = "R-Prac", TotalMaxScore = 10.00m, IsActive = true };
 
-        var qHanded = new ExamQuestion { Id = Guid.NewGuid(), CourseId = course.Id, RubricId = rubricHandedOver.Id, Title = "Q Handed", Content = "Content", ApprovalStatus = ApprovalStatus.Approved, IsActive = true };
-        var handedSet = new ExamSet { Id = Guid.NewGuid(), StructureId = structure.Id, CourseId = course.Id, SetCode = "PRN-HAND-01", Status = ExamSetStatus.HandedOver, IsActive = true };
+        var qHanded = new ExamQuestion { Id = Guid.NewGuid(), CourseId = course.Id, QuestionTypeId = qType.Id, RubricId = rubricHandedOver.Id, Title = "Q Handed", Content = "Content", ApprovalStatus = ApprovalStatus.Approved, IsActive = true };
+        var handedSet = new ExamSet { Id = Guid.NewGuid(), StructureId = structure.Id, CourseId = course.Id, SetCode = "PRN-HAND-01", Status = ExamSetStatus.Official, IsActive = true };
         handedSet.ExamSetQuestions.Add(new ExamSetQuestion { Id = Guid.NewGuid(), ExamSetId = handedSet.Id, ExamQuestionId = qHanded.Id, OrderIndex = 1 });
+        var handedSession = new OfficialExamSession
+        {
+            Id = Guid.NewGuid(),
+            SemesterId = semester.Id,
+            CourseId = course.Id,
+            ExamStructureId = structure.Id,
+            Title = "FE PRN231 RT4",
+            ExamDate = new DateOnly(2026, 12, 10),
+            Status = "scheduled"
+        };
+        var handedSessionSet = new OfficialExamSessionSet
+        {
+            Id = Guid.NewGuid(),
+            SessionId = handedSession.Id,
+            SemesterId = semester.Id,
+            CourseId = course.Id,
+            ExamSetId = handedSet.Id,
+            StructureId = structure.Id,
+            SourceType = SessionSetSourceType.FromBank,
+            HandedOverBy = head.Id,
+            HandedOverAt = DateTime.UtcNow
+        };
 
-        var qApproved = new ExamQuestion { Id = Guid.NewGuid(), CourseId = course.Id, RubricId = rubricApprovedOnly.Id, Title = "Q App", Content = "Content", ApprovalStatus = ApprovalStatus.Approved, IsActive = true };
+        var qApproved = new ExamQuestion { Id = Guid.NewGuid(), CourseId = course.Id, QuestionTypeId = qType.Id, RubricId = rubricApprovedOnly.Id, Title = "Q App", Content = "Content", ApprovalStatus = ApprovalStatus.Approved, IsActive = true };
 
         var pqUsed = new PracticeQuestion { Id = Guid.NewGuid(), CourseId = course.Id, RubricId = rubricPracticeUsed.Id, Title = "PQ Used", Content = "Content", ApprovalStatus = ApprovalStatus.Approved, IsActive = true };
         var practiceAns = new PracticeAnswer { Id = Guid.NewGuid(), SessionId = Guid.NewGuid(), QuestionId = pqUsed.Id, StudentId = Guid.NewGuid(), AnswerText = "Câu trả lời luyện tập" };
 
         db.Users.AddRange(head, lec);
+        db.Semesters.Add(semester);
         db.Courses.Add(course);
+        db.CourseQuestionTypes.Add(qType);
         db.CourseLecturers.Add(new CourseLecturer { Id = Guid.NewGuid(), CourseId = course.Id, LecturerUserId = lec.Id, AssignedByUserId = head.Id, IsActive = true });
         db.ExamStructures.Add(structure);
+        db.OfficialExamSessions.Add(handedSession);
+        db.OfficialExamSessionSets.Add(handedSessionSet);
         db.Rubrics.AddRange(rubricPrecision, rubricHandedOver, rubricApprovedOnly, rubricPracticeUsed);
         db.ExamQuestions.AddRange(qHanded, qApproved);
         db.ExamSets.Add(handedSet);
@@ -1094,7 +1191,7 @@ public class Pr4Mf03SampleSetsOverlapAndCurationTests
         badBloom.IsSuccess.Should().BeFalse();
         badBloom.Error.Should().StartWith("VALIDATION:");
 
-        // 3. Rubric gắn bộ đề HANDED_OVER -> chặn cả TBM (CONFLICT 409)
+        // 3. Rubric gắn bộ đề OFFICIAL đã bàn giao -> chặn cả TBM (CONFLICT 409)
         var handedConflict = await handler.Handle(new UpdateRubricCommand(
             head.Id, rubricHandedOver.Id, "Cố sửa đề đã bàn giao", null, ValidCriteria()), CancellationToken.None);
         handedConflict.IsSuccess.Should().BeFalse();
@@ -1144,19 +1241,25 @@ public class Pr4Mf03SampleSetsOverlapAndCurationTests
         var lecA2 = new User { Id = Guid.NewGuid(), Email = "leca2-rt5@fpt.edu.vn", FullName = "GV A2", Role = UserRole.Lecturer, IsActive = true };
         var officer = new User { Id = Guid.NewGuid(), Email = "eo-rt5@fpt.edu.vn", FullName = "Khảo thí", Role = UserRole.ExaminationOfficer, IsActive = true };
 
-        var courseA = new Course { Id = Guid.NewGuid(), Code = "PRN231", Name = "PRN231", DepartmentHeadUserId = headA.Id, IsActive = true };
-        var courseB = new Course { Id = Guid.NewGuid(), Code = "SWD392", Name = "SWD392", DepartmentHeadUserId = headB.Id, IsActive = true };
+        var semester = new Semester { Id = Guid.NewGuid(), Code = "FA26-RT5", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = new DateOnly(2026, 12, 31), IsActive = true };
+        var courseA = new Course { Id = Guid.NewGuid(), Code = "PRN231", Name = "PRN231", SemesterId = semester.Id, DepartmentHeadUserId = headA.Id, IsActive = true };
+        var courseB = new Course { Id = Guid.NewGuid(), Code = "SWD392", Name = "SWD392", SemesterId = semester.Id, DepartmentHeadUserId = headB.Id, IsActive = true };
+        var cloA = new CourseClo { Id = Guid.NewGuid(), CourseId = courseA.Id, CloCode = "CLO1", Description = "CLO A1", BloomLevel = BloomLevel.Understand, OrderIndex = 1, IsActive = true };
+        var qTypeA = new CourseQuestionType { Id = Guid.NewGuid(), CourseId = courseA.Id, Code = "THEORY", Name = "Lý thuyết", DisplayOrder = 1, IsActive = true, CreatedBy = headA.Id };
 
-        var structA = new ExamStructure { Id = Guid.NewGuid(), CourseId = courseA.Id, CreatedBy = headA.Id, Name = "Struct A", TotalQuestions = 6, DurationMinutes = 30, BloomDistribution = "{\"Understand\":3,\"Apply\":3}", IsActive = true };
-        var structB = new ExamStructure { Id = Guid.NewGuid(), CourseId = courseB.Id, CreatedBy = headB.Id, Name = "Struct B", TotalQuestions = 5, DurationMinutes = 30, BloomDistribution = "{}", IsActive = true };
-        var sessionB = new OfficialExamSession { Id = Guid.NewGuid(), CourseId = courseB.Id, ExamStructureId = structB.Id, Title = "FE Course B", ExamDate = new DateOnly(2026, 12, 1), Status = "scheduled" };
+        var structA = new ExamStructure { Id = Guid.NewGuid(), CourseId = courseA.Id, CreatedBy = headA.Id, Name = "Struct A", StructureKind = ExamStructureKind.Official, TotalQuestions = 6, MediumCount = 6, DurationMinutes = 30, BloomDistribution = "{\"Understand\":3,\"Apply\":3}", IsActive = true };
+        var structB = new ExamStructure { Id = Guid.NewGuid(), CourseId = courseB.Id, CreatedBy = headB.Id, Name = "Struct B", StructureKind = ExamStructureKind.Official, TotalQuestions = 5, MediumCount = 5, DurationMinutes = 30, BloomDistribution = "{}", IsActive = true };
+        var sessionB = new OfficialExamSession { Id = Guid.NewGuid(), SemesterId = semester.Id, CourseId = courseB.Id, ExamStructureId = structB.Id, Title = "FE Course B", ExamDate = new DateOnly(2026, 12, 1), Status = "scheduled" };
 
-        var rubricA = new Rubric { Id = Guid.NewGuid(), CourseId = courseA.Id, Name = "R-A", TotalMaxScore = 10.00m, IsActive = true };
-        var lecA1Draft = new ExamQuestion { Id = Guid.NewGuid(), CourseId = courseA.Id, RubricId = rubricA.Id, Title = "Draft A1", Content = "Private draft", ApprovalStatus = ApprovalStatus.Draft, BankCurationStatus = BankCurationStatus.BankReady, SubmittedBy = lecA1.Id, IsActive = false };
-        var validApproved = new ExamQuestion { Id = Guid.NewGuid(), CourseId = courseA.Id, RubricId = rubricA.Id, Title = "App A", Content = "Approved", ApprovalStatus = ApprovalStatus.Approved, BankCurationStatus = BankCurationStatus.BankReady, IsActive = true };
+        var rubricA = BuildValidRubric(courseA.Id, "R-A");
+        var lecA1Draft = new ExamQuestion { Id = Guid.NewGuid(), CourseId = courseA.Id, CloId = cloA.Id, QuestionTypeId = qTypeA.Id, RubricId = rubricA.Id, Title = "Draft A1", Content = "Private draft", SampleAnswer = ValidSampleAnswer, ApprovalStatus = ApprovalStatus.Draft, BankCurationStatus = BankCurationStatus.BankReady, SubmittedBy = lecA1.Id, IsActive = false };
+        var validApproved = new ExamQuestion { Id = Guid.NewGuid(), CourseId = courseA.Id, CloId = cloA.Id, QuestionTypeId = qTypeA.Id, RubricId = rubricA.Id, Title = "App A", Content = "Approved", SampleAnswer = ValidSampleAnswer, ApprovalStatus = ApprovalStatus.Approved, BankCurationStatus = BankCurationStatus.BankReady, IsActive = true };
 
         db.Users.AddRange(headA, headB, lecA1, lecA2, officer);
+        db.Semesters.Add(semester);
         db.Courses.AddRange(courseA, courseB);
+        db.CourseClos.Add(cloA);
+        db.CourseQuestionTypes.Add(qTypeA);
         db.CourseLecturers.AddRange(
             new CourseLecturer { Id = Guid.NewGuid(), CourseId = courseA.Id, LecturerUserId = lecA1.Id, AssignedByUserId = headA.Id, IsActive = true },
             new CourseLecturer { Id = Guid.NewGuid(), CourseId = courseA.Id, LecturerUserId = lecA2.Id, AssignedByUserId = headA.Id, IsActive = true });
@@ -1189,6 +1292,8 @@ public class Pr4Mf03SampleSetsOverlapAndCurationTests
                     Title = "Inline Thiếu Model Answer",
                     Content = "Nội dung câu hỏi hợp lệ nhưng thiếu câu trả lời mẫu.",
                     SampleAnswer = null,
+                    CloId = cloA.Id,
+                    QuestionTypeId = qTypeA.Id,
                     Rubric = new RubricDraftDto("R-Valid", null, 10.00m, ValidCriteria())
                 }
             ]), CancellationToken.None);

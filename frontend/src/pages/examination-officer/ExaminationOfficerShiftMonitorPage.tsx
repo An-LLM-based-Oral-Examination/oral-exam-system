@@ -7,6 +7,8 @@ import {
   FileBarChart2,
   KeyRound,
   Laptop,
+  LoaderCircle,
+  LogOut,
   Play,
   Radio,
   RefreshCw,
@@ -38,12 +40,18 @@ import {
   type SuspendTicketTarget,
 } from '@/components/examination-officer/SuspendTicketDialog'
 import {
+  EmergencyExitChallengeDialog,
+  type EmergencyExitTarget,
+} from './EmergencyExitChallengeDialog'
+import {
   formatAntiCheatEventLabel,
   formatEoTimeRange,
   formatSeverityLabel,
+  formatSuspensionReason,
   getShiftStatusMeta,
   getTicketStatusMeta,
 } from '@/components/examination-officer/eoFormatters'
+import { extractMf04ErrorCode } from '@/lib/examPreparation'
 import { userMessage } from '@/lib/userMessage'
 
 const NON_UNLOCKABLE_TICKET_STATUSES = new Set([
@@ -54,8 +62,83 @@ const NON_UNLOCKABLE_TICKET_STATUSES = new Set([
 ])
 
 const NON_SUSPENDABLE_TICKET_STATUSES = new Set(['SUBMITTED', 'AI_GRADED', 'AUDITED', 'PUBLISHED'])
+const ACTIVE_SHIFT_EVIDENCE_SKIP_STATUSES = new Set(['scheduled', 'in_progress'])
 
 type SeatFilter = 'all' | 'in_progress' | 'flagged' | 'byod'
+type ExtendedAntiCheatLog = ExamAntiCheatLog & {
+  isLocked?: boolean
+  remainingStrikes?: number
+}
+type SeatWithLockFlag = ShiftAttendanceMonitor['seats'][number] & {
+  isLocked?: boolean
+}
+
+function isSeatHardLocked(seat: ShiftAttendanceMonitor['seats'][number]): boolean {
+  return (seat as SeatWithLockFlag).isLocked === true
+}
+
+function isLockTriggeringAlert(alert: ExamAntiCheatLog): boolean {
+  const extended = alert as ExtendedAntiCheatLog
+  if (extended.isLocked === true) return true
+  if (typeof extended.remainingStrikes === 'number' && extended.remainingStrikes === 0) {
+    return true
+  }
+  return alert.severity.trim().toUpperCase() === 'CRITICAL' && alert.violationCount >= 4
+}
+
+function isShiftDurationShorterError(error: unknown): boolean {
+  if (extractMf04ErrorCode(error) === 'SHIFT_DURATION_SHORTER_THAN_BLUEPRINT') {
+    return true
+  }
+  if (typeof error === 'object' && error !== null) {
+    const rec = error as Record<string, unknown>
+    const response =
+      typeof rec.response === 'object' && rec.response !== null
+        ? (rec.response as Record<string, unknown>)
+        : undefined
+    const data =
+      response && typeof response.data === 'object' && response.data !== null
+        ? (response.data as Record<string, unknown>)
+        : rec
+    const extensions =
+      typeof data.extensions === 'object' && data.extensions !== null
+        ? (data.extensions as Record<string, unknown>)
+        : undefined
+    const status =
+      typeof response?.status === 'number'
+        ? response.status
+        : typeof rec.status === 'number'
+          ? rec.status
+          : undefined
+    const haystack = [
+      data.detail,
+      data.type,
+      data.errorCode,
+      data.code,
+      extensions?.errorCode,
+      extensions?.code,
+    ]
+      .filter((value): value is string => typeof value === 'string' && value.trim().length > 0)
+      .join(' ')
+    return (
+      status === 422 &&
+      /SHIFT_DURATION_SHORTER_THAN_BLUEPRINT|shift-duration-shorter-than-blueprint|ngắn hơn thời lượng khung đề/i.test(
+        haystack,
+      )
+    )
+  }
+  return false
+}
+
+function formatScoreDisplay(value: number | null | undefined): string {
+  return typeof value === 'number' && Number.isFinite(value) ? value.toFixed(2) : '—'
+}
+
+function formatConfidencePercent(value: number | null | undefined): string {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return '—'
+  const percent = value <= 1 ? Math.round(value * 100) : Math.round(value)
+  return `${percent}%`
+}
 
 function formatDeviceShort(deviceId?: string | null) {
   if (!deviceId) return 'Chưa gắn thiết bị'
@@ -69,14 +152,42 @@ export function ExaminationOfficerShiftMonitorPage() {
   const [antiCheatLogs, setAntiCheatLogs] = useState<ExamAntiCheatLog[]>([])
   const [unlockTarget, setUnlockTarget] = useState<UnlockDeviceTarget | null>(null)
   const [suspendTarget, setSuspendTarget] = useState<SuspendTicketTarget | null>(null)
+  const [emergencyExitTarget, setEmergencyExitTarget] = useState<EmergencyExitTarget | null>(null)
   const [seatFilter, setSeatFilter] = useState<SeatFilter>('all')
   const [confirmShiftAction, setConfirmShiftAction] = useState<OfficialShiftStatusValue | null>(null)
   const [statusBusy, setStatusBusy] = useState(false)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const loadEpochRef = useRef(0)
+  const prevShiftIdRef = useRef(shiftId)
+  const activeShiftIdRef = useRef(shiftId)
+  const abortControllerRef = useRef<AbortController | null>(null)
+  const statusBusyRef = useRef(false)
+  const attendanceRefreshInFlightRef = useRef(false)
+
+  useEffect(() => {
+    activeShiftIdRef.current = shiftId
+  }, [shiftId])
+
+  const refreshAttendanceQuietly = useCallback(async (targetShiftId: string) => {
+    if (!targetShiftId || attendanceRefreshInFlightRef.current) return
+    attendanceRefreshInFlightRef.current = true
+    try {
+      const latest = await proctorService.getShiftAttendance(targetShiftId)
+      if (activeShiftIdRef.current === targetShiftId) {
+        setAttendance(latest)
+      }
+    } catch {
+      // Giữ trạng thái hiện tại; lần làm mới kế tiếp sẽ đồng bộ lại.
+    } finally {
+      attendanceRefreshInFlightRef.current = false
+    }
+  }, [])
 
   const load = useCallback(async () => {
+    abortControllerRef.current?.abort()
+    const controller = new AbortController()
+    abortControllerRef.current = controller
     const epoch = ++loadEpochRef.current
     if (!shiftId) {
       setLoading(false)
@@ -84,19 +195,43 @@ export function ExaminationOfficerShiftMonitorPage() {
     }
     setLoading(true)
     setError('')
-    const [attendanceResult, evidenceResult, antiCheatResult] = await Promise.allSettled([
+    const [attendanceResult, antiCheatResult] = await Promise.allSettled([
       proctorService.getShiftAttendance(shiftId),
-      officialExamService.getAuditEvidence(shiftId),
-      officialExamService.getAntiCheatLogs(shiftId),
+      officialExamService.getAntiCheatLogs(shiftId, undefined, controller.signal),
     ])
-    if (epoch !== loadEpochRef.current) return
-    if (attendanceResult.status === 'fulfilled') setAttendance(attendanceResult.value)
-    if (evidenceResult.status === 'fulfilled') setEvidence(evidenceResult.value)
-    if (antiCheatResult.status === 'fulfilled') setAntiCheatLogs(antiCheatResult.value)
+    if (epoch !== loadEpochRef.current || controller.signal.aborted) return
+
+    let normalizedStatus = ''
+    if (attendanceResult.status === 'fulfilled') {
+      setAttendance(attendanceResult.value)
+      normalizedStatus = (attendanceResult.value.shiftStatus ?? '').trim().toLowerCase()
+    }
+    if (antiCheatResult.status === 'fulfilled') {
+      setAntiCheatLogs(antiCheatResult.value)
+    }
+
+    const shouldSkipEvidence =
+      attendanceResult.status === 'fulfilled' &&
+      ACTIVE_SHIFT_EVIDENCE_SKIP_STATUSES.has(normalizedStatus)
+
+    let evidenceRejected = false
+    if (shouldSkipEvidence) {
+      setEvidence([])
+    } else {
+      try {
+        const evidenceItems = await officialExamService.getAuditEvidence(shiftId, controller.signal)
+        if (epoch !== loadEpochRef.current || controller.signal.aborted) return
+        setEvidence(evidenceItems)
+      } catch {
+        if (epoch !== loadEpochRef.current || controller.signal.aborted) return
+        evidenceRejected = true
+      }
+    }
+
     if (
       attendanceResult.status === 'rejected' &&
-      evidenceResult.status === 'rejected' &&
-      antiCheatResult.status === 'rejected'
+      antiCheatResult.status === 'rejected' &&
+      evidenceRejected
     ) {
       setError(userMessage(attendanceResult.reason, 'Không tải được dữ liệu giám sát.'))
     }
@@ -105,16 +240,35 @@ export function ExaminationOfficerShiftMonitorPage() {
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
+      if (prevShiftIdRef.current !== shiftId) {
+        prevShiftIdRef.current = shiftId
+        setAttendance(null)
+        setEvidence([])
+        setAntiCheatLogs([])
+        setUnlockTarget(null)
+        setSuspendTarget(null)
+        setEmergencyExitTarget(null)
+        setConfirmShiftAction(null)
+        setSeatFilter('all')
+        setError('')
+      }
       void load()
     }, 0)
     return () => {
       window.clearTimeout(timer)
       loadEpochRef.current += 1
+      abortControllerRef.current?.abort()
     }
-  }, [load])
+  }, [load, shiftId])
 
   const antiCheatHub = useAntiCheatHub(shiftId || null, {
     enabled: Boolean(shiftId),
+    onAlert: (alert) => {
+      const currentShiftId = activeShiftIdRef.current
+      if (currentShiftId && isLockTriggeringAlert(alert)) {
+        void refreshAttendanceQuietly(currentShiftId)
+      }
+    },
     onFallbackSync: (logs) => {
       if (logs.length > 0) setAntiCheatLogs(logs)
     },
@@ -166,10 +320,32 @@ export function ExaminationOfficerShiftMonitorPage() {
   const shiftStatusMeta = getShiftStatusMeta(attendance?.shiftStatus)
   const canSuspendTickets = typeof proctorService.suspendTicket === 'function'
   const canUpdateShiftStatus = typeof officialExamService.updateShiftStatus === 'function'
+  const assignedTicketsCount = attendance?.assignedTicketsCount ?? 0
+  const occupiedSeatsWithoutExamSetCount = useMemo(
+    () => seats.filter((seat) => seat.isOccupied && !seat.setCode?.trim()).length,
+    [seats],
+  )
+  const startShiftDisabledReason = !attendance
+    ? 'Đang tải dữ liệu ca thi.'
+    : assignedTicketsCount === 0
+      ? 'Ca thi chưa có thí sinh nào được phân bổ vé. Vui lòng phân bổ thí sinh ở Bước 4 trước khi bắt đầu ca.'
+      : occupiedSeatsWithoutExamSetCount > 0
+        ? `Còn ${occupiedSeatsWithoutExamSetCount} thí sinh chưa được phát bộ đề. Vui lòng phát bộ đề ở Bước 4 trước khi bắt đầu ca.`
+        : undefined
 
   const executeShiftStatusChange = async () => {
-    if (!confirmShiftAction || !shiftId || statusBusy || !canUpdateShiftStatus) return
+    if (
+      !confirmShiftAction ||
+      !shiftId ||
+      statusBusyRef.current ||
+      statusBusy ||
+      !canUpdateShiftStatus
+    ) {
+      return
+    }
+    statusBusyRef.current = true
     setStatusBusy(true)
+    setError('')
     try {
       await officialExamService.updateShiftStatus(shiftId, confirmShiftAction)
       toast.success(
@@ -180,9 +356,14 @@ export function ExaminationOfficerShiftMonitorPage() {
       setConfirmShiftAction(null)
       await load()
     } catch (statusError) {
-      toast.error(userMessage(statusError, 'Không thể chuyển trạng thái ca thi.'))
+      const message = isShiftDurationShorterError(statusError)
+        ? 'Thời lượng ca thi đang ngắn hơn thời lượng tối thiểu của Khung đề thi thật. Vui lòng quay lại Bước 2 · Tạo Ca ở chi tiết đợt thi để tăng khung giờ ca thi trước khi bắt đầu ca.'
+        : userMessage(statusError, 'Không thể chuyển trạng thái ca thi.')
+      setError(message)
+      toast.error(message)
       setConfirmShiftAction(null)
     } finally {
+      statusBusyRef.current = false
       setStatusBusy(false)
     }
   }
@@ -237,7 +418,8 @@ export function ExaminationOfficerShiftMonitorPage() {
             <button
               type="button"
               onClick={() => setConfirmShiftAction('in_progress')}
-              disabled={statusBusy}
+              disabled={statusBusy || Boolean(startShiftDisabledReason)}
+              title={startShiftDisabledReason}
               className={ds.primaryButton}
             >
               <Play className="size-4" /> Bắt đầu ca thi
@@ -329,18 +511,32 @@ export function ExaminationOfficerShiftMonitorPage() {
             )
             const statusUpper = (seat.status || 'SCHEDULED').toUpperCase()
             const ticketStatusMeta = getTicketStatusMeta(seat.status)
+            const isShiftActive = normalizedShiftStatus === 'in_progress'
+            const seatHardLocked = isSeatHardLocked(seat)
             const canUnlock = Boolean(
-              seat.ticketId &&
+              isShiftActive &&
+                seat.ticketId &&
                 seat.deviceId &&
                 !seat.isSuspended &&
+                !seatHardLocked &&
                 !NON_UNLOCKABLE_TICKET_STATUSES.has(statusUpper),
             )
             const canSuspend = Boolean(
-              canSuspendTickets &&
+              isShiftActive &&
+                canSuspendTickets &&
                 seat.ticketId &&
                 !seat.isSuspended &&
+                !seatHardLocked &&
                 !NON_SUSPENDABLE_TICKET_STATUSES.has(statusUpper),
             )
+            const canIssueEmergencyExit = Boolean(
+              isShiftActive &&
+                seat.ticketId &&
+                seat.deviceId &&
+                !seatHardLocked &&
+                !NON_UNLOCKABLE_TICKET_STATUSES.has(statusUpper),
+            )
+            const formattedSuspensionReason = formatSuspensionReason(seat.suspensionReason)
 
             return (
               <article
@@ -376,8 +572,11 @@ export function ExaminationOfficerShiftMonitorPage() {
                   <p className="mt-0.5 truncate text-xs font-medium text-[#1E3A5F]">
                     {seat.fullName || '—'}
                   </p>
-                  <p className="mt-1 truncate text-[11px] font-semibold text-[#1C4D8D]">
-                    Bộ đề: {seat.setCode || '—'}
+                  <p
+                    className="mt-1 truncate text-[11px] font-semibold text-[#1C4D8D]"
+                    title={seat.examCode ?? undefined}
+                  >
+                    Mã đề: {seat.examCode || '—'}
                   </p>
                   <p
                     className="mt-1 flex items-center gap-1 truncate font-mono text-[11px] font-medium text-[#1E3A5F]"
@@ -386,17 +585,17 @@ export function ExaminationOfficerShiftMonitorPage() {
                     <Laptop className="size-3 shrink-0" />
                     {formatDeviceShort(seat.deviceId)}
                   </p>
-                  {seat.isSuspended && seat.suspensionReason ? (
+                  {seat.isSuspended && formattedSuspensionReason ? (
                     <p
                       className="mt-1.5 line-clamp-2 rounded-lg bg-[#fdecec] px-2 py-1 text-[11px] font-medium text-[#a43d4b]"
-                      title={seat.suspensionReason}
+                      title={formattedSuspensionReason}
                     >
-                      {seat.suspensionReason}
+                      {formattedSuspensionReason}
                     </p>
                   ) : null}
                 </div>
 
-                {canUnlock || canSuspend ? (
+                {canUnlock || canIssueEmergencyExit || canSuspend ? (
                   <div className="mt-2.5 flex flex-col gap-1.5">
                     {canUnlock ? (
                       <button
@@ -414,6 +613,23 @@ export function ExaminationOfficerShiftMonitorPage() {
                         className="inline-flex w-full items-center justify-center gap-1 rounded-lg border border-[#7290B0] bg-white px-2 py-1 text-[11px] font-bold text-[#1C4D8D] transition hover:border-[#1C4D8D] hover:bg-[#e9f4fc]"
                       >
                         <KeyRound className="size-3" /> Mở khóa máy
+                      </button>
+                    ) : null}
+                    {canIssueEmergencyExit ? (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setEmergencyExitTarget({
+                            ticketId: seat.ticketId!,
+                            studentCode: seat.studentCode || seat.studentId || 'Thí sinh',
+                            fullName: seat.fullName,
+                            seatNumber: seat.seatNumber,
+                            deviceId: seat.deviceId,
+                          })
+                        }
+                        className="inline-flex w-full items-center justify-center gap-1 rounded-lg border border-[#d69e2e] bg-white px-2 py-1 text-[11px] font-bold text-[#946200] transition hover:border-[#b7791f] hover:bg-[#fff8e7]"
+                      >
+                        <LogOut className="size-3" /> Cấp mã thoát khẩn cấp
                       </button>
                     ) : null}
                     {canSuspend ? (
@@ -438,7 +654,12 @@ export function ExaminationOfficerShiftMonitorPage() {
               </article>
             )
           })}
-          {!loading && filteredSeats.length === 0 ? (
+          {loading && filteredSeats.length === 0 ? (
+            <div className="col-span-full flex items-center justify-center gap-2 py-8 text-sm font-semibold text-[#1E3A5F]">
+              <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />
+              Đang tải sơ đồ ghế phòng thi…
+            </div>
+          ) : !loading && filteredSeats.length === 0 ? (
             <div className="col-span-full">
               <EmptyState
                 compact
@@ -512,7 +733,12 @@ export function ExaminationOfficerShiftMonitorPage() {
             </tbody>
           </table>
         </div>
-        {!loading && mergedLogs.length === 0 ? (
+        {loading && mergedLogs.length === 0 ? (
+          <div className="flex items-center justify-center gap-2 p-6 text-sm font-semibold text-[#1E3A5F]">
+            <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />
+            Đang tải nhật ký cảnh báo quy chế…
+          </div>
+        ) : !loading && mergedLogs.length === 0 ? (
           <div className="p-5">
             <EmptyState
               compact
@@ -543,41 +769,56 @@ export function ExaminationOfficerShiftMonitorPage() {
               </tr>
             </thead>
             <tbody className="divide-y divide-[#CBD8E6]">
-              {evidence.map((item) => (
-                <tr key={`${item.ticketId}-${item.questionId ?? 'summary'}`}>
-                  <td className="px-5 py-3 font-semibold text-[#0F2854]">
-                    {item.studentCode} · {item.fullName}
-                  </td>
-                  <td className="px-5 py-3 font-medium text-[#1E3A5F]">#{item.seatNumber}</td>
-                  <td className="px-5 py-3 font-medium text-[#1E3A5F]">{item.aiScore ?? '—'}</td>
-                  <td className="px-5 py-3 font-medium text-[#1E3A5F]">
-                    {item.confidenceScore ?? '—'}
-                  </td>
-                  <td className="px-5 py-3">
-                    {item.isSuspicious ? (
-                      <span className={ds.dangerChip}>Nghi ngờ</span>
-                    ) : (
-                      <span className={ds.successChip}>Bình thường</span>
-                    )}
-                  </td>
-                </tr>
-              ))}
+              {evidence.map((item) => {
+                const displayedAiScore = item.ticketTotalAiScore ?? item.aiScore
+                return (
+                  <tr key={`${item.ticketId}-${item.questionId ?? 'summary'}`}>
+                    <td className="px-5 py-3 font-semibold text-[#0F2854]">
+                      {item.studentCode} · {item.fullName}
+                    </td>
+                    <td className="px-5 py-3 font-medium text-[#1E3A5F]">#{item.seatNumber}</td>
+                    <td className="px-5 py-3 font-mono font-medium text-[#1E3A5F] tabular-nums">
+                      {formatScoreDisplay(displayedAiScore)}
+                    </td>
+                    <td className="px-5 py-3 font-mono font-medium text-[#1E3A5F] tabular-nums">
+                      {formatConfidencePercent(item.confidenceScore)}
+                    </td>
+                    <td className="px-5 py-3">
+                      {item.isSuspicious ? (
+                        <span className={ds.dangerChip}>Nghi ngờ</span>
+                      ) : (
+                        <span className={ds.successChip}>Bình thường</span>
+                      )}
+                    </td>
+                  </tr>
+                )
+              })}
             </tbody>
           </table>
         </div>
-        {!loading && evidence.length === 0 ? (
+        {loading && evidence.length === 0 ? (
+          <div className="flex items-center justify-center gap-2 p-6 text-sm font-semibold text-[#1E3A5F]">
+            <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />
+            Đang tải kết quả chấm &amp; hậu kiểm…
+          </div>
+        ) : !loading && evidence.length === 0 ? (
           <div className="p-5">
             <EmptyState
               compact
               icon={FileBarChart2}
               title="Chưa có dữ liệu hậu kiểm"
-              description="Chưa có kết quả chấm bài cho ca thi này."
+              description={
+                ACTIVE_SHIFT_EVIDENCE_SKIP_STATUSES.has(normalizedShiftStatus)
+                  ? 'Kết quả chấm và hậu kiểm sẽ được tải sau khi ca thi kết thúc.'
+                  : 'Chưa có kết quả chấm bài cho ca thi này.'
+              }
             />
           </div>
         ) : null}
       </section>
 
       <UnlockDeviceDialog
+        key={unlockTarget?.ticketId ?? 'unlock-closed'}
         open={Boolean(unlockTarget)}
         target={unlockTarget}
         onClose={() => setUnlockTarget(null)}
@@ -585,10 +826,18 @@ export function ExaminationOfficerShiftMonitorPage() {
       />
 
       <SuspendTicketDialog
+        key={suspendTarget?.ticketId ?? 'suspend-closed'}
         open={Boolean(suspendTarget)}
         target={suspendTarget}
         onClose={() => setSuspendTarget(null)}
         onSuspended={() => void load()}
+      />
+
+      <EmergencyExitChallengeDialog
+        key={emergencyExitTarget?.ticketId ?? 'emergency-exit-closed'}
+        open={Boolean(emergencyExitTarget)}
+        target={emergencyExitTarget}
+        onClose={() => setEmergencyExitTarget(null)}
       />
 
       {confirmShiftAction ? (

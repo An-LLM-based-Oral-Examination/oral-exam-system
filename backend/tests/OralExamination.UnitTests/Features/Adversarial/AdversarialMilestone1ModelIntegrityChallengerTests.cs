@@ -152,7 +152,7 @@ public class AdversarialMilestone1ModelIntegrityChallengerTests
         checkConstraint!.Sql.Should().Be("exam_input_mode IN ('VoiceOnly', 'VoiceWithTranscriptEdit')");
     }
 
-    [Fact(DisplayName = "ADV-M1-05: EF Core Code-First OfficialExamSession entity phải chứa đúng định nghĩa exam_input_mode, CHECK constraint và có ít nhất một migration baseline")]
+    [Fact(DisplayName = "ADV-M1-05: EF Core Code-First ExamStructureSlot entity (v3) phải chứa đúng định nghĩa input_mode, CHECK constraint ck_exam_structure_slots_input_mode, gỡ exam_input_mode khỏi OfficialExamSession và có ít nhất một migration baseline")]
     public void DbContext_OfficialExamSession_Must_Contain_Correct_ExamInputMode_Definition_And_Constraint()
     {
         using var context = CreateDbContext();
@@ -160,17 +160,22 @@ public class AdversarialMilestone1ModelIntegrityChallengerTests
 
         var sessionType = model.FindEntityType(typeof(OfficialExamSession));
         sessionType.Should().NotBeNull("Thực thể OfficialExamSession phải tồn tại trong DbContext Model");
+        sessionType!.FindProperty("ExamInputMode").Should().BeNull(
+            "MF-04 v3 đã chuyển cấu hình phương thức nhập bài thi từ OfficialExamSession về từng ExamStructureSlot");
 
-        var prop = sessionType!.FindProperty(nameof(OfficialExamSession.ExamInputMode));
-        prop.Should().NotBeNull("Thuộc tính ExamInputMode phải tồn tại trong entity OfficialExamSession");
-        prop!.GetColumnName().Should().Be("exam_input_mode");
+        var slotType = model.FindEntityType(typeof(ExamStructureSlot));
+        slotType.Should().NotBeNull("Thực thể ExamStructureSlot phải tồn tại trong DbContext Model");
+
+        var prop = slotType!.FindProperty(nameof(ExamStructureSlot.InputMode));
+        prop.Should().NotBeNull("Thuộc tính InputMode phải tồn tại trong entity ExamStructureSlot");
+        prop!.GetColumnName().Should().Be("input_mode");
         prop!.GetMaxLength().Should().Be(30);
         prop!.GetDefaultValue().Should().Be("VoiceWithTranscriptEdit");
         prop!.IsNullable.Should().BeFalse();
 
-        var checkConstraint = sessionType.GetCheckConstraints().FirstOrDefault(c => c.Name == "ck_official_sessions_input_mode");
-        checkConstraint.Should().NotBeNull("Bảng official_exam_sessions phải có CHECK constraint ck_official_sessions_input_mode");
-        checkConstraint!.Sql.Should().Be("exam_input_mode IN ('VoiceOnly', 'VoiceWithTranscriptEdit')");
+        var checkConstraint = slotType.GetCheckConstraints().FirstOrDefault(c => c.Name == "ck_exam_structure_slots_input_mode");
+        checkConstraint.Should().NotBeNull("Bảng exam_structure_slots phải có CHECK constraint ck_exam_structure_slots_input_mode");
+        checkConstraint!.Sql.Should().Be("input_mode IN ('VoiceOnly', 'VoiceWithTranscriptEdit')");
 
         // Workflow team: local có thể xóa/tạo lại baseline (InitialDB/...).
         // CI chỉ yêu cầu có migration áp dụng schema, không khóa tên file cố định.

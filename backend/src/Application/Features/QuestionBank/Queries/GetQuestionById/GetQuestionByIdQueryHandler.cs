@@ -40,21 +40,26 @@ public sealed class GetQuestionByIdQueryHandler : IRequestHandler<GetQuestionByI
             .Include(q => q.Clo)
             .Include(q => q.Rubric)
                 .ThenInclude(r => r.Criteria)
+            .Include(q => q.Items)
             .Include(q => q.SubmittedByUser)
             .Include(q => q.ApprovedByUser)
             .AsSplitQuery()
             .FirstOrDefaultAsync(q => q.Id == request.Id && !q.IsDeleted && !q.IsPaperCopy && allowedCourseIds.Contains(q.CourseId), cancellationToken);
 
-        var practiceQuestion = await _context.PracticeQuestions
-            .AsNoTracking()
-            .Include(q => q.Course)
-            .Include(q => q.Clo)
-            .Include(q => q.Rubric)
-                .ThenInclude(r => r.Criteria)
-            .Include(q => q.SubmittedByUser)
-            .Include(q => q.ApprovedByUser)
-            .AsSplitQuery()
-            .FirstOrDefaultAsync(q => q.Id == request.Id && !q.IsDeleted && allowedCourseIds.Contains(q.CourseId), cancellationToken);
+        PracticeQuestion? practiceQuestion = null;
+        if (question is null)
+        {
+            practiceQuestion = await _context.PracticeQuestions
+                .AsNoTracking()
+                .Include(q => q.Course)
+                .Include(q => q.Clo)
+                .Include(q => q.Rubric)
+                    .ThenInclude(r => r.Criteria)
+                .Include(q => q.SubmittedByUser)
+                .Include(q => q.ApprovedByUser)
+                .AsSplitQuery()
+                .FirstOrDefaultAsync(q => q.Id == request.Id && !q.IsDeleted && allowedCourseIds.Contains(q.CourseId), cancellationToken);
+        }
 
         if (question != null)
         {
@@ -91,8 +96,21 @@ public sealed class GetQuestionByIdQueryHandler : IRequestHandler<GetQuestionByI
                 }
             }
 
+            var questionTypeMeta = question.QuestionTypeId == Guid.Empty
+                ? null
+                : await _context.CourseQuestionTypes
+                    .AsNoTracking()
+                    .Where(qt => qt.Id == question.QuestionTypeId)
+                    .Select(qt => new { qt.Name, qt.ArchetypeCode })
+                    .FirstOrDefaultAsync(cancellationToken);
+
             return Result<QuestionDetailDto>.Success(
-                MapExamQuestionToDetailDto(question, "exam", maskAuthor: isLecturer && !isOwnQuestion));
+                MapExamQuestionToDetailDto(
+                    question,
+                    "exam",
+                    maskAuthor: isLecturer && !isOwnQuestion,
+                    questionTypeMeta?.Name,
+                    questionTypeMeta?.ArchetypeCode));
         }
 
         if (practiceQuestion != null)
@@ -112,10 +130,26 @@ public sealed class GetQuestionByIdQueryHandler : IRequestHandler<GetQuestionByI
         return Result<QuestionDetailDto>.Failure("Không tìm thấy câu hỏi với mã tương ứng.");
     }
 
-    private static QuestionDetailDto MapExamQuestionToDetailDto(ExamQuestion question, string usageScope, bool maskAuthor)
+    private static QuestionDetailDto MapExamQuestionToDetailDto(
+        ExamQuestion question,
+        string usageScope,
+        bool maskAuthor,
+        string? questionTypeName,
+        string? archetypeCode)
     {
         var keyPoints = ParseKeyPoints(question.KeyPoints);
         var rubricDto = MapRubricDto(question.Rubric);
+        var itemDtos = (question.Items ?? [])
+            .OrderBy(i => i.OrderIndex)
+            .Select(i => new ExamQuestionItemDto(
+                i.Id,
+                i.OrderIndex,
+                i.PromptText,
+                i.ExpectedAnswer,
+                i.ScoringNotes,
+                i.InternalWeight,
+                i.PromptTtsAudioKey))
+            .ToList();
 
         return new QuestionDetailDto(
             question.Id,
@@ -144,7 +178,15 @@ public sealed class GetQuestionByIdQueryHandler : IRequestHandler<GetQuestionByI
             question.Clo?.CloCode,
             question.StructureId,
             usageScope,
-            question.ApprovedAt
+            question.ApprovedAt,
+            question.QuestionTypeId,
+            questionTypeName ?? question.QuestionType?.Name,
+            ArchetypeCode: archetypeCode ?? question.QuestionType?.ArchetypeCode ?? QuestionArchetype.OralStandard,
+            AudioObjectKey: question.AudioObjectKey,
+            HasAudio: !string.IsNullOrWhiteSpace(question.AudioObjectKey),
+            AuthoringConfigJson: question.AuthoringConfigJson,
+            ItemCount: itemDtos.Count,
+            Items: itemDtos
         );
     }
 
@@ -180,7 +222,13 @@ public sealed class GetQuestionByIdQueryHandler : IRequestHandler<GetQuestionByI
             question.Clo?.CloCode,
             null,
             usageScope,
-            question.ApprovedAt
+            question.ApprovedAt,
+            ArchetypeCode: QuestionArchetype.OralStandard,
+            AudioObjectKey: null,
+            HasAudio: false,
+            AuthoringConfigJson: null,
+            ItemCount: 0,
+            Items: []
         );
     }
 

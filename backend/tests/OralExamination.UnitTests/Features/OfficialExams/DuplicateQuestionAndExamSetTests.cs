@@ -27,10 +27,14 @@ public class DuplicateQuestionAndExamSetTests
         s.Source.IsActive = true; s.Source.ApprovalStatus = ApprovalStatus.Approved;
         var open = await s.Create("OPEN");
         var own = await s.Create("OWN");
+        var otherSession = new OfficialExamSession { CourseId = s.Course.Id, SemesterId = s.Session.SemesterId, Title = "Other Session", ExamDate = new(2026, 12, 21) };
+        var otherAssignment = new ExamAuthoringAssignment { CourseId = s.Course.Id, SessionId = otherSession.Id, StructureId = s.StructureId, LecturerId = s.Author.Id, AssignedBy = s.Head.Id, SetCount = 1, Deadline = DateTime.UtcNow.AddDays(5) };
+        s.Db.OfficialExamSessions.Add(otherSession);
+        s.Db.ExamAuthoringAssignments.Add(otherAssignment);
         ExamSet Add(string code, ExamQuestion? target = null) {
             var q = target ?? s.Source;
             var set = new ExamSet { SetCode = code, CourseId = s.Course.Id, StructureId = s.StructureId,
-                SessionId = s.Session.Id, CreatedBy = s.Author.Id, Status = ExamSetStatus.Draft };
+                AssignmentId = s.AssignmentId, CreatedBy = s.Author.Id, Status = ExamSetStatus.Draft };
             set.ExamSetQuestions.Add(new() { ExamSetId = set.Id, ExamSet = set, ExamQuestionId = q.Id,
                 ExamQuestion = q, SourceQuestionId = q.Id, OrderIndex = 1 });
             s.Db.ExamSets.Add(set); return set;
@@ -39,9 +43,11 @@ public class DuplicateQuestionAndExamSetTests
         var sampleOnly = await s.Db.ExamQuestions.SingleAsync(x => x.Id == sampleOnlyId);
         sampleOnly.IsActive = true; sampleOnly.ApprovalStatus = ApprovalStatus.Approved;
         Add("FOREIGN").CreatedBy = Guid.NewGuid();
-        Add("OTHER-SESSION").SessionId = Guid.NewGuid();
+        Add("OTHER-SESSION").AssignmentId = otherAssignment.Id;
         Add("INACTIVE").IsActive = false;
-        Add("SAMPLE", sampleOnly).IsSampleSet = true;
+        var sampleSet = Add("SAMPLE", sampleOnly);
+        sampleSet.AssignmentId = null;
+        sampleSet.IsSampleSet = true;
         Add("REJECTED").Status = ExamSetStatus.Rejected;
         await s.Db.SaveChangesAsync();
         var query = new OralExamination.Application.Features.OfficialExams.Queries.GetAvailableExamSetQuestions.GetAvailableExamSetQuestionsQueryHandler(s.Db);
@@ -148,7 +154,7 @@ public class DuplicateQuestionAndExamSetTests
         var mixed = await new ExamPaperAnalysisQueryHandler(s.Db).Handle(new(s.Session.Id, s.Head.Id, s.Head.Role, "capacity",
             new("Preview", 3, 30, 1, 1, 1, [s.Clo.Id], 30)), default);
         ((ExamCapacityReport)mixed.Value).AdditionalQuestionsRequired.Should().Be(11);
-        (await s.Db.ExamPreparations.SingleAsync()).ReusePercent.Should().Be(30);
+        (await s.Db.OfficialExamSessions.SingleAsync(x => x.Id == s.Session.Id)).ReusePercent.Should().Be(30);
     }
 
     [Fact]
@@ -181,12 +187,12 @@ public class DuplicateQuestionAndExamSetTests
         var reduction = await s.Workflow.Handle(new(s.Session.Id, s.Head.Id, s.Head.Role, PreparationAction.Configure,
             Blueprint: new("New", 1, 30, 0, 1, 0, [s.Clo.Id], 10)), default);
         reduction.IsSuccess.Should().BeFalse();
-        (await s.Db.ExamPreparations.SingleAsync()).ReusePercent.Should().Be(30);
+        (await s.Db.OfficialExamSessions.SingleAsync(x => x.Id == s.Session.Id)).ReusePercent.Should().Be(30);
         var original = s.Session.ExamStructureId;
         var updated = await s.Workflow.Handle(new(s.Session.Id, s.Head.Id, s.Head.Role, PreparationAction.UpdateReuse, ReusePercent: 40), default);
         updated.IsSuccess.Should().BeTrue(updated.Error);
         s.Session.ExamStructureId.Should().Be(original);
-        (await s.Db.ExamPreparations.SingleAsync()).ReusePercent.Should().Be(40);
+        (await s.Db.OfficialExamSessions.SingleAsync(x => x.Id == s.Session.Id)).ReusePercent.Should().Be(40);
     }
 
     private sealed class Scenario : IAsyncDisposable
@@ -198,6 +204,7 @@ public class DuplicateQuestionAndExamSetTests
         public Course Course { get; private set; } = null!;
         public OfficialExamSession Session { get; private set; } = null!;
         public CourseClo Clo { get; private set; } = null!;
+        public CourseQuestionType QuestionType { get; private set; } = null!;
         public ExamQuestion Source { get; private set; } = null!;
         public Guid StructureId { get; private set; }
         public Guid AssignmentId { get; private set; }
@@ -211,13 +218,26 @@ public class DuplicateQuestionAndExamSetTests
             Db.Courses.Add(Course);
             Clo = new CourseClo { CourseId = Course.Id, CloCode = "CLO1", Description = "Analyze services", BloomLevel = "Analyze" };
             Db.CourseClos.Add(Clo);
+            QuestionType = new CourseQuestionType { CourseId = Course.Id, Code = "ORAL", Name = "Vấn đáp chuẩn", IsActive = true, CreatedBy = Head.Id };
+            Db.CourseQuestionTypes.Add(QuestionType);
             Db.CourseLecturers.Add(new CourseLecturer { CourseId = Course.Id, SemesterId = semester.Id, LecturerUserId = Author.Id, AssignedByUserId = Head.Id });
             Session = new OfficialExamSession { CourseId = Course.Id, SemesterId = semester.Id, Title = "Final", ExamDate = new(2026,12,20) };
             Db.OfficialExamSessions.Add(Session);
+            Db.RealExamSessionShifts.Add(new RealExamSessionShift
+            {
+                SessionId = Session.Id,
+                ShiftName = "Ca 1",
+                RoomLab = "Lab 201",
+                StartTime = DateTime.UtcNow.AddDays(10),
+                EndTime = DateTime.UtcNow.AddDays(10).AddHours(2),
+                ProctorUserId = Officer.Id,
+                MaxSeats = 24,
+                Status = ExamShiftWindow.Scheduled
+            });
             var rubric = new Rubric { CourseId = Course.Id, Name = "Rubric", Description = "Complete grading", Criteria = [
                 new RubricCriterion { CriterionName = "Concept", Description = "Explain the concept", MaxScore = 6, Weight = .6m },
                 new RubricCriterion { CriterionName = "Example", Description = "Give examples", MaxScore = 4, Weight = .4m, OrderIndex = 2 }] };
-            Source = new ExamQuestion { CourseId = Course.Id, CloId = Clo.Id, Title = "Question", Content = "Explain dependency injection",
+            Source = new ExamQuestion { CourseId = Course.Id, CloId = Clo.Id, QuestionTypeId = QuestionType.Id, Title = "Question", Content = "Explain dependency injection",
                 SampleAnswer = "A complete model answer with practical examples and a clear explanation.", Rubric = rubric, RubricId = rubric.Id,
                 Difficulty = "medium", BloomLevel = "Apply", SubmittedBy = Author.Id, IsActive = false };
             Db.ExamQuestions.Add(Source);
@@ -240,7 +260,7 @@ public class DuplicateQuestionAndExamSetTests
         public Task<OralExamination.Application.Common.Models.Result> Submit(ExamSet s) => new SubmitExamSetForReviewCommandHandler(Db).Handle(new(s.Id, Author.Id, Author.Role), default);
         public async Task<Guid> NewSource()
         {
-            var q = new ExamQuestion { CourseId = Source.CourseId, CloId = Source.CloId, Title = "Another question", Content = "Explain service lifetimes",
+            var q = new ExamQuestion { CourseId = Source.CourseId, CloId = Source.CloId, QuestionTypeId = Source.QuestionTypeId, Title = "Another question", Content = "Explain service lifetimes",
                 SampleAnswer = Source.SampleAnswer, RubricId = Source.RubricId, Difficulty = Source.Difficulty, BloomLevel = Source.BloomLevel,
                 SubmittedBy = Author.Id, IsActive = false };
             Db.ExamQuestions.Add(q); await Db.SaveChangesAsync(); return q.Id;
@@ -283,7 +303,8 @@ public class DuplicateQuestionAndExamSetTests
     {
         await using var s = new Scenario(); await s.Initialize(2);
         var one = await s.Create(); var two = await s.Create("SET02", [await s.NewSource()]);
-        one.SessionId.Should().Be(s.Session.Id);
+        one.AssignmentId.Should().Be(s.AssignmentId);
+        (await s.Db.ExamAuthoringAssignments.AsNoTracking().SingleAsync(x => x.Id == one.AssignmentId)).SessionId.Should().Be(s.Session.Id);
         one.ExamSetQuestions.Single().ExamQuestionId.Should().NotBe(s.Source.Id);
         (await s.Submit(one)).IsSuccess.Should().BeTrue();
         (await s.Workflow.Handle(new(one.Id, s.Head.Id, s.Head.Role, PreparationAction.RequestChanges, Review: new("Clarify the answer")), default)).IsSuccess.Should().BeTrue();
@@ -291,16 +312,26 @@ public class DuplicateQuestionAndExamSetTests
         (await s.Workflow.Handle(new(one.Id, s.Author.Id, s.Author.Role, PreparationAction.SaveDraft, Draft: new([s.Source.Id])), default)).IsSuccess.Should().BeTrue();
         one.Status.Should().Be(ExamSetStatus.Draft); one.ReviewNotes.Should().BeNull();
         await s.Approve(one);
-        var insufficient = await s.Workflow.Handle(new(s.Session.Id, s.Head.Id, s.Head.Role, PreparationAction.HandOver, Delivery: new([one.Id])), default);
-        insufficient.IsSuccess.Should().BeFalse(); one.Status.Should().Be(ExamSetStatus.Official);
+        // v3: bàn giao theo từng đợt (incremental) từ Ngân hàng môn, giữ ExamSet.Status == OFFICIAL và chặn bàn giao trùng trong cùng học kỳ
+        var firstHandOver = await s.Workflow.Handle(new(s.Session.Id, s.Head.Id, s.Head.Role, PreparationAction.HandOver, Delivery: new([one.Id])), default);
+        firstHandOver.IsSuccess.Should().BeTrue(firstHandOver.Error);
+        one.Status.Should().Be(ExamSetStatus.Official);
+        var duplicateHandOver = await s.Workflow.Handle(new(s.Session.Id, s.Head.Id, s.Head.Role, PreparationAction.HandOver, Delivery: new([one.Id])), default);
+        duplicateHandOver.IsSuccess.Should().BeFalse();
+        duplicateHandOver.Error.Should().Contain("EXAM_SET_ALREADY_USED_IN_SEMESTER");
         await s.Approve(two);
-        (await s.Workflow.Handle(new(s.Session.Id, s.Head.Id, s.Head.Role, PreparationAction.HandOver, Delivery: new([one.Id, two.Id])), default)).IsSuccess.Should().BeTrue();
-        one.Status.Should().Be(ExamSetStatus.HandedOver); two.Status.Should().Be(ExamSetStatus.HandedOver);
-        (await s.Db.ExamPreparations.SingleAsync()).HandedOverAt.Should().NotBeNull();
-        var events = await s.Db.ExamSetRevisions.Where(x => x.ExamSetId == one.Id).OrderBy(x => x.Sequence).ToListAsync();
-        events.Select(x => x.Action).Should().ContainInOrder("CREATED", "SUBMITTED_FOR_REVIEW", "NEEDS_REVISION", "DRAFT_SAVED", "SUBMITTED_FOR_REVIEW", "OFFICIAL", "HANDED_OVER");
-        events.Should().Contain(x => x.Notes == "Clarify the answer");
-        events.Last().Snapshot.Should().Contain("Complete grading").And.Contain("Explain the concept");
+        (await s.Workflow.Handle(new(s.Session.Id, s.Head.Id, s.Head.Role, PreparationAction.HandOver, Delivery: new([two.Id])), default)).IsSuccess.Should().BeTrue();
+        one.Status.Should().Be(ExamSetStatus.Official); two.Status.Should().Be(ExamSetStatus.Official);
+        (await s.Db.OfficialExamSessionSets.CountAsync(x => x.SessionId == s.Session.Id && x.RevokedAt == null)).Should().Be(2);
+        (await s.Db.OfficialExamSessions.SingleAsync(x => x.Id == s.Session.Id)).HandedOverAt.Should().NotBeNull();
+        var events = (await s.Db.AuditLogs.AsNoTracking().Where(x => x.EntityName == "ExamSet" && x.EntityId == one.Id).ToListAsync())
+            .OrderBy(x => System.Text.Json.JsonDocument.Parse(x.NewValues!).RootElement.GetProperty("Sequence").GetInt32())
+            .ToList();
+        events.Select(x => x.Action).Should().ContainInOrder(
+            "EXAM_SET_CREATED", "EXAM_SET_SUBMITTED_FOR_REVIEW", "EXAM_SET_NEEDS_REVISION",
+            "EXAM_SET_DRAFT_SAVED", "EXAM_SET_SUBMITTED_FOR_REVIEW", "EXAM_SET_OFFICIAL", "EXAM_SET_HANDED_OVER");
+        events.Should().Contain(x => x.NewValues != null && x.NewValues.Contains("Clarify the answer"));
+        events.Last().NewValues.Should().Contain("BANK-").And.Contain("Blueprint").And.Contain("Question");
     }
 
     [Fact]
@@ -373,7 +404,11 @@ public class DuplicateQuestionAndExamSetTests
         (await new GetExamPreparationQueryHandler(s.Db).Handle(new(null, foreign.Id, foreign.Role, set.Id), default)).IsSuccess.Should().BeFalse();
         await s.Create("SET02");
         (await new CreateExamSetCommandHandler(s.Db).Handle(new(s.StructureId, s.Course.Id, s.Session.Id, "SET03", [], s.Author.Id, s.Author.Role, s.AssignmentId), default)).IsSuccess.Should().BeTrue();
-        (await new CreateExamSetCommandHandler(s.Db).Handle(new(s.StructureId, s.Course.Id, null, "SET04", [], s.Author.Id, s.Author.Role), default)).IsSuccess.Should().BeFalse();
+        (await new CreateExamSetCommandHandler(s.Db).Handle(new(s.StructureId, s.Course.Id, s.Session.Id, "SET04-BAD", [], s.Author.Id, s.Author.Role, Guid.NewGuid()), default)).IsSuccess.Should().BeFalse();
+        // v3: GV được phép soạn bộ đề chủ động (AssignmentId == null) theo Khung đề OFFICIAL đang hoạt động
+        var proactive = await new CreateExamSetCommandHandler(s.Db).Handle(new(s.StructureId, s.Course.Id, null, "SET04", [], s.Author.Id, s.Author.Role), default);
+        proactive.IsSuccess.Should().BeTrue(proactive.Error);
+        proactive.Value.AssignmentId.Should().BeNull();
     }
 
     [Fact]
@@ -431,7 +466,10 @@ public class DuplicateQuestionAndExamSetTests
         (await s.Db.ExamAuthoringAssignments.SingleAsync()).StructureId.Should().Be(original);
         var set = await s.Create(); (await s.Submit(set)).IsSuccess.Should().BeTrue();
         (await new ApproveExamSetCommandHandler(s.Db).Handle(new(set.Id, null, s.Head.Id, s.Head.Role), default)).IsSuccess.Should().BeTrue();
-        (await s.Workflow.Handle(new(s.Session.Id, s.Head.Id, s.Head.Role, PreparationAction.HandOver, Delivery: new([set.Id])), default)).IsSuccess.Should().BeFalse();
+        // v3: hỗ trợ bàn giao đa phiên bản — bộ đề OFFICIAL theo v1 vẫn bàn giao được vào kỳ thi đang trỏ v2 và ghi nhận StructureId == v1
+        var delivered = await s.Workflow.Handle(new(s.Session.Id, s.Head.Id, s.Head.Role, PreparationAction.HandOver, Delivery: new([set.Id])), default);
+        delivered.IsSuccess.Should().BeTrue(delivered.Error);
+        (await s.Db.OfficialExamSessionSets.AsNoTracking().SingleAsync(x => x.SessionId == s.Session.Id && x.ExamSetId == set.Id)).StructureId.Should().Be(original);
     }
 
     [Fact]
@@ -443,7 +481,7 @@ public class DuplicateQuestionAndExamSetTests
         s.Db.Semesters.AddRange(previous, old);
         foreach (var (code, semester, status, sample) in new[] {
             ("CURRENT_FE", s.Session.SemesterId, ExamSetStatus.Official, false),
-            ("CURRENT_RE", s.Session.SemesterId, ExamSetStatus.HandedOver, false),
+            ("CURRENT_RE", s.Session.SemesterId, ExamSetStatus.Official, false),
             ("PREVIOUS", previous.Id, ExamSetStatus.Official, false),
             ("OLD", old.Id, ExamSetStatus.Official, false),
             ("PENDING", s.Session.SemesterId, ExamSetStatus.SubmittedForReview, false),
@@ -451,12 +489,28 @@ public class DuplicateQuestionAndExamSetTests
         {
             var session = new OfficialExamSession { CourseId = s.Course.Id, SemesterId = semester, Title = code, ExamAttemptType = code == "CURRENT_RE" ? "RE" : "FE" };
             s.Db.OfficialExamSessions.Add(session);
-            s.Db.ExamSets.Add(new ExamSet { CourseId = s.Course.Id, StructureId = s.StructureId, SessionId = session.Id, SetCode = code, Status = status, IsSampleSet = sample,
-                ExamSetQuestions = [new ExamSetQuestion { ExamQuestionId = s.Source.Id, SourceQuestionId = s.Source.Id }] });
+            var seededSet = new ExamSet { CourseId = s.Course.Id, StructureId = s.StructureId, SetCode = code, Status = status, IsSampleSet = sample,
+                ExamSetQuestions = [new ExamSetQuestion { ExamQuestionId = s.Source.Id, SourceQuestionId = s.Source.Id }] };
+            s.Db.ExamSets.Add(seededSet);
+            if (!sample && status == ExamSetStatus.Official)
+            {
+                s.Db.OfficialExamSessionSets.Add(new OfficialExamSessionSet
+                {
+                    SessionId = session.Id,
+                    SemesterId = semester,
+                    CourseId = s.Course.Id,
+                    ExamSetId = seededSet.Id,
+                    StructureId = s.StructureId,
+                    SourceType = SessionSetSourceType.FromBank,
+                    HandedOverBy = s.Head.Id,
+                    HandedOverAt = DateTime.UtcNow
+                });
+            }
         }
         await s.Db.SaveChangesAsync();
         var duplicates = await ExamPaperRules.Duplicates(s.Db, set, default);
-        duplicates.Select(x => x.SetCode).Should().BeEquivalentTo("CURRENT_FE", "CURRENT_RE", "PREVIOUS");
+        // v3: ExamPaperRules.Duplicates quét toàn bộ Ngân hàng bộ đề OFFICIAL của môn học (loại trừ PENDING & SAMPLE)
+        duplicates.Select(x => x.SetCode).Should().BeEquivalentTo("CURRENT_FE", "CURRENT_RE", "PREVIOUS", "OLD");
         duplicates.Should().Contain(x => x.SemesterCode == "SU26" && x.SessionTitle == "PREVIOUS");
         var similarity = await ExamSimilarityRules.Report(s.Db, set.Id, default);
         similarity.ComparedPaper!.SetCode.Should().Be("CURRENT_FE");
@@ -498,13 +552,27 @@ public class DuplicateQuestionAndExamSetTests
     {
         await using var s = new Scenario(); await s.Initialize(); var set = await s.Create(); await s.Approve(set);
         var otherSession = new OfficialExamSession { CourseId = s.Course.Id, SemesterId = s.Session.SemesterId, Title = "Retake", ExamAttemptType = "RE" };
+        var other = new ExamSet { CourseId = s.Course.Id, StructureId = s.StructureId, SetCode = "FOREIGN", Status = ExamSetStatus.Official };
         s.Db.OfficialExamSessions.Add(otherSession);
-        s.Db.ExamSets.Add(new ExamSet { CourseId = s.Course.Id, StructureId = s.StructureId, SessionId = otherSession.Id, SetCode = "FOREIGN", Status = ExamSetStatus.Official });
+        s.Db.ExamSets.Add(other);
+        s.Db.OfficialExamSessionSets.Add(new OfficialExamSessionSet
+        {
+            SessionId = otherSession.Id,
+            SemesterId = s.Session.SemesterId,
+            CourseId = s.Course.Id,
+            ExamSetId = other.Id,
+            StructureId = s.StructureId,
+            SourceType = SessionSetSourceType.FromBank,
+            HandedOverBy = s.Head.Id,
+            HandedOverAt = DateTime.UtcNow
+        });
         await s.Db.SaveChangesAsync();
-        var other = await s.Db.ExamSets.SingleAsync(x => x.SetCode == "FOREIGN");
         var result = await s.Workflow.Handle(new(s.Session.Id, s.Head.Id, s.Head.Role, PreparationAction.HandOver, Delivery: new([set.Id, other.Id])), default);
-        result.IsSuccess.Should().BeFalse(); set.Status.Should().Be(ExamSetStatus.Official);
-        (await s.Db.ExamPreparations.SingleAsync()).HandedOverAt.Should().BeNull();
+        result.IsSuccess.Should().BeFalse();
+        result.Error.Should().Contain("EXAM_SET_ALREADY_USED_IN_SEMESTER");
+        set.Status.Should().Be(ExamSetStatus.Official);
+        (await s.Db.OfficialExamSessions.SingleAsync(x => x.Id == s.Session.Id)).HandedOverAt.Should().BeNull();
+        (await s.Db.OfficialExamSessionSets.CountAsync(x => x.SessionId == s.Session.Id)).Should().Be(0);
     }
 
     [Fact]
@@ -536,6 +604,11 @@ public class DuplicateQuestionAndExamSetTests
         var selected = await s.Create(); var extra = await s.Create("EXTRA", [await s.NewSource()]);
         (await s.Submit(extra)).IsSuccess.Should().BeTrue(); await s.Approve(selected);
         (await s.Workflow.Handle(new(s.Session.Id, s.Head.Id, s.Head.Role, PreparationAction.HandOver, Delivery: new([selected.Id])), default)).IsSuccess.Should().BeTrue();
+        (await s.Db.OfficialExamSessionSets.AsNoTracking().Where(x => x.SessionId == s.Session.Id).Select(x => x.ExamSetId).ToListAsync())
+            .Should().ContainSingle().Which.Should().Be(selected.Id);
+        // Khi kỳ thi chuyển sang cancelled, mọi quyết định duyệt / yêu cầu sửa bộ đề gắn phân công kỳ đó đều bị từ chối
+        s.Session.Status = "cancelled";
+        await s.Db.SaveChangesAsync();
         (await new ApproveExamSetCommandHandler(s.Db).Handle(new(extra.Id, null, s.Head.Id, s.Head.Role), default)).IsSuccess.Should().BeFalse();
         (await s.Workflow.Handle(new(extra.Id, s.Head.Id, s.Head.Role, PreparationAction.RequestChanges, Review: new("Review again")), default)).IsSuccess.Should().BeFalse();
         extra.Status.Should().Be(ExamSetStatus.SubmittedForReview);
@@ -544,8 +617,8 @@ public class DuplicateQuestionAndExamSetTests
     [Fact]
     public async Task SavedHistoryCannotBeRewritten()
     {
-        await using var s = new Scenario(); await s.Initialize(); await s.Create();
-        (await s.Db.ExamSetRevisions.SingleAsync()).Snapshot = "{}";
+        await using var s = new Scenario(); await s.Initialize(); var set = await s.Create();
+        (await s.Db.AuditLogs.SingleAsync(x => x.EntityName == "ExamSet" && x.EntityId == set.Id)).NewValues = "{}";
         await s.Db.Invoking(x => x.SaveChangesAsync()).Should().ThrowAsync<OneWayLockException>();
     }
 
@@ -563,13 +636,13 @@ public class DuplicateQuestionAndExamSetTests
         await using var s = new Scenario(); await s.Initialize(); var paper = await s.Create();
         var update = await new OralExamination.Application.Features.OfficialExams.Commands.UpdateExamSet.UpdateExamSetCommandHandler(s.Db)
             .Handle(new(paper.Id, "CHANGED", [s.Source.Id], s.Author.Id, s.Author.Role), default);
-        update.IsSuccess.Should().BeFalse(); paper.SetCode.Should().Be("SET01");
+        update.IsSuccess.Should().BeFalse(); paper.SetCode.Should().StartWith("BANK-");
         (await s.Submit(paper)).IsSuccess.Should().BeTrue();
-        var revisions = await s.Db.ExamSetRevisions.CountAsync();
+        var revisions = await s.Db.AuditLogs.CountAsync(x => x.EntityName == "ExamSet" && x.EntityId == paper.Id);
         var returned = await new OralExamination.Application.Features.OfficialExams.Commands.ReturnExamSetForRevision.ReturnExamSetForRevisionCommandHandler(s.Db)
             .Handle(new(paper.Id, "Revise explanation", s.Head.Id, s.Head.Role), default);
         returned.IsSuccess.Should().BeFalse(); paper.Status.Should().Be(ExamSetStatus.SubmittedForReview);
-        (await s.Db.ExamSetRevisions.CountAsync()).Should().Be(revisions);
+        (await s.Db.AuditLogs.CountAsync(x => x.EntityName == "ExamSet" && x.EntityId == paper.Id)).Should().Be(revisions);
     }
 
     [Fact]

@@ -64,6 +64,12 @@ public sealed class CreateClassCommandHandler(
                     "VALIDATION: Course offering đang bị vô hiệu hóa.");
             }
 
+            if (courseOffering.Semester is null || !courseOffering.Semester.IsActive)
+            {
+                return Result<CreateClassResponseDto>.Failure(
+                    "VALIDATION: Học kỳ của course offering đang bị vô hiệu hóa.");
+            }
+
             if ((request.CourseId != Guid.Empty && request.CourseId != courseOffering.CourseId) ||
                 (request.SemesterId != Guid.Empty && request.SemesterId != courseOffering.SemesterId))
             {
@@ -83,6 +89,10 @@ public sealed class CreateClassCommandHandler(
             {
                 return Result<CreateClassResponseDto>.Failure("NOT_FOUND: Không tìm thấy môn học.");
             }
+            if (!legacyCourse.IsActive)
+            {
+                return Result<CreateClassResponseDto>.Failure("VALIDATION: Môn học đang bị vô hiệu hóa.");
+            }
             course = legacyCourse;
 
             var legacySemester = await context.Semesters
@@ -90,6 +100,10 @@ public sealed class CreateClassCommandHandler(
             if (legacySemester is null)
             {
                 return Result<CreateClassResponseDto>.Failure("NOT_FOUND: Không tìm thấy học kỳ.");
+            }
+            if (!legacySemester.IsActive)
+            {
+                return Result<CreateClassResponseDto>.Failure("VALIDATION: Học kỳ đang bị vô hiệu hóa.");
             }
             semester = legacySemester;
         }

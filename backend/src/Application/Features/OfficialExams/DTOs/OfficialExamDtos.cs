@@ -39,6 +39,15 @@ public sealed class AuditEvidenceItemDto
     public string? QuestionContent { get; set; }
     public string? QuestionImageUrl { get; set; }
     public string? QuestionImageDescription { get; set; }
+    public Guid? SectionId { get; set; }
+    public int? SectionOrderIndex { get; set; }
+    public string? SectionTitle { get; set; }
+    public string? QuestionTypeName { get; set; }
+    public decimal? MaxPoints { get; set; }
+    public decimal? WeightedAiScore { get; set; }
+    public decimal? WeightedFinalScore { get; set; }
+    public decimal? TicketTotalAiScore { get; set; }
+    public decimal? TicketTotalFinalScore { get; set; }
     public List<AuditCriterionEvidenceItemDto>? CriterionDetails { get; set; }
     public List<AuditMainSubmissionEvidenceItemDto>? MainSubmissions { get; set; }
     public List<AuditFollowUpEvidenceItemDto>? FollowUpItems { get; set; }
@@ -73,6 +82,23 @@ public sealed class AuditMainSubmissionEvidenceItemDto
     public string? SuspiciousReason { get; set; }
     public decimal? FinalScore { get; set; }
     public string? CotTrace { get; set; }
+    public Guid? SectionId { get; set; }
+    public int? SectionOrderIndex { get; set; }
+    public string? SectionTitle { get; set; }
+    public string? QuestionTypeName { get; set; }
+    public decimal? MaxPoints { get; set; }
+    public decimal? EffectiveMaxPoints { get; set; }
+    public decimal? WeightedAiScore { get; set; }
+    public decimal? WeightedFinalScore { get; set; }
+    public string? ArchetypeCode { get; set; }
+    public string? GradingMode { get; set; }
+    public Guid? QuestionItemId { get; set; }
+    public int? QuestionItemOrderIndex { get; set; }
+    public string? QuestionItemPrompt { get; set; }
+    public decimal? QuestionItemWeight { get; set; }
+    public string? WrittenAnswerText { get; set; }
+    public string? QuestionItemExpectedAnswer { get; set; }
+    public string? QuestionItemScoringNotes { get; set; }
     public List<AuditCriterionEvidenceItemDto>? CriterionDetails { get; set; }
 }
 
@@ -88,6 +114,7 @@ public sealed class AuditFollowUpEvidenceItemDto
     public Guid SubmissionId { get; set; }
     public Guid? ParentSubmissionId { get; set; }
     public Guid ExamQuestionId { get; set; }
+    public Guid? QuestionItemId { get; set; }
     public int FollowUpIndex { get; set; }
     public string? FollowUpPrompt { get; set; }
     public string? TranscriptWhisper { get; set; }
@@ -148,7 +175,15 @@ public sealed record OfficialExamSessionResponse(
     string? CourseCode = null,
     string? CourseName = null,
     int CandidateCount = 0,
-    int AllocatedCandidateCount = 0);
+    int AllocatedCandidateCount = 0,
+    int? RequiredSetCount = null,
+    int? ReusePercent = null,
+    DateTime? PreparationDeadline = null,
+    string? PreparationStatus = null,
+    int HandedOverSetCount = 0,
+    int ActiveShiftCount = 0,
+    int? BlueprintDurationMinutes = null,
+    bool HasShiftDurationMismatch = false);
 
 public sealed record SemesterCourseAttemptSessionSummaryDto(
     Guid SessionId,
@@ -397,7 +432,164 @@ public sealed class AssignExamTicketRequest
     public string? StudentCode { get; set; }
     public int SeatNumber { get; set; }
     public string? IpAddress { get; set; }
+    public bool AllowWithoutExamSet { get; set; } = false;
 }
+
+public sealed class UpdateExamTicketRequest
+{
+    public Guid? TargetShiftId { get; set; }
+    public int? SeatNumber { get; set; }
+}
+
+public sealed record KioskQuestionItemDto(
+    Guid Id,
+    int OrderIndex,
+    string PromptText,
+    decimal InternalWeight,
+    string? PromptTtsAudioKey = null,
+    string? PromptTtsPresignedUrl = null,
+    DateTime? PromptTtsPresignedExpiresAt = null,
+    KioskWritingDraftStateDto? SavedWritingDraft = null);
+
+public sealed record KioskWritingDraftStateDto(
+    Guid SubmissionId,
+    Guid QuestionId,
+    Guid? QuestionItemId,
+    string WrittenAnswerText,
+    int DraftVersion,
+    DateTime SavedAt,
+    bool IsSubmitted = false)
+{
+    public bool IsFinalized => IsSubmitted;
+}
+
+public sealed record KioskMediaPreCacheItemDto(
+    Guid QuestionId,
+    Guid? QuestionItemId,
+    string MediaKind,
+    string ObjectKey,
+    string DownloadUrl,
+    DateTime ExpiresAt);
+
+public sealed record KioskSlotStateDto(
+    Guid SlotStateId,
+    Guid SectionStateId,
+    Guid SlotId,
+    Guid SectionId,
+    int SlotOrderInSection,
+    string Status,
+    int? AllocatedSeconds,
+    int CarryOverSeconds,
+    DateTime? StartedAt,
+    DateTime? DeadlineUtc,
+    DateTime? CompletedAt,
+    string? CompletionReason,
+    int UnusedSecondsCarriedOut,
+    int RemainingSeconds,
+    int AudioPlayCount,
+    int? MaxAudioPlays,
+    int? RemainingAudioPlays,
+    DateTime? LastAudioPlayedAt);
+
+public sealed record KioskExamSectionDto(
+    Guid SectionId,
+    int OrderIndex,
+    string Title,
+    string? Description,
+    int DurationMinutes,
+    IReadOnlyList<Guid> QuestionIds,
+    bool HasStrictSlotTimers = false,
+    bool AllowSlotCarryOver = false,
+    IReadOnlyList<Guid>? SlotIds = null);
+
+public sealed record KioskSectionStateDto(
+    Guid SectionStateId,
+    Guid SectionId,
+    int SectionOrderIndex,
+    string Status,
+    int AllocatedSeconds,
+    int CarryOverSeconds,
+    DateTime? StartedAt,
+    DateTime? DeadlineUtc,
+    DateTime? CompletedAt,
+    string? CompletionReason,
+    int UnusedSecondsCarriedOut,
+    int RemainingSeconds);
+
+public sealed class CompleteTicketSectionRequest
+{
+    public string Reason { get; set; } = OralExamination.Domain.Enums.SectionCompletionReason.ManualNext;
+    public bool ConfirmUnanswered { get; set; }
+}
+
+public sealed record CompleteTicketSectionResponse(
+    Guid TicketId,
+    KioskSectionStateDto CompletedSection,
+    KioskSectionStateDto? NextSection,
+    int UnusedSecondsCarriedOver,
+    Guid? ActiveSectionId,
+    bool AllSectionsFinished,
+    DateTime ServerUtcNow,
+    IReadOnlyList<KioskSectionStateDto> SectionStates,
+    Guid? ActiveSlotId = null,
+    DateTime? ActiveSlotDeadlineUtc = null,
+    int ActiveSlotRemainingSeconds = 0,
+    IReadOnlyList<KioskSlotStateDto>? SlotStates = null);
+
+public sealed class CompleteTicketSlotRequest
+{
+    public string Reason { get; set; } = OralExamination.Domain.Enums.SlotCompletionReason.ManualNext;
+    public bool ConfirmUnanswered { get; set; }
+}
+
+public sealed record CompleteTicketSlotResponse(
+    Guid TicketId,
+    KioskSlotStateDto CompletedSlot,
+    KioskSlotStateDto? NextSlot,
+    int UnusedSecondsCarriedOver,
+    Guid? ActiveSlotId,
+    Guid? ActiveSectionId,
+    bool AllSlotsInSectionFinished,
+    DateTime ServerUtcNow,
+    IReadOnlyList<KioskSectionStateDto> SectionStates,
+    IReadOnlyList<KioskSlotStateDto> SlotStates);
+
+public sealed class ConsumeSlotAudioPlayRequest
+{
+    public Guid? ClientAttemptId { get; set; }
+}
+
+public sealed record ConsumeSlotAudioPlayResponse(
+    Guid TicketId,
+    Guid SlotId,
+    int AudioPlayCount,
+    int? MaxAudioPlays,
+    int? RemainingAudioPlays,
+    DateTime? LastAudioPlayedAt);
+
+public sealed class SaveWritingDraftRequest
+{
+    public Guid? QuestionItemId { get; set; }
+    public string? WrittenAnswerText { get; set; }
+    public int DraftVersion { get; set; }
+    public int TimeSpentSeconds { get; set; }
+    public string? ContentHash { get; set; }
+}
+
+public sealed record SaveWritingDraftResponse(
+    Guid SubmissionId,
+    Guid TicketId,
+    Guid QuestionId,
+    Guid? QuestionItemId,
+    int DraftVersion,
+    int WordCount,
+    DateTime SavedAt,
+    bool IdempotentReplay);
+
+public sealed record RefreshTicketMediaUrlsResponse(
+    Guid TicketId,
+    DateTime ServerUtcNow,
+    IReadOnlyList<KioskMediaPreCacheItemDto> MediaPreCache);
 
 public sealed record WorkstationExamQuestionDto(
     Guid QuestionId,
@@ -407,7 +599,33 @@ public sealed record WorkstationExamQuestionDto(
     string BloomLevel,
     string Difficulty,
     string? ImageUrl = null,
-    string? ImageDescription = null);
+    string? ImageDescription = null,
+    Guid? StructureSlotId = null,
+    Guid? SectionId = null,
+    int SectionOrderIndex = 1,
+    int SlotOrderInSection = 1,
+    string? QuestionTypeName = null,
+    decimal MaxPoints = 10.00m,
+    string InputMode = OralExamination.Domain.Enums.ExamInputMode.VoiceWithTranscriptEdit,
+    int? TranscriptBufferSeconds = 60,
+    bool HasFollowUp = false,
+    int MaxFollowUpQuestions = 0,
+    string ArchetypeCode = OralExamination.Domain.Enums.QuestionArchetype.OralStandard,
+    string GradingMode = OralExamination.Domain.Enums.SlotGradingMode.TranscriptRubric,
+    int? DurationSeconds = null,
+    int? PrepSeconds = null,
+    int MinSubItems = 0,
+    int MaxSubItems = 0,
+    Guid? ContextSourceSlotId = null,
+    int? MaxAudioPlays = null,
+    bool AllowNotepad = false,
+    bool KeepStimulusVisible = true,
+    string? AudioObjectKey = null,
+    string? AudioPresignedUrl = null,
+    DateTime? AudioPresignedExpiresAt = null,
+    string? AuthoringConfigJson = null,
+    IReadOnlyList<KioskQuestionItemDto>? Items = null,
+    KioskWritingDraftStateDto? SavedWritingDraft = null);
 
 public sealed record ExamTicketResponse(
     Guid Id,
@@ -422,7 +640,20 @@ public sealed record ExamTicketResponse(
     string? DeviceId = null,
     DateTime? DeviceLockedAt = null,
     int DeviceUnlockCount = 0,
-    string? ActiveSessionToken = null);
+    string? ActiveSessionToken = null,
+    Guid? SessionSetId = null,
+    Guid? CandidateId = null,
+    DateTime? ExamStartedAt = null,
+    DateTime? ExamDeadlineUtc = null,
+    Guid? ActiveSectionId = null,
+    IReadOnlyList<KioskSectionStateDto>? SectionStates = null,
+    bool AutoSubmittedOnTimeout = false,
+    Guid? ActiveSlotId = null,
+    DateTime? ActiveSlotDeadlineUtc = null,
+    int ActiveSlotRemainingSeconds = 0,
+    IReadOnlyList<KioskSlotStateDto>? SlotStates = null,
+    IReadOnlyList<KioskMediaPreCacheItemDto>? MediaPreCache = null,
+    string? ExamCode = null);
 
 public sealed class CheckInExamTicketRequest
 {
@@ -455,7 +686,8 @@ public sealed record WorkstationFollowUpItemDto(
     string? GeneratedFollowUpPrompt,
     string? TranscriptWhisper,
     string? AudioObjectKey,
-    string? AudioHashSha256);
+    string? AudioHashSha256,
+    Guid? QuestionItemId = null);
 
 /// <summary>One imported roster row. SourceRow is the human-facing spreadsheet/CSV row number.</summary>
 public sealed record BulkExamTicketImportRow(
@@ -486,6 +718,27 @@ public sealed record BulkExamTicketImportPreview(
     IReadOnlyList<BulkExamTicketImportPreviewRow>? Rows = null)
 {
     public bool CanCommit => Issues.Count == 0;
+    public int TotalRowCount { get; init; } = Rows?.Count ?? ValidRowCount;
+    public int ErrorRowCount { get; init; } = CountInvalidRows(Rows);
+
+    private static int CountInvalidRows(IReadOnlyList<BulkExamTicketImportPreviewRow>? rows)
+    {
+        if (rows is null)
+        {
+            return 0;
+        }
+
+        var count = 0;
+        for (var i = 0; i < rows.Count; i++)
+        {
+            if (!rows[i].IsValid)
+            {
+                count++;
+            }
+        }
+
+        return count;
+    }
 }
 
 public sealed record BulkExamTicketImportCommitResult(
@@ -523,7 +776,21 @@ public sealed record StudentWorkstationTicketResponse(
     int RemainingStrikes = OfficialExamRules.WindowBlurLockThreshold,
     DateTime? ServerNowUtc = null,
     string ExamAttemptType = OralExamination.Domain.Enums.OfficialExamAttemptType.FinalExam,
-    IReadOnlyList<WorkstationFollowUpItemDto>? FollowUps = null);
+    IReadOnlyList<WorkstationFollowUpItemDto>? FollowUps = null,
+    Guid? SessionSetId = null,
+    DateTime? ExamStartedAt = null,
+    DateTime? ExamDeadlineUtc = null,
+    int RemainingExamSeconds = 0,
+    Guid? ActiveSectionId = null,
+    IReadOnlyList<KioskExamSectionDto>? Sections = null,
+    IReadOnlyList<KioskSectionStateDto>? SectionStates = null,
+    Guid? ActiveSlotId = null,
+    DateTime? ActiveSlotDeadlineUtc = null,
+    int ActiveSlotRemainingSeconds = 0,
+    IReadOnlyList<KioskSlotStateDto>? SlotStates = null,
+    IReadOnlyList<KioskMediaPreCacheItemDto>? MediaPreCache = null,
+    IReadOnlyList<Guid>? SubmittedQuestionItemIds = null,
+    string? ExamCode = null);
 
 public sealed record OfficialExamTicketStateResponse(
     Guid TicketId,
@@ -539,7 +806,19 @@ public sealed record OfficialExamTicketStateResponse(
     string? DeviceId,
     DateTime? DeviceLockedAt,
     int DeviceUnlockCount,
-    IReadOnlyList<WorkstationFollowUpItemDto>? FollowUps = null);
+    IReadOnlyList<WorkstationFollowUpItemDto>? FollowUps = null,
+    DateTime? ExamDeadlineUtc = null,
+    int RemainingExamSeconds = 0,
+    Guid? ActiveSectionId = null,
+    DateTime? ActiveSectionDeadlineUtc = null,
+    int ActiveSectionRemainingSeconds = 0,
+    IReadOnlyList<KioskSectionStateDto>? SectionStates = null,
+    Guid? ActiveSlotId = null,
+    DateTime? ActiveSlotDeadlineUtc = null,
+    int ActiveSlotRemainingSeconds = 0,
+    IReadOnlyList<KioskSlotStateDto>? SlotStates = null,
+    IReadOnlyList<Guid>? SubmittedQuestionItemIds = null,
+    string? ExamCode = null);
 
 public sealed record ExamStructureDto(
     Guid Id,
@@ -559,6 +838,8 @@ public sealed record ExamStructureDto(
     public int MediumCount { get; init; }
     public int HardCount { get; init; }
     public IReadOnlyList<Guid> CloIds { get; init; } = [];
+    public string StructureKind { get; init; } = OralExamination.Domain.Enums.ExamStructureKind.Mock;
+    public int Version { get; init; } = 1;
 }
 
 public sealed record CreateExamStructureRequest(

@@ -18,7 +18,7 @@ namespace OralExamination.UnitTests.Features.OfficialExams;
 
 public class OfficialExamByodCheckInTests
 {
-    private static readonly DateTime InsideShiftTime = new(2026, 10, 20, 8, 0, 0, DateTimeKind.Utc);
+    private static readonly DateTime InsideShiftTime = DateTime.UtcNow;
 
     private static OralExamDbContext CreateDbContext()
     {
@@ -30,7 +30,8 @@ public class OfficialExamByodCheckInTests
 
     private static async Task<(User Student, User Officer, RealExamSessionShift Shift, StudentExamTicket Ticket)> SeedByodTicket(
         OralExamDbContext context,
-        string? initialIpAddress = null)
+        string? initialIpAddress = null,
+        string? examCode = null)
     {
         var officer = new User
         {
@@ -78,6 +79,7 @@ public class OfficialExamByodCheckInTests
             Id = Guid.NewGuid(),
             CourseId = course.Id,
             Name = "Cấu trúc đề",
+            StructureKind = ExamStructureKind.Official,
             IsActive = true
         };
         context.ExamStructures.Add(structure);
@@ -89,7 +91,7 @@ public class OfficialExamByodCheckInTests
             SemesterId = semester.Id,
             ExamStructureId = structure.Id,
             Title = "Kỳ thi PRN231",
-            ExamDate = new DateOnly(2026, 10, 20),
+            ExamDate = DateOnly.FromDateTime(InsideShiftTime),
             Status = "scheduled",
             CreatedBy = officer.Id
         };
@@ -101,8 +103,8 @@ public class OfficialExamByodCheckInTests
             SessionId = session.Id,
             ShiftName = "Ca Sáng BYOD",
             RoomLab = "Lab 301",
-            StartTime = new DateTime(2026, 10, 20, 7, 0, 0, DateTimeKind.Utc),
-            EndTime = new DateTime(2026, 10, 20, 9, 0, 0, DateTimeKind.Utc),
+            StartTime = InsideShiftTime.AddHours(-1),
+            EndTime = InsideShiftTime.AddHours(1),
             ProctorUserId = officer.Id,
             Status = ExamShiftWindow.Scheduled,
             MaxSeats = 24
@@ -115,21 +117,49 @@ public class OfficialExamByodCheckInTests
             CourseId = course.Id,
             StructureId = structure.Id,
             SetCode = "SET-PRN231-01",
-            Status = ExamSetStatus.HandedOver,
+            Status = ExamSetStatus.Official,
             IsActive = true
         };
         context.ExamSets.Add(examSet);
+
+        var sessionSet = new OfficialExamSessionSet
+        {
+            Id = Guid.NewGuid(),
+            SessionId = session.Id,
+            SemesterId = semester.Id,
+            CourseId = course.Id,
+            ExamSetId = examSet.Id,
+            StructureId = structure.Id,
+            SourceType = SessionSetSourceType.FromBank,
+            HandedOverBy = officer.Id,
+            HandedOverAt = InsideShiftTime.AddMinutes(-30)
+        };
+        context.OfficialExamSessionSets.Add(sessionSet);
+
+        var candidate = new OfficialExamCandidate
+        {
+            Id = Guid.NewGuid(),
+            SessionId = session.Id,
+            StudentId = student.Id,
+            ImportedBy = officer.Id
+        };
+        context.OfficialExamCandidates.Add(candidate);
 
         var ticket = new StudentExamTicket
         {
             Id = Guid.NewGuid(),
             ShiftId = shift.Id,
             StudentId = student.Id,
+            CandidateId = candidate.Id,
             SeatNumber = 1,
             IpAddress = initialIpAddress, // Null in BYOD mode!
             Status = ExamTicketStatus.Scheduled,
-            ExamSetId = examSet.Id
+            SessionSetId = sessionSet.Id
         };
+        if (examCode is not null)
+        {
+            ticket.AssignExamCode(examCode);
+        }
         context.StudentExamTickets.Add(ticket);
 
         await context.SaveChangesAsync();
@@ -217,15 +247,27 @@ public class OfficialExamByodCheckInTests
         };
         context.Users.Add(newStudent);
         var session = await context.OfficialExamSessions.FirstAsync(s => s.Id == shift.SessionId);
-        context.ExamSets.Add(new ExamSet
+        var examSet2 = new ExamSet
         {
             Id = Guid.NewGuid(),
             CourseId = session.CourseId,
             StructureId = session.ExamStructureId!.Value,
-            SessionId = session.Id,
             SetCode = "SET-PRN231-02",
-            Status = ExamSetStatus.HandedOver,
+            Status = ExamSetStatus.Official,
             IsActive = true
+        };
+        context.ExamSets.Add(examSet2);
+        context.OfficialExamSessionSets.Add(new OfficialExamSessionSet
+        {
+            Id = Guid.NewGuid(),
+            SessionId = session.Id,
+            SemesterId = session.SemesterId,
+            CourseId = session.CourseId,
+            ExamSetId = examSet2.Id,
+            StructureId = session.ExamStructureId!.Value,
+            SourceType = SessionSetSourceType.FromBank,
+            HandedOverBy = officer.Id,
+            HandedOverAt = InsideShiftTime.AddMinutes(-20)
         });
         await context.SaveChangesAsync();
 
@@ -270,10 +312,12 @@ public class OfficialExamByodCheckInTests
     }
 
     [Fact]
-    public async Task GetShiftAttendance_ReturnsExamSetIdAndExamSetCode()
+    public async Task GetShiftAttendance_ReturnsExamSetIdAndExamCodes()
     {
         await using var context = CreateDbContext();
-        var (_, officer, shift, ticket) = await SeedByodTicket(context);
+        const string examCode = "PRN231-FA26-CA1-FE-012345";
+        var (_, officer, shift, ticket) = await SeedByodTicket(context, examCode: examCode);
+        var expectedExamSetId = (await context.OfficialExamSessionSets.FindAsync(ticket.SessionSetId))!.ExamSetId;
 
         var handler = new GetShiftAttendanceQueryHandler(context);
         var result = await handler.Handle(new GetShiftAttendanceQuery(shift.Id, officer.Id), CancellationToken.None);
@@ -282,7 +326,8 @@ public class OfficialExamByodCheckInTests
         var seat1 = result.Value.Seats.FirstOrDefault(s => s.SeatNumber == 1);
         seat1.Should().NotBeNull();
         seat1!.IsOccupied.Should().BeTrue();
-        seat1.ExamSetId.Should().Be(ticket.ExamSetId);
+        seat1.ExamSetId.Should().Be(expectedExamSetId);
         seat1.ExamSetCode.Should().Be("SET-PRN231-01", "mã bộ đề phải được nạp và chiếu ra trong DTO");
+        seat1.ExamCode.Should().Be(examCode, "mã đề được cấp phải hiển thị trên sơ đồ ca thi");
     }
 }

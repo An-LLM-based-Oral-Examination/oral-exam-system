@@ -1,0 +1,673 @@
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
+import {
+  AlertCircle,
+  AlertTriangle,
+  ArchiveRestore,
+  CheckCircle2,
+  Library,
+  Lock,
+  RefreshCw,
+  Send,
+  Undo2,
+} from 'lucide-react'
+import { EmptyState } from '@/components/common/EmptyState'
+import { FieldError } from '@/components/common/formField'
+import { ListPagination } from '@/components/common/ListPagination'
+import { LoadingState } from '@/components/common/LoadingState'
+import { SearchField } from '@/components/common/SearchField'
+import { SubmitDialogFooter } from '@/components/common/SubmitDialogFooter'
+import { TextareaField } from '@/components/common/TextareaField'
+import { toast } from '@/components/common/toastStore'
+import { DialogFooter, FormDialog } from '@/design/overlays'
+import { ds } from '@/design/system'
+import { preparationError } from '@/lib/examPreparation'
+import { userMessage } from '@/lib/userMessage'
+import { cn } from '@/lib/utils'
+import { examPreparationService } from '@/services/examPreparation.service'
+import { examSetBankService } from '@/services/examSetBank.service'
+import type { ExamPreparation } from '@/types/examPreparation.types'
+import type { ExamSetBankItemDto } from '@/types/mf04V3.types'
+
+interface ExamBankDeliverySelectorProps {
+  preparation: ExamPreparation
+  onClose: () => void
+  onDelivered: () => void
+}
+
+export function ExamBankDeliverySelector({
+  preparation,
+  onClose,
+  onDelivered,
+}: ExamBankDeliverySelectorProps) {
+  const [items, setItems] = useState<ExamSetBankItemDto[]>([])
+  const [pageNumber, setPageNumber] = useState(1)
+  const [totalPages, setTotalPages] = useState(1)
+  const [totalCount, setTotalCount] = useState(0)
+  const [searchDraft, setSearchDraft] = useState('')
+  const [searchQuery, setSearchQuery] = useState('')
+  const [onlyMatchingStructure, setOnlyMatchingStructure] = useState(false)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+
+  const [selectedIds, setSelectedIds] = useState<string[]>([])
+  const [submitError, setSubmitError] = useState('')
+  const [reuseWarnings, setReuseWarnings] = useState<string[]>([])
+  const [busy, setBusy] = useState(false)
+  const pendingRef = useRef(false)
+
+  const [revokeTarget, setRevokeTarget] = useState<{ examSetId: string; setCode: string } | null>(
+    null,
+  )
+  const loadEpochRef = useRef(0)
+  const loadControllerRef = useRef<AbortController | null>(null)
+
+  const isStructureMismatched = useCallback(
+    (item: ExamSetBankItemDto) =>
+      Boolean(
+        preparation.examStructureId &&
+          item.structureId &&
+          item.structureId !== preparation.examStructureId,
+      ),
+    [preparation.examStructureId],
+  )
+
+  const load = useCallback(async () => {
+    loadControllerRef.current?.abort()
+    const controller = new AbortController()
+    loadControllerRef.current = controller
+    const epoch = ++loadEpochRef.current
+
+    setLoading(true)
+    setError('')
+    try {
+      const res = await examSetBankService.list(
+        preparation.courseId,
+        {
+          sessionId: preparation.sessionId,
+          ...(onlyMatchingStructure && preparation.examStructureId
+            ? { structureId: preparation.examStructureId }
+            : {}),
+          status: 'OFFICIAL',
+          search: searchQuery || undefined,
+          pageNumber,
+          pageSize: 12,
+        },
+        controller.signal,
+      )
+      if (!controller.signal.aborted && epoch === loadEpochRef.current) {
+        const nextTotalPages = Math.max(1, res.totalPages)
+        const ineligibleIds = new Set(
+          res.items
+            .filter(
+              (item) =>
+                item.isSampleSet ||
+                item.usedInCurrentSemester ||
+                item.handedOverToCurrentSession ||
+                isStructureMismatched(item),
+            )
+            .map((item) => item.id),
+        )
+        setSelectedIds((current) => {
+          const pruned = current.filter((id) => !ineligibleIds.has(id))
+          return pruned.length === current.length ? current : pruned
+        })
+        setTotalCount(res.totalCount)
+        setTotalPages(nextTotalPages)
+        if (pageNumber > nextTotalPages) {
+          setPageNumber(nextTotalPages)
+        } else {
+          setItems(res.items.filter((item) => !item.isSampleSet))
+        }
+      }
+    } catch (err) {
+      if (!controller.signal.aborted && epoch === loadEpochRef.current) {
+        setError(userMessage(err, 'Không tải được Ngân hàng Bộ Đề cho kỳ thi này.'))
+      }
+    } finally {
+      if (!controller.signal.aborted && epoch === loadEpochRef.current) {
+        setLoading(false)
+      }
+    }
+  }, [
+    isStructureMismatched,
+    onlyMatchingStructure,
+    pageNumber,
+    preparation.courseId,
+    preparation.examStructureId,
+    preparation.sessionId,
+    searchQuery,
+  ])
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void load()
+    }, 0)
+    return () => {
+      window.clearTimeout(timer)
+      loadControllerRef.current?.abort()
+      loadControllerRef.current = null
+    }
+  }, [load])
+
+  const alreadyHandedOverCount = preparation.handedOverSetCount
+  const remainingNeeded = Math.max(0, preparation.requiredSetCount - alreadyHandedOverCount)
+  const isSupplemental = alreadyHandedOverCount > 0
+
+  function toggleItem(item: ExamSetBankItemDto) {
+    if (
+      item.isSampleSet ||
+      item.usedInCurrentSemester ||
+      item.handedOverToCurrentSession ||
+      isStructureMismatched(item)
+    ) {
+      return
+    }
+    setSubmitError('')
+    setSelectedIds((current) =>
+      current.includes(item.id)
+        ? current.filter((entry) => entry !== item.id)
+        : [...current, item.id],
+    )
+  }
+
+  async function handleDeliver(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (pendingRef.current || selectedIds.length === 0) return
+
+    pendingRef.current = true
+    setBusy(true)
+    setSubmitError('')
+    setReuseWarnings([])
+    try {
+      const result = await examPreparationService.handOver(preparation.sessionId, selectedIds)
+      const warnings = result?.reuseWarnings ?? []
+      toast.success(
+        isSupplemental
+          ? `Đã bàn giao bổ sung ${selectedIds.length} bộ đề cho kỳ thi.`
+          : `Đã bàn giao ${selectedIds.length} bộ đề từ Ngân hàng cho Khảo thí.`,
+      )
+      setSelectedIds([])
+      onDelivered()
+      if (warnings.length > 0) {
+        setReuseWarnings(warnings)
+        void load()
+      } else {
+        onClose()
+      }
+    } catch (err) {
+      const { status, text } = extractBankDeliveryError(err)
+      if (
+        status === 409 &&
+        /EXAM_SET_ALREADY_USED_IN_SEMESTER|đã được sử dụng trong học kỳ|đã được bàn giao cho đợt thi/i.test(
+          text,
+        )
+      ) {
+        const detailed = preparationError(err)
+        setSelectedIds([])
+        setSubmitError(
+          detailed && detailed !== 'Không thể tải dữ liệu. Vui lòng thử lại.'
+            ? detailed
+            : 'Có bộ đề đã được sử dụng cho một đợt thi khác trong cùng học kỳ. Danh sách chọn đã được đặt lại, vui lòng chọn lại bộ đề khả dụng.',
+        )
+        void load()
+      } else {
+        setSubmitError(preparationError(err))
+      }
+    } finally {
+      pendingRef.current = false
+      setBusy(false)
+    }
+  }
+
+  return (
+    <>
+      <FormDialog
+        title={isSupplemental ? 'Bàn giao bổ sung từ Ngân hàng Bộ Đề' : 'Chọn bàn giao từ Ngân hàng Bộ Đề'}
+        eyebrow={`${preparation.courseCode} · ${preparation.title}`}
+        icon={Library}
+        size="lg"
+        busy={busy}
+        onClose={onClose}
+        footer={
+          <DialogFooter>
+            <button type="button" className={ds.outlineButton} disabled={busy} onClick={onClose}>
+              Đóng
+            </button>
+            <button
+              type="submit"
+              form="bank-delivery-form"
+              disabled={busy || selectedIds.length === 0}
+              className={ds.primaryButton}
+            >
+              <Send className="size-4" aria-hidden="true" />
+              {busy
+                ? 'Đang bàn giao…'
+                : isSupplemental
+                  ? `Bàn giao bổ sung (${selectedIds.length} bộ đề)`
+                  : `Bàn giao ${selectedIds.length} bộ đề đã chọn`}
+            </button>
+          </DialogFooter>
+        }
+      >
+        <form id="bank-delivery-form" onSubmit={(e) => void handleDeliver(e)} className="space-y-4">
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+            <div className="rounded-xl border border-[#9EB7D2] bg-[#E7F3FB] p-3">
+              <p className="text-xs font-semibold text-[#1E3A5F]">Mục tiêu kỳ thi</p>
+              <p className="mt-1 text-lg font-bold text-[#1C4D8D] tabular-nums">
+                {preparation.requiredSetCount} bộ đề
+              </p>
+            </div>
+            <div className="rounded-xl border border-[#a9dfc7] bg-[#eaf8f1] p-3">
+              <p className="text-xs font-semibold text-[#14765e]">Đã bàn giao</p>
+              <p className="mt-1 text-lg font-bold text-[#14765e] tabular-nums">
+                {alreadyHandedOverCount} bộ đề
+              </p>
+            </div>
+            <div className="rounded-xl border border-[#cfc0ef] bg-[#f2edfc] p-3">
+              <p className="text-xs font-semibold text-[#5b34a6]">Đang chọn thêm</p>
+              <p className="mt-1 text-lg font-bold text-[#5b34a6] tabular-nums">
+                {selectedIds.length} bộ đề
+                {remainingNeeded > 0 ? ` (cần +${remainingNeeded})` : ''}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative min-w-0 flex-1">
+              <SearchField
+                aria-label="Tìm mã bộ đề trong kho"
+                placeholder="Tìm mã bộ đề trong Ngân hàng…"
+                value={searchDraft}
+                onChange={(e) => {
+                  const nextValue = e.target.value
+                  setSearchDraft(nextValue)
+                  if (nextValue === '' && searchQuery !== '') {
+                    setPageNumber(1)
+                    setSearchQuery('')
+                  }
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault()
+                    setPageNumber(1)
+                    setSearchQuery(searchDraft.trim())
+                  }
+                }}
+              />
+            </div>
+            <button
+              type="button"
+              className={ds.outlineButton}
+              onClick={() => {
+                setPageNumber(1)
+                setSearchQuery(searchDraft.trim())
+              }}
+            >
+              Tìm
+            </button>
+            <button
+              type="button"
+              className={ds.outlineButton}
+              disabled={loading}
+              onClick={() => void load()}
+            >
+              <RefreshCw className={cn('size-4', loading && 'animate-spin')} aria-hidden="true" />
+              Làm mới
+            </button>
+            {preparation.examStructureId && (
+              <label className="inline-flex h-10 cursor-pointer items-center gap-2 rounded-xl border border-[#CBD8E6] bg-white px-3 text-xs font-semibold text-[#1E3A5F]">
+                <input
+                  type="checkbox"
+                  checked={onlyMatchingStructure}
+                  onChange={(e) => {
+                    setOnlyMatchingStructure(e.target.checked)
+                    setPageNumber(1)
+                  }}
+                  className="size-4 accent-[#1C4D8D]"
+                />
+                Chỉ hiện đúng khung đề kỳ thi
+              </label>
+            )}
+            {selectedIds.length > 0 && (
+              <button
+                type="button"
+                className={ds.outlineButton}
+                disabled={busy}
+                onClick={() => {
+                  setSelectedIds([])
+                  setSubmitError('')
+                }}
+              >
+                Bỏ chọn tất cả ({selectedIds.length})
+              </button>
+            )}
+          </div>
+
+          {error && (
+            <div
+              role="alert"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#f3bdc9] bg-[#fff1f3] px-3.5 py-2.5 text-sm text-[#9f1239]"
+            >
+              <span className="inline-flex items-center gap-2">
+                <AlertCircle className="size-4 shrink-0" aria-hidden="true" />
+                {error}
+              </span>
+              <button
+                type="button"
+                className={cn(ds.outlineButton, 'h-8 px-3 text-xs')}
+                onClick={() => void load()}
+              >
+                Thử lại
+              </button>
+            </div>
+          )}
+
+          {loading ? (
+            <LoadingState />
+          ) : error && items.length === 0 ? null : items.length === 0 ? (
+            <EmptyState
+              icon={Library}
+              title="Không có bộ đề chính thức (đã duyệt) phù hợp trong Ngân hàng"
+              description="Hãy duyệt bộ đề của giảng viên hoặc phân công thêm giảng viên soạn bổ sung."
+            />
+          ) : (
+            <div className="overflow-hidden rounded-xl border border-[#9EB7D2] bg-white">
+              <div className="max-h-80 divide-y divide-[#E2ECF5] overflow-y-auto">
+                {items.map((item) => {
+                  const isLockedSameSemester =
+                    item.usedInCurrentSemester && !item.handedOverToCurrentSession
+                  const isAlreadyInThisSession = item.handedOverToCurrentSession
+                  const structureMismatch = !isAlreadyInThisSession && isStructureMismatched(item)
+                  const isChecked = selectedIds.includes(item.id)
+                  const disabled =
+                    busy ||
+                    item.isSampleSet ||
+                    isLockedSameSemester ||
+                    isAlreadyInThisSession ||
+                    structureMismatch
+
+                  return (
+                    <div
+                      key={item.id}
+                      className={cn(
+                        'flex flex-wrap items-center justify-between gap-3 px-3.5 py-3 transition-colors',
+                        (isLockedSameSemester || structureMismatch) && 'bg-[#F4F7FA] opacity-70',
+                        isAlreadyInThisSession && 'bg-[#F0FAF5]',
+                        isChecked && 'bg-[#E7F3FB]',
+                      )}
+                    >
+                      <label
+                        className={cn(
+                          'flex min-w-0 flex-1 items-start gap-3',
+                          disabled ? 'cursor-not-allowed' : 'cursor-pointer',
+                        )}
+                      >
+                        <input
+                          type="checkbox"
+                          aria-label={`Chọn bàn giao bộ đề ${item.setCode}`}
+                          checked={isChecked || isAlreadyInThisSession}
+                          disabled={disabled}
+                          onChange={() => toggleItem(item)}
+                          className="mt-1 size-4 shrink-0 accent-[#1C4D8D]"
+                        />
+                        <div className="min-w-0 space-y-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <strong className="text-sm text-[#0F2854]">{item.setCode}</strong>
+                            <span className={ds.infoChip}>v{item.structureVersion}</span>
+                            <span className={ds.mutedChip}>{item.questionCount} câu</span>
+                            {structureMismatch && (
+                              <span className={ds.dangerChip}>
+                                <AlertTriangle className="size-3" aria-hidden="true" />
+                                Lệch khung đề
+                              </span>
+                            )}
+                            {isAlreadyInThisSession && (
+                              <span className={ds.successChip}>
+                                <CheckCircle2 className="size-3.5" aria-hidden="true" />
+                                Đã bàn giao kỳ này
+                              </span>
+                            )}
+                            {item.pastUsageCount > 0 && (
+                              <span className="inline-flex items-center gap-1 rounded-full border border-[#efd092] bg-[#fff7e6] px-2.5 py-0.5 text-xs font-bold text-[#94600e]">
+                                <AlertTriangle className="size-3" aria-hidden="true" />
+                                Đã dùng:{' '}
+                                {item.pastSemesterCodes.length > 0
+                                  ? item.pastSemesterCodes.join(', ')
+                                  : `${item.pastUsageCount} kỳ trước`}
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-xs text-[#1E3A5F]">
+                            Người soạn: {item.createdByName ?? '—'}
+                          </p>
+                          {structureMismatch && (
+                            <p className="inline-flex items-center gap-1 text-xs font-semibold text-[#9f1239]">
+                              <AlertTriangle className="size-3.5 shrink-0" aria-hidden="true" />
+                              Bộ đề thuộc phiên bản khung đề khác với đợt thi này nên không đủ điều
+                              kiện bàn giao.
+                            </p>
+                          )}
+                          {isLockedSameSemester && (
+                            <p className="inline-flex items-center gap-1 text-xs font-semibold text-[#9f1239]">
+                              <Lock className="size-3.5 shrink-0" aria-hidden="true" />
+                              Đã dùng trong cùng học kỳ (
+                              {item.currentSemesterSessionTitle ?? 'Kỳ thi khác'})
+                            </p>
+                          )}
+                        </div>
+                      </label>
+
+                      {isAlreadyInThisSession && item.canRevokeFromCurrentSession && (
+                        <button
+                          type="button"
+                          className={cn(
+                            ds.outlineButton,
+                            'h-8 border-[#c2415b] px-2.5 text-xs text-[#9f1239] hover:bg-[#fff1f3]',
+                          )}
+                          onClick={() =>
+                            setRevokeTarget({ examSetId: item.id, setCode: item.setCode })
+                          }
+                        >
+                          <Undo2 className="size-3.5" aria-hidden="true" />
+                          Rút đề
+                        </button>
+                      )}
+                    </div>
+                  )
+                })}
+              </div>
+              {totalPages > 1 && (
+                <div className="border-t border-[#E2ECF5] px-3 py-2">
+                  <ListPagination
+                    label={`Trang ngân hàng (${totalCount} bộ đề)`}
+                    page={pageNumber}
+                    pageCount={totalPages}
+                    onPageChange={setPageNumber}
+                  />
+                </div>
+              )}
+            </div>
+          )}
+
+          {reuseWarnings.length > 0 && (
+            <div className="rounded-xl border border-[#efd092] bg-[#fff8eb] p-3 text-xs text-[#855209]">
+              <p className="font-bold">Cảnh báo tái sử dụng đề:</p>
+              <ul className="mt-1 list-disc pl-4">
+                {reuseWarnings.map((warning, idx) => {
+                  const text =
+                    typeof warning === 'string'
+                      ? warning
+                      : typeof warning === 'object' &&
+                          warning !== null &&
+                          'message' in warning &&
+                          typeof (warning as { message?: unknown }).message === 'string'
+                        ? (warning as { message: string }).message
+                        : String(warning)
+                  return <li key={`${idx}-${text}`}>{text}</li>
+                })}
+              </ul>
+            </div>
+          )}
+
+          {submitError && (
+            <div
+              role="alert"
+              className="flex items-start gap-2 rounded-xl border border-[#f3bdc9] bg-[#fff1f3] px-3.5 py-2.5 text-sm text-[#9f1239]"
+            >
+              <AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+              <span>{submitError}</span>
+            </div>
+          )}
+        </form>
+      </FormDialog>
+
+      {revokeTarget && (
+        <RevokeHandedOverSetDialog
+          sessionId={preparation.sessionId}
+          examSetId={revokeTarget.examSetId}
+          setCode={revokeTarget.setCode}
+          nested
+          onClose={() => setRevokeTarget(null)}
+          onRevoked={() => {
+            setRevokeTarget(null)
+            void load()
+            onDelivered()
+          }}
+        />
+      )}
+    </>
+  )
+}
+
+function extractBankDeliveryError(error: unknown): { status?: number; text: string } {
+  if (typeof error === 'object' && error !== null) {
+    const rec = error as Record<string, unknown>
+    const response =
+      typeof rec.response === 'object' && rec.response !== null
+        ? (rec.response as Record<string, unknown>)
+        : undefined
+    const data =
+      response && typeof response.data === 'object' && response.data !== null
+        ? (response.data as Record<string, unknown>)
+        : rec
+    const status =
+      typeof response?.status === 'number'
+        ? response.status
+        : typeof rec.status === 'number'
+          ? rec.status
+          : undefined
+    const text = [
+      typeof data.detail === 'string' ? data.detail : '',
+      typeof data.title === 'string' ? data.title : '',
+      typeof data.type === 'string' ? data.type : '',
+      typeof data.code === 'string' ? data.code : '',
+    ]
+      .filter(Boolean)
+      .join(' ')
+    return { status, text }
+  }
+  return { text: '' }
+}
+
+interface RevokeHandedOverSetDialogProps {
+  sessionId: string
+  examSetId: string
+  setCode: string
+  nested?: boolean
+  onClose: () => void
+  onRevoked: () => void
+}
+
+export function RevokeHandedOverSetDialog({
+  sessionId,
+  examSetId,
+  setCode,
+  nested = false,
+  onClose,
+  onRevoked,
+}: RevokeHandedOverSetDialogProps) {
+  const [reason, setReason] = useState('')
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const pendingRef = useRef(false)
+
+  async function handleConfirm(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (pendingRef.current) return
+    const trimmed = reason.trim()
+    if (!trimmed) {
+      setError('Vui lòng nhập lý do rút bộ đề khỏi kỳ thi.')
+      return
+    }
+    pendingRef.current = true
+    setBusy(true)
+    setError('')
+    try {
+      await examSetBankService.revokeHandedOverSet(sessionId, examSetId, trimmed)
+      toast.success(`Đã rút bộ đề ${setCode} khỏi kỳ thi.`)
+      onRevoked()
+    } catch (err) {
+      const { status, text } = extractBankDeliveryError(err)
+      if (
+        status === 409 &&
+        /EXAM_SET_IN_USE_BY_TICKET|đã được gán cho thí sinh|đã gán cho thí sinh/i.test(text)
+      ) {
+        setError(
+          'Không thể rút bộ đề vì bộ đề này đã được gán cho thí sinh trong kỳ thi.',
+        )
+      } else {
+        setError(preparationError(err))
+      }
+    } finally {
+      pendingRef.current = false
+      setBusy(false)
+    }
+  }
+
+  return (
+    <FormDialog
+      title={`Rút bộ đề ${setCode}`}
+      eyebrow="Thu hồi bộ đề đã bàn giao"
+      icon={ArchiveRestore}
+      size="sm"
+      nested={nested}
+      busy={busy}
+      onClose={onClose}
+      footer={
+        <SubmitDialogFooter
+          form="revoke-handed-over-set-form"
+          label="Xác nhận rút đề"
+          busyLabel="Đang rút…"
+          busy={busy}
+          icon={Undo2}
+          onCancel={onClose}
+        />
+      }
+    >
+      <form
+        id="revoke-handed-over-set-form"
+        noValidate
+        onSubmit={(e) => void handleConfirm(e)}
+        className="space-y-3"
+      >
+        <p className="text-sm text-[#1E3A5F]">
+          Chỉ có thể rút bộ đề <strong>{setCode}</strong> khi Khảo thí chưa phát vé sử dụng bộ đề
+          này. Bộ đề sau khi rút vẫn được giữ nguyên trạng thái chính thức (đã duyệt) trong Ngân
+          hàng môn.
+        </p>
+        <TextareaField
+          label="Lý do rút bộ đề *"
+          placeholder="Ví dụ: Cập nhật thay thế bằng bộ đề phiên bản mới hơn"
+          value={reason}
+          maxLength={500}
+          rows={3}
+          onChange={(e) => {
+            setReason(e.target.value)
+            setError('')
+          }}
+        />
+        <FieldError message={error} />
+      </form>
+    </FormDialog>
+  )
+}

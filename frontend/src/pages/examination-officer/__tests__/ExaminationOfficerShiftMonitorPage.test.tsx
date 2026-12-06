@@ -1,5 +1,5 @@
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ExaminationOfficerShiftMonitorPage } from '../ExaminationOfficerShiftMonitorPage'
 import { proctorService } from '@/services/proctor.service'
@@ -18,6 +18,7 @@ vi.mock('@/services/officialExam.service', () => ({
     getAntiCheatLogs: vi.fn(),
     updateShiftStatus: vi.fn(),
     unlockTicketDevice: vi.fn(),
+    issueEmergencyExitChallenge: vi.fn(),
   },
 }))
 
@@ -104,6 +105,25 @@ describe('ExaminationOfficerShiftMonitorPage M4-3 LOCKED ticket actions', () => 
           deviceUnlockCount: 0,
           violationCount: 0,
         },
+        {
+          seatNumber: 4,
+          ticketId: 'ticket-hard-locked',
+          studentId: 'stu-4',
+          studentCode: 'SE170004',
+          fullName: 'SV Đã Khóa Điểm',
+          isOccupied: true,
+          isCheckedIn: true,
+          status: 'LOCKED',
+          isSuspended: false,
+          isLocked: true,
+          suspensionReason: null,
+          ipAddress: null,
+          checkedInAt: null,
+          submittedAt: null,
+          deviceId: 'DEVICE-04',
+          deviceUnlockCount: 0,
+          violationCount: 2,
+        } as never,
       ],
     })
 
@@ -119,13 +139,98 @@ describe('ExaminationOfficerShiftMonitorPage M4-3 LOCKED ticket actions', () => 
     )
 
     expect(await screen.findByText('SE170001')).toBeInTheDocument()
+    expect(screen.getByText('SE170004')).toBeInTheDocument()
     const unlockButtons = screen.getAllByRole('button', { name: 'Mở khóa máy' })
     const suspendButtons = screen.getAllByRole('button', { name: 'Đình chỉ thi' })
 
-    // Chỉ có đúng ghế #01 (LOCKED & !isSuspended) có 2 nút này
+    // Chỉ có đúng ghế #01 (LOCKED & !isSuspended & !isLocked) có 2 nút này; ghế #04 (isLocked=true) bị chặn
     expect(unlockButtons).toHaveLength(1)
     expect(suspendButtons).toHaveLength(1)
     expect(unlockButtons[0]).toBeEnabled()
     expect(suspendButtons[0]).toBeEnabled()
+  })
+
+  it('issues one-time Kiosk emergency exit challenge with reason validation, countdown, and copy button', async () => {
+    vi.mocked(proctorService.getShiftAttendance).mockResolvedValue({
+      shiftId: 'shift-mon-2',
+      shiftName: 'Ca Giám Sát Kiosk',
+      roomLab: 'LAB-202',
+      shiftStatus: 'in_progress',
+      startTime: '2026-11-20T08:00:00.000Z',
+      endTime: '2026-11-20T09:30:00.000Z',
+      totalSeats: 24,
+      assignedTicketsCount: 1,
+      checkedInCount: 1,
+      inProgressCount: 1,
+      submittedCount: 0,
+      suspendedCount: 0,
+      seats: [
+        {
+          seatNumber: 1,
+          ticketId: 'ticket-kiosk-1',
+          studentId: 'stu-1',
+          studentCode: 'SE180999',
+          fullName: 'Nguyễn Minh Khôi',
+          isOccupied: true,
+          isCheckedIn: true,
+          status: 'IN_PROGRESS',
+          isSuspended: false,
+          suspensionReason: null,
+          ipAddress: null,
+          checkedInAt: '2026-11-20T08:01:00.000Z',
+          submittedAt: null,
+          deviceId: 'WIN-BYOD-99',
+          examCode: 'PRN231-FA26-999',
+          deviceUnlockCount: 0,
+          violationCount: 0,
+        },
+      ],
+    })
+    const expiresAtUtc = new Date(Date.now() + 120_000).toISOString()
+    vi.mocked(officialExamService.issueEmergencyExitChallenge).mockResolvedValue({
+      challengeId: 'ch-1',
+      ticketId: 'ticket-kiosk-1',
+      challenge: 'ABCDEF0123456789ABCDEF0123456789',
+      expiresAtUtc,
+    })
+
+    render(
+      <MemoryRouter initialEntries={['/examination-officer/monitor/shift-mon-2']}>
+        <Routes>
+          <Route
+            path="/examination-officer/monitor/:shiftId"
+            element={<ExaminationOfficerShiftMonitorPage />}
+          />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    expect(await screen.findByText('SE180999')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /Cấp mã thoát khẩn cấp/i }))
+
+    const dialog = await screen.findByRole('dialog', { name: /Cấp mã thoát khẩn cấp Kiosk/i })
+    fireEvent.change(within(dialog).getByLabelText(/Lý do cấp mã thoát khẩn cấp/i), {
+      target: { value: 'Ngắn quá' },
+    })
+    fireEvent.click(within(dialog).getByRole('button', { name: /Cấp mã thoát khẩn cấp/i }))
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(/ít nhất 10 ký tự/i)
+    expect(officialExamService.issueEmergencyExitChallenge).not.toHaveBeenCalled()
+
+    fireEvent.change(within(dialog).getByLabelText(/Lý do cấp mã thoát khẩn cấp/i), {
+      target: { value: 'Thiết bị micro bị treo cần thoát Kiosk khẩn cấp để kiểm tra.' },
+    })
+    fireEvent.click(within(dialog).getByRole('button', { name: /Cấp mã thoát khẩn cấp/i }))
+
+    await waitFor(() =>
+      expect(officialExamService.issueEmergencyExitChallenge).toHaveBeenCalledWith(
+        'ticket-kiosk-1',
+        'Thiết bị micro bị treo cần thoát Kiosk khẩn cấp để kiểm tra.',
+      ),
+    )
+    expect(await within(dialog).findByTestId('emergency-exit-challenge-code')).toHaveTextContent(
+      'ABCDEF0123456789ABCDEF0123456789',
+    )
+    expect(within(dialog).getByRole('timer')).toHaveTextContent(/Còn 0[12]:\d{2}/)
+    expect(within(dialog).getByRole('button', { name: /Sao chép mã/i })).toBeEnabled()
   })
 })

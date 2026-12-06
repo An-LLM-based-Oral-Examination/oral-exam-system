@@ -1,13 +1,15 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { MemoryRouter } from 'react-router-dom'
-import { CreatePracticeQuestionForm } from '../CreateQuestionPage'
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
+import { CreatePracticeQuestionForm, CreateQuestionPage } from '../CreateQuestionPage'
+import { ROUTE_PATHS } from '@/routes/routePaths'
 import { courseService } from '@/services/course.service'
 import { courseCloService } from '@/services/courseClo.service'
 import { questionService } from '@/services/question.service'
 
+let authRole = 'Instructor'
 vi.mock('@/hooks/useAuth', () => ({
-  useAuth: () => ({ user: { id: '11111111-1111-4111-8111-111111111111' } }),
+  useAuth: () => ({ user: { id: '11111111-1111-4111-8111-111111111111', role: authRole } }),
 }))
 vi.mock('@/services/course.service', () => ({ courseService: { getLecturerCourses: vi.fn() } }))
 vi.mock('@/services/courseClo.service', () => ({ courseCloService: { list: vi.fn() } }))
@@ -22,15 +24,23 @@ vi.mock('@/services/question.service', () => ({
 vi.mock('@/components/common/FilterDropMenu', () => ({
   FilterDropMenu: ({ label, value, options, onChange }: {
     label: string
-    value: string
+    value: string | string[]
     options: Array<{ value: string; label: string }>
     onChange: (value: string) => void
-  }) => (
-    <select aria-label={label} value={value} onChange={(event) => onChange(event.target.value)}>
-      <option value="">Chọn</option>
-      {options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
-    </select>
-  ),
+  }) => {
+    const isMultiple = Array.isArray(value)
+    return (
+      <select
+        aria-label={label}
+        multiple={isMultiple}
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+      >
+        {!isMultiple && <option value="">Chọn</option>}
+        {options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+      </select>
+    )
+  },
 }))
 
 const courseId = '22222222-2222-4222-8222-222222222222'
@@ -38,6 +48,7 @@ const cloId = '33333333-3333-4333-8333-333333333333'
 
 describe('CreatePracticeQuestionForm CLO binding', () => {
   beforeEach(() => {
+    authRole = 'Instructor'
     Object.defineProperty(window, 'matchMedia', {
       writable: true,
       configurable: true,
@@ -63,6 +74,16 @@ describe('CreatePracticeQuestionForm CLO binding', () => {
   })
 
   afterEach(() => { cleanup(); vi.resetAllMocks() })
+
+  it('does not offer the official question bank to a department head', async () => {
+    authRole = 'DepartmentHead'
+    render(<MemoryRouter><CreatePracticeQuestionForm initialUsageScope="exam" /></MemoryRouter>)
+    fireEvent.click(screen.getByRole('button', { name: /Soạn câu hỏi thủ công/i }))
+
+    const bankPicker = screen.getByRole('combobox', { name: 'Kho lưu câu hỏi' })
+    expect(bankPicker).toHaveValue('practice')
+    expect(screen.queryByRole('option', { name: /Kho Đề thi thật/i })).not.toBeInTheDocument()
+  })
 
   it('requires an active course CLO and sends its id when saving a manual practice question', async () => {
     render(<MemoryRouter><CreatePracticeQuestionForm /></MemoryRouter>)
@@ -367,6 +388,143 @@ describe('CreatePracticeQuestionForm CLO binding', () => {
     })
     expect(screen.getByPlaceholderText('Tên ngắn gọn giúp nhận diện câu hỏi')).toHaveValue(
       'Câu AI thiếu cloCode',
+    )
+  })
+
+  it('uploads image when pasting from clipboard in manual question creation mode', async () => {
+    const pastedFile = new File(['png-bytes'], 'snip-chart.png', { type: 'image/png' })
+    vi.mocked(questionService.uploadQuestionImage).mockResolvedValue({
+      imageUrl: '/uploads/questions/202611/snip-chart.png',
+      objectKey: 'questions/202611/snip-chart.png',
+      fileName: 'snip-chart.png',
+      contentType: 'image/png',
+      sizeBytes: 512,
+    })
+
+    render(
+      <MemoryRouter>
+        <CreatePracticeQuestionForm />
+      </MemoryRouter>,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: /Soạn câu hỏi thủ công/i }))
+    await waitFor(() => expect(screen.getByRole('option', { name: /CLO1/i })).toBeInTheDocument())
+
+    const contentField = screen.getByPlaceholderText(
+      'Viết đầy đủ yêu cầu mà sinh viên cần trình bày...',
+    )
+    fireEvent.paste(contentField, {
+      clipboardData: {
+        getData: () => '',
+        items: [{ kind: 'file', type: 'image/png', getAsFile: () => pastedFile }],
+        files: [pastedFile],
+      },
+    })
+
+    await waitFor(() =>
+      expect(questionService.uploadQuestionImage).toHaveBeenCalledWith(pastedFile, ''),
+    )
+    expect(await screen.findByLabelText('Mô tả ảnh')).toBeInTheDocument()
+  })
+
+  it('ignores clipboard image paste when editing an AI-generated draft in CreatePracticeQuestionForm', async () => {
+    const pastedFile = new File(['png-bytes'], 'ai-blocked.png', { type: 'image/png' })
+    vi.mocked(questionService.generateFromClo).mockResolvedValue({
+      courseId,
+      courseCode: 'PRF192',
+      generatedCount: 1,
+      source: 'flm_api',
+      questions: [
+        {
+          tempId: 'ai-paste-1',
+          cloCode: 'CLO1',
+          title: 'Câu AI chặn dán ảnh',
+          content: 'Trình bày nguyên lý ngăn xếp.',
+          difficulty: 'easy',
+          bloomLevel: 'Understand',
+          source: 'flm_api',
+          usageScope: 'practice',
+          modelAnswer:
+            'Ngăn xếp hoạt động theo nguyên lý LIFO, phần tử đưa vào sau cùng sẽ được lấy ra trước tiên trong thời gian O(1).',
+          keyPoints: ['LIFO'],
+          hasFollowUp: false,
+          followUpPrompt: null,
+          rubric: {
+            name: 'Rubric AI',
+            totalMaxScore: 10,
+            criteria: [
+              {
+                criterionName: 'Nguyên lý',
+                maxScore: 5,
+                weight: 0.5,
+                bloomLevel: 'Understand',
+                description: '',
+              },
+              {
+                criterionName: 'Ứng dụng',
+                maxScore: 5,
+                weight: 0.5,
+                bloomLevel: 'Understand',
+                description: '',
+              },
+            ],
+          },
+        },
+      ],
+    })
+
+    render(
+      <MemoryRouter>
+        <CreatePracticeQuestionForm />
+      </MemoryRouter>,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: /Tạo bộ câu hỏi bằng AI/i }))
+    await waitFor(() => expect(screen.getByRole('option', { name: /PRF192/i })).toBeInTheDocument())
+    fireEvent.change(screen.getByLabelText('Chọn môn học'), { target: { value: courseId } })
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Tạo bộ câu hỏi bằng AI' })).toBeEnabled())
+    fireEvent.click(screen.getByRole('button', { name: 'Tạo bộ câu hỏi bằng AI' }))
+    expect(await screen.findByText('Câu AI chặn dán ảnh')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Chỉnh sửa trước khi lưu' }))
+
+    const contentField = await screen.findByPlaceholderText(
+      'Viết đầy đủ yêu cầu mà sinh viên cần trình bày...',
+    )
+    fireEvent.paste(contentField, {
+      clipboardData: {
+        getData: () => '',
+        items: [{ kind: 'file', type: 'image/png', getAsFile: () => pastedFile }],
+        files: [pastedFile],
+      },
+    })
+    expect(questionService.uploadQuestionImage).not.toHaveBeenCalled()
+  })
+
+  it('Wave 2C: uses canonical ROUTE_PATHS.lecturer.questionBank instead of legacy /question-bank for links and redirect', async () => {
+    function LocationProbe() {
+      const loc = useLocation()
+      return <div data-testid="location-probe">{loc.pathname}</div>
+    }
+
+    const { unmount } = render(
+      <MemoryRouter initialEntries={['/lecturer/question-bank/create']}>
+        <CreatePracticeQuestionForm />
+      </MemoryRouter>,
+    )
+    const backLink = screen.getByRole('link', { name: /Quay lại ngân hàng đề/i })
+    expect(backLink).toHaveAttribute('href', ROUTE_PATHS.lecturer.questionBank)
+    unmount()
+
+    render(
+      <MemoryRouter initialEntries={['/lecturer/question-bank/create']}>
+        <Routes>
+          <Route path="/lecturer/question-bank/create" element={<CreateQuestionPage />} />
+          <Route path={ROUTE_PATHS.lecturer.questionBank} element={<LocationProbe />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+    expect(await screen.findByTestId('location-probe')).toHaveTextContent(
+      ROUTE_PATHS.lecturer.questionBank,
     )
   })
 })

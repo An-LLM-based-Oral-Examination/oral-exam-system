@@ -111,14 +111,28 @@ const MY_STATUS_TABS: Array<{
   },
 ]
 
+const BLOOM_LABELS: Record<string, string> = {
+  Remember: 'Nhớ',
+  Understand: 'Hiểu',
+  Apply: 'Vận dụng',
+  Analyze: 'Phân tích',
+  Evaluate: 'Đánh giá',
+  Create: 'Sáng tạo',
+}
+
+function getBloomLabel(level?: string | null): string {
+  const trimmed = (level ?? '').trim()
+  return BLOOM_LABELS[trimmed] ?? trimmed
+}
+
 const BLOOM_OPTIONS = [
-  { value: '', label: 'Tất cả Bloom' },
-  { value: 'Remember', label: 'Remember' },
-  { value: 'Understand', label: 'Understand' },
-  { value: 'Apply', label: 'Apply' },
-  { value: 'Analyze', label: 'Analyze' },
-  { value: 'Evaluate', label: 'Evaluate' },
-  { value: 'Create', label: 'Create' },
+  { value: '', label: 'Tất cả bậc Bloom' },
+  { value: 'Remember', label: 'Nhớ' },
+  { value: 'Understand', label: 'Hiểu' },
+  { value: 'Apply', label: 'Vận dụng' },
+  { value: 'Analyze', label: 'Phân tích' },
+  { value: 'Evaluate', label: 'Đánh giá' },
+  { value: 'Create', label: 'Sáng tạo' },
 ]
 
 const STATUS_META: Record<QuestionApprovalStatus, { label: string; className: string }> = {
@@ -177,30 +191,53 @@ async function loadApprovedForCourses(
   courseIds: string[],
   filters: Pick<QuestionFilters, 'search' | 'bloomLevel' | 'difficulty' | 'source' | 'usageScope'>,
   approvedByMe = false,
+  signal?: AbortSignal,
 ) {
   const getQuestions = approvedByMe
     ? questionService.getMyApprovedQuestions
     : questionService.getQuestions
-  const pages = await Promise.all(
-    courseIds.map(async (courseId) => {
-      const query = {
-        ...filters,
-        courseId,
-        approvalStatus: 'APPROVED' as const,
-        usageScope: filters.usageScope ?? 'practice',
-        pageSize: 100,
-      }
-      const first = await getQuestions({ ...query, pageNumber: 1 })
-      if (first.totalPages <= 1) return first.items
-      const rest = await Promise.all(
-        Array.from({ length: first.totalPages - 1 }, (_, index) =>
-          getQuestions({ ...query, pageNumber: index + 2 }),
-        ),
-      )
-      return [first.items, ...rest.map((page) => page.items)].flat()
-    }),
-  )
-  const items = pages.flat()
+  const COURSE_BATCH_SIZE = 3
+  const PAGE_BATCH_SIZE = 4
+  const items: QuestionSummary[] = []
+
+  for (let i = 0; i < courseIds.length; i += COURSE_BATCH_SIZE) {
+    if (signal?.aborted) return []
+    const courseBatch = courseIds.slice(i, i + COURSE_BATCH_SIZE)
+    const batchPages = await Promise.all(
+      courseBatch.map(async (courseId) => {
+        if (signal?.aborted) return [] as QuestionSummary[]
+        const query = {
+          ...filters,
+          courseId,
+          approvalStatus: 'APPROVED' as const,
+          usageScope: filters.usageScope ?? 'practice',
+          pageSize: 100,
+        }
+        const first = await getQuestions({ ...query, pageNumber: 1 })
+        if (signal?.aborted) return [] as QuestionSummary[]
+        const courseItems = [...first.items]
+        for (let page = 2; page <= first.totalPages; page += PAGE_BATCH_SIZE) {
+          if (signal?.aborted) return [] as QuestionSummary[]
+          const pageSlice = Array.from(
+            { length: Math.min(PAGE_BATCH_SIZE, first.totalPages - page + 1) },
+            (_, offset) => page + offset,
+          )
+          const rest = await Promise.all(
+            pageSlice.map((pageNumber) => getQuestions({ ...query, pageNumber })),
+          )
+          for (const entry of rest) {
+            courseItems.push(...entry.items)
+          }
+        }
+        return courseItems
+      }),
+    )
+    if (signal?.aborted) return []
+    for (const group of batchPages) {
+      items.push(...group)
+    }
+  }
+
   return approvedByMe
     ? items.sort((a, b) => (Date.parse(b.approvedAt ?? '') || 0) - (Date.parse(a.approvedAt ?? '') || 0))
     : items
@@ -253,10 +290,12 @@ export function QuestionStudioPage() {
     pageSize: 12,
     usageScope: 'practice',
   })
+  const canCreateInSelectedScope = !canReviewQuestions || filters.usageScope !== 'exam'
   const [courses, setCourses] = useState<Array<{ id: string; code: string; name: string }>>([])
   const [coursesReady, setCoursesReady] = useState(false)
   const [isCreateOpen, setIsCreateOpen] = useState(false)
   const [isLoading, setIsLoading] = useState(true)
+  const [loadError, setLoadError] = useState('')
   const [reloadKey, setReloadKey] = useState(0)
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
   const [submissionNotes, setSubmissionNotes] = useState('')
@@ -276,6 +315,7 @@ export function QuestionStudioPage() {
   const closeDetailButtonRef = useRef<HTMLButtonElement>(null)
   const questionRowRefs = useRef<Map<string, HTMLElement>>(new Map())
   const scrollListToViewRef = useRef(false)
+  const detailEpochRef = useRef(0)
 
   useEffect(() => {
     if (!canReviewQuestions || userSwitchedWorkspaceRef.current) return
@@ -300,9 +340,10 @@ export function QuestionStudioPage() {
     let isActive = true
     const fetchCourses =
       location.pathname === ROUTE_PATHS.departmentHead.questionBank
-        ? courseCloService
-            .getCurrentSemesterManagedCourses()
-            .catch(() => courseService.getLecturerCourses())
+        ? (typeof courseCloService.getManagedCourses === 'function'
+            ? courseCloService.getManagedCourses()
+            : courseCloService.getCurrentSemesterManagedCourses()
+          ).catch(() => courseService.getLecturerCourses())
         : courseService.getLecturerCourses()
     void fetchCourses
       .then((items) => {
@@ -324,17 +365,19 @@ export function QuestionStudioPage() {
   const bankCourses = needsCoursesForBank && coursesReady ? courses : null
 
   useEffect(() => {
-    let isActive = true
+    const controller = new AbortController()
     const loadQuestions = async () => {
       if (needsCoursesForBank && !bankCourses) return
 
       setIsLoading(true)
+      setLoadError('')
       try {
+        const effectiveScope = filters.usageScope ?? 'practice'
         const query: QuestionFilters = {
           ...filters,
           pageNumber,
           search: appliedSearch.trim() || undefined,
-          usageScope: workspace === 'bank' ? filters.usageScope : 'practice',
+          usageScope: effectiveScope,
         }
 
         if (workspace === 'review') {
@@ -361,6 +404,7 @@ export function QuestionStudioPage() {
                 usageScope: query.usageScope,
               },
               approvedByMe && canReviewQuestions,
+              controller.signal,
             )
           : null
         const result = assignedItems
@@ -368,7 +412,7 @@ export function QuestionStudioPage() {
           : workspace === 'bank' && approvedByMe && canReviewQuestions
             ? await questionService.getMyApprovedQuestions(query)
             : await questionService.getQuestions(query)
-        if (!isActive) return
+        if (controller.signal.aborted) return
 
         const pageSize = filters.pageSize ?? 12
         const items = assignedItems
@@ -406,16 +450,22 @@ export function QuestionStudioPage() {
             .map(({ id }) => id),
         )
         setSelectedReviewIds((current) => new Set([...current].filter((id) => visibleReviewIds.has(id))))
-      } catch (loadError) {
-        if (isActive) toast.error(userMessage(loadError, 'Không tải được danh sách câu hỏi. Vui lòng thử lại.'))
+      } catch (fetchError) {
+        if (!controller.signal.aborted) {
+          const message = userMessage(fetchError, 'Không tải được danh sách câu hỏi. Vui lòng thử lại.')
+          setLoadError(message)
+          setQuestions([])
+          setTotalCount(0)
+          toast.error(message)
+        }
       } finally {
-        if (isActive) setIsLoading(false)
+        if (!controller.signal.aborted) setIsLoading(false)
       }
     }
 
     void loadQuestions()
     return () => {
-      isActive = false
+      controller.abort()
     }
   }, [
     approvedByMe,
@@ -441,7 +491,7 @@ export function QuestionStudioPage() {
     let isActive = true
     void questionService
       .getQuestions({
-        usageScope: 'practice',
+        usageScope: filters.usageScope ?? 'practice',
         approvalStatus: 'SUBMITTED_FOR_REVIEW',
         courseId: filters.courseId,
         bloomLevel: filters.bloomLevel,
@@ -459,7 +509,15 @@ export function QuestionStudioPage() {
     return () => {
       isActive = false
     }
-  }, [appliedSearch, canReviewQuestions, filters.bloomLevel, filters.courseId, reloadKey, workspace])
+  }, [
+    appliedSearch,
+    canReviewQuestions,
+    filters.bloomLevel,
+    filters.courseId,
+    filters.usageScope,
+    reloadKey,
+    workspace,
+  ])
 
   useEffect(() => {
     if (workspace !== 'mine' || !user?.id || !isUuid(user.id)) {
@@ -470,7 +528,7 @@ export function QuestionStudioPage() {
     const loadCounts = async () => {
       try {
         const base = {
-          usageScope: 'practice' as const,
+          usageScope: filters.usageScope ?? ('practice' as const),
           submittedBy: user.id,
           courseId: filters.courseId,
           bloomLevel: filters.bloomLevel,
@@ -509,7 +567,15 @@ export function QuestionStudioPage() {
     return () => {
       isActive = false
     }
-  }, [appliedSearch, filters.bloomLevel, filters.courseId, reloadKey, user?.id, workspace])
+  }, [
+    appliedSearch,
+    filters.bloomLevel,
+    filters.courseId,
+    filters.usageScope,
+    reloadKey,
+    user?.id,
+    workspace,
+  ])
 
   const selectedQuestions = useMemo(
     () => questions.filter((question) => selectedIds.has(question.id)),
@@ -653,6 +719,7 @@ export function QuestionStudioPage() {
   const hasNextDetail = detailIndex >= 0 && detailIndex < questions.length - 1
 
   const closeDetail = () => {
+    detailEpochRef.current += 1
     setIsDetailOpen(false)
     setViewingQuestionId(null)
     setSelectedQuestion(null)
@@ -669,6 +736,7 @@ export function QuestionStudioPage() {
   }
 
   const openDetail = useCallback(async (questionId: string, options?: { scrollList?: boolean }) => {
+    const epoch = ++detailEpochRef.current
     if (options?.scrollList) scrollListToViewRef.current = true
     setIsDetailOpen(true)
     setViewingQuestionId(questionId)
@@ -681,13 +749,17 @@ export function QuestionStudioPage() {
     setIsDeleteConfirmOpen(false)
     try {
       const loaded = await questionService.getQuestionById(questionId)
+      if (epoch !== detailEpochRef.current) return
       setSelectedQuestion(loaded)
       setReviewNotes(loaded.approvalStatus === 'SUBMITTED_FOR_REVIEW' ? '' : loaded.reviewNotes ?? '')
-    } catch (loadError) {
+    } catch (fetchError) {
+      if (epoch !== detailEpochRef.current) return
       setDetailLoadFailed(true)
-      toast.error(userMessage(loadError, 'Không tải được chi tiết câu hỏi. Vui lòng thử lại.'))
+      toast.error(userMessage(fetchError, 'Không tải được chi tiết câu hỏi. Vui lòng thử lại.'))
     } finally {
-      setIsDetailLoading(false)
+      if (epoch === detailEpochRef.current) {
+        setIsDetailLoading(false)
+      }
     }
   }, [])
 
@@ -1109,7 +1181,7 @@ export function QuestionStudioPage() {
               </p>
             </div>
 
-            {workspace === 'mine' && (
+            {workspace === 'mine' && canCreateInSelectedScope && (
               <button
                 type="button"
                 onClick={() => setIsCreateOpen(true)}
@@ -1132,19 +1204,17 @@ export function QuestionStudioPage() {
                   Của tôi duyệt
                 </button>
               )}
-              {workspace === 'bank' && (
-                <FilterDropMenu
-                  label="Lọc loại ngân hàng câu hỏi"
-                  value={filters.usageScope ?? 'practice'}
-                  onChange={(value) => updateFilter('usageScope', value)}
-                  options={[
-                    { value: 'practice', label: 'Câu luyện tập' },
-                    { value: 'exam', label: 'Câu chính thức' },
-                  ]}
-                  className={cn(ds.filterFlow, 'w-full min-w-0 sm:w-40')}
-                  menuMinWidth={ds.filterMenuMinWidth}
-                />
-              )}
+              <FilterDropMenu
+                label="Lọc loại ngân hàng câu hỏi"
+                value={filters.usageScope ?? 'practice'}
+                onChange={(value) => updateFilter('usageScope', value)}
+                options={[
+                  { value: 'practice', label: 'Câu luyện tập' },
+                  { value: 'exam', label: 'Câu chính thức' },
+                ]}
+                className={cn(ds.filterFlow, 'w-full min-w-0 sm:w-44')}
+                menuMinWidth={ds.filterMenuMinWidth}
+              />
               <FilterDropMenu
                 label="Lọc theo môn học"
                 value={filters.courseId ?? ''}
@@ -1160,7 +1230,7 @@ export function QuestionStudioPage() {
                 value={filters.bloomLevel ?? ''}
                 onChange={(value) => updateFilter('bloomLevel', value)}
                 options={BLOOM_OPTIONS}
-                className={cn(ds.filterBloom, 'w-full min-w-0 sm:w-36')}
+                className={cn(ds.filterBloom, 'w-full min-w-0 sm:w-44')}
                 menuMinWidth={ds.filterMenuMinWidth}
                 wrapOptions
               />
@@ -1315,6 +1385,26 @@ export function QuestionStudioPage() {
               Đang tải ngân hàng câu hỏi...
             </p>
           </div>
+        ) : loadError ? (
+          <div className="p-4 sm:p-5">
+            <div
+              role="alert"
+              className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#efc8cc] bg-[#fff5f6] px-4 py-3 text-sm font-semibold text-[#a93d48]"
+            >
+              <span className="flex items-center gap-2">
+                <AlertCircle className="size-4 shrink-0" aria-hidden="true" />
+                {loadError}
+              </span>
+              <button
+                type="button"
+                onClick={() => setReloadKey((key) => key + 1)}
+                className={ds.outlineButton}
+              >
+                <RefreshCw className="size-4" aria-hidden="true" />
+                Thử lại
+              </button>
+            </div>
+          </div>
         ) : questions.length === 0 ? (
           <div className="p-4 sm:p-5">
             <EmptyState
@@ -1324,14 +1414,16 @@ export function QuestionStudioPage() {
                 workspace === 'review'
                   ? 'Hiện chưa có câu hỏi chờ phê duyệt phù hợp với bộ lọc.'
                   : workspace === 'mine'
-                    ? 'Thay đổi bộ lọc hoặc tạo bản nháp đầu tiên cho môn học bạn phụ trách.'
+                    ? canCreateInSelectedScope
+                      ? 'Thay đổi bộ lọc hoặc tạo bản nháp đầu tiên cho môn học bạn phụ trách.'
+                      : 'Câu hỏi thi thật do giảng viên soạn; Trưởng bộ môn xem và duyệt câu hỏi đã gửi.'
                     : 'Chưa có câu hỏi đã duyệt cho môn được phân công với bộ lọc hiện tại.'
               }
               action={
-                workspace === 'mine' ? (
+                workspace === 'mine' && canCreateInSelectedScope ? (
                   <button type="button" onClick={() => setIsCreateOpen(true)} className={ds.primaryButton}>
                     <Plus className="size-4" />
-                    Tạo câu hỏi luyện tập
+                    Tạo câu hỏi
                   </button>
                 ) : undefined
               }
@@ -1417,6 +1509,11 @@ export function QuestionStudioPage() {
                       <span className="font-mono text-xs font-bold text-[#1C4D8D]">
                         {question.courseCode}
                       </span>
+                      {question.questionTypeName && (
+                        <span className="inline-flex items-center rounded-full border border-[#9EB7D2] bg-[#E7F3FB] px-2 py-0.5 text-xs font-bold text-[#1C4D8D]">
+                          {question.questionTypeName}
+                        </span>
+                      )}
                       <StatusBadge status={question.approvalStatus} />
                       {workspace === 'review' ? (
                         <span
@@ -1455,7 +1552,7 @@ export function QuestionStudioPage() {
                     </p>
                   </div>
 
-                  <QuestionRowMetrics bloom={question.bloomLevel} score={question.totalRubricScore} />
+                  <QuestionRowMetrics bloom={getBloomLabel(question.bloomLevel)} score={question.totalRubricScore} />
 
                   <button
                     type="button"
@@ -1550,6 +1647,11 @@ export function QuestionStudioPage() {
                     {selectedQuestion.cloCode}
                   </span>
                 )}
+                {selectedQuestion.questionTypeName && (
+                  <span className="inline-flex items-center rounded-full border border-[#9EB7D2] bg-[#E7F3FB] px-2 py-0.5 text-xs font-bold text-[#1C4D8D]">
+                    {selectedQuestion.questionTypeName}
+                  </span>
+                )}
                 <StatusBadge status={selectedQuestion.approvalStatus} />
                 {selectedQuestion.approvalStatus === 'APPROVED' && (
                   <span
@@ -1575,7 +1677,7 @@ export function QuestionStudioPage() {
             selectedQuestion &&
             [
               getDifficultyLabel(selectedQuestion.difficulty),
-              selectedQuestion.bloomLevel,
+              getBloomLabel(selectedQuestion.bloomLevel),
               getSourceLabel(selectedQuestion.source),
               workspace === 'bank' && selectedQuestion.approvedAt
                 ? `Ngày duyệt ${formatDate(selectedQuestion.approvedAt)}`
@@ -1786,12 +1888,13 @@ export function QuestionStudioPage() {
 
       <CreatePracticeQuestionDialog
         open={isCreateOpen}
+        initialUsageScope={canCreateInSelectedScope && filters.usageScope === 'exam' ? 'exam' : 'practice'}
         onClose={() => setIsCreateOpen(false)}
         onCreated={() => {
           userSwitchedWorkspaceRef.current = true
           setWorkspace('mine')
           setStatusTab('DRAFT')
-          toast.success('Đã lưu bản nháp luyện tập. Chọn câu hỏi rồi gửi Trưởng Bộ môn duyệt.')
+          toast.success('Đã lưu bản nháp câu hỏi. Chọn câu hỏi rồi gửi Trưởng Bộ môn duyệt.')
           setReloadKey((key) => key + 1)
         }}
       />

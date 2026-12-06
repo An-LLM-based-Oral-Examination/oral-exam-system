@@ -3,9 +3,9 @@ import { StatusTabs } from '@/components/common/StatusTabs'
 import { SearchField } from '@/components/common/SearchField'
 import { useSearchInput } from '@/hooks/useSearchInput'
 import { TwoStepProgress } from '@/design/TwoStepProgress'
-import { useEffect, useMemo, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { createPortal } from 'react-dom'
-import { Link, useSearchParams } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import {
   AlertCircle,
   CheckCircle2,
@@ -16,10 +16,13 @@ import {
   Layers,
   LoaderCircle,
   Lock,
+  Pencil,
   Plus,
   Presentation,
   RefreshCw,
+  Save,
   Timer,
+  Trash2,
   UsersRound,
   X,
 } from 'lucide-react'
@@ -32,6 +35,7 @@ import { ConfirmDialog } from '@/design/ConfirmDialog'
 import { DialogFooter, FormDialog } from '@/design/overlays'
 import { ds } from '@/design/system'
 import { scheduleUi } from '@/lib/scheduleUi'
+import { shouldIgnoreRowClick } from '@/lib/interactiveRow'
 import { cn } from '@/lib/utils'
 import { userMessage } from '@/lib/userMessage'
 import { inClassShiftService } from '@/services/inClassShift.service'
@@ -224,15 +228,20 @@ function CreateInClassShiftDialog({
   open,
   classes,
   fixedClassId,
+  editingShift = null,
   onClose,
   onCreated,
+  onUpdated,
 }: {
   open: boolean
   classes: LecturerClassOption[]
   fixedClassId?: string
+  editingShift?: InClassShift | null
   onClose: () => void
   onCreated: (shift: InClassShift) => void
+  onUpdated?: (shiftName: string) => void
 }) {
+  const isEditing = Boolean(editingShift)
   const [step, setStep] = useState<1 | 2>(1)
   const [classId, setClassId] = useState('')
   const [title, setTitle] = useState('')
@@ -240,7 +249,7 @@ function CreateInClassShiftDialog({
   const [endDateKey, setEndDateKey] = useState('')
   const [startClock, setStartClock] = useState('')
   const [endClock, setEndClock] = useState('')
-  const [examMinutes, setExamMinutes] = useState(20)
+  const [examMinutesInput, setExamMinutesInput] = useState('20')
   const [description, setDescription] = useState('')
   const [questionCountInput, setQuestionCountInput] = useState('2')
   const [hasFollowUp, setHasFollowUp] = useState(false)
@@ -261,35 +270,54 @@ function CreateInClassShiftDialog({
   const [submitProblem, setSubmitProblem] = useState<ProblemAlertState | null>(null)
   const [busy, setBusy] = useState(false)
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({})
+  const submitPendingRef = useRef(false)
+
+  const examMinutes = useMemo(() => {
+    const trimmed = examMinutesInput.trim()
+    if (!trimmed) return Number.NaN
+    const num = Number(trimmed)
+    return Number.isFinite(num) ? num : Number.NaN
+  }, [examMinutesInput])
 
   useEffect(() => {
     if (!open) return
-    const start = new Date()
-    const end = new Date(start.getTime() + 2 * 60 * 60_000)
+    const fallbackStart = new Date()
+    const fallbackEnd = new Date(fallbackStart.getTime() + 2 * 60 * 60_000)
+    const parsedStart = editingShift?.startTime ? new Date(editingShift.startTime) : null
+    const parsedEnd = editingShift?.endTime ? new Date(editingShift.endTime) : null
+    const start = parsedStart && !Number.isNaN(parsedStart.getTime()) ? parsedStart : fallbackStart
+    const end = parsedEnd && !Number.isNaN(parsedEnd.getTime()) ? parsedEnd : fallbackEnd
+    submitPendingRef.current = false
     return scheduleUi(() => {
       setStep(1)
-      setClassId(fixedClassId || classes[0]?.id || '')
-      setTitle('')
+      setClassId(editingShift?.classId || fixedClassId || classes[0]?.id || '')
+      setTitle(editingShift?.title ?? '')
       setStartDateKey(toDateKey(start))
       setEndDateKey(toDateKey(end))
       setStartClock(toClock(start))
       setEndClock(toClock(end))
-      setExamMinutes(20)
-      setDescription('')
-      setQuestionCountInput('2')
-      setHasFollowUp(false)
+      setExamMinutesInput(String(editingShift?.examDurationMinutes ?? 20))
+      setDescription(editingShift?.description ?? '')
+      setQuestionCountInput(String(editingShift?.questionCount ?? 2))
+      setHasFollowUp(Boolean(editingShift?.hasFollowUp))
       setCloExpanded(false)
-      setMaxFollowUpQuestions(2)
-      setPoolMode('ALL_COURSE_BANK')
-      setSelectedDifficulties(['easy', 'medium', 'hard'])
-      setSelectedCloIds([])
+      setMaxFollowUpQuestions(editingShift?.maxFollowUpQuestions || 2)
+      setPoolMode(
+        editingShift?.questionPoolMode === 'SELECTED_CLOS' ? 'SELECTED_CLOS' : 'ALL_COURSE_BANK',
+      )
+      setSelectedDifficulties(
+        editingShift?.selectedDifficulties?.length
+          ? editingShift.selectedDifficulties
+          : ['easy', 'medium', 'hard'],
+      )
+      setSelectedCloIds(editingShift?.selectedCloIds ?? [])
       setPoolStats(null)
       setPoolLoadError(null)
       setSubmitProblem(null)
       setFieldErrors({})
       setBusy(false)
     })
-  }, [open, classes, fixedClassId])
+  }, [open, classes, editingShift, fixedClassId])
 
   const selectedClass = useMemo(
     () => classes.find((item) => item.id === classId) ?? null,
@@ -500,7 +528,7 @@ function CreateInClassShiftDialog({
 
 
   const createShift = async () => {
-    if (step !== 2 || busy) return
+    if (step !== 2 || busy || submitPendingRef.current) return
     const step1Errors = validateStep1()
     if (Object.keys(step1Errors).length > 0) {
       setFieldErrors(step1Errors)
@@ -537,6 +565,7 @@ function CreateInClassShiftDialog({
       return
     }
 
+    submitPendingRef.current = true
     setBusy(true)
     setFieldErrors({})
     setSubmitProblem(null)
@@ -562,12 +591,20 @@ function CreateInClassShiftDialog({
     }
 
     try {
-      const shift = await inClassShiftService.createShift(payload)
-      onCreated(shift)
+      if (editingShift) {
+        const { classId: _ignoredClassId, ...updatePayload } = payload
+        void _ignoredClassId
+        await inClassShiftService.updateShift(editingShift.id, updatePayload)
+        onUpdated?.(payload.shiftName)
+      } else {
+        const shift = await inClassShiftService.createShift(payload)
+        onCreated(shift)
+      }
     } catch (createError) {
       const problem = parseProblemAlert(createError)
       setSubmitProblem(problem)
       toast.error(problem.detail)
+      submitPendingRef.current = false
       setBusy(false)
     }
   }
@@ -678,15 +715,15 @@ function CreateInClassShiftDialog({
   return (
     <FormDialog
       titleId="create-inclass-title"
-      eyebrow={selectedClass?.name || 'Lớp học phần'}
-      title="Tạo ca kiểm tra"
-      icon={ClipboardList}
+      eyebrow={selectedClass?.name || editingShift?.className || 'Lớp học phần'}
+      title={isEditing ? 'Chỉnh sửa ca kiểm tra' : 'Tạo ca kiểm tra'}
+      icon={isEditing ? Pencil : ClipboardList}
       size="md"
       onClose={onClose}
       busy={busy}
       beforeBody={
         <TwoStepProgress
-          label="Tiến độ tạo ca"
+          label={isEditing ? 'Tiến độ chỉnh sửa ca' : 'Tiến độ tạo ca'}
           step={step}
           steps={steps}
           disabled={busy}
@@ -735,10 +772,18 @@ function CreateInClassShiftDialog({
               >
                 {busy ? (
                   <LoaderCircle className="size-4 animate-spin motion-reduce:animate-none" />
+                ) : isEditing ? (
+                  <Save className="size-3.5" />
                 ) : (
                   <Plus className="size-3.5" />
                 )}
-                {busy ? 'Đang tạo...' : 'Tạo ca'}
+                {busy
+                  ? isEditing
+                    ? 'Đang lưu...'
+                    : 'Đang tạo...'
+                  : isEditing
+                    ? 'Lưu thay đổi'
+                    : 'Tạo ca'}
               </button>
             )}
           </div>
@@ -762,7 +807,7 @@ function CreateInClassShiftDialog({
       <form id="create-inclass-form" onSubmit={onFormSubmit} className="space-y-3">
         {step === 1 ? (
           <section className="space-y-3.5">
-            {fixedClassId ? null : (
+            {fixedClassId || isEditing ? null : (
               <div>
                 <span className={fieldLabelClass(Boolean(fieldErrors.classId))}>Lớp học phần</span>
                 <FilterDropMenu
@@ -916,10 +961,10 @@ function CreateInClassShiftDialog({
                     max={60}
                     step={1}
                     disabled={busy}
-                    value={examMinutes}
+                    value={examMinutesInput}
                     aria-invalid={Boolean(fieldErrors.examMinutes) || undefined}
                     onChange={(event) => {
-                      setExamMinutes(Number(event.target.value))
+                      setExamMinutesInput(event.target.value)
                       clearFieldError('examMinutes')
                     }}
                     className={cn(ds.field, 'h-10 w-16 shrink-0 px-2 text-center tabular-nums', fieldErrors.examMinutes && fieldInvalidClass)}
@@ -927,8 +972,8 @@ function CreateInClassShiftDialog({
                   </div>
                   <input type="range" min={1} max={60} step={1} disabled={busy}
                     aria-label="Thời gian thanh trượt"
-                    value={Math.min(60, Math.max(1, examMinutes || 1))}
-                    onChange={(event) => { setExamMinutes(Number(event.target.value)); clearFieldError('examMinutes') }}
+                    value={Math.min(60, Math.max(1, Number.isFinite(examMinutes) ? examMinutes : 1))}
+                    onChange={(event) => { setExamMinutesInput(event.target.value); clearFieldError('examMinutes') }}
                     className="mt-3 h-2 w-full cursor-pointer accent-[#1C4D8D] disabled:cursor-not-allowed disabled:opacity-45" />
                   <FieldError message={fieldErrors.examMinutes} />
                 </div>
@@ -1234,6 +1279,7 @@ export function InClassShiftHubPage({
   classId?: string
   embedded?: boolean
 } = {}) {
+  const navigate = useNavigate()
   const [searchParams] = useSearchParams()
   const [classes, setClasses] = useState<LecturerClassOption[]>([])
   const [shifts, setShifts] = useState<InClassShift[]>([])
@@ -1242,17 +1288,25 @@ export function InClassShiftHubPage({
   const searchInput = useSearchInput()
   const search = searchInput.query
   const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState('')
   const [createOpen, setCreateOpen] = useState(false)
+  const [editingShift, setEditingShift] = useState<InClassShift | null>(null)
   const [projectorShiftId, setProjectorShiftId] = useState<string | null>(null)
   const [activatingId, setActivatingId] = useState<string | null>(null)
   const [closingShift, setClosingShift] = useState<InClassShift | null>(null)
   const [closing, setClosing] = useState(false)
+  const [deletingShift, setDeletingShift] = useState<InClassShift | null>(null)
+  const [deleting, setDeleting] = useState(false)
   const [reloadKey, setReloadKey] = useState(0)
+  const activatePendingRef = useRef(false)
+  const closePendingRef = useRef(false)
+  const deletePendingRef = useRef(false)
 
   useEffect(() => {
     let cancelled = false
     const load = async () => {
       setLoading(true)
+      setLoadError('')
       try {
         const [classResult, shiftResult] = await Promise.all([
           inClassShiftService.getLecturerClasses(),
@@ -1261,8 +1315,13 @@ export function InClassShiftHubPage({
         if (cancelled) return
         setClasses(lockedClassId ? classResult.filter((item) => item.id === lockedClassId) : classResult)
         setShifts(shiftResult)
-      } catch (loadError) {
-        if (!cancelled) toast.error(getErrorMessage(loadError))
+        setLoadError('')
+      } catch (err) {
+        if (!cancelled) {
+          const message = getErrorMessage(err)
+          setLoadError(message)
+          toast.error(message)
+        }
       } finally {
         if (!cancelled) setLoading(false)
       }
@@ -1273,12 +1332,30 @@ export function InClassShiftHubPage({
     }
   }, [reloadKey, lockedClassId])
 
+  const anyModalOpen =
+    createOpen ||
+    Boolean(editingShift) ||
+    Boolean(projectorShiftId) ||
+    Boolean(closingShift) ||
+    Boolean(deletingShift)
+
   useEffect(() => {
+    if (anyModalOpen) return
+    let cancelled = false
     const timer = window.setInterval(() => {
-      void inClassShiftService.listShifts(lockedClassId ? { classId: lockedClassId } : undefined).then(setShifts).catch(() => undefined)
+      if (cancelled || (typeof document !== 'undefined' && document.hidden)) return
+      void inClassShiftService
+        .listShifts(lockedClassId ? { classId: lockedClassId } : undefined)
+        .then((nextShifts) => {
+          if (!cancelled) setShifts(nextShifts)
+        })
+        .catch(() => undefined)
     }, 15000)
-    return () => window.clearInterval(timer)
-  }, [lockedClassId])
+    return () => {
+      cancelled = true
+      window.clearInterval(timer)
+    }
+  }, [anyModalOpen, lockedClassId])
 
   const classOptions = useMemo(() => {
     if (classes.length === 0) return []
@@ -1323,6 +1400,8 @@ export function InClassShiftHubPage({
   }, [classScopedShifts, statusFilter, search])
 
   const activate = async (shift: InClassShift) => {
+    if (activatePendingRef.current) return
+    activatePendingRef.current = true
     setActivatingId(shift.id)
     try {
       await inClassShiftService.activateShift(shift.id)
@@ -1333,12 +1412,14 @@ export function InClassShiftHubPage({
     } catch (activateError) {
       toast.error(userMessage(activateError, 'Không kích hoạt được ca thi. Vui lòng thử lại.'))
     } finally {
+      activatePendingRef.current = false
       setActivatingId(null)
     }
   }
 
   const confirmClose = async () => {
-    if (!closingShift) return
+    if (!closingShift || closing || closePendingRef.current) return
+    closePendingRef.current = true
     setClosing(true)
     try {
       await inClassShiftService.closeShift(closingShift.id)
@@ -1351,7 +1432,25 @@ export function InClassShiftHubPage({
     } catch (closeError) {
       toast.error(userMessage(closeError, 'Không đóng được ca thi. Vui lòng thử lại.'))
     } finally {
+      closePendingRef.current = false
       setClosing(false)
+    }
+  }
+
+  const confirmDelete = async () => {
+    if (!deletingShift || deleting || deletePendingRef.current) return
+    deletePendingRef.current = true
+    setDeleting(true)
+    try {
+      await inClassShiftService.deleteShift(deletingShift.id)
+      setShifts((current) => current.filter((item) => item.id !== deletingShift.id))
+      toast.success(`Đã xóa ca “${deletingShift.title}”.`)
+      setDeletingShift(null)
+    } catch (deleteError) {
+      toast.error(userMessage(deleteError, 'Không xóa được ca thi. Vui lòng thử lại.'))
+    } finally {
+      deletePendingRef.current = false
+      setDeleting(false)
     }
   }
 
@@ -1421,12 +1520,32 @@ export function InClassShiftHubPage({
         </div>
 
         <div className={cn(ds.sectionBody, 'border-t-0 pt-4')}>
+          {loadError && (
+            <div
+              role="alert"
+              className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#f0c5c9] bg-[#fff5f6] px-4 py-3 text-sm font-semibold text-[#a43c47]"
+            >
+              <span className="flex items-center gap-2">
+                <AlertCircle className="size-4 shrink-0" />
+                {loadError}
+              </span>
+              <button
+                type="button"
+                disabled={loading}
+                onClick={() => setReloadKey((key) => key + 1)}
+                className="inline-flex min-h-8 items-center gap-1.5 rounded-lg border border-[#c2415b] bg-white px-3 text-xs font-bold text-[#a43c47] transition hover:bg-[#ffe9ed] disabled:opacity-50"
+              >
+                <RefreshCw className={cn('size-3.5', loading && 'animate-spin motion-reduce:animate-none')} />
+                Thử lại
+              </button>
+            </div>
+          )}
           {loading ? (
             <div className="flex min-h-40 flex-col items-center justify-center gap-3 text-sm text-[#1E3A5F]">
               <LoaderCircle className="size-7 animate-spin text-[#1C4D8D] motion-reduce:animate-none" />
               Đang tải danh sách ca...
             </div>
-          ) : filtered.length === 0 ? (
+          ) : loadError && shifts.length === 0 ? null : filtered.length === 0 ? (
             <EmptyState
               icon={UsersRound}
               title="Chưa có ca phù hợp"
@@ -1455,10 +1574,17 @@ export function InClassShiftHubPage({
                     : ''
                 const factClass =
                   'inline-flex items-center gap-1.5 rounded-lg bg-[#D1EFF8] px-2.5 py-1.5 text-xs font-semibold text-[#1C4D8D]'
+                const resultsPath = shift.classId
+                  ? `/lecturer/classes/${shift.classId}/shifts/${shift.id}/results`
+                  : '/lecturer/classes'
                 return (
                 <li
                   key={shift.id}
-                  className="flex flex-col gap-3 bg-white px-4 py-4 transition hover:bg-[#F8FBFD] sm:flex-row sm:items-center sm:justify-between sm:px-5"
+                  onClick={(event) => {
+                    if (shouldIgnoreRowClick(event)) return
+                    navigate(resultsPath)
+                  }}
+                  className="flex cursor-pointer flex-col gap-3 bg-white px-4 py-4 transition hover:bg-[#EBF5FC] sm:flex-row sm:items-center sm:justify-between sm:px-5"
                 >
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
@@ -1530,21 +1656,45 @@ export function InClassShiftHubPage({
                       </span>
                     </div>
                   </div>
-                  <div className="flex flex-wrap items-center gap-2 sm:shrink-0">
+                  <div
+                    data-row-click-ignore="true"
+                    className="flex flex-wrap items-center gap-2 sm:shrink-0"
+                  >
                     {shift.status === 'SCHEDULED' && (
-                      <button
-                        type="button"
-                        disabled={activatingId === shift.id}
-                        onClick={() => void activate(shift)}
-                        className={cn(ds.primaryButton, 'min-h-10')}
-                      >
-                        {activatingId === shift.id ? (
-                          <LoaderCircle className="size-3.5 animate-spin" />
-                        ) : (
-                          <CheckCircle2 className="size-3.5" />
-                        )}
-                        Kích hoạt
-                      </button>
+                      <>
+                        <button
+                          type="button"
+                          disabled={activatingId === shift.id}
+                          onClick={() => void activate(shift)}
+                          className={cn(ds.primaryButton, 'min-h-10')}
+                        >
+                          {activatingId === shift.id ? (
+                            <LoaderCircle className="size-3.5 animate-spin" />
+                          ) : (
+                            <CheckCircle2 className="size-3.5" />
+                          )}
+                          Kích hoạt
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setEditingShift(shift)}
+                          className={cn(ds.outlineButton, 'min-h-10')}
+                        >
+                          <Pencil className="size-3.5" />
+                          Sửa
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDeletingShift(shift)}
+                          className={cn(
+                            ds.outlineButton,
+                            'min-h-10 border-rose-500 bg-[#fff7f8] text-[#b8344b] hover:border-[#b8344b] hover:bg-[#ffe9ed]',
+                          )}
+                        >
+                          <Trash2 className="size-3.5" />
+                          Xóa
+                        </button>
+                      </>
                     )}
                     {shift.status === 'ACTIVE' && (
                       <button
@@ -1583,14 +1733,23 @@ export function InClassShiftHubPage({
       </section>
 
       <CreateInClassShiftDialog
-        open={createOpen}
+        open={createOpen || Boolean(editingShift)}
         classes={classes}
         fixedClassId={lockedClassId}
-        onClose={() => setCreateOpen(false)}
+        editingShift={editingShift}
+        onClose={() => {
+          setCreateOpen(false)
+          setEditingShift(null)
+        }}
         onCreated={(shift) => {
           setCreateOpen(false)
           toast.success(`Đã tạo ca “${shift.title}”. Bấm Kích hoạt khi bắt đầu giờ thi, rồi chiếu mã vào phòng.`)
           setShifts((current) => [shift, ...current.filter((item) => item.id !== shift.id)])
+        }}
+        onUpdated={(shiftName) => {
+          setEditingShift(null)
+          toast.success(`Đã cập nhật ca “${shiftName}”.`)
+          setReloadKey((key) => key + 1)
         }}
       />
 
@@ -1611,6 +1770,22 @@ export function InClassShiftHubPage({
           onConfirm={() => void confirmClose()}
           onCancel={() => {
             if (!closing) setClosingShift(null)
+          }}
+        />
+      )}
+
+      {deletingShift && (
+        <ConfirmDialog
+          tone="danger"
+          icon={Trash2}
+          title="Xóa ca kiểm tra?"
+          message={`Xóa ca “${deletingShift.title}”. Chỉ xóa được ca chưa kích hoạt và chưa có sinh viên tham gia.`}
+          confirmLabel="Xóa ca"
+          cancelLabel="Hủy"
+          pending={deleting}
+          onConfirm={() => void confirmDelete()}
+          onCancel={() => {
+            if (!deleting) setDeletingShift(null)
           }}
         />
       )}

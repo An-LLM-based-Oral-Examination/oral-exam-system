@@ -36,6 +36,13 @@ public sealed class QuestionBankDualTrackTests
         var (actor, course, clo, _) = await SeedEntitiesAsync(context, role);
         var command = CreateCommand(course.Id, actor.Id, usageScope: scope, cloId: clo.Id) with { ApprovedBy = actor.Id };
         var created = await new CreateDraftQuestionCommandHandler(context).Handle(command, default);
+        if (scope == "exam" && role == UserRole.DepartmentHead)
+        {
+            created.IsSuccess.Should().BeFalse();
+            created.Error.Should().StartWith("FORBIDDEN:");
+            (await context.ExamQuestions.CountAsync()).Should().Be(0);
+            return;
+        }
         created.IsSuccess.Should().BeTrue(created.Error);
         context.ChangeTracker.Clear();
         var detail = await new GetQuestionByIdQueryHandler(context).Handle(new(created.Value, actor.Id, role), default);
@@ -66,6 +73,8 @@ public sealed class QuestionBankDualTrackTests
 
         return new OralExamDbContext(options);
     }
+
+    private static readonly Guid DefaultQuestionTypeId = Guid.Parse("11111111-1111-1111-1111-111111111111");
 
     private static async Task<(User Lecturer, Course Course, CourseClo Clo, ExamStructure Structure)> SeedEntitiesAsync(
         OralExamDbContext context,
@@ -115,16 +124,27 @@ public sealed class QuestionBankDualTrackTests
             CreatedAt = DateTime.UtcNow
         };
 
+        var questionType = new CourseQuestionType
+        {
+            Id = DefaultQuestionTypeId,
+            CourseId = course.Id,
+            Code = "ORAL_STD",
+            Name = "Vấn đáp chuẩn",
+            DisplayOrder = 1,
+            CreatedBy = lecturer.Id,
+            IsActive = true
+        };
+
         var structure = new ExamStructure
         {
             Id = Guid.NewGuid(),
             CourseId = course.Id,
             CreatedBy = lecturer.Id,
             Name = "Ma Trận Đề Thi Thật Cuối Kỳ PRN231",
+            StructureKind = ExamStructureKind.Official,
             TotalQuestions = 5,
             DurationMinutes = 30,
             BloomDistribution = "{\"understand\": 2, \"analyze\": 3}",
-            SlotDefinitions = "[]",
             RequiredSetCount = 2,
             IsActive = true,
             CreatedAt = DateTime.UtcNow
@@ -134,6 +154,7 @@ public sealed class QuestionBankDualTrackTests
         context.Semesters.Add(semester);
         context.Courses.Add(course);
         context.CourseClos.Add(clo);
+        context.CourseQuestionTypes.Add(questionType);
         context.ExamStructures.Add(structure);
         if (role == UserRole.Lecturer)
             context.CourseLecturers.Add(new CourseLecturer
@@ -153,7 +174,8 @@ public sealed class QuestionBankDualTrackTests
         Guid? structureId = null,
         string? sampleAnswer = "Đây là câu trả lời mẫu đạt chuẩn tối thiểu 50 ký tự cho câu hỏi thi vấn đáp phần mềm.",
         decimal totalRubricScore = 10.00m,
-        int criteriaCount = 2)
+        int criteriaCount = 2,
+        Guid? questionTypeId = null)
     {
         var criteria = new List<RubricCriterionDraftDto>();
         decimal scorePerCriteria = totalRubricScore / criteriaCount;
@@ -177,6 +199,9 @@ public sealed class QuestionBankDualTrackTests
             Criteria: criteria
         );
 
+        var resolvedQuestionTypeId = questionTypeId
+            ?? (string.Equals(usageScope, "practice", StringComparison.OrdinalIgnoreCase) ? null : DefaultQuestionTypeId);
+
         return new CreateDraftQuestionCommand(
             CourseId: courseId,
             LecturerId: lecturerId,
@@ -192,7 +217,8 @@ public sealed class QuestionBankDualTrackTests
             FollowUpPrompt: "Tại sao Domain không được phụ thuộc trực tiếp vào EF Core?",
             Rubric: rubric,
             CloId: cloId,
-            StructureId: structureId
+            StructureId: structureId,
+            QuestionTypeId: resolvedQuestionTypeId
         );
     }
 
@@ -448,7 +474,6 @@ public sealed class QuestionBankDualTrackTests
             Id = Guid.NewGuid(),
             StudentId = studentId,
             CourseId = course.Id,
-            ExamSetId = Guid.NewGuid(),
             StartedAt = DateTime.UtcNow.AddMinutes(-20),
             ExpiresAt = DateTime.UtcNow.AddMinutes(10),
             Status = "in_progress"
@@ -705,28 +730,31 @@ public sealed class QuestionBankDualTrackTests
                     StructureId: structure.Id)
             }), CancellationToken.None);
 
-        approveRes.IsSuccess.Should().BeTrue();
-        approveRes.Value.TotalApproved.Should().Be(2);
-        approveRes.Value.ApprovedQuestions.Should().HaveCount(2);
+        approveRes.IsSuccess.Should().BeFalse();
+        approveRes.Error.Should().StartWith("FORBIDDEN:");
+        (await context.ExamQuestions.CountAsync()).Should().Be(0);
+        (await context.PracticeQuestions.CountAsync()).Should().Be(0);
 
-        var practiceApprovedId = approveRes.Value.ApprovedQuestions[0].QuestionId;
-        var examApprovedId = approveRes.Value.ApprovedQuestions[1].QuestionId;
+        var practiceOnly = await batchApproveHandler.Handle(new BatchApproveQuestionsCommand(
+            course.Id, deptHead.Id, [new ApprovedQuestionItemDto(
+                "Câu hỏi Luyện tập gắn CLO", "Nội dung câu hỏi luyện tập gắn CLO",
+                "easy", "Understand", "practice", "manual",
+                "Câu trả lời mẫu cho câu hỏi luyện tập đạt độ dài tối thiểu trên 50 ký tự chuẩn.",
+                ["Ý 1"], true, "Follow-up?", rubricDraft, CloId: clo.Id)]), CancellationToken.None);
+        practiceOnly.IsSuccess.Should().BeTrue(practiceOnly.Error);
+
+        var practiceApprovedId = practiceOnly.Value.ApprovedQuestions[0].QuestionId;
 
         var savedPq = await context.PracticeQuestions.FirstOrDefaultAsync(p => p.Id == practiceApprovedId);
         savedPq.Should().NotBeNull();
         savedPq!.CloId.Should().Be(clo.Id);
 
-        var savedEq = await context.ExamQuestions.FirstOrDefaultAsync(e => e.Id == examApprovedId);
-        savedEq.Should().NotBeNull();
-        savedEq!.CloId.Should().Be(clo.Id);
-        savedEq.StructureId.Should().Be(structure.Id);
-        savedEq.ApprovedAt.Should().NotBeNull();
-        savedPq.ApprovedAt.Should().Be(savedEq.ApprovedAt);
+        savedPq.ApprovedAt.Should().NotBeNull();
 
         // 3. BatchSubmitQuestionsForReviewCommandHandler cho phép cả 'department_head' đệ trình câu hỏi
         var createDraftHandler = new CreateDraftQuestionCommandHandler(context);
         var draftIdRes = await createDraftHandler.Handle(
-            CreateCommand(course.Id, deptHead.Id, usageScope: "exam", cloId: clo.Id, structureId: structure.Id),
+            CreateCommand(course.Id, deptHead.Id, usageScope: "practice", cloId: clo.Id),
             CancellationToken.None);
         draftIdRes.IsSuccess.Should().BeTrue();
 

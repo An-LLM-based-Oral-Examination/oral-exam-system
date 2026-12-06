@@ -752,6 +752,9 @@ namespace OralExamination.Infrastructure.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasAlternateKey("Id", "CourseId")
+                        .HasName("uq_course_clos_id_course");
+
                     b.HasIndex("CourseId")
                         .HasDatabaseName("ix_course_clos_course_id");
 
@@ -882,6 +885,90 @@ namespace OralExamination.Infrastructure.Migrations
                         .HasDatabaseName("uq_course_offerings_course_semester");
 
                     b.ToTable("course_offerings", (string)null);
+                });
+
+            modelBuilder.Entity("OralExamination.Domain.Entities.CourseQuestionType", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id")
+                        .HasDefaultValueSql("gen_random_uuid()");
+
+                    b.Property<string>("ArchetypeCode")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)")
+                        .HasDefaultValue("ORAL_STANDARD")
+                        .HasColumnName("archetype_code");
+
+                    b.Property<string>("Code")
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)")
+                        .HasColumnName("code");
+
+                    b.Property<Guid>("CourseId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("course_id");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at")
+                        .HasDefaultValueSql("CURRENT_TIMESTAMP");
+
+                    b.Property<Guid>("CreatedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("created_by");
+
+                    b.Property<string>("Description")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("description");
+
+                    b.Property<int>("DisplayOrder")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(1)
+                        .HasColumnName("display_order");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(true)
+                        .HasColumnName("is_active");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(120)
+                        .HasColumnType("character varying(120)")
+                        .HasColumnName("name");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at")
+                        .HasDefaultValueSql("CURRENT_TIMESTAMP");
+
+                    b.HasKey("Id");
+
+                    b.HasAlternateKey("Id", "CourseId")
+                        .HasName("uq_course_question_types_id_course");
+
+                    b.HasIndex("CreatedBy")
+                        .HasDatabaseName("ix_course_question_types_created_by");
+
+                    b.HasIndex("CourseId", "IsActive", "DisplayOrder")
+                        .HasDatabaseName("ix_course_question_types_course_display");
+
+                    b.ToTable("course_question_types", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_course_question_types_archetype", "archetype_code IN ('ORAL_STANDARD', 'STIMULUS_MULTI_ORAL', 'ORAL_CLOZE_READ_ALOUD', 'TEXT_WRITING', 'ORAL_REPRODUCTION', 'AI_ROLEPLAY', 'AUDIO_PROMPT_ORAL')");
+
+                            t.HasCheckConstraint("ck_course_question_types_display_order", "display_order >= 1");
+
+                            t.HasCheckConstraint("ck_course_question_types_name_nonempty", "length(btrim(name)) > 0");
+                        });
                 });
 
             modelBuilder.Entity("OralExamination.Domain.Entities.DeadLetterQueue", b =>
@@ -1090,15 +1177,22 @@ namespace OralExamination.Infrastructure.Migrations
                     b.Property<Guid>("Id")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid")
-                        .HasColumnName("id");
+                        .HasColumnName("id")
+                        .HasDefaultValueSql("gen_random_uuid()");
 
                     b.Property<DateTime>("AssignedAt")
+                        .ValueGeneratedOnAdd()
                         .HasColumnType("timestamp with time zone")
-                        .HasColumnName("assigned_at");
+                        .HasColumnName("assigned_at")
+                        .HasDefaultValueSql("CURRENT_TIMESTAMP");
 
                     b.Property<Guid>("AssignedBy")
                         .HasColumnType("uuid")
                         .HasColumnName("assigned_by");
+
+                    b.Property<Guid>("CourseId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("course_id");
 
                     b.Property<DateTime>("Deadline")
                         .HasColumnType("timestamp with time zone")
@@ -1113,9 +1207,9 @@ namespace OralExamination.Infrastructure.Migrations
                         .HasColumnType("character varying(2000)")
                         .HasColumnName("notes");
 
-                    b.Property<Guid>("PreparationId")
+                    b.Property<Guid?>("SessionId")
                         .HasColumnType("uuid")
-                        .HasColumnName("preparation_id");
+                        .HasColumnName("session_id");
 
                     b.Property<int>("SetCount")
                         .HasColumnType("integer")
@@ -1127,81 +1221,31 @@ namespace OralExamination.Infrastructure.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("AssignedBy");
+                    b.HasAlternateKey("Id", "StructureId")
+                        .HasName("uq_exam_authoring_assignments_id_structure");
 
-                    b.HasIndex("LecturerId");
+                    b.HasIndex("AssignedBy")
+                        .HasDatabaseName("ix_exam_authoring_assignments_assigned_by");
 
-                    b.HasIndex("StructureId");
+                    b.HasIndex("LecturerId")
+                        .HasDatabaseName("ix_exam_authoring_assignments_lecturer");
 
-                    b.HasIndex("PreparationId", "LecturerId", "StructureId")
-                        .IsUnique();
+                    b.HasIndex("SessionId")
+                        .HasDatabaseName("ix_exam_authoring_assignments_session");
+
+                    b.HasIndex("CourseId", "LecturerId")
+                        .HasDatabaseName("ix_exam_authoring_assignments_course_lecturer");
+
+                    b.HasIndex("StructureId", "CourseId");
+
+                    b.HasIndex("SessionId", "LecturerId", "StructureId")
+                        .IsUnique()
+                        .HasDatabaseName("uq_exam_authoring_assignments_session_lecturer_structure")
+                        .HasFilter("session_id IS NOT NULL");
 
                     b.ToTable("exam_authoring_assignments", null, t =>
                         {
                             t.HasCheckConstraint("ck_exam_assignment_count", "set_count > 0");
-                        });
-                });
-
-            modelBuilder.Entity("OralExamination.Domain.Entities.ExamPreparation", b =>
-                {
-                    b.Property<Guid>("Id")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("uuid")
-                        .HasColumnName("id");
-
-                    b.Property<DateTime>("Deadline")
-                        .HasColumnType("timestamp with time zone")
-                        .HasColumnName("deadline");
-
-                    b.Property<DateTime?>("HandedOverAt")
-                        .HasColumnType("timestamp with time zone")
-                        .HasColumnName("handed_over_at");
-
-                    b.Property<Guid?>("HandedOverBy")
-                        .HasColumnType("uuid")
-                        .HasColumnName("handed_over_by");
-
-                    b.Property<string>("Notes")
-                        .HasMaxLength(2000)
-                        .HasColumnType("character varying(2000)")
-                        .HasColumnName("notes");
-
-                    b.Property<DateTime>("RequestedAt")
-                        .HasColumnType("timestamp with time zone")
-                        .HasColumnName("requested_at");
-
-                    b.Property<Guid>("RequestedBy")
-                        .HasColumnType("uuid")
-                        .HasColumnName("requested_by");
-
-                    b.Property<int>("RequiredSetCount")
-                        .HasColumnType("integer")
-                        .HasColumnName("required_set_count");
-
-                    b.Property<int>("ReusePercent")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("integer")
-                        .HasDefaultValue(30)
-                        .HasColumnName("reuse_percent");
-
-                    b.Property<Guid>("SessionId")
-                        .HasColumnType("uuid")
-                        .HasColumnName("session_id");
-
-                    b.HasKey("Id");
-
-                    b.HasIndex("HandedOverBy");
-
-                    b.HasIndex("RequestedBy");
-
-                    b.HasIndex("SessionId")
-                        .IsUnique();
-
-                    b.ToTable("exam_preparations", null, t =>
-                        {
-                            t.HasCheckConstraint("ck_exam_preparation_count", "required_set_count > 0");
-
-                            t.HasCheckConstraint("ck_exam_preparation_reuse", "reuse_percent BETWEEN 10 AND 50");
                         });
                 });
 
@@ -1228,6 +1272,15 @@ namespace OralExamination.Infrastructure.Migrations
                     b.Property<Guid?>("ApprovedBy")
                         .HasColumnType("uuid")
                         .HasColumnName("approved_by");
+
+                    b.Property<string>("AudioObjectKey")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("audio_object_key");
+
+                    b.Property<string>("AuthoringConfigJson")
+                        .HasColumnType("jsonb")
+                        .HasColumnName("authoring_config_json");
 
                     b.Property<string>("BankCurationStatus")
                         .IsRequired()
@@ -1314,6 +1367,10 @@ namespace OralExamination.Infrastructure.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("origin_question_id");
 
+                    b.Property<Guid>("QuestionTypeId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("question_type_id");
+
                     b.Property<string>("ReviewNotes")
                         .HasColumnType("text")
                         .HasColumnName("review_notes");
@@ -1363,7 +1420,9 @@ namespace OralExamination.Infrastructure.Migrations
                         .HasDatabaseName("ix_exam_questions_curated_by");
 
                     b.HasIndex("OriginQuestionId")
-                        .IsUnique();
+                        .IsUnique()
+                        .HasDatabaseName("ix_exam_questions_origin_question_id")
+                        .HasFilter("origin_question_id IS NOT NULL");
 
                     b.HasIndex("RubricId")
                         .HasDatabaseName("ix_exam_questions_rubric");
@@ -1374,6 +1433,10 @@ namespace OralExamination.Infrastructure.Migrations
                     b.HasIndex("SubmittedBy")
                         .HasDatabaseName("ix_exam_questions_submitted");
 
+                    b.HasIndex("CloId", "CourseId");
+
+                    b.HasIndex("QuestionTypeId", "CourseId");
+
                     b.HasIndex("ApprovedBy", "ApprovalStatus", "ApprovedAt")
                         .HasDatabaseName("ix_exam_questions_approver_status_time");
 
@@ -1382,6 +1445,9 @@ namespace OralExamination.Infrastructure.Migrations
 
                     b.HasIndex("CourseId", "IsActive", "ApprovalStatus", "Difficulty")
                         .HasDatabaseName("ix_exam_questions_active_approved");
+
+                    b.HasIndex("CourseId", "QuestionTypeId", "Difficulty", "IsActive")
+                        .HasDatabaseName("ix_exam_questions_course_type_diff_active");
 
                     b.HasIndex("CourseId", "IsDeleted", "IsActive", "ApprovalStatus", "BankCurationStatus")
                         .HasDatabaseName("ix_exam_questions_course_curation_pool");
@@ -1395,6 +1461,71 @@ namespace OralExamination.Infrastructure.Migrations
                             t.HasCheckConstraint("ck_exam_questions_bloom", "bloom_level IN ('Remember', 'Understand', 'Apply', 'Analyze', 'Evaluate', 'Create')");
 
                             t.HasCheckConstraint("ck_exam_questions_diff", "difficulty IN ('easy', 'medium', 'hard')");
+                        });
+                });
+
+            modelBuilder.Entity("OralExamination.Domain.Entities.ExamQuestionItem", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id")
+                        .HasDefaultValueSql("gen_random_uuid()");
+
+                    b.Property<Guid>("ExamQuestionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("exam_question_id");
+
+                    b.Property<string>("ExpectedAnswer")
+                        .HasColumnType("text")
+                        .HasColumnName("expected_answer");
+
+                    b.Property<decimal>("InternalWeight")
+                        .ValueGeneratedOnAdd()
+                        .HasPrecision(5, 2)
+                        .HasColumnType("numeric(5,2)")
+                        .HasDefaultValue(1.00m)
+                        .HasColumnName("internal_weight");
+
+                    b.Property<int>("OrderIndex")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(1)
+                        .HasColumnName("order_index");
+
+                    b.Property<string>("PromptText")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("prompt_text");
+
+                    b.Property<string>("PromptTtsAudioKey")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("prompt_tts_audio_key");
+
+                    b.Property<string>("ScoringNotes")
+                        .HasColumnType("text")
+                        .HasColumnName("scoring_notes");
+
+                    b.HasKey("Id");
+
+                    b.HasAlternateKey("Id", "ExamQuestionId")
+                        .HasName("uq_exam_question_items_id_question");
+
+                    b.HasIndex("ExamQuestionId")
+                        .HasDatabaseName("ix_exam_question_items_question");
+
+                    b.HasIndex("ExamQuestionId", "OrderIndex")
+                        .IsUnique()
+                        .HasDatabaseName("uq_exam_question_items_order");
+
+                    b.ToTable("exam_question_items", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_exam_question_items_order", "order_index >= 1");
+
+                            t.HasCheckConstraint("ck_exam_question_items_prompt_nonempty", "length(btrim(prompt_text)) > 0");
+
+                            t.HasCheckConstraint("ck_exam_question_items_weight", "internal_weight > 0");
                         });
                 });
 
@@ -1428,6 +1559,12 @@ namespace OralExamination.Infrastructure.Migrations
                     b.Property<DateTime?>("AudioVerifiedAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("audio_verified_at");
+
+                    b.Property<int>("DraftVersion")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0)
+                        .HasColumnName("draft_version");
 
                     b.Property<Guid>("ExamQuestionId")
                         .HasColumnType("uuid")
@@ -1484,6 +1621,10 @@ namespace OralExamination.Infrastructure.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("parent_submission_id");
 
+                    b.Property<Guid?>("QuestionItemId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("question_item_id");
+
                     b.Property<DateTime>("SubmittedAt")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("timestamp with time zone")
@@ -1517,6 +1658,10 @@ namespace OralExamination.Infrastructure.Migrations
                         .HasColumnType("text")
                         .HasColumnName("transcript_whisper");
 
+                    b.Property<string>("WrittenAnswerText")
+                        .HasColumnType("text")
+                        .HasColumnName("written_answer_text");
+
                     b.HasKey("Id");
 
                     b.HasIndex("ExamQuestionId")
@@ -1528,25 +1673,35 @@ namespace OralExamination.Infrastructure.Migrations
                     b.HasIndex("TicketId")
                         .HasDatabaseName("ix_exam_question_submissions_ticket");
 
+                    b.HasIndex("QuestionItemId", "ExamQuestionId")
+                        .HasDatabaseName("ix_exam_question_submissions_question_item")
+                        .HasFilter("question_item_id IS NOT NULL");
+
                     b.HasIndex("TicketId", "ParentSubmissionId")
                         .IsUnique()
                         .HasDatabaseName("uq_exam_submissions_ticket_parent")
                         .HasFilter("is_follow_up = true AND parent_submission_id IS NOT NULL");
 
-                    b.HasIndex("TicketId", "ExamQuestionId", "FollowUpIndex")
+                    b.HasIndex("TicketId", "ExamQuestionId", "QuestionItemId", "FollowUpIndex")
                         .IsUnique()
-                        .HasDatabaseName("uq_exam_submissions_ticket_question_turn");
+                        .HasDatabaseName("uq_exam_submissions_ticket_question_item_followup");
+
+                    NpgsqlIndexBuilderExtensions.AreNullsDistinct(b.HasIndex("TicketId", "ExamQuestionId", "QuestionItemId", "FollowUpIndex"), false);
 
                     b.ToTable("exam_question_submissions", null, t =>
                         {
+                            t.HasCheckConstraint("ck_exam_question_submissions_draft_version", "draft_version >= 0");
+
                             t.HasCheckConstraint("ck_exam_question_submissions_follow_up_consistency", "(is_follow_up = false AND parent_submission_id IS NULL AND follow_up_index = 0 AND follow_up_prompt IS NULL) OR (is_follow_up = true AND parent_submission_id IS NOT NULL AND follow_up_index >= 1 AND follow_up_index <= 5 AND follow_up_prompt IS NOT NULL AND btrim(follow_up_prompt) <> '')");
 
                             t.HasCheckConstraint("ck_exam_question_submissions_follow_up_index", "follow_up_index >= 0 AND follow_up_index <= 5");
 
                             t.HasCheckConstraint("ck_exam_question_submissions_transcript_edit_ratio", "transcript_edit_ratio IS NULL OR (transcript_edit_ratio >= 0 AND transcript_edit_ratio <= 1)");
 
-                            t.HasCheckConstraint("ck_submissions_grading_status", "grading_status IN ('pending', 'transcribing', 'transcribed', 'ai_graded', 'audited', 'failed')");
+                            t.HasCheckConstraint("ck_submissions_grading_status", "grading_status IN ('draft', 'pending', 'transcribing', 'transcribed', 'ai_graded', 'audited', 'failed')");
                         });
+
+                    b.HasAnnotation("Npgsql:StorageParameter:fillfactor", 80);
                 });
 
             modelBuilder.Entity("OralExamination.Domain.Entities.ExamSet", b =>
@@ -1583,10 +1738,6 @@ namespace OralExamination.Infrastructure.Migrations
                         .HasColumnName("generated_at")
                         .HasDefaultValueSql("CURRENT_TIMESTAMP");
 
-                    b.Property<DateTime?>("HandedOverAt")
-                        .HasColumnType("timestamp with time zone")
-                        .HasColumnName("handed_over_at");
-
                     b.Property<bool>("IsActive")
                         .HasColumnType("boolean")
                         .HasDefaultValue(true)
@@ -1601,10 +1752,6 @@ namespace OralExamination.Infrastructure.Migrations
                     b.Property<string>("ReviewNotes")
                         .HasColumnType("text")
                         .HasColumnName("review_notes");
-
-                    b.Property<Guid?>("SessionId")
-                        .HasColumnType("uuid")
-                        .HasColumnName("session_id");
 
                     b.Property<string>("SetCode")
                         .IsRequired()
@@ -1630,10 +1777,14 @@ namespace OralExamination.Infrastructure.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasAlternateKey("Id", "StructureId", "CourseId")
+                        .HasName("uq_exam_sets_id_structure_course");
+
                     b.HasIndex("ApprovedBy")
                         .HasDatabaseName("ix_exam_sets_approver");
 
-                    b.HasIndex("AssignmentId");
+                    b.HasIndex("AssignmentId")
+                        .HasDatabaseName("ix_exam_sets_assignment");
 
                     b.HasIndex("CourseId")
                         .HasDatabaseName("ix_exam_sets_course");
@@ -1641,17 +1792,18 @@ namespace OralExamination.Infrastructure.Migrations
                     b.HasIndex("CreatedBy")
                         .HasDatabaseName("ix_exam_sets_creator");
 
-                    b.HasIndex("SessionId")
-                        .HasDatabaseName("ix_exam_sets_session");
-
                     b.HasIndex("Status")
                         .HasDatabaseName("ix_exam_sets_status");
 
                     b.HasIndex("StructureId")
                         .HasDatabaseName("ix_exam_sets_structure");
 
+                    b.HasIndex("AssignmentId", "StructureId");
+
                     b.HasIndex("CourseId", "IsSampleSet")
                         .HasDatabaseName("ix_exam_sets_sample");
+
+                    b.HasIndex("StructureId", "CourseId");
 
                     b.HasIndex("StructureId", "IsActive", "Status", "IsSampleSet")
                         .HasDatabaseName("ix_exam_sets_structure_status_active");
@@ -1666,9 +1818,7 @@ namespace OralExamination.Infrastructure.Migrations
 
                     b.ToTable("exam_sets", null, t =>
                         {
-                            t.HasCheckConstraint("ck_exam_set_assignment_session", "assignment_id IS NULL OR session_id IS NOT NULL");
-
-                            t.HasCheckConstraint("ck_exam_sets_status", "status IN ('DRAFT', 'SUBMITTED_FOR_REVIEW', 'OFFICIAL', 'HANDED_OVER', 'REJECTED', 'NEEDS_REVISION')");
+                            t.HasCheckConstraint("ck_exam_sets_status", "status IN ('DRAFT', 'SUBMITTED_FOR_REVIEW', 'OFFICIAL', 'REJECTED', 'NEEDS_REVISION')");
                         });
                 });
 
@@ -1689,7 +1839,9 @@ namespace OralExamination.Infrastructure.Migrations
                         .HasColumnName("exam_set_id");
 
                     b.Property<bool>("IsBankQuestion")
+                        .ValueGeneratedOnAdd()
                         .HasColumnType("boolean")
+                        .HasDefaultValue(false)
                         .HasColumnName("is_bank_question");
 
                     b.Property<int>("OrderIndex")
@@ -1702,6 +1854,10 @@ namespace OralExamination.Infrastructure.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("source_question_id");
 
+                    b.Property<Guid?>("StructureSlotId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("structure_slot_id");
+
                     b.HasKey("Id");
 
                     b.HasIndex("ExamQuestionId")
@@ -1710,60 +1866,25 @@ namespace OralExamination.Infrastructure.Migrations
                     b.HasIndex("ExamSetId")
                         .HasDatabaseName("ix_exam_set_questions_set");
 
+                    b.HasIndex("StructureSlotId")
+                        .HasDatabaseName("ix_exam_set_questions_slot");
+
                     b.HasIndex("ExamSetId", "ExamQuestionId")
                         .IsUnique()
-                        .HasDatabaseName("uq_exam_set_questions");
+                        .HasDatabaseName("uq_exam_set_questions_cover");
+
+                    NpgsqlIndexBuilderExtensions.IncludeProperties(b.HasIndex("ExamSetId", "ExamQuestionId"), new[] { "StructureSlotId", "OrderIndex" });
+
+                    b.HasIndex("ExamSetId", "OrderIndex")
+                        .IsUnique()
+                        .HasDatabaseName("uq_exam_set_questions_order");
+
+                    b.HasIndex("ExamSetId", "StructureSlotId")
+                        .IsUnique()
+                        .HasDatabaseName("uq_exam_set_questions_slot")
+                        .HasFilter("structure_slot_id IS NOT NULL");
 
                     b.ToTable("exam_set_questions", (string)null);
-                });
-
-            modelBuilder.Entity("OralExamination.Domain.Entities.ExamSetRevision", b =>
-                {
-                    b.Property<Guid>("Id")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("uuid")
-                        .HasColumnName("id");
-
-                    b.Property<string>("Action")
-                        .IsRequired()
-                        .HasMaxLength(40)
-                        .HasColumnType("character varying(40)")
-                        .HasColumnName("action");
-
-                    b.Property<Guid>("ActorId")
-                        .HasColumnType("uuid")
-                        .HasColumnName("actor_id");
-
-                    b.Property<DateTime>("CreatedAt")
-                        .HasColumnType("timestamp with time zone")
-                        .HasColumnName("created_at");
-
-                    b.Property<Guid>("ExamSetId")
-                        .HasColumnType("uuid")
-                        .HasColumnName("exam_set_id");
-
-                    b.Property<string>("Notes")
-                        .HasMaxLength(2000)
-                        .HasColumnType("character varying(2000)")
-                        .HasColumnName("notes");
-
-                    b.Property<int>("Sequence")
-                        .HasColumnType("integer")
-                        .HasColumnName("sequence");
-
-                    b.Property<string>("Snapshot")
-                        .IsRequired()
-                        .HasColumnType("jsonb")
-                        .HasColumnName("snapshot");
-
-                    b.HasKey("Id");
-
-                    b.HasIndex("ActorId");
-
-                    b.HasIndex("ExamSetId", "Sequence")
-                        .IsUnique();
-
-                    b.ToTable("exam_set_revisions", (string)null);
                 });
 
             modelBuilder.Entity("OralExamination.Domain.Entities.ExamStructure", b =>
@@ -1802,11 +1923,15 @@ namespace OralExamination.Infrastructure.Migrations
                         .HasColumnName("duration_minutes");
 
                     b.Property<int>("EasyCount")
+                        .ValueGeneratedOnAdd()
                         .HasColumnType("integer")
+                        .HasDefaultValue(0)
                         .HasColumnName("easy_count");
 
                     b.Property<int>("HardCount")
+                        .ValueGeneratedOnAdd()
                         .HasColumnType("integer")
+                        .HasDefaultValue(0)
                         .HasColumnName("hard_count");
 
                     b.Property<bool>("IsActive")
@@ -1815,7 +1940,9 @@ namespace OralExamination.Infrastructure.Migrations
                         .HasColumnName("is_active");
 
                     b.Property<int>("MediumCount")
+                        .ValueGeneratedOnAdd()
                         .HasColumnType("integer")
+                        .HasDefaultValue(0)
                         .HasColumnName("medium_count");
 
                     b.Property<string>("Name")
@@ -1824,18 +1951,23 @@ namespace OralExamination.Infrastructure.Migrations
                         .HasColumnType("character varying(200)")
                         .HasColumnName("name");
 
+                    b.Property<Guid?>("ParentStructureId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("parent_structure_id");
+
                     b.Property<int>("RequiredSetCount")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("integer")
                         .HasDefaultValue(1)
                         .HasColumnName("required_set_count");
 
-                    b.Property<string>("SlotDefinitions")
+                    b.Property<string>("StructureKind")
                         .IsRequired()
                         .ValueGeneratedOnAdd()
-                        .HasColumnType("jsonb")
-                        .HasColumnName("slot_definitions")
-                        .HasDefaultValueSql("'[]'::jsonb");
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasDefaultValue("MOCK")
+                        .HasColumnName("structure_kind");
 
                     b.Property<int>("TotalQuestions")
                         .ValueGeneratedOnAdd()
@@ -1843,39 +1975,298 @@ namespace OralExamination.Infrastructure.Migrations
                         .HasDefaultValue(5)
                         .HasColumnName("total_questions");
 
+                    b.Property<int>("Version")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(1)
+                        .HasColumnName("version");
+
                     b.HasKey("Id");
 
+                    b.HasAlternateKey("Id", "CourseId")
+                        .HasName("uq_exam_structures_id_course");
+
                     b.HasIndex("CourseId")
-                        .HasDatabaseName("ix_exam_structures_course");
+                        .IsUnique()
+                        .HasDatabaseName("uq_exam_structures_active_official_course")
+                        .HasFilter("structure_kind = 'OFFICIAL' AND is_active = true");
 
                     b.HasIndex("CreatedBy")
                         .HasDatabaseName("ix_exam_structures_created_by");
+
+                    b.HasIndex("ParentStructureId")
+                        .IsUnique()
+                        .HasDatabaseName("uq_exam_structures_parent_linear")
+                        .HasFilter("parent_structure_id IS NOT NULL");
+
+                    b.HasIndex("CourseId", "Version")
+                        .IsUnique()
+                        .HasDatabaseName("uq_exam_structures_official_course_version")
+                        .HasFilter("structure_kind = 'OFFICIAL'");
+
+                    b.HasIndex("CourseId", "StructureKind", "IsActive")
+                        .HasDatabaseName("ix_exam_structures_course_kind_active");
 
                     b.ToTable("exam_structures", null, t =>
                         {
                             t.HasCheckConstraint("ck_exam_struct_duration", "duration_minutes > 0");
 
+                            t.HasCheckConstraint("ck_exam_struct_kind", "structure_kind IN ('MOCK', 'OFFICIAL')");
+
+                            t.HasCheckConstraint("ck_exam_struct_parent_not_self", "parent_structure_id IS NULL OR parent_structure_id <> id");
+
                             t.HasCheckConstraint("ck_exam_struct_questions", "total_questions > 0");
 
                             t.HasCheckConstraint("ck_exam_struct_required_sets", "required_set_count >= 1");
+
+                            t.HasCheckConstraint("ck_exam_struct_version", "version >= 1");
+
+                            t.HasCheckConstraint("ck_exam_struct_version_chain", "(version = 1 AND parent_structure_id IS NULL) OR (version > 1 AND parent_structure_id IS NOT NULL)");
                         });
                 });
 
-            modelBuilder.Entity("OralExamination.Domain.Entities.ExamStructureClo", b =>
+            modelBuilder.Entity("OralExamination.Domain.Entities.ExamStructureSection", b =>
                 {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id")
+                        .HasDefaultValueSql("gen_random_uuid()");
+
+                    b.Property<bool>("AllowSlotCarryOver")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("allow_slot_carry_over");
+
+                    b.Property<string>("Description")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)")
+                        .HasColumnName("description");
+
+                    b.Property<int>("DurationMinutes")
+                        .HasColumnType("integer")
+                        .HasColumnName("duration_minutes");
+
+                    b.Property<bool>("HasStrictSlotTimers")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("has_strict_slot_timers");
+
+                    b.Property<int>("OrderIndex")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(1)
+                        .HasColumnName("order_index");
+
                     b.Property<Guid>("StructureId")
                         .HasColumnType("uuid")
                         .HasColumnName("structure_id");
 
-                    b.Property<Guid>("CloId")
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("title");
+
+                    b.HasKey("Id");
+
+                    b.HasAlternateKey("Id", "StructureId")
+                        .HasName("uq_exam_structure_sections_id_structure");
+
+                    b.HasIndex("StructureId", "OrderIndex")
+                        .IsUnique()
+                        .HasDatabaseName("uq_exam_structure_sections_order");
+
+                    b.ToTable("exam_structure_sections", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_exam_structure_sections_duration", "duration_minutes >= 1 AND duration_minutes <= 180");
+
+                            t.HasCheckConstraint("ck_exam_structure_sections_order", "order_index >= 1");
+
+                            t.HasCheckConstraint("ck_exam_structure_sections_slot_timers", "has_strict_slot_timers = true OR allow_slot_carry_over = false");
+                        });
+                });
+
+            modelBuilder.Entity("OralExamination.Domain.Entities.ExamStructureSlot", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id")
+                        .HasDefaultValueSql("gen_random_uuid()");
+
+                    b.Property<bool>("AllowNotepad")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("allow_notepad");
+
+                    b.Property<string>("BloomLevel")
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("bloom_level");
+
+                    b.Property<Guid?>("CloId")
                         .HasColumnType("uuid")
                         .HasColumnName("clo_id");
 
-                    b.HasKey("StructureId", "CloId");
+                    b.Property<Guid?>("ContextSourceSlotId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("context_source_slot_id");
 
-                    b.HasIndex("CloId");
+                    b.Property<string>("Difficulty")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasDefaultValue("medium")
+                        .HasColumnName("difficulty");
 
-                    b.ToTable("exam_structure_clos", (string)null);
+                    b.Property<int?>("DurationSeconds")
+                        .HasColumnType("integer")
+                        .HasColumnName("duration_seconds");
+
+                    b.Property<int>("GlobalOrderIndex")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(1)
+                        .HasColumnName("global_order_index");
+
+                    b.Property<string>("GradingMode")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)")
+                        .HasDefaultValue("TRANSCRIPT_RUBRIC")
+                        .HasColumnName("grading_mode");
+
+                    b.Property<bool>("HasFollowUp")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("has_follow_up");
+
+                    b.Property<string>("InputMode")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)")
+                        .HasDefaultValue("VoiceWithTranscriptEdit")
+                        .HasColumnName("input_mode");
+
+                    b.Property<bool>("KeepStimulusVisible")
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(true)
+                        .HasColumnName("keep_stimulus_visible");
+
+                    b.Property<int?>("MaxAudioPlays")
+                        .HasColumnType("integer")
+                        .HasColumnName("max_audio_plays");
+
+                    b.Property<int>("MaxFollowUpQuestions")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0)
+                        .HasColumnName("max_follow_up_questions");
+
+                    b.Property<decimal>("MaxPoints")
+                        .HasPrecision(4, 2)
+                        .HasColumnType("numeric(4,2)")
+                        .HasColumnName("max_points");
+
+                    b.Property<int>("MaxSubItems")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0)
+                        .HasColumnName("max_sub_items");
+
+                    b.Property<int>("MinSubItems")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0)
+                        .HasColumnName("min_sub_items");
+
+                    b.Property<int?>("PrepSeconds")
+                        .HasColumnType("integer")
+                        .HasColumnName("prep_seconds");
+
+                    b.Property<Guid>("QuestionTypeId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("question_type_id");
+
+                    b.Property<Guid>("SectionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("section_id");
+
+                    b.Property<int>("SlotOrderInSection")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(1)
+                        .HasColumnName("slot_order_in_section");
+
+                    b.Property<Guid>("StructureId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("structure_id");
+
+                    b.Property<int?>("TranscriptBufferSeconds")
+                        .HasColumnType("integer")
+                        .HasColumnName("transcript_buffer_seconds");
+
+                    b.HasKey("Id");
+
+                    b.HasAlternateKey("Id", "StructureId")
+                        .HasName("uq_exam_structure_slots_id_structure");
+
+                    b.HasIndex("CloId")
+                        .HasDatabaseName("ix_exam_structure_slots_clo");
+
+                    b.HasIndex("QuestionTypeId")
+                        .HasDatabaseName("ix_exam_structure_slots_question_type");
+
+                    b.HasIndex("ContextSourceSlotId", "StructureId")
+                        .HasDatabaseName("ix_exam_structure_slots_context_source")
+                        .HasFilter("context_source_slot_id IS NOT NULL");
+
+                    b.HasIndex("SectionId", "SlotOrderInSection")
+                        .IsUnique()
+                        .HasDatabaseName("uq_exam_structure_slots_section_order");
+
+                    b.HasIndex("SectionId", "StructureId");
+
+                    b.HasIndex("StructureId", "GlobalOrderIndex")
+                        .IsUnique()
+                        .HasDatabaseName("uq_exam_structure_slots_global_order");
+
+                    b.ToTable("exam_structure_slots", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_exam_structure_slots_bloom", "bloom_level IS NULL OR bloom_level IN ('Remember', 'Understand', 'Apply', 'Analyze', 'Evaluate', 'Create')");
+
+                            t.HasCheckConstraint("ck_exam_structure_slots_buffer", "(input_mode = 'VoiceOnly' AND transcript_buffer_seconds IS NULL) OR (input_mode = 'VoiceWithTranscriptEdit' AND transcript_buffer_seconds BETWEEN 10 AND 300)");
+
+                            t.HasCheckConstraint("ck_exam_structure_slots_context_not_self", "context_source_slot_id IS NULL OR context_source_slot_id <> id");
+
+                            t.HasCheckConstraint("ck_exam_structure_slots_diff", "difficulty IN ('easy', 'medium', 'hard')");
+
+                            t.HasCheckConstraint("ck_exam_structure_slots_duration_seconds", "duration_seconds IS NULL OR (duration_seconds >= 15 AND duration_seconds <= 10800)");
+
+                            t.HasCheckConstraint("ck_exam_structure_slots_followup", "(has_follow_up = false AND max_follow_up_questions = 0) OR (has_follow_up = true AND max_follow_up_questions BETWEEN 1 AND 5)");
+
+                            t.HasCheckConstraint("ck_exam_structure_slots_grading_mode", "grading_mode IN ('TRANSCRIPT_RUBRIC', 'AUDIO_NATIVE_RUBRIC', 'TEXT_RUBRIC', 'CROSS_BLOCK_CHECK')");
+
+                            t.HasCheckConstraint("ck_exam_structure_slots_input_mode", "input_mode IN ('VoiceOnly', 'VoiceWithTranscriptEdit')");
+
+                            t.HasCheckConstraint("ck_exam_structure_slots_max_audio_plays", "max_audio_plays IS NULL OR (max_audio_plays >= 1 AND max_audio_plays <= 5)");
+
+                            t.HasCheckConstraint("ck_exam_structure_slots_order", "slot_order_in_section >= 1 AND global_order_index >= 1");
+
+                            t.HasCheckConstraint("ck_exam_structure_slots_points", "max_points > 0 AND max_points <= 10.00");
+
+                            t.HasCheckConstraint("ck_exam_structure_slots_prep_seconds", "prep_seconds IS NULL OR (prep_seconds >= 0 AND prep_seconds <= 600)");
+
+                            t.HasCheckConstraint("ck_exam_structure_slots_sub_items", "min_sub_items >= 0 AND max_sub_items >= min_sub_items AND max_sub_items <= 20");
+                        });
                 });
 
             modelBuilder.Entity("OralExamination.Domain.Entities.GradingJob", b =>
@@ -2346,6 +2737,81 @@ namespace OralExamination.Infrastructure.Migrations
                     b.ToTable("in_class_shift_passwords", (string)null);
                 });
 
+            modelBuilder.Entity("OralExamination.Domain.Entities.KioskEmergencyExitChallenge", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<string>("ChallengeHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("challenge_hash");
+
+                    b.Property<DateTime?>("ConsumedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("consumed_at");
+
+                    b.Property<Guid?>("ConsumedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("consumed_by");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<string>("DeviceId")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)")
+                        .HasColumnName("device_id");
+
+                    b.Property<DateTime>("ExpiresAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("expires_at");
+
+                    b.Property<Guid>("IssuedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("issued_by");
+
+                    b.Property<string>("KioskSessionTokenHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("kiosk_session_token_hash");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("reason");
+
+                    b.Property<DateTime?>("RevokedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("revoked_at");
+
+                    b.Property<Guid>("TicketId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("ticket_id");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ChallengeHash")
+                        .IsUnique()
+                        .HasDatabaseName("ux_kiosk_exit_challenges_hash");
+
+                    b.HasIndex("ConsumedBy");
+
+                    b.HasIndex("IssuedBy");
+
+                    b.HasIndex("TicketId", "ExpiresAt")
+                        .HasDatabaseName("ix_kiosk_exit_challenges_ticket_expires");
+
+                    b.ToTable("kiosk_emergency_exit_challenges", (string)null);
+                });
+
             modelBuilder.Entity("OralExamination.Domain.Entities.LecturerAudit", b =>
                 {
                     b.Property<Guid>("Id")
@@ -2597,10 +3063,6 @@ namespace OralExamination.Infrastructure.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("course_id");
 
-                    b.Property<Guid?>("ExamSetId")
-                        .HasColumnType("uuid")
-                        .HasColumnName("exam_set_id");
-
                     b.Property<DateTime>("ExpiresAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("expires_at");
@@ -2647,9 +3109,6 @@ namespace OralExamination.Infrastructure.Migrations
 
                     b.HasIndex("CourseId")
                         .HasDatabaseName("ix_mock_exam_sessions_course");
-
-                    b.HasIndex("ExamSetId")
-                        .HasDatabaseName("ix_mock_exam_sessions_set");
 
                     b.HasIndex("Status", "ExpiresAt")
                         .HasDatabaseName("ix_mock_exam_sessions_status_expires");
@@ -2760,6 +3219,9 @@ namespace OralExamination.Infrastructure.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasAlternateKey("Id", "StudentId")
+                        .HasName("uq_official_exam_candidates_id_student");
+
                     b.HasIndex("ImportedBy")
                         .HasDatabaseName("ix_official_exam_candidates_imported_by");
 
@@ -2811,29 +3273,44 @@ namespace OralExamination.Infrastructure.Migrations
                         .HasColumnType("date")
                         .HasColumnName("exam_date");
 
-                    b.Property<string>("ExamInputMode")
-                        .IsRequired()
-                        .ValueGeneratedOnAdd()
-                        .HasMaxLength(30)
-                        .HasColumnType("character varying(30)")
-                        .HasDefaultValue("VoiceWithTranscriptEdit")
-                        .HasColumnName("exam_input_mode");
-
                     b.Property<Guid?>("ExamStructureId")
                         .HasColumnType("uuid")
                         .HasColumnName("exam_structure_id");
 
-                    b.Property<bool>("HasFollowUp")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("boolean")
-                        .HasDefaultValue(false)
-                        .HasColumnName("has_follow_up");
+                    b.Property<DateTime?>("HandedOverAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("handed_over_at");
 
-                    b.Property<int>("MaxFollowUpQuestions")
+                    b.Property<Guid?>("HandedOverBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("handed_over_by");
+
+                    b.Property<DateTime?>("PreparationDeadline")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("preparation_deadline");
+
+                    b.Property<string>("PreparationNotes")
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)")
+                        .HasColumnName("preparation_notes");
+
+                    b.Property<DateTime?>("PreparationRequestedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("preparation_requested_at");
+
+                    b.Property<Guid?>("PreparationRequestedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("preparation_requested_by");
+
+                    b.Property<int?>("RequiredSetCount")
+                        .HasColumnType("integer")
+                        .HasColumnName("required_set_count");
+
+                    b.Property<int>("ReusePercent")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("integer")
-                        .HasDefaultValue(2)
-                        .HasColumnName("max_follow_up_questions");
+                        .HasDefaultValue(30)
+                        .HasColumnName("reuse_percent");
 
                     b.Property<Guid>("SemesterId")
                         .HasColumnType("uuid")
@@ -2853,13 +3330,10 @@ namespace OralExamination.Infrastructure.Migrations
                         .HasColumnType("character varying(255)")
                         .HasColumnName("title");
 
-                    b.Property<int>("TranscriptBufferSeconds")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("integer")
-                        .HasDefaultValue(60)
-                        .HasColumnName("transcript_buffer_seconds");
-
                     b.HasKey("Id");
+
+                    b.HasAlternateKey("Id", "SemesterId", "CourseId")
+                        .HasName("uq_official_exam_sessions_id_semester_course");
 
                     b.HasIndex("CourseId")
                         .HasDatabaseName("ix_official_exam_sessions_course");
@@ -2869,6 +3343,12 @@ namespace OralExamination.Infrastructure.Migrations
 
                     b.HasIndex("ExamStructureId")
                         .HasDatabaseName("ix_official_exam_sessions_structure");
+
+                    b.HasIndex("HandedOverBy")
+                        .HasDatabaseName("ix_official_exam_sessions_handed_over_by");
+
+                    b.HasIndex("PreparationRequestedBy")
+                        .HasDatabaseName("ix_official_exam_sessions_prep_requested_by");
 
                     b.HasIndex("SemesterId")
                         .HasDatabaseName("ix_official_exam_sessions_semester");
@@ -2885,13 +3365,107 @@ namespace OralExamination.Infrastructure.Migrations
                         {
                             t.HasCheckConstraint("ck_official_sessions_attempt_type", "exam_attempt_type IN ('FE', 'RE')");
 
-                            t.HasCheckConstraint("ck_official_sessions_input_mode", "exam_input_mode IN ('VoiceOnly', 'VoiceWithTranscriptEdit')");
+                            t.HasCheckConstraint("ck_official_sessions_required_sets", "required_set_count IS NULL OR required_set_count > 0");
 
-                            t.HasCheckConstraint("ck_official_sessions_max_follow_up", "max_follow_up_questions >= 1 AND max_follow_up_questions <= 5");
+                            t.HasCheckConstraint("ck_official_sessions_reuse", "reuse_percent BETWEEN 10 AND 50");
 
-                            t.HasCheckConstraint("ck_official_sessions_status", "status IN ('scheduled', 'in_progress', 'grading', 'auditing', 'concluded')");
+                            t.HasCheckConstraint("ck_official_sessions_status", "status IN ('scheduled', 'in_progress', 'grading', 'auditing', 'concluded', 'cancelled')");
+                        });
+                });
 
-                            t.HasCheckConstraint("ck_official_sessions_transcript_buffer", "transcript_buffer_seconds >= 10 AND transcript_buffer_seconds <= 300");
+            modelBuilder.Entity("OralExamination.Domain.Entities.OfficialExamSessionSet", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id")
+                        .HasDefaultValueSql("gen_random_uuid()");
+
+                    b.Property<Guid>("CourseId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("course_id");
+
+                    b.Property<Guid>("ExamSetId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("exam_set_id");
+
+                    b.Property<DateTime>("HandedOverAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("handed_over_at")
+                        .HasDefaultValueSql("CURRENT_TIMESTAMP");
+
+                    b.Property<Guid>("HandedOverBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("handed_over_by");
+
+                    b.Property<string>("RevokeReason")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)")
+                        .HasColumnName("revoke_reason");
+
+                    b.Property<DateTime?>("RevokedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("revoked_at");
+
+                    b.Property<Guid?>("RevokedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("revoked_by");
+
+                    b.Property<Guid>("SemesterId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("semester_id");
+
+                    b.Property<Guid>("SessionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("session_id");
+
+                    b.Property<string>("SourceType")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)")
+                        .HasDefaultValue("FROM_BANK")
+                        .HasColumnName("source_type");
+
+                    b.Property<Guid>("StructureId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("structure_id");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CourseId")
+                        .HasDatabaseName("ix_session_sets_course");
+
+                    b.HasIndex("ExamSetId")
+                        .HasDatabaseName("ix_session_sets_exam_set");
+
+                    b.HasIndex("HandedOverBy")
+                        .HasDatabaseName("ix_session_sets_handed_over_by");
+
+                    b.HasIndex("RevokedBy")
+                        .HasDatabaseName("ix_session_sets_revoked_by");
+
+                    b.HasIndex("StructureId")
+                        .HasDatabaseName("ix_session_sets_structure");
+
+                    b.HasIndex("SemesterId", "ExamSetId")
+                        .IsUnique()
+                        .HasDatabaseName("uq_session_sets_semester_exam_set_active")
+                        .HasFilter("revoked_at IS NULL");
+
+                    b.HasIndex("SessionId", "RevokedAt")
+                        .HasDatabaseName("ix_session_sets_session_active");
+
+                    b.HasIndex("ExamSetId", "StructureId", "CourseId");
+
+                    b.HasIndex("SessionId", "SemesterId", "CourseId");
+
+                    b.ToTable("official_exam_session_sets", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_session_sets_revoke_audit", "revoked_at IS NULL OR (revoked_at >= handed_over_at AND revoked_by IS NOT NULL AND revoke_reason IS NOT NULL AND length(btrim(revoke_reason)) > 0)");
+
+                            t.HasCheckConstraint("ck_session_sets_source_type", "source_type IN ('FROM_BANK', 'NEW_AUTHORED')");
                         });
                 });
 
@@ -3688,6 +4262,10 @@ namespace OralExamination.Infrastructure.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("audio_verified_at");
 
+                    b.Property<Guid>("CandidateId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("candidate_id");
+
                     b.Property<DateTime>("CheckedInAt")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("timestamp with time zone")
@@ -3714,9 +4292,18 @@ namespace OralExamination.Infrastructure.Migrations
                         .HasDefaultValue(0)
                         .HasColumnName("device_unlock_count");
 
-                    b.Property<Guid?>("ExamSetId")
-                        .HasColumnType("uuid")
-                        .HasColumnName("exam_set_id");
+                    b.Property<string>("ExamCode")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("exam_code");
+
+                    b.Property<DateTime?>("ExamDeadlineUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("exam_deadline_utc");
+
+                    b.Property<DateTime?>("ExamStartedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("exam_started_at");
 
                     b.Property<DateTime?>("GradesPublishedAt")
                         .HasColumnType("timestamp with time zone")
@@ -3744,6 +4331,10 @@ namespace OralExamination.Infrastructure.Migrations
                     b.Property<int>("SeatNumber")
                         .HasColumnType("integer")
                         .HasColumnName("seat_number");
+
+                    b.Property<Guid?>("SessionSetId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("session_set_id");
 
                     b.Property<Guid>("ShiftId")
                         .HasColumnType("uuid")
@@ -3775,15 +4366,24 @@ namespace OralExamination.Infrastructure.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("CandidateId")
+                        .IsUnique()
+                        .HasDatabaseName("uq_tickets_candidate");
+
                     b.HasIndex("DeviceId")
                         .HasDatabaseName("ix_student_exam_tickets_device_id")
                         .HasFilter("device_id IS NOT NULL");
 
-                    b.HasIndex("ExamSetId")
-                        .HasDatabaseName("ix_student_exam_tickets_set");
+                    b.HasIndex("ExamCode")
+                        .IsUnique()
+                        .HasDatabaseName("uq_student_exam_tickets_exam_code")
+                        .HasFilter("exam_code IS NOT NULL");
 
                     b.HasIndex("LastDeviceUnlockedBy")
                         .HasDatabaseName("ix_student_exam_tickets_last_unlocked_by");
+
+                    b.HasIndex("SessionSetId")
+                        .HasDatabaseName("ix_student_exam_tickets_session_set");
 
                     b.HasIndex("ShiftId")
                         .HasDatabaseName("ix_student_exam_tickets_shift");
@@ -3791,18 +4391,22 @@ namespace OralExamination.Infrastructure.Migrations
                     b.HasIndex("StudentId")
                         .HasDatabaseName("ix_student_exam_tickets_student");
 
+                    b.HasIndex("CandidateId", "StudentId")
+                        .IsUnique();
+
                     b.HasIndex("ShiftId", "DeviceId")
                         .IsUnique()
                         .HasDatabaseName("uq_tickets_shift_device")
                         .HasFilter("device_id IS NOT NULL");
 
-                    b.HasIndex("ShiftId", "ExamSetId")
-                        .IsUnique()
-                        .HasDatabaseName("uq_tickets_shift_exam_set");
-
                     b.HasIndex("ShiftId", "SeatNumber")
                         .IsUnique()
                         .HasDatabaseName("uq_tickets_seat");
+
+                    b.HasIndex("ShiftId", "SessionSetId")
+                        .IsUnique()
+                        .HasDatabaseName("uq_tickets_shift_session_set")
+                        .HasFilter("session_set_id IS NOT NULL");
 
                     b.HasIndex("ShiftId", "StudentId")
                         .IsUnique()
@@ -3909,6 +4513,224 @@ namespace OralExamination.Infrastructure.Migrations
                             UpdatedAt = new DateTime(2026, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc),
                             Value = "5"
                         });
+                });
+
+            modelBuilder.Entity("OralExamination.Domain.Entities.TicketSectionState", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id")
+                        .HasDefaultValueSql("gen_random_uuid()");
+
+                    b.Property<int>("AllocatedSeconds")
+                        .HasColumnType("integer")
+                        .HasColumnName("allocated_seconds");
+
+                    b.Property<int>("CarryOverSeconds")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0)
+                        .HasColumnName("carry_over_seconds");
+
+                    b.Property<DateTime?>("CompletedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("completed_at");
+
+                    b.Property<string>("CompletionReason")
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)")
+                        .HasColumnName("completion_reason");
+
+                    b.Property<DateTime?>("DeadlineUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("deadline_utc");
+
+                    b.Property<Guid>("SectionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("section_id");
+
+                    b.Property<int>("SectionOrderIndex")
+                        .HasColumnType("integer")
+                        .HasColumnName("section_order_index");
+
+                    b.Property<DateTime?>("StartedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("started_at");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasDefaultValue("NOT_STARTED")
+                        .HasColumnName("status");
+
+                    b.Property<Guid>("TicketId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("ticket_id");
+
+                    b.Property<int>("UnusedSecondsCarriedOut")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0)
+                        .HasColumnName("unused_seconds_carried_out");
+
+                    b.HasKey("Id");
+
+                    b.HasAlternateKey("Id", "TicketId")
+                        .HasName("uq_ticket_section_states_id_ticket");
+
+                    b.HasIndex("SectionId")
+                        .HasDatabaseName("ix_ticket_section_states_section");
+
+                    b.HasIndex("TicketId")
+                        .IsUnique()
+                        .HasDatabaseName("uq_ticket_section_states_active_cover")
+                        .HasFilter("status = 'IN_PROGRESS'");
+
+                    NpgsqlIndexBuilderExtensions.IncludeProperties(b.HasIndex("TicketId"), new[] { "SectionId", "SectionOrderIndex", "DeadlineUtc", "AllocatedSeconds", "CarryOverSeconds" });
+
+                    b.HasIndex("TicketId", "SectionId")
+                        .IsUnique()
+                        .HasDatabaseName("uq_ticket_section_states_ticket_section");
+
+                    b.HasIndex("TicketId", "SectionOrderIndex")
+                        .IsUnique()
+                        .HasDatabaseName("uq_ticket_section_states_ticket_order");
+
+                    b.ToTable("ticket_section_states", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_ticket_section_states_machine", "(status = 'NOT_STARTED' AND started_at IS NULL AND deadline_utc IS NULL AND completed_at IS NULL AND completion_reason IS NULL AND unused_seconds_carried_out = 0) OR (status = 'IN_PROGRESS' AND started_at IS NOT NULL AND deadline_utc IS NOT NULL AND completed_at IS NULL AND completion_reason IS NULL AND unused_seconds_carried_out = 0) OR (status = 'COMPLETED' AND completion_reason = 'MANUAL_NEXT' AND started_at IS NOT NULL AND deadline_utc IS NOT NULL AND completed_at IS NOT NULL AND unused_seconds_carried_out >= 0) OR (status = 'COMPLETED' AND completion_reason IN ('EXAM_SUBMITTED', 'TICKET_LOCKED') AND ((started_at IS NOT NULL AND deadline_utc IS NOT NULL) OR (started_at IS NULL AND deadline_utc IS NULL)) AND completed_at IS NOT NULL AND unused_seconds_carried_out = 0) OR (status = 'TIMED_OUT' AND ((started_at IS NOT NULL AND deadline_utc IS NOT NULL) OR (started_at IS NULL AND deadline_utc IS NULL)) AND completed_at IS NOT NULL AND completion_reason = 'SECTION_TIMEOUT' AND unused_seconds_carried_out = 0)");
+
+                            t.HasCheckConstraint("ck_ticket_section_states_reason", "completion_reason IS NULL OR completion_reason IN ('MANUAL_NEXT', 'SECTION_TIMEOUT', 'EXAM_SUBMITTED', 'TICKET_LOCKED')");
+
+                            t.HasCheckConstraint("ck_ticket_section_states_seconds", "allocated_seconds > 0 AND carry_over_seconds >= 0 AND unused_seconds_carried_out >= 0");
+
+                            t.HasCheckConstraint("ck_ticket_section_states_status", "status IN ('NOT_STARTED', 'IN_PROGRESS', 'COMPLETED', 'TIMED_OUT')");
+                        });
+                });
+
+            modelBuilder.Entity("OralExamination.Domain.Entities.TicketSlotState", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id")
+                        .HasDefaultValueSql("gen_random_uuid()");
+
+                    b.Property<int?>("AllocatedSeconds")
+                        .HasColumnType("integer")
+                        .HasColumnName("allocated_seconds");
+
+                    b.Property<int>("AudioPlayCount")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0)
+                        .HasColumnName("audio_play_count");
+
+                    b.Property<int>("CarryOverSeconds")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0)
+                        .HasColumnName("carry_over_seconds");
+
+                    b.Property<DateTime?>("CompletedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("completed_at");
+
+                    b.Property<string>("CompletionReason")
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)")
+                        .HasColumnName("completion_reason");
+
+                    b.Property<DateTime?>("DeadlineUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("deadline_utc");
+
+                    b.Property<DateTime?>("LastAudioPlayedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("last_audio_played_at");
+
+                    b.Property<int?>("MaxAudioPlays")
+                        .HasColumnType("integer")
+                        .HasColumnName("max_audio_plays");
+
+                    b.Property<Guid>("SectionStateId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("section_state_id");
+
+                    b.Property<Guid>("SlotId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("slot_id");
+
+                    b.Property<int>("SlotOrderInSection")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(1)
+                        .HasColumnName("slot_order_in_section");
+
+                    b.Property<DateTime?>("StartedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("started_at");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasDefaultValue("NOT_STARTED")
+                        .HasColumnName("status");
+
+                    b.Property<Guid>("TicketId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("ticket_id");
+
+                    b.Property<int>("UnusedSecondsCarriedOut")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0)
+                        .HasColumnName("unused_seconds_carried_out");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("SlotId")
+                        .HasDatabaseName("ix_ticket_slot_states_slot");
+
+                    b.HasIndex("TicketId")
+                        .IsUnique()
+                        .HasDatabaseName("uq_ticket_slot_states_active_cover")
+                        .HasFilter("status = 'IN_PROGRESS' AND allocated_seconds IS NOT NULL");
+
+                    NpgsqlIndexBuilderExtensions.IncludeProperties(b.HasIndex("TicketId"), new[] { "SlotId", "SectionStateId", "DeadlineUtc", "AllocatedSeconds", "CarryOverSeconds", "AudioPlayCount", "MaxAudioPlays" });
+
+                    b.HasIndex("SectionStateId", "SlotOrderInSection")
+                        .IsUnique()
+                        .HasDatabaseName("uq_ticket_slot_states_section_order");
+
+                    b.HasIndex("SectionStateId", "TicketId")
+                        .HasDatabaseName("ix_ticket_slot_states_section_state");
+
+                    b.HasIndex("TicketId", "SlotId")
+                        .IsUnique()
+                        .HasDatabaseName("uq_ticket_slot_states_ticket_slot");
+
+                    b.ToTable("ticket_slot_states", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_ticket_slot_states_audio_plays", "audio_play_count >= 0 AND (max_audio_plays IS NULL OR (max_audio_plays >= 1 AND audio_play_count <= max_audio_plays))");
+
+                            t.HasCheckConstraint("ck_ticket_slot_states_machine", "(allocated_seconds IS NOT NULL AND ((status = 'NOT_STARTED' AND started_at IS NULL AND deadline_utc IS NULL AND completed_at IS NULL AND completion_reason IS NULL AND unused_seconds_carried_out = 0) OR (status = 'IN_PROGRESS' AND started_at IS NOT NULL AND deadline_utc IS NOT NULL AND completed_at IS NULL AND completion_reason IS NULL AND unused_seconds_carried_out = 0) OR (status = 'COMPLETED' AND completion_reason = 'MANUAL_NEXT' AND started_at IS NOT NULL AND deadline_utc IS NOT NULL AND completed_at IS NOT NULL AND unused_seconds_carried_out >= 0) OR (status = 'COMPLETED' AND completion_reason IN ('EXAM_SUBMITTED', 'TICKET_LOCKED') AND ((started_at IS NOT NULL AND deadline_utc IS NOT NULL) OR (started_at IS NULL AND deadline_utc IS NULL)) AND completed_at IS NOT NULL AND unused_seconds_carried_out = 0) OR (status = 'TIMED_OUT' AND ((started_at IS NOT NULL AND deadline_utc IS NOT NULL) OR (started_at IS NULL AND deadline_utc IS NULL)) AND completed_at IS NOT NULL AND completion_reason IN ('SLOT_TIMEOUT', 'SECTION_TIMEOUT') AND unused_seconds_carried_out = 0))) OR (allocated_seconds IS NULL AND deadline_utc IS NULL AND carry_over_seconds = 0 AND unused_seconds_carried_out = 0 AND ((status = 'NOT_STARTED' AND started_at IS NULL AND completed_at IS NULL AND completion_reason IS NULL) OR (status = 'IN_PROGRESS' AND completed_at IS NULL AND completion_reason IS NULL) OR (status = 'COMPLETED' AND completed_at IS NOT NULL AND completion_reason IN ('MANUAL_NEXT', 'EXAM_SUBMITTED', 'TICKET_LOCKED')) OR (status = 'TIMED_OUT' AND completed_at IS NOT NULL AND completion_reason = 'SECTION_TIMEOUT')))");
+
+                            t.HasCheckConstraint("ck_ticket_slot_states_order", "slot_order_in_section >= 1");
+
+                            t.HasCheckConstraint("ck_ticket_slot_states_reason", "completion_reason IS NULL OR completion_reason IN ('MANUAL_NEXT', 'SLOT_TIMEOUT', 'SECTION_TIMEOUT', 'EXAM_SUBMITTED', 'TICKET_LOCKED')");
+
+                            t.HasCheckConstraint("ck_ticket_slot_states_seconds", "(allocated_seconds IS NULL OR allocated_seconds > 0) AND carry_over_seconds >= 0 AND unused_seconds_carried_out >= 0");
+
+                            t.HasCheckConstraint("ck_ticket_slot_states_status", "status IN ('NOT_STARTED', 'IN_PROGRESS', 'COMPLETED', 'TIMED_OUT')");
+                        });
+
+                    b.HasAnnotation("Npgsql:StorageParameter:fillfactor", 80);
                 });
 
             modelBuilder.Entity("OralExamination.Domain.Entities.User", b =>
@@ -4277,6 +5099,25 @@ namespace OralExamination.Infrastructure.Migrations
                     b.Navigation("Semester");
                 });
 
+            modelBuilder.Entity("OralExamination.Domain.Entities.CourseQuestionType", b =>
+                {
+                    b.HasOne("OralExamination.Domain.Entities.Course", "Course")
+                        .WithMany("QuestionTypes")
+                        .HasForeignKey("CourseId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("OralExamination.Domain.Entities.User", "CreatedByUser")
+                        .WithMany()
+                        .HasForeignKey("CreatedBy")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Course");
+
+                    b.Navigation("CreatedByUser");
+                });
+
             modelBuilder.Entity("OralExamination.Domain.Entities.DeadLetterQueue", b =>
                 {
                     b.HasOne("OralExamination.Domain.Entities.User", "ResolvedByUser")
@@ -4319,55 +5160,46 @@ namespace OralExamination.Infrastructure.Migrations
 
             modelBuilder.Entity("OralExamination.Domain.Entities.ExamAuthoringAssignment", b =>
                 {
-                    b.HasOne("OralExamination.Domain.Entities.User", null)
+                    b.HasOne("OralExamination.Domain.Entities.User", "AssignedByUser")
                         .WithMany()
                         .HasForeignKey("AssignedBy")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
-                    b.HasOne("OralExamination.Domain.Entities.User", null)
+                    b.HasOne("OralExamination.Domain.Entities.Course", "Course")
+                        .WithMany("ExamAuthoringAssignments")
+                        .HasForeignKey("CourseId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("OralExamination.Domain.Entities.User", "Lecturer")
                         .WithMany()
                         .HasForeignKey("LecturerId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
-                    b.HasOne("OralExamination.Domain.Entities.ExamPreparation", "Preparation")
-                        .WithMany()
-                        .HasForeignKey("PreparationId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
-
-                    b.HasOne("OralExamination.Domain.Entities.ExamStructure", "Structure")
-                        .WithMany()
-                        .HasForeignKey("StructureId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
-
-                    b.Navigation("Preparation");
-
-                    b.Navigation("Structure");
-                });
-
-            modelBuilder.Entity("OralExamination.Domain.Entities.ExamPreparation", b =>
-                {
-                    b.HasOne("OralExamination.Domain.Entities.User", null)
-                        .WithMany()
-                        .HasForeignKey("HandedOverBy")
+                    b.HasOne("OralExamination.Domain.Entities.OfficialExamSession", "Session")
+                        .WithMany("AuthoringAssignments")
+                        .HasForeignKey("SessionId")
                         .OnDelete(DeleteBehavior.Restrict);
 
-                    b.HasOne("OralExamination.Domain.Entities.User", null)
-                        .WithMany()
-                        .HasForeignKey("RequestedBy")
+                    b.HasOne("OralExamination.Domain.Entities.ExamStructure", "Structure")
+                        .WithMany("AuthoringAssignments")
+                        .HasForeignKey("StructureId", "CourseId")
+                        .HasPrincipalKey("Id", "CourseId")
                         .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
+                        .IsRequired()
+                        .HasConstraintName("fk_exam_authoring_assignments_structure_course");
 
-                    b.HasOne("OralExamination.Domain.Entities.OfficialExamSession", "Session")
-                        .WithMany()
-                        .HasForeignKey("SessionId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
+                    b.Navigation("AssignedByUser");
+
+                    b.Navigation("Course");
+
+                    b.Navigation("Lecturer");
 
                     b.Navigation("Session");
+
+                    b.Navigation("Structure");
                 });
 
             modelBuilder.Entity("OralExamination.Domain.Entities.ExamQuestion", b =>
@@ -4376,11 +5208,6 @@ namespace OralExamination.Infrastructure.Migrations
                         .WithMany("ApprovedExamQuestions")
                         .HasForeignKey("ApprovedBy")
                         .OnDelete(DeleteBehavior.SetNull);
-
-                    b.HasOne("OralExamination.Domain.Entities.CourseClo", "Clo")
-                        .WithMany()
-                        .HasForeignKey("CloId")
-                        .OnDelete(DeleteBehavior.Restrict);
 
                     b.HasOne("OralExamination.Domain.Entities.Course", "Course")
                         .WithMany("ExamQuestions")
@@ -4415,6 +5242,21 @@ namespace OralExamination.Infrastructure.Migrations
                         .HasForeignKey("SubmittedBy")
                         .OnDelete(DeleteBehavior.SetNull);
 
+                    b.HasOne("OralExamination.Domain.Entities.CourseClo", "Clo")
+                        .WithMany()
+                        .HasForeignKey("CloId", "CourseId")
+                        .HasPrincipalKey("Id", "CourseId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_exam_questions_clo_course");
+
+                    b.HasOne("OralExamination.Domain.Entities.CourseQuestionType", "QuestionType")
+                        .WithMany("ExamQuestions")
+                        .HasForeignKey("QuestionTypeId", "CourseId")
+                        .HasPrincipalKey("Id", "CourseId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_exam_questions_question_type_course");
+
                     b.Navigation("ApprovedByUser");
 
                     b.Navigation("Clo");
@@ -4423,11 +5265,24 @@ namespace OralExamination.Infrastructure.Migrations
 
                     b.Navigation("CuratedByUser");
 
+                    b.Navigation("QuestionType");
+
                     b.Navigation("Rubric");
 
                     b.Navigation("Structure");
 
                     b.Navigation("SubmittedByUser");
+                });
+
+            modelBuilder.Entity("OralExamination.Domain.Entities.ExamQuestionItem", b =>
+                {
+                    b.HasOne("OralExamination.Domain.Entities.ExamQuestion", "ExamQuestion")
+                        .WithMany("Items")
+                        .HasForeignKey("ExamQuestionId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("ExamQuestion");
                 });
 
             modelBuilder.Entity("OralExamination.Domain.Entities.ExamQuestionSubmission", b =>
@@ -4450,9 +5305,18 @@ namespace OralExamination.Infrastructure.Migrations
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
 
+                    b.HasOne("OralExamination.Domain.Entities.ExamQuestionItem", "QuestionItem")
+                        .WithMany("Submissions")
+                        .HasForeignKey("QuestionItemId", "ExamQuestionId")
+                        .HasPrincipalKey("Id", "ExamQuestionId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_exam_submissions_question_item_question");
+
                     b.Navigation("ExamQuestion");
 
                     b.Navigation("ParentSubmission");
+
+                    b.Navigation("QuestionItem");
 
                     b.Navigation("Ticket");
                 });
@@ -4463,11 +5327,6 @@ namespace OralExamination.Infrastructure.Migrations
                         .WithMany()
                         .HasForeignKey("ApprovedBy")
                         .OnDelete(DeleteBehavior.SetNull);
-
-                    b.HasOne("OralExamination.Domain.Entities.ExamAuthoringAssignment", "Assignment")
-                        .WithMany()
-                        .HasForeignKey("AssignmentId")
-                        .OnDelete(DeleteBehavior.Restrict);
 
                     b.HasOne("OralExamination.Domain.Entities.Course", "Course")
                         .WithMany("ExamSets")
@@ -4480,16 +5339,20 @@ namespace OralExamination.Infrastructure.Migrations
                         .HasForeignKey("CreatedBy")
                         .OnDelete(DeleteBehavior.SetNull);
 
-                    b.HasOne("OralExamination.Domain.Entities.OfficialExamSession", "Session")
+                    b.HasOne("OralExamination.Domain.Entities.ExamAuthoringAssignment", "Assignment")
                         .WithMany("ExamSets")
-                        .HasForeignKey("SessionId")
-                        .OnDelete(DeleteBehavior.SetNull);
+                        .HasForeignKey("AssignmentId", "StructureId")
+                        .HasPrincipalKey("Id", "StructureId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_exam_sets_assignment_structure");
 
                     b.HasOne("OralExamination.Domain.Entities.ExamStructure", "Structure")
                         .WithMany("ExamSets")
-                        .HasForeignKey("StructureId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
+                        .HasForeignKey("StructureId", "CourseId")
+                        .HasPrincipalKey("Id", "CourseId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_exam_sets_structure_course");
 
                     b.Navigation("Approver");
 
@@ -4498,8 +5361,6 @@ namespace OralExamination.Infrastructure.Migrations
                     b.Navigation("Course");
 
                     b.Navigation("Creator");
-
-                    b.Navigation("Session");
 
                     b.Navigation("Structure");
                 });
@@ -4518,26 +5379,16 @@ namespace OralExamination.Infrastructure.Migrations
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
 
+                    b.HasOne("OralExamination.Domain.Entities.ExamStructureSlot", "StructureSlot")
+                        .WithMany("ExamSetQuestions")
+                        .HasForeignKey("StructureSlotId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.Navigation("ExamQuestion");
 
                     b.Navigation("ExamSet");
-                });
 
-            modelBuilder.Entity("OralExamination.Domain.Entities.ExamSetRevision", b =>
-                {
-                    b.HasOne("OralExamination.Domain.Entities.User", null)
-                        .WithMany()
-                        .HasForeignKey("ActorId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
-
-                    b.HasOne("OralExamination.Domain.Entities.ExamSet", "ExamSet")
-                        .WithMany()
-                        .HasForeignKey("ExamSetId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
-
-                    b.Navigation("ExamSet");
+                    b.Navigation("StructureSlot");
                 });
 
             modelBuilder.Entity("OralExamination.Domain.Entities.ExamStructure", b =>
@@ -4554,26 +5405,70 @@ namespace OralExamination.Infrastructure.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
+                    b.HasOne("OralExamination.Domain.Entities.ExamStructure", "ParentStructure")
+                        .WithOne("ChildStructure")
+                        .HasForeignKey("OralExamination.Domain.Entities.ExamStructure", "ParentStructureId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.Navigation("Course");
 
                     b.Navigation("CreatedByUser");
+
+                    b.Navigation("ParentStructure");
                 });
 
-            modelBuilder.Entity("OralExamination.Domain.Entities.ExamStructureClo", b =>
+            modelBuilder.Entity("OralExamination.Domain.Entities.ExamStructureSection", b =>
                 {
-                    b.HasOne("OralExamination.Domain.Entities.CourseClo", "Clo")
-                        .WithMany()
-                        .HasForeignKey("CloId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
-
                     b.HasOne("OralExamination.Domain.Entities.ExamStructure", "Structure")
-                        .WithMany()
+                        .WithMany("Sections")
                         .HasForeignKey("StructureId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
+                    b.Navigation("Structure");
+                });
+
+            modelBuilder.Entity("OralExamination.Domain.Entities.ExamStructureSlot", b =>
+                {
+                    b.HasOne("OralExamination.Domain.Entities.CourseClo", "Clo")
+                        .WithMany()
+                        .HasForeignKey("CloId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("OralExamination.Domain.Entities.CourseQuestionType", "QuestionType")
+                        .WithMany("StructureSlots")
+                        .HasForeignKey("QuestionTypeId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("OralExamination.Domain.Entities.ExamStructure", "Structure")
+                        .WithMany("Slots")
+                        .HasForeignKey("StructureId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("OralExamination.Domain.Entities.ExamStructureSlot", "ContextSourceSlot")
+                        .WithMany()
+                        .HasForeignKey("ContextSourceSlotId", "StructureId")
+                        .HasPrincipalKey("Id", "StructureId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_exam_structure_slots_context_source_structure");
+
+                    b.HasOne("OralExamination.Domain.Entities.ExamStructureSection", "Section")
+                        .WithMany("Slots")
+                        .HasForeignKey("SectionId", "StructureId")
+                        .HasPrincipalKey("Id", "StructureId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_exam_structure_slots_section_structure");
+
                     b.Navigation("Clo");
+
+                    b.Navigation("ContextSourceSlot");
+
+                    b.Navigation("QuestionType");
+
+                    b.Navigation("Section");
 
                     b.Navigation("Structure");
                 });
@@ -4679,6 +5574,26 @@ namespace OralExamination.Infrastructure.Migrations
                     b.Navigation("Shift");
                 });
 
+            modelBuilder.Entity("OralExamination.Domain.Entities.KioskEmergencyExitChallenge", b =>
+                {
+                    b.HasOne("OralExamination.Domain.Entities.User", null)
+                        .WithMany()
+                        .HasForeignKey("ConsumedBy")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("OralExamination.Domain.Entities.User", null)
+                        .WithMany()
+                        .HasForeignKey("IssuedBy")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("OralExamination.Domain.Entities.StudentExamTicket", null)
+                        .WithMany()
+                        .HasForeignKey("TicketId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("OralExamination.Domain.Entities.LecturerAudit", b =>
                 {
                     b.HasOne("OralExamination.Domain.Entities.User", "Lecturer")
@@ -4777,11 +5692,6 @@ namespace OralExamination.Infrastructure.Migrations
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
 
-                    b.HasOne("OralExamination.Domain.Entities.ExamSet", "ExamSet")
-                        .WithMany("MockExamSessions")
-                        .HasForeignKey("ExamSetId")
-                        .OnDelete(DeleteBehavior.SetNull);
-
                     b.HasOne("OralExamination.Domain.Entities.User", "Student")
                         .WithMany("MockExamSessions")
                         .HasForeignKey("StudentId")
@@ -4789,8 +5699,6 @@ namespace OralExamination.Infrastructure.Migrations
                         .IsRequired();
 
                     b.Navigation("Course");
-
-                    b.Navigation("ExamSet");
 
                     b.Navigation("Student");
                 });
@@ -4850,6 +5758,16 @@ namespace OralExamination.Infrastructure.Migrations
                         .HasForeignKey("ExamStructureId")
                         .OnDelete(DeleteBehavior.SetNull);
 
+                    b.HasOne("OralExamination.Domain.Entities.User", "HandedOverByUser")
+                        .WithMany()
+                        .HasForeignKey("HandedOverBy")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("OralExamination.Domain.Entities.User", "PreparationRequestedByUser")
+                        .WithMany()
+                        .HasForeignKey("PreparationRequestedBy")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("OralExamination.Domain.Entities.Semester", "Semester")
                         .WithMany("OfficialExamSessions")
                         .HasForeignKey("SemesterId")
@@ -4862,7 +5780,73 @@ namespace OralExamination.Infrastructure.Migrations
 
                     b.Navigation("ExamStructure");
 
+                    b.Navigation("HandedOverByUser");
+
+                    b.Navigation("PreparationRequestedByUser");
+
                     b.Navigation("Semester");
+                });
+
+            modelBuilder.Entity("OralExamination.Domain.Entities.OfficialExamSessionSet", b =>
+                {
+                    b.HasOne("OralExamination.Domain.Entities.Course", "Course")
+                        .WithMany()
+                        .HasForeignKey("CourseId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("OralExamination.Domain.Entities.User", "HandedOverByUser")
+                        .WithMany()
+                        .HasForeignKey("HandedOverBy")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("OralExamination.Domain.Entities.User", "RevokedByUser")
+                        .WithMany()
+                        .HasForeignKey("RevokedBy")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("OralExamination.Domain.Entities.Semester", "Semester")
+                        .WithMany()
+                        .HasForeignKey("SemesterId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("OralExamination.Domain.Entities.ExamStructure", "Structure")
+                        .WithMany("SessionSets")
+                        .HasForeignKey("StructureId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("OralExamination.Domain.Entities.ExamSet", "ExamSet")
+                        .WithMany("SessionSets")
+                        .HasForeignKey("ExamSetId", "StructureId", "CourseId")
+                        .HasPrincipalKey("Id", "StructureId", "CourseId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_session_sets_exam_set_structure_course");
+
+                    b.HasOne("OralExamination.Domain.Entities.OfficialExamSession", "Session")
+                        .WithMany("SessionSets")
+                        .HasForeignKey("SessionId", "SemesterId", "CourseId")
+                        .HasPrincipalKey("Id", "SemesterId", "CourseId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_session_sets_session_semester_course");
+
+                    b.Navigation("Course");
+
+                    b.Navigation("ExamSet");
+
+                    b.Navigation("HandedOverByUser");
+
+                    b.Navigation("RevokedByUser");
+
+                    b.Navigation("Semester");
+
+                    b.Navigation("Session");
+
+                    b.Navigation("Structure");
                 });
 
             modelBuilder.Entity("OralExamination.Domain.Entities.PracticeAnswer", b =>
@@ -5048,15 +6032,16 @@ namespace OralExamination.Infrastructure.Migrations
 
             modelBuilder.Entity("OralExamination.Domain.Entities.StudentExamTicket", b =>
                 {
-                    b.HasOne("OralExamination.Domain.Entities.ExamSet", "ExamSet")
-                        .WithMany("StudentExamTickets")
-                        .HasForeignKey("ExamSetId")
-                        .OnDelete(DeleteBehavior.SetNull);
-
                     b.HasOne("OralExamination.Domain.Entities.User", "LastDeviceUnlockedByUser")
                         .WithMany()
                         .HasForeignKey("LastDeviceUnlockedBy")
                         .OnDelete(DeleteBehavior.SetNull);
+
+                    b.HasOne("OralExamination.Domain.Entities.OfficialExamSessionSet", "SessionSet")
+                        .WithMany("StudentExamTickets")
+                        .HasForeignKey("SessionSetId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_tickets_session_set");
 
                     b.HasOne("OralExamination.Domain.Entities.RealExamSessionShift", "Shift")
                         .WithMany("StudentExamTickets")
@@ -5070,13 +6055,71 @@ namespace OralExamination.Infrastructure.Migrations
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
 
-                    b.Navigation("ExamSet");
+                    b.HasOne("OralExamination.Domain.Entities.OfficialExamCandidate", "Candidate")
+                        .WithOne("Ticket")
+                        .HasForeignKey("OralExamination.Domain.Entities.StudentExamTicket", "CandidateId", "StudentId")
+                        .HasPrincipalKey("OralExamination.Domain.Entities.OfficialExamCandidate", "Id", "StudentId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_tickets_candidate_student");
+
+                    b.Navigation("Candidate");
 
                     b.Navigation("LastDeviceUnlockedByUser");
+
+                    b.Navigation("SessionSet");
 
                     b.Navigation("Shift");
 
                     b.Navigation("Student");
+                });
+
+            modelBuilder.Entity("OralExamination.Domain.Entities.TicketSectionState", b =>
+                {
+                    b.HasOne("OralExamination.Domain.Entities.ExamStructureSection", "Section")
+                        .WithMany("TicketSectionStates")
+                        .HasForeignKey("SectionId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("OralExamination.Domain.Entities.StudentExamTicket", "Ticket")
+                        .WithMany("SectionStates")
+                        .HasForeignKey("TicketId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Section");
+
+                    b.Navigation("Ticket");
+                });
+
+            modelBuilder.Entity("OralExamination.Domain.Entities.TicketSlotState", b =>
+                {
+                    b.HasOne("OralExamination.Domain.Entities.ExamStructureSlot", "Slot")
+                        .WithMany("TicketSlotStates")
+                        .HasForeignKey("SlotId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("OralExamination.Domain.Entities.StudentExamTicket", "Ticket")
+                        .WithMany("SlotStates")
+                        .HasForeignKey("TicketId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("OralExamination.Domain.Entities.TicketSectionState", "SectionState")
+                        .WithMany("SlotStates")
+                        .HasForeignKey("SectionStateId", "TicketId")
+                        .HasPrincipalKey("Id", "TicketId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_ticket_slot_states_section_state_ticket");
+
+                    b.Navigation("SectionState");
+
+                    b.Navigation("Slot");
+
+                    b.Navigation("Ticket");
                 });
 
             modelBuilder.Entity("OralExamination.Domain.Entities.AcademicProgram", b =>
@@ -5106,6 +6149,8 @@ namespace OralExamination.Infrastructure.Migrations
 
                     b.Navigation("CourseOfferings");
 
+                    b.Navigation("ExamAuthoringAssignments");
+
                     b.Navigation("ExamQuestions");
 
                     b.Navigation("ExamSets");
@@ -5122,6 +6167,8 @@ namespace OralExamination.Infrastructure.Migrations
 
                     b.Navigation("PracticeSessions");
 
+                    b.Navigation("QuestionTypes");
+
                     b.Navigation("Rubrics");
                 });
 
@@ -5132,10 +6179,29 @@ namespace OralExamination.Infrastructure.Migrations
                     b.Navigation("LecturerAssignments");
                 });
 
+            modelBuilder.Entity("OralExamination.Domain.Entities.CourseQuestionType", b =>
+                {
+                    b.Navigation("ExamQuestions");
+
+                    b.Navigation("StructureSlots");
+                });
+
+            modelBuilder.Entity("OralExamination.Domain.Entities.ExamAuthoringAssignment", b =>
+                {
+                    b.Navigation("ExamSets");
+                });
+
             modelBuilder.Entity("OralExamination.Domain.Entities.ExamQuestion", b =>
                 {
                     b.Navigation("ExamSetQuestions");
 
+                    b.Navigation("Items");
+
+                    b.Navigation("Submissions");
+                });
+
+            modelBuilder.Entity("OralExamination.Domain.Entities.ExamQuestionItem", b =>
+                {
                     b.Navigation("Submissions");
                 });
 
@@ -5152,16 +6218,38 @@ namespace OralExamination.Infrastructure.Migrations
                 {
                     b.Navigation("ExamSetQuestions");
 
-                    b.Navigation("MockExamSessions");
-
-                    b.Navigation("StudentExamTickets");
+                    b.Navigation("SessionSets");
                 });
 
             modelBuilder.Entity("OralExamination.Domain.Entities.ExamStructure", b =>
                 {
+                    b.Navigation("AuthoringAssignments");
+
+                    b.Navigation("ChildStructure");
+
                     b.Navigation("ExamSets");
 
                     b.Navigation("OfficialExamSessions");
+
+                    b.Navigation("Sections");
+
+                    b.Navigation("SessionSets");
+
+                    b.Navigation("Slots");
+                });
+
+            modelBuilder.Entity("OralExamination.Domain.Entities.ExamStructureSection", b =>
+                {
+                    b.Navigation("Slots");
+
+                    b.Navigation("TicketSectionStates");
+                });
+
+            modelBuilder.Entity("OralExamination.Domain.Entities.ExamStructureSlot", b =>
+                {
+                    b.Navigation("ExamSetQuestions");
+
+                    b.Navigation("TicketSlotStates");
                 });
 
             modelBuilder.Entity("OralExamination.Domain.Entities.InClassExamShift", b =>
@@ -5195,13 +6283,25 @@ namespace OralExamination.Infrastructure.Migrations
                     b.Navigation("Answers");
                 });
 
+            modelBuilder.Entity("OralExamination.Domain.Entities.OfficialExamCandidate", b =>
+                {
+                    b.Navigation("Ticket");
+                });
+
             modelBuilder.Entity("OralExamination.Domain.Entities.OfficialExamSession", b =>
                 {
+                    b.Navigation("AuthoringAssignments");
+
                     b.Navigation("Candidates");
 
-                    b.Navigation("ExamSets");
+                    b.Navigation("SessionSets");
 
                     b.Navigation("Shifts");
+                });
+
+            modelBuilder.Entity("OralExamination.Domain.Entities.OfficialExamSessionSet", b =>
+                {
+                    b.Navigation("StudentExamTickets");
                 });
 
             modelBuilder.Entity("OralExamination.Domain.Entities.PracticeAnswer", b =>
@@ -5268,7 +6368,16 @@ namespace OralExamination.Infrastructure.Migrations
 
                     b.Navigation("LecturerAudit");
 
+                    b.Navigation("SectionStates");
+
+                    b.Navigation("SlotStates");
+
                     b.Navigation("Submissions");
+                });
+
+            modelBuilder.Entity("OralExamination.Domain.Entities.TicketSectionState", b =>
+                {
+                    b.Navigation("SlotStates");
                 });
 
             modelBuilder.Entity("OralExamination.Domain.Entities.User", b =>

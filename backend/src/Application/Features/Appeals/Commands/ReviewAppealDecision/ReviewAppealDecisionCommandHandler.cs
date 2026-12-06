@@ -80,9 +80,14 @@ public sealed class ReviewAppealDecisionCommandHandler : IRequestHandler<ReviewA
             return Result<AppealResponseDto>.Failure("Đơn phúc khảo không tồn tại trong hệ thống.");
         }
 
+        if (appeal.Status is AppealStatus.Approved or AppealStatus.Rejected)
+        {
+            return Result<AppealResponseDto>.Failure("CONFLICT: Đơn phúc khảo này đã có quyết định xử lý trước đó.");
+        }
+
         if (appeal.Status != AppealStatus.RegradedByLecturer)
         {
-            return Result<AppealResponseDto>.Failure("Đơn phúc khảo này đã có quyết định xử lý trước đó.");
+            return Result<AppealResponseDto>.Failure("CONFLICT: Đơn phúc khảo chưa được giảng viên độc lập chấm lại nên chưa thể ra quyết định.");
         }
 
         if (!string.Equals(request.Decision, AppealStatus.Approved, StringComparison.Ordinal) &&
@@ -115,7 +120,11 @@ public sealed class ReviewAppealDecisionCommandHandler : IRequestHandler<ReviewA
         if (request.Decision == AppealStatus.Approved && effectiveProposedScore.HasValue)
         {
             var ticketSubmissions = await _context.ExamQuestionSubmissions
+                .AsSplitQuery()
+                .Include(s => s.QuestionItem)
                 .Include(s => s.AiEvaluations)
+                    .ThenInclude(e => e.Details)
+                        .ThenInclude(d => d.Criterion)
                 .Where(s => s.TicketId == appeal.TicketId)
                 .ToListAsync(cancellationToken);
 
@@ -125,34 +134,83 @@ public sealed class ReviewAppealDecisionCommandHandler : IRequestHandler<ReviewA
                 if (submission != null)
                 {
                     submission.FinalScore = effectiveProposedScore.Value;
-                    foreach (var sibling in ticketSubmissions.Where(s => s.Id != submission.Id))
+                    submission.GradingStatus = "audited";
+
+                    if (!submission.IsFollowUp)
+                    {
+                        foreach (var auditedFollowUp in ticketSubmissions.Where(s =>
+                                     s.Id != submission.Id
+                                     && s.IsFollowUp
+                                     && !string.Equals(s.GradingStatus, "draft", StringComparison.OrdinalIgnoreCase)
+                                     && s.ExamQuestionId == submission.ExamQuestionId
+                                     && s.QuestionItemId == submission.QuestionItemId
+                                     && (string.Equals(s.GradingStatus, "audited", StringComparison.OrdinalIgnoreCase)
+                                         || (s.FinalScore.HasValue && (!s.AiScore.HasValue || s.FinalScore.Value != s.AiScore.Value)))))
+                        {
+                            auditedFollowUp.FinalScore = effectiveProposedScore.Value;
+                            auditedFollowUp.GradingStatus = "audited";
+                        }
+                    }
+
+                    foreach (var sibling in ticketSubmissions.Where(s =>
+                                 s.Id != submission.Id
+                                 && !string.Equals(s.GradingStatus, "draft", StringComparison.OrdinalIgnoreCase)))
                     {
                         sibling.FinalScore ??= sibling.AiScore;
                     }
                 }
             }
-            else
-            {
-                foreach (var sub in ticketSubmissions)
-                {
-                    sub.FinalScore = effectiveProposedScore.Value;
-                }
-            }
+
+            var ticketSetQuestions = await _context.StudentExamTickets
+                .AsNoTracking()
+                .Where(t => t.Id == appeal.TicketId && t.SessionSetId.HasValue)
+                .SelectMany(t => t.SessionSet!.ExamSet.ExamSetQuestions)
+                .AsSplitQuery()
+                .Include(esq => esq.StructureSlot)
+                .Include(esq => esq.ExamQuestion)
+                    .ThenInclude(q => q.Items)
+                .ToListAsync(cancellationToken);
 
             var audit = await _context.LecturerAudits
                 .FirstOrDefaultAsync(a => a.TicketId == appeal.TicketId, cancellationToken);
             if (audit != null)
             {
-                audit.OverrideReason = normalizedNotes;
-                if (appeal.SubmissionId.HasValue && ticketSubmissions.Count > 1)
+                if (!string.IsNullOrWhiteSpace(normalizedNotes))
                 {
-                    audit.AuditedScore = OfficialExamScoreAggregator.ComputeTicketFinalScore(ticketSubmissions)
+                    audit.OverrideReason = normalizedNotes;
+                }
+                if (appeal.SubmissionId.HasValue && appeal.SubmissionId.Value != Guid.Empty)
+                {
+                    audit.AuditedScore = OfficialExamScoreAggregator.ComputeWeightedTicketFinalScore(
+                            ticketSubmissions,
+                            ticketSetQuestions,
+                            treatEmptyAsZero: true)
                         ?? effectiveProposedScore.Value;
                 }
                 else
                 {
                     audit.AuditedScore = effectiveProposedScore.Value;
                 }
+            }
+            else if (!appeal.SubmissionId.HasValue)
+            {
+                var resolvedAuditedScore = effectiveProposedScore.Value;
+                audit = new Domain.Entities.LecturerAudit
+                {
+                    Id = Guid.NewGuid(),
+                    TicketId = appeal.TicketId,
+                    LecturerId = appeal.AssignedTo ?? reviewer.Id,
+                    OriginalAiScore = appeal.OriginalScore
+                        ?? OfficialExamScoreAggregator.ComputeWeightedTicketAiScore(ticketSubmissions, ticketSetQuestions)
+                        ?? 0m,
+                    AuditedScore = resolvedAuditedScore,
+                    OverrideReason = string.IsNullOrWhiteSpace(normalizedNotes)
+                        ? "Điều chỉnh điểm toàn vé theo quyết định phúc khảo đã được phê duyệt."
+                        : normalizedNotes,
+                    IsLocked = true,
+                    AuditedAt = DateTime.UtcNow
+                };
+                _context.LecturerAudits.Add(audit);
             }
 
             // Recompute shift CertificateHash atomically inside the same transaction when an approved appeal changes grades
@@ -161,10 +219,24 @@ public sealed class ReviewAppealDecisionCommandHandler : IRequestHandler<ReviewA
                 var shift = appeal.Ticket.Shift;
                 var shiftTickets = await _context.StudentExamTickets
                     .AsNoTracking()
+                    .AsSplitQuery()
                     .Include(t => t.Student)
+                    .Include(t => t.SessionSet)
+                        .ThenInclude(ss => ss!.ExamSet)
+                            .ThenInclude(es => es.ExamSetQuestions)
+                                .ThenInclude(esq => esq.StructureSlot)
+                    .Include(t => t.SessionSet)
+                        .ThenInclude(ss => ss!.ExamSet)
+                            .ThenInclude(es => es.ExamSetQuestions)
+                                .ThenInclude(esq => esq.ExamQuestion)
+                                    .ThenInclude(q => q.Items)
                     .Include(t => t.LecturerAudit)
                     .Include(t => t.Submissions)
+                        .ThenInclude(s => s.QuestionItem)
+                    .Include(t => t.Submissions)
                         .ThenInclude(s => s.AiEvaluations)
+                            .ThenInclude(e => e.Details)
+                                .ThenInclude(d => d.Criterion)
                     .Where(t => t.ShiftId == shift.Id)
                     .ToListAsync(cancellationToken);
 
@@ -196,11 +268,14 @@ public sealed class ReviewAppealDecisionCommandHandler : IRequestHandler<ReviewA
             }
         }
 
+        var decisionLabel = string.Equals(appeal.Status, AppealStatus.Approved, StringComparison.Ordinal)
+            ? "được chấp nhận"
+            : "bị từ chối";
         AppealWorkflowEffects.AddTransitionAudit(_context, reviewer.Id, appeal, previousStatus, appeal.Status,
             normalizedNotes);
         await AppealWorkflowEffects.AddNotificationIfMissingAsync(_context, appeal.StudentId, appeal,
             "APPEAL_DECIDED", "Đơn phúc khảo đã có quyết định",
-            $"Đơn phúc khảo của bạn đã được quyết định: {appeal.Status}.", cancellationToken);
+            $"Đơn phúc khảo của bạn đã {decisionLabel}.", cancellationToken);
 
         await _context.SaveChangesAsync(cancellationToken);
 

@@ -55,6 +55,13 @@ public sealed class LogAntiCheatEventCommandHandler(
                 $"BAD_REQUEST: EventType không hợp lệ. Cho phép: {string.Join(", ", AntiCheatEventType.All)}");
         }
 
+        if (string.Equals(normalizedEventType, AntiCheatEventType.WindowBlur, StringComparison.Ordinal)
+            && !string.Equals(actor.Role, UserRole.Student, StringComparison.Ordinal))
+        {
+            return Result<ExamAntiCheatLogDto>.Failure(
+                "FORBIDDEN: Sự kiện WINDOW_BLUR chỉ được ghi nhận tự động từ ứng dụng Kiosk của thí sinh; giám thị và cán bộ không được ghi sự kiện này để tránh sai lệch bộ đếm khóa tự động.");
+        }
+
         var normalizedSeverity = string.IsNullOrWhiteSpace(request.Severity)
             ? string.Empty
             : request.Severity.Trim();
@@ -145,18 +152,39 @@ public sealed class LogAntiCheatEventCommandHandler(
 
                     if (existing is not null)
                     {
-                        var existingBlurCount = await context.ExamAntiCheatLogs
-                            .AsNoTracking()
-                            .CountAsync(
-                                l => l.TicketId == ticket.Id && l.EventType == AntiCheatEventType.WindowBlur,
-                                ct);
+                        var existingBlurCount = await OfficialExamAntiCheatHelper.CountActiveWindowBlursAsync(
+                            context,
+                            ticket.Id,
+                            ticket.LastDeviceUnlockedAt,
+                            ct);
 
-                        return (Result<ExamAntiCheatLogDto>.Success(ToDto(existing, ticket, existingBlurCount)), false);
+                        int? violationCountOverride = null;
+                        if (string.Equals(existing.EventType, AntiCheatEventType.WindowBlur, StringComparison.Ordinal)
+                            && ticket.LastDeviceUnlockedAt.HasValue
+                            && OfficialExamAntiCheatHelper.TruncateToPostgresMicrosecond(existing.OccurredAt)
+                                <= OfficialExamAntiCheatHelper.TruncateToPostgresMicrosecond(ticket.LastDeviceUnlockedAt.Value))
+                        {
+                            violationCountOverride = existingBlurCount;
+                        }
+
+                        return (Result<ExamAntiCheatLogDto>.Success(
+                            ToDto(existing, ticket, existingBlurCount, violationCountOverride)), false);
                     }
                 }
 
-                var previousCount = await context.ExamAntiCheatLogs
-                    .CountAsync(l => l.TicketId == request.TicketId && l.EventType == normalizedEventType, ct);
+                var isWindowBlur = string.Equals(
+                    normalizedEventType,
+                    AntiCheatEventType.WindowBlur,
+                    StringComparison.Ordinal);
+
+                var previousCount = isWindowBlur
+                    ? await OfficialExamAntiCheatHelper.CountActiveWindowBlursAsync(
+                        context,
+                        request.TicketId,
+                        ticket.LastDeviceUnlockedAt,
+                        ct)
+                    : await context.ExamAntiCheatLogs
+                        .CountAsync(l => l.TicketId == request.TicketId && l.EventType == normalizedEventType, ct);
 
                 var violationCount = previousCount + 1;
 
@@ -167,7 +195,9 @@ public sealed class LogAntiCheatEventCommandHandler(
                     effectiveSeverity = AntiCheatSeverity.Critical;
                 }
 
-                var now = DateTime.UtcNow;
+                var now = OfficialExamAntiCheatHelper.NormalizePostUnlockOccurredAtUtc(
+                    DateTime.UtcNow,
+                    ticket.LastDeviceUnlockedAt);
                 var logId = Guid.NewGuid();
                 var log = new ExamAntiCheatLog
                 {
@@ -185,10 +215,13 @@ public sealed class LogAntiCheatEventCommandHandler(
 
                 context.ExamAntiCheatLogs.Add(log);
 
-                // Server-authoritative blur > 3 (lần thứ 4) từ Kiosk sinh viên -> tự động khóa vé LOCKED.
+                // Server-authoritative blur > 3 (lần thứ 4) từ Kiosk sinh viên -> tự động khóa tạm vé LOCKED.
+                // Cố tình GIỮ NGUYÊN ticket_section_states & ticket_slot_states (không đóng sang COMPLETED/TICKET_LOCKED) vì đây là khóa tạm thời
+                // trên máy BYOD: khi Khảo thí mở khóa (UnlockExamTicketDevice) và thí sinh check-in lại, server sẽ tự fast-forward 2 tầng (Section -> Slot)
+                // theo đồng hồ thực tế mà bảo toàn AudioPlayCount và WrittenAnswerText thay vì đóng trắng toàn bộ bài thi. Mọi thao tác đều bị chặn bởi ticket.Status == LOCKED.
                 // Điều Cấm Kỵ 14: Proctor chỉ ghi biên bản vi phạm, TUYỆT ĐỐI không được kích hoạt khóa/đình chỉ vé thi.
                 if (actor.Role == UserRole.Student
-                    && string.Equals(normalizedEventType, AntiCheatEventType.WindowBlur, StringComparison.Ordinal)
+                    && isWindowBlur
                     && violationCount > OfficialExamRules.MaxAllowedWindowBlurs
                     && string.Equals(ticket.Status, ExamTicketStatus.InProgress, StringComparison.Ordinal))
                 {
@@ -208,13 +241,13 @@ public sealed class LogAntiCheatEventCommandHandler(
 
                 await context.SaveChangesAsync(ct);
 
-                var blurCount = string.Equals(normalizedEventType, AntiCheatEventType.WindowBlur, StringComparison.Ordinal)
+                var blurCount = isWindowBlur
                     ? violationCount
-                    : await context.ExamAntiCheatLogs
-                        .AsNoTracking()
-                        .CountAsync(
-                            l => l.TicketId == ticket.Id && l.EventType == AntiCheatEventType.WindowBlur,
-                            ct);
+                    : await OfficialExamAntiCheatHelper.CountActiveWindowBlursAsync(
+                        context,
+                        ticket.Id,
+                        ticket.LastDeviceUnlockedAt,
+                        ct);
 
                 return (Result<ExamAntiCheatLogDto>.Success(ToDto(log, ticket, blurCount)), true);
             },
@@ -246,7 +279,11 @@ public sealed class LogAntiCheatEventCommandHandler(
             or AntiCheatEventType.RemoteControl
             or AntiCheatEventType.AudioTamper;
 
-    private static ExamAntiCheatLogDto ToDto(ExamAntiCheatLog log, StudentExamTicket ticket, int blurCount)
+    private static ExamAntiCheatLogDto ToDto(
+        ExamAntiCheatLog log,
+        StudentExamTicket ticket,
+        int blurCount,
+        int? violationCountOverride = null)
     {
         var isLocked = ticket.IsLocked || string.Equals(ticket.Status, ExamTicketStatus.Locked, StringComparison.Ordinal);
         return new ExamAntiCheatLogDto
@@ -261,7 +298,7 @@ public sealed class LogAntiCheatEventCommandHandler(
             EventType = log.EventType,
             Severity = log.Severity,
             Details = log.Details,
-            ViolationCount = log.ViolationCount,
+            ViolationCount = violationCountOverride ?? log.ViolationCount,
             IsLocked = isLocked,
             MaxViolations = OfficialExamRules.MaxAllowedWindowBlurs,
             LockThreshold = OfficialExamRules.WindowBlurLockThreshold,

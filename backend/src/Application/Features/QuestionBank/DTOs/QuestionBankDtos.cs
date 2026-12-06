@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using OralExamination.Domain.Enums;
 
 namespace OralExamination.Application.Features.QuestionBank.DTOs;
 
@@ -10,6 +11,39 @@ public sealed record UploadQuestionImageResponseDto(
     string ContentType,
     long SizeBytes,
     string? Description
+);
+
+public sealed record UploadQuestionAudioResponseDto(
+    string AudioObjectKey,
+    string PreviewUrl,
+    DateTime ExpiresAt,
+    string ContentType,
+    long SizeBytes
+);
+
+public sealed record QuestionAudioPreviewUrlResponseDto(
+    string AudioObjectKey,
+    string DownloadUrl,
+    DateTime ExpiresAt
+);
+
+public sealed record ExamQuestionItemInput(
+    int OrderIndex,
+    string PromptText,
+    string? ExpectedAnswer = null,
+    string? ScoringNotes = null,
+    decimal? InternalWeight = null,
+    string? PromptTtsAudioKey = null
+);
+
+public sealed record ExamQuestionItemDto(
+    Guid Id,
+    int OrderIndex,
+    string PromptText,
+    string? ExpectedAnswer,
+    string? ScoringNotes,
+    decimal InternalWeight,
+    string? PromptTtsAudioKey
 );
 
 public sealed record DifficultyDistributionDto(
@@ -108,7 +142,12 @@ public sealed record QuestionSummaryDto(
     bool IsActive = true,
     string? CloCode = null,
     string? BankCurationStatus = null,
-    string? ReviewNotes = null
+    string? ReviewNotes = null,
+    Guid? QuestionTypeId = null,
+    string? QuestionTypeName = null,
+    string ArchetypeCode = QuestionArchetype.OralStandard,
+    bool HasAudio = false,
+    int ItemCount = 0
 );
 
 public sealed record QuestionDetailDto(
@@ -138,7 +177,15 @@ public sealed record QuestionDetailDto(
     string? CloCode = null,
     Guid? StructureId = null,
     string? UsageScope = null,
-    DateTime? ApprovedAt = null
+    DateTime? ApprovedAt = null,
+    Guid? QuestionTypeId = null,
+    string? QuestionTypeName = null,
+    string ArchetypeCode = QuestionArchetype.OralStandard,
+    string? AudioObjectKey = null,
+    bool HasAudio = false,
+    string? AuthoringConfigJson = null,
+    int ItemCount = 0,
+    List<ExamQuestionItemDto>? Items = null
 );
 
 public sealed record RubricDetailDto(
@@ -209,7 +256,11 @@ public sealed record CreateDraftQuestionRequestDto(
     string? ImageDescription = null,
     Guid? CloId = null,
     Guid? StructureId = null,
-    bool IsPaperPrivate = false
+    bool IsPaperPrivate = false,
+    Guid? QuestionTypeId = null,
+    string? AudioObjectKey = null,
+    string? AuthoringConfigJson = null,
+    List<ExamQuestionItemInput>? Items = null
 );
 
 public sealed record BatchSubmitQuestionsForReviewRequestDto(
@@ -297,7 +348,11 @@ public sealed record ApprovedQuestionItemDto(
     string? ImageDescription = null,
     Guid? CloId = null,
     Guid? StructureId = null,
-    bool IsPaperPrivate = false
+    bool IsPaperPrivate = false,
+    Guid? QuestionTypeId = null,
+    string? AudioObjectKey = null,
+    string? AuthoringConfigJson = null,
+    List<ExamQuestionItemInput>? Items = null
 );
 
 public sealed record ApprovedQuestionResultDto(

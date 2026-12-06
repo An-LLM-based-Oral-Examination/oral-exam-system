@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ProctorAttendancePage } from '../ProctorAttendancePage'
 import { proctorService } from '@/services/proctor.service'
 import { officialExamService } from '@/services/officialExam.service'
+import type { ProctorSeatItem } from '@/types/proctor.types'
 import { useAuth } from '@/hooks/useAuth'
 import { useAntiCheatHub } from '@/hooks/useAntiCheatHub'
 
@@ -49,7 +50,8 @@ function createSeats(totalSeats: number) {
         ipAddress: '192.168.1.10',
         deviceId: 'BYOD-WIN-01',
         violationCount: 1,
-        setCode: 'SET-01',
+        setCode: 'BANK-ABCDEF1234567890',
+        examCode: 'PRN231-FA26-01',
         status: 'SCHEDULED',
         isCheckedIn: false,
         isSuspended: false,
@@ -69,6 +71,7 @@ function createSeats(totalSeats: number) {
       deviceId: null,
       violationCount: 0,
       setCode: null,
+      examCode: null,
       status: null,
       isCheckedIn: false,
       isSuspended: false,
@@ -173,8 +176,9 @@ describe('ProctorAttendancePage — Shift Dropdown, 4x6 Grid, BYOD Device & Real
       fireEvent.change(shiftSelect, { target: { value: 'shift-cap' } })
       fireEvent.click(screen.getByRole('button', { name: 'Tải sơ đồ ca thi' }))
 
-      expect(await screen.findByText(`Sơ đồ ${totalSeats} ghế Lab`)).toBeInTheDocument()
-      expect(screen.getByText(/Đề: SET-01/)).toBeInTheDocument()
+      expect(await screen.findByText(`Sơ đồ ${totalSeats} ghế thi`)).toBeInTheDocument()
+      expect(screen.getByText(/Mã đề: PRN231-FA26-01/)).toBeInTheDocument()
+      expect(screen.queryByText(/BANK-ABCDEF1234567890/)).not.toBeInTheDocument()
       expect(screen.getByText('BYOD-WIN-01')).toBeInTheDocument()
       expect(screen.getByText('VP: 2')).toBeInTheDocument()
       expect(screen.getByText(/Mất tiêu điểm màn hình Kiosk/)).toBeInTheDocument()
@@ -246,7 +250,7 @@ describe('ProctorAttendancePage — Shift Dropdown, 4x6 Grid, BYOD Device & Real
     expect(getShiftAttendance).toHaveBeenCalledTimes(2)
   })
 
-  it('requires at least 10 characters for suspendReason before calling suspendTicket', async () => {
+  it('does not expose EO ticket suspension controls on ProctorAttendancePage', async () => {
     mockUseAuth.mockReturnValue({
       user: {
         id: 'eo-1',
@@ -276,16 +280,91 @@ describe('ProctorAttendancePage — Shift Dropdown, 4x6 Grid, BYOD Device & Real
     const shiftSelect = await screen.findByLabelText('Chọn ca thi')
     await screen.findByRole('option', { name: /Ca mặc định 24/ })
     fireEvent.change(shiftSelect, { target: { value: 'shift-24' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Tải sơ đồ ca thi' }))
 
     const seat1Button = await screen.findByRole('button', { name: /#01/i })
     fireEvent.click(seat1Button)
 
-    const reasonInput = screen.getByLabelText(/Lý do đình chỉ vé thi/i)
-    fireEvent.change(reasonInput, { target: { value: '123456789' } })
-    fireEvent.click(screen.getByRole('button', { name: /Đình chỉ vé/i }))
-
-    expect(await screen.findByText('Lý do đình chỉ cần ít nhất 10 ký tự.')).toBeInTheDocument()
+    expect(screen.queryByLabelText(/Lý do đình chỉ vé thi/i)).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Đình chỉ vé/i })).not.toBeInTheDocument()
     expect(proctorService.suspendTicket).not.toHaveBeenCalled()
+  })
+
+  it('shows retry alert when getShifts fails and recovers on clicking Thử lại', async () => {
+    getShifts.mockRejectedValueOnce(new Error('Network offline'))
+    render(<ProctorAttendancePage />)
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toBeInTheDocument()
+    const retryButton = screen.getByRole('button', { name: /Thử lại/i })
+    expect(retryButton).toBeEnabled()
+
+    fireEvent.click(retryButton)
+    expect(await screen.findByRole('option', { name: /Ca sáng Lab 201/ })).toBeInTheDocument()
+    expect(getShifts).toHaveBeenCalledTimes(2)
+  })
+
+  it('disables attendance and seat change controls when selected ticket is SUBMITTED', async () => {
+    const seats: ProctorSeatItem[] = createSeats(24).map((seat) =>
+      seat.seatNumber === 1 ? { ...seat, status: 'SUBMITTED', isCheckedIn: true } : seat,
+    )
+    getShiftAttendance.mockResolvedValue({
+      shiftId: 'shift-24',
+      shiftName: 'Ca mặc định 24',
+      roomLab: 'Lab 202',
+      shiftStatus: 'IN_PROGRESS',
+      startTime: '2026-11-20T10:00:00.000Z',
+      endTime: '2026-11-20T11:30:00.000Z',
+      totalSeats: 24,
+      assignedTicketsCount: 1,
+      checkedInCount: 1,
+      inProgressCount: 0,
+      submittedCount: 1,
+      suspendedCount: 0,
+      seats,
+    })
+
+    render(<ProctorAttendancePage />)
+    const shiftSelect = await screen.findByLabelText('Chọn ca thi')
+    await screen.findByRole('option', { name: /Ca mặc định 24/ })
+    fireEvent.change(shiftSelect, { target: { value: 'shift-24' } })
+
+    fireEvent.click(await screen.findByRole('button', { name: /#01/i }))
+    expect(screen.getByRole('button', { name: /Điểm danh có mặt/i })).toBeDisabled()
+    expect(screen.getByRole('button', { name: /Ghi vắng/i })).toBeDisabled()
+    expect(screen.getByRole('button', { name: /Đổi ghế/i })).toBeDisabled()
+  })
+
+  it('disables seat change as soon as ticket is checked in even without a bound BYOD device', async () => {
+    const seats: ProctorSeatItem[] = createSeats(24).map((seat) =>
+      seat.seatNumber === 1
+        ? { ...seat, status: 'IN_PROGRESS', isCheckedIn: true, deviceId: null }
+        : seat,
+    )
+    getShiftAttendance.mockResolvedValue({
+      shiftId: 'shift-24',
+      shiftName: 'Ca mặc định 24',
+      roomLab: 'Lab 202',
+      shiftStatus: 'IN_PROGRESS',
+      startTime: '2026-11-20T10:00:00.000Z',
+      endTime: '2026-11-20T11:30:00.000Z',
+      totalSeats: 24,
+      assignedTicketsCount: 1,
+      checkedInCount: 1,
+      inProgressCount: 1,
+      submittedCount: 0,
+      suspendedCount: 0,
+      seats,
+    })
+
+    render(<ProctorAttendancePage />)
+    const shiftSelect = await screen.findByLabelText('Chọn ca thi')
+    await screen.findByRole('option', { name: /Ca mặc định 24/ })
+    fireEvent.change(shiftSelect, { target: { value: 'shift-24' } })
+
+    fireEvent.click(await screen.findByRole('button', { name: /#01/i }))
+    expect(screen.getByRole('button', { name: /Điểm danh có mặt/i })).toBeDisabled()
+    expect(screen.getByRole('button', { name: /Ghi vắng/i })).toBeEnabled()
+    expect(screen.getByRole('button', { name: /Đổi ghế/i })).toBeDisabled()
+    expect(screen.getByLabelText('Số ghế mới')).toBeDisabled()
   })
 })

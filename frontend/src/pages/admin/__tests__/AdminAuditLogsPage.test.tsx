@@ -222,7 +222,7 @@ describe('AdminAuditLogsPage', () => {
     })
 
     // Audit logs still render even when actors fails
-    expect(screen.getAllByText('USER_ROLE_CHANGED').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('Đổi vai trò').length).toBeGreaterThan(0)
 
     // Custom ?userId fallback option exists
     fireEvent.click(screen.getByRole('button', { name: 'Người thực hiện' }))
@@ -251,21 +251,41 @@ describe('AdminAuditLogsPage', () => {
     }
   })
 
-  it('M1: highlights sensitive actions distinctly and styles Before/After diff cells in rose and emerald', async () => {
+  it('M1: highlights sensitive actions distinctly with Vietnamese labels and avoids multi-page actor fan-out', async () => {
+    vi.mocked(adminService.getUsers).mockResolvedValueOnce({
+      items: [
+        {
+          id: 'u-1',
+          email: 'admin@fpt.edu.vn',
+          fullName: 'Admin One',
+          role: 'admin',
+          isActive: true,
+          mustChangePassword: false,
+          createdAt: '2026-01-01T00:00:00Z',
+          updatedAt: '2026-01-01T00:00:00Z',
+        },
+      ],
+      totalCount: 950,
+      page: 1,
+      pageSize: 100,
+      totalPages: 10,
+    })
+
     render(
       <MemoryRouter>
         <AdminAuditLogsPage />
       </MemoryRouter>,
     )
 
-    const roleBadge = (await screen.findAllByText('USER_ROLE_CHANGED'))[0]
+    const roleBadge = (await screen.findAllByText('Đổi vai trò'))[0]
     expect(roleBadge).toHaveClass('bg-purple-50', 'text-purple-800')
     expect(roleBadge).not.toHaveClass('bg-[#edf5fd]')
+    expect(adminService.getUsers).toHaveBeenCalledTimes(1)
 
-    const statusBadge = screen.getAllByText('USER_STATUS_CHANGED')[0]
+    const statusBadge = screen.getAllByText('Khóa/Mở tài khoản')[0]
     expect(statusBadge).toHaveClass('bg-amber-50', 'text-amber-800')
 
-    const cfgBadge = screen.getAllByText('SYSTEM_CONFIG_UPDATED')[0]
+    const cfgBadge = screen.getAllByText('Sửa cấu hình luyện tập')[0]
     expect(cfgBadge).toHaveClass('bg-amber-50', 'text-amber-800')
 
     fireEvent.click(screen.getAllByRole('button', { name: /Xem chi tiết USER_ROLE_CHANGED/i })[0])

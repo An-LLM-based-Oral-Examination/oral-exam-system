@@ -2,6 +2,7 @@ using System;
 using System.Linq;
 using FluentValidation;
 using OralExamination.Application.Common.Validation;
+using OralExamination.Application.Features.OfficialExams.Common;
 using OralExamination.Domain.Enums;
 
 namespace OralExamination.Application.Features.Courses.Commands.UpdateCourseConfiguration;
@@ -46,17 +47,17 @@ public sealed class UpdateCourseConfigurationCommandValidator : AbstractValidato
         When(v => v.MockExamDurationMinutes.HasValue, () =>
         {
             RuleFor(v => v.MockExamDurationMinutes)
-                .GreaterThanOrEqualTo(1)
+                .InclusiveBetween(ExamStructureBounds.MockMinDurationMinutes, ExamStructureBounds.MockMaxDurationMinutes)
                 .WithErrorCode(ValidationErrorCodes.UnprocessableEntity)
-                .WithMessage("Thời lượng thi thử (MockExamDurationMinutes) phải lớn hơn hoặc bằng 1 phút.");
+                .WithMessage($"Thời lượng thi thử (MockExamDurationMinutes) phải từ {ExamStructureBounds.MockMinDurationMinutes} đến {ExamStructureBounds.MockMaxDurationMinutes} phút.");
         });
 
         When(v => v.MockExamTotalQuestions.HasValue, () =>
         {
             RuleFor(v => v.MockExamTotalQuestions)
-                .InclusiveBetween(1, 100)
+                .InclusiveBetween(ExamStructureBounds.MockMinTotalQuestions, ExamStructureBounds.MockMaxTotalQuestions)
                 .WithErrorCode(ValidationErrorCodes.UnprocessableEntity)
-                .WithMessage("Tổng số câu hỏi thi thử (MockExamTotalQuestions) phải từ 1 đến 100 câu.");
+                .WithMessage($"Tổng số câu hỏi thi thử (MockExamTotalQuestions) phải từ {ExamStructureBounds.MockMinTotalQuestions} đến {ExamStructureBounds.MockMaxTotalQuestions} câu.");
         });
     }
 

@@ -1,6 +1,10 @@
+using System;
 using System.Globalization;
+using System.IO;
 using System.Linq;
+using System.Threading.Tasks;
 using FluentAssertions;
+using Microsoft.EntityFrameworkCore;
 using OralExamination.Infrastructure.Persistence;
 using Xunit;
 
@@ -8,8 +12,8 @@ namespace OralExamination.UnitTests.Persistence;
 
 public class PostgresSchemaReconcilerTests
 {
-    private readonly string[] _expectedTables =
-    {
+    private readonly string[] _expectedCoreTables =
+    [
         "academic_programs",
         "course_offerings",
         "course_clos",
@@ -19,149 +23,198 @@ public class PostgresSchemaReconcilerTests
         "in_class_shift_participants",
         "in_class_exam_submissions",
         "exam_anti_cheat_logs",
-        "notifications"
-    };
+        "notifications",
+        "course_question_types",
+        "exam_structure_sections",
+        "exam_structure_slots",
+        "official_exam_session_sets",
+        "ticket_section_states",
+        "official_exam_candidates"
+    ];
 
     private readonly string[] _expectedColumns =
-    {
+    [
         "academic_program_id",
         "course_offering_id",
         "processing_started_at",
         "status",
         "must_change_password",
         "flow_type",
-        "managed_by_role"
-    };
+        "managed_by_role",
+        "structure_kind",
+        "question_type_id",
+        "is_paper_copy",
+        "session_set_id"
+    ];
 
-    private readonly string[] _expectedMigrationIds =
+    private const string BaselineMigrationId = "20261201144056_InitialCleanBaseline";
+    private const string Mf04V4MigrationId = "20261202060757_AddMf04V4MultiArchetypeAndSlotTimers";
+    private const string KioskEmergencyExitMigrationId = "20261204173942_AddKioskEmergencyExitChallenge";
+    private const string AssignedExamCodeMigrationId = "20261205135105_AddAssignedExamCode";
+
+    private static string LoadBaselineMigrationSource()
     {
-        "20261022125559_InitialDB",
-        "20261022214810_AddMockExamAnswerFollowUp",
-        "20261030041911_OptimizePostgresIndexesAndConstraints",
-        "20261102150149_AddCourseClosAndAntiCheatLogsAndExpandRoles",
-        "20261104062322_AddDlqFlowTypeAndRoleSeparation",
-        "20261105061650_AddInClassExamShiftsAndNotifications3NF",
-        "20261105064957_AddAcademicProgramAndCourseOfferings",
-        "20261105073054_AddCourseOfferingLecturerAndClassOwnership",
-        "20261107111940_AddClassJoinPasswordAndShiftExamWindow",
-        "20261108131126_SeedALT",
-        "20261108141117_UpdateDB"
-    };
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null)
+        {
+            var candidate = Path.Combine(
+                dir.FullName,
+                "src",
+                "Infrastructure",
+                "Migrations",
+                $"{BaselineMigrationId}.cs");
+            if (File.Exists(candidate))
+            {
+                return File.ReadAllText(candidate);
+            }
 
-    [Fact]
-    public void GetPreMigrationSql_ShouldContainIdempotentChecksAndExceptionHandling()
-    {
-        // Act
-        var sql = PostgresSchemaReconciler.GetPreMigrationSql();
+            dir = dir.Parent;
+        }
 
-        // Assert
-        sql.Should().NotBeNullOrWhiteSpace();
-        sql.Should().Contain("DO $reconcile_pre$");
-        sql.Should().Contain("information_schema.tables");
-        sql.Should().Contain("ck_users_role");
-        sql.Should().Contain("admin");
-        sql.Should().Contain("department_head");
-        sql.Should().Contain("examination_officer");
-        sql.Should().Contain("lecturer");
-        sql.Should().Contain("proctor");
-        sql.Should().Contain("student");
-        sql.Should().Contain("EXCEPTION WHEN OTHERS THEN NULL");
-        sql.Should().Contain("UPDATE classes");
-        sql.Should().Contain("SET join_code = UPPER('CLS' || RIGHT(REPLACE(id::text, '-', ''), 16))");
-        sql.Should().NotContain("SUBSTRING(REPLACE(id::text, ''-'', ''''), 1, 8)",
-            because: "UUID seed data often shares the same leading zeroes, causing the unique join-code index to fail and roll back the repair");
-        sql.Should().Contain("EXECUTE 'UPDATE dead_letter_queues SET flow_type");
+        throw new FileNotFoundException($"Could not locate baseline migration {BaselineMigrationId}.cs from {AppContext.BaseDirectory}.");
     }
 
     [Fact]
-    public void GetPostMigrationSql_ShouldContainAllTenRequiredTables()
+    public void GetPreMigrationSql_ShouldContainIdempotentExtensionsAndSubtransactionHandling()
     {
         // Act
-        var sql = PostgresSchemaReconciler.GetPostMigrationSql();
+        var preSql = PostgresSchemaReconciler.GetPreMigrationSql();
+        var baselineSource = LoadBaselineMigrationSource();
 
         // Assert
-        foreach (var tableName in _expectedTables)
+        preSql.Should().NotBeNullOrWhiteSpace();
+        preSql.Should().Contain("DO $reconcile_pre$");
+        preSql.Should().Contain("CREATE EXTENSION IF NOT EXISTS pgcrypto;");
+        preSql.Should().Contain("CREATE EXTENSION IF NOT EXISTS pg_trgm;");
+        preSql.Should().Contain("EXCEPTION WHEN OTHERS THEN NULL;");
+        preSql.Should().Contain("$reconcile_pre$;");
+
+        baselineSource.Should().Contain("ck_users_role");
+        baselineSource.Should().Contain("'admin'");
+        baselineSource.Should().Contain("'department_head'");
+        baselineSource.Should().Contain("'examination_officer'");
+        baselineSource.Should().Contain("'lecturer'");
+        baselineSource.Should().Contain("'proctor'");
+        baselineSource.Should().Contain("'student'");
+    }
+
+    [Fact]
+    public void GetPostMigrationSql_ShouldGuardRealTables_AndBaselineShouldCreateAllCoreTables()
+    {
+        // Act
+        var postSql = PostgresSchemaReconciler.GetPostMigrationSql();
+        var baselineSource = LoadBaselineMigrationSource();
+
+        // Assert
+        postSql.Should().Contain("DO $reconcile_post$");
+        postSql.Should().Contain("IF to_regclass('public.users') IS NOT NULL THEN");
+        postSql.Should().Contain("CREATE UNIQUE INDEX IF NOT EXISTS ix_users_email_lower ON users (lower(email));");
+        postSql.Should().Contain("CREATE UNIQUE INDEX IF NOT EXISTS ix_users_username_lower ON users (lower(username)) WHERE username IS NOT NULL;");
+        postSql.Should().Contain("CREATE UNIQUE INDEX IF NOT EXISTS ix_users_student_code_lower ON users (lower(student_code)) WHERE student_code IS NOT NULL;");
+        postSql.Should().Contain("IF to_regclass('public.course_question_types') IS NOT NULL THEN");
+        postSql.Should().Contain("uq_course_question_types_course_name_ci");
+        postSql.Should().Contain("IF to_regclass('public.exam_questions') IS NOT NULL AND EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'pg_trgm') THEN");
+        postSql.Should().Contain("ix_exam_questions_content_trgm");
+        postSql.Should().Contain("ix_exam_questions_title_trgm");
+
+        foreach (var tableName in _expectedCoreTables)
         {
-            sql.Should().Contain($"CREATE TABLE IF NOT EXISTS {tableName}",
-                because: $"table {tableName} must be created idempotently to avoid schema drift HTTP 500");
+            baselineSource.Should().Contain($"name: \"{tableName}\"",
+                because: $"table {tableName} must be created by InitialCleanBaseline to prevent schema drift HTTP 500");
         }
     }
 
     [Fact]
-    public void GetPostMigrationSql_ShouldBeSafeForExecuteSqlRawCompositeFormatting()
+    public void GetPreAndPostMigrationSql_ShouldBeSafeForExecuteSqlRawCompositeFormatting()
     {
         // Arrange
-        var sql = PostgresSchemaReconciler.GetPostMigrationSql();
+        var preSql = PostgresSchemaReconciler.GetPreMigrationSql();
+        var postSql = PostgresSchemaReconciler.GetPostMigrationSql();
 
         // Act
-        Action formatSql = () => string.Format(
-            CultureInfo.InvariantCulture,
-            sql,
-            Array.Empty<object>());
+        Action formatPre = () => string.Format(CultureInfo.InvariantCulture, preSql, Array.Empty<object>());
+        Action formatPost = () => string.Format(CultureInfo.InvariantCulture, postSql, Array.Empty<object>());
 
         // Assert
-        formatSql.Should().NotThrow(
+        formatPre.Should().NotThrow(
+            "ExecuteSqlRawAsync parses braces as composite-format placeholders even when no SQL parameters are supplied");
+        formatPost.Should().NotThrow(
             "ExecuteSqlRawAsync parses braces as composite-format placeholders even when no SQL parameters are supplied");
     }
 
     [Fact]
-    public void GetPostMigrationSql_ShouldContainAllRequiredExtensionColumns()
+    public void InitialCleanBaseline_ShouldContainAllRequiredExtensionColumns()
     {
         // Act
-        var sql = PostgresSchemaReconciler.GetPostMigrationSql();
+        var baselineSource = LoadBaselineMigrationSource();
 
         // Assert
         foreach (var column in _expectedColumns)
         {
-            sql.Should().Contain(column,
+            baselineSource.Should().Contain($"{column} = table.Column<",
                 because: $"column {column} is required by API queries to prevent undefined column errors");
         }
     }
 
     [Fact]
-    public void GetPostMigrationSql_ShouldContainAllElevenMigrationHistoriesWithOnConflictDoNothing()
+    public void EfModel_ShouldDiscoverBaselineAndAdditiveV4Migration_AndPostSqlBackfillIsIdempotent()
     {
+        // Arrange
+        var options = new DbContextOptionsBuilder<OralExamDbContext>()
+            .UseNpgsql("Host=localhost;Database=oral_exam_reconciler_test;Username=postgres;Password=postgres")
+            .Options;
+        using var db = new OralExamDbContext(options);
+
         // Act
-        var sql = PostgresSchemaReconciler.GetPostMigrationSql();
+        var migrations = db.Database.GetMigrations().ToList();
+        var postSql = PostgresSchemaReconciler.GetPostMigrationSql();
 
         // Assert
-        sql.Should().Contain("__EFMigrationsHistory");
-        sql.Should().Contain("ON CONFLICT (\"MigrationId\") DO NOTHING");
+        migrations.Should().Equal(BaselineMigrationId, Mf04V4MigrationId, KioskEmergencyExitMigrationId, AssignedExamCodeMigrationId);
+        postSql.Should().Contain("INSERT INTO question_review_request_items");
+        postSql.Should().Contain("ON CONFLICT DO NOTHING;");
+        postSql.Should().NotContain("__EFMigrationsHistory");
+    }
 
-        foreach (var migrationId in _expectedMigrationIds)
+    [Fact]
+    public void GetPostMigrationSql_ShouldNotOverwriteAdminMustChangePassword_AndBaselineShouldDefineAppealVarchar40AndAiEvalIndexes()
+    {
+        // Act
+        var postSql = PostgresSchemaReconciler.GetPostMigrationSql();
+        var baselineSource = LoadBaselineMigrationSource();
+
+        // Assert
+        postSql.Should().NotContain("must_change_password = FALSE");
+        postSql.Should().NotContain("00000000-0000-0000-0000-000000000001");
+        postSql.Should().NotContain("admin@fpt.edu.vn");
+
+        baselineSource.Should().Contain("status = table.Column<string>(type: \"character varying(40)\", maxLength: 40, nullable: false, defaultValue: \"SUBMITTED_TO_EXAM_OFFICE\")");
+        baselineSource.Should().Contain("name: \"uq_ai_evaluations_practice_answer\"");
+        baselineSource.Should().Contain("name: \"uq_ai_evaluations_mock_exam_answer\"");
+        baselineSource.Should().Contain("name: \"uq_ai_evaluations_in_class_submission\"");
+        baselineSource.Should().Contain("name: \"uq_ai_evaluations_exam_submission\"");
+    }
+
+    [Fact]
+    public async Task ReconcilerFailClosedProbes_ShouldSafelyNoOpOnNonRelationalContext()
+    {
+        // Arrange
+        var options = new DbContextOptionsBuilder<OralExamDbContext>()
+            .UseInMemoryDatabase($"reconciler-noop-{Guid.NewGuid():N}")
+            .Options;
+        await using var db = new OralExamDbContext(options);
+
+        // Act
+        Func<Task> runAll = async () =>
         {
-            sql.Should().Contain(migrationId,
-                because: $"migration {migrationId} must be recorded in __EFMigrationsHistory for sync");
-        }
-    }
-
-    [Fact]
-    public void GetPostMigrationSql_ShouldNotOverwriteAdminMustChangePassword_AndShouldRepairAppealRequestsAndAiEvalIndexes()
-    {
-        // Act
-        var sql = PostgresSchemaReconciler.GetPostMigrationSql();
+            await PostgresSchemaReconciler.ReconcilePreMigrationAsync(db);
+            await PostgresSchemaReconciler.ReconcilePostMigrationAsync(db);
+            await PostgresSchemaReconciler.ValidatePracticeAnswersUniquePreflightAsync(db);
+            await PostgresSchemaReconciler.VerifyPracticeAnswersUniqueConstraintsAsync(db);
+            await PostgresSchemaReconciler.VerifyOfficialExamSchemaInvariantsAsync(db);
+        };
 
         // Assert
-        sql.Should().NotContain("must_change_password = FALSE");
-        sql.Should().NotContain("00000000-0000-0000-0000-000000000001");
-        sql.Should().NotContain("admin@fpt.edu.vn");
-        sql.Should().Contain("status character varying(40) NOT NULL");
-        sql.Should().Contain("uq_ai_evaluations_practice_answer");
-        sql.Should().Contain("uq_ai_evaluations_mock_exam_answer");
-        sql.Should().Contain("uq_ai_evaluations_in_class_submission");
-    }
-
-    [Fact]
-    public void GetPostMigrationSql_ShouldUseDynamicExecuteForDmlToAvoidPlanCacheFailures()
-    {
-        // Act
-        var sql = PostgresSchemaReconciler.GetPostMigrationSql();
-
-        // Assert
-        sql.Should().Contain("EXECUTE 'INSERT INTO course_offerings");
-        sql.Should().Contain("EXECUTE 'UPDATE course_lecturers AS cl");
-        sql.Should().Contain("EXECUTE 'UPDATE classes AS cls");
-        sql.Should().Contain("EXECUTE 'UPDATE appeal_requests SET status");
-        sql.Should().Contain("EXECUTE 'INSERT INTO \"__EFMigrationsHistory\"");
+        await runAll.Should().NotThrowAsync();
     }
 }

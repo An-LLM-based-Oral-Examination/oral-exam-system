@@ -59,7 +59,8 @@ public sealed class SubmitPracticeAnswerCommandHandler : IRequestHandler<SubmitP
 
         // Lazy Inactivity Timeout Check (đọc từ system_configs, mặc định 5 phút)
         int timeoutMinutes = await PracticeSessionTimeoutHelper.GetTimeoutMinutesAsync(_context, cancellationToken);
-        if (await PracticeSessionTimeoutHelper.TryAutoCloseIfTimedOutAsync(_context, session, timeoutMinutes, cancellationToken))
+        if (await PracticeSessionTimeoutHelper.TryAutoCloseIfTimedOutAsync(_context, session, timeoutMinutes, cancellationToken) ||
+            PracticeSessionTimeoutHelper.WasClosedByInactivityTimeout(session, timeoutMinutes))
         {
             return Result<(Guid AnswerId, GradingTask Task)>.Failure(
                 $"SESSION_TIMEOUT_410: Phiên luyện tập đã kết thúc tự động do không có tương tác trong hơn {timeoutMinutes} phút.");

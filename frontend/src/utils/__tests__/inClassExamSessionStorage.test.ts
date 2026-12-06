@@ -74,10 +74,12 @@ describe('inClassExamSessionStorage M5-1 userId namespacing & legacy purge', () 
     })
     markInClassShiftCompleted('shift-completed-a')
 
-    expect(localStorage.getItem('inClassExam.drafts.v1:student-a')).toContain('Bài làm của SV A')
-    expect(localStorage.getItem('inClassExam.completedShiftIds.v1:student-a')).toContain(
+    expect(sessionStorage.getItem('inClassExam.drafts.v1:student-a')).toContain('Bài làm của SV A')
+    expect(sessionStorage.getItem('inClassExam.completedShiftIds.v1:student-a')).toContain(
       'shift-completed-a',
     )
+    expect(localStorage.getItem('inClassExam.drafts.v1:student-a')).toBeNull()
+    expect(localStorage.getItem('inClassExam.completedShiftIds.v1:student-a')).toBeNull()
 
     // Chuyển sang SV B trên cùng trình duyệt
     loginAs('student-b')
@@ -125,9 +127,10 @@ describe('inClassExamSessionStorage M5-1 userId namespacing & legacy purge', () 
       drafts: { q1: 'Test harness draft' },
       questionIndex: 0,
     })
-    expect(localStorage.getItem('inClassExam.drafts.v1:anonymous')).toContain('Test harness draft')
+    expect(sessionStorage.getItem('inClassExam.drafts.v1:anonymous')).toContain('Test harness draft')
     expect(loadInClassExamDrafts('shift-anon')?.drafts.q1).toBe('Test harness draft')
 
+    localStorage.setItem('inClassExam.drafts.v1:legacy-user', JSON.stringify({}))
     loginAs('student-a')
     saveInClassExamSession({
       shift: buildShift({ id: 'shift-a' }),
@@ -139,8 +142,33 @@ describe('inClassExamSessionStorage M5-1 userId namespacing & legacy purge', () 
 
     authService.clearSession()
     expect(loadInClassExamSession()).toBeNull()
+    expect(sessionStorage.getItem('inClassExam.drafts.v1:anonymous')).toBeNull()
+    expect(localStorage.getItem('inClassExam.drafts.v1:legacy-user')).toBeNull()
 
     clearInClassExamSession()
     expect(sessionStorage.getItem('inClassExam.activeShiftId.v1')).toBeNull()
+  })
+
+  it('Wave 1A: scopes activeShiftId per userId and purges legacy unscoped key', () => {
+    sessionStorage.setItem('inClassExam.activeShiftId.v1', 'legacy-shift')
+
+    loginAs('student-a')
+    saveInClassExamSession({
+      shift: buildShift({ id: 'shift-only-a' }),
+      questions: [{ questionId: 'q1', title: 'Q1', content: 'C1' }],
+      startedAt: Date.now(),
+      examEndsAt: Date.now() + 60_000,
+    })
+
+    expect(sessionStorage.getItem('inClassExam.activeShiftId.v1')).toBeNull()
+    expect(sessionStorage.getItem('inClassExam.activeShiftId.v1:student-a')).toBe('shift-only-a')
+    expect(loadInClassExamSession()?.shift.id).toBe('shift-only-a')
+
+    // Student B logs in on the same tab -> must NOT inherit Student A's activeShiftId
+    loginAs('student-b')
+    expect(loadInClassExamSession()).toBeNull()
+
+    clearInClassExamSession()
+    expect(sessionStorage.getItem('inClassExam.activeShiftId.v1:student-a')).toBeNull()
   })
 })

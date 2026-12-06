@@ -32,6 +32,12 @@ public sealed class ExamPreparationErrorContractTests
                 new Claim(ClaimTypes.NameIdentifier, Guid.NewGuid().ToString()), new Claim(ClaimTypes.Role, "department_head")], "test")) } } };
         var result = (ObjectResult)await controller.List(null, default);
         result.StatusCode.Should().Be(status);
-        result.Value.Should().BeOfType<ProblemDetails>().Which.Detail.Should().Be(error);
+        var problem = result.Value.Should().BeOfType<ProblemDetails>().Subject;
+        var expectedDetail = kind == "validation" ? "Nội dung không hợp lệ." : error;
+        problem.Detail.Should().Be(expectedDetail);
+        if (kind == "validation")
+        {
+            problem.Extensions["errorCode"].Should().Be("VALIDATION");
+        }
     }
 }

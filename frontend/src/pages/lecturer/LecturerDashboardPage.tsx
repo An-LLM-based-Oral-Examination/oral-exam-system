@@ -3,11 +3,13 @@ import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { CompactPagination } from '@/components/common/CompactPagination'
 import {
+  AlertCircle,
   CheckCircle2,
   ChevronRight,
   FilePenLine,
   GraduationCap,
   Mic,
+  RefreshCw,
   ScanSearch,
   Users,
   UsersRound,
@@ -81,6 +83,9 @@ export function LecturerDashboardPage() {
   const [semester, setSemester] = useState<SemesterOption | null>(null)
   const [semesterCode, setSemesterCode] = useState('')
   const [isLoading, setIsLoading] = useState(true)
+  const [loadError, setLoadError] = useState('')
+  const [offeringsFailed, setOfferingsFailed] = useState(false)
+  const [reloadTick, setReloadTick] = useState(0)
   const [coursePage, setCoursePage] = useState(1)
   const [wideCourseGrid, setWideCourseGrid] = useState(() =>
     typeof window !== 'undefined' && typeof window.matchMedia === 'function'
@@ -104,46 +109,104 @@ export function LecturerDashboardPage() {
 
     const loadOverview = async () => {
       setIsLoading(true)
+      setLoadError('')
+      setOfferingsFailed(false)
       try {
-        const [offeringResult, semesterResult, classResult] = await Promise.all([
-          classService.listMyOfferings().catch(() => [] as LecturerCourseOffering[]),
-          classService.listSemesters().catch(() => [] as SemesterOption[]),
-          classService.listLecturerClasses().catch(() => [] as ManagedClass[]),
+        const [offeringsSettled, semestersSettled, classesSettled] = await Promise.allSettled([
+          classService.listMyOfferings(),
+          classService.listSemesters(),
+          classService.listLecturerClasses(),
         ])
+        if (!isActive) return
+
+        const errors: string[] = []
+        const offeringResult =
+          offeringsSettled.status === 'fulfilled'
+            ? offeringsSettled.value
+            : (errors.push(userMessage(offeringsSettled.reason, 'Không tải được môn được phân công.')),
+              [] as LecturerCourseOffering[])
+        const semesterResult =
+          semestersSettled.status === 'fulfilled'
+            ? semestersSettled.value
+            : (errors.push(userMessage(semestersSettled.reason, 'Không tải được danh sách học kỳ.')),
+              [] as SemesterOption[])
+        const classResult =
+          classesSettled.status === 'fulfilled'
+            ? classesSettled.value
+            : (errors.push(userMessage(classesSettled.reason, 'Không tải được danh sách lớp phụ trách.')),
+              [] as ManagedClass[])
+
         const current = pickCurrentSemester(semesterResult)
-        const currentId = current?.id ?? offeringResult[0]?.semesterId ?? ''
-        const currentCode = current?.code || offeringResult.find((item) => item.semesterId === currentId)?.semesterCode || ''
-        if (isActive) {
-          setSemester(current ?? null)
-          setSemesterCode(currentCode)
-          setOfferings(offeringResult.filter((item) => item.semesterId === currentId))
-          setClasses(classResult.filter((item) => item.semesterId === currentId))
+        const currentId = current?.id ?? offeringResult[0]?.semesterId ?? classResult[0]?.semesterId ?? ''
+        const currentCode =
+          current?.code ||
+          offeringResult.find((item) => item.semesterId === currentId)?.semesterCode ||
+          classResult.find((item) => item.semesterId === currentId)?.semesterCode ||
+          ''
+
+        setSemester(current ?? null)
+        setSemesterCode(currentCode)
+        setOfferings(
+          currentId
+            ? offeringResult.filter((item) => item.semesterId === currentId)
+            : offeringResult,
+        )
+        setClasses(
+          currentId ? classResult.filter((item) => item.semesterId === currentId) : classResult,
+        )
+        setOfferingsFailed(offeringsSettled.status === 'rejected')
+
+        try {
+          const baseQuery = {
+            pageSize: 100,
+            ...(user?.role === 'Instructor' && user?.id ? { submittedBy: user.id } : {}),
+          }
+          const firstPage = await questionService.getQuestions({ ...baseQuery, pageNumber: 1 })
+          if (!isActive) return
+          const allQuestions: QuestionSummary[] = Array.isArray(firstPage.items)
+            ? [...firstPage.items]
+            : []
+          const PAGE_BATCH_SIZE = 4
+          for (let next = 2; next <= firstPage.totalPages; next += PAGE_BATCH_SIZE) {
+            if (!isActive) return
+            const batchPages = Array.from(
+              { length: Math.min(PAGE_BATCH_SIZE, firstPage.totalPages - next + 1) },
+              (_, offset) => next + offset,
+            )
+            const batchResults = await Promise.all(
+              batchPages.map((pageNumber) =>
+                questionService.getQuestions({ ...baseQuery, pageNumber }),
+              ),
+            )
+            for (const page of batchResults) {
+              if (Array.isArray(page.items)) allQuestions.push(...page.items)
+            }
+          }
+          const visibleQuestions =
+            user?.role === 'Instructor'
+              ? allQuestions.filter((question) => isOwnedByUser(question, user?.id))
+              : allQuestions
+
+          if (isActive) setQuestions(visibleQuestions)
+        } catch (questionError) {
+          if (isActive) {
+            setQuestions([])
+            errors.push(userMessage(questionError, 'Không tải được thống kê câu hỏi.'))
+          }
         }
 
-        const firstPage = await questionService.getQuestions({ pageNumber: 1, pageSize: 100 })
-        const remainingPages = Array.from(
-          { length: Math.max(firstPage.totalPages - 1, 0) },
-          (_, index) => index + 2,
-        )
-        const remainingResults = await Promise.all(
-          remainingPages.map((pageNumber) =>
-            questionService.getQuestions({ pageNumber, pageSize: 100 }),
-          ),
-        )
-        const allQuestions = [
-          ...(Array.isArray(firstPage.items) ? firstPage.items : []),
-          ...remainingResults.flatMap((page) => (Array.isArray(page.items) ? page.items : [])),
-        ]
-        const visibleQuestions =
-          user?.role === 'Instructor'
-            ? allQuestions.filter((question) => isOwnedByUser(question, user?.id))
-            : allQuestions
-
-        if (isActive) setQuestions(visibleQuestions)
-      } catch (loadError) {
+        if (isActive && errors.length > 0) {
+          const message = errors[0]
+          setLoadError(message)
+          toast.error(message)
+        }
+      } catch (err) {
         if (isActive) {
+          const message = userMessage(err, 'Không tải được dữ liệu tổng quan. Vui lòng thử lại.')
           setQuestions([])
-          toast.error(userMessage(loadError, 'Không tải được dữ liệu tổng quan. Vui lòng thử lại.'))
+          setLoadError(message)
+          setOfferingsFailed(true)
+          toast.error(message)
         }
       } finally {
         if (isActive) setIsLoading(false)
@@ -154,7 +217,7 @@ export function LecturerDashboardPage() {
     return () => {
       isActive = false
     }
-  }, [user?.id, user?.role])
+  }, [reloadTick, user?.id, user?.role])
 
   const assignedCourses = useMemo(() => {
     const map = new Map<string, LecturerCourseOffering>()
@@ -246,6 +309,27 @@ export function LecturerDashboardPage() {
         }
       />
 
+      {loadError && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#f0c5c9] bg-[#fff5f6] px-4 py-3 text-sm font-semibold text-[#a43c47]"
+        >
+          <span className="flex items-center gap-2">
+            <AlertCircle className="size-4 shrink-0" />
+            {loadError}
+          </span>
+          <button
+            type="button"
+            disabled={isLoading}
+            onClick={() => setReloadTick((tick) => tick + 1)}
+            className="inline-flex min-h-8 items-center gap-1.5 rounded-lg border border-[#c2415b] bg-white px-3 text-xs font-bold text-[#a43c47] transition hover:bg-[#ffe9ed] disabled:opacity-50"
+          >
+            <RefreshCw className={cn('size-3.5', isLoading && 'animate-spin motion-reduce:animate-none')} />
+            Thử lại
+          </button>
+        </div>
+      )}
+
       <section aria-label="Tóm tắt giảng dạy" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         {metrics.map(({ label, value, helper, icon: Icon, iconClassName, cardClassName }) => (
           <article key={label} className={cn('flex items-center gap-4 rounded-2xl border px-4 py-4', cardClassName)}>
@@ -287,6 +371,18 @@ export function LecturerDashboardPage() {
         <div className={ds.sectionBody}>
           {isLoading ? (
             <p className="text-sm font-semibold text-[#1E3A5F]">Đang tải môn được phân công...</p>
+          ) : offeringsFailed && assignedCourses.length === 0 ? (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#f0c5c9] bg-[#fff5f6] px-4 py-3 text-xs font-semibold text-[#a43c47]">
+              <span>Không tải được danh sách môn được phân công. Vui lòng thử lại.</span>
+              <button
+                type="button"
+                onClick={() => setReloadTick((tick) => tick + 1)}
+                className="inline-flex min-h-8 items-center gap-1.5 rounded-lg border border-[#c2415b] bg-white px-3 text-xs font-bold text-[#a43c47]"
+              >
+                <RefreshCw className="size-3.5" />
+                Thử lại
+              </button>
+            </div>
           ) : assignedCourses.length === 0 ? (
             <EmptyState
               icon={GraduationCap}
@@ -303,9 +399,8 @@ export function LecturerDashboardPage() {
                   <li
                     key={course.courseOfferingId}
                     className={cn(
-                      'group relative flex h-full flex-col overflow-hidden rounded-[22px] border border-[#9EB7D2] transition duration-200',
+                      'relative flex h-full flex-col overflow-hidden rounded-[22px] border border-[#9EB7D2]',
                       'bg-[linear-gradient(180deg,#EAF5FB_0%,#F8FBFD_22%,#FFFFFF_48%,#FFFFFF_100%)]',
-                      'hover:-translate-y-0.5 hover:border-[#4988C4] hover:bg-[linear-gradient(180deg,#DCEFFA_0%,#F4FBFD_24%,#F8FBFD_52%,#F8FBFD_100%)] hover:shadow-[0_14px_28px_rgba(15,40,84,0.16)]',
                       ds.panelShadow,
                     )}
                   >

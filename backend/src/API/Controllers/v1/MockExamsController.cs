@@ -131,12 +131,12 @@ public class MockExamsController : ControllerBase
                 });
             }
 
-            return BadRequest(new
+            return BadRequest(new ProblemDetails
             {
-                type = "https://oralexam.fpt.edu.vn/errors/query-failed",
-                title = "Bad Request",
-                status = 400,
-                detail = result.Error
+                Type = "https://oralexam.fpt.edu.vn/errors/query-failed",
+                Title = "Bad Request",
+                Status = StatusCodes.Status400BadRequest,
+                Detail = result.Error
             });
         }
 
@@ -157,12 +157,12 @@ public class MockExamsController : ControllerBase
         var currentUserId = GetCurrentUserId();
         if (currentUserId == Guid.Empty)
         {
-            return Unauthorized(new
+            return Unauthorized(new ProblemDetails
             {
-                type = "https://oralexam.fpt.edu.vn/errors/unauthorized",
-                title = "Unauthorized",
-                status = 401,
-                detail = "Không tìm thấy thông tin định danh sinh viên."
+                Type = "https://oralexam.fpt.edu.vn/errors/unauthorized",
+                Title = "Unauthorized",
+                Status = StatusCodes.Status401Unauthorized,
+                Detail = "Không tìm thấy thông tin định danh sinh viên."
             });
         }
 
@@ -214,21 +214,21 @@ public class MockExamsController : ControllerBase
 
             if (result.Error?.Contains("không tồn tại") == true)
             {
-                return NotFound(new
+                return NotFound(new ProblemDetails
                 {
-                    type = "https://oralexam.fpt.edu.vn/errors/not-found",
-                    title = "Not Found",
-                    status = 404,
-                    detail = result.Error
+                    Type = "https://oralexam.fpt.edu.vn/errors/not-found",
+                    Title = "Not Found",
+                    Status = StatusCodes.Status404NotFound,
+                    Detail = result.Error
                 });
             }
 
-            return BadRequest(new
+            return BadRequest(new ProblemDetails
             {
-                type = "https://oralexam.fpt.edu.vn/errors/command-failed",
-                title = "Bad Request",
-                status = 400,
-                detail = result.Error
+                Type = "https://oralexam.fpt.edu.vn/errors/command-failed",
+                Title = "Bad Request",
+                Status = StatusCodes.Status400BadRequest,
+                Detail = result.Error
             });
         }
 
@@ -251,12 +251,12 @@ public class MockExamsController : ControllerBase
         var currentUserId = GetCurrentUserId();
         if (currentUserId == Guid.Empty)
         {
-            return Unauthorized(new
+            return Unauthorized(new ProblemDetails
             {
-                type = "https://oralexam.fpt.edu.vn/errors/unauthorized",
-                title = "Unauthorized",
-                status = 401,
-                detail = "Không tìm thấy thông tin định danh sinh viên."
+                Type = "https://oralexam.fpt.edu.vn/errors/unauthorized",
+                Title = "Unauthorized",
+                Status = StatusCodes.Status401Unauthorized,
+                Detail = "Không tìm thấy thông tin định danh sinh viên."
             });
         }
 
@@ -302,56 +302,56 @@ public class MockExamsController : ControllerBase
             {
                 if (result.Error?.Contains("không tồn tại") == true)
                 {
-                    return NotFound(new
+                    return NotFound(new ProblemDetails
                     {
-                        type = "https://oralexam.fpt.edu.vn/errors/not-found",
-                        title = "Not Found",
-                        status = 404,
-                        detail = result.Error
+                        Type = "https://oralexam.fpt.edu.vn/errors/not-found",
+                        Title = "Not Found",
+                        Status = StatusCodes.Status404NotFound,
+                        Detail = result.Error
                     });
                 }
 
                 if (result.Error?.Contains("không có quyền", StringComparison.OrdinalIgnoreCase) == true ||
                     result.Error?.StartsWith("FORBIDDEN:", StringComparison.OrdinalIgnoreCase) == true)
                 {
-                    return StatusCode(StatusCodes.Status403Forbidden, new
+                    return StatusCode(StatusCodes.Status403Forbidden, new ProblemDetails
                     {
-                        type = "https://oralexam.fpt.edu.vn/errors/forbidden",
-                        title = "Forbidden",
-                        status = 403,
-                        detail = result.Error
+                        Type = "https://oralexam.fpt.edu.vn/errors/forbidden",
+                        Title = "Forbidden",
+                        Status = StatusCodes.Status403Forbidden,
+                        Detail = result.Error
                     });
                 }
 
                 if (result.Error?.StartsWith("CONFLICT:", StringComparison.OrdinalIgnoreCase) == true ||
                     result.Error?.Contains("đã được nộp", StringComparison.OrdinalIgnoreCase) == true)
                 {
-                    return Conflict(new
+                    return Conflict(new ProblemDetails
                     {
-                        type = "https://oralexam.fpt.edu.vn/errors/conflict",
-                        title = "Conflict",
-                        status = 409,
-                        detail = result.Error
+                        Type = "https://oralexam.fpt.edu.vn/errors/conflict",
+                        Title = "Conflict",
+                        Status = StatusCodes.Status409Conflict,
+                        Detail = result.Error
                     });
                 }
 
                 if (result.Error?.Contains("hết thời gian") == true)
                 {
-                    return StatusCode(StatusCodes.Status410Gone, new
+                    return StatusCode(StatusCodes.Status410Gone, new ProblemDetails
                     {
-                        type = "https://oralexam.fpt.edu.vn/errors/session-expired",
-                        title = "Gone",
-                        status = 410,
-                        detail = result.Error
+                        Type = "https://oralexam.fpt.edu.vn/errors/session-expired",
+                        Title = "Gone",
+                        Status = StatusCodes.Status410Gone,
+                        Detail = result.Error
                     });
                 }
 
-                return BadRequest(new
+                return BadRequest(new ProblemDetails
                 {
-                    type = "https://oralexam.fpt.edu.vn/errors/command-failed",
-                    title = "Bad Request",
-                    status = 400,
-                    detail = result.Error
+                    Type = "https://oralexam.fpt.edu.vn/errors/command-failed",
+                    Title = "Bad Request",
+                    Status = StatusCodes.Status400BadRequest,
+                    Detail = result.Error
                 });
             }
 
@@ -379,12 +379,12 @@ public class MockExamsController : ControllerBase
         var currentUserId = GetCurrentUserId();
         if (currentUserId == Guid.Empty)
         {
-            return Unauthorized(new
+            return Unauthorized(new ProblemDetails
             {
-                type = "https://oralexam.fpt.edu.vn/errors/unauthorized",
-                title = "Unauthorized",
-                status = 401,
-                detail = "Không tìm thấy thông tin định danh sinh viên."
+                Type = "https://oralexam.fpt.edu.vn/errors/unauthorized",
+                Title = "Unauthorized",
+                Status = StatusCodes.Status401Unauthorized,
+                Detail = "Không tìm thấy thông tin định danh sinh viên."
             });
         }
 
@@ -412,45 +412,45 @@ public class MockExamsController : ControllerBase
 
             if (result.Error?.Contains("không tồn tại") == true)
             {
-                return NotFound(new
+                return NotFound(new ProblemDetails
                 {
-                    type = "https://oralexam.fpt.edu.vn/errors/not-found",
-                    title = "Not Found",
-                    status = 404,
-                    detail = result.Error
+                    Type = "https://oralexam.fpt.edu.vn/errors/not-found",
+                    Title = "Not Found",
+                    Status = StatusCodes.Status404NotFound,
+                    Detail = result.Error
                 });
             }
 
             if (result.Error?.Contains("không có quyền", StringComparison.OrdinalIgnoreCase) == true ||
                 result.Error?.StartsWith("FORBIDDEN:", StringComparison.OrdinalIgnoreCase) == true)
             {
-                return StatusCode(StatusCodes.Status403Forbidden, new
+                return StatusCode(StatusCodes.Status403Forbidden, new ProblemDetails
                 {
-                    type = "https://oralexam.fpt.edu.vn/errors/forbidden",
-                    title = "Forbidden",
-                    status = 403,
-                    detail = result.Error
+                    Type = "https://oralexam.fpt.edu.vn/errors/forbidden",
+                    Title = "Forbidden",
+                    Status = StatusCodes.Status403Forbidden,
+                    Detail = result.Error
                 });
             }
 
             if (result.Error?.StartsWith("CONFLICT:", StringComparison.OrdinalIgnoreCase) == true ||
                 result.Error?.Contains("đã được nộp", StringComparison.OrdinalIgnoreCase) == true)
             {
-                return Conflict(new
+                return Conflict(new ProblemDetails
                 {
-                    type = "https://oralexam.fpt.edu.vn/errors/conflict",
-                    title = "Conflict",
-                    status = 409,
-                    detail = result.Error
+                    Type = "https://oralexam.fpt.edu.vn/errors/conflict",
+                    Title = "Conflict",
+                    Status = StatusCodes.Status409Conflict,
+                    Detail = result.Error
                 });
             }
 
-            return BadRequest(new
+            return BadRequest(new ProblemDetails
             {
-                type = "https://oralexam.fpt.edu.vn/errors/command-failed",
-                title = "Bad Request",
-                status = 400,
-                detail = result.Error
+                Type = "https://oralexam.fpt.edu.vn/errors/command-failed",
+                Title = "Bad Request",
+                Status = StatusCodes.Status400BadRequest,
+                Detail = result.Error
             });
         }
 
@@ -646,12 +646,12 @@ public class MockExamsController : ControllerBase
 
         if (!result.IsSuccess)
         {
-            return BadRequest(new
+            return BadRequest(new ProblemDetails
             {
-                type = "https://oralexam.fpt.edu.vn/errors/query-failed",
-                title = "Bad Request",
-                status = 400,
-                detail = result.Error
+                Type = "https://oralexam.fpt.edu.vn/errors/query-failed",
+                Title = "Bad Request",
+                Status = StatusCodes.Status400BadRequest,
+                Detail = result.Error
             });
         }
 
@@ -685,33 +685,33 @@ public class MockExamsController : ControllerBase
         {
             if (result.Error?.Contains("Không tìm thấy") == true)
             {
-                return NotFound(new
+                return NotFound(new ProblemDetails
                 {
-                    type = "https://oralexam.fpt.edu.vn/errors/not-found",
-                    title = "Not Found",
-                    status = 404,
-                    detail = result.Error
+                    Type = "https://oralexam.fpt.edu.vn/errors/not-found",
+                    Title = "Not Found",
+                    Status = StatusCodes.Status404NotFound,
+                    Detail = result.Error
                 });
             }
 
             if (result.Error?.Contains("không có quyền", StringComparison.OrdinalIgnoreCase) == true ||
                 result.Error?.StartsWith("FORBIDDEN:", StringComparison.OrdinalIgnoreCase) == true)
             {
-                return StatusCode(StatusCodes.Status403Forbidden, new
+                return StatusCode(StatusCodes.Status403Forbidden, new ProblemDetails
                 {
-                    type = "https://oralexam.fpt.edu.vn/errors/forbidden",
-                    title = "Forbidden",
-                    status = 403,
-                    detail = result.Error
+                    Type = "https://oralexam.fpt.edu.vn/errors/forbidden",
+                    Title = "Forbidden",
+                    Status = StatusCodes.Status403Forbidden,
+                    Detail = result.Error
                 });
             }
 
-            return BadRequest(new
+            return BadRequest(new ProblemDetails
             {
-                type = "https://oralexam.fpt.edu.vn/errors/query-failed",
-                title = "Bad Request",
-                status = 400,
-                detail = result.Error
+                Type = "https://oralexam.fpt.edu.vn/errors/query-failed",
+                Title = "Bad Request",
+                Status = StatusCodes.Status400BadRequest,
+                Detail = result.Error
             });
         }
 

@@ -185,7 +185,7 @@ public class InClassShiftsController(
             request.TotalQuestionsPerStudent ?? 1,
             request.HasFollowUp ?? false,
             request.MaxFollowUpQuestions ?? 2,
-            request.IsAutoPublishGrades ?? true,
+            request.IsAutoPublishGrades ?? false,
             request.ExamDurationMinutes ?? 20,
             request.SelectedDifficulties,
             request.SelectedCloIds
@@ -892,6 +892,7 @@ public class InClassShiftsController(
     [HttpGet("/api/v1/student/in-class-shifts/{id}/my-submission")]
     [Authorize(Roles = "student")]
     [ProducesResponseType(typeof(InClassExamSubmissionResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetMySubmission(
         [FromRoute] Guid id,
@@ -910,12 +911,7 @@ public class InClassShiftsController(
 
         if (!result.IsSuccess)
         {
-            return NotFound(new ProblemDetails
-            {
-                Title = "Not Found",
-                Detail = result.Error,
-                Status = StatusCodes.Status404NotFound
-            });
+            return MapShiftFailure(result.Error);
         }
 
         return Ok(result.Value);
@@ -981,7 +977,7 @@ public sealed record CreateInClassShiftRequest(
     int? TotalQuestionsPerStudent = 1,
     bool? HasFollowUp = false,
     int? MaxFollowUpQuestions = 2,
-    bool? IsAutoPublishGrades = true,
+    bool? IsAutoPublishGrades = false,
     int? ExamDurationMinutes = 20,
     IReadOnlyList<string>? SelectedDifficulties = null,
     IReadOnlyList<Guid>? SelectedCloIds = null

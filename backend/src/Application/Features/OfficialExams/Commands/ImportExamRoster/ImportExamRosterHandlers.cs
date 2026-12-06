@@ -3,6 +3,7 @@ using MediatR;
 using Microsoft.EntityFrameworkCore;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
+using OralExamination.Application.Features.OfficialExams.Common;
 using OralExamination.Application.Features.OfficialExams.DTOs;
 using OralExamination.Domain.Entities;
 using OralExamination.Domain.Enums;
@@ -27,11 +28,30 @@ public sealed class PreviewExamRosterImportQueryHandler(IApplicationDbContext co
 public sealed class CommitExamRosterImportCommandHandler(IApplicationDbContext context)
     : IRequestHandler<CommitExamRosterImportCommand, Result<BulkExamTicketImportCommitResult>>
 {
-    public Task<Result<BulkExamTicketImportCommitResult>> Handle(
+    public async Task<Result<BulkExamTicketImportCommitResult>> Handle(
         CommitExamRosterImportCommand request,
-        CancellationToken cancellationToken) =>
-        context.ExecuteBulkExamTicketImportAsync(request.ShiftId,
-            ct => CommitLockedAsync(request, ct), cancellationToken);
+        CancellationToken cancellationToken)
+    {
+        // Tra cứu sessionId và chạy qua ExecuteOfficialSessionAllocationAsync theo thứ tự khóa 1 chiều cấp Session
+        // (giống AssignExamTicketCommandHandler) để triệt tiêu deadlock 40P01 & race 23505 cấp Session.
+        var sessionId = request.ShiftId != Guid.Empty
+            ? await context.RealExamSessionShifts
+                .AsNoTracking()
+                .Where(s => s.Id == request.ShiftId)
+                .Select(s => (Guid?)s.SessionId)
+                .FirstOrDefaultAsync(cancellationToken)
+            : null;
+
+        if (sessionId.HasValue && sessionId.Value != Guid.Empty)
+        {
+            return await context.ExecuteOfficialSessionAllocationAsync(
+                sessionId.Value,
+                ct => CommitLockedAsync(request, ct),
+                cancellationToken);
+        }
+
+        return await CommitLockedAsync(request, cancellationToken);
+    }
 
     private async Task<Result<BulkExamTicketImportCommitResult>> CommitLockedAsync(
         CommitExamRosterImportCommand request,
@@ -42,19 +62,87 @@ public sealed class CommitExamRosterImportCommandHandler(IApplicationDbContext c
         if (!validation.IsSuccess)
             return Result<BulkExamTicketImportCommitResult>.Failure(validation.Error);
         if (!validation.Value.Preview.CanCommit)
-            return Result<BulkExamTicketImportCommitResult>.Failure("CONFLICT: Dữ liệu import không còn hợp lệ; hãy xem preview và sửa toàn bộ lỗi trước khi xác nhận.");
-
-        var tickets = validation.Value.Rows.Zip(validation.Value.ExamSets, (row, examSet) => new StudentExamTicket
         {
-            ShiftId = request.ShiftId,
-            StudentId = row.StudentId,
-            ExamSetId = examSet.Id,
-            SeatNumber = row.SeatNumber,
-            IpAddress = row.IpAddress,
-            Status = ExamTicketStatus.Scheduled,
-            IsLocked = false,
-            CheckedInAt = DateTime.UtcNow
-        }).ToList();
+            var durationIssue = validation.Value.Preview.Issues.FirstOrDefault(issue =>
+                issue.Message.Contains("SHIFT_DURATION_SHORTER_THAN_BLUEPRINT", StringComparison.OrdinalIgnoreCase));
+            if (durationIssue is not null)
+                return Result<BulkExamTicketImportCommitResult>.Failure($"UNPROCESSABLE: {durationIssue.Message}");
+
+            return Result<BulkExamTicketImportCommitResult>.Failure("CONFLICT: Dữ liệu import không còn hợp lệ; hãy xem preview và sửa toàn bộ lỗi trước khi xác nhận.");
+        }
+
+        var codeComponents = await context.RealExamSessionShifts.AsNoTracking()
+            .Where(shift => shift.Id == request.ShiftId)
+            .Select(shift => new
+            {
+                shift.ShiftName,
+                CourseCode = shift.Session.Course.Code,
+                SemesterCode = shift.Session.Semester != null
+                    ? shift.Session.Semester.Code
+                    : (shift.Session.Course.Semester != null ? shift.Session.Course.Semester.Code : null),
+                shift.Session.ExamAttemptType
+            })
+            .SingleOrDefaultAsync(cancellationToken);
+        var prefix = codeComponents is not null
+            && ExamTicketCodeAllocator.TryBuildPrefix(
+                codeComponents.CourseCode, codeComponents.SemesterCode, codeComponents.ShiftName, codeComponents.ExamAttemptType, out var builtPrefix)
+            ? builtPrefix
+            : null;
+        var tickets = new List<StudentExamTicket>(validation.Value.Rows.Count);
+        for (var i = 0; i < validation.Value.Rows.Count; i++)
+        {
+            var row = validation.Value.Rows[i];
+            var sessionSet = validation.Value.SessionSets[i];
+            var candidate = await OfficialExamHandedOverSetResolver.EnsureCandidateAsync(
+                context,
+                validation.Value.SessionId,
+                row.StudentId,
+                request.ActorUserId,
+                cancellationToken);
+
+            var ticket = new StudentExamTicket
+            {
+                ShiftId = request.ShiftId,
+                StudentId = row.StudentId,
+                CandidateId = candidate.Id,
+                SessionSetId = sessionSet.Id,
+                SeatNumber = row.SeatNumber,
+                IpAddress = row.IpAddress,
+                Status = ExamTicketStatus.Scheduled,
+                IsLocked = false,
+                CheckedInAt = DateTime.UtcNow
+            };
+            tickets.Add(ticket);
+        }
+
+        var codeAllocations = tickets.Select(ticket => (Ticket: ticket, Prefix: prefix ?? string.Empty)).ToList();
+        if (prefix is not null)
+        {
+            await ExamTicketCodeAllocator.AllocateCodesAsync(context, codeAllocations, cancellationToken);
+        }
+        var ticketResponses = new List<ExamTicketResponse>(tickets.Count);
+        for (var index = 0; index < tickets.Count; index++)
+        {
+            var ticket = tickets[index];
+            var sessionSet = validation.Value.SessionSets[index];
+            ticketResponses.Add(new ExamTicketResponse(
+                ticket.Id,
+                ticket.ShiftId,
+                ticket.StudentId,
+                ticket.SeatNumber,
+                ticket.IpAddress,
+                ticket.Status,
+                ticket.CheckedInAt,
+                sessionSet.ExamSetId,
+                sessionSet.ExamSet?.SetCode,
+                null,
+                null,
+                0,
+                null,
+                ticket.SessionSetId,
+                ticket.CandidateId,
+                ExamCode: ticket.ExamCode));
+        }
 
         context.StudentExamTickets.AddRange(tickets);
         context.AuditLogs.Add(new AuditLog
@@ -67,16 +155,21 @@ public sealed class CommitExamRosterImportCommandHandler(IApplicationDbContext c
             {
                 count = tickets.Count,
                 studentCodes = validation.Value.Rows.Select(row => row.StudentCode).ToArray(),
-                examSetCodes = validation.Value.ExamSets.Select(set => set.SetCode).ToArray()
+                examSetCodes = validation.Value.SessionSets.Select(ss => ss.ExamSet.SetCode).ToArray()
             })
         });
-        await context.SaveChangesAsync(cancellationToken);
+        if (prefix is null)
+            await context.SaveChangesAsync(cancellationToken);
+        else
+            await ExamTicketCodeAllocator.SaveWithCollisionRetryAsync(context, codeAllocations, cancellationToken);
+
+        // A rare database collision may have caused a retry, so return the codes that were persisted.
+        ticketResponses = ticketResponses.Select((response, index) => response with { ExamCode = tickets[index].ExamCode }).ToList();
 
         return Result<BulkExamTicketImportCommitResult>.Success(new BulkExamTicketImportCommitResult(
             request.ShiftId,
             tickets.Count,
-            tickets.Select(ticket => new ExamTicketResponse(ticket.Id, ticket.ShiftId, ticket.StudentId,
-                ticket.SeatNumber, ticket.IpAddress, ticket.Status, ticket.CheckedInAt, ticket.ExamSetId)).ToList()));
+            ticketResponses));
     }
 }
 
@@ -86,9 +179,10 @@ internal static class BulkExamRosterImport
 
     internal sealed record ValidatedRow(string StudentCode, Guid StudentId, int SeatNumber, string? IpAddress);
     internal sealed record ValidationState(
+        Guid SessionId,
         BulkExamTicketImportPreview Preview,
         IReadOnlyList<ValidatedRow> Rows,
-        IReadOnlyList<ExamSet> ExamSets);
+        IReadOnlyList<OfficialExamSessionSet> SessionSets);
 
     internal static async Task<Result<ValidationState>> ValidateAsync(
         IApplicationDbContext context,
@@ -159,7 +253,7 @@ internal static class BulkExamRosterImport
 
         var existingTickets = await context.StudentExamTickets.AsNoTracking()
             .Where(ticket => ticket.ShiftId == shiftId)
-            .Select(ticket => new { ticket.StudentId, ticket.SeatNumber, ticket.IpAddress, ticket.ExamSetId })
+            .Select(ticket => new { ticket.StudentId, ticket.SeatNumber, ticket.IpAddress, ticket.SessionSetId })
             .ToListAsync(cancellationToken);
         var otherActiveShiftIds = await context.RealExamSessionShifts.AsNoTracking()
             .Where(s => s.SessionId == shift.SessionId && s.Id != shiftId && s.Status.ToLower() != ExamShiftWindow.Cancelled)
@@ -178,39 +272,64 @@ internal static class BulkExamRosterImport
         var validRows = new List<ValidatedRow>();
         foreach (var row in normalized)
         {
+            var rowHasIssue = issues.Any(issue => issue.SourceRow == row.SourceRow);
             if (!studentsByCode.TryGetValue(row.StudentCode, out var student) || !student.IsActive || student.Role != UserRole.Student)
             {
                 issues.Add(new(row.SourceRow, "Không tìm thấy sinh viên đang hoạt động có MSSV này."));
                 continue;
             }
             if (existingTickets.Any(ticket => ticket.StudentId == student.Id))
+            {
                 issues.Add(new(row.SourceRow, "Sinh viên đã có vé trong ca thi này."));
+                rowHasIssue = true;
+            }
             if (otherSessionStudentIds.Contains(student.Id))
+            {
                 issues.Add(new(row.SourceRow, "Sinh viên đã được gán vé ở một ca thi khác trong cùng kỳ thi."));
+                rowHasIssue = true;
+            }
             if (existingTickets.Any(ticket => ticket.SeatNumber == row.SeatNumber))
+            {
                 issues.Add(new(row.SourceRow, OfficialExamErrors.SeatTaken));
-            validRows.Add(new(row.StudentCode, student.Id, row.SeatNumber, row.IpAddress));
+                rowHasIssue = true;
+            }
+            if (!rowHasIssue)
+            {
+                validRows.Add(new(row.StudentCode, student.Id, row.SeatNumber, row.IpAddress));
+            }
         }
 
-        var candidateSetsQuery = context.ExamSets.AsNoTracking()
-            .Where(set => set.IsActive && !set.IsSampleSet && set.Status == ExamSetStatus.HandedOver &&
-                set.CourseId == shift.Session.CourseId &&
-                (set.SessionId == shift.SessionId || !set.SessionId.HasValue && !context.ExamPreparations.Any(p => p.SessionId == shift.SessionId)));
-
-        if (shift.Session.ExamStructureId.HasValue && shift.Session.ExamStructureId.Value != Guid.Empty)
-        {
-            candidateSetsQuery = candidateSetsQuery.Where(
-                set => set.StructureId == shift.Session.ExamStructureId.Value);
-        }
-
-        var candidateSets = await candidateSetsQuery
-            .OrderBy(set => set.HandedOverAt).ThenBy(set => set.Id)
-            .ToListAsync(cancellationToken);
-        var assignedSetIds = existingTickets.Where(ticket => ticket.ExamSetId.HasValue)
-            .Select(ticket => ticket.ExamSetId!.Value).ToHashSet();
-        var availableSets = candidateSets.Where(set => !assignedSetIds.Contains(set.Id)).ToList();
+        var candidateSessionSets = await OfficialExamHandedOverSetResolver.GetActiveSessionSetsAsync(
+            context,
+            shift.SessionId,
+            cancellationToken);
+        var assignedSessionSetIds = existingTickets.Where(ticket => ticket.SessionSetId.HasValue)
+            .Select(ticket => ticket.SessionSetId!.Value).ToHashSet();
+        var availableSets = candidateSessionSets.Where(ss => !assignedSessionSetIds.Contains(ss.Id)).ToList();
         if (issues.Count == 0 && availableSets.Count < validRows.Count)
             issues.Add(new(null, $"Thiếu bộ đề HANDED_OVER chưa gán: cần {validRows.Count}, hiện có {availableSets.Count}. Không tạo vé một phần."));
+
+        var plannedSets = availableSets.Take(validRows.Count).ToList();
+        if ((shift.IsExamPublished || string.Equals(shift.Status, ExamShiftWindow.InProgress, StringComparison.OrdinalIgnoreCase))
+            && plannedSets.Count > 0)
+        {
+            var plannedStructureIds = plannedSets
+                .Select(ss => ss.StructureId)
+                .Distinct()
+                .ToList();
+            var maxBlueprintDuration = plannedStructureIds.Count == 0
+                ? (int?)null
+                : await context.ExamStructures.AsNoTracking()
+                    .Where(st => plannedStructureIds.Contains(st.Id))
+                    .Select(st => (int?)st.DurationMinutes)
+                    .MaxAsync(cancellationToken);
+            var shiftDurationMinutes = (shift.EndTime - shift.StartTime).TotalMinutes;
+            if (maxBlueprintDuration.HasValue && shiftDurationMinutes < maxBlueprintDuration.Value)
+            {
+                issues.Add(new(null,
+                    $"SHIFT_DURATION_SHORTER_THAN_BLUEPRINT: Độ dài ca thi ({(int)Math.Floor(shiftDurationMinutes)} phút) ngắn hơn thời lượng Khung đề thi ({maxBlueprintDuration.Value} phút). Không thể xếp thêm thí sinh vào ca thi đã xuất bản hoặc đang diễn ra."));
+            }
+        }
 
         var orderedIssues = issues.OrderBy(issue => issue.SourceRow ?? 0).ToList();
         var previewRows = normalized.Select(row => new BulkExamTicketImportPreviewRow(
@@ -223,9 +342,13 @@ internal static class BulkExamRosterImport
                 .Select(issue => issue.Message).ToList())).ToList();
         var preview = new BulkExamTicketImportPreview(shiftId, validRows.Count, availableSets.Count,
             orderedIssues,
-            availableSets.Take(validRows.Count).Select(set => set.SetCode).ToList(),
-            previewRows);
-        return Result<ValidationState>.Success(new ValidationState(preview, validRows, availableSets.Take(validRows.Count).ToList()));
+            plannedSets.Select(ss => ss.ExamSet.SetCode).ToList(),
+            previewRows)
+        {
+            TotalRowCount = previewRows.Count,
+            ErrorRowCount = previewRows.Count(row => !row.IsValid)
+        };
+        return Result<ValidationState>.Success(new ValidationState(shift.SessionId, preview, validRows, plannedSets));
     }
 
     private static void AddDuplicates<T>(IReadOnlyList<(int SourceRow, string StudentCode, int SeatNumber, string? IpAddress)> rows,

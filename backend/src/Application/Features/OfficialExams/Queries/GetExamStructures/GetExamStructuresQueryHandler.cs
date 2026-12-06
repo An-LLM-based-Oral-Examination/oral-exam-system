@@ -8,6 +8,7 @@ using Microsoft.EntityFrameworkCore;
 using OralExamination.Application.Common.Authorization;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
+using OralExamination.Application.Features.OfficialExams.Common;
 using OralExamination.Application.Features.OfficialExams.DTOs;
 using OralExamination.Domain.Enums;
 
@@ -133,12 +134,27 @@ public sealed class GetExamStructuresQueryHandler(IApplicationDbContext context)
             query = query.Where(e => e.IsActive == request.IsActive.Value);
         }
 
+        if (request.MockOnly == true)
+        {
+            query = query.WhereMockOnly(_context);
+        }
+        else if (request.MockOnly == false)
+        {
+            query = query.WhereOfficialOnly(_context);
+        }
+
         var items = await query
             .OrderByDescending(e => e.CreatedAt)
             .ToListAsync(cancellationToken);
 
         var structureIds = items.Select(x => x.Id).ToList();
-        var scopes = await _context.ExamStructureClos.AsNoTracking().Where(x => structureIds.Contains(x.StructureId)).ToListAsync(cancellationToken);
+        var slotClos = structureIds.Count == 0
+            ? []
+            : await _context.ExamStructureSlots.AsNoTracking()
+                .Where(x => structureIds.Contains(x.StructureId) && x.CloId.HasValue)
+                .Select(x => new { x.StructureId, CloId = x.CloId!.Value })
+                .Distinct()
+                .ToListAsync(cancellationToken);
         var dtos = items.Select(e => new ExamStructureDto(
             e.Id,
             e.CourseId,
@@ -151,9 +167,15 @@ public sealed class GetExamStructuresQueryHandler(IApplicationDbContext context)
             e.IsActive,
             e.CreatedAt,
             e.RequiredSetCount,
-            string.IsNullOrWhiteSpace(e.SlotDefinitions) ? "[]" : e.SlotDefinitions) {
-                EasyCount = e.EasyCount, MediumCount = e.MediumCount, HardCount = e.HardCount,
-                CloIds = scopes.Where(x => x.StructureId == e.Id).Select(x => x.CloId).ToList() }).ToList();
+            "[]")
+        {
+            EasyCount = e.EasyCount,
+            MediumCount = e.MediumCount,
+            HardCount = e.HardCount,
+            CloIds = slotClos.Where(x => x.StructureId == e.Id).Select(x => x.CloId).ToList(),
+            StructureKind = e.StructureKind,
+            Version = e.Version
+        }).ToList();
 
         return Result<List<ExamStructureDto>>.Success(dtos);
     }

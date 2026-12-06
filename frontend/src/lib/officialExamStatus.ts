@@ -27,13 +27,7 @@ export function isPublishedOfficialTicket(
   }
 
   if (normalizedStatus === 'LOCKED') {
-    if (metadata?.gradesPublishedAt) {
-      return true
-    }
-    if (metadata && metadata.finalScore === null && metadata.isLocked === false) {
-      return false
-    }
-    return true
+    return Boolean(metadata?.gradesPublishedAt)
   }
 
   return false

@@ -28,6 +28,10 @@ public sealed class SubmitOfficialExamCommandHandler(IApplicationDbContext conte
     {
         var ticket = await context.StudentExamTickets
             .Include(x => x.Submissions)
+            .Include(x => x.SessionSet)
+            .Include(x => x.SectionStates)
+            .Include(x => x.SlotStates)
+            .AsSplitQuery()
             .FirstOrDefaultAsync(x => x.Id == request.TicketId, cancellationToken);
 
         if (ticket is null)
@@ -52,6 +56,16 @@ public sealed class SubmitOfficialExamCommandHandler(IApplicationDbContext conte
             return Result<SubmitOfficialExamResponse>.Failure(deviceError);
         }
 
+        if (ticket.IsLocked)
+        {
+            return Result<SubmitOfficialExamResponse>.Failure(OfficialExamErrors.TicketLocked);
+        }
+
+        if (ticket.Status is ExamTicketStatus.Audited or ExamTicketStatus.Published)
+        {
+            return Result<SubmitOfficialExamResponse>.Failure(OfficialExamErrors.SubmissionAlreadyExists);
+        }
+
         if (ticket.SubmittedAt.HasValue && ticket.Submissions.Count > 0)
         {
             return Result<SubmitOfficialExamResponse>.Success(new SubmitOfficialExamResponse(
@@ -62,12 +76,12 @@ public sealed class SubmitOfficialExamCommandHandler(IApplicationDbContext conte
                 IsKioskLocked: true));
         }
 
-        if (ticket.Status == ExamTicketStatus.Locked || ticket.IsLocked)
+        if (ticket.Status == ExamTicketStatus.Locked)
         {
             return Result<SubmitOfficialExamResponse>.Failure(OfficialExamErrors.TicketLocked);
         }
 
-        if (ticket.Status is ExamTicketStatus.Submitted or ExamTicketStatus.AiGraded or ExamTicketStatus.Audited or ExamTicketStatus.Published)
+        if (ticket.Status is ExamTicketStatus.Submitted or ExamTicketStatus.AiGraded)
         {
             return Result<SubmitOfficialExamResponse>.Failure(OfficialExamErrors.SubmissionAlreadyExists);
         }
@@ -89,17 +103,21 @@ public sealed class SubmitOfficialExamCommandHandler(IApplicationDbContext conte
             }
         }
 
-        if (!ticket.ExamSetId.HasValue)
+        if (!ticket.SessionSetId.HasValue || ticket.SessionSet is null)
         {
             return Result<SubmitOfficialExamResponse>.Failure(OfficialExamErrors.ExamSetNotAssigned);
         }
 
-        var expectedQuestionIds = await context.ExamSetQuestions
+        var examSetQuestions = await context.ExamSetQuestions
             .AsNoTracking()
-            .Where(x => x.ExamSetId == ticket.ExamSetId.Value)
+            .Include(x => x.StructureSlot)
+            .Where(x => x.ExamSetId == ticket.SessionSet.ExamSetId)
             .OrderBy(x => x.OrderIndex)
-            .Select(x => x.ExamQuestionId)
             .ToListAsync(cancellationToken);
+
+        var expectedQuestionIds = examSetQuestions
+            .Select(x => x.ExamQuestionId)
+            .ToList();
 
         var now = DateTime.UtcNow;
 
@@ -112,51 +130,178 @@ public sealed class SubmitOfficialExamCommandHandler(IApplicationDbContext conte
         // Per-turn finalize mode: student already submitted main/follow-up turns via PUT .../questions/{id}/answers
         // hoặc Desktop Kiosk chốt bài tường minh theo chế độ per-turn (kể cả ca biên 0 câu khi hết giờ/nộp trắng bài).
         var hasPerTurnSubmissions = ticket.Submissions.Any(s => !s.IsFollowUp);
-        var isExplicitPerTurnFinalize = request.FinalizePerTurn
-            && (request.Answers is null || request.Answers.Count == 0);
-        if (hasPerTurnSubmissions || isExplicitPerTurnFinalize)
+        if (hasPerTurnSubmissions && !request.FinalizePerTurn && request.Answers is { Count: > 0 })
+        {
+            return Result<SubmitOfficialExamResponse>.Failure(
+                "BAD_REQUEST: Vé thi đã có bài nộp theo từng lượt; vui lòng chốt bài với finalizePerTurn = true và không gửi kèm danh sách answers nộp gộp.");
+        }
+
+        var hasEmptyAnswers = request.Answers is null || request.Answers.Count == 0;
+        var isPerTurnFinalize = hasEmptyAnswers
+            && (request.FinalizePerTurn || ticket.SectionStates.Count > 0);
+        if (hasPerTurnSubmissions || isPerTurnFinalize)
         {
             if (expectedQuestionIds.Count == 0)
             {
                 return Result<SubmitOfficialExamResponse>.Failure(OfficialExamErrors.ExamSetNoQuestions);
             }
 
-            var answeredMainIds = ticket.Submissions
+            // Chốt toàn bộ bản nháp writing-draft (grading_status = 'draft' -> 'pending') và đưa vào hàng đợi chấm điểm
+            var draftSubmissions = ticket.Submissions
+                .Where(s => string.Equals(s.GradingStatus, "draft", StringComparison.OrdinalIgnoreCase))
+                .ToList();
+            if (draftSubmissions.Count > 0)
+            {
+                var draftIds = draftSubmissions.Select(d => d.Id).ToList();
+                var existingDraftJobIds = (await context.GradingJobs
+                    .AsNoTracking()
+                    .Where(j => draftIds.Contains(j.SubmissionId))
+                    .Select(j => j.SubmissionId)
+                    .ToListAsync(cancellationToken))
+                    .ToHashSet();
+
+                foreach (var draft in draftSubmissions)
+                {
+                    draft.GradingStatus = "pending";
+                    draft.SubmittedAt = now;
+                    if (!existingDraftJobIds.Contains(draft.Id))
+                    {
+                        context.GradingJobs.Add(new GradingJob
+                        {
+                            Id = Guid.NewGuid(),
+                            SubmissionId = draft.Id,
+                            Status = "pending",
+                            AttemptCount = 0,
+                            NextAttemptAt = now,
+                            CreatedAt = now,
+                            UpdatedAt = now
+                        });
+                    }
+                }
+            }
+
+            var answeredMainPairs = ticket.Submissions
                 .Where(s => !s.IsFollowUp)
-                .Select(s => s.ExamQuestionId)
+                .Select(s => (s.ExamQuestionId, s.QuestionItemId))
                 .ToHashSet();
 
-            var missingMainIds = expectedQuestionIds
-                .Where(qId => !answeredMainIds.Contains(qId))
+            var itemsByQuestionId = (await context.ExamQuestionItems
+                .AsNoTracking()
+                .Where(i => expectedQuestionIds.Contains(i.ExamQuestionId))
+                .OrderBy(i => i.OrderIndex)
+                .ToListAsync(cancellationToken))
+                .GroupBy(i => i.ExamQuestionId)
+                .ToDictionary(g => g.Key, g => g.ToList());
+
+            var questionTypeByQuestionId = await context.ExamQuestions
+                .AsNoTracking()
+                .Where(q => expectedQuestionIds.Contains(q.Id))
+                .ToDictionaryAsync(q => q.Id, q => q.QuestionTypeId, cancellationToken);
+            var distinctTypeIds = examSetQuestions
+                .Select(esq => esq.StructureSlot?.QuestionTypeId is { } slotTypeId && slotTypeId != Guid.Empty
+                    ? slotTypeId
+                    : (questionTypeByQuestionId.TryGetValue(esq.ExamQuestionId, out var qTypeId) ? qTypeId : Guid.Empty))
+                .Where(id => id != Guid.Empty)
+                .Distinct()
                 .ToList();
+            var archetypeByTypeId = distinctTypeIds.Count > 0
+                ? await context.CourseQuestionTypes
+                    .AsNoTracking()
+                    .Where(qt => distinctTypeIds.Contains(qt.Id))
+                    .ToDictionaryAsync(qt => qt.Id, qt => qt.ArchetypeCode, cancellationToken)
+                : new Dictionary<Guid, string>();
 
             var existingSubmissionCount = ticket.Submissions.Count;
-            foreach (var missingQuestionId in missingMainIds)
-            {
-                var emptySubmission = new ExamQuestionSubmission
-                {
-                    Id = Guid.NewGuid(),
-                    TicketId = ticket.Id,
-                    ExamQuestionId = missingQuestionId,
-                    IsFollowUp = false,
-                    FollowUpIndex = 0,
-                    TranscriptWhisper = string.Empty,
-                    TimeSpentSeconds = 0,
-                    GradingStatus = "pending",
-                    SubmittedAt = now
-                };
+            var addedMissingCount = 0;
 
-                context.ExamQuestionSubmissions.Add(emptySubmission);
-                context.GradingJobs.Add(new GradingJob
+            foreach (var esq in examSetQuestions)
+            {
+                var resolvedTypeId = esq.StructureSlot?.QuestionTypeId is { } slotTypeId && slotTypeId != Guid.Empty
+                    ? slotTypeId
+                    : (questionTypeByQuestionId.TryGetValue(esq.ExamQuestionId, out var qTypeId) ? qTypeId : Guid.Empty);
+                var resolvedArchetype = resolvedTypeId != Guid.Empty
+                    && archetypeByTypeId.TryGetValue(resolvedTypeId, out var archetypeCode)
+                    ? archetypeCode
+                    : null;
+                var isTextSlot = string.Equals(esq.StructureSlot?.GradingMode, SlotGradingMode.TextRubric, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(resolvedArchetype, QuestionArchetype.TextWriting, StringComparison.OrdinalIgnoreCase);
+
+                var items = itemsByQuestionId.TryGetValue(esq.ExamQuestionId, out var qItems)
+                    ? qItems
+                    : [];
+                if (items.Count > 0)
                 {
-                    Id = Guid.NewGuid(),
-                    SubmissionId = emptySubmission.Id,
-                    Status = "pending",
-                    AttemptCount = 0,
-                    NextAttemptAt = now,
-                    CreatedAt = now,
-                    UpdatedAt = now
-                });
+                    foreach (var item in items)
+                    {
+                        if (answeredMainPairs.Contains((esq.ExamQuestionId, item.Id)))
+                        {
+                            continue;
+                        }
+
+                        var emptyItemSubmission = new ExamQuestionSubmission
+                        {
+                            Id = Guid.NewGuid(),
+                            TicketId = ticket.Id,
+                            ExamQuestionId = esq.ExamQuestionId,
+                            QuestionItemId = item.Id,
+                            IsFollowUp = false,
+                            FollowUpIndex = 0,
+                            TranscriptWhisper = string.Empty,
+                            WrittenAnswerText = isTextSlot ? string.Empty : null,
+                            TimeSpentSeconds = 0,
+                            GradingStatus = "pending",
+                            SubmittedAt = now
+                        };
+
+                        context.ExamQuestionSubmissions.Add(emptyItemSubmission);
+                        context.GradingJobs.Add(new GradingJob
+                        {
+                            Id = Guid.NewGuid(),
+                            SubmissionId = emptyItemSubmission.Id,
+                            Status = "pending",
+                            AttemptCount = 0,
+                            NextAttemptAt = now,
+                            CreatedAt = now,
+                            UpdatedAt = now
+                        });
+                        addedMissingCount++;
+                    }
+                }
+                else
+                {
+                    if (answeredMainPairs.Contains((esq.ExamQuestionId, null)))
+                    {
+                        continue;
+                    }
+
+                    var emptySubmission = new ExamQuestionSubmission
+                    {
+                        Id = Guid.NewGuid(),
+                        TicketId = ticket.Id,
+                        ExamQuestionId = esq.ExamQuestionId,
+                        QuestionItemId = null,
+                        IsFollowUp = false,
+                        FollowUpIndex = 0,
+                        TranscriptWhisper = string.Empty,
+                        WrittenAnswerText = isTextSlot ? string.Empty : null,
+                        TimeSpentSeconds = 0,
+                        GradingStatus = "pending",
+                        SubmittedAt = now
+                    };
+
+                    context.ExamQuestionSubmissions.Add(emptySubmission);
+                    context.GradingJobs.Add(new GradingJob
+                    {
+                        Id = Guid.NewGuid(),
+                        SubmissionId = emptySubmission.Id,
+                        Status = "pending",
+                        AttemptCount = 0,
+                        NextAttemptAt = now,
+                        CreatedAt = now,
+                        UpdatedAt = now
+                    });
+                    addedMissingCount++;
+                }
             }
 
             // Mở khóa ngay các GradingJob từng lượt đang tạm hoãn chờ follow-up vì thí sinh đã chốt nộp toàn bộ bài thi.
@@ -177,7 +322,8 @@ public sealed class SubmitOfficialExamCommandHandler(IApplicationDbContext conte
                 }
             }
 
-            var allAlreadyGraded = missingMainIds.Count == 0
+            var allAlreadyGraded = addedMissingCount == 0
+                && draftSubmissions.Count == 0
                 && existingSubmissionCount > 0
                 && ticket.Submissions.All(s =>
                     string.Equals(s.GradingStatus, "ai_graded", StringComparison.OrdinalIgnoreCase)
@@ -190,17 +336,66 @@ public sealed class SubmitOfficialExamCommandHandler(IApplicationDbContext conte
                 ticket.Status = allAlreadyGraded ? ExamTicketStatus.AiGraded : ExamTicketStatus.Submitted;
             }
             ticket.SubmittedAt ??= now;
+            TicketSectionClockHelper.CloseOpenSectionsOnFinalize(
+                ticket.SectionStates,
+                now,
+                SectionCompletionReason.ExamSubmitted);
+            TicketSlotClockHelper.CloseOpenSlotsOnFinalize(
+                ticket.SlotStates,
+                now,
+                SlotCompletionReason.ExamSubmitted);
             await context.SaveChangesAsync(cancellationToken);
 
             return Result<SubmitOfficialExamResponse>.Success(new SubmitOfficialExamResponse(
                 ticket.Id,
                 ticket.Status,
                 ticket.SubmittedAt.Value,
-                existingSubmissionCount + missingMainIds.Count,
+                existingSubmissionCount + addedMissingCount,
                 IsKioskLocked: true));
         }
 
         // Legacy / non-follow-up batch submission mode (master audio STT_MSSV.webm)
+        if (ticket.SectionStates.Count > 1)
+        {
+            return Result<SubmitOfficialExamResponse>.Failure(OfficialExamErrors.BatchSubmissionNotSupported);
+        }
+
+        var strictSlotStates = ticket.SlotStates.Where(s => s.AllocatedSeconds.HasValue).ToList();
+        if (strictSlotStates.Count > 1)
+        {
+            return Result<SubmitOfficialExamResponse>.Failure(OfficialExamErrors.BatchSubmissionNotSupported);
+        }
+
+        if (strictSlotStates.Count == 1)
+        {
+            var singleSlotError = TicketSlotClockHelper.ValidateSlotAcceptsAnswer(strictSlotStates[0], now);
+            if (singleSlotError is not null)
+            {
+                return Result<SubmitOfficialExamResponse>.Failure(singleSlotError);
+            }
+        }
+
+        if (ticket.SectionStates.Count == 1)
+        {
+            var singleSectionError = TicketSectionClockHelper.ValidateSectionAcceptsAnswer(
+                ticket.SectionStates.First(),
+                now);
+            if (singleSectionError is not null)
+            {
+                return Result<SubmitOfficialExamResponse>.Failure(singleSectionError);
+            }
+        }
+
+        if (ticket.ExamDeadlineUtc.HasValue)
+        {
+            var effectiveExamDeadline = TicketSectionClockHelper.ResolveEffectiveExamDeadline(ticket, shift)
+                ?? TicketSectionClockHelper.AsUtc(ticket.ExamDeadlineUtc.Value);
+            if (now > effectiveExamDeadline.AddSeconds(OfficialExamRules.SectionSubmissionGraceSeconds))
+            {
+                return Result<SubmitOfficialExamResponse>.Failure(OfficialExamErrors.SectionLocked);
+            }
+        }
+
         if (!ticket.AudioVerifiedAt.HasValue ||
             string.IsNullOrWhiteSpace(ticket.AudioObjectKey) ||
             string.IsNullOrWhiteSpace(ticket.AudioHashSha256))
@@ -230,25 +425,19 @@ public sealed class SubmitOfficialExamCommandHandler(IApplicationDbContext conte
             return Result<SubmitOfficialExamResponse>.Failure(OfficialExamErrors.SubmissionQuestionsMismatch);
         }
 
-        var shiftSessionId = await context.RealExamSessionShifts
-            .AsNoTracking()
-            .Where(sh => sh.Id == ticket.ShiftId)
-            .Select(sh => (Guid?)sh.SessionId)
-            .FirstOrDefaultAsync(cancellationToken);
-
-        var examInputMode = shiftSessionId.HasValue
-            ? await context.OfficialExamSessions
-                .AsNoTracking()
-                .Where(s => s.Id == shiftSessionId.Value)
-                .Select(s => s.ExamInputMode)
-                .FirstOrDefaultAsync(cancellationToken) ?? ExamInputMode.VoiceWithTranscriptEdit
-            : ExamInputMode.VoiceWithTranscriptEdit;
+        var questionConfigById = examSetQuestions.ToDictionary(
+            x => x.ExamQuestionId,
+            x => OfficialExamHandedOverSetResolver.ResolveSlotConfig(x, examSetQuestions.Count));
 
         var computedRatios = new List<decimal?>(answers.Count);
         foreach (var answer in answers)
         {
+            var slotInputMode = questionConfigById.TryGetValue(answer.ExamQuestionId, out var slotCfg)
+                ? slotCfg.InputMode
+                : ExamInputMode.VoiceWithTranscriptEdit;
+
             var editCheck = TranscriptEditRatioCalculator.ValidateAndCompute(
-                examInputMode,
+                slotInputMode,
                 answer.InitialVoiceTranscript,
                 answer.TranscriptWhisper,
                 answer.IsManuallyEdited);
@@ -260,11 +449,14 @@ public sealed class SubmitOfficialExamCommandHandler(IApplicationDbContext conte
             computedRatios.Add(editCheck.Value);
         }
 
-        var isVoiceOnly = string.Equals(examInputMode, ExamInputMode.VoiceOnly, StringComparison.OrdinalIgnoreCase);
-
         for (var i = 0; i < answers.Count; i++)
         {
             var answer = answers[i];
+            var slotInputMode = questionConfigById.TryGetValue(answer.ExamQuestionId, out var slotCfg)
+                ? slotCfg.InputMode
+                : ExamInputMode.VoiceWithTranscriptEdit;
+            var isVoiceOnly = string.Equals(slotInputMode, ExamInputMode.VoiceOnly, StringComparison.OrdinalIgnoreCase);
+
             var effectiveTranscript = isVoiceOnly
                 ? (answer.InitialVoiceTranscript ?? answer.TranscriptWhisper ?? string.Empty).Trim()
                 : (answer.TranscriptWhisper ?? string.Empty).Trim();
@@ -306,6 +498,14 @@ public sealed class SubmitOfficialExamCommandHandler(IApplicationDbContext conte
 
         ticket.Status = ExamTicketStatus.Submitted;
         ticket.SubmittedAt = now;
+        TicketSectionClockHelper.CloseOpenSectionsOnFinalize(
+            ticket.SectionStates,
+            now,
+            SectionCompletionReason.ExamSubmitted);
+        TicketSlotClockHelper.CloseOpenSlotsOnFinalize(
+            ticket.SlotStates,
+            now,
+            SlotCompletionReason.ExamSubmitted);
 
         // EF Core wraps this SaveChanges in one database transaction: submissions,
         // durable grading jobs and ticket state either all commit or all roll back.

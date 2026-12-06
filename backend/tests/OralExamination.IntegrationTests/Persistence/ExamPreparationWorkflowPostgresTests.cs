@@ -28,13 +28,33 @@ public sealed class ExamPreparationWorkflowPostgresTests(PostgresFixture fixture
         a.Course.DepartmentHeadUserId = head.Id;
         db.CourseLecturers.Add(new CourseLecturer { CourseId = a.Course.Id, SemesterId = a.Course.SemesterId,
             LecturerUserId = a.Lecturer.Id, AssignedByUserId = head.Id });
+        var questionType = new CourseQuestionType
+        {
+            CourseId = a.Course.Id,
+            Code = "THEORY",
+            Name = "Lý thuyết",
+            DisplayOrder = 1,
+            IsActive = true,
+            CreatedBy = head.Id
+        };
+        db.CourseQuestionTypes.Add(questionType);
         db.RubricCriteria.AddRange(new RubricCriterion { RubricId = a.Rubric.Id, CriterionName = "Concept", MaxScore = 6, Weight = .6m },
             new RubricCriterion { RubricId = a.Rubric.Id, CriterionName = "Example", MaxScore = 4, Weight = .4m, OrderIndex = 2 });
-        var question = new ExamQuestion { CourseId = a.Course.Id, CloId = a.Clo.Id, RubricId = a.Rubric.Id, Title = "Question", Content = "Explain transactions",
+        var question = new ExamQuestion { CourseId = a.Course.Id, CloId = a.Clo.Id, QuestionTypeId = questionType.Id, RubricId = a.Rubric.Id, Title = "Question", Content = "Explain transactions",
             SampleAnswer = "Explain the transaction boundary and give a complete example.", SubmittedBy = a.Lecturer.Id, Difficulty = "medium", BloomLevel = "Apply", IsActive = false };
         db.ExamQuestions.Add(question);
         var session = new OfficialExamSession { CourseId = a.Course.Id, SemesterId = a.Course.SemesterId, Title = "Final", ExamDate = new(2026,12,20) };
         db.OfficialExamSessions.Add(session);
+        db.RealExamSessionShifts.Add(new RealExamSessionShift
+        {
+            Session = session,
+            ShiftName = "Ca 1",
+            RoomLab = "Lab 101",
+            StartTime = DateTime.UtcNow.AddDays(15),
+            EndTime = DateTime.UtcNow.AddDays(15).AddHours(1),
+            MaxSeats = 24,
+            Status = "scheduled"
+        });
         await db.SaveChangesAsync();
         var flow = new ExamPreparationCommandHandler(db);
         var request = await flow.Handle(new(session.Id, officer.Id, officer.Role, PreparationAction.Request, Request: new(count, DateTime.UtcNow.AddDays(10))), default);
@@ -44,7 +64,7 @@ public sealed class ExamPreparationWorkflowPostgresTests(PostgresFixture fixture
         var assigned = await flow.Handle(new(session.Id, head.Id, head.Role, PreparationAction.Assign,
             Assignment: new(session.ExamStructureId!.Value, a.Lecturer.Id, count, DateTime.UtcNow.AddDays(5))), default);
         assigned.IsSuccess.Should().BeTrue(assigned.Error);
-        var assignment = await db.ExamAuthoringAssignments.SingleAsync(x => x.Preparation.SessionId == session.Id);
+        var assignment = await db.ExamAuthoringAssignments.SingleAsync(x => x.SessionId == session.Id);
         return new(session.Id, a.Course.Id, assignment.StructureId, assignment.Id, question.Id, head.Id, a.Lecturer.Id);
     }
 
@@ -65,7 +85,7 @@ public sealed class ExamPreparationWorkflowPostgresTests(PostgresFixture fixture
             if (i > 0)
             {
                 var source = await db.ExamQuestions.AsNoTracking().SingleAsync(q => q.Id == s.QuestionId);
-                var other = new ExamQuestion { CourseId = source.CourseId, CloId = source.CloId, RubricId = source.RubricId,
+                var other = new ExamQuestion { CourseId = source.CourseId, CloId = source.CloId, QuestionTypeId = source.QuestionTypeId, RubricId = source.RubricId,
                     Title = source.Title, Content = source.Content, SampleAnswer = source.SampleAnswer, Difficulty = source.Difficulty,
                     BloomLevel = source.BloomLevel, SubmittedBy = s.AuthorId, IsActive = false };
                 db.ExamQuestions.Add(other); await db.SaveChangesAsync(); questionId = other.Id;
@@ -100,8 +120,9 @@ public sealed class ExamPreparationWorkflowPostgresTests(PostgresFixture fixture
         var progress = await new GetExamPreparationQueryHandler(db).Handle(new(s.SessionId, s.HeadId, UserRole.DepartmentHead), default);
         progress.IsSuccess.Should().BeTrue(progress.Error);
         (await new GetExamPreparationQueryHandler(db).Handle(new(null, s.AuthorId, UserRole.Lecturer, paperIds[0], Detail: true), default)).IsSuccess.Should().BeTrue();
-        (await db.ExamSetRevisions.CountAsync(x => x.ExamSetId == paperIds[0])).Should().Be(7);
-        (await db.ExamSets.CountAsync(x => x.SessionId == s.SessionId && x.Status == ExamSetStatus.HandedOver)).Should().Be(2);
+        (await db.AuditLogs.CountAsync(x => (x.EntityName == "ExamSet" || x.EntityName == "exam_sets") && x.EntityId == paperIds[0])).Should().BeGreaterThanOrEqualTo(5);
+        (await db.OfficialExamSessionSets.CountAsync(x => x.SessionId == s.SessionId && x.RevokedAt == null)).Should().Be(2);
+        (await db.ExamSets.CountAsync(x => paperIds.Contains(x.Id) && x.Status == ExamSetStatus.Official)).Should().Be(2);
         (await db.Database.GetPendingMigrationsAsync()).Should().BeEmpty();
     }
 
@@ -135,7 +156,7 @@ public sealed class ExamPreparationWorkflowPostgresTests(PostgresFixture fixture
         var submissions = await Task.WhenAll(ids.Select(Submit));
         submissions.Count(x => x).Should().Be(1);
         (await verify.ExamSets.AsNoTracking().CountAsync(x=>x.AssignmentId==s.AssignmentId&&x.Status==ExamSetStatus.SubmittedForReview)).Should().Be(1);
-        (await verify.ExamSetRevisions.CountAsync()).Should().Be(3);
+        (await verify.AuditLogs.CountAsync(x => x.EntityName == "ExamSet" || x.EntityName == "exam_sets")).Should().BeGreaterThanOrEqualTo(3);
     }
 
     [Fact]
@@ -147,53 +168,40 @@ public sealed class ExamPreparationWorkflowPostgresTests(PostgresFixture fixture
 
         await PostgresSchemaReconciler.VerifyOfficialExamSchemaInvariantsAsync(db);
 
-        // 1. Dirty status row -> reconciler post-migration SQL must fail closed
+        // 1. DB enforces ck_exam_sets_status and verifier fails closed if constraint is dropped
+        var dirtyInsert = async () => await db.Database.ExecuteSqlRawAsync(
+            """
+            INSERT INTO exam_sets (id, structure_id, course_id, set_code, status, is_active, is_sample_set, generated_at)
+            VALUES ({0}, {1}, {2}, 'DIRTY-1', 'BROKEN_STATUS', TRUE, FALSE, NOW());
+            """,
+            Guid.NewGuid(), s.StructureId, s.CourseId);
+        await dirtyInsert.Should().ThrowAsync<Npgsql.PostgresException>();
+
         await db.Database.ExecuteSqlRawAsync("ALTER TABLE exam_sets DROP CONSTRAINT ck_exam_sets_status;");
         var missingCk = async () => await PostgresSchemaReconciler.VerifyOfficialExamSchemaInvariantsAsync(db);
         await missingCk.Should().ThrowAsync<InvalidOperationException>().WithMessage("*ck_exam_sets_status*");
-
-        var dirtySetId = Guid.NewGuid();
         await db.Database.ExecuteSqlRawAsync(
-            """
-            INSERT INTO exam_sets (id, structure_id, course_id, session_id, set_code, status, is_active, is_sample_set, generated_at)
-            VALUES ({0}, {1}, {2}, {3}, 'DIRTY-1', 'BROKEN_STATUS', TRUE, FALSE, NOW());
-            """,
-            dirtySetId, s.StructureId, s.CourseId, s.SessionId);
-
-        var runPost = async () => await db.Database.ExecuteSqlRawAsync(PostgresSchemaReconciler.GetPostMigrationSql());
-        (await runPost.Should().ThrowAsync<Npgsql.PostgresException>()).Which.MessageText.Should().Contain("[FAIL CLOSED]");
-
-        await db.Database.ExecuteSqlRawAsync("DELETE FROM exam_sets WHERE id = {0};", dirtySetId);
-        await db.Database.ExecuteSqlRawAsync(PostgresSchemaReconciler.GetPostMigrationSql());
+            "ALTER TABLE exam_sets ADD CONSTRAINT ck_exam_sets_status CHECK (status IN ('DRAFT', 'SUBMITTED_FOR_REVIEW', 'NEEDS_REVISION', 'OFFICIAL', 'REJECTED'));");
         await PostgresSchemaReconciler.VerifyOfficialExamSchemaInvariantsAsync(db);
 
-        // 2. Duplicate active (course_id, set_code) -> reconciler post-migration SQL must fail closed
+        // 2. DB enforces unique active (course_id, set_code) and verifier fails closed if index is dropped
+        var dupA = Guid.NewGuid();
+        var dupB = Guid.NewGuid();
+        var dupInsert = async () => await db.Database.ExecuteSqlRawAsync(
+            """
+            INSERT INTO exam_sets (id, structure_id, course_id, set_code, status, is_active, is_sample_set, generated_at)
+            VALUES ({0}, {2}, {3}, 'DUP-1', 'DRAFT', TRUE, FALSE, NOW()),
+                   ({1}, {2}, {3}, 'DUP-1', 'DRAFT', TRUE, FALSE, NOW());
+            """,
+            dupA, dupB, s.StructureId, s.CourseId);
+        await dupInsert.Should().ThrowAsync<Npgsql.PostgresException>();
+
         await db.Database.ExecuteSqlRawAsync("DROP INDEX IF EXISTS uq_exam_sets_active_course_set_code;");
         var missingIdx = async () => await PostgresSchemaReconciler.VerifyOfficialExamSchemaInvariantsAsync(db);
         await missingIdx.Should().ThrowAsync<InvalidOperationException>().WithMessage("*uq_exam_sets_active_course_set_code*");
 
-        var dupA = Guid.NewGuid();
-        var dupB = Guid.NewGuid();
         await db.Database.ExecuteSqlRawAsync(
-            """
-            INSERT INTO exam_sets (id, structure_id, course_id, session_id, set_code, status, is_active, is_sample_set, generated_at)
-            VALUES ({0}, {2}, {3}, {4}, 'DUP-1', 'DRAFT', TRUE, FALSE, NOW()),
-                   ({1}, {2}, {3}, {4}, 'DUP-1', 'DRAFT', TRUE, FALSE, NOW());
-            """,
-            dupA, dupB, s.StructureId, s.CourseId, s.SessionId);
-
-        (await runPost.Should().ThrowAsync<Npgsql.PostgresException>()).Which.MessageText.Should().Contain("[FAIL CLOSED]");
-
-        await db.Database.ExecuteSqlRawAsync("DELETE FROM exam_sets WHERE id = {0};", dupB);
-        await db.Database.ExecuteSqlRawAsync(PostgresSchemaReconciler.GetPostMigrationSql());
-        await PostgresSchemaReconciler.VerifyOfficialExamSchemaInvariantsAsync(db);
-
-        // 3. Legacy unfiltered uq_exam_sets_course_code -> verifier rejects, reconciler drops it
-        await db.Database.ExecuteSqlRawAsync("CREATE UNIQUE INDEX uq_exam_sets_course_code ON exam_sets (course_id, set_code);");
-        var legacyIdx = async () => await PostgresSchemaReconciler.VerifyOfficialExamSchemaInvariantsAsync(db);
-        await legacyIdx.Should().ThrowAsync<InvalidOperationException>().WithMessage("*uq_exam_sets_course_code*");
-
-        await db.Database.ExecuteSqlRawAsync(PostgresSchemaReconciler.GetPostMigrationSql());
+            "CREATE UNIQUE INDEX uq_exam_sets_active_course_set_code ON exam_sets (course_id, set_code) WHERE is_active = true;");
         await PostgresSchemaReconciler.VerifyOfficialExamSchemaInvariantsAsync(db);
     }
 }

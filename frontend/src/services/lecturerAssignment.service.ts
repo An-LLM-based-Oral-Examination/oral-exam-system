@@ -22,13 +22,14 @@ export const lecturerAssignmentService = {
   },
   async search(
     offeringId: string,
-    search: string,
+    search = '',
     signal?: AbortSignal,
   ): Promise<LecturerDirectoryItem[]> {
+    const trimmed = search.trim()
     const { data } = await apiClient.get<LecturerDirectoryItem[]>(
       `/course-offerings/${offeringId}/lecturer-directory`,
       {
-        params: { search },
+        params: trimmed ? { search: trimmed } : undefined,
         signal,
       },
     )

@@ -42,7 +42,7 @@ public sealed class P0HardeningMf04LockByodAndAppealsTests
 {
     private const string LaptopA = "DESKTOP-KIOSK-P0A-LAPTOP-0001";
     private const string LaptopB = "DESKTOP-KIOSK-P0A-LAPTOP-0002";
-    private static readonly DateTime InsideShift = new(2026, 11, 24, 8, 30, 0, DateTimeKind.Utc);
+    private static readonly DateTime InsideShift = DateTime.UtcNow;
 
     private static OralExamDbContext CreateDbContext(string? dbName = null, bool withLockInterceptor = false)
     {
@@ -145,7 +145,7 @@ public sealed class P0HardeningMf04LockByodAndAppealsTests
             CourseId = course.Id,
             StructureId = structure.Id,
             SetCode = "SET-P0A-01",
-            Status = ExamSetStatus.HandedOver,
+            Status = ExamSetStatus.Official,
             IsActive = true
         };
         var set2 = new ExamSet
@@ -154,7 +154,7 @@ public sealed class P0HardeningMf04LockByodAndAppealsTests
             CourseId = course.Id,
             StructureId = structure.Id,
             SetCode = "SET-P0A-02",
-            Status = ExamSetStatus.HandedOver,
+            Status = ExamSetStatus.Official,
             IsActive = true
         };
         var session = new OfficialExamSession
@@ -165,12 +165,33 @@ public sealed class P0HardeningMf04LockByodAndAppealsTests
             ExamStructureId = structure.Id,
             ExamAttemptType = OfficialExamAttemptType.FinalExam,
             Title = "FE SWD392 P0A",
-            ExamDate = new DateOnly(2026, 11, 24),
-            ExamInputMode = ExamInputMode.VoiceWithTranscriptEdit,
-            HasFollowUp = true,
-            MaxFollowUpQuestions = 2,
+            ExamDate = DateOnly.FromDateTime(InsideShift),
             Status = "in_progress",
             CreatedBy = officer.Id
+        };
+        var sessionSet1 = new OfficialExamSessionSet
+        {
+            Id = Guid.NewGuid(),
+            SessionId = session.Id,
+            SemesterId = semester.Id,
+            CourseId = course.Id,
+            ExamSetId = set1.Id,
+            StructureId = structure.Id,
+            SourceType = SessionSetSourceType.FromBank,
+            HandedOverBy = officer.Id,
+            HandedOverAt = DateTime.UtcNow.AddDays(-1)
+        };
+        var sessionSet2 = new OfficialExamSessionSet
+        {
+            Id = Guid.NewGuid(),
+            SessionId = session.Id,
+            SemesterId = semester.Id,
+            CourseId = course.Id,
+            ExamSetId = set2.Id,
+            StructureId = structure.Id,
+            SourceType = SessionSetSourceType.FromBank,
+            HandedOverBy = officer.Id,
+            HandedOverAt = DateTime.UtcNow.AddDays(-1)
         };
         var shift = new RealExamSessionShift
         {
@@ -191,7 +212,7 @@ public sealed class P0HardeningMf04LockByodAndAppealsTests
             Id = Guid.NewGuid(),
             ShiftId = shift.Id,
             StudentId = student1.Id,
-            ExamSetId = set1.Id,
+            SessionSetId = sessionSet1.Id,
             SeatNumber = 1,
             Status = ExamTicketStatus.Scheduled
         };
@@ -200,7 +221,7 @@ public sealed class P0HardeningMf04LockByodAndAppealsTests
             Id = Guid.NewGuid(),
             ShiftId = shift.Id,
             StudentId = student2.Id,
-            ExamSetId = set2.Id,
+            SessionSetId = sessionSet2.Id,
             SeatNumber = 2,
             Status = ExamTicketStatus.Scheduled
         };
@@ -213,6 +234,7 @@ public sealed class P0HardeningMf04LockByodAndAppealsTests
         context.RubricCriteria.Add(criterion);
         context.ExamQuestions.AddRange(q1, q2);
         context.ExamSets.AddRange(set1, set2);
+        context.OfficialExamSessionSets.AddRange(sessionSet1, sessionSet2);
         context.ExamSetQuestions.AddRange(
             new ExamSetQuestion { Id = Guid.NewGuid(), ExamSetId = set1.Id, ExamQuestionId = q1.Id, OrderIndex = 1 },
             new ExamSetQuestion { Id = Guid.NewGuid(), ExamSetId = set1.Id, ExamQuestionId = q2.Id, OrderIndex = 2 },
@@ -1159,9 +1181,8 @@ public sealed class P0HardeningMf04LockByodAndAppealsTests
         allowedRoles.Should().NotContain(UserRole.Proctor);
         allowedRoles.Should().Contain(UserRole.Student);
 
-        var legacyControllerAuth = typeof(OfficialExamCheckInController).GetCustomAttribute<AuthorizeAttribute>(inherit: false);
-        legacyControllerAuth.Should().NotBeNull();
-        legacyControllerAuth!.Roles!.Split(',', StringSplitOptions.TrimEntries).Should().NotContain(UserRole.Proctor);
+        typeof(OfficialExamsController).Assembly.GetTypes()
+            .Should().NotContain(t => t.Name == "OfficialExamCheckInController");
 
         await using var context = CreateDbContext();
         var (_, _, proctor, _, _, _, _, _, _, _, ticket1, _) = await SeedStandardShiftAsync(context);
@@ -1177,7 +1198,7 @@ public sealed class P0HardeningMf04LockByodAndAppealsTests
             .Status.Should().Be(ExamTicketStatus.Scheduled);
     }
 
-    [Fact(DisplayName = "P0-04B: Proctor ghi log WINDOW_BLUR > 3 lần tuyệt đối KHÔNG tự động khóa vé LOCKED (chỉ Kiosk student mới kích hoạt auto-lock)")]
+    [Fact(DisplayName = "P0-04B: Proctor bị chặn ghi WINDOW_BLUR (chỉ Kiosk SV mới gửi), không làm nhiễm bộ đếm khóa tự động và không tự khóa vé")]
     public async Task P0_04_ProctorLoggingWindowBlurOverThreshold_NeverAutoLocksTicket()
     {
         await using var context = CreateDbContext();
@@ -1189,6 +1210,22 @@ public sealed class P0HardeningMf04LockByodAndAppealsTests
         var sessionToken = checkIn.Value.ActiveSessionToken!;
 
         var handler = new LogAntiCheatEventCommandHandler(context);
+        // 1. Proctor không được phép bơm WINDOW_BLUR qua LogAntiCheatEvent -> bị từ chối FORBIDDEN và 0 bản ghi được chèn
+        var proctorBlur = await handler.Handle(
+            new LogAntiCheatEventCommand(
+                proctor.Id,
+                ticket1.Id,
+                shift.Id,
+                student1.Id,
+                AntiCheatEventType.WindowBlur,
+                AntiCheatSeverity.High,
+                "Proctor attempted to record WINDOW_BLUR",
+                "proctor-blur-1"),
+            CancellationToken.None);
+        proctorBlur.IsSuccess.Should().BeFalse();
+        proctorBlur.Error.Should().StartWith("FORBIDDEN:");
+
+        // 2. Proctor ghi nhận vi phạm giám sát phòng thi hợp lệ (TAB_SWITCH) > 3 lần vẫn KHÔNG tự khóa vé và KHÔNG cộng vào bộ đếm WINDOW_BLUR
         for (var i = 1; i <= 4; i++)
         {
             var proctorLog = await handler.Handle(
@@ -1197,10 +1234,10 @@ public sealed class P0HardeningMf04LockByodAndAppealsTests
                     ticket1.Id,
                     shift.Id,
                     student1.Id,
-                    AntiCheatEventType.WindowBlur,
+                    AntiCheatEventType.TabSwitch,
                     AntiCheatSeverity.High,
-                    $"Proctor recorded blur #{i}",
-                    $"proctor-blur-{i}"),
+                    $"Proctor recorded tab switch #{i}",
+                    $"proctor-tab-{i}"),
                 CancellationToken.None);
 
             proctorLog.IsSuccess.Should().BeTrue();
@@ -1212,7 +1249,27 @@ public sealed class P0HardeningMf04LockByodAndAppealsTests
         ticketAfterProctor.Status.Should().Be(ExamTicketStatus.InProgress);
         (await context.AuditLogs.AnyAsync(a => a.Action == "TICKET_AUTO_LOCKED_BLUR_VIOLATION")).Should().BeFalse();
 
-        // Student Kiosk reporting WINDOW_BLUR (> 3) still triggers server-authoritative auto-lock
+        // 3. Bộ đếm WINDOW_BLUR của sinh viên vẫn sạch (0): cần đủ 4 lần WINDOW_BLUR từ Kiosk SV mới kích hoạt khóa tự động
+        for (var i = 1; i <= 3; i++)
+        {
+            var studentEarlyBlur = await handler.Handle(
+                new LogAntiCheatEventCommand(
+                    student1.Id,
+                    ticket1.Id,
+                    shift.Id,
+                    student1.Id,
+                    AntiCheatEventType.WindowBlur,
+                    AntiCheatSeverity.Medium,
+                    $"Student kiosk blur #{i}",
+                    $"student-blur-{i}",
+                    LaptopA,
+                    sessionToken),
+                CancellationToken.None);
+            studentEarlyBlur.IsSuccess.Should().BeTrue();
+            studentEarlyBlur.Value.ViolationCount.Should().Be(i);
+            studentEarlyBlur.Value.IsLocked.Should().BeFalse();
+        }
+
         var studentBlur = await handler.Handle(
             new LogAntiCheatEventCommand(
                 student1.Id,
@@ -1221,8 +1278,8 @@ public sealed class P0HardeningMf04LockByodAndAppealsTests
                 student1.Id,
                 AntiCheatEventType.WindowBlur,
                 AntiCheatSeverity.High,
-                "Student kiosk blur #5",
-                "student-blur-5",
+                "Student kiosk blur #4",
+                "student-blur-4",
                 LaptopA,
                 sessionToken),
             CancellationToken.None);
@@ -1239,37 +1296,59 @@ public sealed class P0HardeningMf04LockByodAndAppealsTests
         await using var context = CreateDbContext();
         var (officer, _, _, _, _, course, session, shift, _, _, ticket1, ticket2) = await SeedStandardShiftAsync(context);
 
-        // Clear existing sets & ticket ExamSetIds; seed 1 sample HANDED_OVER set + 1 real HANDED_OVER set for 2 tickets
-        ticket1.ExamSetId = null;
-        ticket2.ExamSetId = null;
-        var existingSets = await context.ExamSets.ToListAsync();
-        context.ExamSets.RemoveRange(existingSets);
+        // Clear existing session sets & ticket SessionSetIds (keep existing ExamSets intact per ExamPaperProtection);
+        // seed 1 sample handed-over set + 1 real handed-over set for 2 tickets
+        ticket1.SessionSetId = null;
+        ticket2.SessionSetId = null;
+        var existingSessionSets = await context.OfficialExamSessionSets.ToListAsync();
+        context.OfficialExamSessionSets.RemoveRange(existingSessionSets);
 
         var sampleSet = new ExamSet
         {
             Id = Guid.NewGuid(),
             CourseId = course.Id,
             StructureId = session.ExamStructureId!.Value,
-            SessionId = session.Id,
             SetCode = "SAMPLE-HANDED-01",
-            Status = ExamSetStatus.HandedOver,
+            Status = ExamSetStatus.Official,
             IsSampleSet = true,
-            IsActive = true,
-            HandedOverAt = DateTime.UtcNow.AddDays(-2)
+            IsActive = true
         };
         var realSet1 = new ExamSet
         {
             Id = Guid.NewGuid(),
             CourseId = course.Id,
             StructureId = session.ExamStructureId!.Value,
-            SessionId = session.Id,
             SetCode = "REAL-HANDED-01",
-            Status = ExamSetStatus.HandedOver,
+            Status = ExamSetStatus.Official,
             IsSampleSet = false,
-            IsActive = true,
-            HandedOverAt = DateTime.UtcNow.AddDays(-1)
+            IsActive = true
         };
         context.ExamSets.AddRange(sampleSet, realSet1);
+        context.OfficialExamSessionSets.AddRange(
+            new OfficialExamSessionSet
+            {
+                Id = Guid.NewGuid(),
+                SessionId = session.Id,
+                SemesterId = session.SemesterId,
+                CourseId = course.Id,
+                ExamSetId = sampleSet.Id,
+                StructureId = session.ExamStructureId!.Value,
+                SourceType = SessionSetSourceType.FromBank,
+                HandedOverBy = officer.Id,
+                HandedOverAt = DateTime.UtcNow.AddDays(-2)
+            },
+            new OfficialExamSessionSet
+            {
+                Id = Guid.NewGuid(),
+                SessionId = session.Id,
+                SemesterId = session.SemesterId,
+                CourseId = course.Id,
+                ExamSetId = realSet1.Id,
+                StructureId = session.ExamStructureId!.Value,
+                SourceType = SessionSetSourceType.FromBank,
+                HandedOverBy = officer.Id,
+                HandedOverAt = DateTime.UtcNow.AddDays(-1)
+            });
         await context.SaveChangesAsync();
 
         var handler = new DistributeShiftTicketsCommandHandler(context);
@@ -1281,20 +1360,30 @@ public sealed class P0HardeningMf04LockByodAndAppealsTests
         insufficient.Error.Should().StartWith("UNPROCESSABLE:");
         insufficient.Error.Should().Contain("chỉ có 1 bộ đề khả dụng");
 
-        // Adding a second real HANDED_OVER set succeeds and never assigns sampleSet
+        // Adding a second real handed-over set succeeds and never assigns sampleSet
         var realSet2 = new ExamSet
         {
             Id = Guid.NewGuid(),
             CourseId = course.Id,
             StructureId = session.ExamStructureId!.Value,
-            SessionId = session.Id,
             SetCode = "REAL-HANDED-02",
-            Status = ExamSetStatus.HandedOver,
+            Status = ExamSetStatus.Official,
             IsSampleSet = false,
-            IsActive = true,
-            HandedOverAt = DateTime.UtcNow
+            IsActive = true
         };
         context.ExamSets.Add(realSet2);
+        context.OfficialExamSessionSets.Add(new OfficialExamSessionSet
+        {
+            Id = Guid.NewGuid(),
+            SessionId = session.Id,
+            SemesterId = session.SemesterId,
+            CourseId = course.Id,
+            ExamSetId = realSet2.Id,
+            StructureId = session.ExamStructureId!.Value,
+            SourceType = SessionSetSourceType.FromBank,
+            HandedOverBy = officer.Id,
+            HandedOverAt = DateTime.UtcNow
+        });
         await context.SaveChangesAsync();
 
         var ok = await handler.Handle(
@@ -1691,16 +1780,75 @@ public sealed class P0HardeningMf04LockByodAndAppealsTests
         var db = seedScope.ServiceProvider.GetRequiredService<OralExamDbContext>();
 
         var student = CreateUser(UserRole.Student, "batch-sv", "SE181099");
-        var course = new Course { Id = Guid.NewGuid(), Code = "SWD392", Name = "Architecture", Credits = 3, IsActive = true };
-        var session = new OfficialExamSession
+        var semester = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = new DateOnly(2026, 12, 31), IsActive = true };
+        var course = new Course { Id = Guid.NewGuid(), Code = "SWD392", Name = "Architecture", Credits = 3, SemesterId = semester.Id, IsActive = true };
+        var questionType = new CourseQuestionType
         {
             Id = Guid.NewGuid(),
             CourseId = course.Id,
-            Title = "Batch Master Audio Exam",
-            ExamDate = new DateOnly(2026, 11, 24),
-            ExamInputMode = examInputMode,
+            Code = "ORAL_STD",
+            Name = "Vấn đáp chuẩn",
+            DisplayOrder = 1,
+            IsActive = true
+        };
+        var structure = new ExamStructure
+        {
+            Id = Guid.NewGuid(),
+            CourseId = course.Id,
+            Name = "Batch Struct",
+            StructureKind = ExamStructureKind.Official,
+            TotalQuestions = 2,
+            DurationMinutes = 30,
+            IsActive = true
+        };
+        var section = new ExamStructureSection
+        {
+            Id = Guid.NewGuid(),
+            StructureId = structure.Id,
+            OrderIndex = 1,
+            Title = "Phần 1",
+            DurationMinutes = 30
+        };
+        var slot1 = new ExamStructureSlot
+        {
+            Id = Guid.NewGuid(),
+            SectionId = section.Id,
+            StructureId = structure.Id,
+            SlotOrderInSection = 1,
+            GlobalOrderIndex = 1,
+            QuestionTypeId = questionType.Id,
+            Difficulty = QuestionDifficulty.Medium,
+            BloomLevel = BloomLevel.Understand,
+            MaxPoints = 5.00m,
+            InputMode = examInputMode,
+            TranscriptBufferSeconds = examInputMode == ExamInputMode.VoiceOnly ? null : 60,
             HasFollowUp = false,
-            MaxFollowUpQuestions = 2
+            MaxFollowUpQuestions = 0
+        };
+        var slot2 = new ExamStructureSlot
+        {
+            Id = Guid.NewGuid(),
+            SectionId = section.Id,
+            StructureId = structure.Id,
+            SlotOrderInSection = 2,
+            GlobalOrderIndex = 2,
+            QuestionTypeId = questionType.Id,
+            Difficulty = QuestionDifficulty.Medium,
+            BloomLevel = BloomLevel.Understand,
+            MaxPoints = 5.00m,
+            InputMode = examInputMode,
+            TranscriptBufferSeconds = examInputMode == ExamInputMode.VoiceOnly ? null : 60,
+            HasFollowUp = false,
+            MaxFollowUpQuestions = 0
+        };
+        var session = new OfficialExamSession
+        {
+            Id = Guid.NewGuid(),
+            SemesterId = semester.Id,
+            CourseId = course.Id,
+            ExamStructureId = structure.Id,
+            Title = "Batch Master Audio Exam",
+            ExamDate = new DateOnly(2026, 11, 24)
         };
         var shift = new RealExamSessionShift
         {
@@ -1714,14 +1862,36 @@ public sealed class P0HardeningMf04LockByodAndAppealsTests
         };
         var rubric = new Rubric { Id = Guid.NewGuid(), CourseId = course.Id, Name = "Rubric", TotalMaxScore = 10m };
         var criterion = new RubricCriterion { Id = Guid.NewGuid(), RubricId = rubric.Id, CriterionName = "Depth", MaxScore = 10m, Weight = 1m, OrderIndex = 1 };
-        var q1 = new ExamQuestion { Id = Guid.NewGuid(), CourseId = course.Id, RubricId = rubric.Id, Title = "Q1", Content = "Explain Clean Architecture", SampleAnswer = new string('a', 60), ApprovalStatus = "APPROVED", IsActive = true };
-        var q2 = new ExamQuestion { Id = Guid.NewGuid(), CourseId = course.Id, RubricId = rubric.Id, Title = "Q2", Content = "Explain CQRS", SampleAnswer = new string('b', 60), ApprovalStatus = "APPROVED", IsActive = true };
+        var q1 = new ExamQuestion { Id = Guid.NewGuid(), CourseId = course.Id, QuestionTypeId = questionType.Id, RubricId = rubric.Id, Title = "Q1", Content = "Explain Clean Architecture", SampleAnswer = new string('a', 60), ApprovalStatus = "APPROVED", IsActive = true };
+        var q2 = new ExamQuestion { Id = Guid.NewGuid(), CourseId = course.Id, QuestionTypeId = questionType.Id, RubricId = rubric.Id, Title = "Q2", Content = "Explain CQRS", SampleAnswer = new string('b', 60), ApprovalStatus = "APPROVED", IsActive = true };
+        var examSet = new ExamSet
+        {
+            Id = Guid.NewGuid(),
+            CourseId = course.Id,
+            StructureId = structure.Id,
+            SetCode = "SET-BATCH-01",
+            Status = ExamSetStatus.Official,
+            IsActive = true
+        };
+        var sessionSet = new OfficialExamSessionSet
+        {
+            Id = Guid.NewGuid(),
+            SessionId = session.Id,
+            SemesterId = semester.Id,
+            CourseId = course.Id,
+            ExamSetId = examSet.Id,
+            StructureId = structure.Id,
+            SourceType = SessionSetSourceType.FromBank,
+            HandedOverBy = student.Id,
+            HandedOverAt = DateTime.UtcNow.AddMinutes(-30)
+        };
 
         var ticket = new StudentExamTicket
         {
             Id = Guid.NewGuid(),
             ShiftId = shift.Id,
             StudentId = student.Id,
+            SessionSetId = sessionSet.Id,
             SeatNumber = 1,
             Status = ExamTicketStatus.Submitted,
             AudioObjectKey = masterAudioKey,
@@ -1762,12 +1932,22 @@ public sealed class P0HardeningMf04LockByodAndAppealsTests
         var job2 = new GradingJob { Id = Guid.NewGuid(), SubmissionId = sub2.Id, Status = "pending", CreatedAt = DateTime.UtcNow, UpdatedAt = DateTime.UtcNow };
 
         db.Users.Add(student);
+        db.Semesters.Add(semester);
         db.Courses.Add(course);
+        db.CourseQuestionTypes.Add(questionType);
+        db.ExamStructures.Add(structure);
+        db.ExamStructureSections.Add(section);
+        db.ExamStructureSlots.AddRange(slot1, slot2);
         db.OfficialExamSessions.Add(session);
         db.RealExamSessionShifts.Add(shift);
         db.Rubrics.Add(rubric);
         db.RubricCriteria.Add(criterion);
         db.ExamQuestions.AddRange(q1, q2);
+        db.ExamSets.Add(examSet);
+        db.OfficialExamSessionSets.Add(sessionSet);
+        db.ExamSetQuestions.AddRange(
+            new ExamSetQuestion { Id = Guid.NewGuid(), ExamSetId = examSet.Id, ExamQuestionId = q1.Id, StructureSlotId = slot1.Id, OrderIndex = 1 },
+            new ExamSetQuestion { Id = Guid.NewGuid(), ExamSetId = examSet.Id, ExamQuestionId = q2.Id, StructureSlotId = slot2.Id, OrderIndex = 2 });
         db.StudentExamTickets.Add(ticket);
         db.ExamQuestionSubmissions.AddRange(sub1, sub2);
         db.GradingJobs.AddRange(job1, job2);
@@ -1787,6 +1967,7 @@ public sealed class P0HardeningMf04LockByodAndAppealsTests
         public DbSet<Course> Courses => inner.Courses;
         public DbSet<CourseOffering> CourseOfferings => inner.CourseOfferings;
         public DbSet<CourseClo> CourseClos => inner.CourseClos;
+        public DbSet<CourseQuestionType> CourseQuestionTypes => inner.CourseQuestionTypes;
         public DbSet<QuestionReviewRequest> QuestionReviewRequests => inner.QuestionReviewRequests;
         public DbSet<QuestionReviewRequestItem> QuestionReviewRequestItems => inner.QuestionReviewRequestItems;
         public DbSet<CourseLecturer> CourseLecturers => inner.CourseLecturers;
@@ -1796,24 +1977,27 @@ public sealed class P0HardeningMf04LockByodAndAppealsTests
         public DbSet<RubricCriterion> RubricCriteria => inner.RubricCriteria;
         public DbSet<PracticeQuestion> PracticeQuestions => inner.PracticeQuestions;
         public DbSet<ExamQuestion> ExamQuestions => inner.ExamQuestions;
+        public DbSet<ExamQuestionItem> ExamQuestionItems => inner.ExamQuestionItems;
         public DbSet<PracticeSession> PracticeSessions => inner.PracticeSessions;
         public DbSet<PracticeAnswer> PracticeAnswers => inner.PracticeAnswers;
         public DbSet<AiEvaluation> AiEvaluations => inner.AiEvaluations;
         public DbSet<AiEvaluationDetail> AiEvaluationDetails => inner.AiEvaluationDetails;
         public DbSet<ExamStructure> ExamStructures => inner.ExamStructures;
+        public DbSet<ExamStructureSection> ExamStructureSections => inner.ExamStructureSections;
+        public DbSet<ExamStructureSlot> ExamStructureSlots => inner.ExamStructureSlots;
         public DbSet<ExamSet> ExamSets => inner.ExamSets;
-        public DbSet<ExamPreparation> ExamPreparations => inner.ExamPreparations;
         public DbSet<ExamAuthoringAssignment> ExamAuthoringAssignments => inner.ExamAuthoringAssignments;
-        public DbSet<ExamStructureClo> ExamStructureClos => inner.ExamStructureClos;
-        public DbSet<ExamSetRevision> ExamSetRevisions => inner.ExamSetRevisions;
         public DbSet<ExamSetQuestion> ExamSetQuestions => inner.ExamSetQuestions;
         public DbSet<MockExamQuota> MockExamQuotas => inner.MockExamQuotas;
         public DbSet<MockExamSession> MockExamSessions => inner.MockExamSessions;
         public DbSet<MockExamAnswer> MockExamAnswers => inner.MockExamAnswers;
         public DbSet<OfficialExamSession> OfficialExamSessions => inner.OfficialExamSessions;
+        public DbSet<OfficialExamSessionSet> OfficialExamSessionSets => inner.OfficialExamSessionSets;
         public DbSet<OfficialExamCandidate> OfficialExamCandidates => inner.OfficialExamCandidates;
         public DbSet<RealExamSessionShift> RealExamSessionShifts => inner.RealExamSessionShifts;
         public DbSet<StudentExamTicket> StudentExamTickets => inner.StudentExamTickets;
+        public DbSet<TicketSectionState> TicketSectionStates => inner.TicketSectionStates;
+        public DbSet<TicketSlotState> TicketSlotStates => inner.TicketSlotStates;
         public DbSet<ExamQuestionSubmission> ExamQuestionSubmissions => inner.ExamQuestionSubmissions;
         public DbSet<ExamAntiCheatLog> ExamAntiCheatLogs => inner.ExamAntiCheatLogs;
         public DbSet<LecturerAudit> LecturerAudits => inner.LecturerAudits;
@@ -1894,5 +2078,11 @@ public sealed class P0HardeningMf04LockByodAndAppealsTests
 
         public Task<IRefreshTokenLockScope> BeginRefreshTokenLockScopeAsync(string tokenHash, CancellationToken cancellationToken = default) =>
             inner.BeginRefreshTokenLockScopeAsync(tokenHash, cancellationToken);
+
+        public Task<T> ExecuteCourseBlueprintLockAsync<T>(Guid courseId, Func<CancellationToken, Task<T>> action, CancellationToken cancellationToken = default) =>
+            inner.ExecuteCourseBlueprintLockAsync(courseId, action, cancellationToken);
+
+        public Task<T> ExecuteCourseSemesterHandoverLockAsync<T>(Guid courseId, Guid semesterId, Func<CancellationToken, Task<T>> action, CancellationToken cancellationToken = default) =>
+            inner.ExecuteCourseSemesterHandoverLockAsync(courseId, semesterId, action, cancellationToken);
     }
 }

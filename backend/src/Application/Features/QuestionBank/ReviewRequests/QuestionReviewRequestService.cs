@@ -1,6 +1,8 @@
+using System.Globalization;
 using Microsoft.EntityFrameworkCore;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
+using OralExamination.Application.Features.Notifications;
 using OralExamination.Application.Features.QuestionBank.Commands.ReviewQuestionDecision;
 using OralExamination.Domain.Entities;
 using OralExamination.Domain.Enums;
@@ -118,8 +120,12 @@ public sealed class QuestionReviewRequestService(IApplicationDbContext context)
             }
             if (snapshot is null && item.UsageScope == "exam")
             {
-                var q = await context.ExamQuestions.AsNoTracking().Include(q => q.Clo).Include(q => q.Rubric).ThenInclude(r => r.Criteria)
-                    .FirstOrDefaultAsync(q => q.Id == item.QuestionId, ct);
+                var q = await context.ExamQuestions.AsNoTracking()
+                    .Include(q => q.Clo)
+                    .Include(q => q.Items)
+                    .Include(q => q.Rubric).ThenInclude(r => r.Criteria)
+                    .AsSplitQuery()
+                    .FirstOrDefaultAsync(q => q.Id == item.QuestionId && !q.IsPaperCopy, ct);
                 if (q is not null) snapshot = ReviewQuestionSnapshot.From(q);
             }
             items.Add(new(item.Id, item.QuestionId, item.UsageScope, item.Decision, item.ReviewNotes,
@@ -130,7 +136,7 @@ public sealed class QuestionReviewRequestService(IApplicationDbContext context)
 
     public async Task<Result<bool>> Decide(Guid actorId, Guid id, ReviewRequestDecision input, CancellationToken ct)
     {
-        var request = await Owned(actorId).Include(r => r.Items).FirstOrDefaultAsync(r => r.Id == id, ct);
+        var request = await Owned(actorId).Include(r => r.Course).Include(r => r.Items).FirstOrDefaultAsync(r => r.Id == id, ct);
         if (request is null) return Result<bool>.Failure("NOT_FOUND: Không tìm thấy yêu cầu trong phạm vi phụ trách.");
         var notes = input.Notes?.Trim();
         if (input.Decision is not (ApprovalStatus.Approved or ApprovalStatus.NeedsRevision or ApprovalStatus.Rejected))
@@ -150,8 +156,13 @@ public sealed class QuestionReviewRequestService(IApplicationDbContext context)
         var questionIds = items.Select(i => i.QuestionId).ToList();
         var practice = await context.PracticeQuestions.Include(q => q.Rubric).ThenInclude(r => r.Criteria).Include(q => q.Clo)
             .Where(q => questionIds.Contains(q.Id) && !q.IsDeleted).ToDictionaryAsync(q => q.Id, ct);
-        var exam = await context.ExamQuestions.Include(q => q.Rubric).ThenInclude(r => r.Criteria).Include(q => q.Clo)
-            .Where(q => questionIds.Contains(q.Id) && !q.IsDeleted).ToDictionaryAsync(q => q.Id, ct);
+        var exam = await context.ExamQuestions
+            .Include(q => q.Rubric).ThenInclude(r => r.Criteria)
+            .Include(q => q.Clo)
+            .Include(q => q.Items)
+            .AsSplitQuery()
+            .Where(q => questionIds.Contains(q.Id) && !q.IsDeleted && !q.IsPaperCopy)
+            .ToDictionaryAsync(q => q.Id, ct);
         foreach (var item in items)
         {
             var p = item.UsageScope == "practice" ? practice.GetValueOrDefault(item.QuestionId) : null;
@@ -172,7 +183,13 @@ public sealed class QuestionReviewRequestService(IApplicationDbContext context)
                     return Result<bool>.Failure("FORBIDDEN: Không được tự phê duyệt câu hỏi của chính mình.");
                 var error = ReviewQuestionDecisionCommandHandler.ValidateQuestionBeforeApprove(
                     p?.SampleAnswer ?? e?.SampleAnswer, p?.Rubric ?? e?.Rubric, p?.ImageUrl ?? e?.ImageUrl, p?.Source ?? e?.Source);
-                if (error is not null) return Result<bool>.Failure(error);
+                if (error is not null)
+                {
+                    var prefixedError = error.StartsWith("UNPROCESSABLE:", StringComparison.OrdinalIgnoreCase)
+                        ? error
+                        : $"UNPROCESSABLE: {error}";
+                    return Result<bool>.Failure(prefixedError);
+                }
             }
         }
         var now = DateTime.UtcNow;
@@ -209,6 +226,47 @@ public sealed class QuestionReviewRequestService(IApplicationDbContext context)
             item.ReviewedBy = actorId;
         }
         request.Version++;
+        if (request.SubmittedBy != Guid.Empty &&
+            request.SubmittedBy != actorId &&
+            await context.Users.AsNoTracking().AnyAsync(u => u.Id == request.SubmittedBy && u.IsActive, ct))
+        {
+            var approvedCount = request.Items.Count(i => i.Decision == ApprovalStatus.Approved);
+            var needsRevisionCount = request.Items.Count(i => i.Decision == ApprovalStatus.NeedsRevision);
+            var rejectedCount = request.Items.Count(i => i.Decision == ApprovalStatus.Rejected);
+            var pendingCount = request.Items.Count(i => i.Decision == "PENDING");
+            var courseCode = request.Course?.Code ?? string.Empty;
+            var decisionLabel = input.Decision switch
+            {
+                ApprovalStatus.Approved => "đã được phê duyệt",
+                ApprovalStatus.NeedsRevision => "cần chỉnh sửa",
+                ApprovalStatus.Rejected => "đã bị từ chối",
+                _ => "đã được thẩm định"
+            };
+            var noteSuffix = string.IsNullOrWhiteSpace(notes) ? string.Empty : $" Nhận xét: {notes}";
+            var pendingSuffix = pendingCount > 0 ? $", {pendingCount} chờ duyệt" : string.Empty;
+            context.Notifications.Add(WorkflowNotificationFactory.Create(
+                request.SubmittedBy,
+                WorkflowNotificationTypes.QuestionReviewDecided,
+                string.IsNullOrWhiteSpace(courseCode)
+                    ? $"Kết quả thẩm định {items.Count} câu hỏi"
+                    : $"Kết quả thẩm định {items.Count} câu hỏi ({courseCode})",
+                $"Trưởng Bộ môn đã thẩm định {items.Count} câu hỏi môn {courseCode} ({decisionLabel}). Tổng hợp yêu cầu: {approvedCount} duyệt, {needsRevisionCount} cần sửa, {rejectedCount} từ chối{pendingSuffix}.{noteSuffix}",
+                "question_review_requests",
+                request.Id,
+                new Dictionary<string, string?>
+                {
+                    ["courseId"] = request.CourseId.ToString(),
+                    ["courseCode"] = string.IsNullOrWhiteSpace(courseCode) ? null : courseCode,
+                    ["requestId"] = request.Id.ToString(),
+                    ["decision"] = input.Decision,
+                    ["decidedCount"] = items.Count.ToString(CultureInfo.InvariantCulture),
+                    ["approvedCount"] = approvedCount.ToString(CultureInfo.InvariantCulture),
+                    ["needsRevisionCount"] = needsRevisionCount.ToString(CultureInfo.InvariantCulture),
+                    ["rejectedCount"] = rejectedCount.ToString(CultureInfo.InvariantCulture),
+                    ["pendingCount"] = pendingCount.ToString(CultureInfo.InvariantCulture)
+                },
+                now));
+        }
         try { await context.SaveChangesAsync(ct); }
         catch (DbUpdateConcurrencyException) { return Result<bool>.Failure("CONFLICT: Yêu cầu vừa được xử lý. Vui lòng tải lại."); }
         return Result<bool>.Success(true);

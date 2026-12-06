@@ -33,7 +33,8 @@ public record MockExamQuestionDto(
     List<MockExamRubricCriterionDto> RubricCriteria,
     string? ImageUrl = null,
     string? ImageDescription = null,
-    string? FollowUpPrompt = null
+    string? FollowUpPrompt = null,
+    string? CloCode = null
 );
 
 /// <summary>
@@ -53,7 +54,9 @@ public record StartMockExamResponse(
     int MaxDailyQuota,
     List<MockExamQuestionDto> Questions,
     int TranscriptBufferSeconds = 60,
-    int MaxFollowUps = 0
+    int MaxFollowUps = 0,
+    DateTime ServerNowUtc = default,
+    int RemainingSeconds = 0
 );
 
 /// <summary>
@@ -102,5 +105,7 @@ public record ResumeMockExamResponse(
     List<MockExamStoredAnswerDto> Answers,
     MockExamActiveFollowUpDto? ActiveFollowUp = null,
     int TranscriptBufferSeconds = 60,
-    int MaxFollowUps = 0
+    int MaxFollowUps = 0,
+    DateTime ServerNowUtc = default,
+    int RemainingSeconds = 0
 );

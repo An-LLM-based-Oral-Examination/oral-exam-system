@@ -2,6 +2,7 @@ import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { AuthContext, type AuthContextType } from '@/context/auth-context'
 import { GradeVerificationPage } from '@/pages/public/GradeVerificationPage'
 
 const VALID_HASH = 'a'.repeat(64)
@@ -70,6 +71,38 @@ describe('GradeVerificationPage (Public MF-04 QR PKI Verification)', () => {
     })
     expect(screen.getByText(/SE990001/)).toBeInTheDocument()
     expect(screen.getByText('8.50')).toBeInTheDocument()
+    expect(screen.getByText('Hợp lệ')).toBeInTheDocument()
+    expect(screen.getByText('Đã khóa')).toBeInTheDocument()
+    expect(screen.getByText(/Dấu vân tay chứng thư: THUMB123456/)).toBeInTheDocument()
+    expect(screen.queryByText('VALID')).not.toBeInTheDocument()
+    expect(screen.queryByText('LOCKED')).not.toBeInTheDocument()
+    expect(screen.queryByText(/Thumbprint:/)).not.toBeInTheDocument()
+  })
+
+  it('links authenticated users back to their role portal instead of /login', () => {
+    const authValue = {
+      user: {
+        id: 'eo-1',
+        email: 'eo@fpt.edu.vn',
+        fullName: 'Cán bộ Khảo thí',
+        role: 'ExaminationOfficer',
+      },
+      isAuthenticated: true,
+      isLoading: false,
+    } as unknown as AuthContextType
+
+    render(
+      <AuthContext.Provider value={authValue}>
+        <MemoryRouter initialEntries={['/verify/grades']}>
+          <Routes>
+            <Route path="/verify/grades" element={<GradeVerificationPage />} />
+          </Routes>
+        </MemoryRouter>
+      </AuthContext.Provider>,
+    )
+
+    const backLink = screen.getByRole('link', { name: /Quay lại cổng làm việc/i })
+    expect(backLink).toHaveAttribute('href', '/examination-officer/dashboard')
   })
 
   it('rejects invalid hash format inline without calling backend API', async () => {

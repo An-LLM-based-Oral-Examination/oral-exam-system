@@ -8,6 +8,7 @@ using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
 using OralExamination.Application.Features.OfficialExams.Commands;
 using OralExamination.Application.Features.OfficialExams.DTOs;
+using OralExamination.Domain.Entities;
 using OralExamination.Domain.Enums;
 
 namespace OralExamination.Application.Features.OfficialExams.Queries.GetOfficialExamAudioPlaybackUrl;
@@ -46,7 +47,12 @@ public sealed class GetOfficialExamAudioPlaybackUrlQueryHandler(
 
         var ticket = await context.StudentExamTickets
             .AsNoTracking()
+            .AsSplitQuery()
             .Include(t => t.Shift)
+            .Include(t => t.SessionSet)
+                .ThenInclude(ss => ss!.ExamSet)
+                    .ThenInclude(es => es.ExamSetQuestions)
+                        .ThenInclude(esq => esq.StructureSlot)
             .Include(t => t.Submissions)
             .FirstOrDefaultAsync(t => t.Id == request.TicketId, cancellationToken);
 
@@ -78,22 +84,43 @@ public sealed class GetOfficialExamAudioPlaybackUrlQueryHandler(
                 "FORBIDDEN: Bạn không phải Giám khảo ca thi, Giảng viên được phân công phúc khảo, Trưởng bộ môn phụ trách môn hoặc Cán bộ Khảo thí.");
         }
 
+        var textRubricQuestionIds = (ticket.SessionSet?.ExamSet?.ExamSetQuestions
+                ?? Enumerable.Empty<ExamSetQuestion>())
+            .Where(esq => string.Equals(esq.StructureSlot?.GradingMode, SlotGradingMode.TextRubric, StringComparison.OrdinalIgnoreCase))
+            .Select(esq => esq.ExamQuestionId)
+            .ToHashSet();
+
+        bool IsTextWritingSubmissionWithoutAudio(ExamQuestionSubmission sub) =>
+            string.IsNullOrWhiteSpace(sub.AudioObjectKey)
+            && string.IsNullOrWhiteSpace(sub.AudioR2Url)
+            && (sub.WrittenAnswerText is not null || textRubricQuestionIds.Contains(sub.ExamQuestionId));
+
+        var nonDraftSubmissions = ticket.Submissions
+            .Where(s => !string.Equals(s.GradingStatus, "draft", StringComparison.OrdinalIgnoreCase))
+            .ToList();
+
         string? rawKeyOrUrl;
         string? sha256;
         Guid? resolvedSubmissionId = null;
 
         if (request.SubmissionId.HasValue && request.SubmissionId.Value != Guid.Empty)
         {
-            var sub = ticket.Submissions.FirstOrDefault(s => s.Id == request.SubmissionId.Value);
+            var sub = nonDraftSubmissions.FirstOrDefault(s => s.Id == request.SubmissionId.Value);
             if (sub is null)
             {
                 return Result<OfficialExamAudioPlaybackUrlResponse>.Failure(
                     "NOT_FOUND: Không tìm thấy bản nộp câu hỏi thuộc vé thi này.");
             }
 
+            if (IsTextWritingSubmissionWithoutAudio(sub))
+            {
+                return Result<OfficialExamAudioPlaybackUrlResponse>.Failure(
+                    "NOT_FOUND: Bài nộp dạng tự luận văn bản (TEXT_WRITING) không có tệp ghi âm trên kho lưu trữ R2.");
+            }
+
             resolvedSubmissionId = sub.Id;
-            var mainSubmissionCount = ticket.Submissions.Count(s => !s.IsFollowUp);
-            var allowTicketFallback = !sub.IsFollowUp && mainSubmissionCount <= 1;
+            var mainOralSubmissionCount = nonDraftSubmissions.Count(s => !s.IsFollowUp && !IsTextWritingSubmissionWithoutAudio(s));
+            var allowTicketFallback = !sub.IsFollowUp && mainOralSubmissionCount <= 1;
             rawKeyOrUrl = sub.AudioObjectKey
                 ?? sub.AudioR2Url
                 ?? (allowTicketFallback ? ticket.AudioObjectKey ?? ticket.AudioR2Url : null);
@@ -101,17 +128,45 @@ public sealed class GetOfficialExamAudioPlaybackUrlQueryHandler(
         }
         else
         {
-            var ordered = ticket.Submissions
+            var ordered = nonDraftSubmissions
                 .OrderBy(s => s.SubmittedAt)
                 .ThenBy(s => s.FollowUpIndex)
                 .ToList();
             var latestMain = ordered.LastOrDefault(s => !s.IsFollowUp) ?? ordered.LastOrDefault();
-            resolvedSubmissionId = latestMain?.Id;
-            rawKeyOrUrl = latestMain?.AudioObjectKey
-                ?? latestMain?.AudioR2Url
-                ?? ticket.AudioObjectKey
-                ?? ticket.AudioR2Url;
-            sha256 = latestMain?.AudioHashSha256 ?? ticket.AudioHashSha256;
+            if (latestMain is not null && IsTextWritingSubmissionWithoutAudio(latestMain))
+            {
+                var latestAudioSub = ordered.LastOrDefault(s =>
+                    !string.IsNullOrWhiteSpace(s.AudioObjectKey) || !string.IsNullOrWhiteSpace(s.AudioR2Url));
+                if (latestAudioSub is not null)
+                {
+                    resolvedSubmissionId = latestAudioSub.Id;
+                    rawKeyOrUrl = latestAudioSub.AudioObjectKey ?? latestAudioSub.AudioR2Url;
+                    sha256 = latestAudioSub.AudioHashSha256;
+                }
+                else
+                {
+                    var latestNonTextSub = ordered.LastOrDefault(s => !IsTextWritingSubmissionWithoutAudio(s));
+                    if (latestNonTextSub is null
+                        || (string.IsNullOrWhiteSpace(ticket.AudioObjectKey) && string.IsNullOrWhiteSpace(ticket.AudioR2Url)))
+                    {
+                        return Result<OfficialExamAudioPlaybackUrlResponse>.Failure(
+                            "NOT_FOUND: Vé thi chỉ chứa bài nộp tự luận văn bản (TEXT_WRITING) nên không có tệp ghi âm trên kho lưu trữ R2.");
+                    }
+
+                    resolvedSubmissionId = latestNonTextSub.Id;
+                    rawKeyOrUrl = ticket.AudioObjectKey ?? ticket.AudioR2Url;
+                    sha256 = latestNonTextSub.AudioHashSha256 ?? ticket.AudioHashSha256;
+                }
+            }
+            else
+            {
+                resolvedSubmissionId = latestMain?.Id;
+                rawKeyOrUrl = latestMain?.AudioObjectKey
+                    ?? latestMain?.AudioR2Url
+                    ?? ticket.AudioObjectKey
+                    ?? ticket.AudioR2Url;
+                sha256 = latestMain?.AudioHashSha256 ?? ticket.AudioHashSha256;
+            }
         }
 
         if (string.IsNullOrWhiteSpace(rawKeyOrUrl))

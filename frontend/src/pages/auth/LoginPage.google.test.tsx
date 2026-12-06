@@ -5,9 +5,12 @@ import { LoginPage } from './LoginPage'
 const mocks = vi.hoisted(() => ({
   challenge: vi.fn(),
   initialize: vi.fn(),
+  renderButton: vi.fn(),
+  isLoaded: vi.fn(),
   googleLogin: vi.fn(),
   passwordLogin: vi.fn(),
   navigate: vi.fn(),
+  location: { pathname: '/login', search: '', hash: '', state: null as unknown, key: 'default' },
   authState: {
     isAuthenticated: false,
     isLoading: false,
@@ -23,16 +26,33 @@ vi.mock('@/hooks/useAuth', () => ({
 }))
 vi.mock('@/services/auth.service', () => ({ authService: { createGoogleChallenge: mocks.challenge, getCurrentUser: () => null } }))
 vi.mock('@/services/googleAuth.service', () => ({ googleAuthManager: {
-  isLoaded: () => true, initialize: mocks.initialize,
-  renderButton: (element: HTMLElement) => { element.replaceChildren(document.createElement('span')) },
+  isLoaded: () => mocks.isLoaded(),
+  initialize: mocks.initialize,
+  renderButton: (element: HTMLElement, options?: Record<string, string | number>) => mocks.renderButton(element, options),
 } }))
-vi.mock('react-router-dom', () => ({ useNavigate: () => mocks.navigate }))
+vi.mock('react-router-dom', () => ({
+  useNavigate: () => mocks.navigate,
+  useLocation: () => mocks.location,
+}))
 vi.mock('@/components/common/toastStore', () => ({ toast: { error: vi.fn(), info: vi.fn() } }))
 vi.mock('./LoginThreeScene', () => ({ LoginThreeScene: () => null }))
 
 beforeEach(() => {
   vi.stubEnv('VITE_GOOGLE_CLIENT_ID', 'qa-client')
-  mocks.challenge.mockReset(); mocks.initialize.mockReset(); mocks.googleLogin.mockReset(); mocks.passwordLogin.mockReset(); mocks.navigate.mockReset()
+  mocks.challenge.mockReset()
+  mocks.initialize.mockReset()
+  mocks.renderButton.mockReset()
+  mocks.isLoaded.mockReset()
+  mocks.googleLogin.mockReset()
+  mocks.passwordLogin.mockReset()
+  mocks.navigate.mockReset()
+  mocks.location = { pathname: '/login', search: '', hash: '', state: null, key: 'default' }
+  mocks.isLoaded.mockReturnValue(true)
+  mocks.initialize.mockReturnValue(true)
+  mocks.renderButton.mockImplementation((element: HTMLElement) => {
+    element.replaceChildren(document.createElement('span'))
+    return true
+  })
   mocks.authState.isAuthenticated = false
   mocks.authState.isLoading = false
   mocks.authState.user = null
@@ -85,6 +105,24 @@ describe('Google login challenge UI', () => {
     await waitFor(() => expect(mocks.navigate).toHaveBeenCalledWith('/', { replace: true }))
   })
 
+  it('restores allowed deep-link from location.state.from after authentication', async () => {
+    mocks.location = {
+      pathname: '/login',
+      search: '',
+      hash: '',
+      state: { from: { pathname: '/lecturer/classes', search: '?page=2', hash: '#active' } },
+      key: 'deep-link',
+    }
+    mocks.authState.isAuthenticated = true
+    mocks.authState.user = { id: 'lecturer-1', role: 'Instructor', mustChangePassword: false }
+
+    render(<LoginPage />)
+
+    await waitFor(() =>
+      expect(mocks.navigate).toHaveBeenCalledWith('/lecturer/classes?page=2#active', { replace: true }),
+    )
+  })
+
   it('preserves the password-change gate when another tab restores the shared session', async () => {
     const view = render(<LoginPage />)
 
@@ -95,5 +133,89 @@ describe('Google login challenge UI', () => {
     await waitFor(() =>
       expect(mocks.navigate).toHaveBeenCalledWith('/change-password', { replace: true }),
     )
+  })
+
+  it('shows friendly Vietnamese fallback with zero console errors when GIS initialize fails offline', async () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    mocks.initialize.mockReturnValue(false)
+
+    render(<LoginPage />)
+
+    expect(
+      await screen.findByText('Đăng nhập Google hiện tạm không khả dụng trên môi trường này.'),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Đăng nhập' })).toBeEnabled()
+    expect(errorSpy).not.toHaveBeenCalled()
+    errorSpy.mockRestore()
+  })
+
+  it('falls back cleanly when GIS renderButton returns false', async () => {
+    mocks.renderButton.mockReturnValue(false)
+
+    render(<LoginPage />)
+
+    expect(
+      await screen.findByText('Đăng nhập Google hiện tạm không khả dụng trên môi trường này.'),
+    ).toBeInTheDocument()
+  })
+
+  it('restores the Google button when the SDK finishes loading after the fallback timer', async () => {
+    vi.useFakeTimers()
+    try {
+      mocks.isLoaded.mockReturnValue(false)
+      render(<LoginPage />)
+
+      await act(async () => { vi.advanceTimersByTime(4001) })
+      expect(screen.getByText('Đăng nhập Google hiện tạm không khả dụng trên môi trường này.')).toBeInTheDocument()
+
+      mocks.isLoaded.mockReturnValue(true)
+      const script = document.querySelector<HTMLScriptElement>('script[data-google-identity]')
+      expect(script).not.toBeNull()
+      await act(async () => {
+        fireEvent.load(script!)
+        await Promise.resolve()
+      })
+
+      expect(mocks.initialize).toHaveBeenCalledOnce()
+      expect(screen.queryByText('Đăng nhập Google hiện tạm không khả dụng trên môi trường này.')).not.toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('creates a fresh SDK script when retrying after a script load error', async () => {
+    mocks.isLoaded.mockReturnValue(false)
+    render(<LoginPage />)
+
+    const failedScript = document.querySelector<HTMLScriptElement>('script[data-google-identity]')
+    expect(failedScript).not.toBeNull()
+    fireEvent.error(failedScript!)
+    fireEvent.click(await screen.findByRole('button', { name: 'Thử lại Google' }))
+
+    const retryScript = document.querySelector<HTMLScriptElement>('script[data-google-identity]')
+    expect(retryScript).not.toBeNull()
+    expect(retryScript).not.toBe(failedScript)
+  })
+
+  it('clears an old Google iframe when challenge renewal fails', async () => {
+    mocks.renderButton.mockImplementation((element: HTMLElement) => {
+      element.replaceChildren(document.createElement('iframe'))
+      return true
+    })
+    mocks.googleLogin.mockRejectedValue(new Error('Credential rejected'))
+    mocks.challenge.mockResolvedValueOnce({ nonce: 'a'.repeat(43), expiresIn: 300 })
+    mocks.challenge.mockRejectedValueOnce(new Error('Backend unavailable'))
+    const view = render(<LoginPage />)
+    await waitFor(() => expect(mocks.initialize).toHaveBeenCalledOnce())
+
+    const googleIframe = view.container.querySelector('.login-google iframe')
+    expect(googleIframe).not.toBeNull()
+    await act(async () => {
+      mocks.initialize.mock.calls[0][1]({ credential: 'qa-credential' })
+      await Promise.resolve()
+    })
+
+    expect(await screen.findByText('Không tạo được phiên đăng nhập Google. Vui lòng thử lại.')).toBeInTheDocument()
+    expect(view.container.querySelector('.login-google iframe')).toBeNull()
   })
 })

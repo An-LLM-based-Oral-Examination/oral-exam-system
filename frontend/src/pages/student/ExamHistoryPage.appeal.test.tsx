@@ -22,7 +22,8 @@ afterEach(() => { cleanup(); vi.useRealTimers(); vi.clearAllMocks() })
 describe('official result appeal controls', () => {
   it('keeps unpublished official tickets out of the results view', () => {
     expect(isPublishedOfficialTicket('PUBLISHED')).toBe(true)
-    expect(isPublishedOfficialTicket('locked')).toBe(true)
+    // Fail-closed: LOCKED without isGradesPublished or gradesPublishedAt must NOT leak results
+    expect(isPublishedOfficialTicket('locked')).toBe(false)
     expect(
       isPublishedOfficialTicket('LOCKED', {
         finalScore: null,
@@ -41,9 +42,30 @@ describe('official result appeal controls', () => {
         finalScore: 8,
         isLocked: false,
       }),
+    ).toBe(false)
+    expect(
+      isPublishedOfficialTicket('LOCKED', {
+        gradesPublishedAt: '2026-11-14T00:00:00Z',
+      }),
+    ).toBe(true)
+    expect(
+      isPublishedOfficialTicket('LOCKED', {
+        isGradesPublished: true,
+      }),
     ).toBe(true)
     expect(isPublishedOfficialTicket('AI_GRADED')).toBe(false)
     expect(isPublishedOfficialTicket('SCHEDULED')).toBe(false)
+  })
+
+  it('does not lock out appeal button when client clock is skewed past deadline but server returns canAppeal=true', () => {
+    vi.useFakeTimers()
+    // Client laptop clock is 2 hours past deadline, while server still authorized canAppeal=true
+    vi.setSystemTime(new Date('2026-11-17T02:00:00Z'))
+    render(<OfficialExamScorecardView {...initial} />)
+    const button = screen.getByRole('button', { name: 'Gửi đơn phúc khảo' }) as HTMLButtonElement
+    expect(button.disabled).toBe(false)
+    fireEvent.click(button)
+    expect(initial.onCreateAppeal).toHaveBeenCalledTimes(1)
   })
 
   it('shows the actual deadline and disables submission exactly at expiry without reload', () => {
@@ -113,5 +135,150 @@ describe('official result appeal controls', () => {
     expect(
       screen.getByText(/Chấp thuận nâng điểm sau khi kiểm tra lại bản ghi\./),
     ).toBeInTheDocument()
+  })
+
+  it('renders weighted v3 scorecard sections, publishedBy fallback, room label normalization, and unanswered 0đ badge', () => {
+    render(
+      <OfficialExamScorecardView
+        {...initial}
+        ticket={{
+          ...initial.ticket,
+          roomLab: 'Phòng AL-R301',
+        }}
+        grade={{
+          ...initial.grade,
+          publishedBy: null,
+          totalScore: 4.8,
+          detailedScorecard: [
+            {
+              questionId: 'q-v3-1',
+              questionTitle: 'SOLID Principles',
+              questionContent: 'Giải thích nguyên lý Dependency Inversion.',
+              questionImageUrl: null,
+              questionImageDescription: null,
+              score: 8,
+              criteriaScores: [{ criterionName: 'Đúng trọng tâm', score: 8, maxScore: 10, comment: 'Rõ ràng' }],
+              strengths: 'Trình bày mạch lạc',
+              weaknesses: null,
+              improvementSuggestions: null,
+              studentTranscript: 'Nguyên lý phụ thuộc đảo ngược giúp tách phụ thuộc.',
+              lecturerOverrideReason: null,
+              sectionOrderIndex: 1,
+              sectionTitle: 'Phần 1: Lý thuyết cốt lõi',
+              slotOrder: 1,
+              questionTypeCode: 'CONCEPT',
+              questionTypeName: 'Lý thuyết',
+              maxPoints: 6,
+              weightedScore: 4.8,
+            },
+            {
+              questionId: 'q-v3-2',
+              questionTitle: 'Thiết kế hệ thống',
+              questionContent: 'Thiết kế hệ thống phân tán chịu lỗi.',
+              questionImageUrl: null,
+              questionImageDescription: null,
+              score: 0,
+              criteriaScores: [],
+              strengths: null,
+              weaknesses: null,
+              improvementSuggestions: null,
+              studentTranscript: null,
+              lecturerOverrideReason: null,
+              sectionOrderIndex: 1,
+              sectionTitle: 'Phần 1: Lý thuyết cốt lõi',
+              slotOrder: 2,
+              questionTypeCode: 'DESIGN',
+              questionTypeName: 'Thiết kế',
+              maxPoints: 4,
+              weightedScore: 0,
+            },
+          ],
+        }}
+      />,
+    )
+
+    expect(screen.getByText(/Phòng Khảo thí/)).toBeInTheDocument()
+    expect(screen.getByText(/Phòng AL-R301/)).toBeInTheDocument()
+    expect(screen.queryByText(/Phòng Phòng/)).not.toBeInTheDocument()
+    expect(screen.getByText('Phần 1: Lý thuyết cốt lõi')).toBeInTheDocument()
+    expect(screen.queryByText(/Phần 1:\s*Phần 1:/)).not.toBeInTheDocument()
+    expect(screen.getByText('Lý thuyết')).toBeInTheDocument()
+    expect(screen.getByText('4.80/6.00 đ')).toBeInTheDocument()
+    expect(screen.getByText('Bỏ trống · 0đ')).toBeInTheDocument()
+  })
+
+  it('disables appeal textarea and scope selector when cannot appeal and displays multiple appeals', () => {
+    const appealBase = {
+      ticketId: 'ticket',
+      studentId: 'stu-1',
+      studentCode: 'SE123456',
+      studentName: 'QA',
+      sessionId: 'session-1',
+      sessionTitle: 'QA',
+      submissionId: null,
+      assignedTo: null,
+      assignedToName: '',
+      reviewedBy: null,
+      reviewedByName: '',
+      decision: null,
+      originalScore: 7,
+      proposedScore: null,
+      reviewNotes: null,
+      decisionNotes: null,
+      createdAt: '2026-11-15T00:00:00Z',
+      updatedAt: '2026-11-15T00:00:00Z',
+      resolvedAt: null,
+    }
+
+    const { rerender } = render(
+      <OfficialExamScorecardView
+        {...initial}
+        grade={{
+          ...initial.grade,
+          detailedScorecard: [
+            {
+              questionId: 'q-scope-1',
+              questionTitle: 'Câu 1',
+              questionContent: 'Nội dung câu 1',
+              questionImageUrl: null,
+              questionImageDescription: null,
+              score: 6,
+              criteriaScores: [],
+              strengths: null,
+              weaknesses: null,
+              improvementSuggestions: null,
+              studentTranscript: 'Trả lời câu 1',
+              lecturerOverrideReason: null,
+            },
+          ],
+          internalAppeal: {
+            ...initial.grade.internalAppeal,
+            canAppeal: false,
+            instruction: 'Đã hết hạn gửi đơn phúc khảo.',
+          },
+        }}
+        appeals={[]}
+        appealScope="whole"
+        onChangeAppealScope={vi.fn()}
+      />,
+    )
+
+    const textarea = screen.getByLabelText(/Lý do phúc khảo/i) as HTMLTextAreaElement
+    const scopeSelect = screen.getByLabelText(/Phạm vi phúc khảo/i) as HTMLSelectElement
+    expect(textarea.disabled).toBe(true)
+    expect(scopeSelect.disabled).toBe(true)
+
+    rerender(
+      <OfficialExamScorecardView
+        {...initial}
+        appeals={[
+          { ...appealBase, id: 'appeal-a', status: 'REJECTED', reason: 'Đơn phúc khảo lần 1' },
+          { ...appealBase, id: 'appeal-b', status: 'APPROVED', reason: 'Đơn phúc khảo lần 2', proposedScore: 8.5 },
+        ]}
+      />,
+    )
+
+    expect(screen.getByText(/Đơn phúc khảo lần 1/)).toBeInTheDocument()
+    expect(screen.getByText(/Đơn phúc khảo lần 2/)).toBeInTheDocument()
   })
 })

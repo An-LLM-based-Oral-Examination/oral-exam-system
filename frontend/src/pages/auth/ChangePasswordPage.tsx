@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { FormDialog } from '@/design/overlays'
 import { useNavigate } from 'react-router-dom'
 import {
@@ -20,19 +20,29 @@ import { FieldError } from '@/components/common/formField'
 import { darkFieldInvalidClass, fieldInvalidClass } from '@/components/common/formFieldClasses'
 import { toast } from '@/components/common/toastStore'
 import { useAuth } from '@/hooks/useAuth'
+import { userMessage } from '@/lib/userMessage'
 import { cn } from '@/lib/utils'
-import type { ProblemDetails } from '@/types/auth.types'
+import { getRoleHomePath } from '@/routes/routeAccess'
 
 function getChangePasswordErrorMessage(error: unknown): string {
-  if (!error || typeof error !== 'object') return 'Đổi mật khẩu thất bại. Vui lòng kiểm tra lại.'
-  const problem = error as Partial<ProblemDetails>
-  return problem.detail || problem.title || 'Đổi mật khẩu thất bại. Vui lòng kiểm tra lại.'
+  return userMessage(error, 'Đổi mật khẩu thất bại. Vui lòng kiểm tra lại.')
 }
 
 export function ChangePasswordPage({ onClose, popupLabel = 'Hồ sơ cá nhân' }: { onClose?: () => void; popupLabel?: string } = {}) {
   const navigate = useNavigate()
   const { user, changePassword, logout } = useAuth()
   const isForcedChange = Boolean(user?.mustChangePassword)
+  const isGoogleManagedAccount = user?.loginMethod === 'google' && !isForcedChange
+
+  useEffect(() => {
+    if (!isGoogleManagedAccount || !user) return
+    if (onClose) {
+      onClose()
+      return
+    }
+    toast.info('Tài khoản đăng nhập bằng Google quản lý mật khẩu trực tiếp trên Google.')
+    navigate(getRoleHomePath(user.role), { replace: true })
+  }, [isGoogleManagedAccount, navigate, onClose, user])
 
   const [currentPassword, setCurrentPassword] = useState('')
   const [newPassword, setNewPassword] = useState('')
@@ -46,6 +56,7 @@ export function ChangePasswordPage({ onClose, popupLabel = 'Hồ sơ cá nhân' 
   const [newPasswordError, setNewPasswordError] = useState<string | null>(null)
   const [confirmPasswordError, setConfirmPasswordError] = useState<string | null>(null)
   const [isSubmitting, setIsSubmitting] = useState(false)
+  const submitPendingRef = useRef(false)
 
   // Password rules validation
   const hasMinLength = newPassword.length >= 8
@@ -56,6 +67,7 @@ export function ChangePasswordPage({ onClose, popupLabel = 'Hồ sơ cá nhân' 
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
+    if (submitPendingRef.current) return
 
     let hasError = false
     if (!currentPassword) {
@@ -70,6 +82,9 @@ export function ChangePasswordPage({ onClose, popupLabel = 'Hồ sơ cá nhân' 
       hasError = true
     } else if (newPassword.length < 8) {
       setNewPasswordError('Mật khẩu mới phải có tối thiểu 8 ký tự.')
+      hasError = true
+    } else if (newPassword.length > 128) {
+      setNewPasswordError('Mật khẩu mới không được vượt quá 128 ký tự.')
       hasError = true
     } else if (newPassword === currentPassword) {
       setNewPasswordError('Mật khẩu mới không được trùng với mật khẩu hiện tại.')
@@ -90,6 +105,7 @@ export function ChangePasswordPage({ onClose, popupLabel = 'Hồ sơ cá nhân' 
 
     if (hasError) return
 
+    submitPendingRef.current = true
     setIsSubmitting(true)
     try {
       await changePassword(currentPassword, newPassword)
@@ -99,6 +115,7 @@ export function ChangePasswordPage({ onClose, popupLabel = 'Hồ sơ cá nhân' 
     } catch (error) {
       toast.error(getChangePasswordErrorMessage(error))
     } finally {
+      submitPendingRef.current = false
       setIsSubmitting(false)
     }
   }
@@ -138,6 +155,7 @@ export function ChangePasswordPage({ onClose, popupLabel = 'Hồ sơ cá nhân' 
             }}
             autoComplete="current-password"
             placeholder="Nhập mật khẩu hiện tại"
+            aria-invalid={Boolean(currentPasswordError)}
             className={cn(
               'block w-full rounded-xl border py-2.5 pr-10 pl-10 text-sm transition outline-none focus:ring-2 focus:ring-[#4988C4]/40',
               onClose
@@ -183,6 +201,7 @@ export function ChangePasswordPage({ onClose, popupLabel = 'Hồ sơ cá nhân' 
             }}
             autoComplete="new-password"
             placeholder="Nhập mật khẩu mới (tối thiểu 8 ký tự)"
+            aria-invalid={Boolean(newPasswordError)}
             className={cn(
               'block w-full rounded-xl border py-2.5 pr-10 pl-10 text-sm transition outline-none focus:ring-2 focus:ring-[#4988C4]/40',
               onClose
@@ -259,6 +278,7 @@ export function ChangePasswordPage({ onClose, popupLabel = 'Hồ sơ cá nhân' 
             }}
             autoComplete="new-password"
             placeholder="Nhập lại mật khẩu mới"
+            aria-invalid={Boolean(confirmPasswordError)}
             className={cn(
               'block w-full rounded-xl border py-2.5 pr-10 pl-10 text-sm transition outline-none focus:ring-2 focus:ring-[#4988C4]/40',
               onClose
@@ -299,6 +319,10 @@ export function ChangePasswordPage({ onClose, popupLabel = 'Hồ sơ cá nhân' 
       </button>
     </form>
   )
+
+  if (isGoogleManagedAccount) {
+    return null
+  }
 
   if (onClose) {
     return (

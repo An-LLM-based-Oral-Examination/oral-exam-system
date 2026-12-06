@@ -51,10 +51,13 @@ services:
       DOTNET_GCHeapHardLimitPercent: "75"
       DOTNET_GCConserveMemory: "5"
       DOTNET_TieredPGO: "1"
-      Gemini__Model: ${GEMINI_MODEL:-gemini-flash-lite-latest}
+      Gemini__Model: ${GEMINI_MODEL:-gemini-2.5-flash}
       Gemini__FastModel: ${GEMINI_FAST_MODEL:-gemini-2.5-flash}
-      # Allow Edge/Google fallback by default until Gemini Preview TTS quota is verified (set SPEECH_OFFICIAL_TTS_ONLY=true to restrict to Gemini).
+      Gemini__SttApiUrl: ${Gemini__SttApiUrl:-}
+      # Allow Edge/Google fallback by default until Gemini TTS quota is verified (set SPEECH_OFFICIAL_TTS_ONLY=true to restrict to Gemini).
       Speech__OfficialTtsOnly: "${SPEECH_OFFICIAL_TTS_ONLY:-${Speech__OfficialTtsOnly:-false}}"
+      # Keep false so TTS falls back Edge -> Google Translate -> Gemini (isolating Gemini TTS quota).
+      Speech__PreferGeminiTtsFallback: "${SPEECH_PREFER_GEMINI_TTS_FALLBACK:-${Speech__PreferGeminiTtsFallback:-false}}"
     logging:
       driver: "json-file"
       options:

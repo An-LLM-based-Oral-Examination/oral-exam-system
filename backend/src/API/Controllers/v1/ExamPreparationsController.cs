@@ -2,6 +2,7 @@ using System.Security.Claims;
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using OralExamination.API.Configuration;
 using OralExamination.Application.Common.Models;
 using OralExamination.Application.Features.OfficialExams;
 using OralExamination.Application.Features.OfficialExams.Commands;
@@ -18,12 +19,15 @@ public sealed class ExamPreparationsController(ISender sender) : ControllerBase
 {
     private Guid Actor => Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub"), out var id) ? id : Guid.Empty;
     private string? Role => new[] { "department_head", "lecturer", "examination_officer" }.FirstOrDefault(User.IsInRole);
-    private IActionResult Respond(Result<object> result) => result.IsSuccess ? Ok(result.Value) : Problem(
-        statusCode: result.Error == OfficialExamErrors.Forbidden || result.Error.StartsWith("FORBIDDEN", StringComparison.OrdinalIgnoreCase) ? 403 :
+    private IActionResult Respond(Result<object> result)
+    {
+        if (result.IsSuccess) return Ok(result.Value);
+        var status = result.Error == OfficialExamErrors.Forbidden || result.Error.StartsWith("FORBIDDEN", StringComparison.OrdinalIgnoreCase) ? 403 :
             result.Error == OfficialExamErrors.ExamSetNotFound || result.Error == OfficialExamErrors.CourseNotFound ||
             result.Error.StartsWith("NOT_FOUND", StringComparison.OrdinalIgnoreCase) ? 404 :
-            result.Error == OfficialExamErrors.ExamSetStatusInvalid || result.Error.StartsWith("CONFLICT", StringComparison.OrdinalIgnoreCase) ? 409 : 422,
-        title: "Không thể xử lý yêu cầu chuẩn bị đề", detail: result.Error);
+            result.Error == OfficialExamErrors.ExamSetStatusInvalid || result.Error.StartsWith("CONFLICT", StringComparison.OrdinalIgnoreCase) ? 409 : 422;
+        return Mf03ProblemHelper.CreateProblemResult(HttpContext, status, "Không thể xử lý yêu cầu chuẩn bị đề", result.Error);
+    }
 
     [HttpGet("preparations")]
     public async Task<IActionResult> List([FromQuery] Guid? sessionId, CancellationToken ct) =>
@@ -48,6 +52,17 @@ public sealed class ExamPreparationsController(ISender sender) : ControllerBase
     [Authorize(Roles = "department_head")]
     public async Task<IActionResult> AssignBatch(Guid sessionId, AssignExamAuthors body, CancellationToken ct) =>
         Respond(await sender.Send(new ExamPreparationCommand(sessionId, Actor, Role, PreparationAction.AssignBatch, Assignments: body), ct));
+
+    [HttpPut("preparation/assignments/{id:guid}")]
+    [HttpPatch("preparation/assignments/{id:guid}")]
+    [Authorize(Roles = "department_head")]
+    public async Task<IActionResult> UpdateAssignment(Guid id, UpdateExamAuthorAssignment body, CancellationToken ct) =>
+        Respond(await sender.Send(new ExamPreparationCommand(id, Actor, Role, PreparationAction.UpdateAssignment, AssignmentUpdate: body), ct));
+
+    [HttpDelete("preparation/assignments/{id:guid}")]
+    [Authorize(Roles = "department_head")]
+    public async Task<IActionResult> DeleteAssignment(Guid id, CancellationToken ct) =>
+        Respond(await sender.Send(new ExamPreparationCommand(id, Actor, Role, PreparationAction.DeleteAssignment), ct));
 
     [HttpPost("preparation/assignments/{id:guid}/submit-review")]
     [Authorize(Roles = "lecturer")]

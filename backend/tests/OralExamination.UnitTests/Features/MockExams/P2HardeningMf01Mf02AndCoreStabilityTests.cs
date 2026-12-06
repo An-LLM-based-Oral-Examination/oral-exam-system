@@ -983,10 +983,10 @@ public class P2HardeningMf01Mf02AndCoreStabilityTests
         markAllForbidden.StatusCode.Should().Be(StatusCodes.Status403Forbidden);
     }
 
-    [Fact(DisplayName = "Hardening 🟡: ResilientTextToSpeechService ép trần RAM 64MB và đuổi mục cũ nhất khi vượt trần byte")]
+    [Fact(DisplayName = "Hardening 🟡: ResilientTextToSpeechService ép trần RAM 96MB và đuổi mục cũ nhất khi vượt trần byte")]
     public async Task Hardening_ResilientTextToSpeechService_EnforcesByteBudgetAndEvictsOldestEntries()
     {
-        ResilientTextToSpeechService.MaxSharedCacheTotalBytes.Should().Be(64L * 1024 * 1024);
+        ResilientTextToSpeechService.MaxSharedCacheTotalBytes.Should().Be(96L * 1024 * 1024);
 
         var config = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
@@ -1093,7 +1093,6 @@ public class P2HardeningMf01Mf02AndCoreStabilityTests
         {
             Id = Guid.NewGuid(),
             StudentId = studentId,
-            ExamSetId = null,
             CourseId = course.Id,
             HasFollowUp = false,
             StartedAt = startedAtMinute1,
@@ -1391,6 +1390,7 @@ public class P2HardeningMf01Mf02AndCoreStabilityTests
         public DbSet<Course> Courses => inner.Courses;
         public DbSet<CourseOffering> CourseOfferings => inner.CourseOfferings;
         public DbSet<CourseClo> CourseClos => inner.CourseClos;
+        public DbSet<CourseQuestionType> CourseQuestionTypes => inner.CourseQuestionTypes;
         public DbSet<QuestionReviewRequest> QuestionReviewRequests => inner.QuestionReviewRequests;
         public DbSet<QuestionReviewRequestItem> QuestionReviewRequestItems => inner.QuestionReviewRequestItems;
         public DbSet<CourseLecturer> CourseLecturers => inner.CourseLecturers;
@@ -1400,24 +1400,27 @@ public class P2HardeningMf01Mf02AndCoreStabilityTests
         public DbSet<RubricCriterion> RubricCriteria => inner.RubricCriteria;
         public DbSet<PracticeQuestion> PracticeQuestions => inner.PracticeQuestions;
         public DbSet<ExamQuestion> ExamQuestions => inner.ExamQuestions;
+        public DbSet<ExamQuestionItem> ExamQuestionItems => inner.ExamQuestionItems;
         public DbSet<PracticeSession> PracticeSessions => inner.PracticeSessions;
         public DbSet<PracticeAnswer> PracticeAnswers => inner.PracticeAnswers;
         public DbSet<AiEvaluation> AiEvaluations => inner.AiEvaluations;
         public DbSet<AiEvaluationDetail> AiEvaluationDetails => inner.AiEvaluationDetails;
         public DbSet<ExamStructure> ExamStructures => inner.ExamStructures;
+        public DbSet<ExamStructureSection> ExamStructureSections => inner.ExamStructureSections;
+        public DbSet<ExamStructureSlot> ExamStructureSlots => inner.ExamStructureSlots;
         public DbSet<ExamSet> ExamSets => inner.ExamSets;
-        public DbSet<ExamPreparation> ExamPreparations => inner.ExamPreparations;
         public DbSet<ExamAuthoringAssignment> ExamAuthoringAssignments => inner.ExamAuthoringAssignments;
-        public DbSet<ExamStructureClo> ExamStructureClos => inner.ExamStructureClos;
-        public DbSet<ExamSetRevision> ExamSetRevisions => inner.ExamSetRevisions;
         public DbSet<ExamSetQuestion> ExamSetQuestions => inner.ExamSetQuestions;
         public DbSet<MockExamQuota> MockExamQuotas => inner.MockExamQuotas;
         public DbSet<MockExamSession> MockExamSessions => inner.MockExamSessions;
         public DbSet<MockExamAnswer> MockExamAnswers => inner.MockExamAnswers;
         public DbSet<OfficialExamSession> OfficialExamSessions => inner.OfficialExamSessions;
+        public DbSet<OfficialExamSessionSet> OfficialExamSessionSets => inner.OfficialExamSessionSets;
         public DbSet<OfficialExamCandidate> OfficialExamCandidates => inner.OfficialExamCandidates;
         public DbSet<RealExamSessionShift> RealExamSessionShifts => inner.RealExamSessionShifts;
         public DbSet<StudentExamTicket> StudentExamTickets => inner.StudentExamTickets;
+        public DbSet<TicketSectionState> TicketSectionStates => inner.TicketSectionStates;
+        public DbSet<TicketSlotState> TicketSlotStates => inner.TicketSlotStates;
         public DbSet<ExamQuestionSubmission> ExamQuestionSubmissions => inner.ExamQuestionSubmissions;
         public DbSet<ExamAntiCheatLog> ExamAntiCheatLogs => inner.ExamAntiCheatLogs;
         public DbSet<LecturerAudit> LecturerAudits => inner.LecturerAudits;
@@ -1513,5 +1516,11 @@ public class P2HardeningMf01Mf02AndCoreStabilityTests
 
         public Task<IRefreshTokenLockScope> BeginRefreshTokenLockScopeAsync(string tokenHash, CancellationToken cancellationToken = default)
             => inner.BeginRefreshTokenLockScopeAsync(tokenHash, cancellationToken);
+
+        public Task<T> ExecuteCourseBlueprintLockAsync<T>(Guid courseId, Func<CancellationToken, Task<T>> action, CancellationToken cancellationToken = default)
+            => inner.ExecuteCourseBlueprintLockAsync(courseId, action, cancellationToken);
+
+        public Task<T> ExecuteCourseSemesterHandoverLockAsync<T>(Guid courseId, Guid semesterId, Func<CancellationToken, Task<T>> action, CancellationToken cancellationToken = default)
+            => inner.ExecuteCourseSemesterHandoverLockAsync(courseId, semesterId, action, cancellationToken);
     }
 }

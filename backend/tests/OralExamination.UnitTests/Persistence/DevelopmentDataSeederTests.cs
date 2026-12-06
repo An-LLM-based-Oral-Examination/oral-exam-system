@@ -520,12 +520,25 @@ public class DevelopmentDataSeederTests
                 pq.SampleAnswer!.Length.Should().BeGreaterThanOrEqualTo(50);
             }
 
-            // 0 ExamQuestions giả cho SWT301/SWR302/SWD392
-            (await context.ExamQuestions.AnyAsync(eq => eq.CourseId == courseId)).Should().BeFalse();
+            // 16 ExamQuestions chuẩn SE (APPROVED, BANK_READY, đủ 4 bộ đề cho 4 Slot) + 1 Khung đề thi thật chuẩn 2 Phần · 4 Slot · 10.00 đ
+            var officialBankQs = await context.ExamQuestions.AsNoTracking()
+                .Where(eq => eq.CourseId == courseId && eq.IsActive && !eq.IsDeleted && eq.ApprovalStatus == ApprovalStatus.Approved && eq.BankCurationStatus == BankCurationStatus.BankReady)
+                .ToListAsync();
+            officialBankQs.Should().HaveCount(16);
+
+            var officialStruct = await context.ExamStructures.AsNoTracking()
+                .Include(s => s.Sections)
+                    .ThenInclude(sec => sec.Slots)
+                .AsSplitQuery()
+                .FirstOrDefaultAsync(s => s.CourseId == courseId && s.StructureKind == ExamStructureKind.Official && s.IsActive);
+            officialStruct.Should().NotBeNull();
+            officialStruct!.Sections.Should().HaveCount(2);
+            officialStruct.Sections.SelectMany(sec => sec.Slots).Should().HaveCount(4);
+            officialStruct.Sections.SelectMany(sec => sec.Slots).Sum(sl => sl.MaxPoints).Should().Be(10.00m);
 
             // ExamStructure MF-02 active chuẩn 5Q / 30m / Understand:2, Apply:2, Analyze:1
             var activeStruct = await context.ExamStructures.AsNoTracking()
-                .FirstOrDefaultAsync(s => s.CourseId == courseId && s.IsActive);
+                .FirstOrDefaultAsync(s => s.CourseId == courseId && s.StructureKind == ExamStructureKind.Mock && s.IsActive);
             activeStruct.Should().NotBeNull();
             activeStruct!.TotalQuestions.Should().Be(5);
             activeStruct.DurationMinutes.Should().Be(30);
@@ -594,15 +607,46 @@ public class DevelopmentDataSeederTests
         maiTicket.Should().NotBeNull();
         maiTicket!.IpAddress.Should().Be("192.168.1.103", "Vé của Mai phải gắn IP LAN test");
         maiTicket.Status.Should().Be(ExamTicketStatus.Scheduled);
-        maiTicket.ExamSetId.Should().BeNull(
+        maiTicket.SessionSetId.Should().BeNull(
             "vé chờ phân đề không được tái sử dụng bộ đề đã gán cho sinh viên khác trong cùng ca");
 
         tickets
-            .Where(t => t.ExamSetId.HasValue)
-            .GroupBy(t => t.ExamSetId)
+            .Where(t => t.SessionSetId.HasValue)
+            .GroupBy(t => t.SessionSetId)
             .Should()
             .OnlyContain(group => group.Count() == 1,
-                "uq_tickets_shift_exam_set cấm hai sinh viên trong cùng ca nhận cùng một bộ đề");
+                "uq_tickets_shift_session_set cấm hai sinh viên trong cùng ca nhận cùng một bộ đề");
+        var readySessionSet = await context.OfficialExamSessionSets
+            .AsNoTracking()
+            .SingleAsync(item => item.Id == hoangTicket.SessionSetId);
+        readySessionSet.StructureId.Should().Be(DevelopmentDataSeeder.StructurePrn231V41Id);
+        var readyStructureSlots = await context.ExamStructureSlots
+            .AsNoTracking()
+            .Include(item => item.QuestionType)
+            .Where(item => item.StructureId == readySessionSet.StructureId)
+            .OrderBy(item => item.GlobalOrderIndex)
+            .ToListAsync();
+        readyStructureSlots.Should().HaveCount(2);
+        readyStructureSlots[0].QuestionType.ArchetypeCode.Should().Be(QuestionArchetype.StimulusMultiOral);
+        readyStructureSlots[0].MinSubItems.Should().Be(3);
+        readyStructureSlots[0].MaxSubItems.Should().Be(3);
+        readyStructureSlots[1].QuestionType.ArchetypeCode.Should().Be(QuestionArchetype.TextWriting);
+        readyStructureSlots[1].GradingMode.Should().Be(SlotGradingMode.TextRubric);
+        var readySetQuestions = await context.ExamSetQuestions
+            .AsNoTracking()
+            .Include(item => item.ExamQuestion)
+                .ThenInclude(question => question.QuestionType)
+            .Include(item => item.ExamQuestion)
+                .ThenInclude(question => question.Items)
+            .Where(item => item.ExamSetId == readySessionSet.ExamSetId)
+            .OrderBy(item => item.OrderIndex)
+            .ToListAsync();
+
+        readySetQuestions.Should().HaveCount(2);
+        readySetQuestions[0].ExamQuestion.QuestionType.ArchetypeCode.Should().Be(QuestionArchetype.StimulusMultiOral);
+        readySetQuestions[0].ExamQuestion.AudioObjectKey.Should().NotBeNullOrWhiteSpace();
+        readySetQuestions[0].ExamQuestion.Items.Should().HaveCount(3);
+        readySetQuestions[1].ExamQuestion.QuestionType.ArchetypeCode.Should().Be(QuestionArchetype.TextWriting);
     }
 
     [Fact(DisplayName = "8. SeedAsync seeds the PRN231 in-class shift with static and dynamic OTP")]
@@ -764,13 +808,17 @@ public class DevelopmentDataSeederTests
         nonEnrolledResult.Error.Should().Be(InClassShiftErrors.StudentNotEnrolled);
     }
 
-    [Fact(DisplayName = "11. Empirical: Cơ chế Self-healing tự động phục hồi ca thi MF-04 và MF-05 về IN_PROGRESS kèm khung giờ hợp lệ khi ca thi bị đóng hoặc hết hạn")]
+    [Fact(DisplayName = "11. Empirical: Cơ chế Self-healing tự động phục hồi ca thi MF-04 và MF-05 chưa khóa về IN_PROGRESS, và tuyệt đối không ghi đè bản ghi đã khóa (OneWayLockInterceptor)")]
     public async Task SelfHealing_When_Shifts_Closed_Or_Expired_SeedAsync_Restores_Both_Shifts_To_InProgress()
     {
-        await using var context = CreateInMemoryContext();
+        var dbName = $"SeederSelfHeal_{Guid.NewGuid():N}";
+        await using var context = new OralExamDbContext(new DbContextOptionsBuilder<OralExamDbContext>()
+            .UseInMemoryDatabase(dbName)
+            .AddInterceptors(new OralExamination.Infrastructure.Persistence.Interceptors.OneWayLockInterceptor())
+            .Options);
         await DevelopmentDataSeeder.SeedAsync(context);
 
-        // 1. Phá vỡ trạng thái: Đóng ca thi MF-04 Lab Kiosk và làm hết hạn khung giờ
+        // 1. Phá vỡ trạng thái (CHƯA khóa): Đóng ca thi MF-04 Lab Kiosk, gắn trạng thái nộp bài + child rows cũ và làm hết hạn khung giờ
         var readyShift = await context.RealExamSessionShifts.FirstAsync(s => s.Id == DevelopmentDataSeeder.OfficialShiftReadyToTestPrn231Id);
         readyShift.Status = "completed";
         readyShift.StartTime = DateTime.UtcNow.AddHours(-10);
@@ -780,21 +828,34 @@ public class DevelopmentDataSeederTests
         var hoangTicket = await context.StudentExamTickets.FirstAsync(t => t.Id == DevelopmentDataSeeder.TicketReadyToTestHoangId);
         hoangTicket.Status = ExamTicketStatus.Submitted;
         hoangTicket.IpAddress = "10.0.0.1";
-        hoangTicket.IsLocked = true;
+        hoangTicket.IsLocked = false;
+        hoangTicket.ExamStartedAt = DateTime.UtcNow.AddHours(-9);
+        hoangTicket.ExamDeadlineUtc = DateTime.UtcNow.AddHours(-8);
+        hoangTicket.SubmittedAt = DateTime.UtcNow.AddHours(-8);
+        context.ExamAntiCheatLogs.Add(new ExamAntiCheatLog
+        {
+            Id = Guid.NewGuid(),
+            TicketId = hoangTicket.Id,
+            ShiftId = readyShift.Id,
+            StudentId = DevelopmentDataSeeder.StudentHoangId,
+            EventType = AntiCheatEventType.WindowBlur,
+            Severity = AntiCheatSeverity.Low,
+            Details = "Stale blur before self-heal"
+        });
 
-        // 2. Phá vỡ trạng thái: Đóng ca thi MF-05 In-Class và làm hết hạn khung giờ
+        // 2. Phá vỡ trạng thái (CHƯA khóa): Đóng ca thi MF-05 In-Class và làm hết hạn khung giờ
         var inClassShift = await context.InClassExamShifts.FirstAsync(s => s.Id == DevelopmentDataSeeder.InClassShiftPrn231Id);
         inClassShift.Status = "CLOSED";
         inClassShift.StartTime = DateTime.UtcNow.AddHours(-8);
         inClassShift.EndTime = DateTime.UtcNow.AddHours(-1);
-        inClassShift.IsLocked = true;
+        inClassShift.IsLocked = false;
 
         await context.SaveChangesAsync();
 
-        // 3. Thực thi Seeder lần nữa để kích hoạt Self-healing logic
+        // 3. Thực thi Seeder lần nữa để kích hoạt Self-healing logic (chạy cùng OneWayLockInterceptor)
         await DevelopmentDataSeeder.SeedAsync(context);
 
-        // 4. Kiểm chứng MF-04 Lab Kiosk đã được phục hồi hoàn toàn
+        // 4. Kiểm chứng MF-04 Lab Kiosk đã được phục hồi hoàn toàn và dọn child rows cũ
         var healedShift = await context.RealExamSessionShifts.FirstAsync(s => s.Id == DevelopmentDataSeeder.OfficialShiftReadyToTestPrn231Id);
         healedShift.Status.Should().Be("in_progress", "Ca thi MF-04 phải được tự phục hồi về in_progress");
         healedShift.IsExamPublished.Should().BeTrue("Đề thi MF-04 phải được tự xuất bản lại");
@@ -805,6 +866,10 @@ public class DevelopmentDataSeederTests
         healedHoangTicket.Status.Should().Be(ExamTicketStatus.Scheduled, "Vé của Hoàng phải được phục hồi về Scheduled");
         healedHoangTicket.IpAddress.Should().Be("127.0.0.1", "Vé của Hoàng phải gắn lại IP 127.0.0.1");
         healedHoangTicket.IsLocked.Should().BeFalse();
+        healedHoangTicket.ExamStartedAt.Should().BeNull();
+        healedHoangTicket.ExamDeadlineUtc.Should().BeNull();
+        healedHoangTicket.SubmittedAt.Should().BeNull();
+        (await context.ExamAntiCheatLogs.CountAsync(l => l.TicketId == hoangTicket.Id)).Should().Be(0);
 
         // 5. Kiểm chứng MF-05 In-Class đã được phục hồi hoàn toàn
         var healedInClass = await context.InClassExamShifts.FirstAsync(s => s.Id == DevelopmentDataSeeder.InClassShiftPrn231Id);
@@ -817,6 +882,25 @@ public class DevelopmentDataSeederTests
         staticPassword.Should().NotBeNull();
         staticPassword!.ValidFrom.Should().BeBefore(DateTime.UtcNow);
         staticPassword.ValidTo.Should().BeAfter(DateTime.UtcNow);
+
+        // 6. Niêm phong khóa một chiều (IsLocked = true) -> chạy lại SeedAsync KHÔNG được crash OneWayLockException và phải giữ nguyên trạng thái khóa
+        healedHoangTicket.Status = ExamTicketStatus.Published;
+        healedHoangTicket.IsLocked = true;
+        healedInClass.Status = "FINALIZED";
+        healedInClass.IsLocked = true;
+        healedInClass.FinalizedAt = DateTime.UtcNow;
+        await context.SaveChangesAsync();
+
+        var rerunLocked = async () => await DevelopmentDataSeeder.SeedAsync(context);
+        await rerunLocked.Should().NotThrowAsync("Seeder phải tôn trọng khóa một chiều IsLocked == true khi khởi động lại");
+
+        var stillLockedTicket = await context.StudentExamTickets.AsNoTracking().FirstAsync(t => t.Id == DevelopmentDataSeeder.TicketReadyToTestHoangId);
+        stillLockedTicket.IsLocked.Should().BeTrue();
+        stillLockedTicket.Status.Should().Be(ExamTicketStatus.Published);
+
+        var stillLockedInClass = await context.InClassExamShifts.AsNoTracking().FirstAsync(s => s.Id == DevelopmentDataSeeder.InClassShiftPrn231Id);
+        stillLockedInClass.IsLocked.Should().BeTrue();
+        stillLockedInClass.Status.Should().Be("FINALIZED");
     }
 
     [Fact(DisplayName = "12. AZ-C01: SeedAsync backfill idempotent CloId khi câu hỏi PracticeQuestion đã tồn tại nhưng CloId == null")]
@@ -896,39 +980,73 @@ public class DevelopmentDataSeederTests
         (await context.Rubrics.AsNoTracking().FirstAsync(r => r.Id == legacyRubricId)).IsActive.Should().BeFalse();
         (await context.ExamStructures.AsNoTracking().FirstAsync(s => s.Id == legacyStructId)).IsActive.Should().BeFalse();
 
-        // New CLO1 is active without collision, and 0 new ExamQuestions are generated
+        // New CLO1 is active without collision, legacy ExamQuestion stays inactive, and 16 official SE bank questions are seeded cleanly
         (await context.CourseClos.AnyAsync(c => c.CourseId == courseId && c.CloCode == "CLO1" && c.IsActive)).Should().BeTrue();
-        (await context.ExamQuestions.AnyAsync(q => q.CourseId == courseId && q.IsActive)).Should().BeFalse();
+        var activeExamQuestions = await context.ExamQuestions.AsNoTracking()
+            .Where(q => q.CourseId == courseId && q.IsActive)
+            .ToListAsync();
+        activeExamQuestions.Should().HaveCount(16);
+        activeExamQuestions.Should().NotContain(q => q.Id == legacyEqId);
     }
 
     [Fact(DisplayName = "M1-SEED-01: SeedAsync phân giải động PRN231-SET02 theo SetCode và chuẩn hóa AppealHoangId từ PENDING sang ASSIGNED_TO_LECTURER")]
     public async Task SeedAsync_WhenPrn231Set02ExistsWithNonCanonicalId_AndAppealPending_ReconcilesSafely()
     {
         await using var context = CreateInMemoryContext();
-        await DevelopmentDataSeeder.SeedAsync(context);
 
-        // Giả lập DB cũ có PRN231-SET02 mang GUID khác và bị tắt IsActive, đồng thời AppealHoangId mang status PENDING
-        var existingSet02 = await context.ExamSets.FirstAsync(s => s.SetCode == "PRN231-SET02");
+        // Giả lập DB nền đã tồn tại PRN231-SET02 mang GUID không chuẩn (non-canonical) và bị tắt IsActive trước khi chạy SeedAsync
+        // (không hard-delete ExamSet sau seed vì ExamPaperProtection chặn đúng chuẩn)
         var customSet02Id = Guid.NewGuid();
-
-        var linkedTickets = await context.StudentExamTickets.Where(t => t.ExamSetId == existingSet02.Id).ToListAsync();
-        var linkedSetQuestions = await context.ExamSetQuestions.Where(sq => sq.ExamSetId == existingSet02.Id).ToListAsync();
-        context.StudentExamTickets.RemoveRange(linkedTickets);
-        context.ExamSetQuestions.RemoveRange(linkedSetQuestions);
-        context.ExamSets.Remove(existingSet02);
-        await context.SaveChangesAsync();
-
+        context.Semesters.Add(new Semester
+        {
+            Id = DevelopmentDataSeeder.SemesterFa26Id,
+            Code = "FA26",
+            Name = "Fall 2026",
+            StartDate = new DateOnly(2026, 9, 1),
+            EndDate = new DateOnly(2026, 12, 31),
+            IsActive = true
+        });
+        context.Courses.Add(new Course
+        {
+            Id = DevelopmentDataSeeder.CoursePrn231Id,
+            Code = "PRN231",
+            Name = "Building Cross-Platform Back-End Applications with .NET",
+            Credits = 3,
+            SemesterId = DevelopmentDataSeeder.SemesterFa26Id,
+            IsActive = true
+        });
+        context.ExamStructures.Add(new ExamStructure
+        {
+            Id = DevelopmentDataSeeder.StructurePrn231Id,
+            CourseId = DevelopmentDataSeeder.CoursePrn231Id,
+            CreatedBy = DevelopmentDataSeeder.DepartmentHeadUserId,
+            Name = "Cấu trúc Đề thi Vấn đáp Cuối kỳ PRN231 (FA26)",
+            StructureKind = ExamStructureKind.Official,
+            Version = 1,
+            EasyCount = 0,
+            MediumCount = 1,
+            HardCount = 1,
+            TotalQuestions = 2,
+            DurationMinutes = 20,
+            BloomDistribution = "{}",
+            RequiredSetCount = 4,
+            IsActive = true
+        });
         context.ExamSets.Add(new ExamSet
         {
             Id = customSet02Id,
-            StructureId = existingSet02.StructureId,
-            CourseId = existingSet02.CourseId,
+            StructureId = DevelopmentDataSeeder.StructurePrn231Id,
+            CourseId = DevelopmentDataSeeder.CoursePrn231Id,
             SetCode = "PRN231-SET02",
             Status = ExamSetStatus.Draft,
             IsActive = false,
             GeneratedAt = DateTime.UtcNow
         });
+        await context.SaveChangesAsync();
 
+        await DevelopmentDataSeeder.SeedAsync(context);
+
+        // Giả lập AppealHoangId bị rơi về trạng thái PENDING và gán nhầm LecturerUserId, chạy lại SeedAsync để tự chuẩn hóa
         var appeal = await context.AppealRequests.FirstAsync(a => a.Id == DevelopmentDataSeeder.AppealHoangId);
         appeal.Status = "PENDING";
         appeal.AssignedTo = DevelopmentDataSeeder.LecturerUserId;
@@ -941,9 +1059,11 @@ public class DevelopmentDataSeederTests
         healedSet02.IsActive.Should().BeTrue();
         healedSet02.Status.Should().Be(ExamSetStatus.Official);
 
-        var healedThanhTicket = await context.StudentExamTickets.AsNoTracking()
-            .FirstAsync(t => t.Id == DevelopmentDataSeeder.TicketReadyToTestThanhId);
-        healedThanhTicket.ExamSetId.Should().Be(customSet02Id);
+        var healedMaiTicket = await context.StudentExamTickets.AsNoTracking()
+            .Include(t => t.SessionSet)
+            .FirstAsync(t => t.Id == DevelopmentDataSeeder.TicketMaiId);
+        healedMaiTicket.SessionSet.Should().NotBeNull();
+        healedMaiTicket.SessionSet!.ExamSetId.Should().Be(customSet02Id);
 
         var healedAppeal = await context.AppealRequests.AsNoTracking()
             .FirstAsync(a => a.Id == DevelopmentDataSeeder.AppealHoangId);
@@ -968,5 +1088,76 @@ public class DevelopmentDataSeederTests
             .FirstAsync(a => a.Id == DevelopmentDataSeeder.AppealHoangId);
         reconciled.Status.Should().Be(AppealStatus.AssignedToLecturer);
         reconciled.AssignedTo.Should().Be(DevelopmentDataSeeder.Lecturer2UserId);
+    }
+
+    [Fact(DisplayName = "SE-SEED-01: SeedAsync tôn trọng Khung đề SE khi TBM đã nâng cấp phiên bản mới (SWD392 v2, PRN231 v4) không ghi đè hay sinh trùng")]
+    public async Task SeedAsync_PreservesUpgradedSeBlueprints_WithoutDuplicatingOrOverwriting()
+    {
+        await using var context = CreateInMemoryContext();
+        await DevelopmentDataSeeder.SeedAsync(context);
+
+        var swdCourse = await context.Courses.FirstAsync(c => c.Code == "SWD392");
+        var swdV1 = await context.ExamStructures.FirstAsync(s => s.CourseId == swdCourse.Id && s.StructureKind == ExamStructureKind.Official && s.IsActive);
+        swdV1.IsActive = false;
+
+        var swdV2Id = Guid.NewGuid();
+        context.ExamStructures.Add(new ExamStructure
+        {
+            Id = swdV2Id,
+            CourseId = swdCourse.Id,
+            CreatedBy = DevelopmentDataSeeder.DepartmentHeadUserId,
+            Name = "Khung đề SWD392 TBM tự nâng cấp v2",
+            StructureKind = ExamStructureKind.Official,
+            Version = 2,
+            ParentStructureId = swdV1.Id,
+            TotalQuestions = 4,
+            EasyCount = 1,
+            MediumCount = 2,
+            HardCount = 1,
+            BloomDistribution = "{}",
+            DurationMinutes = 25,
+            RequiredSetCount = 5,
+            IsActive = true,
+            CreatedAt = DateTime.UtcNow
+        });
+
+        var prnCourse = await context.Courses.FirstAsync(c => c.Code == "PRN231");
+        var prnV3 = await context.ExamStructures.FirstAsync(s => s.CourseId == prnCourse.Id && s.StructureKind == ExamStructureKind.Official && s.IsActive);
+        prnV3.IsActive = false;
+
+        var prnV4Id = Guid.NewGuid();
+        context.ExamStructures.Add(new ExamStructure
+        {
+            Id = prnV4Id,
+            CourseId = prnCourse.Id,
+            CreatedBy = DevelopmentDataSeeder.DepartmentHeadUserId,
+            Name = "Khung đề PRN231 TBM tự nâng cấp v4",
+            StructureKind = ExamStructureKind.Official,
+            Version = 4,
+            ParentStructureId = prnV3.Id,
+            TotalQuestions = 4,
+            EasyCount = 1,
+            MediumCount = 2,
+            HardCount = 1,
+            BloomDistribution = "{}",
+            DurationMinutes = 25,
+            RequiredSetCount = 6,
+            IsActive = true,
+            CreatedAt = DateTime.UtcNow
+        });
+        await context.SaveChangesAsync();
+
+        // Chạy lại SeedAsync — phải giữ nguyên v2 của SWD392 và v4 của PRN231
+        await DevelopmentDataSeeder.SeedAsync(context);
+
+        var activeSwd = await context.ExamStructures.AsNoTracking()
+            .Where(s => s.CourseId == swdCourse.Id && s.StructureKind == ExamStructureKind.Official && s.IsActive)
+            .ToListAsync();
+        activeSwd.Should().ContainSingle().Which.Id.Should().Be(swdV2Id);
+
+        var activePrn = await context.ExamStructures.AsNoTracking()
+            .Where(s => s.CourseId == prnCourse.Id && s.StructureKind == ExamStructureKind.Official && s.IsActive)
+            .ToListAsync();
+        activePrn.Should().ContainSingle().Which.Id.Should().Be(prnV4Id);
     }
 }

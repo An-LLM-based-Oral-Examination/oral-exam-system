@@ -157,8 +157,6 @@ public sealed class GetMockExamHistoryQueryHandler(
             .Skip(skip)
             .Take(pageSize)
             .Include(s => s.Course)
-            .Include(s => s.ExamSet)
-                .ThenInclude(es => es!.Structure)
             .Include(s => s.Answers)
             .AsSplitQuery()
             .ToListAsync(cancellationToken);

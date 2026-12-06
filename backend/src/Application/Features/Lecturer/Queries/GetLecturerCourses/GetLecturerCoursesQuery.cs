@@ -64,17 +64,16 @@ public sealed class GetLecturerCoursesQueryHandler(IApplicationDbContext context
             return Result<IReadOnlyList<LecturerCourseDto>>.Success(allCourses);
         }
 
-        var assigned = await (
-            from cl in context.CourseLecturers.AsNoTracking()
-            join c in context.Courses.AsNoTracking() on cl.CourseId equals c.Id
-            where cl.LecturerUserId == request.LecturerUserId
-                  && cl.IsActive
-                  && (cl.CourseOffering == null || cl.CourseOffering.IsEnabled)
-                  && c.IsActive
-            orderby c.Code
-            select new LecturerCourseDto(c.Id, c.Code, c.Name, c.Credits, c.IsActive)
-        )
-            .Distinct()
+        var assigned = await context.Courses
+            .AsNoTracking()
+            .Where(c => c.IsActive
+                && context.CourseLecturers.Any(cl =>
+                    cl.CourseId == c.Id
+                    && cl.LecturerUserId == request.LecturerUserId
+                    && cl.IsActive
+                    && (cl.CourseOffering == null || cl.CourseOffering.IsEnabled)))
+            .OrderBy(c => c.Code)
+            .Select(c => new LecturerCourseDto(c.Id, c.Code, c.Name, c.Credits, c.IsActive))
             .ToListAsync(cancellationToken);
 
         return Result<IReadOnlyList<LecturerCourseDto>>.Success(assigned);

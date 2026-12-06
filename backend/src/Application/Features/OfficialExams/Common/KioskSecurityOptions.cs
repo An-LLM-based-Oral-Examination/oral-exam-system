@@ -1,0 +1,39 @@
+namespace OralExamination.Application.Features.OfficialExams.Common;
+
+public sealed class KioskSecurityOptions
+{
+    public const string DefaultMinimumSupportedVersion = "0.1.0";
+    public const int DefaultEmergencyExitLifetimeSeconds = 120;
+
+    public string MinimumSupportedVersion { get; init; } = DefaultMinimumSupportedVersion;
+    public bool EnforceMinimumVersion { get; init; }
+    public int EmergencyExitLifetimeSeconds { get; init; } = DefaultEmergencyExitLifetimeSeconds;
+}
+
+public static class KioskVersionPolicy
+{
+    public static bool IsSupported(string? clientVersion, string minimumSupportedVersion)
+    {
+        return TryParse(clientVersion, out var client)
+            && TryParse(minimumSupportedVersion, out var minimum)
+            && client.CompareTo(minimum) >= 0;
+    }
+
+    private static bool TryParse(string? value, out Version version)
+    {
+        version = new Version(0, 0, 0);
+        if (string.IsNullOrWhiteSpace(value)) return false;
+
+        var candidate = value.Trim();
+        var firstDigit = candidate.IndexOfAny("0123456789".ToCharArray());
+        if (firstDigit < 0) return false;
+        var core = candidate[firstDigit..].Split('+', 2)[0].Split('-', 2)[0];
+        var parts = core.Split('.');
+        if (parts.Length is < 2 or > 4 || parts.Any(part => !int.TryParse(part, out _))) return false;
+
+        return Version.TryParse(core, out version!);
+    }
+
+    public static string UpgradeRequiredError(string minimumSupportedVersion) =>
+        $"UPGRADE_REQUIRED: Phiên bản Desktop Kiosk tối thiểu được hỗ trợ là {minimumSupportedVersion}.";
+}

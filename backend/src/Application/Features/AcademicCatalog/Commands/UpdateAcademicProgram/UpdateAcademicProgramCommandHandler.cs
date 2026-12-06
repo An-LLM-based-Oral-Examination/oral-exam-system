@@ -60,7 +60,19 @@ public sealed class UpdateAcademicProgramCommandHandler(
         {
             if (request.DepartmentHeadUserId.Value == Guid.Empty)
             {
+                var previousHeadId = program.DepartmentHeadUserId;
                 program.DepartmentHeadUserId = null;
+
+                if (previousHeadId.HasValue && previousHeadId.Value != Guid.Empty)
+                {
+                    foreach (var course in program.Courses)
+                    {
+                        if (course.DepartmentHeadUserId == previousHeadId.Value)
+                        {
+                            course.DepartmentHeadUserId = null;
+                        }
+                    }
+                }
             }
             else
             {
