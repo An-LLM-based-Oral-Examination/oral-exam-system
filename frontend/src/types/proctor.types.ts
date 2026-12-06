@@ -12,6 +12,7 @@ export interface ProctorSeatItem {
   violationCount?: number
   examSetId?: string | null
   setCode?: string | null
+  examCode?: string | null
   status: string | null
   isLocked?: boolean
   isCheckedIn: boolean

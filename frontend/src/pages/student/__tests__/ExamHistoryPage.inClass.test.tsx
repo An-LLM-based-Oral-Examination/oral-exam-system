@@ -324,7 +324,7 @@ describe('ExamHistoryPage MF-05 In-Class Exam integration & Invariant #9', () =>
     // Mock IN_PROGRESS must NOT render "Xem câu hỏi & nhận xét", while In-Class still has 1
     expect(screen.getAllByRole('button', { name: /Xem câu hỏi & nhận xét/i })).toHaveLength(1)
     expect(screen.getByText('ca kiểm tra').closest('article')).toHaveTextContent('0ca kiểm tra')
-    expect(screen.getByText('vé thi phòng Lab').closest('article')).toHaveTextContent('0vé thi phòng Lab')
+    expect(screen.getByText('vé phòng thi').closest('article')).toHaveTextContent('0vé phòng thi')
   })
 
   it('M1-4: excludes blur-locked unpublished LOCKED tickets from officialCount and results list while keeping published LOCKED tickets', async () => {
@@ -402,7 +402,7 @@ describe('ExamHistoryPage MF-05 In-Class Exam integration & Invariant #9', () =>
     expect(screen.queryByText('Blur Locked Without Flag')).toBeNull()
     expect(screen.queryByText('Đã công bố điểm')).toBeNull()
     expect(screen.getByText('Đã công bố & Khóa điểm')).toBeInTheDocument()
-    expect(screen.getByText('vé thi phòng Lab').closest('article')).toHaveTextContent('1vé thi phòng Lab')
+    expect(screen.getByText('vé phòng thi').closest('article')).toHaveTextContent('1vé phòng thi')
   })
 
   it('M1-4: reports officialCount === 0 when only blur-locked unpublished LOCKED tickets exist', async () => {
@@ -439,7 +439,7 @@ describe('ExamHistoryPage MF-05 In-Class Exam integration & Invariant #9', () =>
     )
 
     await waitFor(() => {
-      expect(screen.getByText('vé thi phòng Lab').closest('article')).toHaveTextContent('0vé thi phòng Lab')
+      expect(screen.getByText('vé phòng thi').closest('article')).toHaveTextContent('0vé phòng thi')
     })
     expect(screen.queryByText('Unpublished Blur Ticket')).toBeNull()
     expect(screen.queryByText('Đã công bố điểm')).toBeNull()

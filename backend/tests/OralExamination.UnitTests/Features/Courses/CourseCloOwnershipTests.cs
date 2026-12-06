@@ -243,12 +243,15 @@ public class CourseCloOwnershipTests
         var clo = NewClo(foreignCourse ? other : course);
         clo.IsActive = foreignCourse;
         var head = new User { Email = "head@example.test", FullName = "Department Head", Role = UserRole.DepartmentHead, IsActive = true };
+        var lecturer = new User { Email = "lecturer@example.test", FullName = "Lecturer", Role = UserRole.Lecturer, IsActive = true };
         course.DepartmentHeadUserId = head.Id;
         db.Courses.AddRange(course, other);
         db.CourseClos.Add(clo);
-        db.Users.Add(head);
+        db.Users.AddRange(head, lecturer);
+        db.CourseLecturers.Add(new CourseLecturer { CourseId = course.Id, LecturerUserId = lecturer.Id, AssignedByUserId = head.Id, IsActive = true });
         await db.SaveChangesAsync();
-        var command = new CreateDraftQuestionCommand(course.Id, head.Id, "Question", "Question content",
+        var authorId = scope == "exam" ? lecturer.Id : head.Id;
+        var command = new CreateDraftQuestionCommand(course.Id, authorId, "Question", "Question content",
             null, [], "easy", BloomLevel.Apply, "manual", scope, false, null,
             new RubricDraftDto("Rubric", null, 10m,
                 [new("First", 5m, 0.5m, BloomLevel.Apply, "Criterion"), new("Second", 5m, 0.5m, BloomLevel.Apply, "Criterion")]),

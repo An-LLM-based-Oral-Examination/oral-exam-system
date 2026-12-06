@@ -307,7 +307,7 @@ public sealed class M2Mf03RemediationRegressionTests
                     Content: "Nội dung kiểm thử batch approve SSRF.",
                     Difficulty: QuestionDifficulty.Medium,
                     BloomLevel: BloomLevel.Understand,
-                    UsageScope: "exam",
+                    UsageScope: "practice",
                     Source: "manual",
                     ModelAnswer: new string('D', 60),
                     KeyPoints: ["Security"],

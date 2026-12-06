@@ -207,10 +207,35 @@ public sealed class AssignExamTicketCommandHandler : IRequestHandler<AssignExamT
             IsLocked = false,
             CheckedInAt = DateTime.UtcNow
         };
+        (StudentExamTicket Ticket, string Prefix)[]? codeAllocations = null;
+        if (resolvedSessionSet is not null)
+        {
+            var codeComponents = await _context.OfficialExamSessions.AsNoTracking()
+                .Where(session => session.Id == shift.SessionId)
+                .Select(session => new
+                {
+                    CourseCode = session.Course.Code,
+                    SemesterCode = session.Semester != null
+                        ? session.Semester.Code
+                        : (session.Course.Semester != null ? session.Course.Semester.Code : null),
+                    session.ExamAttemptType
+                })
+                .SingleOrDefaultAsync(cancellationToken);
+            if (codeComponents is not null
+                && ExamTicketCodeAllocator.TryBuildPrefix(
+                    codeComponents.CourseCode, codeComponents.SemesterCode, shift.ShiftName, codeComponents.ExamAttemptType, out var prefix))
+            {
+                codeAllocations = [(ticket, prefix)];
+                await ExamTicketCodeAllocator.AllocateCodesAsync(_context, codeAllocations, cancellationToken);
+            }
+        }
         _context.StudentExamTickets.Add(ticket);
         try
         {
-            await _context.SaveChangesAsync(cancellationToken);
+            if (codeAllocations is null)
+                await _context.SaveChangesAsync(cancellationToken);
+            else
+                await ExamTicketCodeAllocator.SaveWithCollisionRetryAsync(_context, codeAllocations, cancellationToken);
         }
         catch (DbUpdateException)
         {
@@ -273,6 +298,7 @@ public sealed class AssignExamTicketCommandHandler : IRequestHandler<AssignExamT
             ticket.SessionSetId,
             ticket.CandidateId,
             ticket.ExamStartedAt,
-            ticket.ExamDeadlineUtc);
+            ticket.ExamDeadlineUtc,
+            ExamCode: ticket.ExamCode);
     }
 }

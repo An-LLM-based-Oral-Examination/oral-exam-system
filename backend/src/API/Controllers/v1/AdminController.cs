@@ -11,6 +11,7 @@ using OralExamination.Application.Features.Admin.Commands.CreateUser;
 using OralExamination.Application.Features.Admin.Commands.DeleteAdminNotification;
 using OralExamination.Application.Features.Admin.Commands.ImportUsers;
 using OralExamination.Application.Features.Admin.Commands.ResetUserPassword;
+using OralExamination.Application.Features.Admin.Commands.ResetOfficialExamData;
 using OralExamination.Application.Features.Admin.Commands.UpdateSystemConfig;
 using OralExamination.Application.Features.Admin.Commands.UpdateUser;
 using OralExamination.Application.Features.Admin.Commands.UpdateUserRole;
@@ -338,6 +339,55 @@ public class AdminController(ISender sender) : ControllerBase
         return Ok(result);
     }
 
+    /// <summary>
+    /// Trạng thái tính năng dọn dữ liệu thi thật (chỉ bật ở Development hoặc khi Admin:AllowDataReset=true).
+    /// </summary>
+    [HttpGet("maintenance/official-exam-data-reset/status")]
+    public IActionResult GetOfficialExamDataResetStatus(
+        [FromServices] Microsoft.AspNetCore.Hosting.IWebHostEnvironment environment,
+        [FromServices] Microsoft.Extensions.Configuration.IConfiguration configuration)
+    {
+        return Ok(new
+        {
+            enabled = IsOfficialExamDataResetAllowed(environment, configuration),
+            confirmationPhrase = OfficialExamDataResetRules.ConfirmationPhrase
+        });
+    }
+
+    /// <summary>
+    /// Dọn toàn bộ dữ liệu vận hành thi thật MF-04 để test lại luồng; giữ tài khoản, môn, CLO, khung đề, ngân hàng câu hỏi, Đề mẫu, lớp học.
+    /// </summary>
+    [HttpPost("maintenance/official-exam-data-reset")]
+    public async Task<IActionResult> ResetOfficialExamData(
+        [FromBody] ResetOfficialExamDataRequest request,
+        [FromServices] Microsoft.AspNetCore.Hosting.IWebHostEnvironment environment,
+        [FromServices] Microsoft.Extensions.Configuration.IConfiguration configuration,
+        CancellationToken cancellationToken = default)
+    {
+        if (!IsOfficialExamDataResetAllowed(environment, configuration))
+        {
+            return AdminProblem("FORBIDDEN: Tính năng dọn dữ liệu thi thật đang tắt trên môi trường này (cần Development hoặc Admin:AllowDataReset=true).");
+        }
+
+        var result = await _sender.Send(
+            new ResetOfficialExamDataCommand(GetCurrentUserId(), request?.Confirmation),
+            cancellationToken);
+        if (!result.IsSuccess)
+        {
+            return AdminProblem(result.Error);
+        }
+
+        return Ok(result.Value);
+    }
+
+    private static bool IsOfficialExamDataResetAllowed(
+        Microsoft.AspNetCore.Hosting.IWebHostEnvironment environment,
+        Microsoft.Extensions.Configuration.IConfiguration configuration)
+    {
+        return environment.IsDevelopment()
+            || string.Equals(configuration["Admin:AllowDataReset"] ?? configuration["ADMIN_ALLOW_DATA_RESET"], "true", StringComparison.OrdinalIgnoreCase);
+    }
+
     private IActionResult AdminProblem(string error)
     {
         var statusCode = error switch
@@ -386,6 +436,11 @@ public sealed record UpdateUserRoleRequest
 {
     public string Role { get; init; } = string.Empty;
     public string? StudentCode { get; init; }
+}
+
+public sealed record ResetOfficialExamDataRequest
+{
+    public string? Confirmation { get; init; }
 }
 
 public sealed record UpdateSystemConfigRequest

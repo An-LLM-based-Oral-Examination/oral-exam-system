@@ -300,6 +300,20 @@ public class GlobalExceptionMiddleware
                 problemDetails.Type = "https://tools.ietf.org/html/rfc7231#section-6.5.8";
                 break;
 
+            case PostgresErrorCodes.SerializationFailure:
+            case PostgresErrorCodes.DeadlockDetected:
+                statusCode = StatusCodes.Status409Conflict;
+                problemDetails.Status = statusCode;
+                problemDetails.Title = "Xung đột giao dịch đồng thời.";
+                problemDetails.Detail = isDevelopment
+                    ? pgEx.MessageText
+                    : "Hệ thống đang xử lý tác vụ đồng thời xung đột dữ liệu. Vui lòng thử lại sau giây lát.";
+                problemDetails.Type = "https://tools.ietf.org/html/rfc7231#section-6.5.8";
+                problemDetails.Extensions["errorCode"] = pgEx.SqlState == PostgresErrorCodes.DeadlockDetected
+                    ? "DB_DEADLOCK_CONFLICT"
+                    : "DB_SERIALIZATION_CONFLICT";
+                break;
+
             case PostgresErrorCodes.ForeignKeyViolation:
                 statusCode = StatusCodes.Status400BadRequest;
                 problemDetails.Status = statusCode;

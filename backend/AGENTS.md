@@ -11,10 +11,10 @@
   - `src/Infrastructure/{Services,Authentication}/` & `OneWayLockInterceptor`.
   - `src/Application/Features/{Auth,QuestionBank,AcademicCatalog,AcademicHierarchy,Courses,Semesters,Notifications,DeadLetterQueue,Speech}/` (Dual Auth `auth_version` + HttpOnly refresh session + Rate Limiting, MF-03 hai kho đề R8 + Audio R2 private & Multimodal AI, Polly `2s-4s-8s`/DLQ).
   - `tests/` (xUnit / PostgreSQL 16 Integration / `NetArchTest`).
-- **🧑 Phạm Nguyễn Đăng Hải (DB Specialist):** Lược đồ PostgreSQL 16 3NF (`38 → 50 → 52` bảng: **`52 DbSet<>`**, `2` active EF migrations; **CẤM code logic C# BE ngoài phạm vi Migration/DB khi chưa điều phối**).
+- **🧑 Phạm Nguyễn Đăng Hải (DB Specialist):** Lược đồ PostgreSQL 16 3NF (`38 → 50 → 52 → 53` bảng: **`53 DbSet<>`**, `3` active EF migrations; **CẤM code logic C# BE ngoài phạm vi Migration/DB khi chưa điều phối**).
 
-## 2. Kỷ Luật Clean Architecture 4 Tầng & Chuẩn `52` Bảng 3NF (`MF-04 v4.1`)
-- **Chiều phụ thuộc cứng:** `Domain` (`51` tệp Entity / `52` lớp 3NF, 0 tham chiếu EF/ASP.NET) $\leftarrow$ `Application` (CQRS MediatR, FluentValidation, `Result<T>`) $\leftarrow$ `Infrastructure` (`OralExamDbContext` `52 DbSet<>`, `2` migrations `InitialCleanBaseline` + `AddMf04V4MultiArchetypeAndSlotTimers`, `PostgresSchemaReconciler` fail-closed, `OneWayLockInterceptor`) $\leftarrow$ `API` (Controllers mỏng trả lỗi chuẩn **RFC 7807 `ProblemDetails`**).
+## 2. Kỷ Luật Clean Architecture 4 Tầng & Chuẩn `53` Bảng 3NF (`MF-04 v4.1` + Kiosk Security)
+- **Chiều phụ thuộc cứng:** `Domain` (`52` tệp Entity / `53` bảng 3NF, 0 tham chiếu EF/ASP.NET) $\leftarrow$ `Application` (CQRS MediatR, FluentValidation, `Result<T>`) $\leftarrow$ `Infrastructure` (`OralExamDbContext` `53 DbSet<>`, `3` migrations `InitialCleanBaseline` + `AddMf04V4MultiArchetypeAndSlotTimers` + `AddKioskEmergencyExitChallenge`, `PostgresSchemaReconciler` fail-closed, `OneWayLockInterceptor`) $\leftarrow$ `API` (Controllers mỏng trả lỗi chuẩn **RFC 7807 `ProblemDetails`**).
 - **Bất biến CSDL & Runtime `v4.1`:**
   - `+2` bảng mới thuần 3NF: `exam_question_items` (`8` cột, không `rubric_id`/timer riêng — giữ bất biến `1 ExamQuestion = 1 Rubric gốc ∑ = 10.0`) và `ticket_slot_states` (đồng hồ cứng cấp Slot + `audio_play_count` nguyên tử, CHECK state-machine 2 nhánh Strict Timer vs Untimed Audio-Tracked, khóa bởi `OneWayLockInterceptor`).
   - `12` Composite FKs, PG 16 `NULLS NOT DISTINCT` chống nộp trùng trên `exam_question_submissions`, `WITH (fillfactor = 80)` giảm WAL Writing auto-save, covering index `uq_ticket_slot_states_active_cover`.

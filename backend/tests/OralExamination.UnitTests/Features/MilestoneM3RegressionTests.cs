@@ -508,10 +508,10 @@ public sealed class MilestoneM3RegressionTests
 
         var batchHandler = new BatchApproveQuestionsCommandHandler(context);
         (await batchHandler.Handle(new BatchApproveQuestionsCommand(courseA.Id, head.Id,
-            [new ApprovedQuestionItemDto("T", "C", QuestionDifficulty.Easy, BloomLevel.Apply, "exam", QuestionSource.Manual, ValidSampleAnswer, ["K"], false, null, ValidRubricDraft(), CloId: cloB.Id)]), CancellationToken.None))
+            [new ApprovedQuestionItemDto("T", "C", QuestionDifficulty.Easy, BloomLevel.Apply, "practice", QuestionSource.Manual, ValidSampleAnswer, ["K"], false, null, ValidRubricDraft(), CloId: cloB.Id)]), CancellationToken.None))
             .Error.Should().StartWith("INVARIANT:");
         (await batchHandler.Handle(new BatchApproveQuestionsCommand(courseA.Id, head.Id,
-            [new ApprovedQuestionItemDto("T", "C", QuestionDifficulty.Easy, BloomLevel.Apply, "exam", QuestionSource.Manual, ValidSampleAnswer, ["K"], false, null, ValidRubricDraft(), CloId: cloA.Id, StructureId: Guid.Empty)]), CancellationToken.None))
+            [new ApprovedQuestionItemDto("T", "C", QuestionDifficulty.Easy, BloomLevel.Apply, "practice", QuestionSource.Manual, ValidSampleAnswer, ["K"], false, null, ValidRubricDraft(), CloId: cloA.Id, StructureId: Guid.Empty)]), CancellationToken.None))
             .Error.Should().StartWith("INVARIANT:");
 
         var mutateHandler = new MutateQuestionCommandHandler(context);
@@ -1322,12 +1322,12 @@ public sealed class MilestoneM3RegressionTests
         proactiveDraft.IsSuccess.Should().BeTrue(proactiveDraft.Error);
 
         var updateProactive = await updateHandler.Handle(
-            new UpdateExamSetCommand(proactiveDraft.Value!.Id, "LEG-PROACTIVE", [qYellow2.Id, qFresh.Id], lecD.Id, UserRole.Lecturer),
+            new UpdateExamSetCommand(proactiveDraft.Value!.Id, null, [qYellow2.Id, qFresh.Id], lecD.Id, UserRole.Lecturer),
             CancellationToken.None);
         updateProactive.IsSuccess.Should().BeTrue(updateProactive.Error);
 
         var updateBlockedByApproved = await updateHandler.Handle(
-            new UpdateExamSetCommand(proactiveDraft.Value!.Id, "LEG-PROACTIVE", [qLegacy.Id, qFresh.Id], lecD.Id, UserRole.Lecturer),
+            new UpdateExamSetCommand(proactiveDraft.Value!.Id, null, [qLegacy.Id, qFresh.Id], lecD.Id, UserRole.Lecturer),
             CancellationToken.None);
         updateBlockedByApproved.IsSuccess.Should().BeFalse();
         updateBlockedByApproved.Error.Should().StartWith("UNPROCESSABLE:");
@@ -1389,7 +1389,7 @@ public sealed class MilestoneM3RegressionTests
             CancellationToken.None);
         approveA4.IsSuccess.Should().BeTrue(approveA4.Error);
         approveA4.Value!.HasDuplicates.Should().BeTrue();
-        approveA4.Value.DuplicateWarnings.Should().Contain(w => w.Contains("SESA-SET-02"));
+        approveA4.Value.DuplicateWarnings.Should().Contain(w => w.Contains("Câu Q Yellow 2") && w.Contains("BANK-"));
 
         // 4. Rào Đề mẫu (IsSampleSet) vẫn áp dụng toàn môn học (CourseId)
         var sampleWithRealQ = await createHandler.Handle(

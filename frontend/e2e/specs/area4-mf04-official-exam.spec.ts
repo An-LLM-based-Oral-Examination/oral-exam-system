@@ -36,7 +36,22 @@ test.describe('Area 4 — MF-04 Official Exam End-to-End Flows', () => {
         status: 'scheduled',
       },
     ])
-    await apiMocks.mockJson('GET', '/api/v1/official-exams/shifts*', 200, [])
+    await apiMocks.mockJson('GET', '/api/v1/official-exams/shifts*', 200, [
+      {
+        id: shiftId,
+        sessionId,
+        shiftName: 'Ca 1 · P101',
+        roomLab: 'P101',
+        startTime: '2099-11-20T01:00:00.000Z',
+        endTime: '2099-11-20T03:00:00.000Z',
+        maxSeats: 24,
+        assignedTicketsCount: 0,
+        status: 'scheduled',
+        isExamPublished: false,
+        proctorUserId: proctor.id,
+        examinerUserId: lecturer.id,
+      },
+    ])
     await apiMocks.mockJson('GET', '/api/v1/official-exams/preparations*', 200, [])
     await apiMocks.mockJson('GET', '/api/v1/official-exams/exam-sets*', 200, [])
     await apiMocks.mockJson(

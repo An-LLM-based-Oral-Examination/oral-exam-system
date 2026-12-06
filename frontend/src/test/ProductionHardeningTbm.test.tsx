@@ -300,8 +300,10 @@ describe('Production Hardening — TBM Slice', () => {
 
     render(<CourseConfigurationDialog courseId="course-1" onClose={onClose} />)
 
-    expect(screen.getByText(/Luyện tập \(MF-01\)/)).toBeTruthy()
-    expect(screen.getByText(/Khung đề thi thật \(MF-04 v3\)/)).toBeTruthy()
+    expect(screen.getByText('Luyện tập')).toBeTruthy()
+    expect(screen.getByText('Thi thử')).toBeTruthy()
+    expect(screen.getByText('Khung đề thi chính thức')).toBeTruthy()
+    expect(screen.queryByText(/MF-01|MF-02|MF-04 v3/)).toBeNull()
 
     const loadAlert = await screen.findByRole('alert')
     expect(loadAlert).toHaveTextContent('Máy chủ tạm bận')

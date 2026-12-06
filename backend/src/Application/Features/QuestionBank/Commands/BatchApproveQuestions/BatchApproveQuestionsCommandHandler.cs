@@ -57,6 +57,14 @@ public sealed class BatchApproveQuestionsCommandHandler
                 "BAD_REQUEST: Danh sách câu hỏi phê duyệt không được rỗng.");
         }
 
+        if (request.Questions.Any(question =>
+                question != null &&
+                !string.Equals(question.UsageScope?.Trim(), "practice", StringComparison.OrdinalIgnoreCase)))
+        {
+            return Result<BatchApproveQuestionsResponseDto>.Failure(
+                "FORBIDDEN: Câu hỏi thi thật do giảng viên soạn và gửi duyệt; Trưởng bộ môn không được tạo trực tiếp qua phê duyệt hàng loạt.");
+        }
+
         var requestedCloIds = request.Questions
             .Where(q => q != null && q.CloId.HasValue && q.CloId.Value != Guid.Empty)
             .Select(q => q.CloId!.Value)

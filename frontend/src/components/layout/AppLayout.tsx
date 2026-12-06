@@ -7,9 +7,20 @@ import { Navbar } from './Navbar'
 import { Sidebar } from './Sidebar'
 import { cn } from '@/lib/utils'
 
+const SIDEBAR_COLLAPSED_STORAGE_KEY = 'oes:sidebar-collapsed'
+
+function readSidebarCollapsedPreference(): boolean {
+  if (typeof window === 'undefined') return false
+  try {
+    return window.localStorage.getItem(SIDEBAR_COLLAPSED_STORAGE_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
 export function AppLayout() {
   const location = useLocation()
-  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false)
+  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(readSidebarCollapsedPreference)
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false)
   const [isDesktop, setIsDesktop] = useState(() =>
     typeof window !== 'undefined' && typeof window.matchMedia === 'function'
@@ -25,12 +36,21 @@ export function AppLayout() {
 
   useEffect(() => {
     if (typeof window === 'undefined') return
+    try {
+      window.localStorage.setItem(SIDEBAR_COLLAPSED_STORAGE_KEY, isSidebarCollapsed ? '1' : '0')
+    } catch {
+      // Ignore storage quota/privacy mode errors
+    }
+  }, [isSidebarCollapsed])
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return
     const mediaQuery =
       typeof window.matchMedia === 'function' ? window.matchMedia('(min-width: 768px)') : null
     const syncViewport = () => {
       const nextDesktop = mediaQuery ? mediaQuery.matches : window.innerWidth >= 768
       setIsDesktop(nextDesktop)
-      if (!nextDesktop) setIsMobileSidebarOpen(false)
+      if (nextDesktop) setIsMobileSidebarOpen(false)
     }
     syncViewport()
     mediaQuery?.addEventListener('change', syncViewport)

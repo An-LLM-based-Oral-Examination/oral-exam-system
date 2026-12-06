@@ -657,7 +657,7 @@ public sealed class SwarmAuditScoringAndKioskRegressionTests
         sealRes.IsSuccess.Should().BeFalse();
         sealRes.Error.Should().Be(OfficialExamErrors.SectionLocked);
 
-        // 3. Batch SubmitOfficialExam blocked on multi-section ticket (409 SECTION_LOCKED)
+        // 3. Batch SubmitOfficialExam blocked on multi-section ticket (409 BATCH_SUBMISSION_NOT_SUPPORTED)
         var batchRes = await new SubmitOfficialExamCommandHandler(db).Handle(
             new SubmitOfficialExamCommand(
                 student.Id, ticket.Id, "10.0.0.1",
@@ -665,7 +665,7 @@ public sealed class SwarmAuditScoringAndKioskRegressionTests
                 DeviceA, rawToken, FinalizePerTurn: false),
             default);
         batchRes.IsSuccess.Should().BeFalse();
-        batchRes.Error.Should().Be(OfficialExamErrors.SectionLocked);
+        batchRes.Error.Should().Be(OfficialExamErrors.BatchSubmissionNotSupported);
 
         // 4. Mixing per-turn submission with FinalizePerTurn=false & non-empty Answers returns BAD_REQUEST
         db.ExamQuestionSubmissions.Add(new ExamQuestionSubmission { Id = Guid.NewGuid(), TicketId = ticket.Id, ExamQuestionId = q1.Id, TranscriptWhisper = "Per turn Q1", GradingStatus = "pending" });

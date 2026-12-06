@@ -185,6 +185,52 @@ public class UpdateExamShiftStatusTests
         updatedShift!.Status.Should().Be("completed");
     }
 
+    [Theory]
+    [InlineData(ExamShiftWindow.InProgress)]
+    [InlineData(ExamShiftWindow.Completed)]
+    public async Task UpdateStatus_Completed_AutoSubmitsActiveTicketsOnlyOnce(string initialStatus)
+    {
+        await using var context = CreateDbContext();
+        var (officer, shift) = await SeedOfficerAndShift(context);
+        shift.Status = initialStatus;
+        shift.IsExamPublished = true;
+        var student = new User
+        {
+            Id = Guid.NewGuid(), Email = "shift-close-student@fpt.edu.vn",
+            FullName = "Sinh viên ca thi", Role = UserRole.Student, IsActive = true
+        };
+        var candidate = new OfficialExamCandidate
+        {
+            Id = Guid.NewGuid(), SessionId = shift.SessionId, StudentId = student.Id,
+            ImportedBy = officer.Id
+        };
+        var activeTicket = new StudentExamTicket
+        {
+            Id = Guid.NewGuid(), ShiftId = shift.Id, StudentId = student.Id,
+            CandidateId = candidate.Id, SeatNumber = 1,
+            Status = ExamTicketStatus.InProgress,
+            DeviceId = "KIOSK-SHIFT-CLOSE-0001",
+            DeviceLockedAt = DateTime.UtcNow.AddMinutes(-15)
+        };
+        context.Users.Add(student);
+        context.OfficialExamCandidates.Add(candidate);
+        context.StudentExamTickets.Add(activeTicket);
+        await context.SaveChangesAsync();
+
+        var handler = new UpdateExamShiftStatusCommandHandler(context);
+        var command = new UpdateExamShiftStatusCommand(officer.Id, officer.Role, shift.Id, ExamShiftWindow.Completed);
+        var first = await handler.Handle(command, CancellationToken.None);
+        first.IsSuccess.Should().BeTrue(first.Error);
+        activeTicket.Status.Should().Be(ExamTicketStatus.Submitted);
+        activeTicket.SubmittedAt.Should().NotBeNull();
+        var submittedAt = activeTicket.SubmittedAt;
+
+        var repeated = await handler.Handle(command, CancellationToken.None);
+        repeated.IsSuccess.Should().BeTrue(repeated.Error);
+        activeTicket.SubmittedAt.Should().Be(submittedAt);
+        (await context.StudentExamTickets.CountAsync(ticket => ticket.ShiftId == shift.Id && ticket.Status == ExamTicketStatus.InProgress)).Should().Be(0);
+    }
+
     [Fact]
     public async Task UpdateStatus_CompletedToScheduled_FailsConflict()
     {

@@ -331,6 +331,7 @@ export function ProctorAttendancePage() {
                 deviceId: null,
                 violationCount: 0,
                 setCode: null,
+                examCode: null,
                 status: null,
                 isCheckedIn: false,
                 isSuspended: false,
@@ -493,7 +494,7 @@ export function ProctorAttendancePage() {
         extras={
           <>
             <BannerFact icon={Armchair}>
-              {seatCapacity ? `Sơ đồ ${seatCapacity} ghế Lab` : 'Sơ đồ ghế phòng thi'}
+              {seatCapacity ? `Sơ đồ ${seatCapacity} ghế thi` : 'Sơ đồ ghế phòng thi'}
             </BannerFact>
             <BannerFact icon={UserCheck} tone="green">
               Điểm danh thẻ SV/CCCD
@@ -717,8 +718,11 @@ export function ProctorAttendancePage() {
                     </p>
                     {seat.isOccupied ? (
                       <>
-                        <p className="mt-1 truncate text-[10px] font-semibold text-[#245997]">
-                          Đề: {seat.setCode || '—'} · {formatTicketStatusLabel(seat.status)}
+                        <p
+                          className="mt-1 truncate text-[10px] font-semibold text-[#245997]"
+                          title={seat.examCode ?? undefined}
+                        >
+                          Mã đề: {seat.examCode || '—'} · {formatTicketStatusLabel(seat.status)}
                         </p>
                         <p
                           className="mt-1 flex items-center gap-1 truncate font-mono text-[10px] text-[#1E3A5F]"
@@ -811,7 +815,7 @@ export function ProctorAttendancePage() {
             const canMarkAbsent =
               !busy && selectedSeat.isCheckedIn && !isSeatAttendanceLocked && !hasBoundDevice
             const canChangeSeatForTicket =
-              !busy && !isSeatAttendanceLocked && !(selectedSeat.isCheckedIn && hasBoundDevice)
+              !busy && !isSeatAttendanceLocked && !selectedSeat.isCheckedIn
 
             return (
             <section className="space-y-4 rounded-2xl border border-[#9EB7D2] bg-white p-5">
@@ -829,7 +833,7 @@ export function ProctorAttendancePage() {
                       selectedSeat.violationCount ?? 0,
                       liveViolationCountByTicket.get(selectedSeat.ticketId) ?? 0,
                     )}{' '}
-                    · Bộ đề: {selectedSeat.setCode || '—'}
+                    · Mã đề: {selectedSeat.examCode || '—'}
                   </p>
                 </div>
                 {canRecordAttendance && (
@@ -866,11 +870,13 @@ export function ProctorAttendancePage() {
                 )}
               </div>
 
-              {canRecordAttendance && (isSeatAttendanceLocked || (selectedSeat.isCheckedIn && hasBoundDevice)) ? (
+              {canRecordAttendance && (isSeatAttendanceLocked || selectedSeat.isCheckedIn) ? (
                 <p className="rounded-xl border border-[#f2d091] bg-[#fff9eb] px-3.5 py-2 text-xs font-semibold text-[#8c5a00]">
                   {isSeatAttendanceLocked
                     ? 'Vé thi đã nộp bài hoặc đang bị khóa — thao tác điểm danh và đổi ghế đã được khóa để bảo toàn dữ liệu.'
-                    : 'Thí sinh đã điểm danh và gắn thiết bị BYOD — không thể ghi vắng hoặc đổi số ghế trực tiếp.'}
+                    : hasBoundDevice
+                      ? 'Thí sinh đã điểm danh và gắn thiết bị BYOD — không thể ghi vắng hoặc đổi số ghế trực tiếp.'
+                      : 'Thí sinh đã điểm danh có mặt — không thể đổi số ghế trực tiếp.'}
                 </p>
               ) : null}
 
@@ -903,6 +909,13 @@ export function ProctorAttendancePage() {
                     <button
                       type="button"
                       disabled={!canChangeSeatForTicket}
+                      title={
+                        isSeatAttendanceLocked
+                          ? 'Vé thi đã nộp bài hoặc bị khóa, không thể đổi ghế.'
+                          : selectedSeat.isCheckedIn
+                            ? 'Thí sinh đã điểm danh có mặt, không thể đổi số ghế trực tiếp.'
+                            : undefined
+                      }
                       onClick={() => void changeSeat()}
                       className={cn(ds.outlineButton, 'mt-5')}
                     >

@@ -218,9 +218,9 @@ export function CourseConfigurationDialog({
       <form id="course-configuration" noValidate onSubmit={save} className="space-y-3.5">
         <div className="rounded-xl border border-[#9EB7D2] bg-[#F4FBFD] px-3.5 py-2.5 text-xs leading-relaxed text-[#1E3A5F]">
           <strong className="font-bold text-[#0F2854]">Phạm vi áp dụng:</strong> Thiết lập mặc định
-          cho <strong>Luyện tập (MF-01)</strong> và <strong>Thi thử (MF-02)</strong> của môn học.{' '}
+          cho <strong>Luyện tập</strong> và <strong>Thi thử</strong> của môn học.{' '}
           <strong>Không ảnh hưởng</strong> đến cấu hình từng câu hỏi trong{' '}
-          <strong>Khung đề thi thật (MF-04 v3)</strong>.
+          <strong>Khung đề thi chính thức</strong>.
         </div>
         {error && (
           <div

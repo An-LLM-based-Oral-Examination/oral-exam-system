@@ -50,6 +50,7 @@ public static class OfficialExamErrors
     public const string FollowUpNotEnabled = "CONFLICT: Kỳ thi này không bật tính năng câu hỏi phụ (Follow-up).";
     public const string FollowUpParentPromptMissing = "CONFLICT: Câu hỏi cha chưa có đề câu hỏi phụ hợp lệ do AI sinh ra.";
     public const string SectionLocked = "CONFLICT: SECTION_LOCKED — Phần thi đã hết thời gian hoặc đã khóa, không thể nộp câu trả lời.";
+    public const string BatchSubmissionNotSupported = "CONFLICT: BATCH_SUBMISSION_NOT_SUPPORTED — Đề thi nhiều phần hoặc có đồng hồ theo từng vị trí câu hỏi không hỗ trợ nộp gộp; vui lòng nộp từng lượt và chốt bài với finalizePerTurn = true.";
     public const string SectionNotFound = "NOT_FOUND: SECTION_NOT_FOUND — Không tìm thấy phần thi tương ứng trong vé thi.";
     public const string SectionNotStarted = "CONFLICT: SECTION_NOT_STARTED — Phần thi chưa bắt đầu, không thể đánh dấu hoàn thành.";
     public const string SlotLocked = "CONFLICT: SLOT_LOCKED — Vị trí câu hỏi đã hết thời gian hoặc đã khóa, không thể thao tác.";

@@ -467,7 +467,7 @@ export function PaperQuestionFields({
                 <QuestionSubItemsEditor
                   items={q.items ?? []}
                   minItems={slotMinItems}
-                  maxItems={Math.max(slotMinItems, slotMaxItems || 20)}
+                  maxItems={slotMaxItems}
                   slotMaxPoints={slot.maxPoints ?? null}
                   readOnly={readOnly}
                   disabled={busy}

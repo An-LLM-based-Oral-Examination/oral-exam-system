@@ -84,4 +84,39 @@ describe('useStudentNotifications polling concurrency guard', () => {
     await waitFor(() => expect(result.current.isLoadingMore).toBe(false))
     expect(result.current.items.map((n) => n.id)).toEqual(['n-1', 'n-2'])
   })
+
+  it('resets notifications cleanly when userId changes or enabled turns false', async () => {
+    vi.mocked(notificationService.list)
+      .mockResolvedValueOnce({
+        items: [makeNotif('user-a-notif')],
+        unreadCount: 1,
+        totalCount: 1,
+        page: 1,
+        pageSize: 20,
+      })
+      .mockResolvedValueOnce({
+        items: [makeNotif('user-b-notif')],
+        unreadCount: 0,
+        totalCount: 1,
+        page: 1,
+        pageSize: 20,
+      })
+
+    const { result, rerender } = renderHook(
+      ({ enabled, userId }: { enabled: boolean; userId: string | null }) =>
+        useStudentNotifications(false, enabled, userId),
+      { initialProps: { enabled: true, userId: 'user-a' as string | null } },
+    )
+
+    await waitFor(() => expect(result.current.items.map((n) => n.id)).toEqual(['user-a-notif']))
+    expect(result.current.unreadCount).toBe(1)
+
+    rerender({ enabled: false, userId: null })
+    await waitFor(() => expect(result.current.items).toEqual([]))
+    expect(result.current.unreadCount).toBe(0)
+
+    rerender({ enabled: true, userId: 'user-b' })
+    await waitFor(() => expect(result.current.items.map((n) => n.id)).toEqual(['user-b-notif']))
+    expect(result.current.unreadCount).toBe(0)
+  })
 })

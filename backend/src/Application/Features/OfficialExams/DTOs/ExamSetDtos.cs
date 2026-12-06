@@ -101,7 +101,7 @@ public sealed class CreateExamSetRequest
     public Guid StructureId { get; set; }
     public Guid CourseId { get; set; }
     public Guid? SessionId { get; set; }
-    public string SetCode { get; set; } = string.Empty;
+    public string? SetCode { get; set; }
     public List<ExamSetSlotAssignmentInput>? SlotAssignments { get; set; }
     public List<Guid> QuestionIds { get; set; } = [];
     public bool IsSampleSet { get; set; }

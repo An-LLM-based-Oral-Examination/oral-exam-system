@@ -338,6 +338,8 @@ describe('Soạn bộ đề với các tab cố định', () => {
   })
   it('opens saved bank questions as read-only including the rubric', () => {
     mount(paper('bank', [item('one', 'easy', true)]))
+    expect(screen.getByLabelText('Mã bộ đề nội bộ')).toHaveTextContent('DE-bank')
+    expect(screen.queryByRole('textbox', { name: /Mã bộ đề|Mã đề/ })).toBeNull()
     expect(screen.getByLabelText('Tiêu đề')).toHaveAttribute('readonly')
     expect(screen.getByLabelText('Nội dung câu hỏi')).toHaveAttribute('readonly')
     fireEvent.click(screen.getByRole('button', { name: 'Barem rubric' }))
@@ -414,7 +416,7 @@ describe('Soạn bộ đề với các tab cố định', () => {
   })
   it('applies multiple bank questions to matching slots with the same CLO and saves their source IDs', async () => {
     mount()
-    fireEvent.change(screen.getByLabelText('Mã đề'), { target: { value: 'NEW' } })
+    expect(screen.queryByRole('textbox', { name: 'Mã đề' })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Ngân hàng câu hỏi' }))
     fireEvent.click(await screen.findByRole('checkbox', { name: 'Chọn Ngân hàng bank1' }))
     fireEvent.click(screen.getByRole('checkbox', { name: 'Chọn Ngân hàng medium' }))
@@ -425,8 +427,30 @@ describe('Soạn bộ đề với các tab cố định', () => {
     await waitFor(() =>
       expect(service.savePaper).toHaveBeenCalledWith('paper', ['bank1', 'medium']),
     )
+    expect(service.createPaper).toHaveBeenCalledWith(
+      expect.objectContaining({ setCode: '', courseId: 'course', sessionId: 'session' }),
+    )
     expect(service.createQuestion).not.toHaveBeenCalled()
     expect(onClose).toHaveBeenCalledOnce()
+  })
+  it('shows the server-generated internal code after draft creation and retries without creating another paper', async () => {
+    vi.mocked(service.savePaper).mockRejectedValueOnce(new Error('Không lưu được câu hỏi'))
+    mount()
+    expect(screen.getByLabelText('Mã bộ đề nội bộ')).toHaveTextContent(
+      'Hệ thống cấp mã khi lưu bản nháp',
+    )
+    expect(screen.queryByRole('textbox', { name: /Mã bộ đề|Mã đề/ })).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu bản nháp' }))
+    await waitFor(() =>
+      expect(screen.getByLabelText('Mã bộ đề nội bộ')).toHaveTextContent('DE-paper'),
+    )
+    expect(service.createPaper).toHaveBeenCalledWith(expect.objectContaining({ setCode: '' }))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu bản nháp' }))
+    await waitFor(() => expect(onClose).toHaveBeenCalledOnce())
+    expect(service.createPaper).toHaveBeenCalledOnce()
+    expect(service.savePaper).toHaveBeenCalledTimes(2)
   })
   it('generates only empty slots and preserves the manual question', async () => {
     const ai = detail('generated', 'medium')

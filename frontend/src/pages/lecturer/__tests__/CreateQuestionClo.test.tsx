@@ -7,8 +7,9 @@ import { courseService } from '@/services/course.service'
 import { courseCloService } from '@/services/courseClo.service'
 import { questionService } from '@/services/question.service'
 
+let authRole = 'Instructor'
 vi.mock('@/hooks/useAuth', () => ({
-  useAuth: () => ({ user: { id: '11111111-1111-4111-8111-111111111111' } }),
+  useAuth: () => ({ user: { id: '11111111-1111-4111-8111-111111111111', role: authRole } }),
 }))
 vi.mock('@/services/course.service', () => ({ courseService: { getLecturerCourses: vi.fn() } }))
 vi.mock('@/services/courseClo.service', () => ({ courseCloService: { list: vi.fn() } }))
@@ -47,6 +48,7 @@ const cloId = '33333333-3333-4333-8333-333333333333'
 
 describe('CreatePracticeQuestionForm CLO binding', () => {
   beforeEach(() => {
+    authRole = 'Instructor'
     Object.defineProperty(window, 'matchMedia', {
       writable: true,
       configurable: true,
@@ -72,6 +74,16 @@ describe('CreatePracticeQuestionForm CLO binding', () => {
   })
 
   afterEach(() => { cleanup(); vi.resetAllMocks() })
+
+  it('does not offer the official question bank to a department head', async () => {
+    authRole = 'DepartmentHead'
+    render(<MemoryRouter><CreatePracticeQuestionForm initialUsageScope="exam" /></MemoryRouter>)
+    fireEvent.click(screen.getByRole('button', { name: /Soạn câu hỏi thủ công/i }))
+
+    const bankPicker = screen.getByRole('combobox', { name: 'Kho lưu câu hỏi' })
+    expect(bankPicker).toHaveValue('practice')
+    expect(screen.queryByRole('option', { name: /Kho Đề thi thật/i })).not.toBeInTheDocument()
+  })
 
   it('requires an active course CLO and sends its id when saving a manual practice question', async () => {
     render(<MemoryRouter><CreatePracticeQuestionForm /></MemoryRouter>)

@@ -297,6 +297,39 @@ public sealed class Mf04V4BlueprintAndAuthoringTests
         listRes.Value!.First(x => x.Id == defaultRes.Value.Id).ArchetypeCode.Should().Be(QuestionArchetype.TextWriting);
     }
 
+    [Fact(DisplayName = "Khung đề thi thật mới chỉ có một Slot trong mỗi Phần")]
+    public async Task OfficialBlueprints_Rejects_MultipleSlotsInOneSection()
+    {
+        var (db, _, head, _, _, _, course, clo, typeOral, _, _, _, _, _) = await SeedBaseAsync();
+        await using var _ = db;
+
+        var request = new SaveOfficialBlueprintRequest
+        {
+            Name = "Khung đề không hợp lệ",
+            Sections =
+            [
+                new SaveOfficialBlueprintSectionInput
+                {
+                    OrderIndex = 1,
+                    Title = "Phần vấn đáp",
+                    DurationMinutes = 20,
+                    Slots =
+                    [
+                        new SaveOfficialBlueprintSlotInput { SlotOrderInSection = 1, QuestionTypeId = typeOral.Id, CloId = clo.Id, Difficulty = QuestionDifficulty.Medium, MaxPoints = 5.00m },
+                        new SaveOfficialBlueprintSlotInput { SlotOrderInSection = 2, QuestionTypeId = typeOral.Id, CloId = clo.Id, Difficulty = QuestionDifficulty.Medium, MaxPoints = 5.00m }
+                    ]
+                }
+            ]
+        };
+
+        var result = await new SaveOfficialBlueprintCommandHandler(db).Handle(
+            new SaveOfficialBlueprintCommand(course.Id, request, head.Id, head.Role), default);
+
+        result.IsSuccess.Should().BeFalse();
+        result.Error.Should().Contain("SECTION_REQUIRES_ONE_SLOT");
+        (await db.ExamStructures.CountAsync()).Should().Be(0);
+    }
+
     [Fact(DisplayName = "V4-02: OfficialBlueprints kiểm định đủ 10 mã lỗi 422 của Contract v2.0 kèm ProblemDetails errorCode và type")]
     public async Task OfficialBlueprints_EnforcesAll10ContractV2ValidationCodes()
     {
@@ -383,8 +416,7 @@ public sealed class Mf04V4BlueprintAndAuthoringTests
                     HasStrictSlotTimers = true,
                     Slots =
                     [
-                        new SaveOfficialBlueprintSlotInput { SlotOrderInSection = 1, QuestionTypeId = typeOral.Id, CloId = clo1.Id, MaxPoints = 5m, InputMode = ExamInputMode.VoiceOnly, DurationSeconds = 80 },
-                        new SaveOfficialBlueprintSlotInput { SlotOrderInSection = 2, QuestionTypeId = typeOral.Id, CloId = clo1.Id, MaxPoints = 5m, InputMode = ExamInputMode.VoiceOnly, DurationSeconds = 60 }
+                        new SaveOfficialBlueprintSlotInput { SlotOrderInSection = 1, QuestionTypeId = typeOral.Id, CloId = clo1.Id, MaxPoints = 10m, InputMode = ExamInputMode.VoiceOnly, DurationSeconds = 140 }
                     ]
                 }
             ]
@@ -483,9 +515,13 @@ public sealed class Mf04V4BlueprintAndAuthoringTests
                     OrderIndex = 1, Title = "Sec 1", DurationMinutes = 15,
                     Slots =
                     [
-                        new SaveOfficialBlueprintSlotInput { SlotOrderInSection = 1, QuestionTypeId = typeWriting.Id, CloId = clo1.Id, MaxPoints = 5m, InputMode = ExamInputMode.VoiceOnly },
-                        new SaveOfficialBlueprintSlotInput { SlotOrderInSection = 2, QuestionTypeId = typeReproduction.Id, CloId = clo1.Id, MaxPoints = 5m, InputMode = ExamInputMode.VoiceOnly }
+                        new SaveOfficialBlueprintSlotInput { SlotOrderInSection = 1, QuestionTypeId = typeWriting.Id, CloId = clo1.Id, MaxPoints = 5m, InputMode = ExamInputMode.VoiceOnly }
                     ]
+                },
+                new SaveOfficialBlueprintSectionInput
+                {
+                    OrderIndex = 2, Title = "Sec 2", DurationMinutes = 15,
+                    Slots = [new SaveOfficialBlueprintSlotInput { SlotOrderInSection = 1, QuestionTypeId = typeReproduction.Id, CloId = clo1.Id, MaxPoints = 5m, InputMode = ExamInputMode.VoiceOnly }]
                 }
             ]
         }, "CONTEXT_SOURCE_SLOT_REQUIRED", "context-source-slot-required");
@@ -501,9 +537,13 @@ public sealed class Mf04V4BlueprintAndAuthoringTests
                     OrderIndex = 1, Title = "Sec 1", DurationMinutes = 15,
                     Slots =
                     [
-                        new SaveOfficialBlueprintSlotInput { SlotOrderInSection = 1, QuestionTypeId = typeReproduction.Id, CloId = clo1.Id, MaxPoints = 5m, InputMode = ExamInputMode.VoiceOnly, ContextSourceGlobalOrderIndex = 1 },
-                        new SaveOfficialBlueprintSlotInput { SlotOrderInSection = 2, QuestionTypeId = typeWriting.Id, CloId = clo1.Id, MaxPoints = 5m, InputMode = ExamInputMode.VoiceOnly }
+                        new SaveOfficialBlueprintSlotInput { SlotOrderInSection = 1, QuestionTypeId = typeReproduction.Id, CloId = clo1.Id, MaxPoints = 5m, InputMode = ExamInputMode.VoiceOnly, ContextSourceGlobalOrderIndex = 1 }
                     ]
+                },
+                new SaveOfficialBlueprintSectionInput
+                {
+                    OrderIndex = 2, Title = "Sec 2", DurationMinutes = 15,
+                    Slots = [new SaveOfficialBlueprintSlotInput { SlotOrderInSection = 1, QuestionTypeId = typeWriting.Id, CloId = clo1.Id, MaxPoints = 5m, InputMode = ExamInputMode.VoiceOnly }]
                 }
             ]
         }, "SLOT_DAG_CYCLE_OR_BACKWARD_REF", "slot-dag-cycle-or-backward-ref");
@@ -526,8 +566,8 @@ public sealed class Mf04V4BlueprintAndAuthoringTests
                 new SaveOfficialBlueprintSectionInput
                 {
                     OrderIndex = 1,
-                    Title = "Phần 1: Đọc Nghe + Viết",
-                    DurationMinutes = 25,
+                    Title = "Phần 1: Đọc Nghe",
+                    DurationMinutes = 10,
                     HasStrictSlotTimers = true,
                     AllowSlotCarryOver = true,
                     Slots =
@@ -548,10 +588,20 @@ public sealed class Mf04V4BlueprintAndAuthoringTests
                             MaxAudioPlays = 2,
                             AllowNotepad = true,
                             KeepStimulusVisible = true
-                        },
+                        }
+                    ]
+                },
+                new SaveOfficialBlueprintSectionInput
+                {
+                    OrderIndex = 2,
+                    Title = "Phần 2: Viết",
+                    DurationMinutes = 15,
+                    HasStrictSlotTimers = true,
+                    Slots =
+                    [
                         new SaveOfficialBlueprintSlotInput
                         {
-                            SlotOrderInSection = 2,
+                            SlotOrderInSection = 1,
                             QuestionTypeId = typeWriting.Id,
                             CloId = clo1.Id,
                             Difficulty = QuestionDifficulty.Medium,
@@ -564,8 +614,8 @@ public sealed class Mf04V4BlueprintAndAuthoringTests
                 },
                 new SaveOfficialBlueprintSectionInput
                 {
-                    OrderIndex = 2,
-                    Title = "Phần 2: Tái hiện bài viết",
+                    OrderIndex = 3,
+                    Title = "Phần 3: Tái hiện bài viết",
                     DurationMinutes = 10,
                     HasStrictSlotTimers = false,
                     AllowSlotCarryOver = false,
@@ -966,10 +1016,19 @@ public sealed class Mf04V4BlueprintAndAuthoringTests
                                 MinSubItems = 2,
                                 MaxSubItems = 3,
                                 MaxAudioPlays = 2
-                            },
+                            }
+                        ]
+                    },
+                    new SaveOfficialBlueprintSectionInput
+                    {
+                        OrderIndex = 2,
+                        Title = "Part 2",
+                        DurationMinutes = 20,
+                        Slots =
+                        [
                             new SaveOfficialBlueprintSlotInput
                             {
-                                SlotOrderInSection = 2,
+                                SlotOrderInSection = 1,
                                 QuestionTypeId = typeStimulus.Id,
                                 CloId = clo1.Id,
                                 Difficulty = QuestionDifficulty.Medium,
@@ -988,7 +1047,7 @@ public sealed class Mf04V4BlueprintAndAuthoringTests
         bpRes.IsSuccess.Should().BeTrue(bpRes.Error);
         var structureId = bpRes.Value!.Blueprint.Id;
         var slot1 = bpRes.Value.Blueprint.Sections[0].Slots[0];
-        var slot2 = bpRes.Value.Blueprint.Sections[0].Slots[1];
+        var slot2 = bpRes.Value.Blueprint.Sections[1].Slots[0];
 
         var bankQuestionId = Guid.NewGuid();
         var bankItem1Id = Guid.NewGuid();
@@ -1454,10 +1513,19 @@ public sealed class Mf04V4BlueprintAndAuthoringTests
                                 Difficulty = QuestionDifficulty.Medium,
                                 MaxPoints = 6.00m
                                 // Cố ý bỏ trống InputMode và TranscriptBufferSeconds
-                            },
+                            }
+                        ]
+                    },
+                    new SaveOfficialBlueprintSectionInput
+                    {
+                        OrderIndex = 2,
+                        Title = "Phần 2",
+                        DurationMinutes = 25,
+                        Slots =
+                        [
                             new SaveOfficialBlueprintSlotInput
                             {
-                                SlotOrderInSection = 2,
+                                SlotOrderInSection = 1,
                                 QuestionTypeId = typeReproduction.Id,
                                 CloId = clo1.Id,
                                 Difficulty = QuestionDifficulty.Medium,
@@ -1472,7 +1540,7 @@ public sealed class Mf04V4BlueprintAndAuthoringTests
             head.Id,
             head.Role), default);
         v1Res.IsSuccess.Should().BeTrue(v1Res.Error);
-        var v1Slots = v1Res.Value.Blueprint.Sections.Single().Slots;
+        var v1Slots = v1Res.Value.Blueprint.Sections.SelectMany(section => section.Slots).ToList();
         v1Slots[0].InputMode.Should().Be(ExamInputMode.VoiceOnly);
         v1Slots[0].TranscriptBufferSeconds.Should().BeNull();
         var writeSlotId = v1Slots[0].Id;
@@ -1502,20 +1570,38 @@ public sealed class Mf04V4BlueprintAndAuthoringTests
                                 Difficulty = QuestionDifficulty.Easy,
                                 MaxPoints = 2.00m,
                                 InputMode = ExamInputMode.VoiceOnly
-                            },
+                            }
+                        ]
+                    },
+                    new SaveOfficialBlueprintSectionInput
+                    {
+                        OrderIndex = 2,
+                        Title = "Phần 2",
+                        DurationMinutes = 30,
+                        Slots =
+                        [
                             new SaveOfficialBlueprintSlotInput
                             {
                                 Id = writeSlotId,
-                                SlotOrderInSection = 2,
+                                SlotOrderInSection = 1,
                                 QuestionTypeId = typeWriting.Id,
                                 CloId = clo1.Id,
                                 Difficulty = QuestionDifficulty.Medium,
                                 MaxPoints = 4.00m
-                            },
+                            }
+                        ]
+                    },
+                    new SaveOfficialBlueprintSectionInput
+                    {
+                        OrderIndex = 3,
+                        Title = "Phần 3",
+                        DurationMinutes = 30,
+                        Slots =
+                        [
                             new SaveOfficialBlueprintSlotInput
                             {
                                 Id = reproSlotId,
-                                SlotOrderInSection = 3,
+                                SlotOrderInSection = 1,
                                 QuestionTypeId = typeReproduction.Id,
                                 CloId = clo1.Id,
                                 Difficulty = QuestionDifficulty.Medium,
@@ -1530,7 +1616,7 @@ public sealed class Mf04V4BlueprintAndAuthoringTests
             head.Id,
             head.Role), default);
         reorderedRes.IsSuccess.Should().BeTrue(reorderedRes.Error);
-        var reorderedSlots = reorderedRes.Value.Blueprint.Sections.Single().Slots;
+        var reorderedSlots = reorderedRes.Value.Blueprint.Sections.SelectMany(section => section.Slots).ToList();
         reorderedSlots[2].ContextSourceGlobalOrderIndex.Should().Be(2);
         reorderedSlots[2].ContextSourceSlotId.Should().Be(reorderedSlots[1].Id);
 
@@ -1562,11 +1648,20 @@ public sealed class Mf04V4BlueprintAndAuthoringTests
                                 Difficulty = QuestionDifficulty.Easy,
                                 MaxPoints = 5.00m,
                                 InputMode = ExamInputMode.VoiceOnly
-                            },
+                            }
+                        ]
+                    },
+                    new SaveOfficialBlueprintSectionInput
+                    {
+                        OrderIndex = 2,
+                        Title = "Phần 2",
+                        DurationMinutes = 20,
+                        Slots =
+                        [
                             new SaveOfficialBlueprintSlotInput
                             {
                                 Id = latestReproId,
-                                SlotOrderInSection = 2,
+                                SlotOrderInSection = 1,
                                 QuestionTypeId = typeReproduction.Id,
                                 CloId = clo1.Id,
                                 Difficulty = QuestionDifficulty.Medium,
@@ -1608,20 +1703,38 @@ public sealed class Mf04V4BlueprintAndAuthoringTests
                                 Difficulty = QuestionDifficulty.Easy,
                                 MaxPoints = 2.00m,
                                 InputMode = ExamInputMode.VoiceOnly
-                            },
+                            }
+                        ]
+                    },
+                    new SaveOfficialBlueprintSectionInput
+                    {
+                        OrderIndex = 2,
+                        Title = "Phần 2",
+                        DurationMinutes = 30,
+                        Slots =
+                        [
                             new SaveOfficialBlueprintSlotInput
                             {
                                 Id = latestWriteId,
-                                SlotOrderInSection = 2,
+                                SlotOrderInSection = 1,
                                 QuestionTypeId = typeWriting.Id,
                                 CloId = clo1.Id,
                                 Difficulty = QuestionDifficulty.Medium,
                                 MaxPoints = 4.00m
-                            },
+                            }
+                        ]
+                    },
+                    new SaveOfficialBlueprintSectionInput
+                    {
+                        OrderIndex = 3,
+                        Title = "Phần 3",
+                        DurationMinutes = 30,
+                        Slots =
+                        [
                             new SaveOfficialBlueprintSlotInput
                             {
                                 Id = latestReproId,
-                                SlotOrderInSection = 3,
+                                SlotOrderInSection = 1,
                                 QuestionTypeId = typeReproduction.Id,
                                 CloId = clo1.Id,
                                 Difficulty = QuestionDifficulty.Medium,
@@ -1650,7 +1763,7 @@ public sealed class Mf04V4BlueprintAndAuthoringTests
             course.Id,
             new SaveOfficialBlueprintRequest
             {
-                Name = "BP Multi Slot v4.1",
+                Name = "BP Two Sections v4.1",
                 RequiredSetCount = 2,
                 Sections =
                 [
@@ -1672,10 +1785,19 @@ public sealed class Mf04V4BlueprintAndAuthoringTests
                                 MinSubItems = 2,
                                 MaxSubItems = 4,
                                 MaxAudioPlays = 2
-                            },
+                            }
+                        ]
+                    },
+                    new SaveOfficialBlueprintSectionInput
+                    {
+                        OrderIndex = 2,
+                        Title = "Phần 2",
+                        DurationMinutes = 25,
+                        Slots =
+                        [
                             new SaveOfficialBlueprintSlotInput
                             {
-                                SlotOrderInSection = 2,
+                                SlotOrderInSection = 1,
                                 QuestionTypeId = typeWriting.Id,
                                 CloId = clo1.Id,
                                 Difficulty = QuestionDifficulty.Hard,
@@ -1690,7 +1812,7 @@ public sealed class Mf04V4BlueprintAndAuthoringTests
         bpRes.IsSuccess.Should().BeTrue(bpRes.Error);
         var bp = bpRes.Value.Blueprint;
         var slot1Id = bp.Sections[0].Slots[0].Id;
-        var slot2Id = bp.Sections[0].Slots[1].Id;
+        var slot2Id = bp.Sections[1].Slots[0].Id;
 
         var audioKeyV1 = $"exam-media/questions/{course.Id:D}/{Guid.NewGuid():N}.mp3";
         var audioKeyV2 = $"exam-media/questions/{course.Id:D}/{Guid.NewGuid():N}.mp3";
@@ -1906,8 +2028,7 @@ public sealed class Mf04V4BlueprintAndAuthoringTests
                         DurationMinutes = 20,
                         Slots =
                         [
-                            new SaveOfficialBlueprintSlotInput { SlotOrderInSection = 1, QuestionTypeId = typeStimulus.Id, CloId = clo1.Id, MaxPoints = 5.00m, InputMode = ExamInputMode.VoiceOnly, MinSubItems = 1, MaxSubItems = 3 },
-                            new SaveOfficialBlueprintSlotInput { SlotOrderInSection = 2, QuestionTypeId = typeStimulus.Id, CloId = clo1.Id, MaxPoints = 5.00m, InputMode = ExamInputMode.VoiceOnly, MinSubItems = 1, MaxSubItems = 3 }
+                            new SaveOfficialBlueprintSlotInput { SlotOrderInSection = 1, QuestionTypeId = typeStimulus.Id, CloId = clo1.Id, MaxPoints = 10.00m, InputMode = ExamInputMode.VoiceOnly, MinSubItems = 1, MaxSubItems = 3 }
                         ]
                     }
                 ]
@@ -2111,10 +2232,10 @@ public sealed class Mf04V4BlueprintAndAuthoringTests
         tooLongImageDescRes.Error.Should().StartWith("UNPROCESSABLE:");
     }
 
-    [Fact(DisplayName = "V4-14: ReviewQuestionSnapshot v4.1 phát hiện sửa ngầm Items/Audio, Decide trả 422 UNPROCESSABLE, R2 AmazonS3/BrokenCircuit -> 503 và BatchApprove ưu tiên ORAL_STANDARD")]
-    public async Task ReviewSnapshotV4_Unprocessable422_StorageOutage503_AndBatchApproveOralStandardFallback()
+    [Fact(DisplayName = "V4-14: ReviewQuestionSnapshot phát hiện sửa ngầm, R2 lỗi trả 503 và Trưởng BM không thể tạo câu thi thật qua BatchApprove")]
+    public async Task ReviewSnapshotV4_Unprocessable422_StorageOutage503_AndBatchApproveBlocksOfficialAuthoring()
     {
-        var (db, _, head, lecturer, _, _, course, clo1, typeOral, typeStimulus, typeWriting, _, _, rubric) = await SeedBaseAsync();
+        var (db, _, head, lecturer, _, _, course, clo1, typeOral, typeStimulus, _, _, _, rubric) = await SeedBaseAsync();
         await using var _ = db;
 
         // 1. BatchSubmitQuestionsForReview tạo ReviewQuestionSnapshot đầy đủ v4.1 (QuestionTypeId, AudioObjectKey, AuthoringConfigJson, Items)
@@ -2222,10 +2343,7 @@ public sealed class Mf04V4BlueprintAndAuthoringTests
         circuitPreviewFail.IsSuccess.Should().BeFalse();
         circuitPreviewFail.Error.Should().StartWith("STORAGE_UNAVAILABLE:");
 
-        // 4. BatchApproveQuestions fallback ưu tiên ORAL_STANDARD ngay cả khi TEXT_WRITING có DisplayOrder nhỏ hơn
-        typeWriting.DisplayOrder = 0;
-        typeOral.DisplayOrder = 5;
-        await db.SaveChangesAsync();
+        // 4. Trưởng BM không được tạo trực tiếp câu hỏi thi thật qua BatchApproveQuestions.
 
         var batchApproveRes = await new BatchApproveQuestionsCommandHandler(db).Handle(new BatchApproveQuestionsCommand(
             course.Id,
@@ -2246,8 +2364,8 @@ public sealed class Mf04V4BlueprintAndAuthoringTests
                     CloId: clo1.Id,
                     QuestionTypeId: null)
             ]), default);
-        batchApproveRes.IsSuccess.Should().BeTrue(batchApproveRes.Error);
-        var approvedExamQ = await db.ExamQuestions.AsNoTracking().SingleAsync(q => q.Id == batchApproveRes.Value.ApprovedQuestions[0].QuestionId);
-        approvedExamQ.QuestionTypeId.Should().Be(typeOral.Id);
+        batchApproveRes.IsSuccess.Should().BeFalse();
+        batchApproveRes.Error.Should().StartWith("FORBIDDEN:");
+        (await db.ExamQuestions.CountAsync(q => q.Title == "Batch Fallback Q")).Should().Be(0);
     }
 }

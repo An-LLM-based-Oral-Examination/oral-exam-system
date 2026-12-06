@@ -46,6 +46,19 @@ export function resolveStudentNotificationRoute(notification: StudentNotificatio
     return `/results?type=official&id=${encodeURIComponent(ticketId)}`
   }
 
+  if (type === 'IN_CLASS_SHIFT_FINALIZED') {
+    const shiftId = guidFrom(notification, 'shiftId', [
+      'in_class_shift',
+      'in_class_shifts',
+      'inclassshift',
+      'in_class_exam_shift',
+      'in_class_exam_shifts',
+    ])
+    return shiftId
+      ? `/results?type=in_class&id=${encodeURIComponent(shiftId)}`
+      : '/results?type=in_class'
+  }
+
   return null
 }
 

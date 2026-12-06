@@ -445,24 +445,24 @@ describe('MF-04 Redesign v3 — Department Head (Trưởng Bộ Môn) Wave 3 Ver
     expect(officialBlueprintService.save).not.toHaveBeenCalled()
     unmount()
 
-    // 4. totalSlots = 21 > 20 (with exact 10.00 points sum: 19 * 0.50 + 2 * 0.25 = 10.00)
-    const twentyOneSlots: OfficialBlueprintSlotDto[] = Array.from({ length: 21 }, (_, idx) =>
-      makeBlueprintSlot(idx + 1, { maxPoints: idx < 19 ? 0.5 : 0.25 }),
-    )
+    // 4. 21 Phần, mỗi Phần đúng một Slot; tổng 19 * 0.50 + 2 * 0.25 = 10.00.
+    const twentyOneSections = Array.from({ length: 21 }, (_, idx) => ({
+      id: `sec-${idx + 1}`,
+      orderIndex: idx + 1,
+      title: `Phần ${idx + 1}`,
+      description: null,
+      durationMinutes: 1,
+      slots: [makeBlueprintSlot(idx + 1, {
+        sectionId: `sec-${idx + 1}`,
+        slotOrderInSection: 1,
+        maxPoints: idx < 19 ? 0.5 : 0.25,
+      })],
+    }))
     vi.mocked(officialBlueprintService.getActive).mockResolvedValue({
       hasBlueprint: true,
       blueprint: makeBlueprint({
         totalQuestions: 21,
-        sections: [
-          {
-            id: 'sec-many',
-            orderIndex: 1,
-            title: 'Phần nhiều câu',
-            description: null,
-            durationMinutes: 60,
-            slots: twentyOneSlots,
-          },
-        ],
+        sections: twentyOneSections,
       }),
     })
 
@@ -545,15 +545,12 @@ describe('MF-04 Redesign v3 — Department Head (Trưởng Bộ Môn) Wave 3 Ver
       blueprint: makeBlueprint({
         sections: [
           {
-            id: 'sec-1',
-            orderIndex: 1,
-            title: 'Phần 1',
-            description: null,
-            durationMinutes: 20,
-            slots: [
-              makeBlueprintSlot(1, { bloomLevel: null, maxPoints: 5 }),
-              makeBlueprintSlot(2, { bloomLevel: 'Analyze', maxPoints: 5 }),
-            ],
+            id: 'sec-1', orderIndex: 1, title: 'Phần 1', description: null, durationMinutes: 10,
+            slots: [makeBlueprintSlot(1, { bloomLevel: null, maxPoints: 5 })],
+          },
+          {
+            id: 'sec-2', orderIndex: 2, title: 'Phần 2', description: null, durationMinutes: 10,
+            slots: [makeBlueprintSlot(2, { sectionId: 'sec-2', slotOrderInSection: 1, bloomLevel: 'Analyze', maxPoints: 5 })],
           },
         ],
       }),
@@ -577,12 +574,8 @@ describe('MF-04 Redesign v3 — Department Head (Trưởng Bộ Môn) Wave 3 Ver
         'course-1',
         expect.objectContaining({
           sections: [
-            expect.objectContaining({
-              slots: expect.arrayContaining([
-                expect.objectContaining({ slotOrderInSection: 1, bloomLevel: null }),
-                expect.objectContaining({ slotOrderInSection: 2, bloomLevel: 'Analyze' }),
-              ]),
-            }),
+            expect.objectContaining({ slots: [expect.objectContaining({ slotOrderInSection: 1, bloomLevel: null })] }),
+            expect.objectContaining({ slots: [expect.objectContaining({ slotOrderInSection: 1, bloomLevel: 'Analyze' })] }),
           ],
         }),
       ),
@@ -1077,36 +1070,77 @@ describe('MF-04 Redesign v3 — Department Head (Trưởng Bộ Môn) Wave 3 Ver
       <OfficialBlueprintEditorPanel courseId="course-1" courseCode="SWP391" />,
     )
     expect(
-      await screen.findByText(/Khung đề cũ chưa có cấu trúc Phần\/Slot v3/i),
+      await screen.findByText(/Khung đề cũ chưa có cấu trúc theo từng Phần/i),
     ).toBeInTheDocument()
+    expect(
+      screen.getByText(/Phần thi là đồng hồ cứng tuyệt đối — không chuyển giờ dư sang Phần sau/i),
+    ).toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('Trọng số điểm *'), { target: { value: '9' } })
     expect(
       screen.getByText(/Cần tổng trọng số bằng đúng 10\.00 đ để lưu/i),
     ).toBeInTheDocument()
     unmount2()
 
-    // 20 slots disables Add Slot and Add Section buttons
-    const twentySlots: OfficialBlueprintSlotDto[] = Array.from({ length: 20 }, (_, idx) =>
-      makeBlueprintSlot(idx + 1, { maxPoints: 0.5 }),
-    )
+    // 20 Phần, mỗi Phần một Slot, disables adding another Phần.
+    const twentySections = Array.from({ length: 20 }, (_, idx) => ({
+      id: `sec-${idx + 1}`,
+      orderIndex: idx + 1,
+      title: `Phần ${idx + 1}`,
+      description: null,
+      durationMinutes: 1,
+      slots: [makeBlueprintSlot(idx + 1, {
+        sectionId: `sec-${idx + 1}`,
+        slotOrderInSection: 1,
+        maxPoints: 0.5,
+      })],
+    }))
     vi.mocked(officialBlueprintService.getActive).mockResolvedValue({
       hasBlueprint: true,
       blueprint: makeBlueprint({
         totalQuestions: 20,
-        sections: [
-          {
-            id: 'sec-20',
-            orderIndex: 1,
-            title: 'Tổng hợp',
-            description: null,
-            durationMinutes: 60,
-            slots: twentySlots,
-          },
-        ],
+        sections: twentySections,
       }),
     })
     render(<OfficialBlueprintEditorPanel courseId="course-1" courseCode="SWP391" />)
     expect(await screen.findByText(/20\/20 câu/)).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /Thêm Slot vào Phần 1/i })).toBeDisabled()
+    expect(screen.queryByRole('button', { name: /Thêm Slot vào Phần/i })).toBeNull()
     expect(screen.getByRole('button', { name: /Thêm Phần thi mới/i })).toBeDisabled()
+  })
+
+  it('ExamBankDeliverySelector disables and badges sets whose structureId mismatches the preparation blueprint', async () => {
+    vi.mocked(examSetBankService.list).mockResolvedValue({
+      items: [
+        makeBankItem('set-match', {
+          setCode: 'SWP391-V1',
+          structureId: 'bp-v1',
+          structureVersion: 1,
+        }),
+        makeBankItem('set-mismatch', {
+          setCode: 'SWP391-V2',
+          structureId: 'bp-v2',
+          structureVersion: 2,
+        }),
+      ],
+      totalCount: 2,
+      pageNumber: 1,
+      pageSize: 12,
+      totalPages: 1,
+    })
+
+    render(
+      <ExamBankDeliverySelector
+        preparation={makePreparation({ examStructureId: 'bp-v1' })}
+        onClose={vi.fn()}
+        onDelivered={vi.fn()}
+      />,
+    )
+
+    expect(
+      await screen.findByRole('checkbox', { name: /Chọn bàn giao bộ đề SWP391-V1/ }),
+    ).toBeEnabled()
+    expect(
+      screen.getByRole('checkbox', { name: /Chọn bàn giao bộ đề SWP391-V2/ }),
+    ).toBeDisabled()
+    expect(screen.getByText('Lệch khung đề')).toBeInTheDocument()
   })
 })

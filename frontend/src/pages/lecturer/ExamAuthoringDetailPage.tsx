@@ -415,6 +415,7 @@ export function ExamAuthoringDetailPage() {
                     type="button"
                     className={ds.outlineButton}
                     disabled={!canSubmit}
+                    aria-describedby="authoring-submit-progress-note"
                     title={
                       !canSubmit
                         ? `Cần ít nhất ${assignment.setCount} bộ đề hợp lệ; hiện có ${committed + ready.length}`
@@ -494,7 +495,7 @@ export function ExamAuthoringDetailPage() {
           </div>
         )}
         {!locked && (
-          <p className="px-5 pt-3 text-xs text-[#1E3A5F]">
+          <p id="authoring-submit-progress-note" className="px-5 pt-3 text-xs text-[#1E3A5F]">
             Đã có {committed + ready.length}/{assignment.setCount} bộ đề hợp lệ. Có thể soạn thêm;
             chỉ gửi các bản nháp hoàn chỉnh.
           </p>

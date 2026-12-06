@@ -362,9 +362,10 @@ public sealed class ExamPreparationCommandHandler(IApplicationDbContext db) : IR
                 return Fail($"VALIDATION: Chọn các giảng viên khác nhau, số đề từ 1 đến {MaxAssignmentSetCount} và hạn nộp hợp lệ không sau hạn bàn giao.");
 
             var structure = await db.ExamStructures.AsNoTracking()
-                .FirstOrDefaultAsync(x => x.Id == b.StructureId && x.CourseId == session.CourseId && x.StructureKind == ExamStructureKind.Official && x.IsActive, ct);
+                .FirstOrDefaultAsync(x => x.Id == b.StructureId && x.CourseId == session.CourseId && x.StructureKind == ExamStructureKind.Official &&
+                    (session.ExamStructureId.HasValue ? x.Id == session.ExamStructureId.Value : x.IsActive), ct);
             if (structure is null)
-                return Fail("VALIDATION: Chọn phiên bản Khung đề thi thật đang hoạt động của môn học.");
+                return Fail("VALIDATION: Chọn Khung đề thi thật đang gắn với kỳ thi; kỳ thi chưa gắn Khung đề chỉ dùng phiên bản đang hoạt động.");
 
             session.ExamStructureId ??= structure.Id;
 
@@ -425,9 +426,10 @@ public sealed class ExamPreparationCommandHandler(IApplicationDbContext db) : IR
                 return Fail($"VALIDATION: Số đề phải từ 1 đến {MaxAssignmentSetCount}, hạn nộp ở tương lai có múi giờ và không sau hạn bàn giao.");
 
             var structure = await db.ExamStructures.AsNoTracking()
-                .FirstOrDefaultAsync(x => x.Id == b.StructureId && x.CourseId == session.CourseId && x.StructureKind == ExamStructureKind.Official && x.IsActive, ct);
+                .FirstOrDefaultAsync(x => x.Id == b.StructureId && x.CourseId == session.CourseId && x.StructureKind == ExamStructureKind.Official &&
+                    (session.ExamStructureId.HasValue ? x.Id == session.ExamStructureId.Value : x.IsActive), ct);
             if (structure is null)
-                return Fail("VALIDATION: Chọn phiên bản Khung đề thi thật đang hoạt động của môn học.");
+                return Fail("VALIDATION: Chọn Khung đề thi thật đang gắn với kỳ thi; kỳ thi chưa gắn Khung đề chỉ dùng phiên bản đang hoạt động.");
 
             session.ExamStructureId ??= structure.Id;
 
@@ -719,21 +721,16 @@ public sealed class ExamPreparationCommandHandler(IApplicationDbContext db) : IR
 
     private static void BuildDefaultSectionAndSlots(IApplicationDbContext db, ExamStructure structure, ConfigureExamBlueprint b, Guid defaultQuestionTypeId)
     {
-        var section = new ExamStructureSection
-        {
-            Id = Guid.NewGuid(),
-            StructureId = structure.Id,
-            OrderIndex = 1,
-            Title = "Phần 1: Vấn đáp chính",
-            Description = b.Name.Trim(),
-            DurationMinutes = b.DurationMinutes
-        };
-        db.ExamStructureSections.Add(section);
-
         var difficulties = new List<string>(b.TotalQuestions);
         for (var i = 0; i < b.EasyCount; i++) difficulties.Add(QuestionDifficulty.Easy);
         for (var i = 0; i < b.MediumCount; i++) difficulties.Add(QuestionDifficulty.Medium);
         for (var i = 0; i < b.HardCount; i++) difficulties.Add(QuestionDifficulty.Hard);
+
+        // Tuân thủ luật mới: mỗi Phần (Section) có đúng 1 Vị trí câu hỏi (Slot) — SECTION_REQUIRES_ONE_SLOT.
+        var totalMinutes = Math.Max(b.DurationMinutes, b.TotalQuestions);
+        structure.DurationMinutes = totalMinutes;
+        var baseMinutes = totalMinutes / b.TotalQuestions;
+        var extraMinutesCount = totalMinutes % b.TotalQuestions;
 
         var basePoints = Math.Floor(10.00m / b.TotalQuestions * 100m) / 100m;
         var assignedPoints = 0m;
@@ -743,12 +740,24 @@ public sealed class ExamPreparationCommandHandler(IApplicationDbContext db) : IR
             var slotPoints = isLast ? Math.Round(10.00m - assignedPoints, 2, MidpointRounding.AwayFromZero) : basePoints;
             assignedPoints += slotPoints;
 
+            var sectionDuration = baseMinutes + (idx < extraMinutesCount ? 1 : 0);
+            var section = new ExamStructureSection
+            {
+                Id = Guid.NewGuid(),
+                StructureId = structure.Id,
+                OrderIndex = idx + 1,
+                Title = b.TotalQuestions == 1 ? "Phần 1: Vấn đáp chính" : $"Phần {idx + 1}: Câu hỏi {idx + 1}",
+                Description = b.Name.Trim(),
+                DurationMinutes = sectionDuration
+            };
+            db.ExamStructureSections.Add(section);
+
             var slot = new ExamStructureSlot
             {
                 Id = Guid.NewGuid(),
                 SectionId = section.Id,
                 StructureId = structure.Id,
-                SlotOrderInSection = idx + 1,
+                SlotOrderInSection = 1,
                 GlobalOrderIndex = idx + 1,
                 QuestionTypeId = defaultQuestionTypeId,
                 CloId = b.CloIds[idx % b.CloIds.Count],

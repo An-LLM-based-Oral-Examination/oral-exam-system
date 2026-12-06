@@ -219,6 +219,16 @@ function extractCurrentDraftVersion(error: unknown): number | null {
   return null
 }
 
+function extractErrorHttpStatus(error: unknown): number | null {
+  if (typeof error !== 'object' || error === null) return null
+  const rec = error as {
+    status?: unknown
+    response?: { status?: unknown; data?: { status?: unknown } }
+  }
+  const candidate = rec.response?.status ?? rec.response?.data?.status ?? rec.status
+  return typeof candidate === 'number' && Number.isFinite(candidate) ? candidate : null
+}
+
 function mf04ErrorMessage(error: unknown, context: 'api' | 'audio_upload' = 'api') {
   const code = extractErrorCode(error)
   if (code === 'SLOT_LOCKED') {
@@ -616,6 +626,7 @@ function OfficialExamLivePage() {
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [ticketLoadErrorStatus, setTicketLoadErrorStatus] = useState<number | null>(null)
   const [securityWarning, setSecurityWarning] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [recordingSeconds, setRecordingSeconds] = useState(0)
@@ -1278,13 +1289,12 @@ function OfficialExamLivePage() {
         : questions[0]
       const parts = [
         ticket?.sessionTitle?.trim(),
-        ticket?.examSetCode?.trim(),
         targetQuestion?.title?.trim(),
         targetQuestion?.content?.trim(),
       ].filter((part): part is string => Boolean(part))
       return parts.length > 0 ? parts.join(' - ').slice(0, 320) : undefined
     },
-    [questions, ticket?.examSetCode, ticket?.sessionTitle],
+    [questions, ticket?.sessionTitle],
   )
 
   const { syncFromServer } = kiosk
@@ -1613,11 +1623,13 @@ function OfficialExamLivePage() {
       void (async () => {
         setLoading(true)
         setError(null)
+        setTicketLoadErrorStatus(null)
         try {
           const currentTicket = await kioskExamService.getCurrentTicket(bridge.getKioskHeaders())
           const hydrated = await hydrateTicketWithServerState(currentTicket)
           if (!mountedRef.current) return
           setTicket(hydrated)
+          setTicketLoadErrorStatus(null)
 
           if (hydrated.status === 'IN_PROGRESS' && user?.id) {
             const parsedDraft = bridge.loadDraft<{
@@ -1664,7 +1676,10 @@ function OfficialExamLivePage() {
             }
           }
         } catch (requestError) {
-          if (mountedRef.current) setError(mf04ErrorMessage(requestError))
+          if (mountedRef.current) {
+            setTicketLoadErrorStatus(extractErrorHttpStatus(requestError))
+            setError(mf04ErrorMessage(requestError))
+          }
         } finally {
           if (mountedRef.current) setLoading(false)
         }
@@ -3555,6 +3570,7 @@ function OfficialExamLivePage() {
       const hydrated = await hydrateTicketWithServerState(currentTicket)
       ticketRef.current = hydrated
       setTicket(hydrated)
+      setTicketLoadErrorStatus(null)
       setSectionSyncFailed(false)
       setSlotSyncFailed(false)
       if (hydrated.status.trim().toUpperCase() === 'IN_PROGRESS' && !hydrated.isKioskLocked) {
@@ -3577,6 +3593,7 @@ function OfficialExamLivePage() {
         setConfirmSubmitOpen(false)
         setNeedsSessionRebind(true)
       }
+      setTicketLoadErrorStatus(extractErrorHttpStatus(requestError))
       setError(mf04ErrorMessage(requestError))
       return false
     } finally {
@@ -4896,6 +4913,17 @@ function OfficialExamLivePage() {
   }
 
   if (!ticket) {
+    const isShiftWindowConflict = ticketLoadErrorStatus === 409
+    const emptyTitle = isShiftWindowConflict
+      ? error && /chưa mở đề|chưa được mở/i.test(error)
+        ? 'Đề thi chưa được mở'
+        : error && /khóa|đình chỉ/i.test(error)
+          ? 'Vé thi đang tạm khóa'
+          : 'Ca thi chưa mở hoặc đã kết thúc'
+      : 'Chưa có vé thi trên máy tính này'
+    const emptyDescription = isShiftWindowConflict
+      ? 'Trạng thái ca thi hiện tại chưa cho phép vào làm bài. Vui lòng kiểm tra khung giờ ca thi hoặc liên hệ Giám thị / Cán bộ Khảo thí, sau đó thử tải lại.'
+      : 'Kiểm tra đúng ca thi được phân bổ, máy tính dự thi đã điểm danh nhận máy và thời gian mở đề, sau đó thử tải lại vé thi.'
     return (
       <div className={cn(ds.page, 'pb-8')}>
         <div
@@ -4911,8 +4939,8 @@ function OfficialExamLivePage() {
         </div>
         <EmptyState
           icon={ShieldAlert}
-          title="Chưa có vé thi trên máy tính này"
-          description="Kiểm tra đúng ca thi được phân bổ, máy tính dự thi đã điểm danh nhận máy và thời gian mở đề, sau đó thử tải lại vé thi."
+          title={emptyTitle}
+          description={emptyDescription}
           action={
             <div className="flex flex-col items-center gap-3">
               {error ? (
@@ -4976,6 +5004,7 @@ function OfficialExamLivePage() {
         description={`${formatRoomLabel(ticket.roomLab)} · Ghế #${ticket.seatNumber} · ${studentName}`}
         extras={
           <>
+            {ticket.examCode && <BannerFact icon={Info}>Mã đề: {ticket.examCode}</BannerFact>}
             <BannerFact icon={Clock3}>Theo giờ ca thi</BannerFact>
             <BannerFact icon={Mic2} tone="green">
               {hasPerTurnFollowUp

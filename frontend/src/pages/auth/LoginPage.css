@@ -27,7 +27,7 @@
 }
 
 .login-form-region {
-  padding: 1rem 2rem;
+  padding: 1.25rem 2rem 1.5rem;
 }
 
 .login-form-intro {
@@ -67,20 +67,20 @@
 }
 
 .login-footer {
-  padding: 0 2rem 1rem;
+  padding: 0.5rem 2rem 1rem;
 }
 
 @media (max-width: 639px) {
   .login-header {
-    padding: 0.85rem 1.5rem 0;
+    padding: 0.85rem 1.5rem 0.25rem;
   }
 
   .login-form-region {
-    padding: 0.65rem 1.5rem;
+    padding: 1rem 1.5rem 1.25rem;
   }
 
   .login-footer {
-    padding: 0 1.5rem 0.75rem;
+    padding: 0.5rem 1.5rem 0.75rem;
   }
 }
 
@@ -90,8 +90,8 @@
   }
 
   .login-form-region {
-    padding-top: 0.35rem;
-    padding-bottom: 0.35rem;
+    padding-top: 0.85rem;
+    padding-bottom: 1rem;
   }
 
   .login-form-intro {

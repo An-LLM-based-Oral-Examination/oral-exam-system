@@ -331,7 +331,7 @@ public class DuplicateQuestionAndExamSetTests
             "EXAM_SET_CREATED", "EXAM_SET_SUBMITTED_FOR_REVIEW", "EXAM_SET_NEEDS_REVISION",
             "EXAM_SET_DRAFT_SAVED", "EXAM_SET_SUBMITTED_FOR_REVIEW", "EXAM_SET_OFFICIAL", "EXAM_SET_HANDED_OVER");
         events.Should().Contain(x => x.NewValues != null && x.NewValues.Contains("Clarify the answer"));
-        events.Last().NewValues.Should().Contain("SET01").And.Contain("Blueprint").And.Contain("Question");
+        events.Last().NewValues.Should().Contain("BANK-").And.Contain("Blueprint").And.Contain("Question");
     }
 
     [Fact]
@@ -636,7 +636,7 @@ public class DuplicateQuestionAndExamSetTests
         await using var s = new Scenario(); await s.Initialize(); var paper = await s.Create();
         var update = await new OralExamination.Application.Features.OfficialExams.Commands.UpdateExamSet.UpdateExamSetCommandHandler(s.Db)
             .Handle(new(paper.Id, "CHANGED", [s.Source.Id], s.Author.Id, s.Author.Role), default);
-        update.IsSuccess.Should().BeFalse(); paper.SetCode.Should().Be("SET01");
+        update.IsSuccess.Should().BeFalse(); paper.SetCode.Should().StartWith("BANK-");
         (await s.Submit(paper)).IsSuccess.Should().BeTrue();
         var revisions = await s.Db.AuditLogs.CountAsync(x => x.EntityName == "ExamSet" && x.EntityId == paper.Id);
         var returned = await new OralExamination.Application.Features.OfficialExams.Commands.ReturnExamSetForRevision.ReturnExamSetForRevisionCommandHandler(s.Db)

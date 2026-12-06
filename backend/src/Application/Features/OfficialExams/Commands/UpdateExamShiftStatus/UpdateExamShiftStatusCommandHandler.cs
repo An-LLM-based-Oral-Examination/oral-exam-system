@@ -66,10 +66,22 @@ public sealed class UpdateExamShiftStatusCommandHandler(IApplicationDbContext co
 
             if (string.Equals(oldStatus, targetStatus, StringComparison.OrdinalIgnoreCase))
             {
-                return Result<ExamShiftResponse>.Success(await BuildShiftResponseAsync(shift, ct));
+                var hasStaleActiveTickets = targetStatus == ExamShiftWindow.Completed
+                    && await context.StudentExamTickets.AsNoTracking().AnyAsync(
+                        ticket => ticket.ShiftId == shift.Id
+                            && ticket.Status == ExamTicketStatus.InProgress
+                            && ((ticket.DeviceId != null && ticket.DeviceId != string.Empty)
+                                || ticket.DeviceUnlockCount > 0
+                                || ticket.ExamStartedAt != null
+                                || ticket.SectionStates.Any()
+                                || ticket.Submissions.Any()), ct);
+                if (!hasStaleActiveTickets)
+                {
+                    return Result<ExamShiftResponse>.Success(await BuildShiftResponseAsync(shift, ct));
+                }
             }
 
-            if (oldStatus == ExamShiftWindow.Completed)
+            if (oldStatus == ExamShiftWindow.Completed && targetStatus != ExamShiftWindow.Completed)
             {
                 return Result<ExamShiftResponse>.Failure("CONFLICT: Ca thi đã hoàn thành (completed), không thể chuyển đổi trạng thái.");
             }
@@ -129,10 +141,13 @@ public sealed class UpdateExamShiftStatusCommandHandler(IApplicationDbContext co
                 shift.PublishedAt ??= openAtUtc;
                 shift.Status = ExamShiftWindow.InProgress;
 
-                // Khởi tạo đồng hồ 2 tầng (Section → Slot) theo lô (batch-load chống N+1) cho các vé đã check-in sớm tại Lobby trước khi ca mở.
+                // Khởi tạo đồng hồ 2 tầng (Section → Slot) theo lô (batch-load chống N+1) chỉ cho các vé đã check-in thiết bị Kiosk sớm tại Lobby trước khi ca mở.
+                // Không chạy đồng hồ cho vé mới chỉ được Giám thị điểm danh vật lý (DeviceId == null).
                 var alreadyCheckedInTickets = await context.StudentExamTickets
                     .Where(t => t.ShiftId == shift.Id
                         && t.Status == ExamTicketStatus.InProgress
+                        && t.DeviceId != null
+                        && t.DeviceId != string.Empty
                         && !t.IsLocked
                         && t.SessionSetId.HasValue
                         && !t.SectionStates.Any())
@@ -261,10 +276,31 @@ public sealed class UpdateExamShiftStatusCommandHandler(IApplicationDbContext co
             }
             else if (targetStatus == ExamShiftWindow.Completed)
             {
-                if (oldStatus != ExamShiftWindow.InProgress)
+                if (oldStatus is not (ExamShiftWindow.InProgress or ExamShiftWindow.Completed))
                 {
                     return Result<ExamShiftResponse>.Failure(
                         $"CONFLICT: Không thể chuyển ca thi từ trạng thái '{oldStatus}' sang '{ExamShiftWindow.Completed}'. Ca thi phải được mở (in_progress) trước khi kết thúc.");
+                }
+
+                var activeTickets = await context.StudentExamTickets
+                    .Include(ticket => ticket.SessionSet)
+                    .Include(ticket => ticket.SectionStates)
+                        .ThenInclude(section => section.SlotStates)
+                    .Include(ticket => ticket.SlotStates)
+                    .AsSplitQuery()
+                    .Where(ticket => ticket.ShiftId == shift.Id
+                        && ticket.Status == ExamTicketStatus.InProgress
+                        && ((ticket.DeviceId != null && ticket.DeviceId != string.Empty)
+                            || ticket.DeviceUnlockCount > 0
+                            || ticket.ExamStartedAt != null
+                            || ticket.SectionStates.Any()
+                            || ticket.Submissions.Any()))
+                    .ToListAsync(ct);
+                var closedAtUtc = DateTime.UtcNow;
+                foreach (var ticket in activeTickets)
+                {
+                    await TicketSectionClockHelper.FinalizeOnShiftCloseAsync(
+                        context, ticket, ticket.SessionSet?.ExamSetId, closedAtUtc, ct);
                 }
 
                 shift.Status = ExamShiftWindow.Completed;

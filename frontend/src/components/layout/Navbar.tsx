@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { ConfirmDialog } from '@/design/ConfirmDialog'
 import { useStudentNotifications } from '@/hooks/useStudentNotifications'
 import { StudentNotificationDrawer } from '@/components/student/StudentNotificationDrawer'
 import { toast } from '@/components/common/toastStore'
@@ -50,10 +51,10 @@ const PAGE_META: Record<string, { label: string; icon: LucideIcon }> = {
   '/dashboard': { label: 'Tổng quan', icon: LayoutDashboard },
   [ROUTE_PATHS.lecturer.dashboard]: { label: 'Tổng quan', icon: LayoutDashboard },
   '/lecturer/classes': { label: 'Quản lý lớp học', icon: UsersRound },
-  [ROUTE_PATHS.lecturer.questionBank]: { label: 'Câu hỏi luyện tập', icon: BookOpenCheck },
-  [ROUTE_PATHS.lecturer.createQuestion]: { label: 'Câu hỏi luyện tập', icon: BookOpenCheck },
-  '/question-bank': { label: 'Câu hỏi luyện tập', icon: BookOpenCheck },
-  '/question-bank/create': { label: 'Câu hỏi luyện tập', icon: BookOpenCheck },
+  [ROUTE_PATHS.lecturer.questionBank]: { label: 'Ngân hàng câu hỏi', icon: BookOpenCheck },
+  [ROUTE_PATHS.lecturer.createQuestion]: { label: 'Ngân hàng câu hỏi', icon: BookOpenCheck },
+  '/question-bank': { label: 'Ngân hàng câu hỏi', icon: BookOpenCheck },
+  '/question-bank/create': { label: 'Ngân hàng câu hỏi', icon: BookOpenCheck },
   '/lecturer/audit': { label: 'Hậu kiểm điểm', icon: FileCheck2 },
   [ROUTE_PATHS.lecturer.appeals]: { label: 'Phúc khảo được giao', icon: ClipboardCheck },
   [ROUTE_PATHS.departmentHead.dashboard]: { label: 'Tổng quan', icon: LayoutDashboard },
@@ -97,7 +98,13 @@ export function Navbar({ onOpenSidebar }: NavbarProps) {
   const isStudent = normalizedRole === 'Student'
   const hasNotifications = Boolean(user)
   const [isNotificationOpen, setIsNotificationOpen] = useState(false)
-  const notifications = useStudentNotifications(hasNotifications && isNotificationOpen, hasNotifications)
+  const [isLogoutConfirmOpen, setIsLogoutConfirmOpen] = useState(false)
+  const [isLoggingOut, setIsLoggingOut] = useState(false)
+  const notifications = useStudentNotifications(
+    hasNotifications && isNotificationOpen,
+    hasNotifications,
+    user?.id ?? null,
+  )
   const page =
     PAGE_META[location.pathname] ??
     (location.pathname.startsWith('/lecturer/exam-authoring/')
@@ -155,8 +162,13 @@ export function Navbar({ onOpenSidebar }: NavbarProps) {
               ? 'GT'
               : 'GV'
 
-  const handleLogout = () => {
-    void logout().finally(() => navigate('/login', { replace: true }))
+  const handleConfirmLogout = () => {
+    setIsLoggingOut(true)
+    void logout().finally(() => {
+      setIsLoggingOut(false)
+      setIsLogoutConfirmOpen(false)
+      navigate('/login', { replace: true })
+    })
   }
 
   const handleNotificationSelect = async (notification: (typeof notifications.items)[number]) => {
@@ -172,29 +184,55 @@ export function Navbar({ onOpenSidebar }: NavbarProps) {
   }
 
   return (
-    <PortalHeader overlays={hasNotifications && (
-
-      <div id="student-notification-drawer">
-        <StudentNotificationDrawer
-          open={isNotificationOpen}
-          onClose={() => setIsNotificationOpen(false)}
-          notifications={notifications.items}
-          unreadCount={notifications.unreadCount}
-          isLoading={notifications.isLoading}
-          isLoadingMore={notifications.isLoadingMore}
-          error={notifications.error}
-          hasMore={notifications.hasMore}
-          portalLabel={`Cổng ${roleLabel}`}
-          onRetry={() => void notifications.refresh()}
-          onLoadMore={() => void notifications.loadMore()}
-          onMarkAllRead={() => {
-            void notifications.markAllRead().catch(() => {
-              toast.error('Không thể đánh dấu tất cả thông báo đã đọc.')
-            })
-          }}
-          onSelect={(notification) => void handleNotificationSelect(notification)}
-        />
-      </div>
+    <PortalHeader overlays={(
+      <>
+        {hasNotifications && (
+          <div id="student-notification-drawer">
+            <StudentNotificationDrawer
+              open={isNotificationOpen}
+              onClose={() => setIsNotificationOpen(false)}
+              notifications={notifications.items}
+              unreadCount={notifications.unreadCount}
+              isLoading={notifications.isLoading}
+              isLoadingMore={notifications.isLoadingMore}
+              error={notifications.error}
+              hasMore={notifications.hasMore}
+              portalLabel={`Cổng ${roleLabel}`}
+              hasTargetRoute={(notification) =>
+                resolveNotificationRoute(notification, normalizedRole) !== null
+              }
+              onMarkRead={(notification) => {
+                void notifications.markRead(notification).catch(() => {
+                  toast.error('Không thể đánh dấu thông báo đã đọc.')
+                })
+              }}
+              onRetry={() => void notifications.refresh()}
+              onLoadMore={() => void notifications.loadMore()}
+              onMarkAllRead={() => {
+                void notifications.markAllRead().catch(() => {
+                  toast.error('Không thể đánh dấu tất cả thông báo đã đọc.')
+                })
+              }}
+              onSelect={(notification) => void handleNotificationSelect(notification)}
+            />
+          </div>
+        )}
+        {isLogoutConfirmOpen && (
+          <ConfirmDialog
+            variant="calm"
+            tone="danger"
+            icon={LogOut}
+            eyebrow="Phiên đăng nhập"
+            title="Đăng xuất khỏi hệ thống?"
+            message="Phiên làm việc hiện tại sẽ kết thúc và bạn sẽ được chuyển về màn hình đăng nhập."
+            confirmLabel="Đăng xuất"
+            cancelLabel="Ở lại"
+            pending={isLoggingOut}
+            onConfirm={handleConfirmLogout}
+            onCancel={() => setIsLogoutConfirmOpen(false)}
+          />
+        )}
+      </>
     )}>
 
         <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-3">
@@ -261,9 +299,10 @@ export function Navbar({ onOpenSidebar }: NavbarProps) {
 
           <button
             type="button"
-            onClick={handleLogout}
+            onClick={() => setIsLogoutConfirmOpen(true)}
             className="flex size-11 shrink-0 items-center justify-center rounded-xl border border-rose-600 bg-[#fdecec] text-[#9f1239] transition-colors duration-150 hover:border-rose-700 hover:bg-[#f8d5d8] focus-visible:outline-2 focus-visible:outline-[#9f1239] motion-reduce:transition-none"
             aria-label="Đăng xuất"
+            title="Đăng xuất"
           >
             <LogOut className="size-4" strokeWidth={1.9} aria-hidden="true" />
           </button>

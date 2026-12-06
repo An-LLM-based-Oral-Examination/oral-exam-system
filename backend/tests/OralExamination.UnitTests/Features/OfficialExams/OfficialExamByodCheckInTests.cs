@@ -30,7 +30,8 @@ public class OfficialExamByodCheckInTests
 
     private static async Task<(User Student, User Officer, RealExamSessionShift Shift, StudentExamTicket Ticket)> SeedByodTicket(
         OralExamDbContext context,
-        string? initialIpAddress = null)
+        string? initialIpAddress = null,
+        string? examCode = null)
     {
         var officer = new User
         {
@@ -155,6 +156,10 @@ public class OfficialExamByodCheckInTests
             Status = ExamTicketStatus.Scheduled,
             SessionSetId = sessionSet.Id
         };
+        if (examCode is not null)
+        {
+            ticket.AssignExamCode(examCode);
+        }
         context.StudentExamTickets.Add(ticket);
 
         await context.SaveChangesAsync();
@@ -307,10 +312,11 @@ public class OfficialExamByodCheckInTests
     }
 
     [Fact]
-    public async Task GetShiftAttendance_ReturnsExamSetIdAndExamSetCode()
+    public async Task GetShiftAttendance_ReturnsExamSetIdAndExamCodes()
     {
         await using var context = CreateDbContext();
-        var (_, officer, shift, ticket) = await SeedByodTicket(context);
+        const string examCode = "PRN231-FA26-CA1-FE-012345";
+        var (_, officer, shift, ticket) = await SeedByodTicket(context, examCode: examCode);
         var expectedExamSetId = (await context.OfficialExamSessionSets.FindAsync(ticket.SessionSetId))!.ExamSetId;
 
         var handler = new GetShiftAttendanceQueryHandler(context);
@@ -322,5 +328,6 @@ public class OfficialExamByodCheckInTests
         seat1!.IsOccupied.Should().BeTrue();
         seat1.ExamSetId.Should().Be(expectedExamSetId);
         seat1.ExamSetCode.Should().Be("SET-PRN231-01", "mã bộ đề phải được nạp và chiếu ra trong DTO");
+        seat1.ExamCode.Should().Be(examCode, "mã đề được cấp phải hiển thị trên sơ đồ ca thi");
     }
 }

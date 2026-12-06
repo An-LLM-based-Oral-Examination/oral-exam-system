@@ -454,7 +454,7 @@ public class Pr4Mf03SampleSetsOverlapAndCurationTests
             .Should().OnlyContain(q =>
                 q.IsDuplicate
                 && q.OverlapSeverity == "RED_APPROVED"
-                && q.DuplicateInSets.Contains("SWE-SET-A"));
+                && q.DuplicateInSets.Contains(setA.Value.SetCode));
 
         // 7. TBM gọi ReturnExamSetForRevision: chặn lý do < 5 ký tự, thành công chuyển về REJECTED + lưu AuditLog
         var shortReturn = await returnHandler.Handle(new ReturnExamSetForRevisionCommand(

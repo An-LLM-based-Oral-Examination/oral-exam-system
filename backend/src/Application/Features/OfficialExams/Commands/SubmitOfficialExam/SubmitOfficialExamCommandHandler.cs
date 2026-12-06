@@ -136,9 +136,10 @@ public sealed class SubmitOfficialExamCommandHandler(IApplicationDbContext conte
                 "BAD_REQUEST: Vé thi đã có bài nộp theo từng lượt; vui lòng chốt bài với finalizePerTurn = true và không gửi kèm danh sách answers nộp gộp.");
         }
 
-        var isExplicitPerTurnFinalize = request.FinalizePerTurn
-            && (request.Answers is null || request.Answers.Count == 0);
-        if (hasPerTurnSubmissions || isExplicitPerTurnFinalize)
+        var hasEmptyAnswers = request.Answers is null || request.Answers.Count == 0;
+        var isPerTurnFinalize = hasEmptyAnswers
+            && (request.FinalizePerTurn || ticket.SectionStates.Count > 0);
+        if (hasPerTurnSubmissions || isPerTurnFinalize)
         {
             if (expectedQuestionIds.Count == 0)
             {
@@ -356,13 +357,13 @@ public sealed class SubmitOfficialExamCommandHandler(IApplicationDbContext conte
         // Legacy / non-follow-up batch submission mode (master audio STT_MSSV.webm)
         if (ticket.SectionStates.Count > 1)
         {
-            return Result<SubmitOfficialExamResponse>.Failure(OfficialExamErrors.SectionLocked);
+            return Result<SubmitOfficialExamResponse>.Failure(OfficialExamErrors.BatchSubmissionNotSupported);
         }
 
         var strictSlotStates = ticket.SlotStates.Where(s => s.AllocatedSeconds.HasValue).ToList();
         if (strictSlotStates.Count > 1)
         {
-            return Result<SubmitOfficialExamResponse>.Failure(OfficialExamErrors.SlotLocked);
+            return Result<SubmitOfficialExamResponse>.Failure(OfficialExamErrors.BatchSubmissionNotSupported);
         }
 
         if (strictSlotStates.Count == 1)

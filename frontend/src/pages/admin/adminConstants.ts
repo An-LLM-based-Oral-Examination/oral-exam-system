@@ -180,3 +180,51 @@ export function getNotificationTypeLabel(type: string): string {
   const matched = ALL_NOTIFICATION_FILTER_TYPE_OPTIONS.find((item) => item.value === normalized)
   return matched ? matched.label : type
 }
+
+const AUDIT_ENTITY_LABELS: Record<string, string> = {
+  users: 'Tài khoản',
+  semesters: 'Học kỳ',
+  course_offerings: 'Môn mở theo kỳ',
+  academic_programs: 'Chương trình ĐT',
+  courses: 'Môn học',
+  course_clos: 'Chuẩn đầu ra (CLO)',
+  system_configs: 'Cấu hình luyện tập',
+  notifications: 'Thông báo hệ thống',
+  official_exam_sessions: 'Kỳ thi chính thức',
+  real_exam_session_shifts: 'Ca thi chính thức',
+  student_exam_tickets: 'Vé thi chính thức',
+  appeal_requests: 'Yêu cầu phúc khảo',
+  official_exam_data: 'Dữ liệu thi chính thức',
+}
+
+const AUDIT_ACTION_LABELS: Record<string, string> = {
+  USER_CREATED: 'Tạo tài khoản',
+  USERS_BULK_IMPORTED: 'Nhập tài khoản hàng loạt',
+  USER_UPDATED: 'Cập nhật hồ sơ tài khoản',
+  USER_ROLE_CHANGED: 'Đổi vai trò',
+  USER_STATUS_CHANGED: 'Khóa/Mở tài khoản',
+  USER_PASSWORD_RESET: 'Cấp lại mật khẩu',
+  SEMESTER_CREATED: 'Tạo học kỳ',
+  SEMESTER_UPDATED: 'Cập nhật học kỳ',
+  SEMESTER_COURSE_OFFERINGS_SYNCED: 'Đồng bộ môn mở theo kỳ',
+  ACADEMIC_PROGRAM_CREATED: 'Tạo chương trình ĐT',
+  ACADEMIC_PROGRAM_UPDATED: 'Cập nhật chương trình ĐT',
+  ACADEMIC_PROGRAM_DEPARTMENT_HEAD_ASSIGNED: 'Gán Trưởng BM ngành',
+  COURSE_CREATED: 'Tạo môn học',
+  COURSE_UPDATED: 'Cập nhật môn học',
+  COURSE_DEPARTMENT_HEAD_ASSIGNED: 'Gán Trưởng BM môn học',
+  SYSTEM_CONFIG_UPDATED: 'Sửa cấu hình luyện tập',
+  NOTIFICATION_DISPATCHED: 'Phát thông báo',
+  NOTIFICATION_DELETED: 'Thu hồi thông báo',
+  OFFICIAL_EXAM_DATA_RESET: 'Dọn dữ liệu thi thật',
+}
+
+export function getAuditEntityLabel(entityName: string): string {
+  const normalized = entityName.trim().toLowerCase()
+  return AUDIT_ENTITY_LABELS[normalized] ?? entityName
+}
+
+export function getAuditActionLabel(action: string): string {
+  const normalized = action.trim().toUpperCase()
+  return AUDIT_ACTION_LABELS[normalized] ?? action
+}

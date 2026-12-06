@@ -292,6 +292,21 @@ export function createApiMocksController(
           scope: 'api-process',
         })
       }
+      if (path === '/api/v1/admin/maintenance/official-exam-data-reset/status' && method === 'GET') {
+        return jsonFulfill(route, 200, {
+          enabled: false,
+          environment: 'Production',
+          confirmationPhrase: 'XOA DU LIEU THI',
+        })
+      }
+      if (path === '/api/v1/department-head/question-review-requests' && method === 'GET') {
+        return jsonFulfill(route, 200, {
+          items: [],
+          totalCount: 0,
+          page: 1,
+          pageSize: 20,
+        })
+      }
       if (path === '/api/v1/admin/diagnostics/runtime' && method === 'GET') {
         return jsonFulfill(route, 200, {
           timestamp: '2026-11-17T08:00:00.000Z',

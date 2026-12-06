@@ -61,6 +61,46 @@ public partial class OralExamDbContext
                     || (e.Entity is ExamQuestionSubmission sub && sub.QuestionItemId.HasValue)))
                 return;
 
+            var changedExamCodeTickets = ChangeTracker.Entries<StudentExamTicket>()
+                .Where(entry => entry.State == EntityState.Modified
+                    && entry.Property(nameof(StudentExamTicket.ExamCode)).IsModified)
+                .ToList();
+            if (changedExamCodeTickets.Count > 0)
+            {
+                var ticketIds = changedExamCodeTickets.Select(entry => entry.Entity.Id).ToList();
+                var persistedCodes = await StudentExamTickets.AsNoTracking()
+                    .Where(ticket => ticketIds.Contains(ticket.Id) && ticket.ExamCode != null)
+                    .Select(ticket => new
+                    {
+                        ticket.Id,
+                        ticket.ExamCode,
+                        ticket.ShiftId,
+                        ticket.Status,
+                        ticket.IsLocked,
+                        ticket.ExamStartedAt,
+                        ticket.DeviceId,
+                        ticket.DeviceLockedAt
+                    })
+                    .ToDictionaryAsync(ticket => ticket.Id, ct);
+                if (changedExamCodeTickets.Any(entry =>
+                    persistedCodes.TryGetValue(entry.Entity.Id, out var persisted)
+                    && !string.Equals(persisted.ExamCode, entry.Entity.ExamCode, StringComparison.Ordinal)
+                    && (persisted.ShiftId == entry.Entity.ShiftId
+                        || persisted.Status != ExamTicketStatus.Scheduled
+                        || entry.Entity.Status != ExamTicketStatus.Scheduled
+                        || persisted.IsLocked
+                        || entry.Entity.IsLocked
+                        || persisted.ExamStartedAt.HasValue
+                        || entry.Entity.ExamStartedAt.HasValue
+                        || persisted.DeviceId is not null
+                        || entry.Entity.DeviceId is not null
+                        || persisted.DeviceLockedAt.HasValue
+                        || entry.Entity.DeviceLockedAt.HasValue)))
+                {
+                    throw new OneWayLockException("Mã đề thi đã cấp cho thí sinh là bất biến.");
+                }
+            }
+
             // 0. Lịch sử phiên bản Bộ đề lưu trong audit_logs (EntityName == "ExamSet") là append-only, cấm sửa/xóa (chống detached stub)
             var mutatedAuditEntries = ChangeTracker.Entries<AuditLog>()
                 .Where(e => e.State is EntityState.Modified or EntityState.Deleted)

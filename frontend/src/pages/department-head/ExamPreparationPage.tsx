@@ -210,7 +210,7 @@ export function ExamPreparationPage() {
               wrapOptions
               disabled={loading}
             />
-            <div className="relative w-60 max-w-full shrink-0">
+            <div className="relative w-72 max-w-full shrink-0 sm:w-80">
               <SearchField
                 aria-label="Tìm kỳ thi"
                 placeholder="Tìm kỳ thi, tên hoặc mã môn"

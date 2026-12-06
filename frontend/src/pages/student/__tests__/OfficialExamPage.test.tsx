@@ -50,6 +50,7 @@ const baseTicket = {
   shiftStatus: 'in_progress',
   examSetId: 'set-1',
   examSetCode: 'SET-01',
+  examCode: 'PRN231-FA26-CA1-FE-012345',
   examInputMode: 'VoiceWithTranscriptEdit',
   transcriptBufferSeconds: 60,
   hasFollowUp: false,
@@ -807,6 +808,7 @@ describe('OfficialExamPage — FE-3 & FE-4 Kiosk BYOD, VoiceOnly/35% & Per-Turn 
 
     // Deduplicated room label (no "Phòng Phòng 101")
     expect(screen.getByText(/Phòng 101 · Ghế #5/)).toBeInTheDocument()
+    expect(screen.getByText('Mã đề: PRN231-FA26-CA1-FE-012345')).toBeInTheDocument()
     expect(screen.queryByText(/Phòng Phòng 101/)).not.toBeInTheDocument()
 
     // Question text locked from selection and image non-draggable
@@ -901,5 +903,52 @@ describe('OfficialExamPage — FE-3 & FE-4 Kiosk BYOD, VoiceOnly/35% & Per-Turn 
         expect.any(Object),
       ),
     )
+  })
+
+  it('shows contextual shift status heading on 409 error and excludes examSetCode from STT vocabularyHint', async () => {
+    vi.mocked(kioskExamService.getCurrentTicket).mockRejectedValueOnce({
+      title: 'Shift not open',
+      status: 409,
+      detail: 'Không nằm trong khung giờ mở ca thi.',
+      errorCode: 'SHIFT_NOT_OPEN',
+    })
+
+    const { unmount } = render(<OfficialExamPage />)
+
+    expect(await screen.findByText('Ca thi chưa mở hoặc đã kết thúc')).toBeInTheDocument()
+    expect(screen.queryByText('Chưa có vé thi trên máy tính này')).not.toBeInTheDocument()
+    expect(await screen.findByRole('alert')).toHaveTextContent('Không nằm trong khung giờ mở ca thi.')
+    unmount()
+
+    vi.mocked(useAudioRecorder).mockReturnValue({
+      isRecording: true,
+      error: null,
+      startRecording,
+      stopRecording: vi.fn().mockResolvedValue(new Blob(['voice-chunk'], { type: 'audio/webm' })),
+      cancelRecording,
+    } as never)
+    vi.mocked(kioskExamService.getCurrentTicket).mockResolvedValue({
+      ...baseTicket,
+      examSetCode: 'BANK-PRN231-SECRET-09',
+    })
+    vi.mocked(transcribeSpeech).mockResolvedValue({
+      transcript: 'Dependency Inversion giúp giảm phụ thuộc.',
+      rawText: null,
+      provider: 'whisper',
+      usedFallback: false,
+      confidenceScore: 0.96,
+      timestampsJson: null,
+    })
+
+    render(<OfficialExamPage />)
+    await screen.findByText('PRN231 Final Oral Exam')
+
+    fireEvent.click(screen.getByRole('button', { name: /Thu âm trả lời câu này/ }))
+    fireEvent.click(await screen.findByRole('button', { name: /Dừng & Bóc băng câu này/ }))
+
+    await waitFor(() => expect(transcribeSpeech).toHaveBeenCalled())
+    const [, sttOptions] = vi.mocked(transcribeSpeech).mock.calls[0]
+    expect(sttOptions?.vocabularyHint ?? '').not.toContain('BANK-PRN231-SECRET-09')
+    expect(sttOptions?.vocabularyHint ?? '').toContain('Clean Architecture')
   })
 })

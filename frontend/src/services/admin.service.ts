@@ -257,6 +257,16 @@ export interface SystemStats {
   threadCount: number
 }
 
+export interface OfficialExamDataResetStatus {
+  enabled: boolean
+  confirmationPhrase: string
+}
+
+export interface OfficialExamDataResetResult {
+  totalDeletedRows: number
+  deletedRows: Record<string, number>
+}
+
 export interface RuntimeDiagnosticsDto {
   timestamp: string
   uptime: string
@@ -664,6 +674,22 @@ export const adminService = {
     const response = signal
       ? await apiClient.get<RuntimeDiagnosticsDto>('/admin/diagnostics/runtime', { signal })
       : await apiClient.get<RuntimeDiagnosticsDto>('/admin/diagnostics/runtime')
+    return response.data
+  },
+
+  async getOfficialExamDataResetStatus(signal?: AbortSignal): Promise<OfficialExamDataResetStatus> {
+    const response = await apiClient.get<OfficialExamDataResetStatus>(
+      '/admin/maintenance/official-exam-data-reset/status',
+      signal ? { signal } : undefined,
+    )
+    return response.data
+  },
+
+  async resetOfficialExamData(confirmation: string): Promise<OfficialExamDataResetResult> {
+    const response = await apiClient.post<OfficialExamDataResetResult>(
+      '/admin/maintenance/official-exam-data-reset',
+      { confirmation },
+    )
     return response.data
   },
 

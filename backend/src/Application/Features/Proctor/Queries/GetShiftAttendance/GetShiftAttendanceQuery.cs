@@ -130,6 +130,7 @@ public sealed class GetShiftAttendanceQueryHandler
                     SubmittedAt = ticket.SubmittedAt,
                     ExamSetId = ticket.SessionSet?.ExamSetId,
                     ExamSetCode = ticket.SessionSet?.ExamSet?.SetCode,
+                    ExamCode = ticket.ExamCode,
                     DeviceId = ticket.DeviceId,
                     DeviceLockedAt = ticket.DeviceLockedAt,
                     DeviceUnlockCount = ticket.DeviceUnlockCount,

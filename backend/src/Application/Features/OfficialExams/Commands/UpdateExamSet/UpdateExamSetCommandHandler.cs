@@ -98,6 +98,16 @@ public sealed class UpdateExamSetCommandHandler(IApplicationDbContext context)
                 "FORBIDDEN: Chỉ Trưởng Bộ Môn mới có quyền chỉnh sửa Bộ Đề Mẫu (Sample Set).");
         }
 
+        if (isDeptHead && !examSet.IsSampleSet)
+        {
+            return Result<ExamSetDto>.Failure("FORBIDDEN: Bộ đề thi thật do giảng viên soạn; Trưởng bộ môn chỉ quản lý khung đề, duyệt và quản lý bộ đề mẫu.");
+        }
+
+        if (isDeptHead && request.InlineManualQuestions is { Count: > 0 })
+        {
+            return Result<ExamSetDto>.Failure("FORBIDDEN: Câu hỏi thi thật do giảng viên soạn; bộ đề mẫu chỉ dùng câu hỏi đã có.");
+        }
+
         var canAccessExamSet = actor.Role switch
         {
             UserRole.DepartmentHead => AcademicCourseOwnership.IsOwnedBy(examSet.Course, actor.Id),
@@ -136,6 +146,12 @@ public sealed class UpdateExamSetCommandHandler(IApplicationDbContext context)
         var targetSetCode = examSet.SetCode;
         if (request.SetCode is not null)
         {
+            if (!examSet.IsSampleSet &&
+                !string.Equals(request.SetCode.Trim(), examSet.SetCode, StringComparison.OrdinalIgnoreCase))
+            {
+                return Result<ExamSetDto>.Failure("FORBIDDEN: Giảng viên không được đổi mã bộ đề do hệ thống cấp.");
+            }
+
             if (string.IsNullOrWhiteSpace(request.SetCode))
             {
                 return Result<ExamSetDto>.Failure("VALIDATION: Mã bộ đề (SetCode) không được để trống.");

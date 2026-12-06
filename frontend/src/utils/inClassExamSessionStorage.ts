@@ -68,11 +68,32 @@ function getActiveShiftIdStorageKey(userId?: string | null): string {
   return `${ACTIVE_SHIFT_ID_KEY}:${resolveStorageScope(userId)}`
 }
 
+function purgePrefixedKeys(storage: Storage | undefined, prefixes: readonly string[]) {
+  if (!storage) return
+  try {
+    const keysToRemove: string[] = []
+    for (let i = 0; i < storage.length; i += 1) {
+      const key = storage.key(i)
+      if (key && prefixes.some((prefix) => key.startsWith(prefix))) {
+        keysToRemove.push(key)
+      }
+    }
+    for (const key of keysToRemove) {
+      safeRemoveItem(storage, key)
+    }
+  } catch {
+    // Bỏ qua lỗi truy cập storage.
+  }
+}
+
 function purgeLegacyUnscopedKeys() {
   const loc = typeof localStorage !== 'undefined' ? localStorage : undefined
   safeRemoveItem(loc, DRAFT_KEY)
   safeRemoveItem(loc, COMPLETED_KEY)
+  safeRemoveItem(loc, ACTIVE_SHIFT_ID_KEY)
   const sess = typeof sessionStorage !== 'undefined' ? sessionStorage : undefined
+  safeRemoveItem(sess, DRAFT_KEY)
+  safeRemoveItem(sess, COMPLETED_KEY)
   safeRemoveItem(sess, ACTIVE_SHIFT_ID_KEY)
 }
 
@@ -160,28 +181,24 @@ export function loadInClassExamSession(userId?: string | null): InClassExamSessi
   }
 }
 
-export function clearInClassExamSession(userId?: string | null) {
+export function clearInClassExamSession(
+  userId?: string | null,
+  options?: { includeDrafts?: boolean },
+) {
   const sess = typeof sessionStorage !== 'undefined' ? sessionStorage : undefined
+  const loc = typeof localStorage !== 'undefined' ? localStorage : undefined
   safeRemoveItem(sess, STORAGE_KEY)
   safeRemoveItem(sess, ACTIVE_SHIFT_ID_KEY)
   safeRemoveItem(sess, getActiveShiftIdStorageKey(userId))
-  if (sess) {
-    try {
-      const scopedPrefix = `${ACTIVE_SHIFT_ID_KEY}:`
-      const keysToRemove: string[] = []
-      for (let i = 0; i < sess.length; i += 1) {
-        const key = sess.key(i)
-        if (key && key.startsWith(scopedPrefix)) {
-          keysToRemove.push(key)
-        }
-      }
-      for (const key of keysToRemove) {
-        safeRemoveItem(sess, key)
-      }
-    } catch {
-      // Bỏ qua lỗi truy cập storage.
-    }
+  const sessionPrefixes = options?.includeDrafts
+    ? [`${ACTIVE_SHIFT_ID_KEY}:`, `${DRAFT_KEY}:`, `${COMPLETED_KEY}:`]
+    : [`${ACTIVE_SHIFT_ID_KEY}:`]
+  if (options?.includeDrafts) {
+    safeRemoveItem(sess, getDraftStorageKey(userId))
+    safeRemoveItem(sess, getCompletedStorageKey(userId))
   }
+  purgePrefixedKeys(sess, sessionPrefixes)
+  purgePrefixedKeys(loc, [`${ACTIVE_SHIFT_ID_KEY}:`, `${DRAFT_KEY}:`, `${COMPLETED_KEY}:`])
   purgeLegacyUnscopedKeys()
 }
 
@@ -189,7 +206,7 @@ function readDraftMap(userId?: string | null): Record<string, InClassExamDraftPa
   purgeLegacyUnscopedKeys()
   try {
     const raw = safeGetItem(
-      typeof localStorage !== 'undefined' ? localStorage : undefined,
+      typeof sessionStorage !== 'undefined' ? sessionStorage : undefined,
       getDraftStorageKey(userId),
     )
     if (!raw) return {}
@@ -242,7 +259,7 @@ export function saveInClassExamDrafts(
     updatedAt: Date.now(),
   }
   safeSetItem(
-    typeof localStorage !== 'undefined' ? localStorage : undefined,
+    typeof sessionStorage !== 'undefined' ? sessionStorage : undefined,
     getDraftStorageKey(userId),
     JSON.stringify(all),
   )
@@ -262,7 +279,7 @@ export function clearInClassExamDrafts(shiftId: string, userId?: string | null) 
   if (!(shiftId in all)) return
   delete all[shiftId]
   safeSetItem(
-    typeof localStorage !== 'undefined' ? localStorage : undefined,
+    typeof sessionStorage !== 'undefined' ? sessionStorage : undefined,
     getDraftStorageKey(userId),
     JSON.stringify(all),
   )
@@ -272,7 +289,7 @@ function readCompletedShiftIds(userId?: string | null): Set<string> {
   purgeLegacyUnscopedKeys()
   try {
     const raw = safeGetItem(
-      typeof localStorage !== 'undefined' ? localStorage : undefined,
+      typeof sessionStorage !== 'undefined' ? sessionStorage : undefined,
       getCompletedStorageKey(userId),
     )
     if (!raw) return new Set()
@@ -289,7 +306,7 @@ export function markInClassShiftCompleted(shiftId: string, userId?: string | nul
   const next = readCompletedShiftIds(userId)
   next.add(shiftId)
   safeSetItem(
-    typeof localStorage !== 'undefined' ? localStorage : undefined,
+    typeof sessionStorage !== 'undefined' ? sessionStorage : undefined,
     getCompletedStorageKey(userId),
     JSON.stringify([...next]),
   )
@@ -301,7 +318,7 @@ export function clearCompletedInClassShift(shiftId: string, userId?: string | nu
   const next = readCompletedShiftIds(userId)
   if (!next.delete(shiftId)) return
   safeSetItem(
-    typeof localStorage !== 'undefined' ? localStorage : undefined,
+    typeof sessionStorage !== 'undefined' ? sessionStorage : undefined,
     getCompletedStorageKey(userId),
     JSON.stringify([...next]),
   )

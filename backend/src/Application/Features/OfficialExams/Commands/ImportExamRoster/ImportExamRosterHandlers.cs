@@ -71,8 +71,24 @@ public sealed class CommitExamRosterImportCommandHandler(IApplicationDbContext c
             return Result<BulkExamTicketImportCommitResult>.Failure("CONFLICT: Dữ liệu import không còn hợp lệ; hãy xem preview và sửa toàn bộ lỗi trước khi xác nhận.");
         }
 
+        var codeComponents = await context.RealExamSessionShifts.AsNoTracking()
+            .Where(shift => shift.Id == request.ShiftId)
+            .Select(shift => new
+            {
+                shift.ShiftName,
+                CourseCode = shift.Session.Course.Code,
+                SemesterCode = shift.Session.Semester != null
+                    ? shift.Session.Semester.Code
+                    : (shift.Session.Course.Semester != null ? shift.Session.Course.Semester.Code : null),
+                shift.Session.ExamAttemptType
+            })
+            .SingleOrDefaultAsync(cancellationToken);
+        var prefix = codeComponents is not null
+            && ExamTicketCodeAllocator.TryBuildPrefix(
+                codeComponents.CourseCode, codeComponents.SemesterCode, codeComponents.ShiftName, codeComponents.ExamAttemptType, out var builtPrefix)
+            ? builtPrefix
+            : null;
         var tickets = new List<StudentExamTicket>(validation.Value.Rows.Count);
-        var ticketResponses = new List<ExamTicketResponse>(validation.Value.Rows.Count);
         for (var i = 0; i < validation.Value.Rows.Count; i++)
         {
             var row = validation.Value.Rows[i];
@@ -97,6 +113,18 @@ public sealed class CommitExamRosterImportCommandHandler(IApplicationDbContext c
                 CheckedInAt = DateTime.UtcNow
             };
             tickets.Add(ticket);
+        }
+
+        var codeAllocations = tickets.Select(ticket => (Ticket: ticket, Prefix: prefix ?? string.Empty)).ToList();
+        if (prefix is not null)
+        {
+            await ExamTicketCodeAllocator.AllocateCodesAsync(context, codeAllocations, cancellationToken);
+        }
+        var ticketResponses = new List<ExamTicketResponse>(tickets.Count);
+        for (var index = 0; index < tickets.Count; index++)
+        {
+            var ticket = tickets[index];
+            var sessionSet = validation.Value.SessionSets[index];
             ticketResponses.Add(new ExamTicketResponse(
                 ticket.Id,
                 ticket.ShiftId,
@@ -112,7 +140,8 @@ public sealed class CommitExamRosterImportCommandHandler(IApplicationDbContext c
                 0,
                 null,
                 ticket.SessionSetId,
-                ticket.CandidateId));
+                ticket.CandidateId,
+                ExamCode: ticket.ExamCode));
         }
 
         context.StudentExamTickets.AddRange(tickets);
@@ -129,7 +158,13 @@ public sealed class CommitExamRosterImportCommandHandler(IApplicationDbContext c
                 examSetCodes = validation.Value.SessionSets.Select(ss => ss.ExamSet.SetCode).ToArray()
             })
         });
-        await context.SaveChangesAsync(cancellationToken);
+        if (prefix is null)
+            await context.SaveChangesAsync(cancellationToken);
+        else
+            await ExamTicketCodeAllocator.SaveWithCollisionRetryAsync(context, codeAllocations, cancellationToken);
+
+        // A rare database collision may have caused a retry, so return the codes that were persisted.
+        ticketResponses = ticketResponses.Select((response, index) => response with { ExamCode = tickets[index].ExamCode }).ToList();
 
         return Result<BulkExamTicketImportCommitResult>.Success(new BulkExamTicketImportCommitResult(
             request.ShiftId,

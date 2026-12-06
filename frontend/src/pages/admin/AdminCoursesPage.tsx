@@ -770,7 +770,8 @@ export function AdminCoursesPage() {
             value={programFilter}
             options={programFilterOptions}
             onChange={(value) => setParams({ program: value })}
-            className="w-full sm:w-52"
+            className="w-full sm:w-64"
+            wrapOptions
             buttonClassName={adminUi.filterButton}
           />
 
@@ -918,7 +919,7 @@ export function AdminCoursesPage() {
                             <span className={cn(adminUi.badgeWarning, 'whitespace-nowrap')}>Chưa phân công</span>
                           )}
                         </td>
-                        <td className="px-2.5 py-3 font-mono text-xs font-semibold whitespace-nowrap text-[#1C4D8D] tabular-nums">
+                        <td className="px-2.5 py-3 text-[13px] font-semibold whitespace-nowrap text-[#1C4D8D] tabular-nums">
                           {c.maxMockExamsPerDay} lượt/ngày (GMT+7)
                         </td>
                         <td className="px-2.5 py-3 whitespace-nowrap">
