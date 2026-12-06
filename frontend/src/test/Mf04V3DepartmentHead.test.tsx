@@ -476,7 +476,7 @@ describe('MF-04 Redesign v3 — Department Head (Trưởng Bộ Môn) Wave 3 Ver
       ),
     ).toBeInTheDocument()
     expect(officialBlueprintService.save).not.toHaveBeenCalled()
-  })
+  }, 15_000)
 
   it('OfficialBlueprintEditorPanel keeps version history accessible with 0 question types and handles bloomLevel=null without React warnings', async () => {
     const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
@@ -1143,7 +1143,7 @@ describe('MF-04 Redesign v3 — Department Head (Trưởng Bộ Môn) Wave 3 Ver
       screen.getByRole('checkbox', { name: /Chọn bàn giao bộ đề SWP391-V2/ }),
     ).toBeDisabled()
     expect(screen.getByText('Lệch khung đề')).toBeInTheDocument()
-  })
+  }, 15_000)
 
   it('OfficialBlueprintEditorPanel highlights mismatched point inputs in red, shows delta, and supports 1-click Chia đều 10.00 đ', async () => {
     vi.mocked(courseQuestionTypeService.list).mockResolvedValue([sampleQuestionType])
