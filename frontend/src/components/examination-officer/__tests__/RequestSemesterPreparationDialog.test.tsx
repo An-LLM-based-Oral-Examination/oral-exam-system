@@ -629,4 +629,52 @@ describe('RequestSemesterPreparationDialog', () => {
     ).toBeInTheDocument()
     expect(examPreparationService.request).not.toHaveBeenCalled()
   })
+
+  it('Package A: sorts semesters newest-first and defaults to pickCurrentSemester when defaultSemesterId is omitted', async () => {
+    const oldSem = {
+      id: 'sem-old',
+      code: 'SP25',
+      name: 'Spring 2025',
+      startDate: '2025-01-01',
+      endDate: '2025-04-30',
+      isActive: false,
+    }
+    const currentSem = {
+      id: 'sem-current',
+      code: 'CURRENT',
+      name: 'Current Active Semester',
+      startDate: '2020-01-01',
+      endDate: '2099-12-31',
+      isActive: true,
+    }
+    const futureSem = {
+      id: 'sem-future',
+      code: 'FA99',
+      name: 'Fall 2099',
+      startDate: '2099-09-01',
+      endDate: '2099-12-31',
+      isActive: false,
+    }
+
+    render(
+      <RequestSemesterPreparationDialog
+        open
+        semesters={[oldSem, currentSem, futureSem]}
+        sessions={[]}
+        preparations={[]}
+        onClose={vi.fn()}
+        onCompleted={vi.fn()}
+      />,
+    )
+
+    const semesterSelect = screen.getByLabelText(/Học kỳ \*/) as HTMLSelectElement
+    expect(semesterSelect.value).toBe('sem-current')
+    const optionValues = Array.from(semesterSelect.querySelectorAll('option')).map(
+      (opt) => opt.value,
+    )
+    expect(optionValues).toEqual(['sem-future', 'sem-old', 'sem-current'])
+    await waitFor(() =>
+      expect(officialExamService.getEligibleCourses).toHaveBeenCalledWith('sem-current'),
+    )
+  })
 })

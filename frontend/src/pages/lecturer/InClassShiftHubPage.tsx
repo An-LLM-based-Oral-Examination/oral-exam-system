@@ -97,6 +97,28 @@ const STATUS_FILTERS: Array<{
   },
 ]
 
+function getInClassShiftPriority(status: InClassShiftStatus): number {
+  switch (status) {
+    case 'ACTIVE':
+      return 0
+    case 'CLOSED':
+      return 1
+    case 'SCHEDULED':
+      return 2
+    case 'FINALIZED':
+      return 3
+    default:
+      return 4
+  }
+}
+
+function getShiftTimestamp(shift: InClassShift): number {
+  const start = Date.parse(shift.startTime)
+  if (Number.isFinite(start)) return start
+  const created = Date.parse(shift.createdAt)
+  return Number.isFinite(created) ? created : 0
+}
+
 function getErrorMessage(error: unknown) {
   return userMessage(error, 'Không tải được dữ liệu ca thi trên lớp. Vui lòng thử lại.')
 }
@@ -1388,15 +1410,27 @@ export function InClassShiftHubPage({
 
   const filtered = useMemo(() => {
     const query = search.trim().toLocaleLowerCase('vi-VN')
-    return classScopedShifts.filter((shift) => {
-      if (statusFilter !== 'ALL' && shift.status !== statusFilter) return false
-      if (!query) return true
-      return (
-        shift.title.toLocaleLowerCase('vi-VN').includes(query) ||
-        shift.className.toLocaleLowerCase('vi-VN').includes(query) ||
-        shift.courseCode.toLocaleLowerCase('vi-VN').includes(query)
-      )
-    })
+    return classScopedShifts
+      .filter((shift) => {
+        if (statusFilter !== 'ALL' && shift.status !== statusFilter) return false
+        if (!query) return true
+        return (
+          shift.title.toLocaleLowerCase('vi-VN').includes(query) ||
+          shift.className.toLocaleLowerCase('vi-VN').includes(query) ||
+          shift.courseCode.toLocaleLowerCase('vi-VN').includes(query)
+        )
+      })
+      .sort((left, right) => {
+        const priorityDiff =
+          getInClassShiftPriority(left.status) - getInClassShiftPriority(right.status)
+        if (priorityDiff !== 0) return priorityDiff
+        const leftTime = getShiftTimestamp(left)
+        const rightTime = getShiftTimestamp(right)
+        if (leftTime !== rightTime) {
+          return left.status === 'SCHEDULED' ? leftTime - rightTime : rightTime - leftTime
+        }
+        return left.title.localeCompare(right.title, 'vi')
+      })
   }, [classScopedShifts, statusFilter, search])
 
   const activate = async (shift: InClassShift) => {

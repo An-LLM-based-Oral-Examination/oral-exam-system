@@ -74,6 +74,7 @@ import type {
   ExamShift,
   ExamTicket,
   ExamTicketStatus,
+  FinalizeShiftGradingResponse,
   GetExamStructuresParams,
   GetExamSetsParams,
   GetExamShiftsParams,
@@ -81,6 +82,7 @@ import type {
   GetSessionCandidatesParams,
   IssueKioskEmergencyExitChallengeResponse,
   LockExamTicketResponse,
+  MarkAbsentTicketsResponse,
   OfficialExamAnswerSubmissionRequest,
   OfficialExamEnrollmentEstimate,
   OfficialExamAudioPlaybackUrlResponse,
@@ -95,10 +97,16 @@ import type {
   PublishGradesRequest,
   PublishGradesResponse,
   PublishExamShiftResponse,
+  ReassignExamShiftStaffRequest,
+  ReassignExamShiftStaffResponse,
   SealOfficialExamAudioRequest,
   SemesterEligibleExamCourse,
   SessionCandidateItem,
   SessionCandidatesResponse,
+  ShiftAuditLogItem,
+  ShiftOverview,
+  ShiftOverviewStudent,
+  ShiftOverviewSummary,
   StudentOfficialExamCriterionScore,
   StudentOfficialExamGrade,
   StudentOfficialExamQuestionScorecard,
@@ -106,6 +114,8 @@ import type {
   SubmitOfficialExamRequest,
   SubmitOfficialExamResponse,
   UnlockTicketDeviceResponse,
+  UnsuspendExamTicketRequest,
+  UnsuspendExamTicketResponse,
   UpdateExamShiftRequest,
   UpdateExamStructureRequest,
   WorkstationExamQuestion,
@@ -2038,6 +2048,214 @@ export const officialExamService = {
     return {
       proctors: parseStaffList(field(record, 'proctors')),
       examiners: parseStaffList(field(record, 'examiners')),
+    }
+  },
+
+  async getShiftOverview(shiftId: string, signal?: AbortSignal): Promise<ShiftOverview> {
+    const response = await apiClient.get<unknown>(
+      `/official-exams/shifts/${encodeURIComponent(shiftId)}/overview`,
+      ...(signal ? [{ signal }] : []),
+    )
+    const record = requireRecord(
+      unwrapPayload(response.data),
+      'Phản hồi hồ sơ tổng hợp ca thi không hợp lệ.',
+    )
+    const rawSummary = requireRecord(
+      field(record, 'summary'),
+      'Hồ sơ tổng hợp ca thi thiếu thông tin tóm tắt.',
+    )
+    const summary: ShiftOverviewSummary = {
+      totalTickets: readNumber(rawSummary, 'totalTickets') ?? 0,
+      scheduledCount: readNumber(rawSummary, 'scheduledCount') ?? 0,
+      inProgressCount: readNumber(rawSummary, 'inProgressCount') ?? 0,
+      submittedCount: readNumber(rawSummary, 'submittedCount') ?? 0,
+      aiGradedCount: readNumber(rawSummary, 'aiGradedCount') ?? 0,
+      auditedCount: readNumber(rawSummary, 'auditedCount') ?? 0,
+      violationLockedCount: readNumber(rawSummary, 'violationLockedCount') ?? 0,
+      finalizedCount: readNumber(rawSummary, 'finalizedCount') ?? 0,
+      publishedCount: readNumber(rawSummary, 'publishedCount') ?? 0,
+      absentCount: readNumber(rawSummary, 'absentCount') ?? 0,
+      suspendedCount: readNumber(rawSummary, 'suspendedCount') ?? 0,
+      canReassignStaff: readBoolean(rawSummary, 'canReassignStaff') ?? false,
+      canMarkAbsent: readBoolean(rawSummary, 'canMarkAbsent') ?? false,
+      canFinalizeGrading: readBoolean(rawSummary, 'canFinalizeGrading') ?? false,
+      canPublishGrades: readBoolean(rawSummary, 'canPublishGrades') ?? false,
+    }
+    const rawStudents = field(record, 'students')
+    const students: ShiftOverviewStudent[] = Array.isArray(rawStudents)
+      ? rawStudents
+          .filter(isRecord)
+          .map((item) => ({
+            ticketId: requiredString(item, 'ticketId', 'Danh sách sinh viên ca thi thiếu mã vé.'),
+            studentId: readString(item, 'studentId') ?? '',
+            studentCode: readString(item, 'studentCode') ?? '',
+            fullName: readString(item, 'fullName') ?? '',
+            seatNumber: readNumber(item, 'seatNumber') ?? 0,
+            status: normalizeStatus(field(item, 'status')),
+            isLocked: readBoolean(item, 'isLocked') ?? false,
+            isViolationLocked: readBoolean(item, 'isViolationLocked') ?? false,
+            isSuspended: readBoolean(item, 'isSuspended') ?? false,
+            isAbsent: readBoolean(item, 'isAbsent') ?? false,
+            examSetCode: readNullableString(item, 'examSetCode'),
+            deviceId: readNullableString(item, 'deviceId'),
+            deviceUnlockCount: readNumber(item, 'deviceUnlockCount') ?? 0,
+            violationCount: readNumber(item, 'violationCount') ?? 0,
+            aiScore: readNullableNumber(item, 'aiScore'),
+            finalScore: readNullableNumber(item, 'finalScore'),
+            auditedByName: readNullableString(item, 'auditedByName'),
+            overrideReason: readNullableString(item, 'overrideReason'),
+            submittedAt: readNullableString(item, 'submittedAt'),
+            gradesPublishedAt: readNullableString(item, 'gradesPublishedAt'),
+          }))
+      : []
+    const rawAuditLogs = field(record, 'recentAuditLogs')
+    const recentAuditLogs: ShiftAuditLogItem[] = Array.isArray(rawAuditLogs)
+      ? rawAuditLogs
+          .filter(isRecord)
+          .map((item) => ({
+            id: readString(item, 'id') ?? '',
+            action: readString(item, 'action') ?? '',
+            actorName: readString(item, 'actorName') ?? '',
+            detail: readNullableString(item, 'detail') ?? readNullableString(item, 'newValues'),
+            createdAt: readString(item, 'createdAt') ?? '',
+          }))
+      : []
+
+    return {
+      shiftId: requiredString(record, 'shiftId', 'Hồ sơ ca thi thiếu mã ca.'),
+      sessionId: readString(record, 'sessionId') ?? '',
+      semesterId: readNullableString(record, 'semesterId'),
+      semesterCode: readNullableString(record, 'semesterCode'),
+      semesterName: readNullableString(record, 'semesterName'),
+      courseId: readString(record, 'courseId') ?? '',
+      courseCode: readNullableString(record, 'courseCode'),
+      courseName: readNullableString(record, 'courseName'),
+      examAttemptType: normalizeAttemptType(field(record, 'examAttemptType')),
+      shiftName: readString(record, 'shiftName') ?? '',
+      roomLab: readString(record, 'roomLab') ?? '',
+      maxSeats: readNumber(record, 'maxSeats') ?? 24,
+      startTime: requiredDateString(record, 'startTime', 'Hồ sơ ca thi thiếu thời gian bắt đầu.'),
+      endTime: requiredDateString(record, 'endTime', 'Hồ sơ ca thi thiếu thời gian kết thúc.'),
+      status: readString(record, 'status') ?? 'scheduled',
+      isExamPublished: readBoolean(record, 'isExamPublished') ?? false,
+      publishedAt: readNullableString(record, 'publishedAt'),
+      isGradesPublished: readBoolean(record, 'isGradesPublished') ?? false,
+      gradesPublishedAt: readNullableString(record, 'gradesPublishedAt'),
+      certificateHash: readNullableString(record, 'certificateHash'),
+      proctorUserId: readNullableString(record, 'proctorUserId'),
+      proctorName: readNullableString(record, 'proctorName'),
+      proctorEmail: readNullableString(record, 'proctorEmail'),
+      examinerUserId: readNullableString(record, 'examinerUserId'),
+      examinerName: readNullableString(record, 'examinerName'),
+      examinerEmail: readNullableString(record, 'examinerEmail'),
+      examOfficerName: readNullableString(record, 'examOfficerName'),
+      summary,
+      students,
+      recentAuditLogs,
+    }
+  },
+
+  async reassignShiftStaff(
+    shiftId: string,
+    payload: ReassignExamShiftStaffRequest,
+  ): Promise<ReassignExamShiftStaffResponse> {
+    const response = await apiClient.put<unknown>(
+      `/official-exams/shifts/${encodeURIComponent(shiftId)}/staff`,
+      {
+        proctorUserId: payload.proctorUserId,
+        examinerUserId: payload.examinerUserId,
+        reason: payload.reason?.trim() ? payload.reason.trim() : null,
+      },
+    )
+    const record = requireRecord(
+      unwrapPayload(response.data),
+      'Phản hồi điều chỉnh nhân sự ca thi không hợp lệ.',
+    )
+    return {
+      shiftId: requiredString(record, 'shiftId', 'Phản hồi điều chỉnh nhân sự thiếu mã ca thi.'),
+      proctorUserId: readString(record, 'proctorUserId') ?? payload.proctorUserId,
+      proctorName: readString(record, 'proctorName') ?? '',
+      examinerUserId: readString(record, 'examinerUserId') ?? payload.examinerUserId,
+      examinerName: readString(record, 'examinerName') ?? '',
+      updatedAt: readString(record, 'updatedAt') ?? new Date().toISOString(),
+    }
+  },
+
+  async unsuspendTicket(
+    ticketId: string,
+    payload: UnsuspendExamTicketRequest,
+  ): Promise<UnsuspendExamTicketResponse> {
+    const response = await apiClient.post<unknown>(
+      `/official-exams/tickets/${encodeURIComponent(ticketId)}/unsuspend`,
+      {
+        reason: payload.reason.trim(),
+        ...(payload.reopenForExam !== undefined ? { reopenForExam: payload.reopenForExam } : {}),
+      },
+    )
+    const record = requireRecord(
+      unwrapPayload(response.data),
+      'Phản hồi gỡ đình chỉ vé thi không hợp lệ.',
+    )
+    return {
+      ticketId: requiredString(record, 'ticketId', 'Phản hồi gỡ đình chỉ thiếu mã vé thi.'),
+      shiftId: readString(record, 'shiftId') ?? '',
+      studentCode: readString(record, 'studentCode') ?? '',
+      fullName: readString(record, 'fullName') ?? '',
+      seatNumber: readNumber(record, 'seatNumber') ?? 0,
+      previousStatus: readString(record, 'previousStatus') ?? 'LOCKED',
+      newStatus: readString(record, 'newStatus') ?? 'SUBMITTED',
+      reopenedForExam: readBoolean(record, 'reopenedForExam') ?? Boolean(payload.reopenForExam),
+      requeuedGradingJobs: readNumber(record, 'requeuedGradingJobs') ?? 0,
+      updatedAt: readString(record, 'updatedAt') ?? new Date().toISOString(),
+      message: readString(record, 'message') ?? 'Đã gỡ đình chỉ vé thi.',
+    }
+  },
+
+  async markAbsentTickets(
+    shiftId: string,
+    reason?: string | null,
+  ): Promise<MarkAbsentTicketsResponse> {
+    const response = await apiClient.post<unknown>(
+      `/official-exams/shifts/${encodeURIComponent(shiftId)}/mark-absent`,
+      {
+        reason: reason?.trim() ? reason.trim() : null,
+      },
+    )
+    const record = requireRecord(
+      unwrapPayload(response.data),
+      'Phản hồi chốt vắng thi không hợp lệ.',
+    )
+    const rawCodes = field(record, 'markedStudentCodes')
+    return {
+      shiftId: requiredString(record, 'shiftId', 'Phản hồi chốt vắng thi thiếu mã ca thi.'),
+      markedCount: readNumber(record, 'markedCount') ?? 0,
+      markedStudentCodes: Array.isArray(rawCodes)
+        ? rawCodes.filter((code): code is string => typeof code === 'string')
+        : [],
+      updatedAt: readString(record, 'updatedAt') ?? new Date().toISOString(),
+      message: readString(record, 'message') ?? 'Đã chốt vắng thi (0đ) cho thí sinh.',
+    }
+  },
+
+  async finalizeShiftGrading(shiftId: string): Promise<FinalizeShiftGradingResponse> {
+    const response = await apiClient.post<unknown>(
+      `/official-exams/shifts/${encodeURIComponent(shiftId)}/finalize-grading`,
+      {},
+      { timeout: 90_000 },
+    )
+    const record = requireRecord(
+      unwrapPayload(response.data),
+      'Phản hồi chốt điểm toàn ca không hợp lệ.',
+    )
+    return {
+      shiftId: requiredString(record, 'shiftId', 'Phản hồi chốt điểm toàn ca thiếu mã ca thi.'),
+      finalizedCount: readNumber(record, 'finalizedCount') ?? 0,
+      alreadyFinalizedCount: readNumber(record, 'alreadyFinalizedCount') ?? 0,
+      totalTickets: readNumber(record, 'totalTickets') ?? 0,
+      finalizedAt: readString(record, 'finalizedAt') ?? new Date().toISOString(),
+      message:
+        readString(record, 'message') ??
+        'Đã chốt điểm toàn ca — Phòng Khảo thí có thể công bố điểm.',
     }
   },
 }

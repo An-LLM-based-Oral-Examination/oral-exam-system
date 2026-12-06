@@ -131,19 +131,31 @@ export function ExaminationOfficerDashboardPage() {
     const rank = (shift: ExamShift) => {
       const st = shift.status.toLowerCase()
       if (st === 'in_progress') return 0
-      if (isToday(shift.startTime) && st === 'scheduled') return 1
-      if (st === 'scheduled') return 2
-      if (st === 'completed' && !shift.isGradesPublished) return 3
+      if (st === 'completed' && !shift.isGradesPublished) return 1
+      if (isToday(shift.startTime) && st === 'scheduled') return 2
+      if (st === 'scheduled') return 3
       return 4
     }
     return [...shifts]
       .sort((a, b) => {
         const diff = rank(a) - rank(b)
         if (diff !== 0) return diff
-        return Date.parse(a.startTime) - Date.parse(b.startTime)
+        return (Date.parse(a.startTime) || 0) - (Date.parse(b.startTime) || 0)
       })
       .slice(0, 8)
   }, [shifts])
+
+  const shiftsAwaitingPublish = useMemo(
+    () =>
+      shifts
+        .filter((shift) => shift.status.toLowerCase() === 'completed' && !shift.isGradesPublished)
+        .sort(
+          (a, b) =>
+            (Date.parse(b.endTime || b.startTime) || 0) -
+            (Date.parse(a.endTime || a.startTime) || 0),
+        ),
+    [shifts],
+  )
 
   const pendingAppeals = useMemo(
     () =>
@@ -159,6 +171,19 @@ export function ExaminationOfficerDashboardPage() {
       ),
     [pendingAppeals],
   )
+  const appealsAwaitingOfficer = useMemo(
+    () =>
+      pendingAppeals.filter((appeal) => {
+        const statusUpper = appeal.status.toUpperCase()
+        return (
+          statusUpper === 'SUBMITTED_TO_EXAM_OFFICE' ||
+          statusUpper === 'REGRADED_BY_LECTURER' ||
+          !appeal.assignedTo
+        )
+      }),
+    [pendingAppeals],
+  )
+  const totalUrgentActions = shiftsAwaitingPublish.length + appealsAwaitingOfficer.length
 
   return (
     <div className={ds.page}>
@@ -280,6 +305,144 @@ export function ExaminationOfficerDashboardPage() {
         ))}
       </section>
 
+      <section aria-label="Cần xử lý ngay" className={ds.section}>
+        <div
+          className={cn(
+            ds.sectionHeader,
+            'flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between',
+          )}
+        >
+          <div className="min-w-0">
+            <div className={ds.sectionTitleRow}>
+              <span className={ds.sectionIconWrap}>
+                <AlertTriangle className={ds.sectionIcon} aria-hidden="true" />
+              </span>
+              <h2 className={ds.sectionTitle}>Cần xử lý ngay</h2>
+              <span className={ds.sectionBadge}>
+                {isLoading ? '…' : `${totalUrgentActions} việc`}
+              </span>
+            </div>
+            <p className={ds.sectionHint}>
+              Ca thi đã kết thúc chờ công bố điểm và đơn phúc khảo chờ Khảo thí phân công hoặc duyệt.
+            </p>
+          </div>
+        </div>
+        {isLoading && totalUrgentActions === 0 ? (
+          <div className="flex items-center justify-center gap-2 p-6 text-sm font-semibold text-[#1E3A5F]">
+            <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />
+            Đang kiểm tra đầu việc cần xử lý…
+          </div>
+        ) : totalUrgentActions === 0 ? (
+          <div className="p-5">
+            <EmptyState
+              compact
+              icon={CheckCircle2}
+              title="Không có đầu việc khẩn cần xử lý"
+              description="Các ca thi chờ công bố điểm và đơn phúc khảo chờ Khảo thí đều đã được xử lý."
+            />
+          </div>
+        ) : (
+          <div className="grid gap-4 p-5 lg:grid-cols-2">
+            <div className="min-w-0 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-xs font-bold tracking-[0.06em] text-[#1C4D8D] uppercase">
+                  Ca chờ công bố điểm ({shiftsAwaitingPublish.length})
+                </h3>
+                {shiftsAwaitingPublish.length > 5 ? (
+                  <Link
+                    to="/examination-officer/grades"
+                    className="text-xs font-bold text-[#1C4D8D] hover:underline"
+                  >
+                    Xem tất cả
+                  </Link>
+                ) : null}
+              </div>
+              {shiftsAwaitingPublish.length === 0 ? (
+                <p className="rounded-xl border border-dashed border-[#CBD8E6] bg-[#F8FBFD] px-3.5 py-3 text-xs font-medium text-[#1E3A5F]">
+                  Không có ca thi nào đang chờ công bố điểm.
+                </p>
+              ) : (
+                <ul className="space-y-2">
+                  {shiftsAwaitingPublish.slice(0, 5).map((shift) => {
+                    const sessionTitle = sessionsById.get(shift.sessionId)?.title
+                    return (
+                      <li
+                        key={shift.id}
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#edca8c] bg-[#fffbf2] px-3.5 py-2.5"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-sm font-bold text-[#0F2854]">
+                            {shift.shiftName || shift.id}
+                          </p>
+                          <p className="mt-0.5 truncate text-xs font-medium text-[#1E3A5F]">
+                            {sessionTitle ? `${sessionTitle} · ` : ''}Phòng {shift.roomLab}
+                          </p>
+                        </div>
+                        <Link
+                          to={`/examination-officer/grades/${shift.id}`}
+                          className={cn(ds.primaryButton, 'h-9 shrink-0 px-3 text-xs')}
+                        >
+                          Mở công bố điểm <ArrowRight className="size-3.5" />
+                        </Link>
+                      </li>
+                    )
+                  })}
+                </ul>
+              )}
+            </div>
+
+            <div className="min-w-0 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-xs font-bold tracking-[0.06em] text-[#1C4D8D] uppercase">
+                  Phúc khảo chờ Khảo thí ({appealsAwaitingOfficer.length})
+                </h3>
+                {appealsAwaitingOfficer.length > 5 ? (
+                  <Link
+                    to="/examination-officer/appeals"
+                    className="text-xs font-bold text-[#1C4D8D] hover:underline"
+                  >
+                    Xem tất cả
+                  </Link>
+                ) : null}
+              </div>
+              {appealsAwaitingOfficer.length === 0 ? (
+                <p className="rounded-xl border border-dashed border-[#CBD8E6] bg-[#F8FBFD] px-3.5 py-3 text-xs font-medium text-[#1E3A5F]">
+                  Không có đơn phúc khảo nào chờ phân công hoặc phê duyệt.
+                </p>
+              ) : (
+                <ul className="space-y-2">
+                  {appealsAwaitingOfficer.slice(0, 5).map((appeal) => {
+                    const isReadyForApproval = appeal.status.toUpperCase() === 'REGRADED_BY_LECTURER'
+                    return (
+                      <li
+                        key={appeal.id}
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#c4afe8] bg-[#f9f6ff] px-3.5 py-2.5"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-sm font-bold text-[#0F2854]">
+                            {appeal.studentCode || appeal.studentName}
+                            {appeal.sessionTitle ? ` · ${appeal.sessionTitle}` : ''}
+                          </p>
+                          <p className="mt-0.5 truncate text-xs font-semibold text-[#5a3b8c]">
+                            {isReadyForApproval ? 'Chờ duyệt kết quả phúc khảo' : 'Cần phân công giảng viên'}
+                          </p>
+                        </div>
+                        <Link
+                          to={`/examination-officer/appeals/${appeal.id}`}
+                          className={cn(ds.outlineButton, 'h-9 shrink-0 px-3 text-xs')}
+                        >
+                          Xử lý đơn <ArrowRight className="size-3.5" />
+                        </Link>
+                      </li>
+                    )
+                  })}
+                </ul>
+              )}
+            </div>
+          </div>
+        )}
+      </section>
+
       <section className={ds.section}>
         <div
           className={cn(
@@ -298,7 +461,7 @@ export function ExaminationOfficerDashboardPage() {
               </span>
             </div>
             <p className={ds.sectionHint}>
-              Ưu tiên ca đang diễn ra, ca sắp tới và ca đã kết thúc chờ công bố điểm.
+              Ưu tiên ca đang diễn ra, ca đã kết thúc chờ công bố điểm và ca sắp tới.
             </p>
           </div>
           <button

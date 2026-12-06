@@ -941,7 +941,7 @@ describe('ProductionHardeningEoProctor (#76)', () => {
           studentCode: 'SE180901',
           fullName: 'SV Chấm Dở V4',
           status: 'AI_GRADED',
-          isLocked: false,
+          isLocked: true,
           aiScore: 8.0,
           finalScore: 8.0,
           ticketTotalAiScore: 8.0,

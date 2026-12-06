@@ -197,17 +197,21 @@ public class Task09OfficialAuthorizationTests
         var student = Actor(UserRole.Student);
         var ticket = new StudentExamTicket
         {
-            ShiftId = shift.Id, StudentId = student.Id, SeatNumber = 1, Status = ExamTicketStatus.AiGraded,
-            Submissions = { new ExamQuestionSubmission { ExamQuestionId = Guid.NewGuid(), AiScore = 8m, GradingStatus = "ai_graded" } }
+            ShiftId = shift.Id, StudentId = student.Id, SeatNumber = 1, Status = ExamTicketStatus.Locked, IsLocked = true,
+            Submissions = { new ExamQuestionSubmission { ExamQuestionId = Guid.NewGuid(), AiScore = 8m, FinalScore = 8m, GradingStatus = "ai_graded" } }
         };
         context.Users.Add(student);
         context.StudentExamTickets.Add(ticket);
         await context.SaveChangesAsync();
         var result = await new PublishGradesCommandHandler(context).Handle(new(shift.Id, actor.Id), default);
         result.IsSuccess.Should().Be(role == UserRole.ExaminationOfficer);
-        ticket.IsLocked.Should().Be(role == UserRole.ExaminationOfficer);
+        (ticket.Status == ExamTicketStatus.Published).Should().Be(role == UserRole.ExaminationOfficer);
         if (role == UserRole.ExaminationOfficer) ticket.GradesPublishedAt.Should().NotBeNull();
-        else result.Error.Should().Be(PublishGradesErrors.Forbidden);
+        else
+        {
+            ticket.GradesPublishedAt.Should().BeNull();
+            result.Error.Should().Be(PublishGradesErrors.Forbidden);
+        }
     }
 
     [Theory]

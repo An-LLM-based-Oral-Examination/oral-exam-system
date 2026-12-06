@@ -154,7 +154,11 @@ public sealed class SwarmAuditScoringAndKioskRegressionTests
         db.AddRange(officer, examiner, regrader, student, semester, course, qType, structure, sec1, sec2, slot1, slot2, rubric, c1, c2, q1, q2, examSet, esq1, esq2, session, sessionSet, shift, ticket, sub1Main, sub1Fu, sub2Main, eval1Main, eval1Fu, eval2Main);
         await db.SaveChangesAsync();
 
-        // 1. PublishGrades -> computes hash with weighted slots + AiEvaluations.Details (9.70m)
+        // 1. FinalizeShiftGrading -> PublishGrades -> computes hash with weighted slots + AiEvaluations.Details (9.70m)
+        var finalize = await new OralExamination.Application.Features.OfficialExams.Commands.FinalizeShiftGrading.FinalizeShiftGradingCommandHandler(db)
+            .Handle(new OralExamination.Application.Features.OfficialExams.Commands.FinalizeShiftGrading.FinalizeShiftGradingCommand(examiner.Id, shift.Id), default);
+        finalize.IsSuccess.Should().BeTrue(finalize.Error);
+
         var publish = await new PublishGradesCommandHandler(db).Handle(new PublishGradesCommand(shift.Id, officer.Id), default);
         publish.IsSuccess.Should().BeTrue(publish.Error);
         var certHash = (await db.RealExamSessionShifts.AsNoTracking().SingleAsync(s => s.Id == shift.Id)).CertificateHash!;

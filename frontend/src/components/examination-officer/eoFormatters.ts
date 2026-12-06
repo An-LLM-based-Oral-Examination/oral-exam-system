@@ -234,6 +234,75 @@ export function formatAntiCheatEventLabel(eventType?: string | null): string {
   return OFFICIAL_ANTI_CHEAT_EVENT_LABELS[normalized] ?? 'Cảnh báo quy chế'
 }
 
+export function isSuspendedOverrideReason(reason?: string | null): boolean {
+  return /^\[SUSPENDED/i.test((reason ?? '').trim())
+}
+
+export function isAbsentOverrideReason(reason?: string | null): boolean {
+  return /^\[ABSENT\]/i.test((reason ?? '').trim())
+}
+
+export function formatAbsentReason(reason?: string | null): string {
+  const trimmed = (reason ?? '').trim()
+  if (!trimmed) return 'Sinh viên vắng thi (0.00đ)'
+  const match = /^\[ABSENT\]\s*(.*)$/i.exec(trimmed)
+  if (match) {
+    const detail = match[1]?.trim()
+    return detail ? `Vắng thi: ${detail}` : 'Sinh viên vắng thi (0.00đ)'
+  }
+  return trimmed
+}
+
+export function formatShiftAuditActionLabel(action?: string | null): string {
+  const normalized = (action ?? '').trim().toUpperCase()
+  switch (normalized) {
+    case 'OFFICIAL_SHIFT_STAFF_REASSIGNED':
+    case 'REASSIGN_SHIFT_STAFF':
+    case 'REASSIGN_STAFF':
+    case 'UPDATE_SHIFT_STAFF':
+      return 'Đổi Giám thị / Giám khảo'
+    case 'KIOSK_TICKET_UNSUSPENDED':
+    case 'UNSUSPEND_TICKET':
+    case 'UNSUSPEND_EXAM_TICKET':
+      return 'Gỡ đình chỉ vé thi'
+    case 'KIOSK_TICKET_SUSPENDED':
+    case 'SUSPEND_TICKET':
+    case 'SUSPEND_EXAM_TICKET':
+      return 'Đình chỉ thi'
+    case 'OFFICIAL_SHIFT_ABSENT_MARKED':
+    case 'MARK_ABSENT':
+    case 'MARK_ABSENT_TICKETS':
+      return 'Chốt vắng thi (0đ)'
+    case 'SHIFT_GRADING_FINALIZED':
+    case 'FINALIZE_GRADING':
+    case 'FINALIZE_SHIFT_GRADING':
+      return 'Chốt điểm toàn ca'
+    case 'PUBLISH_GRADES':
+    case 'PUBLISH_SHIFT_GRADES':
+      return 'Công bố điểm ca thi'
+    case 'OFFICIAL_TICKET_DEVICE_UNLOCKED':
+    case 'UNLOCK_DEVICE':
+    case 'UNLOCK_TICKET_DEVICE':
+      return 'Mở khóa thiết bị BYOD'
+    case 'EMERGENCY_EXIT_CHALLENGE':
+    case 'ISSUE_EMERGENCY_EXIT_CHALLENGE':
+    case 'EMERGENCY_EXIT_CHALLENGE_ISSUED':
+      return 'Cấp mã thoát khẩn cấp'
+    case 'EMERGENCY_EXIT_CHALLENGE_CONSUMED':
+      return 'Đã dùng mã thoát khẩn cấp'
+    case 'OVERRIDE_EXAM_SCORE':
+    case 'OVERRIDE_SCORE':
+      return 'Hậu kiểm điểm'
+    case 'LOCK_TICKET_GRADE':
+    case 'LOCK_TICKET':
+      return 'Khóa điểm vé thi'
+    case 'PROCTOR_ATTENDANCE_UPDATED':
+      return 'Cập nhật điểm danh phòng thi'
+    default:
+      return action?.trim() || 'Cập nhật ca thi'
+  }
+}
+
 export function formatSuspensionReason(reason?: string | null): string {
   const trimmed = (reason ?? '').trim()
   if (!trimmed) return ''

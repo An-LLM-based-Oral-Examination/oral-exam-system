@@ -1041,4 +1041,64 @@ describe('Admin Academic Management — Semesters, Programs & Courses (M3)', () 
       expect(mockGetAcademicPrograms).toHaveBeenCalledTimes(2)
     })
   })
+
+  it('sorts semesters newest-first and uses pickCurrentSemester to preselect the nearest/current semester when opening Create Course modal', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      vi.setSystemTime(new Date('2026-10-15T08:00:00Z'))
+      mockGetSemesters.mockResolvedValue([
+        {
+          id: 'sem-old-active',
+          code: 'SP26',
+          name: 'Spring 2026',
+          startDate: '2026-01-01T00:00:00Z',
+          endDate: '2026-04-30T00:00:00Z',
+          isActive: true,
+          coursesCount: 1,
+          classesCount: 2,
+          createdAt: '2025-12-01T00:00:00Z',
+        },
+        {
+          id: 'sem-current',
+          code: 'FA26',
+          name: 'Fall 2026',
+          startDate: '2026-09-01T00:00:00Z',
+          endDate: '2026-12-31T00:00:00Z',
+          isActive: true,
+          coursesCount: 2,
+          classesCount: 4,
+          createdAt: '2026-08-01T00:00:00Z',
+        },
+        {
+          id: 'sem-oldest',
+          code: 'SU25',
+          name: 'Summer 2025',
+          startDate: '2025-05-01T00:00:00Z',
+          endDate: '2025-08-31T00:00:00Z',
+          isActive: false,
+          coursesCount: 1,
+          classesCount: 1,
+          createdAt: '2025-04-01T00:00:00Z',
+        },
+      ])
+
+      render(
+        <MemoryRouter>
+          <AdminCoursesPage />
+        </MemoryRouter>,
+      )
+
+      await waitFor(() => expect(screen.getAllByText('PRN231').length).toBeGreaterThan(0))
+
+      fireEvent.click(screen.getByRole('button', { name: /Thêm môn học mới/i }))
+      const semesterSelect = screen.getByRole('combobox', {
+        name: /Học kỳ áp dụng/i,
+      }) as HTMLSelectElement
+      expect(semesterSelect.value).toBe('sem-current')
+      const optionValues = Array.from(semesterSelect.options).map((opt) => opt.value)
+      expect(optionValues).toEqual(['', 'sem-current', 'sem-old-active', 'sem-oldest'])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })
