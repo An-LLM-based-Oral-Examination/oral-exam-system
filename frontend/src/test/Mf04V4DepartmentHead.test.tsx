@@ -351,9 +351,9 @@ describe('MF-04 v4.1 — Department Head (Trưởng Bộ Môn) Multi-Discipline 
     expect(
       screen.getByText(/Phần thi là đồng hồ cứng tuyệt đối — không chuyển giờ dư sang Phần sau/i),
     ).toBeInTheDocument()
-    // The head can set the child-question range, while advanced media controls stay absent.
-    expect(screen.getByLabelText('Tối thiểu')).toHaveValue(0)
-    expect(screen.getByLabelText('Tối đa')).toHaveValue(0)
+    // Single-question ORAL_STANDARD slots hide sub-item corridor and media controls.
+    expect(screen.queryByLabelText('Tối thiểu')).toBeNull()
+    expect(screen.queryByLabelText('Tối đa')).toBeNull()
     expect(screen.queryByText(/Kèm tệp âm thanh ngữ liệu/i)).toBeNull()
     expect(screen.getByLabelText(/Thời lượng cứng vị trí/i)).toHaveValue(120)
 

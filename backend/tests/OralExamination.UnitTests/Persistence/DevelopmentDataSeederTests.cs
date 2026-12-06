@@ -520,12 +520,25 @@ public class DevelopmentDataSeederTests
                 pq.SampleAnswer!.Length.Should().BeGreaterThanOrEqualTo(50);
             }
 
-            // 0 ExamQuestions giả cho SWT301/SWR302/SWD392
-            (await context.ExamQuestions.AnyAsync(eq => eq.CourseId == courseId)).Should().BeFalse();
+            // 16 ExamQuestions chuẩn SE (APPROVED, BANK_READY, đủ 4 bộ đề cho 4 Slot) + 1 Khung đề thi thật chuẩn 2 Phần · 4 Slot · 10.00 đ
+            var officialBankQs = await context.ExamQuestions.AsNoTracking()
+                .Where(eq => eq.CourseId == courseId && eq.IsActive && !eq.IsDeleted && eq.ApprovalStatus == ApprovalStatus.Approved && eq.BankCurationStatus == BankCurationStatus.BankReady)
+                .ToListAsync();
+            officialBankQs.Should().HaveCount(16);
+
+            var officialStruct = await context.ExamStructures.AsNoTracking()
+                .Include(s => s.Sections)
+                    .ThenInclude(sec => sec.Slots)
+                .AsSplitQuery()
+                .FirstOrDefaultAsync(s => s.CourseId == courseId && s.StructureKind == ExamStructureKind.Official && s.IsActive);
+            officialStruct.Should().NotBeNull();
+            officialStruct!.Sections.Should().HaveCount(2);
+            officialStruct.Sections.SelectMany(sec => sec.Slots).Should().HaveCount(4);
+            officialStruct.Sections.SelectMany(sec => sec.Slots).Sum(sl => sl.MaxPoints).Should().Be(10.00m);
 
             // ExamStructure MF-02 active chuẩn 5Q / 30m / Understand:2, Apply:2, Analyze:1
             var activeStruct = await context.ExamStructures.AsNoTracking()
-                .FirstOrDefaultAsync(s => s.CourseId == courseId && s.IsActive);
+                .FirstOrDefaultAsync(s => s.CourseId == courseId && s.StructureKind == ExamStructureKind.Mock && s.IsActive);
             activeStruct.Should().NotBeNull();
             activeStruct!.TotalQuestions.Should().Be(5);
             activeStruct.DurationMinutes.Should().Be(30);
@@ -967,9 +980,13 @@ public class DevelopmentDataSeederTests
         (await context.Rubrics.AsNoTracking().FirstAsync(r => r.Id == legacyRubricId)).IsActive.Should().BeFalse();
         (await context.ExamStructures.AsNoTracking().FirstAsync(s => s.Id == legacyStructId)).IsActive.Should().BeFalse();
 
-        // New CLO1 is active without collision, and 0 new ExamQuestions are generated
+        // New CLO1 is active without collision, legacy ExamQuestion stays inactive, and 16 official SE bank questions are seeded cleanly
         (await context.CourseClos.AnyAsync(c => c.CourseId == courseId && c.CloCode == "CLO1" && c.IsActive)).Should().BeTrue();
-        (await context.ExamQuestions.AnyAsync(q => q.CourseId == courseId && q.IsActive)).Should().BeFalse();
+        var activeExamQuestions = await context.ExamQuestions.AsNoTracking()
+            .Where(q => q.CourseId == courseId && q.IsActive)
+            .ToListAsync();
+        activeExamQuestions.Should().HaveCount(16);
+        activeExamQuestions.Should().NotContain(q => q.Id == legacyEqId);
     }
 
     [Fact(DisplayName = "M1-SEED-01: SeedAsync phân giải động PRN231-SET02 theo SetCode và chuẩn hóa AppealHoangId từ PENDING sang ASSIGNED_TO_LECTURER")]
@@ -1071,5 +1088,76 @@ public class DevelopmentDataSeederTests
             .FirstAsync(a => a.Id == DevelopmentDataSeeder.AppealHoangId);
         reconciled.Status.Should().Be(AppealStatus.AssignedToLecturer);
         reconciled.AssignedTo.Should().Be(DevelopmentDataSeeder.Lecturer2UserId);
+    }
+
+    [Fact(DisplayName = "SE-SEED-01: SeedAsync tôn trọng Khung đề SE khi TBM đã nâng cấp phiên bản mới (SWD392 v2, PRN231 v4) không ghi đè hay sinh trùng")]
+    public async Task SeedAsync_PreservesUpgradedSeBlueprints_WithoutDuplicatingOrOverwriting()
+    {
+        await using var context = CreateInMemoryContext();
+        await DevelopmentDataSeeder.SeedAsync(context);
+
+        var swdCourse = await context.Courses.FirstAsync(c => c.Code == "SWD392");
+        var swdV1 = await context.ExamStructures.FirstAsync(s => s.CourseId == swdCourse.Id && s.StructureKind == ExamStructureKind.Official && s.IsActive);
+        swdV1.IsActive = false;
+
+        var swdV2Id = Guid.NewGuid();
+        context.ExamStructures.Add(new ExamStructure
+        {
+            Id = swdV2Id,
+            CourseId = swdCourse.Id,
+            CreatedBy = DevelopmentDataSeeder.DepartmentHeadUserId,
+            Name = "Khung đề SWD392 TBM tự nâng cấp v2",
+            StructureKind = ExamStructureKind.Official,
+            Version = 2,
+            ParentStructureId = swdV1.Id,
+            TotalQuestions = 4,
+            EasyCount = 1,
+            MediumCount = 2,
+            HardCount = 1,
+            BloomDistribution = "{}",
+            DurationMinutes = 25,
+            RequiredSetCount = 5,
+            IsActive = true,
+            CreatedAt = DateTime.UtcNow
+        });
+
+        var prnCourse = await context.Courses.FirstAsync(c => c.Code == "PRN231");
+        var prnV3 = await context.ExamStructures.FirstAsync(s => s.CourseId == prnCourse.Id && s.StructureKind == ExamStructureKind.Official && s.IsActive);
+        prnV3.IsActive = false;
+
+        var prnV4Id = Guid.NewGuid();
+        context.ExamStructures.Add(new ExamStructure
+        {
+            Id = prnV4Id,
+            CourseId = prnCourse.Id,
+            CreatedBy = DevelopmentDataSeeder.DepartmentHeadUserId,
+            Name = "Khung đề PRN231 TBM tự nâng cấp v4",
+            StructureKind = ExamStructureKind.Official,
+            Version = 4,
+            ParentStructureId = prnV3.Id,
+            TotalQuestions = 4,
+            EasyCount = 1,
+            MediumCount = 2,
+            HardCount = 1,
+            BloomDistribution = "{}",
+            DurationMinutes = 25,
+            RequiredSetCount = 6,
+            IsActive = true,
+            CreatedAt = DateTime.UtcNow
+        });
+        await context.SaveChangesAsync();
+
+        // Chạy lại SeedAsync — phải giữ nguyên v2 của SWD392 và v4 của PRN231
+        await DevelopmentDataSeeder.SeedAsync(context);
+
+        var activeSwd = await context.ExamStructures.AsNoTracking()
+            .Where(s => s.CourseId == swdCourse.Id && s.StructureKind == ExamStructureKind.Official && s.IsActive)
+            .ToListAsync();
+        activeSwd.Should().ContainSingle().Which.Id.Should().Be(swdV2Id);
+
+        var activePrn = await context.ExamStructures.AsNoTracking()
+            .Where(s => s.CourseId == prnCourse.Id && s.StructureKind == ExamStructureKind.Official && s.IsActive)
+            .ToListAsync();
+        activePrn.Should().ContainSingle().Which.Id.Should().Be(prnV4Id);
     }
 }

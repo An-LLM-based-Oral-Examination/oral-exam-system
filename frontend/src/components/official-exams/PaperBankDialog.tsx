@@ -310,7 +310,8 @@ export function PaperBankDialog({
       title="Chọn câu từ ngân hàng"
       eyebrow="Ngân hàng câu hỏi chính thức"
       icon={BookOpen}
-      size="2xl"
+      size="6xl"
+      maxHeight="h-[min(92dvh,900px)] max-h-[92dvh]"
       bodyClassName="pb-0 sm:pb-0"
       nested
       busy={busy}
@@ -367,6 +368,9 @@ export function PaperBankDialog({
                 Bắt buộc Audio · tối đa {activeSlot.maxAudioPlays} lượt nghe
               </span>
             )}
+            <span className="w-full text-[11px] font-medium text-[#1E3A5F]">
+              Mẹo: Có thể tích chọn nhiều câu một lúc để điền nhanh cho nhiều vị trí trong bộ đề (đổi bộ lọc Loại câu hỏi sang &ldquo;Tất cả&rdquo; nếu muốn chọn nhiều loại cùng lượt).
+            </span>
           </div>
         )}
       <div
@@ -464,7 +468,7 @@ export function PaperBankDialog({
           description="Thử điều chỉnh bộ lọc hoặc tạo câu hỏi mới."
         />
       ) : (
-        <div className="divide-y divide-[#CBD8E6]">
+        <div className="space-y-2.5 pb-3">
           {visible.map((q) => {
             const why = reason(q)
             const checked = selected.some((s) => s.id === q.id)
@@ -472,8 +476,12 @@ export function PaperBankDialog({
               <label
                 key={q.id}
                 className={cn(
-                  'flex min-w-0 items-start gap-3 py-4',
-                  why ? 'cursor-not-allowed opacity-45' : 'cursor-pointer',
+                  'flex min-w-0 items-start gap-3 rounded-xl border px-4 py-3.5 transition-colors',
+                  why
+                    ? 'cursor-not-allowed border-[#DDE8F2] bg-[#F8FBFD] opacity-55'
+                    : checked
+                      ? 'cursor-pointer border-[#1C4D8D] bg-[#EAF3FC] ring-1 ring-[#9EB7D2]'
+                      : 'cursor-pointer border-[#CBD8E6] bg-white hover:border-[#4988C4] hover:bg-[#F4F9FD]',
                 )}
               >
                 <input

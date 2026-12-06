@@ -66,6 +66,7 @@ public static partial class DevelopmentDataSeeder
         CancellationToken cancellationToken = default)
     {
         await EnsureSeClassesLecturersAndShiftsAsync(context, classJoinPasswordProtector, cancellationToken);
+        await EnsureSeBlueprintsAndOfficialExamBankAsync(context, cancellationToken);
     }
 
     private static async Task EnsureSeClassesLecturersAndShiftsAsync(
