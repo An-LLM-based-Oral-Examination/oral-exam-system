@@ -328,21 +328,19 @@ describe('MF-04 Redesign v3 — 4-Role Web SPA Contract Verification', () => {
     const saveButton = screen.getByRole('button', { name: /Lưu Khung đề thi thật/i })
     expect(saveButton).not.toBeDisabled()
 
-    // Change first slot maxPoints from 4 to 5 -> sum becomes 11.00 -> button disabled
+    // Change first slot maxPoints from 4 to 5 -> sum becomes 11.00 -> clicking Save shows inline red validation and blocks submit
     const pointInputs = screen.getAllByLabelText(/Trọng số điểm/i)
     fireEvent.change(pointInputs[0], { target: { value: '5' } })
     expect(screen.getByText(/Tổng trọng số: 11\.00 \/ 10\.00 đ/)).toBeInTheDocument()
-    expect(saveButton).toBeDisabled()
-
-    // Restoring 10.00 points is not enough: legacy sections must be converted to one slot.
-    fireEvent.change(pointInputs[1], { target: { value: '5' } })
-    expect(saveButton).not.toBeDisabled()
+    expect(pointInputs[0]).toHaveAttribute('aria-invalid', 'true')
     fireEvent.click(saveButton)
-    expect(await screen.findByRole('alert')).toHaveTextContent(/Mỗi Phần chỉ được có một vị trí câu hỏi/i)
+    expect(await screen.findByRole('alert')).toHaveTextContent(/10\.00/)
     expect(officialBlueprintService.save).not.toHaveBeenCalled()
 
-    fireEvent.click(screen.getByRole('button', { name: /Xóa vị trí 2 của Phần 1/i }))
-    fireEvent.change(screen.getByLabelText(/Trọng số điểm/i), { target: { value: '10' } })
+    // Restoring 10.00 points across both slots in the same section allows saving multi-slot v2 blueprint directly
+    fireEvent.change(pointInputs[1], { target: { value: '5' } })
+    expect(screen.getByText(/Tổng trọng số: 10\.00 \/ 10\.00 đ/)).toBeInTheDocument()
+    expect(pointInputs[0]).toHaveAttribute('aria-invalid', 'false')
     fireEvent.click(saveButton)
 
     await waitFor(() =>
@@ -353,10 +351,14 @@ describe('MF-04 Redesign v3 — 4-Role Web SPA Contract Verification', () => {
             expect.objectContaining({
               slots: [
                 expect.objectContaining({
+                  maxPoints: 5,
                   inputMode: 'VoiceOnly',
                   transcriptBufferSeconds: null,
                   hasFollowUp: false,
                   maxFollowUpQuestions: 0,
+                }),
+                expect.objectContaining({
+                  maxPoints: 5,
                 }),
               ],
             }),
