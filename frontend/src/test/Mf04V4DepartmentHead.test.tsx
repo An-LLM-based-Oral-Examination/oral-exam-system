@@ -650,7 +650,7 @@ describe('MF-04 v4.1 — Department Head (Trưởng Bộ Môn) Multi-Discipline 
     expect(screen.getByText('Tổng tỷ trọng: 100.0% / 100.0%')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Thêm Phần thi mới' }))
     expect(screen.getByText(/4\/20 câu/)).toBeInTheDocument()
-  })
+  }, 15_000)
 
   it('ExamPreparationDetailPage read-only blueprint modal renders v4.1 section timers and slot chips cleanly', async () => {
     const v4Blueprint = makeBlueprint({

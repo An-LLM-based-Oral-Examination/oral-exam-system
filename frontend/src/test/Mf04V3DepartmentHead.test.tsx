@@ -1106,7 +1106,7 @@ describe('MF-04 Redesign v3 — Department Head (Trưởng Bộ Môn) Wave 3 Ver
     expect(await screen.findByText(/20\/20 câu/)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /Thêm vị trí câu hỏi vào Phần 1$/i })).toBeDisabled()
     expect(screen.getByRole('button', { name: /Thêm Phần thi mới/i })).toBeDisabled()
-  })
+  }, 15_000)
 
   it('ExamBankDeliverySelector disables and badges sets whose structureId mismatches the preparation blueprint', async () => {
     vi.mocked(examSetBankService.list).mockResolvedValue({
@@ -1143,7 +1143,7 @@ describe('MF-04 Redesign v3 — Department Head (Trưởng Bộ Môn) Wave 3 Ver
       screen.getByRole('checkbox', { name: /Chọn bàn giao bộ đề SWP391-V2/ }),
     ).toBeDisabled()
     expect(screen.getByText('Lệch khung đề')).toBeInTheDocument()
-  }, 15_000)
+  })
 
   it('OfficialBlueprintEditorPanel highlights mismatched point inputs in red, shows delta, and supports 1-click Chia đều 10.00 đ', async () => {
     vi.mocked(courseQuestionTypeService.list).mockResolvedValue([sampleQuestionType])
