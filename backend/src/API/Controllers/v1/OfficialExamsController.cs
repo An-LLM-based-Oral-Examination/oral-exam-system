@@ -2019,6 +2019,11 @@ public class OfficialExamsController : ControllerBase
 
         OfficialExamProblemHelper.ApplyExtensions(problem, machineCode, currentDraftVersion);
 
+        if (statusCode == StatusCodes.Status426UpgradeRequired)
+        {
+            problem.Extensions["errorCode"] = "KIOSK_UPGRADE_REQUIRED";
+        }
+
         return StatusCode(statusCode, problem);
     }
 }

@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertTriangle,
   ArrowLeft,
+  Ban,
   Download,
   FileBarChart2,
   LockKeyhole,
@@ -13,6 +14,7 @@ import {
 } from 'lucide-react'
 import { Link, useParams } from 'react-router-dom'
 import { officialExamService } from '@/services/officialExam.service'
+import { proctorService } from '@/services/proctor.service'
 import type {
   AuditEvidenceItem,
   ExamShift,
@@ -43,6 +45,10 @@ import {
   UnsuspendTicketDialog,
   type UnsuspendTicketTarget,
 } from '@/components/examination-officer/UnsuspendTicketDialog'
+import {
+  SuspendTicketDialog,
+  type SuspendTicketTarget,
+} from '@/components/examination-officer/SuspendTicketDialog'
 
 const REVIEWED_TICKET_STATUSES = new Set(['AUDITED', 'PUBLISHED'])
 const INCOMPLETE_TICKET_STATUSES = new Set(['SCHEDULED', 'IN_PROGRESS', 'SUBMITTED'])
@@ -96,6 +102,7 @@ export function ExaminationOfficerGradePublicationPage() {
   const [confirmMarkAbsentOpen, setConfirmMarkAbsentOpen] = useState(false)
   const [reassignTarget, setReassignTarget] = useState<ReassignShiftStaffTarget | null>(null)
   const [unsuspendTarget, setUnsuspendTarget] = useState<UnsuspendTicketTarget | null>(null)
+  const [suspendTarget, setSuspendTarget] = useState<SuspendTicketTarget | null>(null)
   const [certificateHash, setCertificateHash] = useState<string | null>(null)
   const [referenceNowMs, setReferenceNowMs] = useState(() => Date.now())
   const loadEpochRef = useRef(0)
@@ -156,6 +163,7 @@ export function ExaminationOfficerGradePublicationPage() {
         setConfirmMarkAbsentOpen(false)
         setReassignTarget(null)
         setUnsuspendTarget(null)
+        setSuspendTarget(null)
         setShift(null)
         setOverview(null)
         setEvidence([])
@@ -331,6 +339,9 @@ export function ExaminationOfficerGradePublicationPage() {
 
   const canUnsuspendAny =
     !isAlreadyPublished && typeof officialExamService.unsuspendTicket === 'function'
+  const canSuspendAny =
+    !isAlreadyPublished && typeof proctorService.suspendTicket === 'function'
+  const showRowActionColumn = canUnsuspendAny || canSuspendAny
 
   const publishedTimestamp =
     published?.publishedAt ?? overview?.gradesPublishedAt ?? shift?.gradesPublishedAt ?? null
@@ -499,6 +510,18 @@ export function ExaminationOfficerGradePublicationPage() {
                   })
               : undefined
           }
+          onSuspendStudent={
+            canSuspendAny
+              ? (student) =>
+                  setSuspendTarget({
+                    ticketId: student.ticketId,
+                    studentCode: student.studentCode,
+                    fullName: student.fullName,
+                    seatNumber: student.seatNumber,
+                    violationCount: student.violationCount,
+                  })
+              : undefined
+          }
         />
       ) : null}
 
@@ -596,7 +619,7 @@ export function ExaminationOfficerGradePublicationPage() {
                 <th className="px-5 py-3">Khóa điểm</th>
                 <th className="px-5 py-3">Kiểm tra</th>
                 <th className="px-5 py-3">Lý do nghi ngờ</th>
-                {canUnsuspendAny ? <th className="px-5 py-3 text-right">Thao tác</th> : null}
+                {showRowActionColumn ? <th className="px-5 py-3 text-right">Thao tác</th> : null}
               </tr>
             </thead>
             <tbody className="divide-y divide-[#CBD8E6]">
@@ -610,6 +633,9 @@ export function ExaminationOfficerGradePublicationPage() {
                 const displayedFinalScore = item.ticketTotalFinalScore ?? item.finalScore
                 const canUnsuspendRow = Boolean(
                   canUnsuspendAny && isSuspended && !item.isLocked,
+                )
+                const canSuspendRow = Boolean(
+                  canSuspendAny && isAutoLocked && !item.isLocked,
                 )
                 const noteText =
                   item.suspiciousReason ||
@@ -679,7 +705,7 @@ export function ExaminationOfficerGradePublicationPage() {
                     >
                       {noteText || '—'}
                     </td>
-                    {canUnsuspendAny ? (
+                    {showRowActionColumn ? (
                       <td className="px-5 py-3 text-right whitespace-nowrap">
                         {canUnsuspendRow ? (
                           <button
@@ -697,6 +723,21 @@ export function ExaminationOfficerGradePublicationPage() {
                             className="inline-flex items-center gap-1 rounded-lg border border-[#1C4D8D] bg-white px-2.5 py-1 text-xs font-bold text-[#1C4D8D] transition hover:bg-[#E7F3FB]"
                           >
                             <RotateCcw className="size-3.5" /> Gỡ đình chỉ
+                          </button>
+                        ) : canSuspendRow ? (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setSuspendTarget({
+                                ticketId: item.ticketId,
+                                studentCode: item.studentCode,
+                                fullName: item.fullName,
+                                seatNumber: item.seatNumber,
+                              })
+                            }
+                            className="inline-flex items-center gap-1 rounded-lg border border-[#f3c2c8] bg-[#fff4f5] px-2.5 py-1 text-xs font-bold text-[#a43d4b] transition hover:bg-[#fdecec]"
+                          >
+                            <Ban className="size-3.5" /> Đình chỉ thi
                           </button>
                         ) : (
                           <span className="text-xs text-[#7290B0]">—</span>
@@ -765,6 +806,14 @@ export function ExaminationOfficerGradePublicationPage() {
         target={unsuspendTarget}
         onClose={() => setUnsuspendTarget(null)}
         onUnsuspended={() => void load()}
+      />
+
+      <SuspendTicketDialog
+        key={suspendTarget?.ticketId ?? 'suspend-closed'}
+        open={Boolean(suspendTarget)}
+        target={suspendTarget}
+        onClose={() => setSuspendTarget(null)}
+        onSuspended={() => void load()}
       />
     </div>
     </DialogScope>

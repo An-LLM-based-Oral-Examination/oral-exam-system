@@ -562,12 +562,12 @@ public sealed class OfficialExamShiftOperationsWorkflowTests
         reloadedTicket.SlotStates.Single(s => s.SlotOrderInSection == 1).Status.Should().Be(TicketSlotStatus.InProgress);
         reloadedTicket.SlotStates.Single(s => s.SlotOrderInSection == 2).Status.Should().Be(TicketSlotStatus.NotStarted);
 
-        // Suspend again, then advance clock past section deadline -> ReopenForExam MUST fail with CONFLICT
+        // Suspend again, then advance clock past ticket ExamDeadlineUtc (now + 30m) -> ReopenForExam MUST fail with CONFLICT
         await new SuspendExamTicketCommandHandler(context).Handle(
             new SuspendExamTicketCommand(fixture.Officer.Id, ticket.Id, "Đình chỉ lần 2 để kiểm tra hết giờ mở lại.", 4),
             CancellationToken.None);
 
-        var expiredReopen = await new UnsuspendExamTicketCommandHandler(context, new FixedTimeProvider(now.AddMinutes(10)))
+        var expiredReopen = await new UnsuspendExamTicketCommandHandler(context, new FixedTimeProvider(now.AddMinutes(35)))
             .Handle(new UnsuspendExamTicketCommand(fixture.Officer.Id, ticket.Id, "Thử mở lại sau khi hết thời gian làm bài.", ReopenForExam: true), CancellationToken.None);
         expiredReopen.IsSuccess.Should().BeFalse();
         expiredReopen.Error.Should().Contain("Thời gian làm bài của thí sinh đã hết");

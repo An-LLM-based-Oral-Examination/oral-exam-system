@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
 import {
+  Ban,
   ChevronDown,
   ChevronUp,
   ClipboardList,
@@ -38,6 +39,7 @@ export interface ShiftOverviewPanelProps {
   defaultShowStudentTable?: boolean
   onReassignStaff?: () => void
   onUnsuspendStudent?: (student: ShiftOverviewStudent) => void
+  onSuspendStudent?: (student: ShiftOverviewStudent) => void
   onRetry?: () => void
 }
 
@@ -91,6 +93,7 @@ export function ShiftOverviewPanel({
   defaultShowStudentTable = true,
   onReassignStaff,
   onUnsuspendStudent,
+  onSuspendStudent,
   onRetry,
 }: ShiftOverviewPanelProps) {
   const [studentsOpen, setStudentsOpen] = useState(defaultShowStudentTable)
@@ -346,7 +349,9 @@ export function ShiftOverviewPanel({
                     <th className="px-3 py-2.5 text-right">Điểm AI</th>
                     <th className="px-3 py-2.5 text-right">Điểm cuối</th>
                     <th className="px-3 py-2.5">Lý do / Ghi chú</th>
-                    {onUnsuspendStudent ? <th className="px-3 py-2.5 text-right">Thao tác</th> : null}
+                    {onUnsuspendStudent || onSuspendStudent ? (
+                      <th className="px-3 py-2.5 text-right">Thao tác</th>
+                    ) : null}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#E2ECF5] bg-white">
@@ -357,6 +362,17 @@ export function ShiftOverviewPanel({
                         student.isSuspended &&
                         !student.isLocked &&
                         !overview.isGradesPublished,
+                    )
+                    const canSuspend = Boolean(
+                      onSuspendStudent &&
+                        !student.isSuspended &&
+                        !student.isAbsent &&
+                        !student.isLocked &&
+                        !overview.isGradesPublished &&
+                        overview.status.trim().toLowerCase() !== 'cancelled' &&
+                        (student.isViolationLocked ||
+                          (overview.status.trim().toLowerCase() === 'in_progress' &&
+                            student.status.trim().toUpperCase() !== 'PUBLISHED')),
                     )
                     return (
                       <tr key={student.ticketId}>
@@ -408,15 +424,23 @@ export function ShiftOverviewPanel({
                         <td className="max-w-[240px] truncate px-3 py-2.5 text-[#1E3A5F]" title={note}>
                           {note}
                         </td>
-                        {onUnsuspendStudent ? (
+                        {onUnsuspendStudent || onSuspendStudent ? (
                           <td className="px-3 py-2.5 text-right whitespace-nowrap">
                             {canUnsuspend ? (
                               <button
                                 type="button"
-                                onClick={() => onUnsuspendStudent(student)}
+                                onClick={() => onUnsuspendStudent?.(student)}
                                 className="inline-flex items-center gap-1 rounded-lg border border-[#1C4D8D] bg-white px-2.5 py-1 text-[11px] font-bold text-[#1C4D8D] transition hover:bg-[#E7F3FB]"
                               >
                                 <RotateCcw className="size-3" /> Gỡ đình chỉ
+                              </button>
+                            ) : canSuspend ? (
+                              <button
+                                type="button"
+                                onClick={() => onSuspendStudent?.(student)}
+                                className="inline-flex items-center gap-1 rounded-lg border border-[#f3c2c8] bg-[#fff4f5] px-2.5 py-1 text-[11px] font-bold text-[#a43d4b] transition hover:bg-[#fdecec]"
+                              >
+                                <Ban className="size-3" /> Đình chỉ thi
                               </button>
                             ) : (
                               <span className="text-[#7290B0]">—</span>
@@ -429,7 +453,7 @@ export function ShiftOverviewPanel({
                   {filteredStudents.length === 0 ? (
                     <tr>
                       <td
-                        colSpan={onUnsuspendStudent ? 11 : 10}
+                        colSpan={onUnsuspendStudent || onSuspendStudent ? 11 : 10}
                         className="px-4 py-6 text-center font-medium text-[#1E3A5F]"
                       >
                         Không có thí sinh nào trong bộ lọc này.

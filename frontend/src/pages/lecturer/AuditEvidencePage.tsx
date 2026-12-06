@@ -1954,23 +1954,48 @@ export function AuditEvidencePage() {
                       </div>
                     )}
 
-                    {canAudit && (
-                      <ScoreOverrideForm
-                        key={`override-${activeCandidate.ticketId}:${activeSubmissionId ?? ''}:${activeDisplayedScore ?? 'none'}:${reloadKey}`}
-                        initialScore={activeDisplayedScore}
-                        maxPoints={activeMaxPoints}
-                        sectionLabel={
-                          activeSectionTitle
-                            ? formatSectionHeading(activeSectionOrderIndex, activeSectionTitle)
-                            : null
-                        }
-                        questionTypeName={activeQuestionTypeName}
-                        isLocked={activeCandidate.isLocked}
-                        persistenceAvailable
-                        isSaving={isSavingOverride}
-                        onSaveOverride={saveOverride}
-                      />
-                    )}
+                    {canAudit &&
+                      (isSuspendedCandidate(activeCandidate) ? (
+                        <div
+                          role="status"
+                          className="rounded-xl border border-[#f3c2c8] bg-[#fff4f5] px-4 py-3 text-xs font-semibold text-[#a43d4b]"
+                        >
+                          Vé thi này đang bị Cán bộ Khảo thí đình chỉ (0.00đ). Giảng viên không thể ghi đè điểm trực tiếp — nếu cần chấm lại, Cán bộ Khảo thí phải thực hiện Gỡ đình chỉ trước.
+                        </div>
+                      ) : isAbsentOverrideReason(activeCandidate.overrideReason) ? (
+                        <div
+                          role="status"
+                          className="rounded-xl border border-[#CBD8E6] bg-[#F4F7FA] px-4 py-3 text-xs font-semibold text-[#1E3A5F]"
+                        >
+                          Vé thi này đã được chốt vắng thi (0.00đ). Không thể ghi đè điểm trực tiếp trên phiếu vắng.
+                        </div>
+                      ) : activeCandidate.status.trim().toUpperCase() === 'LOCKED' &&
+                        !activeCandidate.isLocked &&
+                        Boolean(activeShift) &&
+                        !shiftEnded ? (
+                        <div
+                          role="status"
+                          className="rounded-xl border border-[#f3d19a] bg-[#fff8ed] px-4 py-3 text-xs font-semibold text-[#8a5511]"
+                        >
+                          Ca thi đang diễn ra và vé đang bị Kiosk tự khóa do vi phạm. Vui lòng để Cán bộ Khảo thí mở khóa thiết bị hoặc đình chỉ thi trước khi hậu kiểm.
+                        </div>
+                      ) : (
+                        <ScoreOverrideForm
+                          key={`override-${activeCandidate.ticketId}:${activeSubmissionId ?? ''}:${activeDisplayedScore ?? 'none'}:${reloadKey}`}
+                          initialScore={activeDisplayedScore}
+                          maxPoints={activeMaxPoints}
+                          sectionLabel={
+                            activeSectionTitle
+                              ? formatSectionHeading(activeSectionOrderIndex, activeSectionTitle)
+                              : null
+                          }
+                          questionTypeName={activeQuestionTypeName}
+                          isLocked={activeCandidate.isLocked}
+                          persistenceAvailable
+                          isSaving={isSavingOverride}
+                          onSaveOverride={saveOverride}
+                        />
+                      ))}
                     {canAudit && (
                       <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#9EB7D2] bg-white p-4">
                         <p className="text-xs font-medium text-[#1E3A5F]">

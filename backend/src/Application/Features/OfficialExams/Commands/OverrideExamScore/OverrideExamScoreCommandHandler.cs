@@ -124,6 +124,32 @@ public sealed class OverrideExamScoreCommandHandler
                 "LOCKED: Điểm thi đã được công bố và khóa một chiều (One-Way Lock). Mọi chỉnh sửa điểm sau công bố phải thực hiện qua luồng phúc khảo.");
         }
 
+        if (OfficialExamTicketScoreHelper.IsSuspended(ticket))
+        {
+            return Result<OverrideExamScoreResponseDto>.Failure(
+                "CONFLICT: Vé thi đang ở trạng thái bị Cán bộ Khảo thí đình chỉ ([SUSPENDED]). Giảng viên không được ghi đè điểm; Khảo thí phải gỡ đình chỉ trước nếu cần chấm lại.");
+        }
+
+        if (OfficialExamTicketScoreHelper.IsAbsent(ticket))
+        {
+            return Result<OverrideExamScoreResponseDto>.Failure(
+                "CONFLICT: Vé thi đã được chốt vắng thi ([ABSENT]). Không thể ghi đè điểm trực tiếp trên phiếu vắng.");
+        }
+
+        if (OfficialExamTicketScoreHelper.IsViolationLocked(ticket))
+        {
+            var shift = await _context.RealExamSessionShifts
+                .AsNoTracking()
+                .FirstOrDefaultAsync(s => s.Id == ticket.ShiftId, cancellationToken);
+            if (shift is not null
+                && ExamShiftWindow.IsOpenStatus(shift.Status)
+                && ExamShiftWindow.ContainsWithSubmissionGrace(shift, DateTime.UtcNow))
+            {
+                return Result<OverrideExamScoreResponseDto>.Failure(
+                    "CONFLICT: Ca thi đang diễn ra và vé thi đang bị Kiosk tự khóa do vi phạm. Vui lòng để Cán bộ Khảo thí mở khóa thiết bị hoặc đình chỉ thi trước khi hậu kiểm.");
+            }
+        }
+
         if (string.Equals(ticket.Status, ExamTicketStatus.Scheduled, StringComparison.OrdinalIgnoreCase)
             || string.Equals(ticket.Status, ExamTicketStatus.InProgress, StringComparison.OrdinalIgnoreCase))
         {

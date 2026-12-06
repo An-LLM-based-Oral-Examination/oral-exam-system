@@ -162,8 +162,13 @@ public sealed class UnsuspendExamTicketCommandHandler(
             ticket.DeviceId = null;
             ticket.DeviceLockedAt = null;
             ticket.DeviceSessionTokenHash = null;
+            ticket.DeviceUnlockCount += 1;
             ticket.LastDeviceUnlockedBy = request.ActorUserId;
             ticket.LastDeviceUnlockedAt = OfficialExamAntiCheatHelper.ResolveUnlockTimestampUtc(now, latestAntiCheatOccurredAt);
+
+            // Đưa lại vào hàng đợi chấm AI mọi câu đã nộp trước khi đình chỉ nhưng chưa có AiScore
+            // (tránh kẹt pending vĩnh viễn khi GradingJob cũ đã bị đóng lúc Suspend).
+            requeuedGradingJobs = RequeueUnscoredGradingJobs(context, nonDraftSubmissions, now);
         }
         else
         {
@@ -179,34 +184,7 @@ public sealed class UnsuspendExamTicketCommandHandler(
             else
             {
                 ticket.Status = ExamTicketStatus.Submitted;
-                foreach (var submission in nonDraftSubmissions.Where(s => !OfficialExamTicketScoreHelper.IsValidScore(s.AiScore)))
-                {
-                    if (submission.GradingJob is null)
-                    {
-                        context.GradingJobs.Add(new GradingJob
-                        {
-                            Id = Guid.NewGuid(),
-                            SubmissionId = submission.Id,
-                            Status = "pending",
-                            AttemptCount = 0,
-                            NextAttemptAt = now,
-                            CreatedAt = now,
-                            UpdatedAt = now
-                        });
-                    }
-                    else
-                    {
-                        submission.GradingJob.Status = "pending";
-                        submission.GradingJob.AttemptCount = 0;
-                        submission.GradingJob.NextAttemptAt = now;
-                        submission.GradingJob.LockedUntil = null;
-                        submission.GradingJob.LastError = null;
-                        submission.GradingJob.CompletedAt = null;
-                        submission.GradingJob.UpdatedAt = now;
-                    }
-
-                    requeuedGradingJobs++;
-                }
+                requeuedGradingJobs = RequeueUnscoredGradingJobs(context, nonDraftSubmissions, now);
             }
         }
 
@@ -254,6 +232,44 @@ public sealed class UnsuspendExamTicketCommandHandler(
             message));
     }
 
+    private static int RequeueUnscoredGradingJobs(
+        IApplicationDbContext context,
+        IReadOnlyList<ExamQuestionSubmission> nonDraftSubmissions,
+        DateTime now)
+    {
+        var requeuedCount = 0;
+        foreach (var submission in nonDraftSubmissions.Where(s => !OfficialExamTicketScoreHelper.IsValidScore(s.AiScore)))
+        {
+            if (submission.GradingJob is null)
+            {
+                context.GradingJobs.Add(new GradingJob
+                {
+                    Id = Guid.NewGuid(),
+                    SubmissionId = submission.Id,
+                    Status = "pending",
+                    AttemptCount = 0,
+                    NextAttemptAt = now,
+                    CreatedAt = now,
+                    UpdatedAt = now
+                });
+            }
+            else
+            {
+                submission.GradingJob.Status = "pending";
+                submission.GradingJob.AttemptCount = 0;
+                submission.GradingJob.NextAttemptAt = now;
+                submission.GradingJob.LockedUntil = null;
+                submission.GradingJob.LastError = null;
+                submission.GradingJob.CompletedAt = null;
+                submission.GradingJob.UpdatedAt = now;
+            }
+
+            requeuedCount++;
+        }
+
+        return requeuedCount;
+    }
+
     private static string? ValidateReopenClocks(StudentExamTicket ticket, DateTime now)
     {
         var lockedSections = ticket.SectionStates
@@ -270,14 +286,14 @@ public sealed class UnsuspendExamTicketCommandHandler(
                 && s.DeadlineUtc.HasValue
                 && TicketSectionClockHelper.AsUtc(s.DeadlineUtc.Value) > now);
 
-            if (!hasResumableStartedSection)
+            var examStillHasTime = !ticket.ExamDeadlineUtc.HasValue
+                || TicketSectionClockHelper.AsUtc(ticket.ExamDeadlineUtc.Value) > now;
+            var hasUnstartedSubsequentSection = lockedSections.Any(s =>
+                !s.StartedAt.HasValue && !s.DeadlineUtc.HasValue);
+
+            if (!hasResumableStartedSection && !(hasUnstartedSubsequentSection && examStillHasTime))
             {
-                var hasAnyStartedLockedSection = lockedSections.Any(s => s.StartedAt.HasValue);
-                if (hasAnyStartedLockedSection
-                    || (ticket.ExamDeadlineUtc.HasValue && TicketSectionClockHelper.AsUtc(ticket.ExamDeadlineUtc.Value) <= now))
-                {
-                    return "CONFLICT: Thời gian làm bài của thí sinh đã hết, hãy chọn chế độ khôi phục để chấm lại.";
-                }
+                return "CONFLICT: Thời gian làm bài của thí sinh đã hết, hãy chọn chế độ khôi phục để chấm lại.";
             }
 
             return null;
@@ -337,6 +353,17 @@ public sealed class UnsuspendExamTicketCommandHandler(
         }
         else if (sectionToResume is null)
         {
+            foreach (var expired in lockedSections.Where(s =>
+                s.StartedAt.HasValue
+                && s.DeadlineUtc.HasValue
+                && TicketSectionClockHelper.AsUtc(s.DeadlineUtc.Value) <= now))
+            {
+                expired.Status = TicketSectionStatus.TimedOut;
+                expired.CompletedAt = TicketSectionClockHelper.AsUtc(expired.DeadlineUtc!.Value);
+                expired.CompletionReason = SectionCompletionReason.SectionTimeout;
+                expired.UnusedSecondsCarriedOut = 0;
+            }
+
             foreach (var unstarted in lockedSections.Where(s => !s.StartedAt.HasValue && !s.DeadlineUtc.HasValue))
             {
                 unstarted.Status = TicketSectionStatus.NotStarted;

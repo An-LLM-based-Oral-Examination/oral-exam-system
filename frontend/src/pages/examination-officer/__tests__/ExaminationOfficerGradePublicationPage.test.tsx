@@ -3,7 +3,14 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ExaminationOfficerGradePublicationPage } from '../ExaminationOfficerGradePublicationPage'
 import { officialExamService } from '@/services/officialExam.service'
+import { proctorService } from '@/services/proctor.service'
 import type { AuditEvidenceItem, ExamShift } from '@/types/officialExam.types'
+
+vi.mock('@/services/proctor.service', () => ({
+  proctorService: {
+    suspendTicket: vi.fn(),
+  },
+}))
 
 vi.mock('@/services/officialExam.service', () => ({
   officialExamService: {
@@ -26,6 +33,7 @@ const getShiftOverview = vi.mocked(officialExamService.getShiftOverview)
 const publishGrades = vi.mocked(officialExamService.publishGrades)
 const markAbsentTickets = vi.mocked(officialExamService.markAbsentTickets)
 const unsuspendTicket = vi.mocked(officialExamService.unsuspendTicket)
+const suspendTicket = vi.mocked(proctorService.suspendTicket)
 
 const baseShift: ExamShift = {
   id: 'shift-grade-1',
@@ -322,6 +330,57 @@ describe('ExaminationOfficerGradePublicationPage', () => {
         reason:
           'Đã xác minh lại biên bản giám thị, sự cố do hệ điều hành bật thông báo ngoài ý muốn.',
         reopenForExam: false,
+      }),
+    )
+  })
+
+  it('allows EO to suspend a Kiosk auto-locked ticket after shift completion directly on GradePublicationPage', async () => {
+    suspendTicket.mockResolvedValue({
+      ticketId: 'ticket-autolock-1',
+      shiftId: 'shift-grade-1',
+      studentId: 'sv-1',
+      studentCode: 'SE170099',
+      fullName: 'Pham Van D',
+      seatNumber: 9,
+      ipAddress: null,
+      status: 'AUDITED',
+      isSuspended: true,
+      suspensionReason: '[SUSPENDED] Xác nhận vi phạm chuyển cửa sổ sau khi đóng ca thi.',
+      updatedAt: '2026-11-20T10:00:00.000Z',
+    })
+    getAuditEvidence.mockResolvedValue([
+      {
+        ...auditedItem,
+        ticketId: 'ticket-autolock-1',
+        studentCode: 'SE170099',
+        fullName: 'Pham Van D',
+        seatNumber: 9,
+        status: 'LOCKED',
+        aiScore: null,
+        finalScore: null,
+        isLocked: false,
+        overrideReason: null,
+      },
+    ])
+
+    renderGradePage()
+
+    expect(await screen.findByText('Kiosk tự khóa')).toBeInTheDocument()
+    const suspendBtn = screen.getByRole('button', { name: /Đình chỉ thi/i })
+    fireEvent.click(suspendBtn)
+
+    const dialog = await screen.findByRole('dialog')
+    fireEvent.change(dialog.querySelector('textarea') as HTMLTextAreaElement, {
+      target: {
+        value: 'Xác nhận vi phạm chuyển cửa sổ sau khi đóng ca thi.',
+      },
+    })
+    fireEvent.click(screen.getByRole('button', { name: /Xác nhận đình chỉ/i }))
+
+    await waitFor(() =>
+      expect(suspendTicket).toHaveBeenCalledWith('ticket-autolock-1', {
+        reason: 'Xác nhận vi phạm chuyển cửa sổ sau khi đóng ca thi.',
+        blurViolationCount: 0,
       }),
     )
   })
