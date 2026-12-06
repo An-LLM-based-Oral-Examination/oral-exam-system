@@ -478,11 +478,11 @@ export function ExamPaperAuthoringDialog({
         busy={blocked}
         onClose={close}
         beforeBody={
-          <div className="shrink-0 border-b border-[#CBD8E6] bg-[#F8FBFD] px-4 py-2.5 sm:px-6">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1.5">
+          <div className="min-w-0 shrink-0 border-b border-[#CBD8E6] bg-[#F8FBFD] px-4 py-2.5 sm:px-6">
+            <div className="flex min-w-0 flex-col gap-2.5 lg:flex-row lg:items-center lg:justify-between lg:gap-3">
+              <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5 lg:flex-1">
                 <div className="flex min-w-0 items-center gap-1.5 text-xs">
-                  <span className="font-medium text-[#4A6788]">Mã đề:</span>
+                  <span className="shrink-0 font-medium text-[#4A6788]">Mã đề:</span>
                   <span
                     aria-label="Mã bộ đề nội bộ"
                     className="truncate font-semibold text-[#0F2854] tabular-nums"
@@ -515,25 +515,25 @@ export function ExamPaperAuthoringDialog({
               <div
                 role="group"
                 aria-label="Thêm câu hỏi vào đề"
-                className="inline-flex max-w-full shrink-0 items-stretch rounded-2xl border border-[#1C4D8D] bg-[#1C4D8D] shadow-sm"
+                className="inline-flex max-w-full min-w-0 items-stretch rounded-2xl border border-[#1C4D8D] bg-[#1C4D8D] shadow-sm"
               >
                 <button
                   type="button"
                   className={cn(
                     ds.primaryButton,
-                    'relative min-h-9 min-w-0 rounded-none rounded-l-2xl border border-transparent px-3 py-1.5 text-xs shadow-none hover:z-10 hover:translate-y-0 hover:scale-[1.02] hover:border-[#0F2854] hover:bg-[#1C4D8D] hover:shadow-[0_2px_6px_rgba(15,40,84,0.2)] sm:px-3.5 sm:text-sm',
+                    'relative min-h-9 min-w-0 rounded-none rounded-l-2xl border border-transparent px-2.5 py-1.5 text-xs shadow-none hover:z-10 hover:translate-y-0 hover:scale-[1.02] hover:border-[#0F2854] hover:bg-[#1C4D8D] hover:shadow-[0_2px_6px_rgba(15,40,84,0.2)] sm:px-3.5 sm:text-sm',
                   )}
                   disabled={blocked || !slots.length}
                   onClick={() => setBank(true)}
                 >
-                  <BookOpen className="size-4" />
+                  <BookOpen className="size-4 shrink-0" />
                   Ngân hàng câu hỏi
                 </button>
                 <button
                   type="button"
                   className={cn(
                     ds.primaryButton,
-                    'relative min-h-9 min-w-0 rounded-none rounded-r-2xl border border-transparent border-l-white/30 px-3 py-1.5 text-xs shadow-none hover:z-10 hover:translate-y-0 hover:scale-[1.02] hover:border-[#0F2854] hover:bg-[#1C4D8D] hover:shadow-[0_2px_6px_rgba(15,40,84,0.2)] sm:px-3.5 sm:text-sm',
+                    'relative min-h-9 min-w-0 rounded-none rounded-r-2xl border border-transparent border-l-white/30 px-2.5 py-1.5 text-xs shadow-none hover:z-10 hover:translate-y-0 hover:scale-[1.02] hover:border-[#0F2854] hover:bg-[#1C4D8D] hover:shadow-[0_2px_6px_rgba(15,40,84,0.2)] sm:px-3.5 sm:text-sm',
                   )}
                   disabled={blocked || !aiEligibleRemaining.length || !activeClos.length}
                   title={aiDisabledReason}
@@ -547,7 +547,7 @@ export function ExamPaperAuthoringDialog({
                     setAiError('')
                   }}
                 >
-                  <Sparkles className="size-4" />
+                  <Sparkles className="size-4 shrink-0" />
                   Tạo bằng AI ({aiEligibleRemaining.length})
                 </button>
               </div>
@@ -640,7 +640,7 @@ export function ExamPaperAuthoringDialog({
             </p>
           </section>
         )}
-        <div className="grid min-h-0 flex-1 grid-cols-1 md:grid-cols-[288px_minmax(0,1fr)] lg:grid-cols-[312px_minmax(0,1fr)]">
+        <div className="grid min-h-0 min-w-0 flex-1 grid-cols-1 md:grid-cols-[288px_minmax(0,1fr)] lg:grid-cols-[312px_minmax(0,1fr)]">
           <nav
             role="tablist"
             aria-label="Các câu đang soạn"
@@ -734,14 +734,14 @@ export function ExamPaperAuthoringDialog({
                       }
                     }}
                     className={cn(
-                      'w-full shrink-0 rounded-xl border p-3 text-left transition-all focus-visible:outline-2 focus-visible:outline-[#1C4D8D]',
+                      'w-full max-w-full min-w-0 shrink-0 overflow-hidden rounded-xl border p-3 text-left transition-all focus-visible:outline-2 focus-visible:outline-[#1C4D8D]',
                       active
                         ? 'border-[#1C4D8D] border-l-4 border-l-[#1C4D8D] bg-white shadow-[0_2px_10px_rgba(28,77,141,0.14)] ring-1 ring-[#1C4D8D]/20'
                         : 'border-[#CBD8E6] bg-white/85 hover:border-[#7CA7CF] hover:bg-white',
                     )}
                   >
-                    <span className="flex items-center justify-between gap-2">
-                      <span className="flex items-center gap-1.5">
+                    <span className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+                      <span className="flex min-w-0 items-center gap-1.5">
                         <strong className="text-sm font-bold text-[#0F2854]">Câu {i + 1}</strong>
                         {typeof s.maxPoints === 'number' && (
                           <span className="rounded-md bg-[#E7F3FB] px-1.5 py-0.5 text-[11px] font-bold text-[#1C4D8D] tabular-nums">
@@ -760,13 +760,13 @@ export function ExamPaperAuthoringDialog({
                       </span>
                     </span>
                     {s.questionTypeName && (
-                      <span className="mt-1.5 block truncate text-[11px] font-semibold text-[#1C4D8D]">
+                      <span className="mt-1.5 block max-w-full truncate text-[11px] font-semibold text-[#1C4D8D]">
                         {s.questionTypeName}
                       </span>
                     )}
                     <span
                       className={cn(
-                        'mt-0.5 block truncate text-xs',
+                        'mt-0.5 block max-w-full truncate text-xs',
                         s.question.title ? 'font-medium text-[#0F2854]' : 'italic text-[#5D7591]',
                       )}
                     >
