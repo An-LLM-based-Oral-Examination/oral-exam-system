@@ -126,6 +126,7 @@ export function ExaminationOfficerExamManagementPage() {
   const [candidateSessionId, setCandidateSessionId] = useState<string | null>(null)
   const lecturerRequestVersion = useRef(0)
   const offeringsEpochRef = useRef(0)
+  const loadingOfferingsSemesterIdRef = useRef<string | null>(null)
   const pageEpochRef = useRef(0)
   const initialSemesterParamRef = useRef(searchParams.get('semester')?.trim() ?? '')
   const hasInitializedSemesterFilterRef = useRef(false)
@@ -300,11 +301,13 @@ export function ExaminationOfficerExamManagementPage() {
   const loadOfferings = useCallback(async (semesterId: string) => {
     const epoch = ++offeringsEpochRef.current
     if (!semesterId) {
+      loadingOfferingsSemesterIdRef.current = null
       setOfferings([])
       setEligibleCourses([])
       setIsLoadingOfferings(false)
       return
     }
+    loadingOfferingsSemesterIdRef.current = semesterId
     setIsLoadingOfferings(true)
     setOfferingsError('')
     try {
@@ -346,6 +349,7 @@ export function ExaminationOfficerExamManagementPage() {
       )
     } finally {
       if (epoch === offeringsEpochRef.current) {
+        loadingOfferingsSemesterIdRef.current = null
         setIsLoadingOfferings(false)
       }
     }
@@ -509,6 +513,7 @@ export function ExaminationOfficerExamManagementPage() {
       window.clearTimeout(timer)
       pageEpochRef.current += 1
       offeringsEpochRef.current += 1
+      loadingOfferingsSemesterIdRef.current = null
       candidatePreviewEpochRef.current += 1
     }
   }, [loadPage])
@@ -595,7 +600,11 @@ export function ExaminationOfficerExamManagementPage() {
       semesterFilter !== 'ALL'
         ? semesterFilter
         : (pickCurrentSemester(semesters)?.id ?? semesters[0]?.id ?? '')
-    if (preferredSemesterId && preferredSemesterId !== shiftForm.semesterId) {
+    if (
+      preferredSemesterId &&
+      preferredSemesterId !== shiftForm.semesterId &&
+      loadingOfferingsSemesterIdRef.current !== preferredSemesterId
+    ) {
       void handleSemesterChange(preferredSemesterId)
     }
     setIsCreateShiftOpen(true)
