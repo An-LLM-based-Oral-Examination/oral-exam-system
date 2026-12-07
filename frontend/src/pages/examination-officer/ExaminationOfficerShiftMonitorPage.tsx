@@ -569,6 +569,20 @@ export function ExaminationOfficerShiftMonitorPage() {
                   })
               : undefined
           }
+          onSuspendStudent={
+            canSuspendTickets &&
+            !overview.isGradesPublished &&
+            (normalizedShiftStatus === 'in_progress' || normalizedShiftStatus === 'completed')
+              ? (student) =>
+                  setSuspendTarget({
+                    ticketId: student.ticketId,
+                    studentCode: student.studentCode,
+                    fullName: student.fullName,
+                    seatNumber: student.seatNumber,
+                    violationCount: student.violationCount,
+                  })
+              : undefined
+          }
         />
       ) : null}
 
@@ -644,7 +658,9 @@ export function ExaminationOfficerShiftMonitorPage() {
                 !NON_UNLOCKABLE_TICKET_STATUSES.has(statusUpper),
             )
             const canSuspend = Boolean(
-              isShiftActive &&
+              (isShiftActive ||
+                (normalizedShiftStatus === 'completed' && statusUpper === 'LOCKED')) &&
+                !overview?.isGradesPublished &&
                 canSuspendTickets &&
                 seat.ticketId &&
                 !seat.isSuspended &&

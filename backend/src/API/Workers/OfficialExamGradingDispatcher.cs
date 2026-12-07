@@ -14,12 +14,13 @@ namespace OralExamination.API.Workers;
 public sealed class OfficialExamGradingDispatcher : BackgroundService
 {
     private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(1);
-    internal static readonly TimeSpan LeaseDuration = TimeSpan.FromMinutes(15);
+    internal static readonly TimeSpan LeaseDuration = TimeSpan.FromMinutes(5);
     private const int BatchSize = 50;
 
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly IOfficialExamGradingQueue _queue;
     private readonly ILogger<OfficialExamGradingDispatcher> _logger;
+    private readonly int _maxInMemoryBuffer;
 
     private sealed class ClaimedGradingJobRow
     {
@@ -31,11 +32,20 @@ public sealed class OfficialExamGradingDispatcher : BackgroundService
     public OfficialExamGradingDispatcher(
         IServiceScopeFactory scopeFactory,
         IOfficialExamGradingQueue queue,
-        ILogger<OfficialExamGradingDispatcher> logger)
+        ILogger<OfficialExamGradingDispatcher> logger,
+        IConfiguration? configuration = null)
     {
         _scopeFactory = scopeFactory;
         _queue = queue;
         _logger = logger;
+
+        var configuredConcurrency = configuration?["OfficialExamGradingQueue:MaxDegreeOfParallelism"]
+            ?? configuration?["GradingQueue:MaxDegreeOfParallelism"]
+            ?? Environment.GetEnvironmentVariable("OFFICIAL_EXAM_GRADING_MAX_DEGREE_OF_PARALLELISM")
+            ?? Environment.GetEnvironmentVariable("GRADING_QUEUE_MAX_DEGREE_OF_PARALLELISM");
+        _maxInMemoryBuffer = int.TryParse(configuredConcurrency, out var parsedConcurrency)
+            ? Math.Min(BatchSize, Math.Max(1, Math.Clamp(parsedConcurrency, 1, 32) * 2))
+            : BatchSize;
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -68,13 +78,19 @@ public sealed class OfficialExamGradingDispatcher : BackgroundService
 
     internal async Task DispatchBatchAsync(CancellationToken cancellationToken)
     {
+        var claimLimit = Math.Max(0, _maxInMemoryBuffer - _queue.Count);
+        if (claimLimit == 0)
+        {
+            return;
+        }
+
         using var scope = _scopeFactory.CreateScope();
         var context = scope.ServiceProvider.GetRequiredService<OralExamDbContext>();
         var now = DateTime.UtcNow;
 
         if (context.Database.IsNpgsql())
         {
-            var claimedBatch = await ClaimBatchPostgresAsync(context, now, now.Add(LeaseDuration), cancellationToken);
+            var claimedBatch = await ClaimBatchPostgresAsync(context, now, now.Add(LeaseDuration), claimLimit, cancellationToken);
             foreach (var task in claimedBatch)
             {
                 await _queue.EnqueueAsync(task, cancellationToken);
@@ -90,7 +106,7 @@ public sealed class OfficialExamGradingDispatcher : BackgroundService
                 (job.LockedUntil == null || job.LockedUntil <= now))
             .OrderBy(job => job.CreatedAt)
             .Select(job => new { job.Id, job.SubmissionId, job.AttemptCount })
-            .Take(BatchSize)
+            .Take(claimLimit)
             .ToListAsync(cancellationToken);
 
         foreach (var candidate in candidates)
@@ -149,6 +165,7 @@ public sealed class OfficialExamGradingDispatcher : BackgroundService
         OralExamDbContext context,
         DateTime nowUtc,
         DateTime lockedUntilUtc,
+        int claimLimit,
         CancellationToken cancellationToken)
     {
         var rows = await context.Database
@@ -160,7 +177,7 @@ public sealed class OfficialExamGradingDispatcher : BackgroundService
                       AND (next_attempt_at IS NULL OR next_attempt_at <= {nowUtc})
                       AND (locked_until IS NULL OR locked_until <= {nowUtc})
                     ORDER BY created_at
-                    LIMIT {BatchSize}
+                    LIMIT {claimLimit}
                     FOR UPDATE SKIP LOCKED
                 )
                 UPDATE grading_jobs AS g
