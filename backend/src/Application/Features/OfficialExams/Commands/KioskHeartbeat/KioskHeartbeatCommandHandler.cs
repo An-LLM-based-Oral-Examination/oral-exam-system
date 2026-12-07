@@ -10,6 +10,7 @@ using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
 using OralExamination.Application.Features.OfficialExams;
 using OralExamination.Application.Features.OfficialExams.Common;
+using OralExamination.Application.Features.OfficialExams.KioskEnvironmentPolicy;
 using OralExamination.Domain.Entities;
 using OralExamination.Domain.Enums;
 
@@ -252,7 +253,20 @@ public sealed class KioskHeartbeatCommandHandler(
             || examExpired
             || !ExamShiftWindow.IsOpenStatus(currentShiftStatus);
 
-        var notice = BuildNotice(isLocked, shouldTerminateExam, request.DisplayCount, request.IsFullscreen, request.AudioLevelDb);
+        var multipleDisplayValue = await context.SystemConfigs
+            .AsNoTracking()
+            .Where(config => config.Key == KioskEnvironmentPolicyKeys.ForShift(ticket.ShiftId))
+            .Select(config => config.Value)
+            .SingleOrDefaultAsync(cancellationToken);
+        var allowMultipleDisplays = KioskEnvironmentPolicyKeys.Parse(multipleDisplayValue);
+
+        var notice = BuildNotice(
+            isLocked,
+            shouldTerminateExam,
+            request.DisplayCount,
+            request.IsFullscreen,
+            request.AudioLevelDb,
+            allowMultipleDisplays);
 
         return Result<KioskHeartbeatResponse>.Success(new KioskHeartbeatResponse(
             TicketId: ticket.Id,
@@ -274,7 +288,8 @@ public sealed class KioskHeartbeatCommandHandler(
             ActiveSlotId: activeSlot?.SlotId,
             ActiveSlotDeadlineUtc: activeSlot?.DeadlineUtc,
             ActiveSlotRemainingSeconds: activeSlotRemainingSeconds,
-            SlotStates: slotStateDtos));
+            SlotStates: slotStateDtos,
+            AllowMultipleDisplays: allowMultipleDisplays));
     }
 
     private static string? BuildNotice(
@@ -282,7 +297,8 @@ public sealed class KioskHeartbeatCommandHandler(
         bool shouldTerminateExam,
         int? displayCount,
         bool? isFullscreen,
-        int? audioLevelDb)
+        int? audioLevelDb,
+        bool allowMultipleDisplays)
     {
         var notices = new List<string>();
 
@@ -295,7 +311,7 @@ public sealed class KioskHeartbeatCommandHandler(
             notices.Add("Ca thi đã kết thúc hoặc bài thi đã hoàn tất. Kiosk cần dừng phiên làm bài.");
         }
 
-        if (displayCount is > 1)
+        if (!allowMultipleDisplays && displayCount is > 1)
         {
             notices.Add(
                 $"Phát hiện {displayCount.Value} màn hình đang kết nối (MULTI_MONITOR). Vui lòng ngắt màn hình phụ và gửi sự kiện MULTI_MONITOR idempotent.");

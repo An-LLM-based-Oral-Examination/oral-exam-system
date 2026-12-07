@@ -1685,6 +1685,34 @@ export const officialExamService = {
     return normalizeShift(unwrapPayload(response.data))
   },
 
+  async getKioskEnvironmentPolicy(
+    shiftId: string,
+  ): Promise<{ shiftId: string; allowMultipleDisplays: boolean }> {
+    const response = await apiClient.get<unknown>(
+      `/official-exams/shifts/${encodeURIComponent(shiftId)}/kiosk-environment-policy`,
+    )
+    const record = requireRecord(unwrapPayload(response.data), 'Chính sách môi trường thi không hợp lệ.')
+    return {
+      shiftId: requiredString(record, 'shiftId', 'Chính sách môi trường thi thiếu shiftId.'),
+      allowMultipleDisplays: readBoolean(record, 'allowMultipleDisplays') ?? false,
+    }
+  },
+
+  async updateKioskEnvironmentPolicy(
+    shiftId: string,
+    allowMultipleDisplays: boolean,
+  ): Promise<{ shiftId: string; allowMultipleDisplays: boolean }> {
+    const response = await apiClient.put<unknown>(
+      `/official-exams/shifts/${encodeURIComponent(shiftId)}/kiosk-environment-policy`,
+      { allowMultipleDisplays },
+    )
+    const record = requireRecord(unwrapPayload(response.data), 'Chính sách môi trường thi không hợp lệ.')
+    return {
+      shiftId: requiredString(record, 'shiftId', 'Chính sách môi trường thi thiếu shiftId.'),
+      allowMultipleDisplays: readBoolean(record, 'allowMultipleDisplays') ?? false,
+    }
+  },
+
   async configureFollowUp(
     sessionId: string,
     payload: ConfigureOfficialExamFollowUpRequest,

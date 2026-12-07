@@ -54,6 +54,7 @@ using OralExamination.Application.Features.OfficialExams.Queries.GetOfficialExam
 using OralExamination.Application.Features.OfficialExams.Queries.GetOfficialExamTicketState;
 using OralExamination.Application.Features.OfficialExams.Queries.GetSemesterEligibleExamCourses;
 using OralExamination.Application.Features.OfficialExams.Queries.GetSessionCandidates;
+using OralExamination.Application.Features.OfficialExams.KioskEnvironmentPolicy;
 using OralExamination.Domain.Enums;
 
 namespace API.Controllers.v1;
@@ -61,6 +62,11 @@ namespace API.Controllers.v1;
 public sealed class IssueKioskEmergencyExitChallengeRequest
 {
     public string? Reason { get; set; }
+}
+
+public sealed class UpdateKioskEnvironmentPolicyRequest
+{
+    public bool AllowMultipleDisplays { get; set; }
 }
 
 /// <summary>
@@ -89,6 +95,35 @@ public class OfficialExamsController : ControllerBase
 
     private Guid GetCurrentUserId() => GetActorId() ?? Guid.Empty;
     private Guid GetAuthenticatedUserId() => GetCurrentUserId();
+
+    [HttpGet("shifts/{shiftId:guid}/kiosk-environment-policy")]
+    [Authorize(Roles = "student,proctor,examination_officer")]
+    [ProducesResponseType(typeof(KioskEnvironmentPolicyResponse), StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetKioskEnvironmentPolicy(
+        Guid shiftId,
+        CancellationToken cancellationToken = default)
+    {
+        var result = await _sender.Send(new GetKioskEnvironmentPolicyQuery(shiftId), cancellationToken);
+        return result.IsSuccess ? Ok(result.Value) : OfficialExamProblem(result.Error);
+    }
+
+    [HttpPut("shifts/{shiftId:guid}/kiosk-environment-policy")]
+    [Authorize(Roles = "examination_officer")]
+    [ProducesResponseType(typeof(KioskEnvironmentPolicyResponse), StatusCodes.Status200OK)]
+    public async Task<IActionResult> UpdateKioskEnvironmentPolicy(
+        Guid shiftId,
+        [FromBody] UpdateKioskEnvironmentPolicyRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        var result = await _sender.Send(
+            new UpdateKioskEnvironmentPolicyCommand(
+                GetCurrentUserId(),
+                shiftId,
+                request.AllowMultipleDisplays,
+                ResolveRemoteIpAddress()),
+            cancellationToken);
+        return result.IsSuccess ? Ok(result.Value) : OfficialExamProblem(result.Error);
+    }
 
     /// <summary>
     /// Lấy danh sách kỳ thi thật (OfficialExamSession). Hỗ trợ lọc theo môn học, học kỳ, đợt FE/RE và trạng thái.
