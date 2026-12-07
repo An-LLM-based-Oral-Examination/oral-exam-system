@@ -76,7 +76,8 @@ public sealed record OfficialExamNextFollowUpResponse(
     Guid ParentSubmissionId,
     Guid QuestionId,
     string? FollowUpPrompt,
-    Guid? QuestionItemId = null);
+    Guid? QuestionItemId = null,
+    bool IsProcessing = false);
 
 public sealed record OfficialExamSubmissionStatusResponse(
     Guid TicketId,

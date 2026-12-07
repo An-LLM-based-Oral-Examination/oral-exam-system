@@ -478,7 +478,8 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
                         ParentSubmissionId: submission.Id,
                         QuestionId: submission.ExamQuestionId,
                         FollowUpPrompt: null,
-                        QuestionItemId: submission.QuestionItemId));
+                        QuestionItemId: submission.QuestionItemId,
+                        IsProcessing: true));
                 }
             }
         }
