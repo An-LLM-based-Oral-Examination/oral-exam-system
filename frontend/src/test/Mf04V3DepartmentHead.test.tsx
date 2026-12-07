@@ -647,8 +647,8 @@ describe('MF-04 Redesign v3 — Department Head (Trưởng Bộ Môn) Wave 3 Ver
     expect(screen.queryByText('MAU-SWP391')).toBeNull()
     expect(screen.queryByRole('checkbox', { name: /MAU-SWP391/ })).toBeNull()
 
-    // Select set-1 -> count becomes 1
-    fireEvent.click(set1Checkbox)
+    // Eligible set-1 is auto-preselected on mount -> count is already 1
+    expect(set1Checkbox).toBeChecked()
     expect(screen.getByRole('button', { name: 'Bàn giao 1 bộ đề đã chọn' })).not.toBeDisabled()
 
     // Click refresh -> set-1 is now locked in current semester -> selectedIds auto-pruned to 0
@@ -1143,6 +1143,73 @@ describe('MF-04 Redesign v3 — Department Head (Trưởng Bộ Môn) Wave 3 Ver
       screen.getByRole('checkbox', { name: /Chọn bàn giao bộ đề SWP391-V2/ }),
     ).toBeDisabled()
     expect(screen.getByText('Lệch khung đề')).toBeInTheDocument()
+  })
+
+  it('ExamBankDeliverySelector defaults onlyMatchingStructure=true, auto-selects up to remainingNeeded preferring fresh sets, and supports quick buttons + filter reset', async () => {
+    vi.mocked(examSetBankService.list)
+      .mockResolvedValueOnce({
+        items: [],
+        totalCount: 0,
+        pageNumber: 1,
+        pageSize: 12,
+        totalPages: 1,
+      })
+      .mockResolvedValueOnce({
+        items: [
+          makeBankItem('set-reused', {
+            setCode: 'SWP391-REUSED',
+            pastUsageCount: 2,
+            pastSemesterCodes: ['SP26', 'SU26'],
+          }),
+          makeBankItem('set-fresh-1', { setCode: 'SWP391-FRESH-1', pastUsageCount: 0 }),
+          makeBankItem('set-fresh-2', { setCode: 'SWP391-FRESH-2', pastUsageCount: 0 }),
+        ],
+        totalCount: 3,
+        pageNumber: 1,
+        pageSize: 12,
+        totalPages: 1,
+      })
+
+    render(
+      <ExamBankDeliverySelector
+        preparation={makePreparation({ examStructureId: 'bp-v1', requiredSetCount: 2, handedOverSetCount: 0 })}
+        onClose={vi.fn()}
+        onDelivered={vi.fn()}
+      />,
+    )
+
+    // Default filter sends structureId and offers 1-click reset when empty
+    expect(
+      await screen.findByRole('button', { name: 'Tắt lọc khung đề để xem toàn bộ kho' }),
+    ).toBeInTheDocument()
+    expect(examSetBankService.list).toHaveBeenNthCalledWith(
+      1,
+      'course-1',
+      expect.objectContaining({ structureId: 'bp-v1' }),
+      expect.any(AbortSignal),
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Tắt lọc khung đề để xem toàn bộ kho' }))
+
+    // Auto-selects the 2 fresh sets over the reused set
+    const fresh1 = await screen.findByRole('checkbox', { name: /SWP391-FRESH-1/ })
+    const fresh2 = screen.getByRole('checkbox', { name: /SWP391-FRESH-2/ })
+    const reused = screen.getByRole('checkbox', { name: /SWP391-REUSED/ })
+    expect(fresh1).toBeChecked()
+    expect(fresh2).toBeChecked()
+    expect(reused).not.toBeChecked()
+    expect(screen.getByRole('button', { name: 'Bàn giao 2 bộ đề đã chọn' })).toBeEnabled()
+
+    // Bỏ chọn clears all -> Chọn đủ 2 đề re-selects the 2 fresh sets
+    fireEvent.click(screen.getByRole('button', { name: 'Bỏ chọn' }))
+    expect(fresh1).not.toBeChecked()
+    expect(fresh2).not.toBeChecked()
+    expect(screen.getByRole('button', { name: 'Bàn giao 0 bộ đề đã chọn' })).toBeDisabled()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Chọn đủ 2 đề' }))
+    expect(fresh1).toBeChecked()
+    expect(fresh2).toBeChecked()
+    expect(reused).not.toBeChecked()
   })
 
   it('OfficialBlueprintEditorPanel highlights mismatched point inputs in red, shows delta, and supports 1-click Chia đều 10.00 đ', async () => {

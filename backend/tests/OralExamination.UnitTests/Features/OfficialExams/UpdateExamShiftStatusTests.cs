@@ -318,8 +318,8 @@ public class UpdateExamShiftStatusTests
             ShiftId = shift.Id,
             StudentId = student.Id,
             SeatNumber = 1,
-            Status = ExamTicketStatus.Audited,
-            IsLocked = false
+            Status = ExamTicketStatus.Locked,
+            IsLocked = true
         };
         context.StudentExamTickets.Add(ticket);
 

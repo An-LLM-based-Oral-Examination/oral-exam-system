@@ -30,6 +30,7 @@ import { cn } from '@/lib/utils'
 import { EmptyState } from '@/components/common/EmptyState'
 import { FieldError } from '@/components/common/formField'
 import { fieldInvalidClass, fieldLabelClass } from '@/components/common/formFieldClasses'
+import { StatusTabs } from '@/components/common/StatusTabs'
 import { WaveformPlayer } from '@/components/audio/WaveformPlayer'
 import { QuestionImage } from '@/components/question/QuestionImage'
 import { AppealRegradeEvidenceDrawer } from '@/components/appeals/AppealRegradeEvidenceDrawer'
@@ -49,6 +50,15 @@ import { userMessage } from '@/lib/userMessage'
 
 const MAX_APPEALS_PER_LECTURER = 24
 
+type AppealFilterValue =
+  | 'ACTION_REQUIRED'
+  | ''
+  | 'SUBMITTED_TO_EXAM_OFFICE'
+  | 'ASSIGNED_TO_LECTURER'
+  | 'REGRADED_BY_LECTURER'
+  | 'APPROVED'
+  | 'REJECTED'
+
 const APPEAL_STATUS_OPTIONS = [
   { value: '', label: 'Tất cả trạng thái' },
   { value: 'SUBMITTED_TO_EXAM_OFFICE', label: 'Chờ Khảo thí phân công' },
@@ -57,6 +67,52 @@ const APPEAL_STATUS_OPTIONS = [
   { value: 'APPROVED', label: 'Đã chấp thuận' },
   { value: 'REJECTED', label: 'Đã từ chối' },
 ] as const
+
+function isAppealActionRequired(
+  appeal: Appeal,
+  canManageAppeals: boolean,
+  isInstructor: boolean,
+  currentUserId?: string,
+): boolean {
+  const normalized = appeal.status.toUpperCase()
+  if (canManageAppeals) {
+    return normalized === 'REGRADED_BY_LECTURER' || normalized === 'SUBMITTED_TO_EXAM_OFFICE'
+  }
+  if (isInstructor) {
+    return (
+      normalized === 'ASSIGNED_TO_LECTURER' &&
+      (!currentUserId || !appeal.assignedTo || appeal.assignedTo === currentUserId)
+    )
+  }
+  return false
+}
+
+function matchesAppealFilter(
+  appeal: Appeal,
+  filterValue: AppealFilterValue,
+  canManageAppeals: boolean,
+  isInstructor: boolean,
+  currentUserId?: string,
+): boolean {
+  if (!filterValue) return true
+  if (filterValue === 'ACTION_REQUIRED') {
+    return isAppealActionRequired(appeal, canManageAppeals, isInstructor, currentUserId)
+  }
+  return appeal.status.toUpperCase() === filterValue
+}
+
+function sortActionableAppeals(items: Appeal[], canManageAppeals: boolean): Appeal[] {
+  if (!canManageAppeals) return items
+  return [...items].sort((left, right) => {
+    const rank = (status: string) =>
+      status.toUpperCase() === 'REGRADED_BY_LECTURER'
+        ? 0
+        : status.toUpperCase() === 'SUBMITTED_TO_EXAM_OFFICE'
+          ? 1
+          : 2
+    return rank(left.status) - rank(right.status)
+  })
+}
 
 function getAppealStatusLabel(status: string): string {
   switch (status.toUpperCase()) {
@@ -206,6 +262,7 @@ function AppealManagementPageContent({
   onNavigateToAppeal,
 }: AppealManagementContentProps) {
   const { user } = useAuth()
+  const currentUserId = user?.id
   const normalizedRole = canonicalRole(user?.role)
   const canView = Boolean(normalizedRole && appealManagementRoles.includes(normalizedRole))
   const canManageAppeals = normalizedRole === 'ExaminationOfficer'
@@ -214,7 +271,9 @@ function AppealManagementPageContent({
   const [appeals, setAppeals] = useState<Appeal[]>([])
   const [selected, setSelected] = useState<Appeal | null>(null)
   const selectedRef = useRef<Appeal | null>(null)
-  const [statusFilter, setStatusFilter] = useState('')
+  const [statusFilter, setStatusFilter] = useState<AppealFilterValue>('ACTION_REQUIRED')
+  const statusFilterRef = useRef<AppealFilterValue>('ACTION_REQUIRED')
+  const hasManualFilterRef = useRef(false)
   const [searchQuery, setSearchQuery] = useState('')
 
   const [lecturerId, setLecturerId] = useState('')
@@ -320,8 +379,7 @@ function AppealManagementPageContent({
     setLoading(true)
     setError('')
     try {
-      const params = statusFilter ? { status: statusFilter } : {}
-      const result = await appealsService.list(params)
+      const result = await appealsService.list({})
       if (epoch !== loadEpochRef.current) return
       const list = Array.isArray(result) ? result : []
 
@@ -344,13 +402,47 @@ function AppealManagementPageContent({
           : list
 
       setAppeals(mergedList)
+
+      const actionableCount = mergedList.filter((item) =>
+        isAppealActionRequired(item, canManageAppeals, isInstructor, currentUserId),
+      ).length
+      let effectiveFilter = statusFilterRef.current
+      if (
+        matchedRouteAppeal &&
+        effectiveFilter === 'ACTION_REQUIRED' &&
+        !isAppealActionRequired(matchedRouteAppeal, canManageAppeals, isInstructor, currentUserId)
+      ) {
+        effectiveFilter = ''
+        statusFilterRef.current = ''
+        setStatusFilter('')
+      } else if (
+        !hasManualFilterRef.current &&
+        effectiveFilter === 'ACTION_REQUIRED' &&
+        actionableCount === 0 &&
+        mergedList.length > 0
+      ) {
+        effectiveFilter = ''
+        statusFilterRef.current = ''
+        setStatusFilter('')
+      }
+
+      const visibleMatches = mergedList.filter((item) =>
+        matchesAppealFilter(item, effectiveFilter, canManageAppeals, isInstructor, currentUserId),
+      )
+      const prioritizedVisible =
+        effectiveFilter === 'ACTION_REQUIRED'
+          ? sortActionableAppeals(visibleMatches, canManageAppeals)
+          : visibleMatches
+
       const previousSelected = selectedRef.current
       const previousSelectedId = previousSelected?.id ?? null
       const nextSelected =
         matchedRouteAppeal ??
         (previousSelectedId
-          ? (mergedList.find((item) => item.id === previousSelectedId) ?? mergedList[0] ?? null)
-          : (mergedList[0] ?? null))
+          ? (prioritizedVisible.find((item) => item.id === previousSelectedId) ??
+            prioritizedVisible[0] ??
+            null)
+          : (prioritizedVisible[0] ?? null))
 
       if ((nextSelected?.id ?? null) !== previousSelectedId) {
         applySelectedAppeal(nextSelected, false)
@@ -391,7 +483,7 @@ function AppealManagementPageContent({
         setLoading(false)
       }
     }
-  }, [applySelectedAppeal, canManageAppeals, canView, routeAppealId, statusFilter])
+  }, [applySelectedAppeal, canManageAppeals, canView, currentUserId, isInstructor, routeAppealId])
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -504,9 +596,96 @@ function AppealManagementPageContent({
     return () => window.clearTimeout(timer)
   }, [selected, selectedProposalItem])
 
+  const handleFilterChange = useCallback(
+    (nextFilter: AppealFilterValue) => {
+      hasManualFilterRef.current = true
+      statusFilterRef.current = nextFilter
+      setStatusFilter(nextFilter)
+      const visible = appeals.filter((item) =>
+        matchesAppealFilter(item, nextFilter, canManageAppeals, isInstructor, currentUserId),
+      )
+      const ordered =
+        nextFilter === 'ACTION_REQUIRED' ? sortActionableAppeals(visible, canManageAppeals) : visible
+      const currentSelected = selectedRef.current
+      if (!currentSelected || !ordered.some((item) => item.id === currentSelected.id)) {
+        applySelectedAppeal(ordered[0] ?? null, false)
+      }
+    },
+    [appeals, applySelectedAppeal, canManageAppeals, currentUserId, isInstructor],
+  )
+
+  const appealTabOptions = useMemo(() => {
+    const countOf = (filterValue: AppealFilterValue) =>
+      appeals.filter((item) =>
+        matchesAppealFilter(item, filterValue, canManageAppeals, isInstructor, currentUserId),
+      ).length
+
+    if (canManageAppeals) {
+      return [
+        {
+          value: 'ACTION_REQUIRED' as const,
+          label: 'Cần xử lý',
+          count: countOf('ACTION_REQUIRED'),
+          dotClass: 'bg-[#d99a10]',
+        },
+        {
+          value: 'REGRADED_BY_LECTURER' as const,
+          label: 'Chờ duyệt',
+          count: countOf('REGRADED_BY_LECTURER'),
+          dotClass: 'bg-[#1C4D8D]',
+        },
+        {
+          value: 'SUBMITTED_TO_EXAM_OFFICE' as const,
+          label: 'Chờ phân công',
+          count: countOf('SUBMITTED_TO_EXAM_OFFICE'),
+          dotClass: 'bg-[#d99a10]',
+        },
+        {
+          value: 'ASSIGNED_TO_LECTURER' as const,
+          label: 'Đã giao GV',
+          count: countOf('ASSIGNED_TO_LECTURER'),
+          dotClass: 'bg-[#4988C4]',
+        },
+        {
+          value: '' as const,
+          label: 'Tất cả',
+          count: appeals.length,
+          dotClass: 'bg-[#1E3A5F]',
+        },
+      ]
+    }
+    return [
+      {
+        value: 'ACTION_REQUIRED' as const,
+        label: 'Cần xử lý',
+        count: countOf('ACTION_REQUIRED'),
+        dotClass: 'bg-[#d99a10]',
+      },
+      {
+        value: 'REGRADED_BY_LECTURER' as const,
+        label: 'Đã chấm lại',
+        count: countOf('REGRADED_BY_LECTURER'),
+        dotClass: 'bg-[#16836a]',
+      },
+      {
+        value: '' as const,
+        label: 'Tất cả',
+        count: appeals.length,
+        dotClass: 'bg-[#1E3A5F]',
+      },
+    ]
+  }, [appeals, canManageAppeals, currentUserId, isInstructor])
+
   const filteredAppeals = useMemo(() => {
     const normalizedSearch = searchQuery.trim().toLowerCase()
-    return appeals.filter((appeal) => {
+    const statusMatched = appeals.filter((appeal) =>
+      matchesAppealFilter(appeal, statusFilter, canManageAppeals, isInstructor, currentUserId),
+    )
+    const ordered =
+      statusFilter === 'ACTION_REQUIRED'
+        ? sortActionableAppeals(statusMatched, canManageAppeals)
+        : statusMatched
+    return ordered.filter((appeal) => {
       if (!normalizedSearch) return true
       return [
         appeal.studentCode,
@@ -520,7 +699,7 @@ function AppealManagementPageContent({
         .toLowerCase()
         .includes(normalizedSearch)
     })
-  }, [appeals, searchQuery])
+  }, [appeals, canManageAppeals, currentUserId, isInstructor, searchQuery, statusFilter])
 
   const resolvedProposalAssignments = useMemo(() => {
     if (!proposal) return []
@@ -951,6 +1130,14 @@ function AppealManagementPageContent({
               </button>
             }
           />
+          <div className="border-b border-[#CBD8E6] bg-white px-3 pt-2.5">
+            <StatusTabs
+              label="Nhóm trạng thái đơn phúc khảo"
+              value={statusFilter}
+              options={appealTabOptions}
+              onChange={(nextValue) => handleFilterChange(nextValue)}
+            />
+          </div>
           <div className="grid gap-2 border-b border-[#CBD8E6] bg-[#F8FBFD] p-3">
             <label className="relative block">
               <span className="sr-only">Tìm kiếm đơn phúc khảo</span>
@@ -971,8 +1158,8 @@ function AppealManagementPageContent({
               <select
                 aria-label="Lọc trạng thái đơn phúc khảo"
                 className={ds.field}
-                value={statusFilter}
-                onChange={(event) => setStatusFilter(event.target.value)}
+                value={statusFilter === 'ACTION_REQUIRED' ? '' : statusFilter}
+                onChange={(event) => handleFilterChange(event.target.value as AppealFilterValue)}
               >
                 {APPEAL_STATUS_OPTIONS.map((option) => (
                   <option key={option.value || 'ALL'} value={option.value}>

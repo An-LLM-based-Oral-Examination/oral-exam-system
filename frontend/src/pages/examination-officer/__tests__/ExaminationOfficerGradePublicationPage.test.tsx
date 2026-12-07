@@ -3,13 +3,25 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ExaminationOfficerGradePublicationPage } from '../ExaminationOfficerGradePublicationPage'
 import { officialExamService } from '@/services/officialExam.service'
+import { proctorService } from '@/services/proctor.service'
 import type { AuditEvidenceItem, ExamShift } from '@/types/officialExam.types'
+
+vi.mock('@/services/proctor.service', () => ({
+  proctorService: {
+    suspendTicket: vi.fn(),
+  },
+}))
 
 vi.mock('@/services/officialExam.service', () => ({
   officialExamService: {
     getAuditEvidence: vi.fn(),
     getShifts: vi.fn(),
+    getShiftOverview: vi.fn(),
     publishGrades: vi.fn(),
+    markAbsentTickets: vi.fn(),
+    unsuspendTicket: vi.fn(),
+    reassignShiftStaff: vi.fn(),
+    getShiftStaff: vi.fn(),
     exportShiftExcel: vi.fn(),
     exportShiftPdf: vi.fn(),
   },
@@ -17,7 +29,11 @@ vi.mock('@/services/officialExam.service', () => ({
 
 const getAuditEvidence = vi.mocked(officialExamService.getAuditEvidence)
 const getShifts = vi.mocked(officialExamService.getShifts)
+const getShiftOverview = vi.mocked(officialExamService.getShiftOverview)
 const publishGrades = vi.mocked(officialExamService.publishGrades)
+const markAbsentTickets = vi.mocked(officialExamService.markAbsentTickets)
+const unsuspendTicket = vi.mocked(officialExamService.unsuspendTicket)
+const suspendTicket = vi.mocked(proctorService.suspendTicket)
 
 const baseShift: ExamShift = {
   id: 'shift-grade-1',
@@ -50,7 +66,7 @@ const auditedItem: AuditEvidenceItem = {
   suspiciousReason: null,
   cotTrace: 'Solid',
   finalScore: 8.0,
-  isLocked: false,
+  isLocked: true,
 }
 
 function renderGradePage() {
@@ -70,12 +86,33 @@ describe('ExaminationOfficerGradePublicationPage', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     getShifts.mockResolvedValue([baseShift])
+    getShiftOverview.mockResolvedValue(null as never)
     getAuditEvidence.mockResolvedValue([auditedItem])
     publishGrades.mockResolvedValue({
       shiftId: 'shift-grade-1',
       totalPublished: 1,
       publishedAt: '2026-11-20T12:00:00.000Z',
       message: 'Đã công bố điểm toàn ca.',
+    })
+    markAbsentTickets.mockResolvedValue({
+      shiftId: 'shift-grade-1',
+      markedCount: 1,
+      markedStudentCodes: ['SE170002'],
+      updatedAt: '2026-11-20T12:00:00.000Z',
+      message: 'Đã chốt vắng thi (0đ) cho 1 thí sinh.',
+    })
+    unsuspendTicket.mockResolvedValue({
+      ticketId: 'ticket-susp-1',
+      shiftId: 'shift-grade-1',
+      studentCode: 'SE170003',
+      fullName: 'Le Van C',
+      seatNumber: 3,
+      previousStatus: 'LOCKED',
+      newStatus: 'AI_GRADED',
+      reopenedForExam: false,
+      requeuedGradingJobs: 1,
+      updatedAt: '2026-11-20T12:05:00.000Z',
+      message: 'Đã gỡ đình chỉ và khôi phục bài nộp để chấm lại.',
     })
   })
 
@@ -121,7 +158,13 @@ describe('ExaminationOfficerGradePublicationPage', () => {
 
   it('blocks publish when an unresolved suspicious submission has not been audited yet', async () => {
     getAuditEvidence.mockResolvedValue([
-      { ...auditedItem, status: 'AI_GRADED', isSuspicious: true, suspiciousReason: 'Confidence < 0.7' },
+      {
+        ...auditedItem,
+        status: 'AI_GRADED',
+        isLocked: false,
+        isSuspicious: true,
+        suspiciousReason: 'Confidence < 0.7',
+      },
     ])
 
     renderGradePage()
@@ -208,5 +251,137 @@ describe('ExaminationOfficerGradePublicationPage', () => {
     ).toBeInTheDocument()
     expect(screen.getByText(/Còn 1 bài thi chưa hoàn tất chấm AI\./)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Công bố điểm' })).toBeDisabled()
+  })
+
+  it('blocks publish when tickets are not yet finalized by examiner (isLocked=false) and shows chốt điểm progress', async () => {
+    getAuditEvidence.mockResolvedValue([
+      { ...auditedItem, ticketId: 'ticket-1', isLocked: true },
+      {
+        ...auditedItem,
+        ticketId: 'ticket-2',
+        studentCode: 'SE170002',
+        fullName: 'Tran Thi B',
+        seatNumber: 2,
+        status: 'AI_GRADED',
+        isLocked: false,
+      },
+    ])
+
+    renderGradePage()
+
+    expect(await screen.findByText('Đã chốt điểm: 1/2 thí sinh')).toBeInTheDocument()
+    expect(
+      screen.getByText(
+        'Cần Giám khảo chốt điểm toàn bộ 2/2 bài (hiện đã chốt 1/2) trước khi công bố điểm.',
+      ),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Công bố điểm' })).toBeDisabled()
+  })
+
+  it('supports one-click mark absent (0đ) and unsuspend dialog on suspended unlocked tickets', async () => {
+    getAuditEvidence.mockResolvedValue([
+      {
+        ...auditedItem,
+        ticketId: 'ticket-abs-1',
+        studentCode: 'SE170002',
+        fullName: 'Tran Thi B',
+        seatNumber: 2,
+        status: 'SCHEDULED',
+        aiScore: null,
+        finalScore: null,
+        isLocked: false,
+      },
+      {
+        ...auditedItem,
+        ticketId: 'ticket-susp-1',
+        studentCode: 'SE170003',
+        fullName: 'Le Van C',
+        seatNumber: 3,
+        status: 'LOCKED',
+        aiScore: 0,
+        finalScore: 0,
+        isLocked: false,
+        overrideReason: '[SUSPENDED - Blur=4] Rời cửa sổ thi nhiều lần',
+      },
+    ])
+
+    renderGradePage()
+
+    expect(await screen.findByText('Đình chỉ (0.00đ)')).toBeInTheDocument()
+    const markAbsentBtn = screen.getByRole('button', {
+      name: /Chốt vắng thi \(0đ\) cho 1 thí sinh/i,
+    })
+    fireEvent.click(markAbsentBtn)
+    expect(await screen.findByRole('alertdialog')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Xác nhận chốt vắng thi' }))
+    await waitFor(() => expect(markAbsentTickets).toHaveBeenCalledWith('shift-grade-1'))
+
+    const unsuspendBtn = await screen.findByRole('button', { name: /Gỡ đình chỉ/i })
+    fireEvent.click(unsuspendBtn)
+    const dialog = await screen.findByRole('dialog')
+    fireEvent.change(dialog.querySelector('textarea') as HTMLTextAreaElement, {
+      target: {
+        value: 'Đã xác minh lại biên bản giám thị, sự cố do hệ điều hành bật thông báo ngoài ý muốn.',
+      },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Xác nhận gỡ đình chỉ' }))
+    await waitFor(() =>
+      expect(unsuspendTicket).toHaveBeenCalledWith('ticket-susp-1', {
+        reason:
+          'Đã xác minh lại biên bản giám thị, sự cố do hệ điều hành bật thông báo ngoài ý muốn.',
+        reopenForExam: false,
+      }),
+    )
+  })
+
+  it('allows EO to suspend a Kiosk auto-locked ticket after shift completion directly on GradePublicationPage', async () => {
+    suspendTicket.mockResolvedValue({
+      ticketId: 'ticket-autolock-1',
+      shiftId: 'shift-grade-1',
+      studentId: 'sv-1',
+      studentCode: 'SE170099',
+      fullName: 'Pham Van D',
+      seatNumber: 9,
+      ipAddress: null,
+      status: 'AUDITED',
+      isSuspended: true,
+      suspensionReason: '[SUSPENDED] Xác nhận vi phạm chuyển cửa sổ sau khi đóng ca thi.',
+      updatedAt: '2026-11-20T10:00:00.000Z',
+    })
+    getAuditEvidence.mockResolvedValue([
+      {
+        ...auditedItem,
+        ticketId: 'ticket-autolock-1',
+        studentCode: 'SE170099',
+        fullName: 'Pham Van D',
+        seatNumber: 9,
+        status: 'LOCKED',
+        aiScore: null,
+        finalScore: null,
+        isLocked: false,
+        overrideReason: null,
+      },
+    ])
+
+    renderGradePage()
+
+    expect(await screen.findByText('Kiosk tự khóa')).toBeInTheDocument()
+    const suspendBtn = screen.getByRole('button', { name: /Đình chỉ thi/i })
+    fireEvent.click(suspendBtn)
+
+    const dialog = await screen.findByRole('dialog')
+    fireEvent.change(dialog.querySelector('textarea') as HTMLTextAreaElement, {
+      target: {
+        value: 'Xác nhận vi phạm chuyển cửa sổ sau khi đóng ca thi.',
+      },
+    })
+    fireEvent.click(screen.getByRole('button', { name: /Xác nhận đình chỉ/i }))
+
+    await waitFor(() =>
+      expect(suspendTicket).toHaveBeenCalledWith('ticket-autolock-1', {
+        reason: 'Xác nhận vi phạm chuyển cửa sổ sau khi đóng ca thi.',
+        blurViolationCount: 0,
+      }),
+    )
   })
 })

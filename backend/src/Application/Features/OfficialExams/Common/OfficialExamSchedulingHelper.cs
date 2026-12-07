@@ -98,6 +98,49 @@ internal static class OfficialExamSchedulingHelper
         return null;
     }
 
+    public static async Task<string?> FindStaffScheduleConflictAsync(
+        IApplicationDbContext context,
+        DateTime startTimeUtc,
+        DateTime endTimeUtc,
+        Guid? proctorUserId,
+        Guid? examinerUserId,
+        Guid? excludeShiftId,
+        CancellationToken cancellationToken)
+    {
+        var overlappingShifts = await context.RealExamSessionShifts
+            .AsNoTracking()
+            .Where(existing =>
+                (!excludeShiftId.HasValue || existing.Id != excludeShiftId.Value) &&
+                existing.Status.ToLower() != ExamShiftWindow.Cancelled &&
+                existing.StartTime < endTimeUtc &&
+                existing.EndTime > startTimeUtc)
+            .Select(existing => new
+            {
+                existing.Id,
+                existing.ShiftName,
+                existing.ProctorUserId,
+                existing.ExaminerUserId
+            })
+            .ToListAsync(cancellationToken);
+
+        foreach (var existing in overlappingShifts)
+        {
+            if (proctorUserId.HasValue &&
+                (existing.ProctorUserId == proctorUserId.Value || existing.ExaminerUserId == proctorUserId.Value))
+            {
+                return $"CONFLICT: Giám thị đã được phân công tại ca thi '{existing.ShiftName}' trong khung giờ trùng lặp.";
+            }
+
+            if (examinerUserId.HasValue &&
+                (existing.ExaminerUserId == examinerUserId.Value || existing.ProctorUserId == examinerUserId.Value))
+            {
+                return $"CONFLICT: Giảng viên chấm thi đã được phân công tại ca thi '{existing.ShiftName}' trong khung giờ trùng lặp.";
+            }
+        }
+
+        return null;
+    }
+
     public static async Task<List<Course>> GetEligibleCoursesForSemesterAsync(
         IApplicationDbContext context,
         Guid semesterId,

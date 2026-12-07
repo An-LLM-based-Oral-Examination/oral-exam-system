@@ -145,8 +145,12 @@ public sealed class PadesPdfSigningAndCertificateLookupTests
     public async Task PadesPdfSigner_ProducesCryptographicallyValidCadesSignature_AndDetectsSingleByteTamper()
     {
         using var context = CreateDbContext();
-        var (officer, _, _, _, shift, _, _, _) = await SeedCompletedShiftAsync(context);
+        var (officer, examiner, _, _, shift, _, _, _) = await SeedCompletedShiftAsync(context);
         using var signer = new PadesPdfDigitalSigner();
+
+        var finalizeResult = await new OralExamination.Application.Features.OfficialExams.Commands.FinalizeShiftGrading.FinalizeShiftGradingCommandHandler(context)
+            .Handle(new OralExamination.Application.Features.OfficialExams.Commands.FinalizeShiftGrading.FinalizeShiftGradingCommand(examiner.Id, shift.Id), CancellationToken.None);
+        finalizeResult.IsSuccess.Should().BeTrue(finalizeResult.Error);
 
         var publishResult = await new PublishGradesCommandHandler(context, signer)
             .Handle(new PublishGradesCommand(shift.Id, officer.Id), CancellationToken.None);
@@ -229,12 +233,16 @@ public sealed class PadesPdfSigningAndCertificateLookupTests
     public async Task PublishGrades_AndApprovedAppeal_PersistAndUpdateHashThumbprintSignedAt_AndO1VerifyDetectsDbTamper()
     {
         await using var context = CreateDbContext(withLockInterceptor: true);
-        var (officer, _, _, student, shift, ticket, sub, _) = await SeedCompletedShiftAsync(context);
+        var (officer, examiner, _, student, shift, ticket, sub, _) = await SeedCompletedShiftAsync(context);
         var appealLecturer = new User { Id = Guid.NewGuid(), Email = "regrader.pki@fpt.edu.vn", FullName = "GV Phúc khảo", Role = UserRole.Lecturer, IsActive = true };
         context.Users.Add(appealLecturer);
         await context.SaveChangesAsync();
 
         using var signer = new PadesPdfDigitalSigner();
+
+        var finalizeResult = await new OralExamination.Application.Features.OfficialExams.Commands.FinalizeShiftGrading.FinalizeShiftGradingCommandHandler(context)
+            .Handle(new OralExamination.Application.Features.OfficialExams.Commands.FinalizeShiftGrading.FinalizeShiftGradingCommand(examiner.Id, shift.Id), CancellationToken.None);
+        finalizeResult.IsSuccess.Should().BeTrue(finalizeResult.Error);
 
         // 1. PublishGrades persists CertificateHash, CertificateThumbprint, CertificateSignedAt
         var publish = await new PublishGradesCommandHandler(context, signer)
@@ -291,7 +299,10 @@ public sealed class PadesPdfSigningAndCertificateLookupTests
 
         // 4. Direct DB tamper (bypassing lock interceptor on separate context or raw SQL simulation) -> live re-hash catches TAMPERED!
         await using var tamperDb = new OralExamDbContext(new DbContextOptionsBuilder<OralExamDbContext>().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
-        var (eo2, _, _, _, shift2, _, _, audit2) = await SeedCompletedShiftAsync(tamperDb);
+        var (eo2, ex2, _, _, shift2, _, _, audit2) = await SeedCompletedShiftAsync(tamperDb);
+        var fin2 = await new OralExamination.Application.Features.OfficialExams.Commands.FinalizeShiftGrading.FinalizeShiftGradingCommandHandler(tamperDb)
+            .Handle(new OralExamination.Application.Features.OfficialExams.Commands.FinalizeShiftGrading.FinalizeShiftGradingCommand(ex2.Id, shift2.Id), CancellationToken.None);
+        fin2.IsSuccess.Should().BeTrue(fin2.Error);
         var pub2 = await new PublishGradesCommandHandler(tamperDb, signer)
             .Handle(new PublishGradesCommand(shift2.Id, eo2.Id), CancellationToken.None);
         pub2.IsSuccess.Should().BeTrue();

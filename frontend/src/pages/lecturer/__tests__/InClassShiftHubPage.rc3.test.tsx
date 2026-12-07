@@ -250,4 +250,46 @@ describe('InClassShiftHubPage (RC-3 New Shift Design)', () => {
     expect(await screen.findByText('Kiểm tra vấn đáp Sprint 2')).toBeInTheDocument()
     expect(screen.queryByText(/Theo CLO \(CLO1, CLO2\)/)).not.toBeInTheDocument()
   })
+
+  it('sorts shifts by business priority ACTIVE -> CLOSED -> SCHEDULED -> FINALIZED and nearest time within same status', async () => {
+    const makeShift = (
+      id: string,
+      title: string,
+      status: InClassShift['status'],
+      startTime: string,
+    ): InClassShift => ({
+      ...existingLegacyShift,
+      id,
+      title,
+      status,
+      startTime,
+      createdAt: startTime,
+    })
+
+    vi.mocked(inClassShiftService.listShifts).mockResolvedValue([
+      makeShift('fin-1', 'Ca Đã Chốt', 'FINALIZED', '2026-12-05T08:00:00Z'),
+      makeShift('sch-later', 'Ca Lên Lịch Muộn', 'SCHEDULED', '2026-12-12T08:00:00Z'),
+      makeShift('closed-old', 'Ca Đóng Cũ', 'CLOSED', '2026-12-03T08:00:00Z'),
+      makeShift('sch-soon', 'Ca Lên Lịch Sớm', 'SCHEDULED', '2026-12-08T08:00:00Z'),
+      makeShift('active-1', 'Ca Đang Mở', 'ACTIVE', '2026-12-06T08:00:00Z'),
+      makeShift('closed-new', 'Ca Đóng Gần Nhất', 'CLOSED', '2026-12-05T14:00:00Z'),
+    ])
+
+    render(
+      <MemoryRouter>
+        <InClassShiftHubPage />
+      </MemoryRouter>,
+    )
+
+    expect(await screen.findByText('Ca Đang Mở')).toBeInTheDocument()
+    const titles = screen.getAllByRole('heading', { level: 3 }).map((node) => node.textContent)
+    expect(titles).toEqual([
+      'Ca Đang Mở',
+      'Ca Đóng Gần Nhất',
+      'Ca Đóng Cũ',
+      'Ca Lên Lịch Sớm',
+      'Ca Lên Lịch Muộn',
+      'Ca Đã Chốt',
+    ])
+  })
 })

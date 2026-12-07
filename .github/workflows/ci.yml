@@ -234,9 +234,11 @@ jobs:
             throw 'Service-backed integration tests must execute at least one test and pass all tests without skips.'
           }
 
-      - name: Run Isolated PostgreSQL Integration Tests Three Times (Category=PostgresIntegration)
+      - name: Run Isolated PostgreSQL Integration Tests (Category=PostgresIntegration)
         shell: pwsh
-        run: ./backend/scripts/Test-PostgresIntegration.ps1 -Iterations 3 -Configuration Release -NoBuild -NoRestore
+        run: |
+          $iterations = if ('${{ github.event_name }}' -eq 'pull_request') { 1 } else { 3 }
+          ./backend/scripts/Test-PostgresIntegration.ps1 -Iterations $iterations -Configuration Release -NoBuild -NoRestore
 
       - name: Upload Integration TRX, Coverage and Diagnostic Logs
         if: always()

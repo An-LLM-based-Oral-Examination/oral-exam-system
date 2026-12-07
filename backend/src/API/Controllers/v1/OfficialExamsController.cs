@@ -23,7 +23,11 @@ using OralExamination.Application.Features.OfficialExams.Commands.CreateOfficial
 using OralExamination.Application.Features.OfficialExams.Commands.DeleteExamTicket;
 using OralExamination.Application.Features.OfficialExams.Commands.UpdateExamTicket;
 using OralExamination.Application.Features.OfficialExams.Commands.DeleteOfficialExamSession;
+using OralExamination.Application.Features.OfficialExams.Commands.FinalizeShiftGrading;
 using OralExamination.Application.Features.OfficialExams.Commands.LockExamTicket;
+using OralExamination.Application.Features.OfficialExams.Commands.MarkAbsentTickets;
+using OralExamination.Application.Features.OfficialExams.Commands.ReassignExamShiftStaff;
+using OralExamination.Application.Features.OfficialExams.Commands.UnsuspendExamTicket;
 using OralExamination.Application.Features.OfficialExams.Commands.UpdateOfficialExamSession;
 using OralExamination.Application.Features.OfficialExams.Commands.OpenExamShift;
 using OralExamination.Application.Features.OfficialExams.Commands.OverrideExamScore;
@@ -54,6 +58,7 @@ using OralExamination.Application.Features.OfficialExams.Queries.GetOfficialExam
 using OralExamination.Application.Features.OfficialExams.Queries.GetOfficialExamTicketState;
 using OralExamination.Application.Features.OfficialExams.Queries.GetSemesterEligibleExamCourses;
 using OralExamination.Application.Features.OfficialExams.Queries.GetSessionCandidates;
+using OralExamination.Application.Features.OfficialExams.Queries.GetShiftOverview;
 using OralExamination.Domain.Enums;
 
 namespace API.Controllers.v1;
@@ -340,7 +345,10 @@ public class OfficialExamsController : ControllerBase
             {
                 PublishGradesErrors.ActorNotFound or PublishGradesErrors.ShiftNotFound => StatusCodes.Status404NotFound,
                 PublishGradesErrors.Forbidden => StatusCodes.Status403Forbidden,
-                PublishGradesErrors.AlreadyPublished or PublishGradesErrors.IncompleteGrades or PublishGradesErrors.ShiftNotEnded => StatusCodes.Status409Conflict,
+                PublishGradesErrors.AlreadyPublished
+                    or PublishGradesErrors.IncompleteGrades
+                    or PublishGradesErrors.ShiftNotEnded
+                    or PublishGradesErrors.GradingNotFinalized => StatusCodes.Status409Conflict,
                 _ => StatusCodes.Status422UnprocessableEntity
             };
 
@@ -926,6 +934,140 @@ public class OfficialExamsController : ControllerBase
             cancellationToken);
 
         return result.IsSuccess ? NoContent() : OfficialExamWorkflowProblem(result.Error);
+    }
+
+    /// <summary>
+    /// Lấy tổng quan toàn diện một ca thi thật (metadata, nhân sự, số liệu trạng thái, danh sách thí sinh, nhật ký gần nhất).
+    /// Ẩn hoàn toàn thông tin điểm và hậu kiểm khi caller là Giám thị (proctor).
+    /// </summary>
+    [HttpGet("shifts/{shiftId:guid}/overview")]
+    [Authorize(Roles = "examination_officer,lecturer,department_head,proctor")]
+    [ProducesResponseType(typeof(ShiftOverviewDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> GetShiftOverview(Guid shiftId, CancellationToken cancellationToken = default)
+    {
+        var actorId = GetActorId();
+        if (actorId is null) return Unauthorized();
+
+        var result = await _sender.Send(
+            new GetShiftOverviewQuery(shiftId, actorId.Value, GetActorRole()),
+            cancellationToken);
+
+        return result.IsSuccess ? Ok(result.Value) : OfficialExamWorkflowProblem(result.Error);
+    }
+
+    /// <summary>
+    /// Cán bộ Khảo thí thay đổi phân công Giám thị và/hoặc Giám khảo trên ca thi (ngoại trừ ca đã hủy hoặc đã công bố điểm).
+    /// </summary>
+    [HttpPut("shifts/{shiftId:guid}/staff")]
+    [Authorize(Roles = "examination_officer")]
+    [ProducesResponseType(typeof(ReassignExamShiftStaffResponseDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status422UnprocessableEntity)]
+    public async Task<IActionResult> ReassignShiftStaff(
+        Guid shiftId,
+        [FromBody] ReassignExamShiftStaffRequest? request,
+        CancellationToken cancellationToken = default)
+    {
+        var actorId = GetActorId();
+        if (actorId is null) return Unauthorized();
+        if (request is null)
+            return OfficialExamWorkflowProblem("BAD_REQUEST: Nội dung yêu cầu phân công lại nhân sự không được để trống.");
+
+        var result = await _sender.Send(
+            new ReassignExamShiftStaffCommand(
+                actorId.Value,
+                GetActorRole(),
+                shiftId,
+                request.ProctorUserId,
+                request.ExaminerUserId,
+                request.Reason),
+            cancellationToken);
+
+        return result.IsSuccess ? Ok(result.Value) : OfficialExamWorkflowProblem(result.Error);
+    }
+
+    /// <summary>
+    /// Chốt vắng thi (0.00 điểm, tiền tố [ABSENT]) cho toàn bộ thí sinh không dự thi sau khi ca thi kết thúc.
+    /// </summary>
+    [HttpPost("shifts/{shiftId:guid}/mark-absent")]
+    [Authorize(Roles = "examination_officer,lecturer,department_head")]
+    [ProducesResponseType(typeof(MarkAbsentTicketsResponseDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> MarkAbsentTickets(
+        Guid shiftId,
+        [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] MarkAbsentTicketsRequest? request = null,
+        CancellationToken cancellationToken = default)
+    {
+        var actorId = GetActorId();
+        if (actorId is null) return Unauthorized();
+
+        var result = await _sender.Send(
+            new MarkAbsentTicketsCommand(actorId.Value, shiftId, request?.Reason),
+            cancellationToken);
+
+        return result.IsSuccess ? Ok(result.Value) : OfficialExamWorkflowProblem(result.Error);
+    }
+
+    /// <summary>
+    /// Giám khảo được phân công ca thi hoặc Trưởng bộ môn phụ trách môn chốt điểm toàn bộ ca thi trước khi Khảo thí công bố.
+    /// </summary>
+    [HttpPost("shifts/{shiftId:guid}/finalize-grading")]
+    [Authorize(Roles = "lecturer,department_head")]
+    [ProducesResponseType(typeof(FinalizeShiftGradingResponseDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> FinalizeShiftGrading(Guid shiftId, CancellationToken cancellationToken = default)
+    {
+        var actorId = GetActorId();
+        if (actorId is null) return Unauthorized();
+
+        var result = await _sender.Send(
+            new FinalizeShiftGradingCommand(actorId.Value, shiftId),
+            cancellationToken);
+
+        return result.IsSuccess ? Ok(result.Value) : OfficialExamWorkflowProblem(result.Error);
+    }
+
+    /// <summary>
+    /// Cán bộ Khảo thí gỡ quyết định đình chỉ vé thi (trước khi chốt khóa một chiều/công bố điểm),
+    /// hỗ trợ mở lại phòng thi hoặc khôi phục để chấm lại.
+    /// </summary>
+    [HttpPost("tickets/{ticketId:guid}/unsuspend")]
+    [Authorize(Roles = "examination_officer")]
+    [ProducesResponseType(typeof(UnsuspendExamTicketResponseDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> UnsuspendTicket(
+        [FromRoute] Guid ticketId,
+        [FromBody] UnsuspendExamTicketRequest? request,
+        CancellationToken cancellationToken = default)
+    {
+        var actorId = GetActorId();
+        if (actorId is null) return Unauthorized();
+        if (request is null)
+            return OfficialExamWorkflowProblem("VALIDATION: Lý do gỡ đình chỉ bắt buộc từ 10 đến 500 ký tự.");
+
+        var result = await _sender.Send(
+            new UnsuspendExamTicketCommand(actorId.Value, ticketId, request.Reason ?? string.Empty, request.ReopenForExam),
+            cancellationToken);
+
+        return result.IsSuccess ? Ok(result.Value) : OfficialExamWorkflowProblem(result.Error);
     }
 
     /// <summary>
@@ -1824,7 +1966,8 @@ public class OfficialExamsController : ControllerBase
                 or OfficialExamErrors.ExamSetStatusInvalid
                 or PublishGradesErrors.AlreadyPublished
                 or PublishGradesErrors.IncompleteGrades
-                or PublishGradesErrors.ShiftNotEnded =>
+                or PublishGradesErrors.ShiftNotEnded
+                or PublishGradesErrors.GradingNotFinalized =>
                 (StatusCodes.Status409Conflict, error),
             _ when error.StartsWith("UNPROCESSABLE:", StringComparison.OrdinalIgnoreCase) =>
                 (StatusCodes.Status422UnprocessableEntity, error["UNPROCESSABLE:".Length..].Trim()),
@@ -1875,6 +2018,11 @@ public class OfficialExamsController : ControllerBase
         };
 
         OfficialExamProblemHelper.ApplyExtensions(problem, machineCode, currentDraftVersion);
+
+        if (statusCode == StatusCodes.Status426UpgradeRequired)
+        {
+            problem.Extensions["errorCode"] = "KIOSK_UPGRADE_REQUIRED";
+        }
 
         return StatusCode(statusCode, problem);
     }

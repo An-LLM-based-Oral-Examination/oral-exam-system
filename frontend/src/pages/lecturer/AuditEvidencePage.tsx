@@ -3,8 +3,10 @@ import { useSearchParams } from 'react-router-dom'
 import {
   AlertCircle,
   BadgeCheck,
+  Ban,
   BookOpen,
   Bot,
+  CheckCheck,
   FileSearch,
   FileText,
   Filter,
@@ -18,6 +20,7 @@ import {
   Sparkles,
   UserRoundCheck,
   UsersRound,
+  UserX,
   Download,
 } from 'lucide-react'
 import { WaveformPlayer } from '@/components/audio/WaveformPlayer'
@@ -49,8 +52,14 @@ import { EmptyState } from '@/components/common/EmptyState'
 import { ConfirmDialog } from '@/design/ConfirmDialog'
 import { SectionHeader } from '@/design/ui'
 import { ds } from '@/design/system'
+import {
+  formatAbsentReason,
+  formatSuspensionReason,
+  isAbsentOverrideReason,
+  isSuspendedOverrideReason,
+} from '@/components/examination-officer/eoFormatters'
 
-type AuditFilter = 'attention' | 'high-confidence' | 'pending' | 'all'
+type AuditFilter = 'attention' | 'ai-graded' | 'suspended' | 'absent' | 'all'
 
 const UNGRADED_LOCK_BLOCK_STATUSES = new Set(['SCHEDULED', 'IN_PROGRESS', 'SUBMITTED'])
 
@@ -64,8 +73,96 @@ const STATUS_META: Record<ExamTicketStatus, { label: string; className: string }
   LOCKED: { label: 'Đã khóa điểm', className: 'bg-[#fff0f1] text-[#a93d48]' },
 }
 
-function isKioskAutoLocked(candidate: Pick<AuditEvidenceItem, 'status' | 'isLocked'>) {
-  return candidate.status.toUpperCase() === 'LOCKED' && !candidate.isLocked
+function isKioskAutoLocked(candidate: Pick<AuditEvidenceItem, 'status' | 'isLocked' | 'overrideReason'>) {
+  return (
+    candidate.status.toUpperCase() === 'LOCKED' &&
+    !candidate.isLocked &&
+    !isSuspendedOverrideReason(candidate.overrideReason)
+  )
+}
+
+function isShiftEndedForAudit(shift: ExamShift | null): boolean {
+  if (!shift) return false
+  const normalized = shift.status.trim().toLowerCase()
+  if (normalized === 'scheduled' || normalized === 'cancelled') {
+    return false
+  }
+  if (
+    normalized === 'completed' ||
+    normalized === 'closed' ||
+    normalized === 'published' ||
+    normalized === 'finalized'
+  ) {
+    return true
+  }
+  const endMs = Date.parse(shift.endTime)
+  return Number.isFinite(endMs) && endMs <= Date.now()
+}
+
+function isSuspendedCandidate(candidate: Pick<AuditEvidenceItem, 'overrideReason'>): boolean {
+  return isSuspendedOverrideReason(candidate.overrideReason)
+}
+
+function isAbsentCandidate(
+  candidate: Pick<AuditEvidenceItem, 'status' | 'overrideReason'>,
+  shiftEnded: boolean,
+): boolean {
+  if (isSuspendedCandidate(candidate)) return false
+  if (isAbsentOverrideReason(candidate.overrideReason)) return true
+  return shiftEnded && candidate.status.toUpperCase() === 'SCHEDULED'
+}
+
+function getShiftAuditPriority(shift: ExamShift): number {
+  const normalized = shift.status.toLowerCase()
+  if ((normalized === 'completed' || normalized === 'closed') && !shift.isGradesPublished) {
+    return 0
+  }
+  if (normalized === 'in_progress' || normalized === 'active') {
+    return 1
+  }
+  if (
+    ((normalized === 'completed' || normalized === 'closed') && Boolean(shift.isGradesPublished)) ||
+    normalized === 'published' ||
+    normalized === 'finalized'
+  ) {
+    return 2
+  }
+  if (normalized === 'scheduled') {
+    return 3
+  }
+  return 4
+}
+
+function getShiftStatusBadgeMeta(shift: ExamShift): { label: string; className: string } {
+  const priority = getShiftAuditPriority(shift)
+  if (priority === 0) {
+    return {
+      label: 'Chờ hậu kiểm',
+      className: 'border-[#efdbaf] bg-[#fff8e8] text-[#925812]',
+    }
+  }
+  if (priority === 1) {
+    return {
+      label: 'Đang diễn ra',
+      className: 'border-[#9EB7D2] bg-[#E7F3FB] text-[#1C4D8D]',
+    }
+  }
+  if (priority === 2) {
+    return {
+      label: 'Đã công bố',
+      className: 'border-[#b7e4cf] bg-[#e8f8f1] text-[#14765e]',
+    }
+  }
+  if (priority === 3) {
+    return {
+      label: 'Đã lên lịch',
+      className: 'border-[#CBD8E6] bg-[#F4F7FA] text-[#1E3A5F]',
+    }
+  }
+  return {
+    label: getShiftStatusLabel(shift.status),
+    className: 'border-[#CBD8E6] bg-[#F4F7FA] text-[#1E3A5F]',
+  }
 }
 
 function getShiftStatusLabel(status: string): string {
@@ -113,6 +210,9 @@ function submissionNeedsAttention(sub: AuditMainSubmissionItem) {
 }
 
 function needsLecturerAttention(candidate: AuditEvidenceItem) {
+  if (isSuspendedCandidate(candidate) || isAbsentOverrideReason(candidate.overrideReason)) {
+    return false
+  }
   const effectiveScore = getTicketDisplayedScore(candidate)
   const anySubAttention = candidate.mainSubmissions?.some(submissionNeedsAttention) ?? false
   return (
@@ -124,6 +224,9 @@ function needsLecturerAttention(candidate: AuditEvidenceItem) {
 }
 
 function hasCompleteScore(candidate: AuditEvidenceItem) {
+  if (isSuspendedCandidate(candidate) || isAbsentOverrideReason(candidate.overrideReason)) {
+    return true
+  }
   if (candidate.mainSubmissions && candidate.mainSubmissions.length > 0) {
     return candidate.mainSubmissions.every(
       (sub) => sub.finalScore !== null || sub.aiScore !== null,
@@ -133,6 +236,9 @@ function hasCompleteScore(candidate: AuditEvidenceItem) {
 }
 
 function isPendingEvaluation(candidate: AuditEvidenceItem) {
+  if (isSuspendedCandidate(candidate) || isAbsentOverrideReason(candidate.overrideReason)) {
+    return false
+  }
   const isReviewed =
     candidate.isLocked ||
     candidate.status === 'AUDITED' ||
@@ -146,12 +252,22 @@ function isPendingEvaluation(candidate: AuditEvidenceItem) {
   return !hasCompleteScore(candidate) || (candidate.confidenceScore === null && !isReviewed)
 }
 
-function isHighConfidence(candidate: AuditEvidenceItem) {
+function isAttentionGroupCandidate(candidate: AuditEvidenceItem, shiftEnded: boolean): boolean {
+  if (isSuspendedCandidate(candidate) || isAbsentCandidate(candidate, shiftEnded)) {
+    return false
+  }
   return (
-    !isPendingEvaluation(candidate) &&
-    !needsLecturerAttention(candidate) &&
-    (candidate.confidenceScore === null || candidate.confidenceScore >= 0.7)
+    isKioskAutoLocked(candidate) ||
+    isPendingEvaluation(candidate) ||
+    needsLecturerAttention(candidate)
   )
+}
+
+function isAiGradedGroupCandidate(candidate: AuditEvidenceItem, shiftEnded: boolean): boolean {
+  if (isSuspendedCandidate(candidate) || isAbsentCandidate(candidate, shiftEnded)) {
+    return false
+  }
+  return !isAttentionGroupCandidate(candidate, shiftEnded)
 }
 
 function formatConfidence(value: number | null) {
@@ -247,13 +363,36 @@ export function AuditEvidencePage() {
   const [isSavingOverride, setIsSavingOverride] = useState(false)
   const [isLocking, setIsLocking] = useState(false)
   const [confirmLockOpen, setConfirmLockOpen] = useState(false)
+  const [confirmFinalizeOpen, setConfirmFinalizeOpen] = useState(false)
+  const [isFinalizingShift, setIsFinalizingShift] = useState(false)
+  const [confirmMarkAbsentOpen, setConfirmMarkAbsentOpen] = useState(false)
+  const [isMarkingAbsent, setIsMarkingAbsent] = useState(false)
   const overridePendingRef = useRef(false)
   const lockPendingRef = useRef(false)
+  const finalizePendingRef = useRef(false)
+  const markAbsentPendingRef = useRef(false)
   const [isExporting, setIsExporting] = useState<'excel' | 'pdf' | null>(null)
   const [shiftInputError, setShiftInputError] = useState('')
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [reloadKey, setReloadKey] = useState(0)
+  const lastLoadedShiftIdRef = useRef('')
+  const availableShiftsRef = useRef<ExamShift[]>([])
+
+  useEffect(() => {
+    availableShiftsRef.current = availableShifts
+  }, [availableShifts])
+
+  const sortedShifts = useMemo(() => {
+    return [...availableShifts].sort((left, right) => {
+      const priorityDiff = getShiftAuditPriority(left) - getShiftAuditPriority(right)
+      if (priorityDiff !== 0) return priorityDiff
+      const leftTime = Date.parse(left.startTime) || 0
+      const rightTime = Date.parse(right.startTime) || 0
+      if (rightTime !== leftTime) return rightTime - leftTime
+      return left.shiftName.localeCompare(right.shiftName, 'vi')
+    })
+  }, [availableShifts])
 
   useEffect(() => {
     if (typeof officialExamService.getShifts !== 'function') return
@@ -282,6 +421,16 @@ export function AuditEvidencePage() {
   }, [normalizedRole, user?.id])
 
   useEffect(() => {
+    if (routeShiftId || isLoadingShifts || sortedShifts.length === 0) return
+    const firstShift = sortedShifts[0]
+    const timer = window.setTimeout(() => {
+      setDraftShiftState({ baseRouteShiftId: firstShift.id, value: firstShift.id })
+      setSearchParams({ shiftId: firstShift.id }, { replace: true })
+    }, 0)
+    return () => window.clearTimeout(timer)
+  }, [isLoadingShifts, routeShiftId, setSearchParams, sortedShifts])
+
+  useEffect(() => {
     if (!routeShiftId) return
 
     let isActive = true
@@ -298,6 +447,27 @@ export function AuditEvidencePage() {
           return getPriority(left) - getPriority(right) || left.seatNumber - right.seatNumber
         })
         setEvidence(sorted)
+        const isShiftChanged = lastLoadedShiftIdRef.current !== routeShiftId
+        lastLoadedShiftIdRef.current = routeShiftId
+        if (sorted.length > 0) {
+          const matchedShift =
+            availableShiftsRef.current.find((item) => item.id === routeShiftId) ?? null
+          const loadedShiftEnded = isShiftEndedForAudit(matchedShift)
+          const nextAttentionCount = sorted.filter((c) =>
+            isAttentionGroupCandidate(c, loadedShiftEnded),
+          ).length
+          const nextAiGradedCount = sorted.filter((c) =>
+            isAiGradedGroupCandidate(c, loadedShiftEnded),
+          ).length
+          const fallbackTab: AuditFilter = nextAiGradedCount > 0 ? 'ai-graded' : 'all'
+          if (isShiftChanged) {
+            setFilter(nextAttentionCount > 0 ? 'attention' : fallbackTab)
+          } else {
+            setFilter((current) =>
+              current === 'attention' && nextAttentionCount === 0 ? fallbackTab : current,
+            )
+          }
+        }
         setSelectedTicketId((current) =>
           sorted.some((candidate) => getEvidenceItemKey(candidate) === current)
             ? current
@@ -326,32 +496,161 @@ export function AuditEvidencePage() {
     }
   }, [routeShiftId, reloadKey])
 
+  const activeShift = useMemo(
+    () => sortedShifts.find((shift) => shift.id === routeShiftId) ?? null,
+    [routeShiftId, sortedShifts],
+  )
+  const shiftEnded = useMemo(() => isShiftEndedForAudit(activeShift), [activeShift])
+
   const uniqueTicketCount = useMemo(
     () => new Set(evidence.map((candidate) => candidate.ticketId)).size,
     [evidence],
   )
-  const attentionCount = evidence.filter(needsLecturerAttention).length
-  const reviewedAttentionCount = evidence.filter(
-    (candidate) =>
-      needsLecturerAttention(candidate) &&
-      (candidate.isLocked ||
-        candidate.status === 'AUDITED' ||
-        candidate.status === 'PUBLISHED'),
-  ).length
+  const attentionCount = useMemo(
+    () => evidence.filter((candidate) => isAttentionGroupCandidate(candidate, shiftEnded)).length,
+    [evidence, shiftEnded],
+  )
+  const reviewedAttentionCount = useMemo(
+    () =>
+      evidence.filter(
+        (candidate) =>
+          isAttentionGroupCandidate(candidate, shiftEnded) &&
+          (candidate.isLocked ||
+            candidate.status === 'AUDITED' ||
+            candidate.status === 'PUBLISHED'),
+      ).length,
+    [evidence, shiftEnded],
+  )
+  const aiGradedCount = useMemo(
+    () => evidence.filter((candidate) => isAiGradedGroupCandidate(candidate, shiftEnded)).length,
+    [evidence, shiftEnded],
+  )
+  const suspendedCount = useMemo(
+    () => evidence.filter(isSuspendedCandidate).length,
+    [evidence],
+  )
+  const absentCount = useMemo(
+    () => evidence.filter((candidate) => isAbsentCandidate(candidate, shiftEnded)).length,
+    [evidence, shiftEnded],
+  )
+  const unmarkedScheduledCount = useMemo(
+    () =>
+      shiftEnded
+        ? evidence.filter(
+            (candidate) =>
+              candidate.status.toUpperCase() === 'SCHEDULED' &&
+              !isAbsentOverrideReason(candidate.overrideReason) &&
+              !isSuspendedCandidate(candidate),
+          ).length
+        : 0,
+    [evidence, shiftEnded],
+  )
   const completedScoreCount = evidence.filter(hasCompleteScore).length
-  const pendingCount = evidence.filter(isPendingEvaluation).length
-  const highConfidenceCount = evidence.filter(isHighConfidence).length
   const lockedCount = evidence.filter((candidate) => candidate.isLocked).length
+  const unlockedCount = evidence.length - lockedCount
   const alreadyPublished =
     evidence.length > 0 &&
     evidence.some((candidate) => candidate.status.toUpperCase() === 'PUBLISHED')
 
+  const finalizeStats = useMemo(() => {
+    let aiKeptCount = 0
+    let manualAuditedCount = 0
+    let markedAbsentCount = 0
+    let suspendedTicketCount = 0
+    let pendingAiCount = 0
+    let kioskAutoLockedCount = 0
+
+    for (const candidate of evidence) {
+      const statusUpper = candidate.status.toUpperCase()
+      if (isSuspendedCandidate(candidate)) {
+        suspendedTicketCount += 1
+        continue
+      }
+      if (isAbsentOverrideReason(candidate.overrideReason)) {
+        markedAbsentCount += 1
+        continue
+      }
+      if (isKioskAutoLocked(candidate)) {
+        kioskAutoLockedCount += 1
+        continue
+      }
+      if (UNGRADED_LOCK_BLOCK_STATUSES.has(statusUpper) || !hasCompleteScore(candidate)) {
+        pendingAiCount += 1
+        continue
+      }
+      if (statusUpper === 'AUDITED' || statusUpper === 'PUBLISHED') {
+        manualAuditedCount += 1
+      } else {
+        aiKeptCount += 1
+      }
+    }
+
+    return {
+      aiKeptCount,
+      manualAuditedCount,
+      markedAbsentCount,
+      suspendedTicketCount,
+      pendingAiCount,
+      kioskAutoLockedCount,
+    }
+  }, [evidence])
+
+  const finalizeBlockedReason = useMemo(() => {
+    if (alreadyPublished) return 'Ca thi đã được Phòng Khảo thí công bố điểm.'
+    if (activeShift && !shiftEnded) return 'Ca thi chưa kết thúc nên chưa thể chốt điểm toàn ca.'
+    if (unlockedCount === 0) return 'Toàn bộ thí sinh trong ca đã được chốt điểm.'
+    if (unmarkedScheduledCount > 0) {
+      return `Còn ${unmarkedScheduledCount} thí sinh vắng thi chưa chốt 0đ — bấm "Chốt vắng thi (0đ)" trước khi chốt toàn ca.`
+    }
+    if (finalizeStats.kioskAutoLockedCount > 0) {
+      return `Còn ${finalizeStats.kioskAutoLockedCount} vé bị Kiosk tự khóa chờ Phòng Khảo thí xử lý.`
+    }
+    if (finalizeStats.pendingAiCount > 0) {
+      return `Còn ${finalizeStats.pendingAiCount} bài thi đang chờ hoàn tất chấm AI.`
+    }
+    return ''
+  }, [
+    activeShift,
+    alreadyPublished,
+    finalizeStats.kioskAutoLockedCount,
+    finalizeStats.pendingAiCount,
+    shiftEnded,
+    unlockedCount,
+    unmarkedScheduledCount,
+  ])
+
+  const showFinalizeControl = Boolean(
+    canAudit &&
+      routeShiftId &&
+      evidence.length > 0 &&
+      !alreadyPublished &&
+      typeof officialExamService.finalizeShiftGrading === 'function' &&
+      (shiftEnded || !activeShift),
+  )
+
+  const canMarkAbsent = Boolean(
+    canAudit &&
+      routeShiftId &&
+      !alreadyPublished &&
+      unmarkedScheduledCount > 0 &&
+      typeof officialExamService.markAbsentTickets === 'function',
+  )
+
   const filteredEvidence = useMemo(() => {
-    if (filter === 'attention') return evidence.filter(needsLecturerAttention)
-    if (filter === 'high-confidence') return evidence.filter(isHighConfidence)
-    if (filter === 'pending') return evidence.filter(isPendingEvaluation)
+    if (filter === 'attention') {
+      return evidence.filter((candidate) => isAttentionGroupCandidate(candidate, shiftEnded))
+    }
+    if (filter === 'ai-graded') {
+      return evidence.filter((candidate) => isAiGradedGroupCandidate(candidate, shiftEnded))
+    }
+    if (filter === 'suspended') {
+      return evidence.filter(isSuspendedCandidate)
+    }
+    if (filter === 'absent') {
+      return evidence.filter((candidate) => isAbsentCandidate(candidate, shiftEnded))
+    }
     return evidence
-  }, [evidence, filter])
+  }, [evidence, filter, shiftEnded])
 
   const visibleSelectedTicketId = filteredEvidence.some(
     (candidate) => getEvidenceItemKey(candidate) === selectedTicketId,
@@ -529,6 +828,65 @@ export function AuditEvidencePage() {
     }
   }
 
+  const executeFinalizeShiftGrading = async () => {
+    if (
+      !routeShiftId ||
+      !canAudit ||
+      Boolean(finalizeBlockedReason) ||
+      finalizePendingRef.current ||
+      typeof officialExamService.finalizeShiftGrading !== 'function'
+    ) {
+      return
+    }
+    finalizePendingRef.current = true
+    setIsFinalizingShift(true)
+    setError('')
+    setNotice('')
+    try {
+      const result = await officialExamService.finalizeShiftGrading(routeShiftId)
+      setConfirmFinalizeOpen(false)
+      setNotice(
+        result.message || 'Đã chốt điểm toàn ca — Phòng Khảo thí có thể công bố điểm.',
+      )
+      setReloadKey((key) => key + 1)
+    } catch (finalizeError) {
+      setConfirmFinalizeOpen(false)
+      setError(getErrorMessage(finalizeError))
+    } finally {
+      finalizePendingRef.current = false
+      setIsFinalizingShift(false)
+    }
+  }
+
+  const executeMarkAbsentTickets = async () => {
+    if (
+      !routeShiftId ||
+      !canMarkAbsent ||
+      markAbsentPendingRef.current ||
+      typeof officialExamService.markAbsentTickets !== 'function'
+    ) {
+      return
+    }
+    markAbsentPendingRef.current = true
+    setIsMarkingAbsent(true)
+    setError('')
+    setNotice('')
+    try {
+      const result = await officialExamService.markAbsentTickets(routeShiftId)
+      setConfirmMarkAbsentOpen(false)
+      setNotice(
+        result.message || `Đã chốt vắng thi (0đ) cho ${result.markedCount} thí sinh.`,
+      )
+      setReloadKey((key) => key + 1)
+    } catch (absentError) {
+      setConfirmMarkAbsentOpen(false)
+      setError(getErrorMessage(absentError))
+    } finally {
+      markAbsentPendingRef.current = false
+      setIsMarkingAbsent(false)
+    }
+  }
+
   const exportShift = async (kind: 'excel' | 'pdf') => {
     if (!routeShiftId) return
     setIsExporting(kind)
@@ -567,79 +925,128 @@ export function AuditEvidencePage() {
           title="Chọn ca thi hậu kiểm"
           hint="Chọn ca thi được phân công làm Giám khảo để đối chiếu bằng chứng và chấm hậu kiểm."
         />
-        <div className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center">
-          <form onSubmit={openShift} className="flex min-w-0 flex-1 flex-col gap-2 sm:flex-row sm:items-start">
-            <label className="block min-w-0 flex-1">
-              <span className="sr-only">Chọn ca thi hậu kiểm</span>
-              <select
-                aria-label="Chọn ca thi hậu kiểm"
-                value={effectiveShiftInput}
-                disabled={isLoadingShifts}
-                onChange={(event) => {
-                  const nextId = event.target.value
-                  setDraftShiftState({ baseRouteShiftId: routeShiftId, value: nextId })
-                  if (shiftInputError) setShiftInputError('')
-                  if (nextId) {
-                    setError('')
-                    setSearchParams({ shiftId: nextId })
-                  }
-                }}
-                aria-invalid={Boolean(shiftInputError)}
-                className={cn(ds.field, shiftInputError && fieldInvalidClass)}
+        <div className="space-y-3 p-4">
+          {sortedShifts.length > 0 && (
+            <div className="space-y-2">
+              <p className="text-xs font-bold text-[#1E3A5F]">
+                Ca thi được phân công ({sortedShifts.length}) — bấm để chuyển nhanh:
+              </p>
+              <div
+                role="group"
+                aria-label="Chọn nhanh ca thi hậu kiểm"
+                className="flex min-w-0 flex-wrap gap-2"
               >
-                <option value="">
-                  {isLoadingShifts
-                    ? 'Đang tải danh sách ca thi được phân công…'
-                    : 'Chọn ca thi phòng Lab cần hậu kiểm'}
-                </option>
-                {routeShiftId && !availableShifts.some((item) => item.id === routeShiftId) ? (
-                  <option value={routeShiftId}>Ca thi hiện tại ({routeShiftId})</option>
-                ) : null}
-                {availableShifts.map((shift) => (
-                  <option key={shift.id} value={shift.id}>
-                    {shift.shiftName} · {shift.roomLab} · {getShiftStatusLabel(shift.status)}
-                  </option>
-                ))}
-              </select>
-              <FieldError message={shiftInputError} />
-            </label>
-            <button type="submit" className={ds.primaryButton}>
-              <FileSearch className="size-3.5" />
-              Mở ca thi
-            </button>
-          </form>
-          {routeShiftId && (
-            <div className="flex flex-wrap gap-2">
-              <button
-                type="button"
-                className={ds.outlineButton}
-                disabled={Boolean(isExporting) || !alreadyPublished}
-                title={
-                  !alreadyPublished
-                    ? 'Chỉ xuất bảng điểm sau khi Khảo thí công bố điểm ca thi.'
-                    : undefined
-                }
-                onClick={() => void exportShift('excel')}
-              >
-                <Download className="size-3.5" />
-                {isExporting === 'excel' ? 'Đang xuất...' : 'Xuất Excel'}
-              </button>
-              <button
-                type="button"
-                className={ds.outlineButton}
-                disabled={Boolean(isExporting) || !alreadyPublished}
-                title={
-                  !alreadyPublished
-                    ? 'Chỉ xuất bảng điểm sau khi Khảo thí công bố điểm ca thi.'
-                    : undefined
-                }
-                onClick={() => void exportShift('pdf')}
-              >
-                <Download className="size-3.5" />
-                {isExporting === 'pdf' ? 'Đang xuất...' : 'Xuất PDF'}
-              </button>
+                {sortedShifts.map((shift) => {
+                  const isActiveShift = shift.id === routeShiftId
+                  const badge = getShiftStatusBadgeMeta(shift)
+                  return (
+                    <button
+                      key={shift.id}
+                      type="button"
+                      aria-pressed={isActiveShift}
+                      onClick={() => {
+                        setDraftShiftState({ baseRouteShiftId: shift.id, value: shift.id })
+                        setShiftInputError('')
+                        setError('')
+                        setSearchParams({ shiftId: shift.id })
+                      }}
+                      className={cn(
+                        'inline-flex max-w-full min-w-0 items-center gap-2 rounded-xl border px-3 py-2 text-left text-xs font-semibold transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D]',
+                        isActiveShift
+                          ? 'border-[#1C4D8D] bg-[#E7F3FB] text-[#0F2854] shadow-xs ring-1 ring-[#1C4D8D]/25'
+                          : 'border-[#9EB7D2] bg-white text-[#1E3A5F] hover:border-[#1C4D8D] hover:bg-[#F8FBFD]',
+                      )}
+                    >
+                      <span className="truncate font-bold text-[#0F2854]">{shift.shiftName}</span>
+                      <span className="shrink-0 text-[#1E3A5F]">· {shift.roomLab}</span>
+                      <span
+                        className={cn(
+                          'shrink-0 rounded-full border px-2 py-0.5 text-[11px] font-bold',
+                          badge.className,
+                        )}
+                      >
+                        {badge.label}
+                      </span>
+                    </button>
+                  )
+                })}
+              </div>
             </div>
           )}
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+            <form onSubmit={openShift} className="flex min-w-0 flex-1 flex-col gap-2 sm:flex-row sm:items-start">
+              <label className="block min-w-0 flex-1">
+                <span className="sr-only">Chọn ca thi hậu kiểm</span>
+                <select
+                  aria-label="Chọn ca thi hậu kiểm"
+                  value={effectiveShiftInput}
+                  disabled={isLoadingShifts}
+                  onChange={(event) => {
+                    const nextId = event.target.value
+                    setDraftShiftState({ baseRouteShiftId: routeShiftId, value: nextId })
+                    if (shiftInputError) setShiftInputError('')
+                    if (nextId) {
+                      setError('')
+                      setSearchParams({ shiftId: nextId })
+                    }
+                  }}
+                  aria-invalid={Boolean(shiftInputError)}
+                  className={cn(ds.field, shiftInputError && fieldInvalidClass)}
+                >
+                  <option value="">
+                    {isLoadingShifts
+                      ? 'Đang tải danh sách ca thi được phân công…'
+                      : 'Chọn ca thi phòng Lab cần hậu kiểm'}
+                  </option>
+                  {routeShiftId && !sortedShifts.some((item) => item.id === routeShiftId) ? (
+                    <option value={routeShiftId}>Ca thi hiện tại ({routeShiftId})</option>
+                  ) : null}
+                  {sortedShifts.map((shift) => (
+                    <option key={shift.id} value={shift.id}>
+                      {shift.shiftName} · {shift.roomLab} · {getShiftStatusBadgeMeta(shift).label}
+                    </option>
+                  ))}
+                </select>
+                <FieldError message={shiftInputError} />
+              </label>
+              <button type="submit" className={ds.primaryButton}>
+                <FileSearch className="size-3.5" />
+                Mở ca thi
+              </button>
+            </form>
+            {routeShiftId && (
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  className={ds.outlineButton}
+                  disabled={Boolean(isExporting) || !alreadyPublished}
+                  title={
+                    !alreadyPublished
+                      ? 'Chỉ xuất bảng điểm sau khi Khảo thí công bố điểm ca thi.'
+                      : undefined
+                  }
+                  onClick={() => void exportShift('excel')}
+                >
+                  <Download className="size-3.5" />
+                  {isExporting === 'excel' ? 'Đang xuất...' : 'Xuất Excel'}
+                </button>
+                <button
+                  type="button"
+                  className={ds.outlineButton}
+                  disabled={Boolean(isExporting) || !alreadyPublished}
+                  title={
+                    !alreadyPublished
+                      ? 'Chỉ xuất bảng điểm sau khi Khảo thí công bố điểm ca thi.'
+                      : undefined
+                  }
+                  onClick={() => void exportShift('pdf')}
+                >
+                  <Download className="size-3.5" />
+                  {isExporting === 'pdf' ? 'Đang xuất...' : 'Xuất PDF'}
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       </section>
 
@@ -781,6 +1188,48 @@ export function AuditEvidencePage() {
                     style={{ width: `${progress}%` }}
                   />
                 </div>
+                {showFinalizeControl ? (
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#CBD8E6] bg-[#F8FBFD] px-3.5 py-2.5 text-xs">
+                    <div className="min-w-0 space-y-0.5">
+                      <p className="font-bold text-[#0F2854]">
+                        Đã chốt {lockedCount}/{evidence.length} bài
+                      </p>
+                      <p className="font-medium text-[#1E3A5F]">
+                        {finalizeBlockedReason ||
+                          'Tất cả bài thi đã đủ điều kiện chốt điểm để bàn giao cho Phòng Khảo thí công bố.'}
+                      </p>
+                    </div>
+                    <div className="flex shrink-0 flex-wrap items-center gap-2">
+                      {canMarkAbsent ? (
+                        <button
+                          type="button"
+                          disabled={isMarkingAbsent}
+                          onClick={() => setConfirmMarkAbsentOpen(true)}
+                          className={cn(ds.outlineButton, 'h-9 px-3 text-xs')}
+                        >
+                          <UserX className="size-3.5" />
+                          Chốt vắng thi (0đ) cho {unmarkedScheduledCount} thí sinh
+                        </button>
+                      ) : null}
+                      {unlockedCount > 0 ? (
+                        <button
+                          type="button"
+                          disabled={Boolean(finalizeBlockedReason) || isFinalizingShift}
+                          title={finalizeBlockedReason || undefined}
+                          onClick={() => setConfirmFinalizeOpen(true)}
+                          className={cn(ds.primaryButton, 'h-9 px-3.5 text-xs')}
+                        >
+                          <CheckCheck className="size-4" />
+                          {isFinalizingShift ? 'Đang chốt điểm...' : 'Chốt điểm toàn ca'}
+                        </button>
+                      ) : (
+                        <span className={ds.successChip}>
+                          <CheckCheck className="size-3.5" /> Đã chốt điểm toàn ca
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                ) : null}
               </div>
               <div className="flex shrink-0 gap-2">
                 <button
@@ -805,15 +1254,24 @@ export function AuditEvidencePage() {
                     {[
                       {
                         value: 'attention' as const,
-                        label: 'Cần can thiệp',
+                        label: 'Cần chấm / Nghi ngờ',
                         count: attentionCount,
                       },
                       {
-                        value: 'high-confidence' as const,
-                        label: 'Tin cậy cao',
-                        count: highConfidenceCount,
+                        value: 'ai-graded' as const,
+                        label: 'AI đã chấm',
+                        count: aiGradedCount,
                       },
-                      { value: 'pending' as const, label: 'Chờ AI chấm', count: pendingCount },
+                      {
+                        value: 'suspended' as const,
+                        label: 'Bị đình chỉ',
+                        count: suspendedCount,
+                      },
+                      {
+                        value: 'absent' as const,
+                        label: 'Vắng thi',
+                        count: absentCount,
+                      },
                       { value: 'all' as const, label: 'Tất cả', count: evidence.length },
                     ].map((item) => (
                       <button
@@ -834,6 +1292,23 @@ export function AuditEvidencePage() {
                       </button>
                     ))}
                   </div>
+                  {filter === 'ai-graded' && aiGradedCount > 0 ? (
+                    <div className="mt-2.5 rounded-xl border border-[#b7e4cf] bg-[#effaf6] p-2.5 text-[11px] leading-relaxed font-semibold text-[#146c54]">
+                      AI đã chấm ổn định — Giám khảo có thể rà nhanh hoặc giữ nguyên điểm AI và bấm
+                      Chốt điểm toàn ca.
+                    </div>
+                  ) : null}
+                  {filter === 'absent' && canMarkAbsent ? (
+                    <button
+                      type="button"
+                      disabled={isMarkingAbsent}
+                      onClick={() => setConfirmMarkAbsentOpen(true)}
+                      className={cn(ds.outlineButton, 'mt-2.5 h-9 w-full px-3 text-xs')}
+                    >
+                      <UserX className="size-3.5" />
+                      Chốt vắng thi (0đ) cho {unmarkedScheduledCount} thí sinh
+                    </button>
+                  ) : null}
                 </div>
 
                 <div className="max-h-[560px] space-y-1.5 overflow-y-auto p-2 lg:max-h-[620px]">
@@ -848,8 +1323,10 @@ export function AuditEvidencePage() {
                     filteredEvidence.map((candidate) => {
                       const itemKey = getEvidenceItemKey(candidate)
                       const active = itemKey === visibleSelectedTicketId
-                      const attention = needsLecturerAttention(candidate)
-                      const pending = isPendingEvaluation(candidate)
+                      const suspended = isSuspendedCandidate(candidate)
+                      const absent = isAbsentCandidate(candidate, shiftEnded)
+                      const attention = !suspended && !absent && needsLecturerAttention(candidate)
+                      const pending = !suspended && !absent && isPendingEvaluation(candidate)
                       const score = getTicketDisplayedScore(candidate)
                       const subCount = candidate.mainSubmissions?.length ?? 0
                       return (
@@ -871,11 +1348,13 @@ export function AuditEvidencePage() {
                             <span
                               className={cn(
                                 'flex size-9 shrink-0 items-center justify-center rounded-xl font-mono text-xs font-black',
-                                attention
+                                suspended || attention
                                   ? 'bg-[#fff0f1] text-[#b8404b]'
-                                  : pending
-                                    ? 'bg-[#fff6e5] text-[#855209]'
-                                    : 'bg-[#eaf9f4] text-[#14765e]',
+                                  : absent
+                                    ? 'bg-[#EFF4F9] text-[#1E3A5F]'
+                                    : pending
+                                      ? 'bg-[#fff6e5] text-[#855209]'
+                                      : 'bg-[#eaf9f4] text-[#14765e]',
                               )}
                             >
                               {String(candidate.seatNumber).padStart(2, '0')}
@@ -896,10 +1375,20 @@ export function AuditEvidencePage() {
                                 </p>
                               ) : null}
                               <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                                <StatusBadge
-                                  status={candidate.status}
-                                  isLocked={candidate.isLocked}
-                                />
+                                {suspended ? (
+                                  <span className="rounded-full border border-[#f3c2c8] bg-[#fff0f1] px-2 py-0.5 text-[11px] font-bold text-[#a93d48]">
+                                    Đình chỉ · 0.00đ
+                                  </span>
+                                ) : absent ? (
+                                  <span className="rounded-full border border-[#CBD8E6] bg-[#EFF4F9] px-2 py-0.5 text-[11px] font-bold text-[#1E3A5F]">
+                                    Vắng thi · 0.00đ
+                                  </span>
+                                ) : (
+                                  <StatusBadge
+                                    status={candidate.status}
+                                    isLocked={candidate.isLocked}
+                                  />
+                                )}
                                 {subCount > 1 && (
                                   <span className="rounded-full bg-[#E7F3FB] px-2 py-0.5 text-[11px] font-bold text-[#1C4D8D]">
                                     {subCount} câu hỏi
@@ -919,7 +1408,11 @@ export function AuditEvidencePage() {
                             </div>
                             <div className="text-right">
                               <span className="block font-mono text-sm font-black text-[#1C4D8D]">
-                                {score === null ? '—' : score.toFixed(1)}
+                                {suspended || absent
+                                  ? '0.0'
+                                  : score === null
+                                    ? '—'
+                                    : score.toFixed(1)}
                               </span>
                               <span className="text-xs text-[#1E3A5F]">/10</span>
                             </div>
@@ -972,6 +1465,43 @@ export function AuditEvidencePage() {
                           Vé thi này đang ở trạng thái Kiosk tự khóa do vi phạm (chưa khóa điểm một
                           chiều). Giảng viên có thể hậu kiểm bằng chứng nhưng không thể bấm Khóa
                           điểm vé thi cho đến khi Khảo thí/Giám khảo hoàn tất xử lý vi phạm.
+                        </div>
+                      )}
+
+                      {isSuspendedCandidate(activeCandidate) && (
+                        <div
+                          role="status"
+                          className="mt-3 flex items-start gap-2 rounded-xl border border-[#f0c5c9] bg-[#fff5f6] p-3 text-xs leading-relaxed text-[#a43c47]"
+                        >
+                          <Ban className="mt-0.5 size-4 shrink-0" />
+                          <div>
+                            <p className="font-bold">Đình chỉ · 0.00đ (Quyết định từ Khảo thí)</p>
+                            <p className="mt-0.5 font-medium">
+                              {formatSuspensionReason(activeCandidate.overrideReason) ||
+                                'Thí sinh đã bị đình chỉ thi do vi phạm quy chế.'}
+                            </p>
+                          </div>
+                        </div>
+                      )}
+
+                      {isAbsentCandidate(activeCandidate, shiftEnded) && (
+                        <div
+                          role="status"
+                          className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#CBD8E6] bg-[#EFF4F9] p-3 text-xs leading-relaxed text-[#1E3A5F]"
+                        >
+                          <div className="flex items-start gap-2">
+                            <UserX className="mt-0.5 size-4 shrink-0 text-[#1E3A5F]" />
+                            <div>
+                              <p className="font-bold text-[#0F2854]">
+                                Sinh viên vắng thi (0.00đ) — không cần chấm
+                              </p>
+                              <p className="mt-0.5 font-medium">
+                                {isAbsentOverrideReason(activeCandidate.overrideReason)
+                                  ? formatAbsentReason(activeCandidate.overrideReason)
+                                  : 'Vé thi chưa vào phòng sau khi ca thi kết thúc. Hãy bấm Chốt vắng thi (0đ) trước khi chốt điểm toàn ca.'}
+                              </p>
+                            </div>
+                          </div>
                         </div>
                       )}
 
@@ -1424,23 +1954,48 @@ export function AuditEvidencePage() {
                       </div>
                     )}
 
-                    {canAudit && (
-                      <ScoreOverrideForm
-                        key={`override-${activeCandidate.ticketId}:${activeSubmissionId ?? ''}:${activeDisplayedScore ?? 'none'}:${reloadKey}`}
-                        initialScore={activeDisplayedScore}
-                        maxPoints={activeMaxPoints}
-                        sectionLabel={
-                          activeSectionTitle
-                            ? formatSectionHeading(activeSectionOrderIndex, activeSectionTitle)
-                            : null
-                        }
-                        questionTypeName={activeQuestionTypeName}
-                        isLocked={activeCandidate.isLocked}
-                        persistenceAvailable
-                        isSaving={isSavingOverride}
-                        onSaveOverride={saveOverride}
-                      />
-                    )}
+                    {canAudit &&
+                      (isSuspendedCandidate(activeCandidate) ? (
+                        <div
+                          role="status"
+                          className="rounded-xl border border-[#f3c2c8] bg-[#fff4f5] px-4 py-3 text-xs font-semibold text-[#a43d4b]"
+                        >
+                          Vé thi này đang bị Cán bộ Khảo thí đình chỉ (0.00đ). Giảng viên không thể ghi đè điểm trực tiếp — nếu cần chấm lại, Cán bộ Khảo thí phải thực hiện Gỡ đình chỉ trước.
+                        </div>
+                      ) : isAbsentOverrideReason(activeCandidate.overrideReason) ? (
+                        <div
+                          role="status"
+                          className="rounded-xl border border-[#CBD8E6] bg-[#F4F7FA] px-4 py-3 text-xs font-semibold text-[#1E3A5F]"
+                        >
+                          Vé thi này đã được chốt vắng thi (0.00đ). Không thể ghi đè điểm trực tiếp trên phiếu vắng.
+                        </div>
+                      ) : activeCandidate.status.trim().toUpperCase() === 'LOCKED' &&
+                        !activeCandidate.isLocked &&
+                        Boolean(activeShift) &&
+                        !shiftEnded ? (
+                        <div
+                          role="status"
+                          className="rounded-xl border border-[#f3d19a] bg-[#fff8ed] px-4 py-3 text-xs font-semibold text-[#8a5511]"
+                        >
+                          Ca thi đang diễn ra và vé đang bị Kiosk tự khóa do vi phạm. Vui lòng để Cán bộ Khảo thí mở khóa thiết bị hoặc đình chỉ thi trước khi hậu kiểm.
+                        </div>
+                      ) : (
+                        <ScoreOverrideForm
+                          key={`override-${activeCandidate.ticketId}:${activeSubmissionId ?? ''}:${activeDisplayedScore ?? 'none'}:${reloadKey}`}
+                          initialScore={activeDisplayedScore}
+                          maxPoints={activeMaxPoints}
+                          sectionLabel={
+                            activeSectionTitle
+                              ? formatSectionHeading(activeSectionOrderIndex, activeSectionTitle)
+                              : null
+                          }
+                          questionTypeName={activeQuestionTypeName}
+                          isLocked={activeCandidate.isLocked}
+                          persistenceAvailable
+                          isSaving={isSavingOverride}
+                          onSaveOverride={saveOverride}
+                        />
+                      ))}
                     {canAudit && (
                       <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#9EB7D2] bg-white p-4">
                         <p className="text-xs font-medium text-[#1E3A5F]">
@@ -1488,6 +2043,42 @@ export function AuditEvidencePage() {
           onConfirm={() => void lockTicket()}
           onCancel={() => {
             if (!isLocking) setConfirmLockOpen(false)
+          }}
+        />
+      )}
+
+      {confirmFinalizeOpen && (
+        <ConfirmDialog
+          variant="calm"
+          tone="warning"
+          icon={CheckCheck}
+          eyebrow="CHỐT ĐIỂM TOÀN CA · BÀN GIAO KHẢO THÍ"
+          title="Xác nhận chốt điểm toàn bộ ca thi?"
+          message={`Tổng ${evidence.length} thí sinh gồm: ${finalizeStats.aiKeptCount} bài giữ điểm AI, ${finalizeStats.manualAuditedCount} bài đã hậu kiểm/chỉnh tay, ${finalizeStats.markedAbsentCount} bài Vắng thi (0đ), ${finalizeStats.suspendedTicketCount} bài Đình chỉ (0đ). Sau khi chốt điểm toàn ca, các bài chưa khóa sẽ được khóa điểm để Phòng Khảo thí công bố điểm chính thức.`}
+          confirmLabel="Xác nhận chốt điểm toàn ca"
+          cancelLabel="Kiểm tra lại"
+          pending={isFinalizingShift}
+          onConfirm={() => void executeFinalizeShiftGrading()}
+          onCancel={() => {
+            if (!isFinalizingShift) setConfirmFinalizeOpen(false)
+          }}
+        />
+      )}
+
+      {confirmMarkAbsentOpen && (
+        <ConfirmDialog
+          variant="calm"
+          tone="warning"
+          icon={UserX}
+          eyebrow="CHỐT VẮNG THI (0.00Đ)"
+          title={`Chốt vắng thi (0đ) cho ${unmarkedScheduledCount} thí sinh?`}
+          message={`Hệ thống sẽ ghi nhận 0.00 điểm vắng thi cho ${unmarkedScheduledCount} thí sinh chưa vào phòng sau khi ca thi kết thúc để bạn có thể chốt điểm toàn ca.`}
+          confirmLabel="Xác nhận chốt vắng thi"
+          cancelLabel="Hủy"
+          pending={isMarkingAbsent}
+          onConfirm={() => void executeMarkAbsentTickets()}
+          onCancel={() => {
+            if (!isMarkingAbsent) setConfirmMarkAbsentOpen(false)
           }}
         />
       )}

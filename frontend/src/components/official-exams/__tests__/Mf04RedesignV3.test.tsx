@@ -503,7 +503,7 @@ describe('MF-04 Redesign v3 — 4-Role Web SPA Contract Verification', () => {
 
     const okCheckbox = screen.getByRole('checkbox', { name: /Chọn bàn giao bộ đề SWP391-OK/ })
     expect(okCheckbox).not.toBeDisabled()
-    fireEvent.click(okCheckbox)
+    expect(okCheckbox).toBeChecked()
     fireEvent.click(screen.getByRole('button', { name: /Bàn giao 1 bộ đề đã chọn/ }))
 
     await waitFor(() =>
@@ -1036,7 +1036,9 @@ describe('MF-04 Redesign v3 — 4-Role Web SPA Contract Verification', () => {
       />,
     )
 
-    fireEvent.click(await screen.findByRole('checkbox', { name: /Chọn bàn giao bộ đề SWP391-OLD/ }))
+    expect(
+      await screen.findByRole('checkbox', { name: /Chọn bàn giao bộ đề SWP391-OLD/ }),
+    ).toBeChecked()
     fireEvent.click(screen.getByRole('button', { name: /Bàn giao 1 bộ đề đã chọn/ }))
 
     expect(

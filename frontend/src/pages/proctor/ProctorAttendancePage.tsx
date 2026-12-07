@@ -123,6 +123,39 @@ const NON_EDITABLE_ATTENDANCE_STATUSES = new Set([
   'LOCKED',
 ])
 
+function getProctorShiftPriorityRank(shift: ExamShift): number {
+  const normalized = (shift.status ?? '').trim().toUpperCase()
+  if (normalized === 'IN_PROGRESS' || normalized === 'ACTIVE') return 0
+  if (normalized === 'SCHEDULED') return 1
+  if (normalized === 'COMPLETED' || normalized === 'CLOSED') return 2
+  return 3
+}
+
+function sortProctorShiftsByPriority(
+  shifts: readonly ExamShift[],
+  nowMs: number = Date.now(),
+): ExamShift[] {
+  return [...shifts].sort((a, b) => {
+    const rankA = getProctorShiftPriorityRank(a)
+    const rankB = getProctorShiftPriorityRank(b)
+    if (rankA !== rankB) return rankA - rankB
+    const startA = Date.parse(a.startTime)
+    const startB = Date.parse(b.startTime)
+    const validA = Number.isFinite(startA)
+    const validB = Number.isFinite(startB)
+    if (!validA && !validB) return 0
+    if (!validA) return 1
+    if (!validB) return -1
+    if (rankA === 1) {
+      return Math.abs(startA - nowMs) - Math.abs(startB - nowMs)
+    }
+    if (rankA === 0) {
+      return startA - startB
+    }
+    return startB - startA
+  })
+}
+
 const DEFAULT_VISIBLE_ALERTS = 12
 
 export function ProctorAttendancePage() {
@@ -182,12 +215,12 @@ export function ProctorAttendancePage() {
           logsPromise,
         ])
         if (epoch !== loadEpochRef.current) return
-        if (attendanceResult.status === 'fulfilled') {
+        if (attendanceResult.status === 'fulfilled' && attendanceResult.value) {
           setMonitor(attendanceResult.value)
           monitorShiftIdRef.current = attendanceResult.value.shiftId
           setSelectedSeatNumber(null)
           setHistoricalLogs(logsResult.status === 'fulfilled' ? logsResult.value : [])
-        } else {
+        } else if (attendanceResult.status === 'rejected') {
           setMonitor(null)
           monitorShiftIdRef.current = null
           setHistoricalLogs([])
@@ -243,12 +276,12 @@ export function ProctorAttendancePage() {
         const query = userRole === 'Proctor' && userId ? { proctorUserId: userId } : undefined
         const list = await officialExamService.getShifts(query)
         if (epoch !== shiftsEpochRef.current) return
-        const normalizedList = Array.isArray(list) ? list : []
+        const normalizedList = Array.isArray(list) ? sortProctorShiftsByPriority(list) : []
         setAvailableShifts(normalizedList)
-        if (!initialShiftId && normalizedList.length === 1) {
-          const onlyShiftId = normalizedList[0].id
-          setShiftId(onlyShiftId)
-          void loadAttendanceFor(onlyShiftId)
+        if (!initialShiftId && normalizedList.length > 0) {
+          const priorityShiftId = normalizedList[0].id
+          setShiftId(priorityShiftId)
+          void loadAttendanceFor(priorityShiftId)
         }
       } catch (loadShiftsError) {
         if (epoch !== shiftsEpochRef.current) return
@@ -470,6 +503,32 @@ export function ProctorAttendancePage() {
     }
   }
 
+  const handleSelectShift = useCallback(
+    (nextId: string) => {
+      setShiftId(nextId)
+      if (shiftIdError) setShiftIdError('')
+      setMonitor(null)
+      monitorShiftIdRef.current = null
+      setHistoricalLogs([])
+      setSelectedSeatNumber(null)
+      setShowAllAlerts(false)
+      setError('')
+      setNotice('')
+      const url = new URL(window.location.href)
+      if (nextId) {
+        url.searchParams.set('shiftId', nextId)
+        window.history.replaceState({}, '', `${url.pathname}${url.search}`)
+        void loadAttendanceFor(nextId)
+      } else {
+        loadEpochRef.current += 1
+        loadingShiftIdRef.current = null
+        url.searchParams.delete('shiftId')
+        window.history.replaceState({}, '', `${url.pathname}${url.search}`)
+      }
+    },
+    [loadAttendanceFor, shiftIdError],
+  )
+
   if (!canView) {
     return (
       <div role="alert">Chỉ Giám thị được phân công và Khảo thí được truy cập ca thi.</div>
@@ -507,68 +566,94 @@ export function ProctorAttendancePage() {
       />
 
       <form
-        className={cn(ds.section, 'flex flex-col gap-3 p-4 sm:flex-row sm:items-start')}
+        className={cn(ds.section, 'flex flex-col gap-3 p-4')}
         onSubmit={(event) => {
           event.preventDefault()
           void loadAttendanceFor(shiftId)
         }}
       >
-        <div className="min-w-0 flex-1 sm:max-w-lg">
-          <label className="sr-only" htmlFor="proctor-shift-select">
-            Chọn ca thi
-          </label>
-          <select
-            id="proctor-shift-select"
-            aria-label="Chọn ca thi"
-            className={cn(ds.field, shiftIdError && fieldInvalidClass)}
-            value={shiftId}
-            disabled={loadingShifts}
-            onChange={(event) => {
-              const nextId = event.target.value
-              setShiftId(nextId)
-              if (shiftIdError) setShiftIdError('')
-              setMonitor(null)
-              monitorShiftIdRef.current = null
-              setHistoricalLogs([])
-              setSelectedSeatNumber(null)
-              setShowAllAlerts(false)
-              setError('')
-              setNotice('')
-              const url = new URL(window.location.href)
-              if (nextId) {
-                url.searchParams.set('shiftId', nextId)
-                window.history.replaceState({}, '', `${url.pathname}${url.search}`)
-                void loadAttendanceFor(nextId)
-              } else {
-                loadEpochRef.current += 1
-                loadingShiftIdRef.current = null
-                url.searchParams.delete('shiftId')
-                window.history.replaceState({}, '', `${url.pathname}${url.search}`)
-              }
-            }}
-            aria-invalid={Boolean(shiftIdError)}
-          >
-            <option value="">
-              {loadingShifts
-                ? 'Đang tải danh sách ca thi được phân công…'
-                : 'Chọn ca thi phòng thi'}
-            </option>
-            {shiftId && !hasCurrentShiftInList ? (
-              <option value={shiftId}>
-                {monitor?.shiftName ? `${monitor.shiftName} · ${monitor.roomLab}` : `Ca thi (${shiftId})`}
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-start">
+          <div className="min-w-0 flex-1 sm:max-w-lg">
+            <label className="sr-only" htmlFor="proctor-shift-select">
+              Chọn ca thi
+            </label>
+            <select
+              id="proctor-shift-select"
+              aria-label="Chọn ca thi"
+              className={cn(ds.field, shiftIdError && fieldInvalidClass)}
+              value={shiftId}
+              disabled={loadingShifts}
+              onChange={(event) => handleSelectShift(event.target.value)}
+              aria-invalid={Boolean(shiftIdError)}
+            >
+              <option value="">
+                {loadingShifts
+                  ? 'Đang tải danh sách ca thi được phân công…'
+                  : 'Chọn ca thi phòng thi'}
               </option>
-            ) : null}
-            {availableShifts.map((shift) => (
-              <option key={shift.id} value={shift.id}>
-                {shift.shiftName} · {shift.roomLab} · {formatShiftStatusLabel(shift.status)}
-              </option>
-            ))}
-          </select>
-          <FieldError message={shiftIdError} />
+              {shiftId && !hasCurrentShiftInList ? (
+                <option value={shiftId}>
+                  {monitor?.shiftName ? `${monitor.shiftName} · ${monitor.roomLab}` : `Ca thi (${shiftId})`}
+                </option>
+              ) : null}
+              {availableShifts.map((shift) => (
+                <option key={shift.id} value={shift.id}>
+                  {shift.shiftName} · {shift.roomLab} · {formatShiftStatusLabel(shift.status)}
+                </option>
+              ))}
+            </select>
+            <FieldError message={shiftIdError} />
+          </div>
+          <button type="submit" disabled={loading} className={cn(ds.primaryButton, 'shrink-0')}>
+            Tải sơ đồ ca thi
+          </button>
         </div>
-        <button type="submit" disabled={loading} className={ds.primaryButton}>
-          Tải sơ đồ ca thi
-        </button>
+
+        {availableShifts.length >= 2 ? (
+          <div
+            role="group"
+            aria-label="Chuyển nhanh ca thi"
+            className="flex min-w-0 flex-wrap items-center gap-2 border-t border-[#E2ECF5] pt-3"
+          >
+            <span className="text-xs font-bold text-[#1E3A5F]">Chuyển nhanh:</span>
+            {availableShifts.map((shift) => {
+              const isSelected = shift.id === shiftId
+              const statusUpper = (shift.status ?? '').trim().toUpperCase()
+              const dotClass =
+                statusUpper === 'IN_PROGRESS' || statusUpper === 'ACTIVE'
+                  ? 'bg-amber-400'
+                  : statusUpper === 'SCHEDULED'
+                    ? 'bg-[#4988C4]'
+                    : 'bg-emerald-500'
+              return (
+                <button
+                  key={shift.id}
+                  type="button"
+                  aria-pressed={isSelected}
+                  disabled={loadingShifts}
+                  onClick={() => {
+                    if (shift.id === shiftId) return
+                    handleSelectShift(shift.id)
+                  }}
+                  className={cn(
+                    'inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-bold transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D]',
+                    isSelected
+                      ? 'border-[#1C4D8D] bg-[#1C4D8D] text-white'
+                      : 'border-[#9EB7D2] bg-[#F8FBFD] text-[#0F2854] hover:border-[#4988C4] hover:bg-[#E7F3FB]',
+                  )}
+                >
+                  <span
+                    className={cn('size-1.5 shrink-0 rounded-full', isSelected ? 'bg-[#BDE8F5]' : dotClass)}
+                    aria-hidden="true"
+                  />
+                  <span className="truncate">
+                    {shift.shiftName} · {shift.roomLab}
+                  </span>
+                </button>
+              )
+            })}
+          </div>
+        ) : null}
       </form>
 
       {shiftsError ? (

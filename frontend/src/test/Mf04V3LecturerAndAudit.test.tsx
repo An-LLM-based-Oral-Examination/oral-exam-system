@@ -1499,4 +1499,109 @@ describe('MF-04 Redesign v3 — Wave 3: Giảng viên & Hậu kiểm đa câu', 
     expect(screen.getByRole('button', { name: /Xuất Excel/i })).toBeEnabled()
     expect(screen.getByRole('button', { name: /Xuất PDF/i })).toBeEnabled()
   })
+
+  it('9. AuditEvidencePage sorts shifts by priority, renders quick-select chips, auto-opens #1 shift without ?shiftId, and auto-switches from empty Cần can thiệp tab', async () => {
+    vi.mocked(officialExamService.getShifts).mockResolvedValue([
+      {
+        id: 'shift-scheduled',
+        sessionId: 'sess-1',
+        shiftName: 'Ca Lên Lịch',
+        roomLab: 'Lab 101',
+        startTime: '2026-12-20T08:00:00Z',
+        endTime: '2026-12-20T09:00:00Z',
+        proctorUserId: null,
+        examinerUserId: 'lec-me',
+        examinerName: 'Giảng viên Kiểm thử',
+        proctorName: null,
+        status: 'scheduled',
+        isGradesPublished: false,
+      },
+      {
+        id: 'shift-published',
+        sessionId: 'sess-1',
+        shiftName: 'Ca Đã Công Bố',
+        roomLab: 'Lab 102',
+        startTime: '2026-12-18T08:00:00Z',
+        endTime: '2026-12-18T09:00:00Z',
+        proctorUserId: null,
+        examinerUserId: 'lec-me',
+        examinerName: 'Giảng viên Kiểm thử',
+        proctorName: null,
+        status: 'completed',
+        isGradesPublished: true,
+      },
+      {
+        id: 'shift-in-progress',
+        sessionId: 'sess-1',
+        shiftName: 'Ca Đang Thi',
+        roomLab: 'Lab 103',
+        startTime: '2026-12-19T08:00:00Z',
+        endTime: '2026-12-19T09:00:00Z',
+        proctorUserId: null,
+        examinerUserId: 'lec-me',
+        examinerName: 'Giảng viên Kiểm thử',
+        proctorName: null,
+        status: 'in_progress',
+        isGradesPublished: false,
+      },
+      {
+        id: 'shift-awaiting-audit',
+        sessionId: 'sess-1',
+        shiftName: 'Ca Chờ Hậu Kiểm',
+        roomLab: 'Lab 104',
+        startTime: '2026-12-19T07:00:00Z',
+        endTime: '2026-12-19T08:00:00Z',
+        proctorUserId: null,
+        examinerUserId: 'lec-me',
+        examinerName: 'Giảng viên Kiểm thử',
+        proctorName: null,
+        status: 'completed',
+        isGradesPublished: false,
+      },
+    ])
+    vi.mocked(officialExamService.getAuditEvidence).mockResolvedValue([
+      {
+        ticketId: 'ticket-clean-1',
+        studentCode: 'SE181001',
+        fullName: 'Trần Tin Cậy Cao',
+        seatNumber: 1,
+        status: 'AI_GRADED',
+        isLocked: false,
+        aiScore: 8.5,
+        finalScore: 8.5,
+        confidenceScore: 0.94,
+        isSuspicious: false,
+        suspiciousReason: null,
+        audioR2Url: null,
+        audioHashSha256: null,
+        transcriptWhisper: 'Nội dung sạch tin cậy cao',
+        cotTrace: 'Phân tích AI rõ ràng',
+      },
+    ])
+
+    render(
+      <MemoryRouter initialEntries={['/lecturer/audit']}>
+        <Routes>
+          <Route path="/lecturer/audit" element={<AuditEvidencePage />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    // Auto-opens shift-awaiting-audit without user clicking dropdown or "Mở ca thi"
+    await waitFor(() =>
+      expect(officialExamService.getAuditEvidence).toHaveBeenCalledWith('shift-awaiting-audit'),
+    )
+    // Auto-switches off empty "Cần can thiệp" tab so student evidence renders immediately
+    expect(await screen.findByText('Nội dung sạch tin cậy cao')).toBeInTheDocument()
+
+    // Quick-select chips follow priority order: completed & !published -> in_progress -> published -> scheduled
+    const chipGroup = screen.getByRole('group', { name: 'Chọn nhanh ca thi hậu kiểm' })
+    const chipLabels = within(chipGroup)
+      .getAllByRole('button')
+      .map((btn) => btn.textContent ?? '')
+    expect(chipLabels[0]).toContain('Ca Chờ Hậu Kiểm')
+    expect(chipLabels[1]).toContain('Ca Đang Thi')
+    expect(chipLabels[2]).toContain('Ca Đã Công Bố')
+    expect(chipLabels[3]).toContain('Ca Lên Lịch')
+  })
 })

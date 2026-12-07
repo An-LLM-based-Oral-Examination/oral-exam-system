@@ -313,7 +313,7 @@ public sealed class OfficialExamFollowUpAndScoreAggregationTests
     public async Task OfficialExamScoreAggregator_TwoMainQuestionsPlusThreeFollowUps_DividesByTwoNeverFive_AcrossAllConsumers()
     {
         await using var context = CreateDbContext();
-        var (officer, _, student, shift, ticket, q1, q2, _) = await SeedTwoQuestionExamAsync(context);
+        var (officer, examiner, student, shift, ticket, q1, q2, _) = await SeedTwoQuestionExamAsync(context);
 
         // Shift ended so PublishGrades can proceed
         shift.StartTime = DateTime.UtcNow.AddHours(-2);
@@ -353,7 +353,11 @@ public sealed class OfficialExamFollowUpAndScoreAggregationTests
         evidence.FollowUpItems.Should().NotBeNull().And.HaveCount(3);
         evidence.FollowUpItems!.Select(f => f.FollowUpPrompt).Should().BeEquivalentTo(["FU1?", "FU2?", "Q2 FU1?"]);
 
-        // 3. PublishGrades persists CertificateHash & locks ticket
+        // 3. FinalizeShiftGrading -> PublishGrades persists CertificateHash & locks ticket
+        var finalizeShift = await new OralExamination.Application.Features.OfficialExams.Commands.FinalizeShiftGrading.FinalizeShiftGradingCommandHandler(context)
+            .Handle(new OralExamination.Application.Features.OfficialExams.Commands.FinalizeShiftGrading.FinalizeShiftGradingCommand(examiner.Id, shift.Id), CancellationToken.None);
+        finalizeShift.IsSuccess.Should().BeTrue(finalizeShift.Error);
+
         var publish = await new PublishGradesCommandHandler(context)
             .Handle(new PublishGradesCommand(shift.Id, officer.Id), CancellationToken.None);
         publish.IsSuccess.Should().BeTrue();
@@ -389,7 +393,11 @@ public sealed class OfficialExamFollowUpAndScoreAggregationTests
         context.LecturerAudits.Add(audit);
         await context.SaveChangesAsync();
 
-        // Publish grades -> One-Way Lock ON + initial CertificateHash persisted
+        // Finalize shift grading -> Publish grades -> One-Way Lock ON + initial CertificateHash persisted
+        var finalizeShift = await new OralExamination.Application.Features.OfficialExams.Commands.FinalizeShiftGrading.FinalizeShiftGradingCommandHandler(context)
+            .Handle(new OralExamination.Application.Features.OfficialExams.Commands.FinalizeShiftGrading.FinalizeShiftGradingCommand(examiner.Id, shift.Id), CancellationToken.None);
+        finalizeShift.IsSuccess.Should().BeTrue(finalizeShift.Error);
+
         var publishResult = await new PublishGradesCommandHandler(context)
             .Handle(new PublishGradesCommand(shift.Id, officer.Id), CancellationToken.None);
         publishResult.IsSuccess.Should().BeTrue();
@@ -448,7 +456,7 @@ public sealed class OfficialExamFollowUpAndScoreAggregationTests
     public async Task PerTurnFinalize_WhenAllSubmissionsAlreadyGraded_TransitionsDirectlyToAiGraded_AndAllowsPublishGrades()
     {
         await using var context = CreateDbContext();
-        var (officer, _, student, shift, ticket, q1, q2, _) = await SeedTwoQuestionExamAsync(context);
+        var (officer, examiner, student, shift, ticket, q1, q2, _) = await SeedTwoQuestionExamAsync(context);
 
         // Worker already finished grading all per-turn submissions while ticket is still IN_PROGRESS
         var now = DateTime.UtcNow;
@@ -471,10 +479,14 @@ public sealed class OfficialExamFollowUpAndScoreAggregationTests
         finalized.Value.Status.Should().Be(ExamTicketStatus.AiGraded, "when all per-turn submissions are already graded, finalize must transition directly to AI_GRADED so PublishGrades is never deadlocked");
         finalized.Value.SubmissionCount.Should().Be(3);
 
-        // Advance shift end time and verify PublishGrades succeeds cleanly
+        // Advance shift end time, finalize grading by examiner, and verify PublishGrades succeeds cleanly
         shift.StartTime = DateTime.UtcNow.AddHours(-2);
         shift.EndTime = DateTime.UtcNow.AddMinutes(-5);
         await context.SaveChangesAsync();
+
+        var finalizeShift = await new OralExamination.Application.Features.OfficialExams.Commands.FinalizeShiftGrading.FinalizeShiftGradingCommandHandler(context)
+            .Handle(new OralExamination.Application.Features.OfficialExams.Commands.FinalizeShiftGrading.FinalizeShiftGradingCommand(examiner.Id, shift.Id), CancellationToken.None);
+        finalizeShift.IsSuccess.Should().BeTrue(finalizeShift.Error);
 
         var publish = await new PublishGradesCommandHandler(context)
             .Handle(new PublishGradesCommand(shift.Id, officer.Id), CancellationToken.None);

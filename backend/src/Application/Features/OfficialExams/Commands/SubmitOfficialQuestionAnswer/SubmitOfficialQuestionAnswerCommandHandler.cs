@@ -676,10 +676,14 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
 
                 if (existing is not null)
                 {
-                    if (request.DraftVersion.HasValue && request.DraftVersion.Value < existing.DraftVersion)
+                    if (existing.DraftVersion > 0
+                        && ((request.DraftVersion.HasValue && request.DraftVersion.Value < existing.DraftVersion)
+                            || (!request.DraftVersion.HasValue
+                                && request.WrittenAnswerText is not null
+                                && !string.Equals(request.WrittenAnswerText, existing.WrittenAnswerText ?? string.Empty, StringComparison.Ordinal))))
                     {
                         return Result<SubmitOfficialQuestionAnswerResponse>.Failure(
-                            OfficialExamErrors.BuildStaleDraftVersionError(request.DraftVersion.Value, existing.DraftVersion));
+                            OfficialExamErrors.BuildStaleDraftVersionError(request.DraftVersion ?? 0, existing.DraftVersion));
                     }
 
                     var finalText = request.WrittenAnswerText ?? existing.WrittenAnswerText ?? string.Empty;

@@ -762,10 +762,15 @@ public sealed class Mf04V4GradingPrecisionAndEvidenceTests
             overrideRes.Value.AuditedScore.Should().Be(1.50m);
         }
 
-        // 2. PublishGrades: phải nạp đủ ExamQuestion.Items nên SV2 = 4.00m và SV1 = 1.50m trong CertificateHash
+        // 2. FinalizeShiftGrading -> PublishGrades: phải nạp đủ ExamQuestion.Items nên SV2 = 4.00m và SV1 = 1.50m trong CertificateHash
         string publishedHash;
         await using (var publishDb = CreateInMemoryDb(dbName))
         {
+            var finalizeRes = await new OralExamination.Application.Features.OfficialExams.Commands.FinalizeShiftGrading.FinalizeShiftGradingCommandHandler(publishDb).Handle(
+                new OralExamination.Application.Features.OfficialExams.Commands.FinalizeShiftGrading.FinalizeShiftGradingCommand(examinerId, shiftId),
+                CancellationToken.None);
+            finalizeRes.IsSuccess.Should().BeTrue(finalizeRes.Error);
+
             var publishRes = await new PublishGradesCommandHandler(publishDb).Handle(
                 new PublishGradesCommand(shiftId, officerId),
                 CancellationToken.None);
@@ -1116,9 +1121,14 @@ public sealed class Mf04V4GradingPrecisionAndEvidenceTests
             lockRes.IsSuccess.Should().BeTrue(lockRes.Error);
         }
 
-        // 3. PublishGrades trên cả ca thi (bỏ qua draft và pending job của draft) -> thành công
+        // 3. FinalizeShiftGrading -> PublishGrades trên cả ca thi (bỏ qua draft và pending job của draft) -> thành công
         await using (var db3 = CreateInMemoryDb(dbName))
         {
+            var finalizeRes = await new OralExamination.Application.Features.OfficialExams.Commands.FinalizeShiftGrading.FinalizeShiftGradingCommandHandler(db3).Handle(
+                new OralExamination.Application.Features.OfficialExams.Commands.FinalizeShiftGrading.FinalizeShiftGradingCommand(examinerId, shiftId),
+                CancellationToken.None);
+            finalizeRes.IsSuccess.Should().BeTrue(finalizeRes.Error);
+
             var publishRes = await new PublishGradesCommandHandler(db3).Handle(new PublishGradesCommand(shiftId, officerId), CancellationToken.None);
             publishRes.IsSuccess.Should().BeTrue(publishRes.Error);
         }
@@ -1315,10 +1325,15 @@ public sealed class Mf04V4GradingPrecisionAndEvidenceTests
             savedItem1Fu.FinalScore.Should().Be(4.00m);
         }
 
-        // 4. Công bố điểm -> Phúc khảo câu 1 (RegradeAppeal làm tròn 6.336 -> 6.34) -> Khảo thí duyệt APPROVED
+        // 4. Chốt điểm -> Công bố điểm -> Phúc khảo câu 1 (RegradeAppeal làm tròn 6.336 -> 6.34) -> Khảo thí duyệt APPROVED
         // Slot 1 = 6.34 * 5/10 = 3.17, Slot 2 = 3.125 -> tổng = 6.295 -> 6.30m + CertificateHash VALID
         await using (var pubDb = CreateInMemoryDb(dbName))
         {
+            var finRes = await new OralExamination.Application.Features.OfficialExams.Commands.FinalizeShiftGrading.FinalizeShiftGradingCommandHandler(pubDb).Handle(
+                new OralExamination.Application.Features.OfficialExams.Commands.FinalizeShiftGrading.FinalizeShiftGradingCommand(examinerId, shiftId),
+                CancellationToken.None);
+            finRes.IsSuccess.Should().BeTrue(finRes.Error);
+
             var pubRes = await new PublishGradesCommandHandler(pubDb).Handle(new PublishGradesCommand(shiftId, officerId), CancellationToken.None);
             pubRes.IsSuccess.Should().BeTrue(pubRes.Error);
         }

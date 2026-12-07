@@ -1,7 +1,8 @@
-import { useRef, useState, type FormEvent } from 'react'
-import { Building2, LoaderCircle, Plus, Wand2 } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import { AlertTriangle, Building2, LoaderCircle, Plus, Wand2 } from 'lucide-react'
 import { officialExamService } from '@/services/officialExam.service'
 import type { ShiftStaffCandidate } from '@/services/course.service'
+import type { ExamShift } from '@/types/officialExam.types'
 import { DialogFooter, FormDialog } from '@/design/overlays'
 import { ds } from '@/design/system'
 import { cn } from '@/lib/utils'
@@ -13,7 +14,13 @@ import {
   MIN_SHIFT_CAPACITY,
   validateShiftCapacityInput,
 } from '@/lib/shiftCapacity'
-import { getDefaultShiftWindow, getLocalTodayDate } from './shiftStaffHelpers'
+import {
+  collectBusyScheduleForWindow,
+  getDefaultShiftWindow,
+  getLocalTodayDate,
+  normalizeRoomKey,
+} from './shiftStaffHelpers'
+import { ExamRoomSelect } from './ExamRoomSelect'
 import { ShiftTimeRangePicker } from './ShiftTimeRangePicker'
 
 interface RoomDraftRow {
@@ -30,27 +37,90 @@ interface BatchShiftCreatorModalProps {
   recommendedRooms: number
   proctors: ShiftStaffCandidate[]
   examiners: ShiftStaffCandidate[]
+  existingShifts?: ExamShift[]
   onClose: () => void
   onCreated: () => Promise<void> | void
 }
 
-function buildInitialRooms(count: number): RoomDraftRow[] {
-  const safeCount = Math.max(1, Math.min(50, count))
-  return Array.from({ length: safeCount }, (_, index) => ({
-    roomLab: `Phòng ${101 + index}`,
-    maxSeats: String(DEFAULT_SHIFT_CAPACITY),
-    proctorUserId: '',
-    examinerUserId: '',
-  }))
+function suggestBatchRoomLab(
+  usedRoomKeys: Set<string>,
+  busyRoomKeys: ReadonlySet<string>,
+  startIndex: number,
+): string {
+  let roomNumber = 101 + startIndex
+  while (
+    usedRoomKeys.has(normalizeRoomKey(`Phòng ${roomNumber}`)) ||
+    busyRoomKeys.has(normalizeRoomKey(`Phòng ${roomNumber}`))
+  ) {
+    roomNumber += 1
+  }
+  const chosen = `Phòng ${roomNumber}`
+  usedRoomKeys.add(normalizeRoomKey(chosen))
+  return chosen
 }
 
-export function BatchShiftCreatorModal({
+function pickBatchStaff(
+  options: readonly ShiftStaffCandidate[],
+  usedStaff: ReadonlySet<string>,
+  busyStaffIds: ReadonlySet<string>,
+  forbiddenId: string,
+): ShiftStaffCandidate | undefined {
+  return (
+    options.find(
+      (candidate) =>
+        !usedStaff.has(candidate.userId) &&
+        candidate.userId !== forbiddenId &&
+        !busyStaffIds.has(candidate.userId),
+    ) ??
+    options.find(
+      (candidate) => !usedStaff.has(candidate.userId) && candidate.userId !== forbiddenId,
+    )
+  )
+}
+
+function buildInitialRooms(
+  count: number,
+  proctors: readonly ShiftStaffCandidate[],
+  examiners: readonly ShiftStaffCandidate[],
+  busyRoomKeys: ReadonlySet<string>,
+  busyStaffIds: ReadonlySet<string>,
+): RoomDraftRow[] {
+  const safeCount = Math.max(1, Math.min(50, count))
+  const usedRoomKeys = new Set<string>()
+  const usedStaff = new Set<string>()
+  return Array.from({ length: safeCount }, (_, index) => {
+    const roomLab = suggestBatchRoomLab(usedRoomKeys, busyRoomKeys, index)
+    const pickedProctor = pickBatchStaff(proctors, usedStaff, busyStaffIds, '')
+    if (pickedProctor) usedStaff.add(pickedProctor.userId)
+    const pickedExaminer = pickBatchStaff(
+      examiners,
+      usedStaff,
+      busyStaffIds,
+      pickedProctor?.userId ?? '',
+    )
+    if (pickedExaminer) usedStaff.add(pickedExaminer.userId)
+    return {
+      roomLab,
+      maxSeats: String(DEFAULT_SHIFT_CAPACITY),
+      proctorUserId: pickedProctor?.userId ?? '',
+      examinerUserId: pickedExaminer?.userId ?? '',
+    }
+  })
+}
+
+export function BatchShiftCreatorModal(props: BatchShiftCreatorModalProps) {
+  if (!props.open) return null
+  return <BatchShiftCreatorModalContent {...props} />
+}
+
+function BatchShiftCreatorModalContent({
   open,
   sessionId,
   defaultExamDate,
   recommendedRooms,
   proctors,
   examiners,
+  existingShifts = [],
   onClose,
   onCreated,
 }: BatchShiftCreatorModalProps) {
@@ -64,24 +134,121 @@ export function BatchShiftCreatorModal({
   const [startTime, setStartTime] = useState(initialWindow.startTime)
   const [endTime, setEndTime] = useState(initialWindow.endTime)
   const initialRoomCount = Math.max(1, Math.min(50, recommendedRooms || 1))
-  const [rooms, setRooms] = useState<RoomDraftRow[]>(() => buildInitialRooms(initialRoomCount))
+  const [rooms, setRooms] = useState<RoomDraftRow[]>(() => {
+    const initialBusy = collectBusyScheduleForWindow(
+      existingShifts,
+      initialWindow.startTime,
+      initialWindow.endTime,
+    )
+    return buildInitialRooms(
+      initialRoomCount,
+      proctors,
+      examiners,
+      initialBusy.busyRoomKeys,
+      initialBusy.busyStaffIds,
+    )
+  })
   const [roomCountInput, setRoomCountInput] = useState(() => String(initialRoomCount))
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [autoFillNotice, setAutoFillNotice] = useState('')
   const submitPendingRef = useRef(false)
+  const manuallyEditedStaffRef = useRef<Set<string>>(new Set())
+
+  const existingRoomNames = useMemo(
+    () =>
+      existingShifts
+        .map((shift) => shift.roomLab)
+        .filter((room): room is string => Boolean(room && room.trim())),
+    [existingShifts],
+  )
+
+  const busySchedule = useMemo(
+    () => collectBusyScheduleForWindow(existingShifts, startTime, endTime),
+    [endTime, existingShifts, startTime],
+  )
+
+  useEffect(() => {
+    if (!open || (proctors.length === 0 && examiners.length === 0)) return
+    setRooms((current) => {
+      const usedStaff = new Set<string>()
+      current.forEach((room) => {
+        if (room.proctorUserId) usedStaff.add(room.proctorUserId)
+        if (room.examinerUserId) usedStaff.add(room.examinerUserId)
+      })
+      let changed = false
+      const next = current.map((room, index) => {
+        let nextProctor = room.proctorUserId
+        let nextExaminer = room.examinerUserId
+        if (!nextProctor && !manuallyEditedStaffRef.current.has(`${index}:proctor`)) {
+          const picked = pickBatchStaff(
+            proctors,
+            usedStaff,
+            busySchedule.busyStaffIds,
+            nextExaminer,
+          )
+          if (picked) {
+            nextProctor = picked.userId
+            usedStaff.add(picked.userId)
+            changed = true
+          }
+        }
+        if (!nextExaminer && !manuallyEditedStaffRef.current.has(`${index}:examiner`)) {
+          const picked = pickBatchStaff(
+            examiners,
+            usedStaff,
+            busySchedule.busyStaffIds,
+            nextProctor,
+          )
+          if (picked) {
+            nextExaminer = picked.userId
+            usedStaff.add(picked.userId)
+            changed = true
+          }
+        }
+        return nextProctor === room.proctorUserId && nextExaminer === room.examinerUserId
+          ? room
+          : { ...room, proctorUserId: nextProctor, examinerUserId: nextExaminer }
+      })
+      return changed ? next : current
+    })
+  }, [busySchedule.busyStaffIds, examiners, open, proctors])
 
   const applyRoomCount = (nextCount: number, syncInput = true) => {
     const safeCount = Math.max(1, Math.min(50, nextCount))
     setRooms((current) => {
       if (safeCount === current.length) return current
       if (safeCount < current.length) return current.slice(0, safeCount)
-      const added = Array.from({ length: safeCount - current.length }, (_, offset) => ({
-        roomLab: `Phòng ${101 + current.length + offset}`,
-        maxSeats: String(DEFAULT_SHIFT_CAPACITY),
-        proctorUserId: '',
-        examinerUserId: '',
-      }))
+      const usedRoomKeys = new Set(
+        current.map((room) => normalizeRoomKey(room.roomLab)).filter(Boolean),
+      )
+      const usedStaff = new Set<string>()
+      current.forEach((room) => {
+        if (room.proctorUserId) usedStaff.add(room.proctorUserId)
+        if (room.examinerUserId) usedStaff.add(room.examinerUserId)
+      })
+      const added = Array.from({ length: safeCount - current.length }, (_, offset) => {
+        const roomLab = suggestBatchRoomLab(
+          usedRoomKeys,
+          busySchedule.busyRoomKeys,
+          current.length + offset,
+        )
+        const pickedProctor = pickBatchStaff(proctors, usedStaff, busySchedule.busyStaffIds, '')
+        if (pickedProctor) usedStaff.add(pickedProctor.userId)
+        const pickedExaminer = pickBatchStaff(
+          examiners,
+          usedStaff,
+          busySchedule.busyStaffIds,
+          pickedProctor?.userId ?? '',
+        )
+        if (pickedExaminer) usedStaff.add(pickedExaminer.userId)
+        return {
+          roomLab,
+          maxSeats: String(DEFAULT_SHIFT_CAPACITY),
+          proctorUserId: pickedProctor?.userId ?? '',
+          examinerUserId: pickedExaminer?.userId ?? '',
+        }
+      })
       return [...current, ...added]
     })
     if (syncInput) {
@@ -96,6 +263,9 @@ export function BatchShiftCreatorModal({
       if (room.proctorUserId) usedStaff.add(room.proctorUserId)
       if (room.examinerUserId) usedStaff.add(room.examinerUserId)
     })
+    const usedRoomKeys = new Set(
+      rooms.map((room) => normalizeRoomKey(room.roomLab)).filter(Boolean),
+    )
 
     let filledSlots = 0
     let remainingEmptySlots = 0
@@ -104,9 +274,7 @@ export function BatchShiftCreatorModal({
       let nextProctor = room.proctorUserId
       let nextExaminer = room.examinerUserId
       if (!nextProctor) {
-        const picked = proctors.find(
-          (candidate) => !usedStaff.has(candidate.userId) && candidate.userId !== nextExaminer,
-        )
+        const picked = pickBatchStaff(proctors, usedStaff, busySchedule.busyStaffIds, nextExaminer)
         if (picked) {
           nextProctor = picked.userId
           usedStaff.add(picked.userId)
@@ -116,9 +284,7 @@ export function BatchShiftCreatorModal({
         }
       }
       if (!nextExaminer) {
-        const picked = examiners.find(
-          (candidate) => !usedStaff.has(candidate.userId) && candidate.userId !== nextProctor,
-        )
+        const picked = pickBatchStaff(examiners, usedStaff, busySchedule.busyStaffIds, nextProctor)
         if (picked) {
           nextExaminer = picked.userId
           usedStaff.add(picked.userId)
@@ -129,7 +295,8 @@ export function BatchShiftCreatorModal({
       }
       return {
         ...room,
-        roomLab: room.roomLab.trim() || `Phòng ${101 + idx}`,
+        roomLab:
+          room.roomLab.trim() || suggestBatchRoomLab(usedRoomKeys, busySchedule.busyRoomKeys, idx),
         proctorUserId: nextProctor,
         examinerUserId: nextExaminer,
       }
@@ -140,7 +307,9 @@ export function BatchShiftCreatorModal({
 
     if (remainingEmptySlots > 0) {
       setAutoFillNotice(
-        `Đã tự điền ${filledSlots} vị trí. Còn ${remainingEmptySlots} vị trí chưa đủ Giám thị/Giám khảo khả dụng không trùng nhau — bạn có thể chọn thủ công.`,
+        filledSlots > 0
+          ? `Đã tự điền ${filledSlots} vị trí. Còn ${remainingEmptySlots} vị trí chưa đủ Giám thị/Giám khảo khả dụng không trùng nhau — bạn có thể chọn thủ công.`
+          : `Còn ${remainingEmptySlots} vị trí chưa đủ Giám thị/Giám khảo khả dụng không trùng nhau — bạn có thể chọn thủ công.`,
       )
     } else if (filledSlots > 0) {
       setAutoFillNotice('Đã tự điền đầy đủ Giám thị và Giám khảo không trùng nhau cho tất cả các phòng.')
@@ -154,6 +323,11 @@ export function BatchShiftCreatorModal({
     key: K,
     value: RoomDraftRow[K],
   ) => {
+    if (key === 'proctorUserId') {
+      manuallyEditedStaffRef.current.add(`${index}:proctor`)
+    } else if (key === 'examinerUserId') {
+      manuallyEditedStaffRef.current.add(`${index}:examiner`)
+    }
     setRooms((current) =>
       current.map((room, idx) => (idx === index ? { ...room, [key]: value } : room)),
     )
@@ -388,107 +562,141 @@ export function BatchShiftCreatorModal({
         ) : null}
 
         <div className="space-y-2">
-          {rooms.map((room, index) => (
-            <div
-              key={index}
-              className="grid gap-2.5 rounded-xl border border-[#9EB7D2] bg-white p-2.5 sm:grid-cols-[1.1fr_90px_1.3fr_1.3fr]"
-            >
-              <label className="grid gap-1 text-[11px] font-bold text-[#1E3A5F]">
-                Phòng #{index + 1} *
-                <input
-                  required
-                  aria-label={`Tên phòng ${index + 1}`}
-                  className={cn(ds.field, 'h-9 text-xs')}
-                  value={room.roomLab}
-                  onChange={(event) => updateRoom(index, 'roomLab', event.target.value)}
-                />
-              </label>
+          {rooms.map((room, index) => {
+            const sameShiftRooms = rooms
+              .filter((_, otherIdx) => otherIdx !== index)
+              .map((other) => other.roomLab)
+            const proctorBusyLabel = room.proctorUserId
+              ? busySchedule.busyStaffLabels.get(room.proctorUserId)
+              : undefined
+            const examinerBusyLabel = room.examinerUserId
+              ? busySchedule.busyStaffLabels.get(room.examinerUserId)
+              : undefined
 
-              <label className="grid gap-1 text-[11px] font-bold text-[#1E3A5F]">
-                Ghế ({MIN_SHIFT_CAPACITY}–{MAX_SHIFT_CAPACITY})
-                <input
-                  required
-                  type="number"
-                  min={MIN_SHIFT_CAPACITY}
-                  max={MAX_SHIFT_CAPACITY}
-                  step={1}
-                  aria-label={`Sức chứa phòng ${index + 1}`}
-                  className={cn(ds.field, 'h-9 text-xs')}
-                  value={room.maxSeats}
-                  onChange={(event) => updateRoom(index, 'maxSeats', event.target.value)}
-                  onBlur={() => {
-                    if (!room.maxSeats.trim()) {
-                      updateRoom(index, 'maxSeats', String(DEFAULT_SHIFT_CAPACITY))
-                    }
-                  }}
-                />
-              </label>
+            return (
+              <div
+                key={index}
+                className="grid gap-2.5 rounded-xl border border-[#9EB7D2] bg-white p-2.5 sm:grid-cols-[minmax(0,1.1fr)_90px_minmax(0,1.3fr)_minmax(0,1.3fr)]"
+              >
+                <div className="grid min-w-0 gap-1 text-[11px] font-bold text-[#1E3A5F]">
+                  <span>Phòng #{index + 1} *</span>
+                  <ExamRoomSelect
+                    required
+                    disabled={busy}
+                    ariaLabel={`Tên phòng ${index + 1}`}
+                    className="h-9 text-xs"
+                    value={room.roomLab}
+                    onChange={(nextRoom) => updateRoom(index, 'roomLab', nextRoom)}
+                    existingRooms={existingRoomNames}
+                    sameShiftRooms={sameShiftRooms}
+                    busyRoomKeys={busySchedule.busyRoomKeys}
+                    busyRoomLabels={busySchedule.busyRoomLabels}
+                    placeholder={`VD: Phòng ${101 + index}`}
+                  />
+                </div>
 
-              <label className="grid gap-1 text-[11px] font-bold text-[#1E3A5F]">
-                Giám thị phòng {index + 1} *
-                <select
-                  required
-                  aria-label={`Giám thị phòng ${index + 1}`}
-                  className={cn(ds.field, 'h-9 text-xs')}
-                  value={room.proctorUserId}
-                  onChange={(event) => updateRoom(index, 'proctorUserId', event.target.value)}
-                >
-                  <option value="">Chọn Giám thị</option>
-                  {proctors.map((candidate) => {
-                    const takenIdx = rooms.findIndex(
-                      (other, otherIdx) =>
-                        otherIdx !== index &&
-                        (other.proctorUserId === candidate.userId ||
-                          other.examinerUserId === candidate.userId),
-                    )
-                    return (
-                      <option
-                        key={candidate.userId}
-                        value={candidate.userId}
-                        disabled={candidate.userId === room.examinerUserId || takenIdx !== -1}
-                      >
-                        {candidate.fullName}
-                        {candidate.detail ? ` · ${candidate.detail}` : ''}
-                        {takenIdx !== -1 ? ` (Đã coi Phòng #${takenIdx + 1})` : ''}
-                      </option>
-                    )
-                  })}
-                </select>
-              </label>
+                <label className="grid min-w-0 gap-1 text-[11px] font-bold text-[#1E3A5F]">
+                  Ghế ({MIN_SHIFT_CAPACITY}–{MAX_SHIFT_CAPACITY})
+                  <input
+                    required
+                    type="number"
+                    min={MIN_SHIFT_CAPACITY}
+                    max={MAX_SHIFT_CAPACITY}
+                    step={1}
+                    aria-label={`Sức chứa phòng ${index + 1}`}
+                    className={cn(ds.field, 'h-9 text-xs')}
+                    value={room.maxSeats}
+                    onChange={(event) => updateRoom(index, 'maxSeats', event.target.value)}
+                    onBlur={() => {
+                      if (!room.maxSeats.trim()) {
+                        updateRoom(index, 'maxSeats', String(DEFAULT_SHIFT_CAPACITY))
+                      }
+                    }}
+                  />
+                </label>
 
-              <label className="grid gap-1 text-[11px] font-bold text-[#1E3A5F]">
-                Giám khảo phòng {index + 1} *
-                <select
-                  required
-                  aria-label={`Giám khảo phòng ${index + 1}`}
-                  className={cn(ds.field, 'h-9 text-xs')}
-                  value={room.examinerUserId}
-                  onChange={(event) => updateRoom(index, 'examinerUserId', event.target.value)}
-                >
-                  <option value="">Chọn Giám khảo</option>
-                  {examiners.map((candidate) => {
-                    const takenIdx = rooms.findIndex(
-                      (other, otherIdx) =>
-                        otherIdx !== index &&
-                        (other.examinerUserId === candidate.userId ||
-                          other.proctorUserId === candidate.userId),
-                    )
-                    return (
-                      <option
-                        key={candidate.userId}
-                        value={candidate.userId}
-                        disabled={candidate.userId === room.proctorUserId || takenIdx !== -1}
-                      >
-                        {candidate.fullName}
-                        {candidate.detail ? ` · ${candidate.detail}` : ''}
-                        {takenIdx !== -1 ? ` (Đã chấm Phòng #${takenIdx + 1})` : ''}
-                      </option>
-                    )
-                  })}
-                </select>
-              </label>
-            </div>
-          ))}
+                <label className="grid min-w-0 gap-1 text-[11px] font-bold text-[#1E3A5F]">
+                  Giám thị phòng {index + 1} *
+                  <select
+                    required
+                    aria-label={`Giám thị phòng ${index + 1}`}
+                    className={cn(ds.field, 'h-9 text-xs')}
+                    value={room.proctorUserId}
+                    onChange={(event) => updateRoom(index, 'proctorUserId', event.target.value)}
+                  >
+                    <option value="">Chọn Giám thị</option>
+                    {proctors.map((candidate) => {
+                      const takenIdx = rooms.findIndex(
+                        (other, otherIdx) =>
+                          otherIdx !== index &&
+                          (other.proctorUserId === candidate.userId ||
+                            other.examinerUserId === candidate.userId),
+                      )
+                      const isBusyOtherShift = busySchedule.busyStaffIds.has(candidate.userId)
+                      return (
+                        <option
+                          key={candidate.userId}
+                          value={candidate.userId}
+                          disabled={candidate.userId === room.examinerUserId || takenIdx !== -1}
+                        >
+                          {candidate.fullName}
+                          {candidate.detail ? ` · ${candidate.detail}` : ''}
+                          {takenIdx !== -1 ? ` (Đã coi Phòng #${takenIdx + 1})` : ''}
+                          {isBusyOtherShift ? ' (Bận ca khác cùng giờ)' : ''}
+                        </option>
+                      )
+                    })}
+                  </select>
+                  {proctorBusyLabel ? (
+                    <span className="flex items-center gap-1 text-[11px] font-semibold text-[#9a630a]">
+                      <AlertTriangle className="size-3 shrink-0" aria-hidden="true" />
+                      Đang bận ca khác cùng giờ ({proctorBusyLabel})
+                    </span>
+                  ) : null}
+                </label>
+
+                <label className="grid min-w-0 gap-1 text-[11px] font-bold text-[#1E3A5F]">
+                  Giám khảo phòng {index + 1} *
+                  <select
+                    required
+                    aria-label={`Giám khảo phòng ${index + 1}`}
+                    className={cn(ds.field, 'h-9 text-xs')}
+                    value={room.examinerUserId}
+                    onChange={(event) => updateRoom(index, 'examinerUserId', event.target.value)}
+                  >
+                    <option value="">Chọn Giám khảo</option>
+                    {examiners.map((candidate) => {
+                      const takenIdx = rooms.findIndex(
+                        (other, otherIdx) =>
+                          otherIdx !== index &&
+                          (other.examinerUserId === candidate.userId ||
+                            other.proctorUserId === candidate.userId),
+                      )
+                      const isBusyOtherShift = busySchedule.busyStaffIds.has(candidate.userId)
+                      return (
+                        <option
+                          key={candidate.userId}
+                          value={candidate.userId}
+                          disabled={candidate.userId === room.proctorUserId || takenIdx !== -1}
+                        >
+                          {candidate.fullName}
+                          {candidate.detail ? ` · ${candidate.detail}` : ''}
+                          {takenIdx !== -1 ? ` (Đã chấm Phòng #${takenIdx + 1})` : ''}
+                          {isBusyOtherShift ? ' (Bận ca khác cùng giờ)' : ''}
+                        </option>
+                      )
+                    })}
+                  </select>
+                  {examinerBusyLabel ? (
+                    <span className="flex items-center gap-1 text-[11px] font-semibold text-[#9a630a]">
+                      <AlertTriangle className="size-3 shrink-0" aria-hidden="true" />
+                      Đang bận ca khác cùng giờ ({examinerBusyLabel})
+                    </span>
+                  ) : null}
+                </label>
+              </div>
+            )
+          })}
         </div>
       </form>
     </FormDialog>

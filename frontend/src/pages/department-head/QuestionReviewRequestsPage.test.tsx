@@ -167,4 +167,31 @@ describe('Question review requests', () => {
       }),
     )
   })
+
+  it('offers one-click "Xem các phiếu đã xử lý" button when PENDING tab is empty', async () => {
+    vi.mocked(service.list).mockImplementation(async (query) => {
+      if (query.status === 'COMPLETED') {
+        return {
+          items: [{ ...detail.summary, status: 'COMPLETED', pending: 0, approved: 2 }],
+          totalCount: 1,
+          page: 1,
+          pageSize: 12,
+        }
+      }
+      return { items: [], totalCount: 0, page: 1, pageSize: 12 }
+    })
+
+    mount('/department-head/question-review')
+
+    const processedBtn = await screen.findByRole('button', { name: 'Xem các phiếu đã xử lý' })
+    fireEvent.click(processedBtn)
+
+    await waitFor(() =>
+      expect(service.list).toHaveBeenCalledWith(
+        expect.objectContaining({ status: 'COMPLETED', page: 1 }),
+        expect.any(AbortSignal),
+      ),
+    )
+    expect(await screen.findByText('Nguyễn An')).toBeInTheDocument()
+  })
 })
