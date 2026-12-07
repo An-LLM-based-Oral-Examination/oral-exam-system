@@ -10,7 +10,7 @@ import {
   RefreshCw,
   Send,
 } from 'lucide-react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { classService } from '@/services/class.service'
 import type { ShiftStaffCandidate } from '@/services/course.service'
 import { officialExamService } from '@/services/officialExam.service'
@@ -29,8 +29,10 @@ import { ds } from '@/design/system'
 import { shouldIgnoreRowClick } from '@/lib/interactiveRow'
 import { cn } from '@/lib/utils'
 import { EmptyState } from '@/components/common/EmptyState'
+import { FilterDropMenu, type FilterDropMenuOption } from '@/components/common/FilterDropMenu'
 import { SearchField } from '@/components/common/SearchField'
 import { toast } from '@/components/common/toastStore'
+import { pickCurrentSemester, sortSemestersNewestFirst } from '@/lib/semester'
 import { userMessage } from '@/lib/userMessage'
 import {
   DEFAULT_SHIFT_CAPACITY,
@@ -87,7 +89,9 @@ function getSessionDate(session: OfficialExamSession) {
 
 export function ExaminationOfficerExamManagementPage() {
   const navigate = useNavigate()
+  const [searchParams, setSearchParams] = useSearchParams()
   const [semesters, setSemesters] = useState<SemesterOption[]>([])
+  const [semesterFilter, setSemesterFilter] = useState<string>('ALL')
   const [offerings, setOfferings] = useState<SemesterCourseOffering[]>([])
   const [eligibleCourses, setEligibleCourses] = useState<SemesterEligibleExamCourse[]>([])
   const [sessions, setSessions] = useState<OfficialExamSession[]>([])
@@ -122,6 +126,8 @@ export function ExaminationOfficerExamManagementPage() {
   const lecturerRequestVersion = useRef(0)
   const offeringsEpochRef = useRef(0)
   const pageEpochRef = useRef(0)
+  const initialSemesterParamRef = useRef(searchParams.get('semester')?.trim() ?? '')
+  const hasInitializedSemesterFilterRef = useRef(false)
   const candidatePreviewEpochRef = useRef(0)
   const createShiftButtonRef = useRef<HTMLButtonElement>(null)
   const createdShiftIdByRoomIdRef = useRef<Map<string, string>>(new Map())
@@ -222,9 +228,36 @@ export function ExaminationOfficerExamManagementPage() {
     return null
   }, [preparationBySessionId, selectedCourseSessions, shiftForm.examAttemptType])
 
+  const activeFilterSemester = useMemo(
+    () =>
+      semesterFilter === 'ALL'
+        ? undefined
+        : semesters.find((semester) => semester.id === semesterFilter),
+    [semesterFilter, semesters],
+  )
+
+  const semesterFilterOptions = useMemo<FilterDropMenuOption[]>(
+    () => [
+      { value: 'ALL', label: 'Tất cả học kỳ' },
+      ...semesters.map((semester) => ({
+        value: semester.id,
+        label: `${semester.code} · ${semester.name}`,
+      })),
+    ],
+    [semesters],
+  )
+
+  const semesterSessions = useMemo(() => {
+    if (semesterFilter === 'ALL' || !activeFilterSemester) return sessions
+    return sessions.filter((session) => {
+      if (session.semesterId) return session.semesterId === activeFilterSemester.id
+      return isDateInsideSemester(session.examDate, activeFilterSemester)
+    })
+  }, [activeFilterSemester, semesterFilter, sessions])
+
   const visibleSessions = useMemo(() => {
     const normalizedSearch = sessionSearch.trim().toLowerCase()
-    return sessions.filter((session) => {
+    return semesterSessions.filter((session) => {
       const attemptType = session.examAttemptType === 'RE' ? 'RE' : 'FE'
       if (attemptFilter !== 'ALL' && attemptType !== attemptFilter) return false
       if (!normalizedSearch) return true
@@ -242,21 +275,26 @@ export function ExaminationOfficerExamManagementPage() {
         .toLowerCase()
       return searchable.includes(normalizedSearch)
     })
-  }, [attemptFilter, sessionSearch, sessions, shiftsBySessionId])
+  }, [attemptFilter, semesterSessions, sessionSearch, shiftsBySessionId])
 
   const examSummary = useMemo(() => {
+    const scopedSessionIds = new Set(semesterSessions.map((session) => session.id))
+    const scopedActiveShifts =
+      semesterFilter === 'ALL' || !activeFilterSemester
+        ? activeShifts
+        : activeShifts.filter((shift) => scopedSessionIds.has(shift.sessionId))
     return {
-      totalSessions: sessions.length,
-      totalRooms: activeShifts.length,
-      upcoming: activeShifts.filter((shift) => {
+      totalSessions: semesterSessions.length,
+      totalRooms: scopedActiveShifts.length,
+      upcoming: scopedActiveShifts.filter((shift) => {
         const timestamp = new Date(shift.startTime).getTime()
         return Number.isFinite(timestamp) && timestamp > referenceTimestamp
       }).length,
-      published: activeShifts.filter(
+      published: scopedActiveShifts.filter(
         (shift) => shift.isExamPublished || shift.status.toUpperCase() === 'PUBLISHED',
       ).length,
     }
-  }, [activeShifts, referenceTimestamp, sessions.length])
+  }, [activeFilterSemester, activeShifts, referenceTimestamp, semesterFilter, semesterSessions])
 
   const loadOfferings = useCallback(async (semesterId: string) => {
     const epoch = ++offeringsEpochRef.current
@@ -391,7 +429,8 @@ export function ExaminationOfficerExamManagementPage() {
         prepPromise,
       ])
       if (epoch !== pageEpochRef.current) return
-      setSemesters(semesterResult)
+      const sortedSemesters = sortSemestersNewestFirst(semesterResult)
+      setSemesters(sortedSemesters)
       setSessions(sessionResult)
       setShifts(shiftResult)
       if (prepOutcome.ok) {
@@ -402,26 +441,43 @@ export function ExaminationOfficerExamManagementPage() {
       }
       setReferenceTimestamp(Date.now())
 
-      const today = getLocalTodayDate()
-      const currentSemester =
-        semesterResult.find(
-          (semester) =>
-            semester.isActive &&
-            today >= semester.startDate.slice(0, 10) &&
-            today <= semester.endDate.slice(0, 10),
-        ) ?? semesterResult[0]
-      if (currentSemester) {
-        await loadOfferings(currentSemester.id)
+      const currentSemester = pickCurrentSemester(sortedSemesters)
+      const isInitialLoad = !hasInitializedSemesterFilterRef.current
+      let preferredSemester = currentSemester
+      if (isInitialLoad) {
+        hasInitializedSemesterFilterRef.current = true
+        const requestedParam = initialSemesterParamRef.current
+        if (requestedParam.toUpperCase() === 'ALL') {
+          setSemesterFilter('ALL')
+        } else if (requestedParam) {
+          const matched = sortedSemesters.find(
+            (semester) =>
+              semester.id === requestedParam ||
+              semester.code.toLowerCase() === requestedParam.toLowerCase(),
+          )
+          if (matched) {
+            setSemesterFilter(matched.id)
+            preferredSemester = matched
+          } else {
+            setSemesterFilter(currentSemester?.id ?? 'ALL')
+          }
+        } else {
+          setSemesterFilter(currentSemester?.id ?? 'ALL')
+        }
+      }
+
+      if (isInitialLoad && preferredSemester) {
+        await loadOfferings(preferredSemester.id)
         if (epoch !== pageEpochRef.current) return
-        const defaultWindow = getDefaultShiftWindow(currentSemester)
+        const defaultWindow = getDefaultShiftWindow(preferredSemester)
         setShiftForm((current) => ({
           ...current,
-          semesterId: currentSemester.id,
+          semesterId: preferredSemester.id,
           shifts: current.shifts.map((item, idx) =>
             idx === 0 &&
             (!item.startTime ||
               !item.endTime ||
-              !isDateInsideSemester(item.startTime, currentSemester))
+              !isDateInsideSemester(item.startTime, preferredSemester))
               ? {
                   ...item,
                   shiftName: item.shiftName || 'Ca 1',
@@ -483,29 +539,64 @@ export function ExaminationOfficerExamManagementPage() {
     await loadOfferings(semesterId)
   }
 
-  const handleCourseChange = (courseId: string) => {
-    const chosenOffering = offerings.find((item) => item.courseId === courseId)
-    resetCandidateImport()
-    resetCreationProgress()
-    setShiftForm((current) => ({
-      ...current,
-      courseId,
-      sessionId: '',
-      shifts: current.shifts.map((shift) => ({
-        ...shift,
-        rooms: shift.rooms.map((room) => ({
-          ...room,
-          proctorUserId: '',
-          examinerUserId: '',
+  const handleCourseChange = useCallback(
+    (courseId: string) => {
+      const chosenOffering = offerings.find((item) => item.courseId === courseId)
+      resetCandidateImport()
+      resetCreationProgress()
+      setShiftForm((current) => ({
+        ...current,
+        courseId,
+        sessionId: '',
+        shifts: current.shifts.map((shift) => ({
+          ...shift,
+          rooms: shift.rooms.map((room) => ({
+            ...room,
+            proctorUserId: '',
+            examinerUserId: '',
+          })),
         })),
-      })),
-    }))
-    void loadCourseLecturers(courseId, shiftForm.semesterId, chosenOffering?.academicProgramId)
+      }))
+      void loadCourseLecturers(courseId, shiftForm.semesterId, chosenOffering?.academicProgramId)
+    },
+    [loadCourseLecturers, offerings, resetCandidateImport, resetCreationProgress, shiftForm.semesterId],
+  )
+
+  const handleShiftFormFieldChange = useCallback(
+    <K extends keyof CreateShiftFormState>(key: K, value: CreateShiftFormState[K]) => {
+      setShiftForm((current) => {
+        if (key === 'examAttemptType' && value !== current.examAttemptType) {
+          resetCandidateImport()
+          resetCreationProgress()
+        }
+        return { ...current, [key]: value }
+      })
+    },
+    [resetCandidateImport, resetCreationProgress],
+  )
+
+  const handleSemesterFilterChange = (nextSemesterId: string) => {
+    setSemesterFilter(nextSemesterId)
+    setSearchParams(
+      (previous) => {
+        const next = new URLSearchParams(previous)
+        next.set('semester', nextSemesterId)
+        return next
+      },
+      { replace: true },
+    )
   }
 
   const openCreateShift = () => {
     setError('')
     resetCreationProgress()
+    const preferredSemesterId =
+      semesterFilter !== 'ALL'
+        ? semesterFilter
+        : (pickCurrentSemester(semesters)?.id ?? semesters[0]?.id ?? '')
+    if (preferredSemesterId && preferredSemesterId !== shiftForm.semesterId) {
+      void handleSemesterChange(preferredSemesterId)
+    }
     setIsCreateShiftOpen(true)
   }
 
@@ -1204,8 +1295,8 @@ export function ExaminationOfficerExamManagementPage() {
           ))}
         </div>
 
-        <div className="flex flex-col gap-3 border-b border-[#CBD8E6] px-5 py-3.5 sm:flex-row sm:items-center">
-          <label className="relative flex-1 sm:min-w-[320px] sm:max-w-md" htmlFor="session-search">
+        <div className="flex flex-col gap-3 border-b border-[#CBD8E6] px-5 py-3.5 lg:flex-row lg:items-center">
+          <label className="relative min-w-0 flex-1 lg:max-w-md" htmlFor="session-search">
             <span className="sr-only">Tìm đợt thi</span>
             <SearchField
               id="session-search"
@@ -1215,33 +1306,45 @@ export function ExaminationOfficerExamManagementPage() {
               onChange={(event) => setSessionSearch(event.target.value)}
             />
           </label>
-          <label className={cn(ds.filterStatus, 'sm:min-w-[160px]')} htmlFor="session-attempt-filter">
-            <span className="sr-only">Lọc theo đợt thi</span>
-            <select
-              id="session-attempt-filter"
-              className={ds.field}
-              value={attemptFilter}
-              onChange={(event) =>
-                setAttemptFilter(
-                  event.target.value === 'FE' || event.target.value === 'RE'
-                    ? event.target.value
-                    : 'ALL',
-                )
-              }
+          <div className="flex flex-wrap items-center gap-2.5">
+            {semesters.length > 0 ? (
+              <FilterDropMenu
+                label="Lọc theo học kỳ"
+                value={semesterFilter}
+                options={semesterFilterOptions}
+                onChange={handleSemesterFilterChange}
+                className="w-full sm:w-56 shrink-0"
+                menuMinWidth={220}
+              />
+            ) : null}
+            <label className="w-full shrink-0 sm:w-44" htmlFor="session-attempt-filter">
+              <span className="sr-only">Lọc theo đợt thi</span>
+              <select
+                id="session-attempt-filter"
+                className={ds.field}
+                value={attemptFilter}
+                onChange={(event) =>
+                  setAttemptFilter(
+                    event.target.value === 'FE' || event.target.value === 'RE'
+                      ? event.target.value
+                      : 'ALL',
+                  )
+                }
+              >
+                <option value="ALL">Tất cả đợt thi</option>
+                <option value="FE">Thi lần 1</option>
+                <option value="RE">Thi lại</option>
+              </select>
+            </label>
+            <button
+              type="button"
+              onClick={() => void loadPage()}
+              disabled={isLoading}
+              className={cn(ds.outlineButton, 'shrink-0')}
             >
-              <option value="ALL">Tất cả đợt thi</option>
-              <option value="FE">Thi lần 1</option>
-              <option value="RE">Thi lại</option>
-            </select>
-          </label>
-          <button
-            type="button"
-            onClick={() => void loadPage()}
-            disabled={isLoading}
-            className={ds.outlineButton}
-          >
-            <RefreshCw className={cn('size-4', isLoading && 'animate-spin')} /> Làm mới
-          </button>
+              <RefreshCw className={cn('size-4', isLoading && 'animate-spin')} /> Làm mới
+            </button>
+          </div>
         </div>
 
         <div className="p-5">
@@ -1254,11 +1357,30 @@ export function ExaminationOfficerExamManagementPage() {
             <EmptyState
               compact
               icon={CalendarDays}
-              title={sessions.length === 0 ? 'Chưa có đợt tổ chức' : 'Không tìm thấy đợt thi phù hợp'}
+              title={
+                sessions.length === 0
+                  ? 'Chưa có đợt tổ chức'
+                  : semesterFilter !== 'ALL' && semesterSessions.length === 0
+                    ? `Chưa có đợt thi trong kỳ ${activeFilterSemester?.code ?? 'đã chọn'}`
+                    : 'Không tìm thấy đợt thi phù hợp'
+              }
               description={
                 sessions.length === 0
                   ? 'Nhấn “Tạo ca thi” để mở đợt thi và phòng thi đầu tiên, sau đó gửi yêu cầu Trưởng BM chuẩn bị đề.'
-                  : 'Thử thay đổi từ khóa hoặc bộ lọc đợt thi.'
+                  : semesterFilter !== 'ALL' && semesterSessions.length === 0
+                    ? `Hiện có ${sessions.length} đợt thi ở các học kỳ khác. Bạn có thể tạo ca thi mới hoặc xem tất cả học kỳ.`
+                    : 'Thử thay đổi từ khóa hoặc bộ lọc đợt thi.'
+              }
+              action={
+                semesterFilter !== 'ALL' && sessions.length > 0 ? (
+                  <button
+                    type="button"
+                    onClick={() => handleSemesterFilterChange('ALL')}
+                    className={ds.outlineButton}
+                  >
+                    Xem tất cả học kỳ
+                  </button>
+                ) : undefined
               }
             />
           ) : (
@@ -1358,7 +1480,12 @@ export function ExaminationOfficerExamManagementPage() {
       <RequestSemesterPreparationDialog
         open={isSemesterPrepOpen}
         semesters={semesters}
-        defaultSemesterId={shiftForm.semesterId || semesters[0]?.id}
+        defaultSemesterId={
+          (semesterFilter !== 'ALL' ? semesterFilter : '') ||
+          shiftForm.semesterId ||
+          pickCurrentSemester(semesters)?.id ||
+          semesters[0]?.id
+        }
         sessions={sessions}
         activeShiftCountBySessionId={activeShiftCountBySessionId}
         preparations={preparations}
@@ -1380,6 +1507,7 @@ export function ExaminationOfficerExamManagementPage() {
         selectedCourseSessions={selectedCourseSessions}
         existingAttemptActiveShiftCount={selectedAttemptActiveShiftCount}
         existingPreparation={selectedAttemptPreparation}
+        existingShifts={shifts}
         proctorOptions={proctorOptions}
         examinerOptions={examinerOptions}
         shiftForm={shiftForm}
@@ -1396,13 +1524,7 @@ export function ExaminationOfficerExamManagementPage() {
         onSubmit={submitShift}
         onSemesterChange={(semesterId) => void handleSemesterChange(semesterId)}
         onCourseChange={handleCourseChange}
-        onChangeField={(key, value) => {
-          if (key === 'examAttemptType' && value !== shiftForm.examAttemptType) {
-            resetCandidateImport()
-            resetCreationProgress()
-          }
-          setShiftForm((current) => ({ ...current, [key]: value }))
-        }}
+        onChangeField={handleShiftFormFieldChange}
       />
 
       <CreatedShiftSuccessDialog

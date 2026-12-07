@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AlertTriangle, CheckCircle2, LoaderCircle, Shuffle } from 'lucide-react'
 import { officialExamService } from '@/services/officialExam.service'
 import type {
@@ -46,49 +46,94 @@ export function AutoAllocateWizardDialog({
   const [committing, setCommitting] = useState(false)
   const [showCommitConfirm, setShowCommitConfirm] = useState(false)
   const [error, setError] = useState('')
-  const dryRunPendingRef = useRef(false)
+  const dryRunEpochRef = useRef(0)
+  const autoDryRunTimerRef = useRef<number | null>(null)
   const commitPendingRef = useRef(false)
 
-  const effectiveShiftIds = selectedShiftIds
+  const effectiveShiftIds = useMemo(() => {
+    const validIds = new Set(scheduledShifts.map((shift) => shift.id))
+    return selectedShiftIds.filter((id) => validIds.has(id))
+  }, [scheduledShifts, selectedShiftIds])
   const selectedShifts = useMemo(
     () => scheduledShifts.filter((shift) => effectiveShiftIds.includes(shift.id)),
     [effectiveShiftIds, scheduledShifts],
   )
 
+  const clearAutoDryRunTimer = useCallback(() => {
+    if (autoDryRunTimerRef.current !== null) {
+      window.clearTimeout(autoDryRunTimerRef.current)
+      autoDryRunTimerRef.current = null
+    }
+  }, [])
+
+  const executeDryRun = useCallback(
+    async (shiftIds: readonly string[], assignSets: boolean) => {
+      if (commitPendingRef.current || shiftIds.length === 0) {
+        return
+      }
+      const epoch = ++dryRunEpochRef.current
+      setRunningDryRun(true)
+      setError('')
+      try {
+        const result = await officialExamService.autoAllocateStudents(sessionId, {
+          shiftIds: [...shiftIds],
+          assignHandedOverExamSets: assignSets,
+          dryRun: true,
+        })
+        if (epoch !== dryRunEpochRef.current) return
+        setDryRunResult(result)
+      } catch (dryRunError) {
+        if (epoch !== dryRunEpochRef.current) return
+        setDryRunResult(null)
+        setError(userMessage(dryRunError, 'Không thể chạy thử phân bổ phòng thi.'))
+      } finally {
+        if (epoch === dryRunEpochRef.current) {
+          setRunningDryRun(false)
+        }
+      }
+    },
+    [sessionId],
+  )
+
+  useEffect(() => {
+    clearAutoDryRunTimer()
+    if (!open || effectiveShiftIds.length === 0) {
+      dryRunEpochRef.current += 1
+      return () => {
+        clearAutoDryRunTimer()
+        dryRunEpochRef.current += 1
+      }
+    }
+    autoDryRunTimerRef.current = window.setTimeout(() => {
+      autoDryRunTimerRef.current = null
+      void executeDryRun(effectiveShiftIds, assignHandedOverExamSets)
+    }, 150)
+
+    return () => {
+      clearAutoDryRunTimer()
+      dryRunEpochRef.current += 1
+    }
+  }, [
+    assignHandedOverExamSets,
+    clearAutoDryRunTimer,
+    effectiveShiftIds,
+    executeDryRun,
+    open,
+  ])
+
   const toggleShift = (shiftId: string) => {
+    clearAutoDryRunTimer()
+    dryRunEpochRef.current += 1
+    setRunningDryRun(false)
     setSelectedShiftIds((current) =>
       current.includes(shiftId) ? current.filter((id) => id !== shiftId) : [...current, shiftId],
     )
     setDryRunResult(null)
   }
 
-  const runDryRun = async () => {
-    if (
-      dryRunPendingRef.current ||
-      commitPendingRef.current ||
-      runningDryRun ||
-      committing ||
-      effectiveShiftIds.length === 0
-    ) {
-      return
-    }
-    dryRunPendingRef.current = true
-    setRunningDryRun(true)
-    setError('')
-    try {
-      const result = await officialExamService.autoAllocateStudents(sessionId, {
-        shiftIds: effectiveShiftIds,
-        assignHandedOverExamSets,
-        dryRun: true,
-      })
-      setDryRunResult(result)
-    } catch (dryRunError) {
-      setDryRunResult(null)
-      setError(userMessage(dryRunError, 'Không thể chạy thử phân bổ phòng thi.'))
-    } finally {
-      dryRunPendingRef.current = false
-      setRunningDryRun(false)
-    }
+  const runDryRun = () => {
+    clearAutoDryRunTimer()
+    void executeDryRun(effectiveShiftIds, assignHandedOverExamSets)
   }
 
   const executeCommit = async () => {
@@ -184,14 +229,14 @@ export function AutoAllocateWizardDialog({
         icon={Shuffle}
         eyebrow="CHIA PHÒNG NGẪU NHIÊN"
         title="Chia phòng ngẫu nhiên & Cân bằng ca cuối"
-        busy={runningDryRun || committing}
-        onClose={() => !(runningDryRun || committing) && onClose()}
+        busy={committing}
+        onClose={() => !committing && onClose()}
         footer={
           <DialogFooter variant="calm">
             <button
               type="button"
               className={ds.outlineButton}
-              disabled={runningDryRun || committing}
+              disabled={committing}
               onClick={onClose}
             >
               Đóng
@@ -205,14 +250,14 @@ export function AutoAllocateWizardDialog({
                 scheduledShifts.length === 0 ||
                 effectiveShiftIds.length === 0
               }
-              onClick={() => void runDryRun()}
+              onClick={runDryRun}
             >
               {runningDryRun ? (
                 <LoaderCircle className="size-4 animate-spin" />
               ) : (
                 <Shuffle className="size-4" />
               )}
-              Xem trước phân bổ
+              {dryRunResult ? 'Chạy thử lại' : 'Xem trước phân bổ'}
             </button>
             <button
               type="button"
@@ -305,7 +350,12 @@ export function AutoAllocateWizardDialog({
             </label>
           </div>
 
-          {dryRunResult ? (
+          {runningDryRun && !dryRunResult ? (
+            <div className="flex items-center justify-center gap-2 rounded-2xl border border-[#CBD8E6] bg-[#F8FBFD] px-4 py-6 text-xs font-semibold text-[#1E3A5F]">
+              <LoaderCircle className="size-4 animate-spin text-[#1C4D8D]" aria-hidden="true" />
+              Đang tính toán dự kiến chia phòng thi…
+            </div>
+          ) : dryRunResult ? (
             <div className="space-y-3 rounded-2xl border border-[#9EB7D2] bg-white p-4">
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-semibold text-[#0F2854]">
                 <span>

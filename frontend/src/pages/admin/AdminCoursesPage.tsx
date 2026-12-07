@@ -25,6 +25,7 @@ import {
   type NormalizedProblem,
 } from '@/lib/problemDetails'
 import { shouldIgnoreRowClick } from '@/lib/interactiveRow'
+import { pickCurrentSemester, sortSemestersNewestFirst } from '@/lib/semester'
 import { cn } from '@/lib/utils'
 import { AdminCourseClosModal } from '@/pages/admin/AdminCourseClosModal'
 import { AdminPageHeader } from '@/pages/admin/components/AdminPageHeader'
@@ -229,18 +230,42 @@ export function AdminCoursesPage() {
     return map
   }, [programs])
 
+  const sortedSemesters = useMemo(() => sortSemestersNewestFirst(semesters), [semesters])
+
+  const defaultSemesterId = useMemo(
+    () => pickCurrentSemester(sortedSemesters, true)?.id ?? '',
+    [sortedSemesters],
+  )
+
   const semesterMap = useMemo(() => {
     const map = new Map<string, SemesterItem>()
-    for (const s of semesters) map.set(s.id, s)
+    for (const s of sortedSemesters) map.set(s.id, s)
     return map
-  }, [semesters])
+  }, [sortedSemesters])
 
   const semesterFilterOptions = useMemo<FilterDropMenuOption[]>(() => {
     return [
       { value: '', label: 'Tất cả học kỳ' },
-      ...semesters.map((s) => ({ value: s.id, label: `${s.code} — ${s.name}` })),
+      ...sortedSemesters.map((s) => ({ value: s.id, label: `${s.code} — ${s.name}` })),
     ]
-  }, [semesters])
+  }, [sortedSemesters])
+
+  const userEditedCourseSemesterRef = useRef(false)
+
+  useEffect(() => {
+    if (
+      !showCourseModal ||
+      userEditedCourseSemesterRef.current ||
+      courseSemesterId ||
+      !defaultSemesterId
+    ) {
+      return
+    }
+    const timer = window.setTimeout(() => {
+      setCourseSemesterId(defaultSemesterId)
+    }, 0)
+    return () => window.clearTimeout(timer)
+  }, [courseSemesterId, defaultSemesterId, showCourseModal])
 
   const programFilterOptions = useMemo<FilterDropMenuOption[]>(() => {
     return [
@@ -371,7 +396,8 @@ export function AdminCoursesPage() {
   const handleOpenCreateCourse = () => {
     const activeFilteredProgram =
       programFilter && programMap.get(programFilter)?.isActive ? programFilter : ''
-    const defaultSemesterId = (semesters.find((s) => s.isActive) ?? semesters[0])?.id ?? ''
+    const activeFilteredSemester =
+      semesterFilter && semesterMap.has(semesterFilter) ? semesterFilter : ''
     setEditingCourse(null)
     setCourseCode('')
     setCourseName('')
@@ -380,7 +406,8 @@ export function AdminCoursesPage() {
     setCourseDescription('')
     setCourseProgramId(activeFilteredProgram)
     setCourseDeptHeadId('')
-    setCourseSemesterId(defaultSemesterId)
+    userEditedCourseSemesterRef.current = false
+    setCourseSemesterId(activeFilteredSemester || defaultSemesterId)
     setCourseIsActive(true)
     setCourseFieldErrors({})
     setCourseDialogProblem(null)
@@ -388,7 +415,6 @@ export function AdminCoursesPage() {
   }
 
   const handleOpenEditCourse = (c: AdminCourseItem) => {
-    const defaultSemesterId = (semesters.find((s) => s.isActive) ?? semesters[0])?.id ?? ''
     setEditingCourse(c)
     setCourseCode(c.code)
     setCourseName(c.name)
@@ -397,6 +423,7 @@ export function AdminCoursesPage() {
     setCourseDescription(c.description || '')
     setCourseProgramId(c.academicProgramId || '')
     setCourseDeptHeadId(c.departmentHeadUserId || '')
+    userEditedCourseSemesterRef.current = false
     setCourseSemesterId(c.semesterId || defaultSemesterId)
     setCourseIsActive(c.isActive)
     setCourseFieldErrors({})
@@ -1272,6 +1299,7 @@ export function AdminCoursesPage() {
                 id="course-semester"
                 value={courseSemesterId}
                 onChange={(event) => {
+                  userEditedCourseSemesterRef.current = true
                   setCourseSemesterId(event.target.value)
                   setCourseFieldErrors((prev) => ({ ...prev, semesterId: undefined }))
                 }}
@@ -1284,7 +1312,7 @@ export function AdminCoursesPage() {
                 )}
               >
                 <option value="">-- Chọn học kỳ --</option>
-                {semesters.map((s) => (
+                {sortedSemesters.map((s) => (
                   <option key={s.id} value={s.id}>
                     {s.code} - {s.name}
                   </option>

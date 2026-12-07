@@ -203,7 +203,7 @@ describe('ExaminationOfficerExamManagementPage', () => {
     expect(screen.queryByLabelText(/Học kỳ/)).not.toBeInTheDocument()
     await openCreateDialog()
     await waitFor(() => expect(screen.getByLabelText(/Học kỳ/)).toHaveValue('semester-1'))
-    expect(screen.getByLabelText(/Môn thi trong học kỳ/)).toHaveValue('')
+    await waitFor(() => expect(screen.getByLabelText(/Môn thi trong học kỳ/)).toHaveValue('course-1'))
     expect(listSemesters).toHaveBeenCalledWith()
     expect(listSemesterCourseOfferings).toHaveBeenCalledWith('semester-1')
     expect(screen.queryByText('Tạo kỳ thi')).not.toBeInTheDocument()
@@ -227,7 +227,14 @@ describe('ExaminationOfficerExamManagementPage', () => {
   it('resets the course when the examination officer changes semester', async () => {
     listSemesters.mockResolvedValueOnce([
       semester,
-      { ...semester, id: 'semester-2', code: 'SU26', name: 'Summer 2026' },
+      {
+        ...semester,
+        id: 'semester-2',
+        code: 'SU26',
+        name: 'Summer 2026',
+        startDate: '2026-05-01',
+        endDate: '2026-08-31',
+      },
     ])
     listSemesterCourseOfferings.mockResolvedValueOnce([offering]).mockResolvedValueOnce([])
 
@@ -351,7 +358,7 @@ describe('ExaminationOfficerExamManagementPage', () => {
     expect(examinerSelect.textContent).not.toContain('Nguyen Dang Hai')
 
     fireEvent.change(screen.getByLabelText(/Tên ca/), { target: { value: 'Ca 2' } })
-    fireEvent.change(screen.getByLabelText(/Tên phòng/), { target: { value: 'Lab 302' } })
+    fireEvent.change(screen.getByLabelText(/Tên phòng/), { target: { value: 'Lab 402' } })
     fireEvent.change(screen.getByLabelText(/Bắt đầu/), { target: { value: '2026-11-20T13:00' } })
     fireEvent.change(screen.getByLabelText(/Kết thúc/), { target: { value: '2026-11-20T14:30' } })
     fireEvent.change(proctorSelect, { target: { value: 'pure-proctor-1' } })
@@ -384,7 +391,7 @@ describe('ExaminationOfficerExamManagementPage', () => {
     })
     goToStep2()
     fireEvent.change(screen.getByLabelText(/Tên ca/), { target: { value: 'Ca 1' } })
-    fireEvent.change(screen.getByLabelText(/Tên phòng/), { target: { value: 'Lab 301' } })
+    fireEvent.change(screen.getByLabelText(/Tên phòng/), { target: { value: 'Lab 401' } })
     fireEvent.change(screen.getByLabelText(/Bắt đầu/), { target: { value: '2026-11-20T08:00' } })
     fireEvent.change(screen.getByLabelText(/Kết thúc/), { target: { value: '2026-11-20T09:30' } })
     await waitFor(() =>
@@ -425,7 +432,7 @@ describe('ExaminationOfficerExamManagementPage', () => {
     })
     goToStep2()
     fireEvent.change(screen.getByLabelText(/Tên ca/), { target: { value: 'Ca 1' } })
-    fireEvent.change(screen.getByLabelText(/Tên phòng/), { target: { value: 'Lab 301' } })
+    fireEvent.change(screen.getByLabelText(/Tên phòng/), { target: { value: 'Lab 401' } })
     fireEvent.change(screen.getByLabelText(/Bắt đầu/), { target: { value: '2026-11-20T08:00' } })
     fireEvent.change(screen.getByLabelText(/Kết thúc/), { target: { value: '2026-11-20T09:30' } })
     await waitFor(() =>
@@ -473,7 +480,7 @@ describe('ExaminationOfficerExamManagementPage', () => {
     })
     goToStep2()
     fireEvent.change(screen.getByLabelText(/Tên ca/), { target: { value: 'Ca 1' } })
-    fireEvent.change(screen.getByLabelText(/Tên phòng/), { target: { value: 'Lab 301' } })
+    fireEvent.change(screen.getByLabelText(/Tên phòng/), { target: { value: 'Lab 401' } })
     fireEvent.change(screen.getByLabelText(/Bắt đầu/), { target: { value: '2026-11-20T08:00' } })
     fireEvent.change(screen.getByLabelText(/Kết thúc/), { target: { value: '2026-11-20T09:30' } })
     await waitFor(() =>
@@ -530,7 +537,7 @@ describe('ExaminationOfficerExamManagementPage', () => {
   })
 
   it('creates multiple rooms in one shift via batchOpenShifts when adding a second room', async () => {
-    getCourseLecturers.mockResolvedValueOnce([
+    getCourseLecturers.mockResolvedValue([
       ...courseLecturers,
       {
         lecturerId: 'proctor-2',
@@ -583,12 +590,12 @@ describe('ExaminationOfficerExamManagementPage', () => {
 
     expect(labInputs).toHaveLength(2)
 
-    fireEvent.change(labInputs[0], { target: { value: 'AL-R201' } })
+    fireEvent.change(labInputs[0], { target: { value: 'Phòng 201' } })
     fireEvent.change(seatInputs[0], { target: { value: '24' } })
     fireEvent.change(proctorSelects[0], { target: { value: 'proctor-1' } })
     fireEvent.change(examinerSelects[0], { target: { value: 'examiner-1' } })
 
-    fireEvent.change(labInputs[1], { target: { value: 'AL-R202' } })
+    fireEvent.change(labInputs[1], { target: { value: 'Phòng 202' } })
     fireEvent.change(seatInputs[1], { target: { value: '24' } })
     fireEvent.change(proctorSelects[1], { target: { value: 'proctor-2' } })
     fireEvent.change(examinerSelects[1], { target: { value: 'examiner-2' } })
@@ -602,13 +609,13 @@ describe('ExaminationOfficerExamManagementPage', () => {
         endTime: new Date('2026-11-20T09:30').toISOString(),
         rooms: [
           {
-            roomLab: 'AL-R201',
+            roomLab: 'Phòng 201',
             maxSeats: 24,
             proctorUserId: 'proctor-1',
             examinerUserId: 'examiner-1',
           },
           {
-            roomLab: 'AL-R202',
+            roomLab: 'Phòng 202',
             maxSeats: 24,
             proctorUserId: 'proctor-2',
             examinerUserId: 'examiner-2',
@@ -939,8 +946,8 @@ describe('ExaminationOfficerExamManagementPage', () => {
   })
 
   it('auto-fills distinct proctor and examiner across multiple rooms in Step 2 via 1-click button while excluding department heads', async () => {
-    getCourseLecturers.mockRejectedValueOnce({ status: 403, detail: 'FORBIDDEN' })
-    getShiftStaffCandidates.mockResolvedValueOnce({
+    getCourseLecturers.mockRejectedValue({ status: 403, detail: 'FORBIDDEN' })
+    getShiftStaffCandidates.mockResolvedValue({
       proctors: [
         { userId: 'proctor-1', fullName: 'Giám thị 1', detail: 'gt1@fe.edu.vn' },
         { userId: 'proctor-2', fullName: 'Giám thị 2', detail: 'gt2@fe.edu.vn' },
@@ -1040,5 +1047,43 @@ describe('ExaminationOfficerExamManagementPage', () => {
       expect(screen.queryByText(/Hợp lệ: 25 thí sinh/)).not.toBeInTheDocument()
       expect(screen.queryByText('slow-candidates.xlsx')).not.toBeInTheDocument()
     })
+  })
+
+  it('defaults to the current semester filter, shows quick fallback to all semesters when empty, and respects ?semester=', async () => {
+    const pastSemester = {
+      id: 'semester-su26',
+      code: 'SU26',
+      name: 'Summer 2026',
+      startDate: '2026-05-01',
+      endDate: '2026-08-31',
+      isActive: false,
+    }
+    const oldSession = {
+      ...existingSession,
+      id: 'session-old',
+      semesterId: 'semester-su26',
+      title: 'SWP391 · Summer 2026 · Thi thật',
+      examDate: '2026-08-15',
+    }
+    listSemesters.mockResolvedValue([pastSemester, semester])
+    getSessions.mockResolvedValue([oldSession])
+
+    const { unmount } = render(
+      <MemoryRouter>
+        <ExaminationOfficerExamManagementPage />
+      </MemoryRouter>,
+    )
+
+    expect(await screen.findByText(/Chưa có đợt thi trong kỳ FA26/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Xem tất cả học kỳ' }))
+    expect(await screen.findByText('SWP391 · Summer 2026 · Thi thật')).toBeInTheDocument()
+    unmount()
+
+    render(
+      <MemoryRouter initialEntries={['/?semester=SU26']}>
+        <ExaminationOfficerExamManagementPage />
+      </MemoryRouter>,
+    )
+    expect(await screen.findByText('SWP391 · Summer 2026 · Thi thật')).toBeInTheDocument()
   })
 })

@@ -1,0 +1,258 @@
+import { MemoryRouter } from 'react-router-dom'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { ExaminationOfficerGradeSelectorPage } from '../ExaminationOfficerGradeSelectorPage'
+import { ExaminationOfficerMonitorSelectorPage } from '../ExaminationOfficerMonitorSelectorPage'
+import { ExaminationOfficerDlqPage } from '../ExaminationOfficerDlqPage'
+import { classService } from '@/services/class.service'
+import { officialExamService } from '@/services/officialExam.service'
+import { deadLetterQueueService } from '@/services/deadLetterQueue.service'
+import type { SemesterOption } from '@/types/class.types'
+import type { ExamShift, OfficialExamSession } from '@/types/officialExam.types'
+
+vi.mock('@/services/class.service', () => ({
+  classService: {
+    listSemesters: vi.fn(),
+  },
+}))
+
+vi.mock('@/services/officialExam.service', () => ({
+  officialExamService: {
+    getShifts: vi.fn(),
+    getSessions: vi.fn(),
+  },
+}))
+
+vi.mock('@/services/deadLetterQueue.service', () => ({
+  deadLetterQueueService: {
+    listForExaminationOfficer: vi.fn(),
+    replayForExaminationOfficer: vi.fn(),
+    resolveForExaminationOfficer: vi.fn(),
+  },
+}))
+
+const mockListSemesters = vi.mocked(classService.listSemesters)
+const mockGetShifts = vi.mocked(officialExamService.getShifts)
+const mockGetSessions = vi.mocked(officialExamService.getSessions)
+const mockListDlq = vi.mocked(deadLetterQueueService.listForExaminationOfficer)
+
+const semestersFixture: SemesterOption[] = [
+  {
+    id: 'sem-su26',
+    code: 'SU26',
+    name: 'Summer 2026',
+    startDate: '2026-05-01',
+    endDate: '2026-08-31',
+    isActive: false,
+  },
+  {
+    id: 'sem-fa26',
+    code: 'FA26',
+    name: 'Fall 2026',
+    startDate: '2026-09-01',
+    endDate: '2026-12-31',
+    isActive: true,
+  },
+]
+
+const sessionsFixture: OfficialExamSession[] = [
+  {
+    id: 'sess-fa26',
+    courseId: 'c1',
+    semesterId: 'sem-fa26',
+    title: 'PRN231 · FA26',
+    examDate: '2026-11-20',
+    hasFollowUp: false,
+    maxFollowUpQuestions: 0,
+    examInputMode: 'VoiceOnly',
+    transcriptBufferSeconds: 30,
+    status: 'scheduled',
+  },
+  {
+    id: 'sess-su26',
+    courseId: 'c1',
+    semesterId: 'sem-su26',
+    title: 'PRN231 · SU26',
+    examDate: '2026-08-15',
+    hasFollowUp: false,
+    maxFollowUpQuestions: 0,
+    examInputMode: 'VoiceOnly',
+    transcriptBufferSeconds: 30,
+    status: 'completed',
+  },
+]
+
+function makeShift(overrides: Partial<ExamShift>): ExamShift {
+  return {
+    id: 'shift-1',
+    sessionId: 'sess-fa26',
+    shiftName: 'Ca 1',
+    roomLab: 'Lab 101',
+    startTime: '2026-11-20T08:00:00.000Z',
+    endTime: '2026-11-20T09:30:00.000Z',
+    proctorUserId: 'p1',
+    examinerUserId: 'e1',
+    proctorName: 'GT 1',
+    examinerName: 'GK 1',
+    status: 'scheduled',
+    isGradesPublished: false,
+    ...overrides,
+  }
+}
+
+describe('EO GradeSelector, MonitorSelector & DLQ UX upgrades', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockListSemesters.mockResolvedValue(semestersFixture)
+    mockGetSessions.mockResolvedValue(sessionsFixture)
+    mockGetShifts.mockResolvedValue([])
+    mockListDlq.mockResolvedValue([])
+  })
+
+  it('GradeSelector auto-activates Chờ công bố tab, displays badges & sorts unpublished -> in_progress -> scheduled -> published', async () => {
+    mockGetShifts.mockResolvedValue([
+      makeShift({
+        id: 's-pub',
+        shiftName: 'Ca Đã Công Bố',
+        status: 'completed',
+        isGradesPublished: true,
+      }),
+      makeShift({
+        id: 's-sched',
+        shiftName: 'Ca Sắp Thi',
+        status: 'scheduled',
+        isGradesPublished: false,
+      }),
+      makeShift({
+        id: 's-live',
+        shiftName: 'Ca Đang Diễn Ra',
+        status: 'in_progress',
+        isGradesPublished: false,
+      }),
+      makeShift({
+        id: 's-ready',
+        shiftName: 'Ca Chờ Công Bố',
+        status: 'completed',
+        isGradesPublished: false,
+      }),
+    ])
+
+    render(
+      <MemoryRouter>
+        <ExaminationOfficerGradeSelectorPage />
+      </MemoryRouter>,
+    )
+
+    // Auto-selects Chờ công bố tab because unpublished count = 1
+    expect(await screen.findByText('Ca Chờ Công Bố')).toBeInTheDocument()
+    expect(screen.getByText('Sẵn sàng công bố')).toBeInTheDocument()
+    expect(screen.queryByText('Ca Đã Công Bố')).not.toBeInTheDocument()
+
+    const unpublishedTab = screen.getByRole('tab', { name: /Chờ công bố/i })
+    expect(unpublishedTab).toHaveAttribute('aria-selected', 'true')
+
+    // Switch to Tất cả tab -> verify priority order & clear publication labels
+    fireEvent.click(screen.getByRole('tab', { name: /Tất cả/i }))
+    const headings = (await screen.findAllByRole('heading', { level: 3 })).map((h) => h.textContent)
+    expect(headings).toEqual(['Ca Chờ Công Bố', 'Ca Đang Diễn Ra', 'Ca Sắp Thi', 'Ca Đã Công Bố'])
+    expect(screen.getByText('Đang thi')).toBeInTheDocument()
+    expect(screen.getByText('Đã khóa điểm')).toBeInTheDocument()
+  })
+
+  it('GradeSelector falls back to ALL semesters with notice when current semester has 0 shifts', async () => {
+    mockGetShifts.mockResolvedValue([
+      makeShift({
+        id: 's-old-ready',
+        sessionId: 'sess-su26',
+        shiftName: 'Ca Kỳ Cũ Chờ Công Bố',
+        startTime: '2026-08-15T08:00:00.000Z',
+        endTime: '2026-08-15T09:30:00.000Z',
+        status: 'completed',
+        isGradesPublished: false,
+      }),
+    ])
+
+    render(
+      <MemoryRouter>
+        <ExaminationOfficerGradeSelectorPage />
+      </MemoryRouter>,
+    )
+
+    expect(await screen.findByText('Ca Kỳ Cũ Chờ Công Bố')).toBeInTheDocument()
+    expect(
+      screen.getByText(/Kỳ FA26 chưa có ca thi — đang hiển thị tất cả học kỳ/i),
+    ).toBeInTheDocument()
+  })
+
+  it('MonitorSelector auto-activates Đang diễn ra tab and sorts in_progress -> nearest scheduled -> completed', async () => {
+    mockGetShifts.mockResolvedValue([
+      makeShift({
+        id: 'm-done',
+        shiftName: 'Ca Hoàn Tất',
+        status: 'completed',
+        startTime: '2026-11-10T08:00:00.000Z',
+      }),
+      makeShift({
+        id: 'm-far',
+        shiftName: 'Ca Lên Lịch Xa',
+        status: 'scheduled',
+        startTime: '2026-12-30T08:00:00.000Z',
+      }),
+      makeShift({
+        id: 'm-near',
+        shiftName: 'Ca Lên Lịch Gần',
+        status: 'scheduled',
+        startTime: '2026-12-07T08:00:00.000Z',
+      }),
+      makeShift({
+        id: 'm-live',
+        shiftName: 'Ca Đang Giám Sát',
+        status: 'in_progress',
+        startTime: '2026-12-06T08:00:00.000Z',
+      }),
+    ])
+
+    render(
+      <MemoryRouter>
+        <ExaminationOfficerMonitorSelectorPage />
+      </MemoryRouter>,
+    )
+
+    expect(await screen.findByText('Ca Đang Giám Sát')).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: /Đang diễn ra/i })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.queryByText('Ca Hoàn Tất')).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('tab', { name: /Tất cả/i }))
+    const headings = (await screen.findAllByRole('heading', { level: 3 })).map((h) => h.textContent)
+    expect(headings).toEqual(['Ca Đang Giám Sát', 'Ca Lên Lịch Gần', 'Ca Lên Lịch Xa', 'Ca Hoàn Tất'])
+  })
+
+  it('DlqPage uses StatusTabs defaulting to pending and loads resolved/all on tab click', async () => {
+    mockListDlq.mockResolvedValue([
+      {
+        id: 'dlq-1',
+        taskType: 'OFFICIAL_GRADING',
+        payloadJson: JSON.stringify({ studentCode: 'SE180001' }),
+        errorMessage: 'Timeout',
+        retryCount: 3,
+        status: 'pending',
+        createdAt: '2026-11-20T09:00:00.000Z',
+        resolvedAt: null,
+      },
+    ])
+
+    render(<ExaminationOfficerDlqPage />)
+
+    expect(await screen.findByText('MSSV: SE180001')).toBeInTheDocument()
+    const pendingTab = screen.getByRole('tab', { name: /Chờ xử lý/i })
+    expect(pendingTab).toHaveAttribute('aria-selected', 'true')
+    expect(pendingTab).toHaveTextContent('1')
+    expect(mockListDlq).toHaveBeenCalledWith('pending')
+
+    fireEvent.click(screen.getByRole('tab', { name: /Đã xử lý/i }))
+    await waitFor(() => expect(mockListDlq).toHaveBeenCalledWith('resolved'))
+
+    fireEvent.click(screen.getByRole('tab', { name: /Tất cả/i }))
+    await waitFor(() => expect(mockListDlq).toHaveBeenCalledWith(undefined))
+  })
+})

@@ -1,4 +1,4 @@
-import { type FormEvent, useRef, useState } from 'react'
+import { type FormEvent, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertCircle,
   AlertTriangle,
@@ -25,9 +25,11 @@ import type { SemesterCourseOffering, SemesterOption } from '@/types/class.types
 import type { ExamPreparation } from '@/types/examPreparation.types'
 import type {
   CandidateImportPreviewResponse,
+  ExamShift,
   OfficialExamSession,
   SemesterEligibleExamCourse,
 } from '@/types/officialExam.types'
+import { sortSemestersNewestFirst } from '@/lib/semester'
 import { DialogFooter, FormDialog } from '@/design/overlays'
 import { ds } from '@/design/system'
 import { preparationError } from '@/lib/examPreparation'
@@ -46,10 +48,12 @@ import {
   type ShiftRoomRecommendation,
 } from './eoFormatters'
 import {
+  collectBusyScheduleForWindow,
   createShiftGroupRow,
   createShiftRoomRow,
   formatShiftTimeSummaryVi,
   getDefaultShiftWindow,
+  normalizeRoomKey,
   parseExamWaveKey,
   suggestNextShiftTimes,
   toExamWaveKey,
@@ -58,6 +62,7 @@ import {
   type CreateShiftRoomRow,
   type CreatedShiftNotice,
 } from './shiftStaffHelpers'
+import { ExamRoomSelect } from './ExamRoomSelect'
 import { ShiftTimeRangePicker } from './ShiftTimeRangePicker'
 
 const FALLBACK_EMPTY_ROOM: CreateShiftRoomRow = {
@@ -76,13 +81,106 @@ const FALLBACK_EMPTY_SHIFT: CreateShiftGroupRow = {
   rooms: [FALLBACK_EMPTY_ROOM],
 }
 
-function suggestRoomName(existingLabs: string[], startIndex: number): string {
-  const normalizedExisting = new Set(existingLabs.map((item) => item.trim().toLowerCase()))
+function suggestRoomName(
+  existingLabs: string[],
+  startIndex: number,
+  busyRoomKeys?: ReadonlySet<string>,
+): string {
+  const normalizedExisting = new Set(existingLabs.map((item) => normalizeRoomKey(item)))
   let roomNumber = 101 + startIndex
-  while (normalizedExisting.has(`phòng ${roomNumber}`)) {
+  while (
+    normalizedExisting.has(normalizeRoomKey(`Phòng ${roomNumber}`)) ||
+    busyRoomKeys?.has(normalizeRoomKey(`Phòng ${roomNumber}`))
+  ) {
     roomNumber += 1
   }
   return `Phòng ${roomNumber}`
+}
+
+function pickAvailableStaff(
+  options: readonly ShiftStaffCandidate[],
+  usedStaffIds: ReadonlySet<string>,
+  busyStaffIds: ReadonlySet<string>,
+  forbiddenId: string,
+): ShiftStaffCandidate | undefined {
+  return (
+    options.find(
+      (candidate) =>
+        !usedStaffIds.has(candidate.userId) &&
+        candidate.userId !== forbiddenId &&
+        !busyStaffIds.has(candidate.userId),
+    ) ??
+    options.find(
+      (candidate) => !usedStaffIds.has(candidate.userId) && candidate.userId !== forbiddenId,
+    )
+  )
+}
+
+function fillShiftRoomsWithAvailableStaff(
+  targetRooms: readonly CreateShiftRoomRow[],
+  proctorOptions: readonly ShiftStaffCandidate[],
+  examinerOptions: readonly ShiftStaffCandidate[],
+  busyStaffIds: ReadonlySet<string>,
+  manuallyEditedKeys?: ReadonlySet<string>,
+): {
+  rooms: CreateShiftRoomRow[]
+  changed: boolean
+  filledSlots: number
+  remainingEmptySlots: number
+} {
+  const usedStaffIds = new Set<string>()
+  targetRooms.forEach((room) => {
+    if (room.proctorUserId) usedStaffIds.add(room.proctorUserId)
+    if (room.examinerUserId) usedStaffIds.add(room.examinerUserId)
+  })
+
+  let changed = false
+  let filledSlots = 0
+  let remainingEmptySlots = 0
+
+  const nextRooms = targetRooms.map((room) => {
+    let nextProctor = room.proctorUserId
+    if (!nextProctor && !manuallyEditedKeys?.has(`${room.id}:proctor`)) {
+      const picked = pickAvailableStaff(
+        proctorOptions,
+        usedStaffIds,
+        busyStaffIds,
+        room.examinerUserId,
+      )
+      if (picked) {
+        nextProctor = picked.userId
+        usedStaffIds.add(picked.userId)
+        filledSlots += 1
+        changed = true
+      } else {
+        remainingEmptySlots += 1
+      }
+    }
+
+    let nextExaminer = room.examinerUserId
+    if (!nextExaminer && !manuallyEditedKeys?.has(`${room.id}:examiner`)) {
+      const picked = pickAvailableStaff(examinerOptions, usedStaffIds, busyStaffIds, nextProctor)
+      if (picked) {
+        nextExaminer = picked.userId
+        usedStaffIds.add(picked.userId)
+        filledSlots += 1
+        changed = true
+      } else {
+        remainingEmptySlots += 1
+      }
+    }
+
+    if (nextProctor === room.proctorUserId && nextExaminer === room.examinerUserId) {
+      return room
+    }
+    return {
+      ...room,
+      proctorUserId: nextProctor,
+      examinerUserId: nextExaminer,
+    }
+  })
+
+  return { rooms: nextRooms, changed, filledSlots, remainingEmptySlots }
 }
 
 function buildInlinePrepDeadlineLocal(referenceStart?: string): string {
@@ -113,6 +211,7 @@ interface CreateSingleShiftDialogProps {
   selectedCourse: SemesterCourseOffering | undefined
   selectedEligibleCourse?: SemesterEligibleExamCourse | undefined
   selectedCourseSessions: OfficialExamSession[]
+  existingShifts?: ExamShift[]
   existingAttemptActiveShiftCount?: number
   existingPreparation?: ExamPreparation | null
   proctorOptions: ShiftStaffCandidate[]
@@ -158,6 +257,7 @@ function CreateShiftWizardContent({
   selectedCourse,
   selectedEligibleCourse,
   selectedCourseSessions,
+  existingShifts = [],
   existingAttemptActiveShiftCount,
   existingPreparation = null,
   proctorOptions,
@@ -189,6 +289,8 @@ function CreateShiftWizardContent({
   const [inlinePrepError, setInlinePrepError] = useState('')
   const [inlinePrepBusy, setInlinePrepBusy] = useState(false)
   const inlinePrepPendingRef = useRef(false)
+  const manuallyEditedRoomStaffRef = useRef<Set<string>>(new Set())
+  const autoSelectedSemesterRef = useRef<string>(shiftForm.courseId ? shiftForm.semesterId : '')
   const candidateContextKey = `${shiftForm.semesterId}|${shiftForm.courseId}|${shiftForm.examAttemptType}|${candidateFile ? `${candidateFile.name}:${candidateFile.size}:${candidateFile.lastModified}` : ''}`
   const [prevCandidateContextKey, setPrevCandidateContextKey] = useState(candidateContextKey)
   if (prevCandidateContextKey !== candidateContextKey) {
@@ -197,6 +299,38 @@ function CreateShiftWizardContent({
     setAutoFillNotice('')
     setInlinePrepOpen(false)
   }
+  useEffect(() => {
+    manuallyEditedRoomStaffRef.current.clear()
+  }, [candidateContextKey])
+
+  const sortedSemesters = useMemo(() => sortSemestersNewestFirst(semesters), [semesters])
+  const existingRoomNames = useMemo(
+    () =>
+      existingShifts
+        .map((shift) => shift.roomLab)
+        .filter((room): room is string => Boolean(room && room.trim())),
+    [existingShifts],
+  )
+
+  useEffect(() => {
+    if (!open || !shiftForm.semesterId || isLoadingOfferings) return
+    if (shiftForm.courseId) {
+      autoSelectedSemesterRef.current = shiftForm.semesterId
+      return
+    }
+    if (offerings.length === 0) return
+    if (autoSelectedSemesterRef.current === shiftForm.semesterId) return
+    autoSelectedSemesterRef.current = shiftForm.semesterId
+    onCourseChange(offerings[0].courseId)
+  }, [
+    isLoadingOfferings,
+    offerings,
+    onCourseChange,
+    open,
+    shiftForm.courseId,
+    shiftForm.semesterId,
+  ])
+
   const candidateFileInputRef = useRef<HTMLInputElement | null>(null)
   const shifts = shiftForm.shifts.length > 0 ? shiftForm.shifts : [FALLBACK_EMPTY_SHIFT]
   const activeShiftIndex = Math.max(
@@ -206,6 +340,48 @@ function CreateShiftWizardContent({
   const activeShift = shifts[activeShiftIndex] ?? shifts[0]
   const rooms = activeShift.rooms.length > 0 ? activeShift.rooms : [FALLBACK_EMPTY_ROOM]
   const roomCount = rooms.length
+  const busySchedule = collectBusyScheduleForWindow(
+    existingShifts,
+    activeShift.startTime,
+    activeShift.endTime,
+  )
+
+  useEffect(() => {
+    if (!open || isLoadingLecturers) return
+    if (proctorOptions.length === 0 && examinerOptions.length === 0) return
+    if (shiftForm.shifts.length === 0) return
+
+    let anyChanged = false
+    const nextShifts = shiftForm.shifts.map((shift) => {
+      const shiftBusy = collectBusyScheduleForWindow(
+        existingShifts,
+        shift.startTime,
+        shift.endTime,
+      )
+      const filled = fillShiftRoomsWithAvailableStaff(
+        shift.rooms,
+        proctorOptions,
+        examinerOptions,
+        shiftBusy.busyStaffIds,
+        manuallyEditedRoomStaffRef.current,
+      )
+      if (!filled.changed) return shift
+      anyChanged = true
+      return { ...shift, rooms: filled.rooms }
+    })
+
+    if (anyChanged) {
+      onChangeField('shifts', nextShifts)
+    }
+  }, [
+    examinerOptions,
+    existingShifts,
+    isLoadingLecturers,
+    onChangeField,
+    open,
+    proctorOptions,
+    shiftForm.shifts,
+  ])
 
   const totalShiftsCount = shifts.length
   const totalRoomsAllShifts = shifts.reduce((sum, item) => sum + item.rooms.length, 0)
@@ -399,6 +575,11 @@ function CreateShiftWizardContent({
     field: K,
     value: CreateShiftRoomRow[K],
   ) => {
+    if (field === 'proctorUserId') {
+      manuallyEditedRoomStaffRef.current.add(`${roomId}:proctor`)
+    } else if (field === 'examinerUserId') {
+      manuallyEditedRoomStaffRef.current.add(`${roomId}:examiner`)
+    }
     updateShifts((current) =>
       current.map((item) =>
         item.id === activeShift.id
@@ -418,6 +599,25 @@ function CreateShiftWizardContent({
     const suggestedName = suggestRoomName(
       rooms.map((item) => item.roomLab),
       rooms.length,
+      busySchedule.busyRoomKeys,
+    )
+    const usedStaffIds = new Set<string>()
+    rooms.forEach((room) => {
+      if (room.proctorUserId) usedStaffIds.add(room.proctorUserId)
+      if (room.examinerUserId) usedStaffIds.add(room.examinerUserId)
+    })
+    const pickedProctor = pickAvailableStaff(
+      proctorOptions,
+      usedStaffIds,
+      busySchedule.busyStaffIds,
+      '',
+    )
+    if (pickedProctor) usedStaffIds.add(pickedProctor.userId)
+    const pickedExaminer = pickAvailableStaff(
+      examinerOptions,
+      usedStaffIds,
+      busySchedule.busyStaffIds,
+      pickedProctor?.userId ?? '',
     )
     updateShifts((current) =>
       current.map((item) =>
@@ -426,7 +626,12 @@ function CreateShiftWizardContent({
               ...item,
               rooms: [
                 ...item.rooms,
-                createShiftRoomRow({ roomLab: suggestedName, maxSeats: fallbackSeats }),
+                createShiftRoomRow({
+                  roomLab: suggestedName,
+                  maxSeats: fallbackSeats,
+                  proctorUserId: pickedProctor?.userId ?? '',
+                  examinerUserId: pickedExaminer?.userId ?? '',
+                }),
               ],
             }
           : item,
@@ -446,60 +651,24 @@ function CreateShiftWizardContent({
   }
 
   const autoFillActiveShiftStaff = () => {
-    const usedStaffIds = new Set<string>()
-    rooms.forEach((room) => {
-      if (room.proctorUserId) usedStaffIds.add(room.proctorUserId)
-      if (room.examinerUserId) usedStaffIds.add(room.examinerUserId)
-    })
-
     const usedRoomLabs = rooms
       .map((item) => item.roomLab.trim())
       .filter((name) => name.length > 0)
-    let filledSlots = 0
-    let remainingEmptySlots = 0
 
-    const nextRooms = rooms.map((room, idx) => {
-      let nextLab = room.roomLab
-      if (!nextLab.trim()) {
-        nextLab = suggestRoomName(usedRoomLabs, idx)
-        usedRoomLabs.push(nextLab)
-      }
-
-      let nextProctor = room.proctorUserId
-      if (!nextProctor) {
-        const pickedProctor = proctorOptions.find(
-          (candidate) => !usedStaffIds.has(candidate.userId) && candidate.userId !== room.examinerUserId,
-        )
-        if (pickedProctor) {
-          nextProctor = pickedProctor.userId
-          usedStaffIds.add(pickedProctor.userId)
-          filledSlots += 1
-        } else {
-          remainingEmptySlots += 1
-        }
-      }
-
-      let nextExaminer = room.examinerUserId
-      if (!nextExaminer) {
-        const pickedExaminer = examinerOptions.find(
-          (candidate) => !usedStaffIds.has(candidate.userId) && candidate.userId !== nextProctor,
-        )
-        if (pickedExaminer) {
-          nextExaminer = pickedExaminer.userId
-          usedStaffIds.add(pickedExaminer.userId)
-          filledSlots += 1
-        } else {
-          remainingEmptySlots += 1
-        }
-      }
-
-      return {
-        ...room,
-        roomLab: nextLab,
-        proctorUserId: nextProctor,
-        examinerUserId: nextExaminer,
-      }
+    const roomsWithLabs = rooms.map((room, idx) => {
+      if (room.roomLab.trim()) return room
+      const nextLab = suggestRoomName(usedRoomLabs, idx, busySchedule.busyRoomKeys)
+      usedRoomLabs.push(nextLab)
+      return { ...room, roomLab: nextLab }
     })
+
+    const { rooms: nextRooms, filledSlots, remainingEmptySlots } =
+      fillShiftRoomsWithAvailableStaff(
+        roomsWithLabs,
+        proctorOptions,
+        examinerOptions,
+        busySchedule.busyStaffIds,
+      )
 
     setHasUserCustomizedShifts(true)
     setStepError('')
@@ -510,7 +679,9 @@ function CreateShiftWizardContent({
 
     if (remainingEmptySlots > 0) {
       setAutoFillNotice(
-        `Đã tự điền ${filledSlots} vị trí. Còn ${remainingEmptySlots} vị trí chưa đủ nhân sự khả dụng không trùng nhau — bạn có thể chọn thủ công.`,
+        filledSlots > 0
+          ? `Đã tự điền ${filledSlots} vị trí. Còn ${remainingEmptySlots} vị trí chưa đủ nhân sự khả dụng không trùng nhau — bạn có thể chọn thủ công.`
+          : `Còn ${remainingEmptySlots} vị trí chưa đủ nhân sự khả dụng không trùng nhau — bạn có thể chọn thủ công.`,
       )
     } else if (filledSlots > 0) {
       setAutoFillNotice('Đã tự điền đầy đủ Giám thị và Giám khảo không trùng nhau cho ca hiện tại.')
@@ -527,11 +698,25 @@ function CreateShiftWizardContent({
     const suggestedTimes = lastShift
       ? suggestNextShiftTimes(lastShift.startTime, lastShift.endTime)
       : { startTime: '', endTime: '' }
+    const tabBusy = collectBusyScheduleForWindow(
+      existingShifts,
+      suggestedTimes.startTime,
+      suggestedTimes.endTime,
+    )
+    const initialRoom = createShiftRoomRow({
+      roomLab: suggestRoomName([], 0, tabBusy.busyRoomKeys),
+    })
+    const filled = fillShiftRoomsWithAvailableStaff(
+      [initialRoom],
+      proctorOptions,
+      examinerOptions,
+      tabBusy.busyStaffIds,
+    )
     const newShift = createShiftGroupRow({
       shiftName: `Ca ${shifts.length + 1}`,
       startTime: suggestedTimes.startTime,
       endTime: suggestedTimes.endTime,
-      rooms: [createShiftRoomRow({ roomLab: 'Phòng 101' })],
+      rooms: filled.rooms,
     })
     onChangeField('shifts', [...shifts, newShift])
     onChangeField('activeShiftId', newShift.id)
@@ -585,16 +770,23 @@ function CreateShiftWizardContent({
       return
     }
     const usedNames: string[] = []
-    const nextRooms = plan.roomCapacities.map((capacity, index) => {
+    const draftRooms = plan.roomCapacities.map((capacity, index) => {
       const existing = rooms[index]
       const roomLab = existing?.roomLab.trim()
         ? existing.roomLab
-        : suggestRoomName(usedNames, index)
+        : suggestRoomName(usedNames, index, busySchedule.busyRoomKeys)
       usedNames.push(roomLab)
       return existing
         ? { ...existing, roomLab, maxSeats: String(capacity) }
         : createShiftRoomRow({ roomLab, maxSeats: String(capacity) })
     })
+    const { rooms: nextRooms } = fillShiftRoomsWithAvailableStaff(
+      draftRooms,
+      proctorOptions,
+      examinerOptions,
+      busySchedule.busyStaffIds,
+      manuallyEditedRoomStaffRef.current,
+    )
     const baseName = plan.label.replace(/\s*\([^)]*\)\s*/g, '').trim()
     updateShifts((current) =>
       current.map((item) =>
@@ -659,21 +851,30 @@ function CreateShiftWizardContent({
       prevStart = startTime
       prevEnd = endTime
 
+      const shiftBusy = collectBusyScheduleForWindow(existingShifts, startTime, endTime)
       const usedNames: string[] = []
+      const draftRooms = capacities.map((cap, roomIdx) => {
+        const existingRoom = existingShift?.rooms[roomIdx]
+        const roomLab = existingRoom?.roomLab.trim()
+          ? existingRoom.roomLab
+          : suggestRoomName(usedNames, roomIdx, shiftBusy.busyRoomKeys)
+        usedNames.push(roomLab)
+        return existingRoom
+          ? { ...existingRoom, roomLab, maxSeats: String(cap) }
+          : createShiftRoomRow({ roomLab, maxSeats: String(cap) })
+      })
+      const { rooms: populatedRooms } = fillShiftRoomsWithAvailableStaff(
+        draftRooms,
+        proctorOptions,
+        examinerOptions,
+        shiftBusy.busyStaffIds,
+        manuallyEditedRoomStaffRef.current,
+      )
       return createShiftGroupRow({
         shiftName: `Ca ${idx + 1}`,
         startTime,
         endTime,
-        rooms: capacities.map((cap, roomIdx) => {
-          const existingRoom = existingShift?.rooms[roomIdx]
-          const roomLab = existingRoom?.roomLab.trim()
-            ? existingRoom.roomLab
-            : suggestRoomName(usedNames, roomIdx)
-          usedNames.push(roomLab)
-          return existingRoom
-            ? { ...existingRoom, roomLab, maxSeats: String(cap) }
-            : createShiftRoomRow({ roomLab, maxSeats: String(cap) })
-        }),
+        rooms: populatedRooms,
       })
     })
 
@@ -1286,7 +1487,7 @@ function CreateShiftWizardContent({
                   onChange={(event) => onSemesterChange(event.target.value)}
                 >
                   <option value="">Chọn học kỳ đang học</option>
-                  {semesters.map((semester) => (
+                  {sortedSemesters.map((semester) => (
                     <option key={semester.id} value={semester.id}>
                       {semester.name || semester.code} · {semester.code}
                     </option>
@@ -1338,7 +1539,11 @@ function CreateShiftWizardContent({
                   className={ds.field}
                   value={shiftForm.courseId}
                   disabled={!shiftForm.semesterId || isLoadingOfferings}
-                  onChange={(event) => onCourseChange(event.target.value)}
+                  onChange={(event) => {
+                    autoSelectedSemesterRef.current = shiftForm.semesterId
+                    if (event.target.value === shiftForm.courseId) return
+                    onCourseChange(event.target.value)
+                  }}
                 >
                   <option value="">
                     {isLoadingOfferings
@@ -1820,9 +2025,6 @@ function CreateShiftWizardContent({
               <div className="space-y-2">
                 {rooms.map((room, index) => {
                   const capacityCheck = roomValidations[index]
-                  const isLabDuplicate =
-                    room.roomLab.trim() !== '' &&
-                    duplicateRoomLabs.has(room.roomLab.trim().toLowerCase())
                   const isProctorDuplicate =
                     room.proctorUserId !== '' &&
                     (duplicateProctors.has(room.proctorUserId) ||
@@ -1831,6 +2033,15 @@ function CreateShiftWizardContent({
                     room.examinerUserId !== '' &&
                     (duplicateExaminers.has(room.examinerUserId) ||
                       crossRoleStaff.has(room.examinerUserId))
+                  const proctorBusyLabel = room.proctorUserId
+                    ? busySchedule.busyStaffLabels.get(room.proctorUserId)
+                    : undefined
+                  const examinerBusyLabel = room.examinerUserId
+                    ? busySchedule.busyStaffLabels.get(room.examinerUserId)
+                    : undefined
+                  const sameShiftRooms = rooms
+                    .filter((other) => other.id !== room.id)
+                    .map((other) => other.roomLab)
                   const labInputId = index === 0 ? 'shift-room' : `shift-room-${index}`
                   const seatsInputId = index === 0 ? 'shift-max-seats' : `shift-max-seats-${index}`
                   const proctorSelectId = index === 0 ? 'shift-proctor' : `shift-proctor-${index}`
@@ -1864,21 +2075,18 @@ function CreateShiftWizardContent({
                           htmlFor={labInputId}
                         >
                           <span className="whitespace-nowrap">Tên phòng *</span>
-                          <input
+                          <ExamRoomSelect
                             id={labInputId}
                             required
-                            placeholder={`VD: Phòng ${101 + index}`}
-                            className={ds.field}
+                            disabled={busy}
                             value={room.roomLab}
-                            onChange={(event) =>
-                              updateRoomField(room.id, 'roomLab', event.target.value)
-                            }
+                            onChange={(nextRoom) => updateRoomField(room.id, 'roomLab', nextRoom)}
+                            existingRooms={existingRoomNames}
+                            sameShiftRooms={sameShiftRooms}
+                            busyRoomKeys={busySchedule.busyRoomKeys}
+                            busyRoomLabels={busySchedule.busyRoomLabels}
+                            placeholder={`VD: Phòng ${101 + index}`}
                           />
-                          {isLabDuplicate ? (
-                            <span className="text-[11px] font-semibold text-[#a43d4b]">
-                              Trùng tên phòng trong ca
-                            </span>
-                          ) : null}
                         </label>
 
                         <label
@@ -1939,6 +2147,9 @@ function CreateShiftWizardContent({
                                     other.examinerUserId === candidate.userId),
                               )
                               const isTakenInOtherRoom = assignedRoomIndex !== -1
+                              const isBusyInOtherShift = busySchedule.busyStaffIds.has(
+                                candidate.userId,
+                              )
                               return (
                                 <option
                                   key={`proctor-${room.id}-${candidate.userId}`}
@@ -1952,6 +2163,7 @@ function CreateShiftWizardContent({
                                   {isTakenInOtherRoom
                                     ? ` (Đã coi Phòng ${assignedRoomIndex + 1})`
                                     : ''}
+                                  {isBusyInOtherShift ? ' — Bận ca khác cùng giờ' : ''}
                                 </option>
                               )
                             })}
@@ -1959,6 +2171,11 @@ function CreateShiftWizardContent({
                           {isProctorDuplicate ? (
                             <span className="text-[11px] font-semibold text-[#a43d4b]">
                               Giám thị trùng phòng khác
+                            </span>
+                          ) : proctorBusyLabel ? (
+                            <span className="flex items-center gap-1 text-[11px] font-semibold text-[#9a630a]">
+                              <AlertTriangle className="size-3 shrink-0" aria-hidden="true" />
+                              Đang bận ca khác cùng giờ ({proctorBusyLabel})
                             </span>
                           ) : null}
                         </label>
@@ -1995,6 +2212,9 @@ function CreateShiftWizardContent({
                                     other.proctorUserId === candidate.userId),
                               )
                               const isTakenInOtherRoom = assignedRoomIndex !== -1
+                              const isBusyInOtherShift = busySchedule.busyStaffIds.has(
+                                candidate.userId,
+                              )
                               return (
                                 <option
                                   key={`examiner-${room.id}-${candidate.userId}`}
@@ -2008,6 +2228,7 @@ function CreateShiftWizardContent({
                                   {isTakenInOtherRoom
                                     ? ` (Đã chấm Phòng ${assignedRoomIndex + 1})`
                                     : ''}
+                                  {isBusyInOtherShift ? ' — Bận ca khác cùng giờ' : ''}
                                 </option>
                               )
                             })}
@@ -2015,6 +2236,11 @@ function CreateShiftWizardContent({
                           {isExaminerDuplicate ? (
                             <span className="text-[11px] font-semibold text-[#a43d4b]">
                               Giám khảo trùng phòng khác
+                            </span>
+                          ) : examinerBusyLabel ? (
+                            <span className="flex items-center gap-1 text-[11px] font-semibold text-[#9a630a]">
+                              <AlertTriangle className="size-3 shrink-0" aria-hidden="true" />
+                              Đang bận ca khác cùng giờ ({examinerBusyLabel})
                             </span>
                           ) : null}
                         </label>

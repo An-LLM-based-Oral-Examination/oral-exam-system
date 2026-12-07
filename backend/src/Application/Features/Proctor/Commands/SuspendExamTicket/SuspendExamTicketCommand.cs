@@ -101,7 +101,8 @@ public sealed class SuspendExamTicketCommandHandler
         ticket.Status = ExamTicketStatus.Audited;
         ticket.SubmittedAt ??= now;
 
-        foreach (var submission in ticket.Submissions)
+        foreach (var submission in ticket.Submissions.Where(s =>
+            !string.Equals(s.GradingStatus, "draft", StringComparison.OrdinalIgnoreCase)))
         {
             submission.FinalScore = 0.00m;
             submission.GradingStatus = "audited";

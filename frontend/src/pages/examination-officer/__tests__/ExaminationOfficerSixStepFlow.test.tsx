@@ -569,4 +569,121 @@ describe('Examination Officer 6-Step MF-04 Flow & FE-3 Monitor/Audit Picker', ()
     )
     expect(await screen.findByText('SE170101')).toBeInTheDocument()
   })
+
+  it('Package E2: AutoAllocateWizardDialog auto-runs dryRun on open, re-runs on option toggle, and drops stale responses', async () => {
+    let resolveFirst!: (value: {
+      sessionId: string
+      dryRun: boolean
+      totalEligibleStudents: number
+      previouslyAllocatedCount: number
+      newlyAllocatedCount: number
+      shiftGroups: []
+    }) => void
+    const firstPromise = new Promise<{
+      sessionId: string
+      dryRun: boolean
+      totalEligibleStudents: number
+      previouslyAllocatedCount: number
+      newlyAllocatedCount: number
+      shiftGroups: []
+    }>((resolve) => {
+      resolveFirst = resolve
+    })
+
+    vi.mocked(officialExamService.autoAllocateStudents)
+      .mockReturnValueOnce(firstPromise)
+      .mockResolvedValueOnce({
+        sessionId: 'session-1',
+        dryRun: true,
+        totalEligibleStudents: 30,
+        previouslyAllocatedCount: 0,
+        newlyAllocatedCount: 30,
+        shiftGroups: [
+          {
+            startTime: '2026-11-20T08:00:00.000Z',
+            endTime: '2026-11-20T09:30:00.000Z',
+            isFinalBalancedShift: true,
+            totalAssignedInGroup: 30,
+            rooms: [
+              {
+                shiftId: 's1',
+                roomLab: 'Phòng 201',
+                maxSeats: 24,
+                assignedBefore: 0,
+                assignedNow: 30,
+                totalAfter: 30,
+              },
+            ],
+          },
+        ],
+      })
+
+    render(
+      <AutoAllocateWizardDialog
+        open
+        sessionId="session-1"
+        shifts={[
+          {
+            id: 's1',
+            sessionId: 'session-1',
+            shiftName: 'Ca 1',
+            roomLab: 'Phòng 201',
+            startTime: '2026-11-20T08:00:00.000Z',
+            endTime: '2026-11-20T09:30:00.000Z',
+            proctorUserId: 'p1',
+            examinerUserId: 'e1',
+            proctorName: 'Giám thị 1',
+            examinerName: 'Giám khảo 1',
+            status: 'scheduled',
+            maxSeats: 24,
+            assignedTicketsCount: 0,
+            isExamPublished: false,
+          },
+        ]}
+        estimate={null}
+        onClose={vi.fn()}
+        onAllocated={vi.fn()}
+      />,
+    )
+
+    // Auto-runs dryRun on open without clicking any button
+    await waitFor(() =>
+      expect(officialExamService.autoAllocateStudents).toHaveBeenCalledWith('session-1', {
+        shiftIds: ['s1'],
+        assignHandedOverExamSets: true,
+        dryRun: true,
+      }),
+    )
+
+    // Toggle assignHandedOverExamSets while first request is still in-flight -> triggers second dryRun
+    fireEvent.click(
+      screen.getByRole('checkbox', {
+        name: /Đồng thời phát bộ đề đã bàn giao không trùng trong từng phòng/i,
+      }),
+    )
+
+    await waitFor(() =>
+      expect(officialExamService.autoAllocateStudents).toHaveBeenCalledWith('session-1', {
+        shiftIds: ['s1'],
+        assignHandedOverExamSets: false,
+        dryRun: true,
+      }),
+    )
+
+    // Second response renders preview and switches button label to "Chạy thử lại"
+    expect(await screen.findByText('Phòng 201')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Chạy thử lại/i })).toBeInTheDocument()
+
+    // Late resolution of stale first request must NOT overwrite newer preview
+    resolveFirst({
+      sessionId: 'session-1',
+      dryRun: true,
+      totalEligibleStudents: 99,
+      previouslyAllocatedCount: 0,
+      newlyAllocatedCount: 99,
+      shiftGroups: [],
+    })
+    await waitFor(() => expect(screen.getByText('Phòng 201')).toBeInTheDocument())
+    expect(screen.queryByText('99')).not.toBeInTheDocument()
+  })
 })

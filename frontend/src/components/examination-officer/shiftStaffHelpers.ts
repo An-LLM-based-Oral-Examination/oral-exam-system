@@ -302,6 +302,94 @@ export function toDateTimeLocalValue(value: string) {
   return formatLocalDateTimeInput(parsed)
 }
 
+export function normalizeRoomKey(roomLab?: string | null): string {
+  return (roomLab ?? '').trim().replace(/\s+/g, ' ').toLocaleLowerCase('vi-VN')
+}
+
+export function doTimeRangesOverlap(
+  startA: string,
+  endA: string,
+  startB: string,
+  endB: string,
+): boolean {
+  if (!startA || !endA || !startB || !endB) return false
+  const a0 = new Date(startA).getTime()
+  const a1 = new Date(endA).getTime()
+  const b0 = new Date(startB).getTime()
+  const b1 = new Date(endB).getTime()
+  if (
+    Number.isNaN(a0) ||
+    Number.isNaN(a1) ||
+    Number.isNaN(b0) ||
+    Number.isNaN(b1) ||
+    a1 <= a0 ||
+    b1 <= b0
+  ) {
+    return false
+  }
+  return a0 < b1 && b0 < a1
+}
+
+export interface BusyScheduleSnapshot {
+  /** Key phòng đã chuẩn hóa (lowercase) đang bận trong khung giờ */
+  busyRoomKeys: Set<string>
+  /** Map roomKey -> mô tả ngắn ca đang dùng phòng */
+  busyRoomLabels: Map<string, string>
+  /** UserId Giám thị / Giám khảo đang bận ở ca khác trùng khung giờ */
+  busyStaffIds: Set<string>
+  /** Map staffUserId -> tên ca đang bận */
+  busyStaffLabels: Map<string, string>
+}
+
+export function collectBusyScheduleForWindow(
+  existingShifts: readonly (ExamShift & { courseCode?: string | null })[],
+  startTime: string,
+  endTime: string,
+  excludeShiftId?: string,
+): BusyScheduleSnapshot {
+  const busyRoomKeys = new Set<string>()
+  const busyRoomLabels = new Map<string, string>()
+  const busyStaffIds = new Set<string>()
+  const busyStaffLabels = new Map<string, string>()
+
+  if (!startTime || !endTime || existingShifts.length === 0) {
+    return { busyRoomKeys, busyRoomLabels, busyStaffIds, busyStaffLabels }
+  }
+
+  for (const shift of existingShifts) {
+    if (excludeShiftId && shift.id === excludeShiftId) continue
+    const statusLower = (shift.status ?? '').toLowerCase()
+    if (statusLower === 'cancelled') continue
+    if (!doTimeRangesOverlap(startTime, endTime, shift.startTime, shift.endTime)) continue
+
+    const label = shift.courseCode
+      ? `${shift.courseCode} · ${shift.shiftName}`
+      : shift.shiftName || 'Ca thi khác'
+
+    const roomKey = normalizeRoomKey(shift.roomLab)
+    if (roomKey) {
+      busyRoomKeys.add(roomKey)
+      if (!busyRoomLabels.has(roomKey)) {
+        busyRoomLabels.set(roomKey, label)
+      }
+    }
+    if (shift.proctorUserId) {
+      busyStaffIds.add(shift.proctorUserId)
+      if (!busyStaffLabels.has(shift.proctorUserId)) {
+        busyStaffLabels.set(shift.proctorUserId, `${label} (${shift.roomLab})`)
+      }
+    }
+    if (shift.examinerUserId) {
+      busyStaffIds.add(shift.examinerUserId)
+      if (!busyStaffLabels.has(shift.examinerUserId)) {
+        busyStaffLabels.set(shift.examinerUserId, `${label} (${shift.roomLab})`)
+      }
+    }
+  }
+
+  return { busyRoomKeys, busyRoomLabels, busyStaffIds, busyStaffLabels }
+}
+
 export async function resolveShiftStaffPools(
   courseId: string,
   semesterId: string,

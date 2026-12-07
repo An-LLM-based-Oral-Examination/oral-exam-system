@@ -894,4 +894,203 @@ describe('EO Shift Staff & Time UX Helpers', () => {
       }),
     ).toBe(16)
   })
+
+  it('Package D + E1 + E5: SingleShiftDialog sorts semesters newest-first, auto-selects first offering, uses ExamRoomSelect, and auto-fills non-busy staff', async () => {
+    const onCourseChange = vi.fn()
+    const baseForm = createInitialShiftForm({ startDate: '2026-09-01', endDate: '2026-12-31' })
+    baseForm.semesterId = 'sem-new'
+    baseForm.courseId = ''
+    baseForm.shifts[0].startTime = '2026-11-29T08:00'
+    baseForm.shifts[0].endTime = '2026-11-29T09:30'
+    baseForm.shifts[0].rooms = [
+      createShiftRoomRow({
+        roomLab: 'Phòng 101',
+        maxSeats: '24',
+        proctorUserId: '',
+        examinerUserId: '',
+      }),
+    ]
+
+    const semesters = [
+      {
+        id: 'sem-old',
+        code: 'SP26',
+        name: 'Spring 2026',
+        startDate: '2026-01-01',
+        endDate: '2026-04-30',
+        isActive: false,
+      },
+      {
+        id: 'sem-new',
+        code: 'FA26',
+        name: 'Fall 2026',
+        startDate: '2026-09-01',
+        endDate: '2026-12-31',
+        isActive: true,
+      },
+    ]
+
+    const offerings = [
+      {
+        courseOfferingId: 'off-1',
+        courseId: 'course-1',
+        courseCode: 'SWD392',
+        courseName: 'Software Architecture',
+        description: null,
+        credits: 3,
+        academicProgramId: null,
+        academicProgramCode: null,
+        isCourseActive: true,
+        isSelected: true,
+      },
+    ]
+
+    const onChangeField = vi.fn()
+    const { rerender } = render(
+      <CreateSingleShiftDialog
+        open
+        busy={false}
+        isLoading={false}
+        isLoadingOfferings={false}
+        isLoadingLecturers={false}
+        semesters={semesters}
+        offerings={offerings}
+        selectedSemester={semesters[1]}
+        selectedCourse={undefined}
+        selectedCourseSessions={[]}
+        existingShifts={[
+          {
+            id: 'busy-shift-1',
+            sessionId: 'sess-other',
+            shiftName: 'Ca trùng giờ',
+            roomLab: 'Phòng 101',
+            startTime: new Date('2026-11-29T08:00').toISOString(),
+            endTime: new Date('2026-11-29T09:30').toISOString(),
+            proctorUserId: 'p-busy',
+            examinerUserId: 'e-busy',
+            proctorName: 'Giám thị Bận',
+            examinerName: 'Giám khảo Bận',
+            status: 'scheduled',
+          },
+        ]}
+        proctorOptions={[
+          { userId: 'p-busy', fullName: 'Giám thị Bận' },
+          { userId: 'p-free', fullName: 'Giám thị Rảnh' },
+        ]}
+        examinerOptions={[
+          { userId: 'e-busy', fullName: 'Giám khảo Bận' },
+          { userId: 'e-free', fullName: 'Giám khảo Rảnh' },
+        ]}
+        shiftForm={baseForm}
+        error=""
+        offeringsError=""
+        lecturersError=""
+        onClose={vi.fn()}
+        onSubmit={vi.fn()}
+        onSemesterChange={vi.fn()}
+        onCourseChange={onCourseChange}
+        onChangeField={onChangeField}
+      />,
+    )
+
+    // E5: Semesters sorted newest first & auto-selects first offering
+    const semesterSelect = screen.getByLabelText(/Học kỳ/) as HTMLSelectElement
+    const semesterValues = Array.from(semesterSelect.querySelectorAll('option')).map(
+      (opt) => opt.value,
+    )
+    expect(semesterValues).toEqual(['', 'sem-new', 'sem-old'])
+    await waitFor(() => expect(onCourseChange).toHaveBeenCalledWith('course-1'))
+
+    // E1: Auto-fill picks non-busy staff (p-free, e-free)
+    await waitFor(() =>
+      expect(onChangeField).toHaveBeenCalledWith(
+        'shifts',
+        expect.arrayContaining([
+          expect.objectContaining({
+            rooms: expect.arrayContaining([
+              expect.objectContaining({
+                proctorUserId: 'p-free',
+                examinerUserId: 'e-free',
+              }),
+            ]),
+          }),
+        ]),
+      ),
+    )
+
+    // Rerender with course selected and staff populated as busy to verify Step 2 ExamRoomSelect & busy warnings
+    const step2Form = {
+      ...baseForm,
+      courseId: 'course-1',
+      shifts: [
+        {
+          ...baseForm.shifts[0],
+          rooms: [
+            {
+              ...baseForm.shifts[0].rooms[0],
+              proctorUserId: 'p-busy',
+              examinerUserId: 'e-free',
+            },
+          ],
+        },
+      ],
+    }
+    rerender(
+      <CreateSingleShiftDialog
+        open
+        busy={false}
+        isLoading={false}
+        isLoadingOfferings={false}
+        isLoadingLecturers={false}
+        semesters={semesters}
+        offerings={offerings}
+        selectedSemester={semesters[1]}
+        selectedCourse={offerings[0]}
+        selectedCourseSessions={[]}
+        existingShifts={[
+          {
+            id: 'busy-shift-1',
+            sessionId: 'sess-other',
+            shiftName: 'Ca trùng giờ',
+            roomLab: 'Phòng 101',
+            startTime: new Date('2026-11-29T08:00').toISOString(),
+            endTime: new Date('2026-11-29T09:30').toISOString(),
+            proctorUserId: 'p-busy',
+            examinerUserId: 'e-busy',
+            proctorName: 'Giám thị Bận',
+            examinerName: 'Giám khảo Bận',
+            status: 'scheduled',
+          },
+        ]}
+        proctorOptions={[
+          { userId: 'p-busy', fullName: 'Giám thị Bận' },
+          { userId: 'p-free', fullName: 'Giám thị Rảnh' },
+        ]}
+        examinerOptions={[
+          { userId: 'e-busy', fullName: 'Giám khảo Bận' },
+          { userId: 'e-free', fullName: 'Giám khảo Rảnh' },
+        ]}
+        shiftForm={step2Form}
+        error=""
+        offeringsError=""
+        lecturersError=""
+        onClose={vi.fn()}
+        onSubmit={vi.fn()}
+        onSemesterChange={vi.fn()}
+        onCourseChange={onCourseChange}
+        onChangeField={onChangeField}
+      />,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: /Tiếp tục: Cấu hình ca & phòng/i }))
+    const roomSelect = screen.getByLabelText(/Tên phòng/) as HTMLSelectElement
+    expect(roomSelect.tagName).toBe('SELECT')
+    expect(screen.getByText(/Đang bận cùng khung giờ.*Ca trùng giờ/i)).toBeInTheDocument()
+    expect(
+      screen.getByRole('option', { name: /Giám thị Bận — Bận ca khác cùng giờ/i }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText(/Đang bận ca khác cùng giờ \(Ca trùng giờ \(Phòng 101\)\)/i),
+    ).toBeInTheDocument()
+  })
 })

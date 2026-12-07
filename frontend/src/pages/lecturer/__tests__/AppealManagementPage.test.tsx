@@ -753,4 +753,47 @@ describe('AppealManagementPage (Unified 5-step MF-04 Appeals)', () => {
     expect(await screen.findByText('Phần 1: Kiến trúc hệ thống')).toBeInTheDocument()
     expect(screen.queryByText(/Phần 1:\s*Phần 1/)).toBeNull()
   })
+
+  it('defaults to Cần xử lý tab with live counters, selects actionable appeal first, and falls back to Tất cả when Cần xử lý is 0', async () => {
+    const approvedAppeal: Appeal = {
+      ...regradedAppeal,
+      id: 'appeal-approved-9',
+      studentCode: 'SE170999',
+      studentName: 'Lê Đã Xong',
+      status: 'APPROVED',
+      decision: 'APPROVED',
+    }
+    mocks.role = 'ExaminationOfficer'
+    mocks.userId = 'eo-1'
+    mocks.list.mockResolvedValue([approvedAppeal, submittedAppeal, regradedAppeal])
+
+    const { unmount } = render(
+      <MemoryRouter initialEntries={['/examination-officer/appeals']}>
+        <Routes>
+          <Route path="/examination-officer/appeals" element={<AppealManagementPage />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    // Actionable tab is active with count = 2 (REGRADED_BY_LECTURER + SUBMITTED_TO_EXAM_OFFICE), hiding APPROVED
+    expect(await screen.findByText('SE170003')).toBeInTheDocument()
+    const actionTab = screen.getByRole('tab', { name: /Cần xử lý/i })
+    expect(actionTab).toHaveAttribute('aria-selected', 'true')
+    expect(actionTab).toHaveTextContent('2')
+    expect(screen.queryByText('SE170999')).not.toBeInTheDocument()
+    unmount()
+
+    // When Cần xử lý === 0 but other appeals exist, auto-switches to Tất cả
+    mocks.list.mockResolvedValue([approvedAppeal])
+    render(
+      <MemoryRouter initialEntries={['/examination-officer/appeals']}>
+        <Routes>
+          <Route path="/examination-officer/appeals" element={<AppealManagementPage />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    expect(await screen.findByText('SE170999')).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: /Tất cả/i })).toHaveAttribute('aria-selected', 'true')
+  })
 })

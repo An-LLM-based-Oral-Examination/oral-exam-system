@@ -338,6 +338,13 @@ public class AdversarialMilestone4ChallengerTests
             context,
             fifthStudentHasScore: true);
 
+        foreach (var t in tickets)
+        {
+            t.Status = ExamTicketStatus.Locked;
+            t.IsLocked = true;
+        }
+        await context.SaveChangesAsync();
+
         var handler = new PublishGradesCommandHandler(context);
         var command = new PublishGradesCommand(shift.Id, lecturer.Id);
 
@@ -371,6 +378,13 @@ public class AdversarialMilestone4ChallengerTests
         var (lecturer, shift, tickets) = await SeedShiftWith5TicketsAsync(
             context,
             fifthStudentHasScore: true);
+
+        foreach (var t in tickets)
+        {
+            t.Status = ExamTicketStatus.Locked;
+            t.IsLocked = true;
+        }
+        await context.SaveChangesAsync();
 
         // Công bố điểm để kích hoạt One-Way Lock
         var handler = new PublishGradesCommandHandler(context);
@@ -423,6 +437,13 @@ public class AdversarialMilestone4ChallengerTests
             context,
             fifthStudentHasScore: true);
 
+        foreach (var t in tickets)
+        {
+            t.Status = ExamTicketStatus.Locked;
+            t.IsLocked = true;
+        }
+        await context.SaveChangesAsync();
+
         // Công bố điểm để khóa
         var handler = new PublishGradesCommandHandler(context);
         await handler.Handle(new PublishGradesCommand(shift.Id, lecturer.Id), CancellationToken.None);
@@ -463,9 +484,15 @@ public class AdversarialMilestone4ChallengerTests
         };
         context.LecturerAudits.Add(audit);
         ticket1.LecturerAudit = audit;
+        foreach (var t in tickets)
+        {
+            t.Status = ExamTicketStatus.Locked;
+            t.IsLocked = true;
+        }
+        audit.IsLocked = true;
         await context.SaveChangesAsync();
 
-        // Công bố điểm -> audit.IsLocked chuyển thành true
+        // Công bố điểm -> audit.IsLocked được giữ true và nâng vé lên Published
         var handler = new PublishGradesCommandHandler(context);
         await handler.Handle(new PublishGradesCommand(shift.Id, lecturer.Id), CancellationToken.None);
 
@@ -512,6 +539,13 @@ public class AdversarialMilestone4ChallengerTests
         var (lecturer, shift, tickets) = await SeedShiftWith5TicketsAsync(
             context,
             fifthStudentHasOnlyAiScore: true);
+
+        foreach (var t in tickets)
+        {
+            t.Status = ExamTicketStatus.Locked;
+            t.IsLocked = true;
+        }
+        await context.SaveChangesAsync();
 
         var handler = new PublishGradesCommandHandler(context);
         var command = new PublishGradesCommand(shift.Id, lecturer.Id);

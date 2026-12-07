@@ -821,4 +821,179 @@ describe('officialExamService MF-04 contract', () => {
       examCode: 'PRN231-FA26-CA1-FE-0001',
     })
   })
+
+  it('calls shift overview, staff reassignment, ticket unsuspend, mark absent, and finalize grading endpoints with exact contracts', async () => {
+    const get = vi.spyOn(apiClient, 'get').mockResolvedValueOnce({
+      data: {
+        shiftId,
+        sessionId,
+        semesterCode: 'FA26',
+        semesterName: 'Fall 2026',
+        courseId: 'course-1',
+        courseCode: 'PRN231',
+        courseName: 'Backend',
+        examAttemptType: 'FE',
+        shiftName: 'Ca 1',
+        roomLab: 'LAB-301',
+        maxSeats: 24,
+        startTime: '2026-11-20T08:00:00.000Z',
+        endTime: '2026-11-20T09:30:00.000Z',
+        status: 'completed',
+        isExamPublished: true,
+        publishedAt: '2026-11-20T07:50:00.000Z',
+        isGradesPublished: false,
+        gradesPublishedAt: null,
+        certificateHash: null,
+        proctorUserId: 'p1',
+        proctorName: 'Proctor 1',
+        proctorEmail: 'p1@fpt.edu.vn',
+        examinerUserId: 'e1',
+        examinerName: 'Examiner 1',
+        examinerEmail: 'e1@fpt.edu.vn',
+        examOfficerName: 'EO 1',
+        summary: {
+          totalTickets: 1,
+          scheduledCount: 0,
+          inProgressCount: 0,
+          submittedCount: 0,
+          aiGradedCount: 1,
+          auditedCount: 0,
+          violationLockedCount: 0,
+          finalizedCount: 0,
+          publishedCount: 0,
+          absentCount: 0,
+          suspendedCount: 0,
+          canReassignStaff: true,
+          canMarkAbsent: false,
+          canFinalizeGrading: true,
+          canPublishGrades: false,
+        },
+        students: [
+          {
+            ticketId,
+            studentId: 'stu-1',
+            studentCode: 'SE170001',
+            fullName: 'Nguyen Van A',
+            seatNumber: 1,
+            status: 'AI_GRADED',
+            isLocked: false,
+            isViolationLocked: false,
+            isSuspended: false,
+            isAbsent: false,
+            examSetCode: 'SET-01',
+            deviceId: 'DEV-01',
+            deviceUnlockCount: 0,
+            violationCount: 0,
+            aiScore: 8.5,
+            finalScore: 8.5,
+            auditedByName: null,
+            overrideReason: null,
+            submittedAt: '2026-11-20T09:00:00.000Z',
+            gradesPublishedAt: null,
+          },
+        ],
+        recentAuditLogs: [
+          {
+            id: 'log-1',
+            action: 'REASSIGN_SHIFT_STAFF',
+            actorName: 'EO 1',
+            detail: 'Changed examiner',
+            createdAt: '2026-11-20T08:00:00.000Z',
+          },
+        ],
+      },
+    } as never)
+
+    const put = vi.spyOn(apiClient, 'put').mockResolvedValueOnce({
+      data: {
+        shiftId,
+        proctorUserId: 'p2',
+        proctorName: 'Proctor 2',
+        examinerUserId: 'e2',
+        examinerName: 'Examiner 2',
+        updatedAt: '2026-11-20T08:10:00.000Z',
+      },
+    } as never)
+
+    const post = vi
+      .spyOn(apiClient, 'post')
+      .mockResolvedValueOnce({
+        data: {
+          ticketId,
+          shiftId,
+          studentCode: 'SE170001',
+          fullName: 'Nguyen Van A',
+          seatNumber: 1,
+          previousStatus: 'LOCKED',
+          newStatus: 'IN_PROGRESS',
+          reopenedForExam: true,
+          requeuedGradingJobs: 0,
+          updatedAt: '2026-11-20T08:15:00.000Z',
+          message: 'Đã gỡ đình chỉ.',
+        },
+      } as never)
+      .mockResolvedValueOnce({
+        data: {
+          shiftId,
+          markedCount: 2,
+          markedStudentCodes: ['SE170002', 'SE170003'],
+          updatedAt: '2026-11-20T09:35:00.000Z',
+          message: 'Đã chốt vắng thi.',
+        },
+      } as never)
+      .mockResolvedValueOnce({
+        data: {
+          shiftId,
+          finalizedCount: 20,
+          alreadyFinalizedCount: 4,
+          totalTickets: 24,
+          finalizedAt: '2026-11-20T10:00:00.000Z',
+          message: 'Đã chốt điểm toàn ca.',
+        },
+      } as never)
+
+    const overview = await officialExamService.getShiftOverview(shiftId)
+    expect(overview.summary.canReassignStaff).toBe(true)
+    expect(overview.students[0].studentCode).toBe('SE170001')
+    expect(overview.recentAuditLogs).toHaveLength(1)
+    expect(get).toHaveBeenCalledWith(`/official-exams/shifts/${shiftId}/overview`)
+
+    const staff = await officialExamService.reassignShiftStaff(shiftId, {
+      proctorUserId: 'p2',
+      examinerUserId: 'e2',
+      reason: '  Đổi nhân sự đột xuất  ',
+    })
+    expect(staff.examinerName).toBe('Examiner 2')
+    expect(put).toHaveBeenCalledWith(`/official-exams/shifts/${shiftId}/staff`, {
+      proctorUserId: 'p2',
+      examinerUserId: 'e2',
+      reason: 'Đổi nhân sự đột xuất',
+    })
+
+    const unsuspended = await officialExamService.unsuspendTicket(ticketId, {
+      reason: '  Xác minh lỗi hệ điều hành  ',
+      reopenForExam: true,
+    })
+    expect(unsuspended.reopenedForExam).toBe(true)
+    expect(post).toHaveBeenNthCalledWith(1, `/official-exams/tickets/${ticketId}/unsuspend`, {
+      reason: 'Xác minh lỗi hệ điều hành',
+      reopenForExam: true,
+    })
+
+    const absent = await officialExamService.markAbsentTickets(shiftId, 'Vắng mặt cuối ca')
+    expect(absent.markedCount).toBe(2)
+    expect(absent.markedStudentCodes).toEqual(['SE170002', 'SE170003'])
+    expect(post).toHaveBeenNthCalledWith(2, `/official-exams/shifts/${shiftId}/mark-absent`, {
+      reason: 'Vắng mặt cuối ca',
+    })
+
+    const finalized = await officialExamService.finalizeShiftGrading(shiftId)
+    expect(finalized.totalTickets).toBe(24)
+    expect(post).toHaveBeenNthCalledWith(
+      3,
+      `/official-exams/shifts/${shiftId}/finalize-grading`,
+      {},
+      { timeout: 90_000 },
+    )
+  })
 })
