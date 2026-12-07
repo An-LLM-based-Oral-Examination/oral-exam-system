@@ -223,4 +223,47 @@ public class PostgresSchemaReconcilerTests
         // Assert
         await runAll.Should().NotThrowAsync();
     }
+
+    [Fact]
+    public void ReconcilerSource_ShouldProbeKioskEmergencyExitChallengesTableAndIndexes()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        string? reconcilerSource = null;
+        string? migrationSource = null;
+        while (dir is not null)
+        {
+            var reconcilerCandidate = Path.Combine(
+                dir.FullName,
+                "src",
+                "Infrastructure",
+                "Persistence",
+                "PostgresSchemaReconciler.cs");
+            var migrationCandidate = Path.Combine(
+                dir.FullName,
+                "src",
+                "Infrastructure",
+                "Migrations",
+                $"{KioskEmergencyExitMigrationId}.cs");
+            if (File.Exists(reconcilerCandidate) && File.Exists(migrationCandidate))
+            {
+                reconcilerSource = File.ReadAllText(reconcilerCandidate);
+                migrationSource = File.ReadAllText(migrationCandidate);
+                break;
+            }
+
+            dir = dir.Parent;
+        }
+
+        reconcilerSource.Should().NotBeNullOrWhiteSpace();
+        migrationSource.Should().NotBeNullOrWhiteSpace();
+
+        reconcilerSource.Should().Contain("53 bảng 3NF");
+        reconcilerSource.Should().Contain("\"kiosk_emergency_exit_challenges\"");
+        reconcilerSource.Should().Contain("(\"kiosk_emergency_exit_challenges\", \"ux_kiosk_exit_challenges_hash\", true)");
+        reconcilerSource.Should().Contain("(\"kiosk_emergency_exit_challenges\", \"ix_kiosk_exit_challenges_ticket_expires\", false)");
+
+        migrationSource.Should().Contain("name: \"kiosk_emergency_exit_challenges\"");
+        migrationSource.Should().Contain("name: \"ux_kiosk_exit_challenges_hash\"");
+        migrationSource.Should().Contain("name: \"ix_kiosk_exit_challenges_ticket_expires\"");
+    }
 }

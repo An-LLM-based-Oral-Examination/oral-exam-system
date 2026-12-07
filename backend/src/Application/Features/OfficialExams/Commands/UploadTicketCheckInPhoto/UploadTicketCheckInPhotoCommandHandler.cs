@@ -300,6 +300,12 @@ public sealed partial class UploadTicketCheckInPhotoCommandHandler(
             return "CONFLICT: TICKET_CHECK_IN_PHOTO_LOCKED — Vé thi đã nộp bài hoặc bị khóa, không thể tải ảnh xác thực điểm danh.";
         }
 
+        if (ticket.ExamStartedAt.HasValue
+            && !string.IsNullOrWhiteSpace(ticket.CheckInPhotoObjectKey))
+        {
+            return "CONFLICT: TICKET_CHECK_IN_PHOTO_LOCKED — Bài thi đã bắt đầu và ảnh xác thực điểm danh gốc đã được niêm phong, không thể ghi đè.";
+        }
+
         return null;
     }
 
