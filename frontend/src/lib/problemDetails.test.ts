@@ -101,4 +101,18 @@ describe('problemDetails helpers', () => {
     const parsedTransportOnly = extractProblemDetails(rawAxiosWithoutDetail, 'Không kết nối được máy chủ.')
     expect(parsedTransportOnly.detail).toBe('Không kết nối được máy chủ.')
   })
+
+  it('uses role-neutral 403 fallback and handles 426 KIOSK_UPGRADE_REQUIRED', () => {
+    const forbidden = extractProblemDetails({ status: 403 }, 'Fallback')
+    expect(forbidden.isAuthError).toBe(true)
+    expect(forbidden.detail).toBe('Bạn không có quyền thực hiện thao tác này.')
+    expect(forbidden.detail).not.toMatch(/quản trị/i)
+
+    const upgrade = extractProblemDetails(
+      { status: 426, errorCode: 'KIOSK_UPGRADE_REQUIRED' },
+      'Fallback',
+    )
+    expect(upgrade.status).toBe(426)
+    expect(upgrade.detail).toMatch(/cập nhật ứng dụng Desktop Kiosk/i)
+  })
 })

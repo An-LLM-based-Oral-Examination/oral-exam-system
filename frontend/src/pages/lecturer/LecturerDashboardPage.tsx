@@ -399,9 +399,8 @@ export function LecturerDashboardPage() {
                   <li
                     key={course.courseOfferingId}
                     className={cn(
-                      'group relative flex h-full flex-col overflow-hidden rounded-[22px] border border-[#9EB7D2] transition duration-200',
+                      'relative flex h-full flex-col overflow-hidden rounded-[22px] border border-[#9EB7D2]',
                       'bg-[linear-gradient(180deg,#EAF5FB_0%,#F8FBFD_22%,#FFFFFF_48%,#FFFFFF_100%)]',
-                      'hover:-translate-y-0.5 hover:border-[#4988C4] hover:bg-[linear-gradient(180deg,#DCEFFA_0%,#F4FBFD_24%,#F8FBFD_52%,#F8FBFD_100%)] hover:shadow-[0_14px_28px_rgba(15,40,84,0.16)]',
                       ds.panelShadow,
                     )}
                   >

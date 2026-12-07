@@ -45,6 +45,7 @@ export function ExamBankDeliverySelector({
   const [totalCount, setTotalCount] = useState(0)
   const [searchDraft, setSearchDraft] = useState('')
   const [searchQuery, setSearchQuery] = useState('')
+  const [onlyMatchingStructure, setOnlyMatchingStructure] = useState(false)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
 
@@ -60,6 +61,16 @@ export function ExamBankDeliverySelector({
   const loadEpochRef = useRef(0)
   const loadControllerRef = useRef<AbortController | null>(null)
 
+  const isStructureMismatched = useCallback(
+    (item: ExamSetBankItemDto) =>
+      Boolean(
+        preparation.examStructureId &&
+          item.structureId &&
+          item.structureId !== preparation.examStructureId,
+      ),
+    [preparation.examStructureId],
+  )
+
   const load = useCallback(async () => {
     loadControllerRef.current?.abort()
     const controller = new AbortController()
@@ -73,6 +84,9 @@ export function ExamBankDeliverySelector({
         preparation.courseId,
         {
           sessionId: preparation.sessionId,
+          ...(onlyMatchingStructure && preparation.examStructureId
+            ? { structureId: preparation.examStructureId }
+            : {}),
           status: 'OFFICIAL',
           search: searchQuery || undefined,
           pageNumber,
@@ -88,7 +102,8 @@ export function ExamBankDeliverySelector({
               (item) =>
                 item.isSampleSet ||
                 item.usedInCurrentSemester ||
-                item.handedOverToCurrentSession,
+                item.handedOverToCurrentSession ||
+                isStructureMismatched(item),
             )
             .map((item) => item.id),
         )
@@ -113,7 +128,15 @@ export function ExamBankDeliverySelector({
         setLoading(false)
       }
     }
-  }, [pageNumber, preparation.courseId, preparation.sessionId, searchQuery])
+  }, [
+    isStructureMismatched,
+    onlyMatchingStructure,
+    pageNumber,
+    preparation.courseId,
+    preparation.examStructureId,
+    preparation.sessionId,
+    searchQuery,
+  ])
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -131,7 +154,12 @@ export function ExamBankDeliverySelector({
   const isSupplemental = alreadyHandedOverCount > 0
 
   function toggleItem(item: ExamSetBankItemDto) {
-    if (item.isSampleSet || item.usedInCurrentSemester || item.handedOverToCurrentSession) {
+    if (
+      item.isSampleSet ||
+      item.usedInCurrentSemester ||
+      item.handedOverToCurrentSession ||
+      isStructureMismatched(item)
+    ) {
       return
     }
     setSubmitError('')
@@ -286,6 +314,20 @@ export function ExamBankDeliverySelector({
               <RefreshCw className={cn('size-4', loading && 'animate-spin')} aria-hidden="true" />
               Làm mới
             </button>
+            {preparation.examStructureId && (
+              <label className="inline-flex h-10 cursor-pointer items-center gap-2 rounded-xl border border-[#CBD8E6] bg-white px-3 text-xs font-semibold text-[#1E3A5F]">
+                <input
+                  type="checkbox"
+                  checked={onlyMatchingStructure}
+                  onChange={(e) => {
+                    setOnlyMatchingStructure(e.target.checked)
+                    setPageNumber(1)
+                  }}
+                  className="size-4 accent-[#1C4D8D]"
+                />
+                Chỉ hiện đúng khung đề kỳ thi
+              </label>
+            )}
             {selectedIds.length > 0 && (
               <button
                 type="button"
@@ -335,16 +377,21 @@ export function ExamBankDeliverySelector({
                   const isLockedSameSemester =
                     item.usedInCurrentSemester && !item.handedOverToCurrentSession
                   const isAlreadyInThisSession = item.handedOverToCurrentSession
+                  const structureMismatch = !isAlreadyInThisSession && isStructureMismatched(item)
                   const isChecked = selectedIds.includes(item.id)
                   const disabled =
-                    busy || item.isSampleSet || isLockedSameSemester || isAlreadyInThisSession
+                    busy ||
+                    item.isSampleSet ||
+                    isLockedSameSemester ||
+                    isAlreadyInThisSession ||
+                    structureMismatch
 
                   return (
                     <div
                       key={item.id}
                       className={cn(
                         'flex flex-wrap items-center justify-between gap-3 px-3.5 py-3 transition-colors',
-                        isLockedSameSemester && 'bg-[#F4F7FA] opacity-60',
+                        (isLockedSameSemester || structureMismatch) && 'bg-[#F4F7FA] opacity-70',
                         isAlreadyInThisSession && 'bg-[#F0FAF5]',
                         isChecked && 'bg-[#E7F3FB]',
                       )}
@@ -368,6 +415,12 @@ export function ExamBankDeliverySelector({
                             <strong className="text-sm text-[#0F2854]">{item.setCode}</strong>
                             <span className={ds.infoChip}>v{item.structureVersion}</span>
                             <span className={ds.mutedChip}>{item.questionCount} câu</span>
+                            {structureMismatch && (
+                              <span className={ds.dangerChip}>
+                                <AlertTriangle className="size-3" aria-hidden="true" />
+                                Lệch khung đề
+                              </span>
+                            )}
                             {isAlreadyInThisSession && (
                               <span className={ds.successChip}>
                                 <CheckCircle2 className="size-3.5" aria-hidden="true" />
@@ -387,6 +440,13 @@ export function ExamBankDeliverySelector({
                           <p className="text-xs text-[#1E3A5F]">
                             Người soạn: {item.createdByName ?? '—'}
                           </p>
+                          {structureMismatch && (
+                            <p className="inline-flex items-center gap-1 text-xs font-semibold text-[#9f1239]">
+                              <AlertTriangle className="size-3.5 shrink-0" aria-hidden="true" />
+                              Bộ đề thuộc phiên bản khung đề khác với đợt thi này nên không đủ điều
+                              kiện bàn giao.
+                            </p>
+                          )}
                           {isLockedSameSemester && (
                             <p className="inline-flex items-center gap-1 text-xs font-semibold text-[#9f1239]">
                               <Lock className="size-3.5 shrink-0" aria-hidden="true" />

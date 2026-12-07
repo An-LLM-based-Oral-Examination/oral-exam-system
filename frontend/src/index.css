@@ -167,6 +167,11 @@ body {
     max-width: 100%;
     box-sizing: border-box;
   }
+  select:not([multiple]) {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
   textarea {
     width: 100%;
     white-space: pre-wrap;

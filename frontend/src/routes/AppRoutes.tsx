@@ -64,6 +64,7 @@ import { ROUTE_PATHS } from '@/routes/routePaths'
 import { LoginPage } from '@/pages/auth/LoginPage'
 import { ChangePasswordPage } from '@/pages/auth/ChangePasswordPage'
 import { UnauthorizedPage } from '@/pages/auth/UnauthorizedPage'
+import { NotFoundPage } from '@/pages/auth/NotFoundPage'
 import { PortalSuspenseOutlet } from '@/routes/PortalSuspenseOutlet'
 
 export const appRoutes = createRoutesFromElements(
@@ -393,6 +394,6 @@ export const appRoutes = createRoutesFromElements(
     </Route>
 
     {/* Fallback */}
-    <Route path="*" element={<Navigate to="/" replace />} />
+    <Route path="*" element={<NotFoundPage />} />
   </Route>,
 )

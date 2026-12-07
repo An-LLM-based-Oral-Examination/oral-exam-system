@@ -1122,7 +1122,7 @@ describe('Chuẩn bị đề thi trưởng bộ môn', () => {
     await waitFor(() => expect(service.deleteSamplePaper).toHaveBeenCalledWith('sample'))
   })
 
-  it('creates Sample Set with inline manual questions when approved bank has 0 questions', async () => {
+  it('shows clear lecturer authoring guidance and removes manual question tab when approved bank has 0 questions', async () => {
     const { questionService } = await import('@/services/question.service')
     vi.mocked(questionService.getQuestions).mockResolvedValue({
       items: [],
@@ -1131,72 +1131,20 @@ describe('Chuẩn bị đề thi trưởng bộ môn', () => {
       pageSize: 100,
       totalPages: 1,
     })
-    vi.mocked(service.createSamplePaper).mockResolvedValue({
-      ...makePaper('sample-manual'),
-      assignmentId: null,
-      setCode: 'MAU-PRN231',
-      status: 'DRAFT',
-      isSampleSet: true,
-    })
 
     mount(`${base}/session`)
     fireEvent.click(await screen.findByRole('button', { name: 'Tạo đề mẫu' }))
     const createDialog = await screen.findByRole('dialog', { name: 'Tạo đề mẫu tham khảo' })
     expect(
       await within(createDialog).findByText(
-        /Ngân hàng câu hỏi thi thật của môn này hiện chưa có câu nào đã duyệt/,
+        /Cần Giảng viên soạn và gửi duyệt câu hỏi trước khi tạo đề mẫu/,
       ),
     ).toBeTruthy()
-
-    fireEvent.click(within(createDialog).getByRole('tab', { name: /Soạn câu mẫu trực tiếp/ }))
-    const questionTypeSelect = within(createDialog).getByLabelText(
-      'Loại câu hỏi',
-    ) as HTMLSelectElement
-    await waitFor(() => expect(questionTypeSelect.value).toBe('qt-theory'))
-    fireEvent.change(questionTypeSelect, { target: { value: 'qt-case' } })
-    fireEvent.change(within(createDialog).getByLabelText('Tiêu đề câu hỏi'), {
-      target: { value: 'Phân tích Dependency Injection' },
-    })
-    fireEvent.change(within(createDialog).getByLabelText('Nội dung câu hỏi'), {
-      target: { value: 'Trình bày nguyên lý và lợi ích của Dependency Injection trong ASP.NET Core.' },
-    })
-    fireEvent.change(within(createDialog).getByLabelText(/Đáp án mẫu/), {
-      target: {
-        value:
-          'Dependency Injection giúp tách rời sự phụ thuộc giữa các lớp, tăng khả năng kiểm thử đơn vị và quản lý vòng đời dịch vụ tập trung.',
-      },
-    })
-    fireEvent.click(within(createDialog).getByRole('button', { name: 'Thêm câu mẫu vào danh sách' }))
     expect(
-      within(createDialog).getByText(/Câu 1: Phân tích Dependency Injection/),
-    ).toBeTruthy()
-
-    fireEvent.click(within(createDialog).getByRole('button', { name: 'Lưu đề mẫu' }))
-    await waitFor(() =>
-      expect(service.createSamplePaper).toHaveBeenCalledWith({
-        structureId: 'structure',
-        courseId: 'course',
-        sessionId: 'session',
-        setCode: 'MAU-PRN231',
-        questionIds: [],
-        inlineManualQuestions: [
-          expect.objectContaining({
-            title: 'Phân tích Dependency Injection',
-            difficulty: 'medium',
-            cloId: 'clo',
-            questionTypeId: 'qt-case',
-            bloomLevel: 'Analyze',
-            rubric: expect.objectContaining({
-              totalMaxScore: 10,
-              criteria: expect.arrayContaining([
-                expect.objectContaining({ maxScore: 6, orderIndex: 1 }),
-                expect.objectContaining({ maxScore: 4, orderIndex: 2 }),
-              ]),
-            }),
-          }),
-        ],
-      }),
-    )
+      within(createDialog).queryByRole('tab', { name: /Soạn câu mẫu trực tiếp/ }),
+    ).toBeNull()
+    expect(within(createDialog).getByRole('button', { name: 'Lưu đề mẫu' })).toBeDisabled()
+    expect(service.createSamplePaper).not.toHaveBeenCalled()
   })
 
   it('edits and deletes lecturer authoring assignments on Step 2', async () => {
@@ -1527,7 +1475,7 @@ describe('Chuẩn bị đề thi trưởng bộ môn', () => {
     expect(within(editDialog).getByText(/2 cần sửa/)).toBeTruthy()
   })
 
-  it('filters SamplePaperCreateDialog CLOs by blueprint and warns when saving with an unsaved manual draft', async () => {
+  it('does not expose inline manual authoring tab in SamplePaperCreateDialog and keeps bank-only flow', async () => {
     const { questionService } = await import('@/services/question.service')
     vi.mocked(courseCloService.list).mockResolvedValue([
       ...clos,
@@ -1554,17 +1502,13 @@ describe('Chuẩn bị đề thi trưởng bộ môn', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Tạo đề mẫu' }))
     const createDialog = await screen.findByRole('dialog', { name: 'Tạo đề mẫu tham khảo' })
 
-    fireEvent.click(within(createDialog).getByRole('tab', { name: /Soạn câu mẫu trực tiếp/ }))
-    const cloSelect = within(createDialog).getByLabelText('Chuẩn đầu ra (CLO)') as HTMLSelectElement
-    expect(Array.from(cloSelect.options).map((o) => o.textContent)).toEqual(['CLO1'])
-
-    fireEvent.change(within(createDialog).getByLabelText('Tiêu đề câu hỏi'), {
-      target: { value: 'Câu mẫu nhập dở chưa thêm' },
-    })
-    fireEvent.click(within(createDialog).getByRole('button', { name: 'Lưu đề mẫu' }))
     expect(
-      await within(createDialog).findByText(/Bạn đang nhập dở một câu mẫu trực tiếp chưa thêm/),
+      await within(createDialog).findByText(
+        /Cần Giảng viên soạn và gửi duyệt câu hỏi trước khi tạo đề mẫu/,
+      ),
     ).toBeTruthy()
+    expect(within(createDialog).queryByRole('tab', { name: /Soạn câu mẫu trực tiếp/ })).toBeNull()
+    expect(within(createDialog).getByRole('button', { name: 'Lưu đề mẫu' })).toBeDisabled()
     expect(service.createSamplePaper).not.toHaveBeenCalled()
   })
 

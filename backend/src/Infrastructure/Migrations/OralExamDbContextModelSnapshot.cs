@@ -2768,12 +2768,6 @@ namespace OralExamination.Infrastructure.Migrations
                         .HasColumnType("character varying(128)")
                         .HasColumnName("device_id");
 
-                    b.Property<string>("KioskSessionTokenHash")
-                        .IsRequired()
-                        .HasMaxLength(64)
-                        .HasColumnType("character varying(64)")
-                        .HasColumnName("kiosk_session_token_hash");
-
                     b.Property<DateTime>("ExpiresAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("expires_at");
@@ -2781,6 +2775,12 @@ namespace OralExamination.Infrastructure.Migrations
                     b.Property<Guid>("IssuedBy")
                         .HasColumnType("uuid")
                         .HasColumnName("issued_by");
+
+                    b.Property<string>("KioskSessionTokenHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("kiosk_session_token_hash");
 
                     b.Property<string>("Reason")
                         .IsRequired()
@@ -4292,6 +4292,11 @@ namespace OralExamination.Infrastructure.Migrations
                         .HasDefaultValue(0)
                         .HasColumnName("device_unlock_count");
 
+                    b.Property<string>("ExamCode")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("exam_code");
+
                     b.Property<DateTime?>("ExamDeadlineUtc")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("exam_deadline_utc");
@@ -4368,6 +4373,11 @@ namespace OralExamination.Infrastructure.Migrations
                     b.HasIndex("DeviceId")
                         .HasDatabaseName("ix_student_exam_tickets_device_id")
                         .HasFilter("device_id IS NOT NULL");
+
+                    b.HasIndex("ExamCode")
+                        .IsUnique()
+                        .HasDatabaseName("uq_student_exam_tickets_exam_code")
+                        .HasFilter("exam_code IS NOT NULL");
 
                     b.HasIndex("LastDeviceUnlockedBy")
                         .HasDatabaseName("ix_student_exam_tickets_last_unlocked_by");

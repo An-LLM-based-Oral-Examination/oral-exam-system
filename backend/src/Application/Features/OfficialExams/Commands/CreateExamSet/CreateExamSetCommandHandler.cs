@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Security.Cryptography;
 using System.Threading;
 using System.Threading.Tasks;
 using MediatR;
@@ -33,6 +34,16 @@ public sealed class CreateExamSetCommandHandler(IApplicationDbContext db) : IReq
             return Result<ExamSetDto>.Failure(OfficialExamErrors.Forbidden);
 
         var isDeptHead = string.Equals(r.ActorRole, UserRole.DepartmentHead, StringComparison.OrdinalIgnoreCase);
+        if (isDeptHead && !r.IsSampleSet)
+        {
+            return Result<ExamSetDto>.Failure("FORBIDDEN: Bộ đề thi thật do giảng viên soạn; Trưởng bộ môn chỉ quản lý khung đề, duyệt và quản lý bộ đề mẫu.");
+        }
+
+        if (isDeptHead && r.InlineManualQuestions is { Count: > 0 })
+        {
+            return Result<ExamSetDto>.Failure("FORBIDDEN: Câu hỏi thi thật do giảng viên soạn; bộ đề mẫu chỉ dùng câu hỏi đã có.");
+        }
+
         if (r.IsSampleSet && !isDeptHead)
         {
             return Result<ExamSetDto>.Failure("FORBIDDEN: Chỉ Trưởng Bộ Môn mới có quyền tạo Bộ Đề Mẫu (Sample Set).");
@@ -101,15 +112,38 @@ public sealed class CreateExamSetCommandHandler(IApplicationDbContext db) : IReq
             return Result<ExamSetDto>.Failure("CONFLICT: Mỗi phiên bản Khung đề chỉ được có tối đa 1 Bộ Đề Mẫu (Sample Set) đang hoạt động.");
         }
 
-        var code = r.SetCode?.Trim().ToUpperInvariant();
-        if (string.IsNullOrWhiteSpace(code) || code.Length > 50)
+        string code;
+        if (r.IsSampleSet)
         {
-            return Result<ExamSetDto>.Failure("VALIDATION: Nhập mã bộ đề tối đa 50 ký tự.");
-        }
+            code = r.SetCode?.Trim().ToUpperInvariant() ?? string.Empty;
+            if (string.IsNullOrWhiteSpace(code) || code.Length > 50)
+            {
+                return Result<ExamSetDto>.Failure("VALIDATION: Nhập mã bộ đề tối đa 50 ký tự.");
+            }
 
-        if (await db.ExamSets.AsNoTracking().AnyAsync(x => x.CourseId == r.CourseId && x.IsActive && x.SetCode == code, ct))
+            if (await db.ExamSets.AsNoTracking().AnyAsync(x => x.CourseId == r.CourseId && x.IsActive && x.SetCode == code, ct))
+            {
+                return Result<ExamSetDto>.Failure("CONFLICT: Mã bộ đề đã tồn tại trong môn học.");
+            }
+        }
+        else
         {
-            return Result<ExamSetDto>.Failure("CONFLICT: Mã bộ đề đã tồn tại trong môn học.");
+            code = string.Empty;
+            for (var attempt = 0; attempt < 8; attempt++)
+            {
+                var candidate = $"BANK-{Convert.ToHexString(RandomNumberGenerator.GetBytes(12))}";
+                if (!await db.ExamSets.AsNoTracking().AnyAsync(
+                        x => x.CourseId == r.CourseId && x.IsActive && x.SetCode == candidate, ct))
+                {
+                    code = candidate;
+                    break;
+                }
+            }
+
+            if (code.Length == 0)
+            {
+                return Result<ExamSetDto>.Failure("CONFLICT: Không thể cấp mã bộ đề duy nhất. Vui lòng thử lại.");
+            }
         }
 
         var now = DateTime.UtcNow;

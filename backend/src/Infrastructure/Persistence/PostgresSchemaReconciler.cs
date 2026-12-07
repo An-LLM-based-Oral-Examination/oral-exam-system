@@ -724,6 +724,7 @@ $reconcile_post$;
                 ("official_exam_sessions", "uq_official_exam_sessions_semester_course_attempt", true),
                 ("student_exam_tickets", "uq_tickets_candidate", true),
                 ("student_exam_tickets", "uq_tickets_shift_session_set", true),
+                ("student_exam_tickets", "uq_student_exam_tickets_exam_code", true),
                 ("student_exam_tickets", "uq_tickets_shift_device", true),
                 ("ticket_section_states", "uq_ticket_section_states_ticket_section", true),
                 ("ticket_section_states", "uq_ticket_section_states_ticket_order", true),

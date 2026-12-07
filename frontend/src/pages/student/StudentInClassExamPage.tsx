@@ -267,10 +267,12 @@ export function StudentInClassExamPage() {
     setError('')
     try {
       const list = await inClassShiftService.listStudentShifts()
-      await reconcileCompletedInClassShifts(list, (shiftId) =>
-        inClassShiftService.finishStudentExam(shiftId),
-      )
-      const latest = await inClassShiftService.listStudentShifts()
+      let reconciledAny = false
+      await reconcileCompletedInClassShifts(list, async (shiftId) => {
+        await inClassShiftService.finishStudentExam(shiftId)
+        reconciledAny = true
+      })
+      const latest = reconciledAny ? await inClassShiftService.listStudentShifts() : list
       setShifts(applyCompletedInClassShifts(latest))
     } catch (loadError) {
       setError(getErrorMessage(loadError))
@@ -707,6 +709,7 @@ export function StudentInClassExamPage() {
     const activeResultsShiftId = resultsShiftId
     let disposed = false
     let reconnectTimer: number | null = null
+    let signalRRefreshTimer: number | null = null
     const rawHubUrl = import.meta.env.VITE_IN_CLASS_SIGNALR_HUB_URL || '/hubs/in-class-shift'
     const hubUrl =
       rawHubUrl.startsWith('/') &&
@@ -761,24 +764,28 @@ export function StudentInClassExamPage() {
       }
     }
 
+    const scheduleSignalRRefresh = () => {
+      if (disposed) return
+      if (signalRRefreshTimer !== null) {
+        window.clearTimeout(signalRRefreshTimer)
+      }
+      signalRRefreshTimer = window.setTimeout(() => {
+        signalRRefreshTimer = null
+        if (disposed) return
+        void refreshResults()
+        void load()
+      }, 800)
+    }
+
     if (connection) {
-      connection.on('InClassSubmissionGraded', () => {
-        void refreshResults()
-        void load()
-      })
-      connection.on('ReceiveGradingResult', () => {
-        void refreshResults()
-        void load()
-      })
-      connection.on('InClassShiftGradesFinalized', () => {
-        void refreshResults()
-        void load()
-      })
+      connection.on('InClassSubmissionGraded', scheduleSignalRRefresh)
+      connection.on('ReceiveGradingResult', scheduleSignalRRefresh)
+      connection.on('InClassShiftGradesFinalized', scheduleSignalRRefresh)
       connection.onreconnected(() => {
         if (disposed) return
         hubConnectedRef.current = true
         void joinWatchedShifts()
-          .then(() => Promise.all([refreshResults(), load()]))
+          .then(() => scheduleSignalRRefresh())
           .catch(() => undefined)
       })
       connection.onclose?.(() => {
@@ -798,6 +805,10 @@ export function StudentInClassExamPage() {
       disposed = true
       hubConnectedRef.current = false
       window.clearInterval(pollTimer)
+      if (signalRRefreshTimer !== null) {
+        window.clearTimeout(signalRRefreshTimer)
+        signalRRefreshTimer = null
+      }
       if (reconnectTimer !== null) {
         window.clearTimeout(reconnectTimer)
         reconnectTimer = null
@@ -825,6 +836,10 @@ export function StudentInClassExamPage() {
       hubConnectedRef.current = false
       window.removeEventListener('auth:session-expired', onSessionExpired)
       window.clearInterval(pollTimer)
+      if (signalRRefreshTimer !== null) {
+        window.clearTimeout(signalRRefreshTimer)
+        signalRRefreshTimer = null
+      }
       if (reconnectTimer !== null) {
         window.clearTimeout(reconnectTimer)
         reconnectTimer = null

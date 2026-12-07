@@ -398,7 +398,7 @@ export function CourseQuestionTypesPanel({
         icon={Tag}
         title="Danh mục Loại câu hỏi thi thật"
         badge={`${activeCount}/${items.length} hoạt động`}
-        hint="Phân loại câu hỏi theo đặc thù môn học để gắn vào từng Slot của Khung đề thi thật và ngân hàng câu hỏi thi thật."
+        hint="Phân loại câu hỏi theo đặc thù môn học để gắn vào từng vị trí của Khung đề thi thật và ngân hàng câu hỏi thi thật."
         action={
           <div className="flex flex-wrap items-center gap-2">
             <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-[#CBD8E6] bg-white px-3 py-2 text-xs font-semibold text-[#1E3A5F]">

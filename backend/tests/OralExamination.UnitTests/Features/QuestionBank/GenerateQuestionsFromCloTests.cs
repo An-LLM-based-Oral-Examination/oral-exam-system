@@ -155,6 +155,24 @@ public class GenerateQuestionsFromCloTests
         result.Error.Should().Contain("Chỉ Giảng viên ('lecturer') hoặc Trưởng Bộ Môn ('department_head')");
     }
 
+    [Fact]
+    public async Task Handle_DepartmentHeadCannotGenerateOfficialExamQuestions()
+    {
+        await using var db = CreateDbContext();
+        var (course, head, _) = SeedData(db, userRole: UserRole.DepartmentHead);
+        var aiService = new FakeAiQuestionGenerationService();
+        var handler = new GenerateQuestionsFromCloCommandHandler(db, aiService, new QuestionGenerationGuidanceProvider());
+        var command = new GenerateQuestionsFromCloCommand(
+            course.Id, head.Id, ["CLO1"], ["Clean Architecture"], 1, UsageScope.Exam,
+            [BloomLevel.Understand], new DifficultyDistributionDto(1, 0, 0));
+
+        var result = await handler.Handle(command, CancellationToken.None);
+
+        result.IsSuccess.Should().BeFalse();
+        result.Error.Should().StartWith("FORBIDDEN:");
+        aiService.CallCount.Should().Be(0);
+    }
+
     [Fact(DisplayName = "3. Trả về Failure khi các CLO được chọn không tồn tại trong CSDL 3NF course_clos")]
     public async Task Handle_Should_Fail_When_Selected_Clos_Not_Found_In_Database()
     {

@@ -32,6 +32,7 @@ import {
 } from '@/components/official-exams/QuestionSubItemsEditor'
 import { QuestionImage } from '@/components/question/QuestionImage'
 import { useAuth } from '@/hooks/useAuth'
+import { canonicalRole } from '@/routes/routeAccess'
 import { ROUTE_PATHS } from '@/routes/routePaths'
 import { courseService } from '@/services/course.service'
 import { courseCloService } from '@/services/courseClo.service'
@@ -190,12 +191,14 @@ export function CreatePracticeQuestionForm({
   onCreated,
 }: CreatePracticeQuestionFormProps) {
   const { user } = useAuth()
+  const isDepartmentHead = canonicalRole(user?.role) === 'DepartmentHead'
   const isDialog = presentation === 'dialog'
   const [mode, setMode] = useState<StudioMode | null>(null)
   const [step, setStep] = useState<1 | 2>(1)
   const [courseId, setCourseId] = useState('')
-  const [usageScope, setUsageScope] = useState<UsageScope>(initialUsageScope)
-  const isExamScope = usageScope === 'exam' || usageScope === 'official_exam'
+  const [usageScope, setUsageScope] = useState<UsageScope>(isDepartmentHead ? 'practice' : initialUsageScope)
+  const effectiveUsageScope: UsageScope = isDepartmentHead ? 'practice' : usageScope
+  const isExamScope = effectiveUsageScope === 'exam' || effectiveUsageScope === 'official_exam'
   const [availableCourses, setAvailableCourses] = useState<Array<{ id: string; code: string; name: string }>>([])
   const [availableClos, setAvailableClos] = useState<CourseClo[]>([])
   const [selectedCloId, setSelectedCloId] = useState('')
@@ -334,6 +337,7 @@ export function CreatePracticeQuestionForm({
   ])
   const [manualErrors, setManualErrors] = useState<ManualFieldErrors>({})
   const [criterionErrors, setCriterionErrors] = useState<CriterionFieldErrors>({})
+  const [collapsedCriteriaIds, setCollapsedCriteriaIds] = useState<Record<string, boolean>>({})
   const [manualNotice, setManualNotice] = useState('')
   const [isSaving, setIsSaving] = useState(false)
   const [savedQuestionId, setSavedQuestionId] = useState('')
@@ -575,6 +579,31 @@ export function CreatePracticeQuestionForm({
     clearManualError('rubricTotal')
     setCriteria((current) =>
       current.length <= 2 ? current : current.filter((criterion) => criterion.localId !== localId),
+    )
+  }
+
+  const distributeRubricEvenly = () => {
+    if (criteria.length === 0) return
+    clearManualError('rubricTotal')
+    setCriterionErrors((current) => {
+      const next: typeof current = {}
+      for (const [id, err] of Object.entries(current)) {
+        if (err.name) next[id] = { name: err.name }
+      }
+      return next
+    })
+    const baseCents = Math.floor(1000 / criteria.length)
+    const remainder = 1000 % criteria.length
+    setCriteria((current) =>
+      current.map((criterion, idx) => {
+        const score = (baseCents + (idx < remainder ? 1 : 0)) / 100
+        return {
+          ...criterion,
+          maxScore: score,
+          maxScoreInput: score.toFixed(2).replace(/\.00$/, ''),
+          weight: score / 10,
+        }
+      }),
     )
   }
 
@@ -834,7 +863,7 @@ export function CreatePracticeQuestionForm({
         difficulty,
         bloomLevel,
         source: manualSource,
-        usageScope,
+        usageScope: effectiveUsageScope,
         hasFollowUp: false,
         followUpPrompt: null,
         lecturerId: isUuid(user?.id ?? '') ? user?.id : undefined,
@@ -963,7 +992,7 @@ export function CreatePracticeQuestionForm({
         selectedCloCodes: selectedClos.map((clo) => clo.cloCode),
         topics: [],
         numberOfQuestions,
-        usageScope,
+        usageScope: effectiveUsageScope,
         targetBloomLevels,
         difficultyDistribution: {
           easy: easyCount,
@@ -1379,7 +1408,7 @@ export function CreatePracticeQuestionForm({
               }}
               options={[
                 { value: 'practice', label: 'Kho Luyện tập & Thi thử (MF-01/02/05)' },
-                { value: 'exam', label: 'Kho Đề thi thật (MF-04 — bắt buộc chọn Loại câu hỏi)' },
+                ...(!isDepartmentHead ? [{ value: 'exam', label: 'Kho Đề thi thật (MF-04 — bắt buộc chọn Loại câu hỏi)' }] : []),
               ]}
               disabled={dialogBusy || Boolean(editingGeneratedTempId)}
               className="mt-1.5 w-full"
@@ -1592,7 +1621,7 @@ export function CreatePracticeQuestionForm({
                   Nội dung câu hỏi
                 </span>
                 <textarea
-                  rows={2}
+                  rows={4}
                   value={content}
                   onChange={(event) => {
                     setContent(event.target.value)
@@ -1601,7 +1630,7 @@ export function CreatePracticeQuestionForm({
                   placeholder="Viết đầy đủ yêu cầu mà sinh viên cần trình bày..."
                   aria-invalid={Boolean(manualErrors.content)}
                   className={cn(
-                    'mt-1.5 min-h-[calc(2lh+1.25rem+2px)] w-full min-w-0 max-w-full resize-y [field-sizing:content] rounded-xl border border-[#4988C4] bg-white px-3 py-2.5 text-sm leading-relaxed text-[#0F2854] placeholder:text-[#27476E] transition outline-none focus:border-[#4988C4] focus:ring-2 focus:ring-[#4988C4]/30',
+                    'mt-1.5 min-h-28 w-full min-w-0 max-w-full resize-y [field-sizing:content] rounded-xl border border-[#4988C4] bg-white px-3 py-2.5 text-sm leading-relaxed text-[#0F2854] placeholder:text-[#27476E] transition outline-none focus:border-[#4988C4] focus:ring-2 focus:ring-[#4988C4]/30',
                     manualErrors.content && fieldInvalidClass,
                   )}
                 />
@@ -1818,7 +1847,7 @@ export function CreatePracticeQuestionForm({
                   </span>
                 </span>
                 <textarea
-                  rows={2}
+                  rows={4}
                   value={sampleAnswer}
                   onChange={(event) => {
                     setSampleAnswer(event.target.value)
@@ -1827,7 +1856,7 @@ export function CreatePracticeQuestionForm({
                   placeholder="Câu trả lời chuẩn mực dùng làm mốc chấm..."
                   aria-invalid={Boolean(manualErrors.sampleAnswer)}
                   className={cn(
-                    'mt-1.5 min-h-[calc(2lh+1.25rem+2px)] w-full min-w-0 max-w-full resize-y [field-sizing:content] rounded-xl border border-[#4988C4] bg-white px-3 py-2.5 text-sm leading-relaxed text-[#0F2854] placeholder:text-[#27476E] transition outline-none focus:border-[#4988C4] focus:ring-2 focus:ring-[#4988C4]/30',
+                    'mt-1.5 min-h-28 w-full min-w-0 max-w-full resize-y [field-sizing:content] rounded-xl border border-[#4988C4] bg-white px-3 py-2.5 text-sm leading-relaxed text-[#0F2854] placeholder:text-[#27476E] transition outline-none focus:border-[#4988C4] focus:ring-2 focus:ring-[#4988C4]/30',
                     manualErrors.sampleAnswer && fieldInvalidClass,
                   )}
                 />
@@ -1850,26 +1879,53 @@ export function CreatePracticeQuestionForm({
             </section>
             )}
 
-            {step === 2 && <section className={cn('rounded-2xl border-2 bg-white p-3 sm:p-4', rubricIsValid ? 'border-[#8bd6bd]' : 'border-[#e46a74]', ds.panelShadow)}>
+            {step === 2 && (() => {
+              const rubricDiff = Number((totalRubricScore - 10).toFixed(2))
+              const rubricDeltaLabel =
+                rubricDiff > 0
+                  ? `Dư ${rubricDiff.toFixed(2)} đ`
+                  : `Thiếu ${Math.abs(rubricDiff).toFixed(2)} đ`
+              const allCriteriaScoresValid = criteria.every(
+                (c) => Number.isFinite(c.maxScore) && c.maxScore >= 0.01 && c.maxScore <= 10,
+              )
+              const rubricHealthy = rubricIsValid && allCriteriaScoresValid
+              return (
+            <section className={cn('rounded-2xl border-2 bg-white p-3 sm:p-4', rubricHealthy ? 'border-[#8bd6bd]' : 'border-[#c2415b]', ds.panelShadow)}>
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <div className="flex items-center gap-3">
                   <div>
                     <h2 className="text-sm font-bold text-[#0F2854] sm:text-base">Tiêu chí chấm điểm</h2>
                     <p className="mt-0.5 text-xs text-[#1E3A5F]">
-                      Tối thiểu hai tiêu chí, tổng điểm bằng chính xác 10.0.
+                      Tối thiểu hai tiêu chí, tổng điểm bằng chính xác 10.00.
                     </p>
                   </div>
                 </div>
-                <div className="flex shrink-0 items-center gap-2 whitespace-nowrap">
+                <div className="flex shrink-0 flex-wrap items-center gap-2 whitespace-nowrap">
                   <span
                     className={cn(
-                      'inline-flex items-center gap-1 rounded-full border border-current/25 px-2.5 py-1 text-xs font-bold tabular-nums',
-                      rubricIsValid ? 'bg-[#eaf9f4] text-[#14765c]' : 'bg-[#fff0f1] text-[#ae3945]',
+                      'inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-bold tabular-nums',
+                      rubricHealthy
+                        ? 'border-[#8bd6bd] bg-[#eaf9f4] text-[#14765c]'
+                        : 'border-[#c2415b] bg-[#fff0f1] text-[#9f1239]',
                     )}
                   >
-                    {rubricIsValid && <Check className="size-3" aria-hidden="true" />}
-                    {totalRubricScore.toFixed(1)} / 10 điểm
+                    {rubricHealthy ? (
+                      <Check className="size-3" aria-hidden="true" />
+                    ) : (
+                      <AlertCircle className="size-3" aria-hidden="true" />
+                    )}
+                    {totalRubricScore.toFixed(2)} / 10.00 điểm
+                    {!rubricIsValid && ` · ${rubricDeltaLabel}`}
                   </span>
+                  {!rubricHealthy && criteria.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={distributeRubricEvenly}
+                      className="inline-flex min-h-9 items-center justify-center rounded-xl border border-[#c2415b] bg-[#fff1f3] px-3 text-xs font-bold text-[#9f1239] transition-colors hover:bg-[#fdecec]"
+                    >
+                      Chia đều 10.00 đ
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={addCriterion}
@@ -1880,6 +1936,27 @@ export function CreatePracticeQuestionForm({
                   </button>
                 </div>
               </div>
+
+              {!rubricHealthy && (
+                <div className="mt-3 flex items-start gap-2 rounded-xl border border-[#c2415b] bg-[#fff1f3] px-3.5 py-2.5 text-xs font-semibold text-[#9f1239]">
+                  <AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+                  <span>
+                    {!rubricIsValid ? (
+                      <>
+                        Tổng điểm các tiêu chí đang lệch (<strong>{rubricDeltaLabel}</strong>). Hãy
+                        điều chỉnh các ô <strong>Điểm</strong> được đánh dấu đỏ bên dưới hoặc bấm{' '}
+                        <strong>Chia đều 10.00 đ</strong>.
+                      </>
+                    ) : (
+                      <>
+                        Có tiêu chí đang có điểm không hợp lệ (cần từ 0.01 đến 10.00). Hãy chỉnh ô{' '}
+                        <strong>Điểm</strong> được đánh dấu đỏ hoặc bấm{' '}
+                        <strong>Chia đều 10.00 đ</strong>.
+                      </>
+                    )}
+                  </span>
+                </div>
+              )}
 
               <div className="mt-3 grid gap-3 sm:grid-cols-2">
                 <label className="block">
@@ -1912,15 +1989,45 @@ export function CreatePracticeQuestionForm({
               </div>
 
               <div className="mt-3 space-y-3">
-                {criteria.map((criterion, index) => (
+                {criteria.map((criterion, index) => {
+                  const scoreInvalid =
+                    Boolean(criterionErrors[criterion.localId]?.score) ||
+                    !Number.isFinite(criterion.maxScore) ||
+                    criterion.maxScore < 0.01 ||
+                    criterion.maxScore > 10 ||
+                    !rubricIsValid
+                  return (
                   <div key={criterion.localId} className="relative">
                     <details
-                      open={criterionErrors[criterion.localId] ? true : undefined}
-                      className="min-w-0 rounded-2xl border border-[#9EB7D2] bg-white p-3.5"
+                      open={
+                        Boolean(criterionErrors[criterion.localId]) ||
+                        !rubricIsValid ||
+                        !collapsedCriteriaIds[criterion.localId]
+                      }
+                      onToggle={(event) => {
+                        const isOpen = (event.currentTarget as HTMLDetailsElement).open
+                        setCollapsedCriteriaIds((current) => {
+                          const nextCollapsed = !isOpen
+                          if (Boolean(current[criterion.localId]) === nextCollapsed) return current
+                          return { ...current, [criterion.localId]: nextCollapsed }
+                        })
+                      }}
+                      className={cn(
+                        'min-w-0 rounded-2xl border bg-white p-3.5',
+                        scoreInvalid ? 'border-[#e58fa1] bg-[#fffafa]' : 'border-[#9EB7D2]',
+                      )}
                     >
                       <summary className="cursor-pointer rounded-lg py-1 pr-10 wrap-anywhere text-sm font-semibold text-[#0F2854]">
                         {criterion.criterionName || `Tiêu chí ${index + 1}`} ·{' '}
-                        {Number.isFinite(criterion.maxScore) ? criterion.maxScore : '—'} điểm
+                        <span
+                          className={cn(
+                            'tabular-nums',
+                            scoreInvalid &&
+                              'rounded border border-[#c2415b] bg-[#fff1f3] px-1.5 py-0.5 font-extrabold text-[#9f1239]',
+                          )}
+                        >
+                          {Number.isFinite(criterion.maxScore) ? criterion.maxScore : '—'} điểm
+                        </span>
                       </summary>
                       <div className="grid grid-cols-1 gap-3 sm:grid-cols-[minmax(0,1fr)_100px]">
                         <label className="block min-w-0">
@@ -1943,7 +2050,7 @@ export function CreatePracticeQuestionForm({
                           <FieldError message={criterionErrors[criterion.localId]?.name} />
                         </label>
                         <label className="block">
-                          <span className={fieldLabelClass(Boolean(criterionErrors[criterion.localId]?.score))}>
+                          <span className={fieldLabelClass(scoreInvalid)}>
                             Điểm
                           </span>
                           <input
@@ -1955,10 +2062,12 @@ export function CreatePracticeQuestionForm({
                             onChange={(event) =>
                               updateCriterionScore(criterion.localId, event.target.value)
                             }
-                            aria-invalid={Boolean(criterionErrors[criterion.localId]?.score)}
+                            aria-invalid={scoreInvalid}
                             className={cn(
-                              'mt-1 min-h-10 w-full min-w-0 max-w-full rounded-xl border border-[#4988C4] bg-white px-2 text-center font-mono text-sm font-black text-[#0F2854] outline-none focus:border-[#4988C4] focus:ring-2 focus:ring-[#4988C4]/30',
-                              criterionErrors[criterion.localId]?.score && fieldInvalidClass,
+                              'mt-1 min-h-10 w-full min-w-0 max-w-full rounded-xl border px-2 text-center font-mono text-sm font-black outline-none',
+                              scoreInvalid
+                                ? 'border-[#c2415b] bg-[#fff1f3] text-[#9f1239] ring-2 ring-[#f3bdc9] focus:border-[#be123c]'
+                                : 'border-[#4988C4] bg-white text-[#0F2854] focus:border-[#4988C4] focus:ring-2 focus:ring-[#4988C4]/30',
                             )}
                           />
                           <FieldError message={criterionErrors[criterion.localId]?.score} />
@@ -1987,11 +2096,14 @@ export function CreatePracticeQuestionForm({
                       <Trash2 className="size-4" />
                     </button>
                   </div>
-                ))}
+                  )
+                })}
                 <FieldError message={manualErrors.criteria} />
                 <FieldError message={manualErrors.rubricTotal} />
               </div>
-            </section>}
+            </section>
+              )
+            })()}
           </div>
 
           {step === 2 && !isDialog && <aside
@@ -2400,8 +2512,8 @@ export function CreatePracticeQuestionForm({
         icon={Sparkles}
         onClose={() => onClose?.()}
         busy={dialogBusy}
-        size="md"
-        maxHeight="max-h-[min(94dvh,800px)]"
+        size={mode ? '3xl' : 'lg'}
+        maxHeight="max-h-[min(94dvh,920px)]"
         beforeBody={progress}
         footer={mode ? dialogFooter : undefined}
       >

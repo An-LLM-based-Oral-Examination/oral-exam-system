@@ -971,7 +971,7 @@ public sealed class Option1NonFeReadinessRegressionTests
 
         // 2. GV sửa bộ đề (giữ lại inlineQ) -> tự reset inlineQ về DRAFT và bộ đề về DRAFT
         var updateRes = await new UpdateExamSetCommandHandler(context)
-            .Handle(new UpdateExamSetCommand(set.Id, "SET-INLINE-01-V2", [inlineQ.Id], lecturer.Id, UserRole.Lecturer), CancellationToken.None);
+            .Handle(new UpdateExamSetCommand(set.Id, null, [inlineQ.Id], lecturer.Id, UserRole.Lecturer), CancellationToken.None);
         updateRes.IsSuccess.Should().BeTrue(updateRes.Error);
         (await context.ExamQuestions.AsNoTracking().SingleAsync(q => q.Id == inlineQ.Id)).ApprovalStatus.Should().Be(ApprovalStatus.Draft);
 

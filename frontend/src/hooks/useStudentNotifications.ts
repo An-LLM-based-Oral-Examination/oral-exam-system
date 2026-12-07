@@ -6,7 +6,7 @@ import type { StudentNotification } from '@/types/notification.types'
 const PAGE_SIZE = 20
 const POLL_INTERVAL_MS = 20_000
 
-export function useStudentNotifications(isOpen: boolean, enabled = true) {
+export function useStudentNotifications(isOpen: boolean, enabled = true, userId?: string | null) {
   const [items, setItems] = useState<StudentNotification[]>([])
   const [unreadCount, setUnreadCount] = useState(0)
   const [totalCount, setTotalCount] = useState(0)
@@ -75,9 +75,38 @@ export function useStudentNotifications(isOpen: boolean, enabled = true) {
     void loadPage(1, false, true)
   }, [loadPage])
 
+  const resetState = useCallback((nextLoading: boolean) => {
+    requestId.current += 1
+    activeAbortRef.current?.abort()
+    activeAbortRef.current = null
+    inFlightRef.current = false
+    markAllReadPendingRef.current = false
+    itemsRef.current = []
+    unreadCountRef.current = 0
+    pageRef.current = 0
+    setItems([])
+    setUnreadCount(0)
+    setTotalCount(0)
+    setPage(0)
+    setError(null)
+    setIsLoading(nextLoading)
+    setIsLoadingMore(false)
+  }, [])
+
   useEffect(() => {
-    if (!enabled) return
-    const initialLoad = window.setTimeout(() => void refresh(), 0)
+    requestId.current += 1
+    activeAbortRef.current?.abort()
+    activeAbortRef.current = null
+    if (!enabled) {
+      const resetTimer = window.setTimeout(() => resetState(false), 0)
+      return () => {
+        window.clearTimeout(resetTimer)
+      }
+    }
+    const initialLoad = window.setTimeout(() => {
+      resetState(true)
+      void refresh()
+    }, 0)
     const handleFocus = () => void pollQuietly()
     const handleVisibility = () => {
       if (document.visibilityState === 'visible') void pollQuietly()
@@ -93,13 +122,13 @@ export function useStudentNotifications(isOpen: boolean, enabled = true) {
       requestId.current += 1
       activeAbortRef.current?.abort()
     }
-  }, [enabled, pollQuietly, refresh])
+  }, [enabled, userId, pollQuietly, refresh, resetState])
 
   useEffect(() => {
-    if (!isOpen) return
+    if (!isOpen || !enabled) return
     const refreshOnOpen = window.setTimeout(() => void refresh(), 0)
     return () => window.clearTimeout(refreshOnOpen)
-  }, [isOpen, refresh])
+  }, [enabled, isOpen, refresh])
 
   const markRead = useCallback(
     async (notification: StudentNotification) => {

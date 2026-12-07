@@ -251,7 +251,7 @@ export function ExamBlueprintDialog({
         spacing="custom"
         eyebrow={session?.title ?? 'Chuẩn bị đề thi'}
         icon={Settings2}
-        size="md"
+        size="2xl"
         busy={busy}
         onClose={onClose}
         footer={

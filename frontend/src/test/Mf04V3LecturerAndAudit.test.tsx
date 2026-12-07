@@ -1407,8 +1407,10 @@ describe('MF-04 Redesign v3 — Wave 3: Giảng viên & Hậu kiểm đa câu', 
     )
 
     fireEvent.click(screen.getByRole('button', { name: /Soạn ngay vào kho/ }))
-    const codeInput = await screen.findByLabelText('Mã đề')
-    fireEvent.change(codeInput, { target: { value: 'SWP391-BANK-01' } })
+    expect(await screen.findByLabelText('Mã bộ đề nội bộ')).toHaveTextContent(
+      'Hệ thống cấp mã khi lưu bản nháp',
+    )
+    expect(screen.queryByRole('textbox', { name: 'Mã đề' })).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Lưu bản nháp' }))
 
     await waitFor(() =>
@@ -1418,7 +1420,7 @@ describe('MF-04 Redesign v3 — Wave 3: Giảng viên & Hậu kiểm đa câu', 
           structureId: bp.id,
           courseId: 'course-1',
           sessionId: null,
-          setCode: 'SWP391-BANK-01',
+          setCode: '',
         }),
       ),
     )

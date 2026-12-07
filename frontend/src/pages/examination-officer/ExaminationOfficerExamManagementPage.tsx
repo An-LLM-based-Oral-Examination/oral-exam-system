@@ -5,6 +5,7 @@ import {
   CalendarDays,
   CheckCircle2,
   ClipboardList,
+  LoaderCircle,
   Plus,
   RefreshCw,
   Send,
@@ -1244,7 +1245,12 @@ export function ExaminationOfficerExamManagementPage() {
         </div>
 
         <div className="p-5">
-          {visibleSessions.length === 0 && !isLoading ? (
+          {isLoading && visibleSessions.length === 0 ? (
+            <div className="flex items-center justify-center gap-2 py-10 text-sm font-semibold text-[#1E3A5F]">
+              <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />
+              Đang tải danh sách đợt thi…
+            </div>
+          ) : visibleSessions.length === 0 && !isLoading ? (
             <EmptyState
               compact
               icon={CalendarDays}
@@ -1262,7 +1268,15 @@ export function ExaminationOfficerExamManagementPage() {
                 const attemptLabel = formatAttemptTypeLabel(attemptType)
                 const sessionShifts = activeShiftsBySessionId.get(session.id) ?? []
                 const prep = preparationBySessionId.get(session.id)
-                const statusMeta = getSessionStatusMeta(session.status)
+                const effectiveStatus =
+                  session.status.trim().toLowerCase() === 'scheduled' && sessionShifts.length > 0
+                    ? sessionShifts.some((item) => item.status.trim().toLowerCase() === 'in_progress')
+                      ? 'in_progress'
+                      : sessionShifts.every((item) => item.status.trim().toLowerCase() === 'completed')
+                        ? 'completed'
+                        : session.status
+                    : session.status
+                const statusMeta = getSessionStatusMeta(effectiveStatus)
                 const labList = Array.from(
                   new Set(sessionShifts.map((item) => item.roomLab).filter(Boolean)),
                 )

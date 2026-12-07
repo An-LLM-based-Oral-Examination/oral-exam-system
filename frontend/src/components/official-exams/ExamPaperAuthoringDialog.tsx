@@ -100,14 +100,13 @@ export function ExamPaperAuthoringDialog({
     ? slots.some((s) => !s.targetCloId)
     : blueprint.cloIds.length === 0
   const [index, setIndex] = useState(0)
-  const [code, setCode] = useState(paper?.setCode ?? '')
+  const [paperCode, setPaperCode] = useState(paper?.setCode ?? '')
   const [draftId, setDraftId] = useState(paper?.id)
   const [dirty, setDirty] = useState(false)
   const [busy, setBusy] = useState(false)
   const [uploading, setUploading] = useState(false)
   const [error, setError] = useState('')
   const [errors, setErrors] = useState<Record<string, string>>({})
-  const [codeError, setCodeError] = useState('')
   const [bank, setBank] = useState(false)
   const [ai, setAi] = useState(false)
   const [aiNotes, setAiNotes] = useState('')
@@ -118,8 +117,14 @@ export function ExamPaperAuthoringDialog({
   const [replacement, setReplacement] = useState<ReturnType<typeof placementPlan>>()
   const [availableUsage, setAvailableUsage] = useState<AvailablePaperQuestion[]>([])
   const pending = useRef(false)
+  const questionPanelRef = useRef<HTMLDivElement>(null)
   const slot = slots[index]
   const blocked = busy || uploading
+  useEffect(() => {
+    if (typeof questionPanelRef.current?.scrollTo === 'function') {
+      questionPanelRef.current.scrollTo({ top: 0 })
+    }
+  }, [index])
   useEffect(() => {
     if (typeof service.availableQuestions !== 'function') return
     let active = true
@@ -183,6 +188,13 @@ export function ExamPaperAuthoringDialog({
       !slotRequiresAudio(s) &&
       (!s.archetypeCode || !AI_INELIGIBLE_ARCHETYPES.has(s.archetypeCode)),
   )
+  const aiDisabledReason = !activeClos.length
+    ? 'Chưa có CLO hoạt động trong cấu trúc bộ đề nên chưa thể tạo câu bằng AI.'
+    : remaining.length === 0
+      ? 'Tất cả vị trí trong bộ đề đã có câu hỏi.'
+      : aiEligibleRemaining.length === 0
+        ? 'Các vị trí trống hiện yêu cầu câu hỏi con, tệp âm thanh hoặc kiểu bài đặc thù không hỗ trợ sinh tự động — hãy chọn từ Ngân hàng câu hỏi hoặc soạn thủ công.'
+        : undefined
   const close = () => {
     if (pending.current || uploading) return
     if (dirty) {
@@ -307,10 +319,6 @@ export function ExamPaperAuthoringDialog({
   }
   async function save() {
     if (pending.current || uploading) return
-    if (!code.trim() || code.trim().length > 50) {
-      setCodeError('Nhập mã đề, tối đa 50 ký tự.')
-      return
-    }
     const invalid = slots.findIndex(
       (s) =>
         touched(s.question) &&
@@ -347,6 +355,7 @@ export function ExamPaperAuthoringDialog({
     setBusy(true)
     setError('')
     let resolvedDraftId = draftId
+    let resolvedPaperCode = paperCode
     try {
       if (!resolvedDraftId) {
         const created = await service.createPaper({
@@ -354,11 +363,13 @@ export function ExamPaperAuthoringDialog({
           structureId: assignment?.structureId ?? blueprint.id,
           courseId: preparation.courseId,
           sessionId: preparation.sessionId ?? null,
-          setCode: code.trim(),
+          setCode: '',
           questionIds: [],
         })
         resolvedDraftId = created.id
+        resolvedPaperCode = created.setCode
         setDraftId(resolvedDraftId)
+        setPaperCode(resolvedPaperCode)
       }
       const ids: string[] = []
       const slotAssignments: ExamPaperSlotAssignmentInput[] = []
@@ -447,7 +458,7 @@ export function ExamPaperAuthoringDialog({
     } catch (failure) {
       setError(
         resolvedDraftId && !paper?.id
-          ? `${preparationError(failure)} Bản nháp mã đề "${code.trim()}" đã được khởi tạo; bạn có thể sửa lỗi và bấm Lưu bản nháp lại để hoàn tất.`
+          ? `${preparationError(failure)} Bản nháp bộ đề${resolvedPaperCode ? ` "${resolvedPaperCode}"` : ''} đã được khởi tạo; bạn có thể sửa lỗi và bấm Lưu bản nháp lại để hoàn tất.`
           : preparationError(failure),
       )
     } finally {
@@ -462,11 +473,96 @@ export function ExamPaperAuthoringDialog({
         title={paper ? 'Chỉnh sửa bộ đề' : 'Soạn bộ đề'}
         eyebrow={`${preparation.courseCode} · ${preparation.title}`}
         icon={FilePenLine}
-        size="xl"
+        size="6xl"
         maxHeight="h-[min(94dvh,960px)] max-h-[94dvh]"
         busy={blocked}
         onClose={close}
-        bodyClassName="p-0 sm:p-0"
+        beforeBody={
+          <div className="min-w-0 shrink-0 border-b border-[#CBD8E6] bg-[#F8FBFD] px-4 py-2.5 sm:px-6">
+            <div className="flex min-w-0 flex-col gap-2.5 lg:flex-row lg:items-center lg:justify-between lg:gap-3">
+              <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5 lg:flex-1">
+                <div className="flex min-w-0 items-center gap-1.5 text-xs">
+                  <span className="shrink-0 font-medium text-[#4A6788]">Mã đề:</span>
+                  <span
+                    aria-label="Mã bộ đề nội bộ"
+                    className="truncate font-semibold text-[#0F2854] tabular-nums"
+                  >
+                    {paperCode || 'Hệ thống cấp mã khi lưu bản nháp'}
+                  </span>
+                </div>
+                <span className="hidden h-4 w-px bg-[#CBD8E6] sm:inline-block" aria-hidden="true" />
+                <div
+                  className="flex min-w-0 flex-wrap items-center gap-1.5 text-xs"
+                  aria-label="Cấu trúc bộ đề"
+                >
+                  <span className="font-bold whitespace-nowrap text-[#1C4D8D]">
+                    {blueprint.totalQuestions} câu · {blueprint.durationMinutes} phút
+                  </span>
+                  <span className="rounded-full border border-[#a9dfc7] bg-[#eaf8f1] px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap text-[#14765e]">
+                    Dễ {blueprint.easyCount}
+                  </span>
+                  <span className="rounded-full border border-[#eed39a] bg-[#fff4df] px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap text-[#855209]">
+                    TB {blueprint.mediumCount}
+                  </span>
+                  <span className="rounded-full border border-[#efbdc6] bg-[#fdf0f2] px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap text-[#b8344b]">
+                    Khó {blueprint.hardCount}
+                  </span>
+                  <span className="text-[11px] font-medium whitespace-nowrap text-[#4A6788]">
+                    · {hasOpenCloSlot ? 'Tất cả CLO hoạt động' : `${blueprint.cloIds.length} CLO`}
+                  </span>
+                </div>
+              </div>
+              <div
+                role="group"
+                aria-label="Thêm câu hỏi vào đề"
+                className="inline-flex max-w-full min-w-0 items-stretch rounded-2xl border border-[#1C4D8D] bg-[#1C4D8D] shadow-sm"
+              >
+                <button
+                  type="button"
+                  className={cn(
+                    ds.primaryButton,
+                    'relative min-h-9 min-w-0 rounded-none rounded-l-2xl border border-transparent px-2.5 py-1.5 text-xs shadow-none hover:z-10 hover:translate-y-0 hover:scale-[1.02] hover:border-[#0F2854] hover:bg-[#1C4D8D] hover:shadow-[0_2px_6px_rgba(15,40,84,0.2)] sm:px-3.5 sm:text-sm',
+                  )}
+                  disabled={blocked || !slots.length}
+                  onClick={() => setBank(true)}
+                >
+                  <BookOpen className="size-4 shrink-0" />
+                  Ngân hàng câu hỏi
+                </button>
+                <button
+                  type="button"
+                  className={cn(
+                    ds.primaryButton,
+                    'relative min-h-9 min-w-0 rounded-none rounded-r-2xl border border-transparent border-l-white/30 px-2.5 py-1.5 text-xs shadow-none hover:z-10 hover:translate-y-0 hover:scale-[1.02] hover:border-[#0F2854] hover:bg-[#1C4D8D] hover:shadow-[0_2px_6px_rgba(15,40,84,0.2)] sm:px-3.5 sm:text-sm',
+                  )}
+                  disabled={blocked || !aiEligibleRemaining.length || !activeClos.length}
+                  title={aiDisabledReason}
+                  aria-describedby={
+                    remaining.length > 0 && aiEligibleRemaining.length === 0
+                      ? 'authoring-ai-disabled-hint'
+                      : undefined
+                  }
+                  onClick={() => {
+                    setAi(true)
+                    setAiError('')
+                  }}
+                >
+                  <Sparkles className="size-4 shrink-0" />
+                  Tạo bằng AI ({aiEligibleRemaining.length})
+                </button>
+              </div>
+            </div>
+            {remaining.length > 0 && aiEligibleRemaining.length === 0 && aiDisabledReason && (
+              <p
+                id="authoring-ai-disabled-hint"
+                className="mt-1.5 text-xs font-medium text-[#1E3A5F]"
+              >
+                {aiDisabledReason}
+              </p>
+            )}
+          </div>
+        }
+        bodyClassName="flex min-h-0 flex-1 flex-col overflow-y-auto p-0 sm:p-0 md:overflow-hidden"
         footer={
           <DialogFooter className="grid grid-cols-2 items-center gap-2 sm:flex sm:flex-row sm:flex-wrap">
             <div className="col-span-2 mr-auto min-w-0">
@@ -497,93 +593,13 @@ export function ExamPaperAuthoringDialog({
           </DialogFooter>
         }
       >
-        <div className="min-w-0 border-b border-[#9EB7D2] bg-[#F4FBFD] p-3.5">
-          <label htmlFor="exam-paper-code" className={fieldLabelClass(Boolean(codeError))}>
-            Mã đề
-          </label>
-          <div className="mt-1.5 grid min-w-0 grid-cols-1 items-center gap-3 sm:grid-cols-2">
-            <input
-              id="exam-paper-code"
-              className={cn(
-                ds.field,
-                'h-10 min-w-0',
-                draftId && 'bg-[#F4F8FC] text-[#1E3A5F]',
-              )}
-              value={code}
-              readOnly={Boolean(draftId)}
-              disabled={blocked}
-              maxLength={50}
-              placeholder="Ví dụ: PRN231-FE-01"
-              onChange={(e) => {
-                setCode(e.target.value)
-                setCodeError('')
-                setDirty(true)
-              }}
-            />
-            <div
-              className="flex min-h-10 min-w-0 flex-wrap items-center gap-1.5 rounded-xl border border-[#9EB7D2] bg-white px-3 py-1.5 text-xs"
-              aria-label="Cấu trúc bộ đề"
-            >
-              <span className="font-bold whitespace-nowrap text-[#1C4D8D]">
-                {blueprint.totalQuestions} câu · {blueprint.durationMinutes} phút
-              </span>
-              <span className="hidden h-4 w-px bg-[#CBD8E6] sm:inline-block" aria-hidden="true" />
-              <span className="rounded-full border border-[#a9dfc7] bg-[#eaf8f1] px-2 py-0.5 font-semibold whitespace-nowrap text-[#14765e]">
-                Dễ {blueprint.easyCount}
-              </span>
-              <span className="rounded-full border border-[#eed39a] bg-[#fff4df] px-2 py-0.5 font-semibold whitespace-nowrap text-[#855209]">
-                TB {blueprint.mediumCount}
-              </span>
-              <span className="rounded-full border border-[#efbdc6] bg-[#fdf0f2] px-2 py-0.5 font-semibold whitespace-nowrap text-[#b8344b]">
-                Khó {blueprint.hardCount}
-              </span>
-              <span className="font-semibold whitespace-nowrap text-[#1E3A5F]">
-                {hasOpenCloSlot ? 'Tất cả CLO hoạt động' : `${blueprint.cloIds.length} CLO`}
-              </span>
-            </div>
-          </div>
-          <FieldError message={codeError} />
-          <div
-            role="group"
-            aria-label="Thêm câu hỏi vào đề"
-            className="mt-3 inline-flex max-w-full items-stretch rounded-2xl border border-[#1C4D8D] bg-[#1C4D8D] shadow-sm"
-          >
-            <button
-              type="button"
-              className={cn(
-                ds.primaryButton,
-                'relative min-w-0 rounded-none rounded-l-2xl border border-transparent px-3 shadow-none hover:z-10 hover:translate-y-0 hover:scale-[1.02] hover:border-[#0F2854] hover:bg-[#1C4D8D] hover:shadow-[0_2px_6px_rgba(15,40,84,0.2)] sm:px-4',
-              )}
-              disabled={blocked || !slots.length}
-              onClick={() => setBank(true)}
-            >
-              <BookOpen className="size-4" />
-              Ngân hàng câu hỏi
-            </button>
-            <button
-              type="button"
-              className={cn(
-                ds.primaryButton,
-                'relative min-w-0 rounded-none rounded-r-2xl border border-transparent border-l-white/30 px-3 shadow-none hover:z-10 hover:translate-y-0 hover:scale-[1.02] hover:border-[#0F2854] hover:bg-[#1C4D8D] hover:shadow-[0_2px_6px_rgba(15,40,84,0.2)] sm:px-4',
-              )}
-              disabled={blocked || !aiEligibleRemaining.length || !activeClos.length}
-              onClick={() => {
-                setAi(true)
-                setAiError('')
-              }}
-            >
-              <Sparkles className="size-4" />
-              Tạo bằng AI ({aiEligibleRemaining.length})
-            </button>
-          </div>
-        </div>
         {error && (
-          <div className="p-4">
+          <div className="shrink-0 p-4 pb-0">
             <ExamLoadError message={error} />
           </div>
         )}
         {!activeClos.length && (
-          <div className="p-4">
+          <div className="shrink-0 p-4 pb-0">
             <ExamLoadError message="Không còn CLO đang hoạt động trong cấu trúc. Liên hệ Trưởng bộ môn để kiểm tra phân công." />
           </div>
         )}
@@ -591,7 +607,7 @@ export function ExamPaperAuthoringDialog({
           <div
             role={yellowOverlap.ratio > 0.7 ? 'alert' : 'status'}
             className={cn(
-              'mx-4 mt-3 flex items-start gap-2.5 rounded-xl border px-4 py-3 text-xs leading-relaxed',
+              'mx-4 mt-3 flex shrink-0 items-start gap-2.5 rounded-xl border px-4 py-3 text-xs leading-relaxed',
               yellowOverlap.ratio > 0.7
                 ? 'border-[#e7b45c] bg-[#fff4df] font-semibold text-[#8c5206]'
                 : 'border-[#efd092] bg-[#fff7e6] text-[#94600e]',
@@ -617,19 +633,19 @@ export function ExamPaperAuthoringDialog({
           </div>
         )}
         {paper?.reviewNotes && ['NEEDS_REVISION', 'REJECTED'].includes(paper.status) && (
-          <section className="mx-4 mt-3 rounded-xl border border-[#f3d19a] bg-[#fff8eb] p-4">
+          <section className="mx-4 mt-3 shrink-0 rounded-xl border border-[#f3d19a] bg-[#fff8eb] p-4">
             <h3 className="text-sm font-bold text-[#92600c]">Phản hồi trưởng bộ môn</h3>
             <p className="mt-1 text-sm wrap-anywhere whitespace-pre-wrap text-[#1E3A5F]">
               {paper.reviewNotes}
             </p>
           </section>
         )}
-        <div className="grid min-w-0 md:grid-cols-[192px_minmax(0,1fr)]">
+        <div className="grid min-h-0 min-w-0 flex-1 grid-cols-1 md:grid-cols-[288px_minmax(0,1fr)] lg:grid-cols-[312px_minmax(0,1fr)]">
           <nav
             role="tablist"
             aria-label="Các câu đang soạn"
             aria-orientation="vertical"
-            className="grid min-w-0 grid-cols-2 content-start gap-2 border-b border-[#9EB7D2] bg-[#F8FBFD] p-3 md:grid-cols-1 md:border-r md:border-b-0"
+            className="flex min-w-0 flex-col gap-2 border-b border-[#CBD8E6] bg-[#F4F8FC] p-3.5 md:h-full md:overflow-y-auto md:overscroll-contain md:border-r md:border-b-0 sm:p-4"
           >
             {slots.map((s, i) => {
               const filled = touched(s.question)
@@ -645,7 +661,7 @@ export function ExamPaperAuthoringDialog({
               const state = !filled
                 ? {
                     label: 'Chưa soạn',
-                    tone: 'border-[#CBD8E6] bg-[#EEF3F8] text-[#1E3A5F]',
+                    tone: 'border-[#CBD8E6] bg-[#EEF3F8] text-[#4A6788]',
                     icon: Circle,
                   }
                 : complete
@@ -661,23 +677,43 @@ export function ExamPaperAuthoringDialog({
                     }
               const prevSectionId = i > 0 ? slots[i - 1]?.sectionId : undefined
               const showSectionHeader = Boolean(s.sectionId && s.sectionId !== prevSectionId)
+              const sectionSlots = showSectionHeader
+                ? slots.filter((item) => item.sectionId === s.sectionId)
+                : []
+              const sectionPoints = sectionSlots.reduce(
+                (sum, item) => sum + (typeof item.maxPoints === 'number' ? item.maxPoints : 0),
+                0,
+              )
+              const active = index === i
               return (
                 <Fragment key={s.structureSlotId ?? i}>
                   {showSectionHeader && (
                     <div
                       role="presentation"
-                      className="col-span-2 rounded-lg border border-[#9EB7D2] bg-[#E7F3FB] px-2.5 py-1.5 text-[11px] font-bold text-[#1C4D8D] md:col-span-1"
+                      className={cn(
+                        'shrink-0 px-1',
+                        i > 0 ? 'mt-2 border-t border-[#D3E1EE] pt-3' : 'pt-0.5',
+                      )}
                     >
-                      {formatSectionHeading(s.sectionOrderIndex, s.sectionTitle)}
+                      <div className="flex items-start justify-between gap-2">
+                        <p className="text-xs leading-snug font-bold text-[#1C4D8D]">
+                          {formatSectionHeading(s.sectionOrderIndex, s.sectionTitle)}
+                        </p>
+                        {sectionPoints > 0 && (
+                          <span className="shrink-0 rounded-md bg-[#E1EFFA] px-1.5 py-0.5 text-[11px] font-bold text-[#1C4D8D] tabular-nums">
+                            {sectionPoints.toFixed(1)}đ
+                          </span>
+                        )}
+                      </div>
                     </div>
                   )}
                   <button
                     type="button"
                     id={`author-tab-${i}`}
                     role="tab"
-                    aria-selected={index === i}
+                    aria-selected={active}
                     aria-controls="author-question-panel"
-                    tabIndex={index === i ? 0 : -1}
+                    tabIndex={active ? 0 : -1}
                     disabled={blocked}
                     onClick={() => {
                       setIndex(i)
@@ -698,45 +734,56 @@ export function ExamPaperAuthoringDialog({
                       }
                     }}
                     className={cn(
-                      'w-full max-w-full min-w-0 overflow-hidden rounded-xl border px-3 py-3 text-left focus-visible:outline-2 focus-visible:outline-[#1C4D8D]',
-                      index === i ? 'border-[#4988C4] bg-[#DCEEF9]' : 'border-[#7290B0] bg-white',
+                      'w-full max-w-full min-w-0 shrink-0 overflow-hidden rounded-xl border p-3 text-left transition-all focus-visible:outline-2 focus-visible:outline-[#1C4D8D]',
+                      active
+                        ? 'border-[#1C4D8D] border-l-4 border-l-[#1C4D8D] bg-white shadow-[0_2px_10px_rgba(28,77,141,0.14)] ring-1 ring-[#1C4D8D]/20'
+                        : 'border-[#CBD8E6] bg-white/85 hover:border-[#7CA7CF] hover:bg-white',
                     )}
                   >
-                    <span className="flex flex-wrap items-center gap-1.5">
-                      <strong className="text-sm text-[#0F2854]">Câu {i + 1}</strong>
-                      <QuestionDifficultyBadge difficulty={s.difficulty} />
-                      {typeof s.maxPoints === 'number' && (
-                        <span className="rounded-md bg-[#E7F3FB] px-1.5 py-0.5 text-[11px] font-bold text-[#1C4D8D] tabular-nums">
-                          {s.maxPoints.toFixed(1)}đ
-                        </span>
+                    <span className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+                      <span className="flex min-w-0 items-center gap-1.5">
+                        <strong className="text-sm font-bold text-[#0F2854]">Câu {i + 1}</strong>
+                        {typeof s.maxPoints === 'number' && (
+                          <span className="rounded-md bg-[#E7F3FB] px-1.5 py-0.5 text-[11px] font-bold text-[#1C4D8D] tabular-nums">
+                            {s.maxPoints.toFixed(1)}đ
+                          </span>
+                        )}
+                      </span>
+                      <span
+                        className={cn(
+                          'inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold',
+                          state.tone,
+                        )}
+                      >
+                        <state.icon className="size-3 shrink-0" aria-hidden="true" />
+                        {state.label}
+                      </span>
+                    </span>
+                    {s.questionTypeName && (
+                      <span className="mt-1.5 block max-w-full truncate text-[11px] font-semibold text-[#1C4D8D]">
+                        {s.questionTypeName}
+                      </span>
+                    )}
+                    <span
+                      className={cn(
+                        'mt-0.5 block max-w-full truncate text-xs',
+                        s.question.title ? 'font-medium text-[#0F2854]' : 'italic text-[#5D7591]',
                       )}
+                    >
+                      {s.question.title || 'Chưa có câu hỏi'}
+                    </span>
+                    <span className="mt-2 flex flex-wrap items-center gap-1.5">
+                      <QuestionDifficultyBadge difficulty={s.difficulty} />
                       {s.targetCloCode && (
-                        <span className="rounded-md bg-[#F4FBFD] px-1.5 py-0.5 text-[11px] font-semibold text-[#1C4D8D]">
+                        <span className="rounded-md border border-[#D3E1EE] bg-[#F4F8FC] px-1.5 py-0.5 text-[11px] font-medium text-[#33547A]">
                           {s.targetCloCode}
                         </span>
                       )}
                       {s.bloomLevel && (
-                        <span className="rounded-md bg-[#F4FBFD] px-1.5 py-0.5 text-[11px] font-semibold text-[#1C4D8D]">
+                        <span className="rounded-md border border-[#D3E1EE] bg-[#F4F8FC] px-1.5 py-0.5 text-[11px] font-medium text-[#33547A]">
                           {s.bloomLevel}
                         </span>
                       )}
-                    </span>
-                    {s.questionTypeName && (
-                      <span className="mt-1 block truncate text-[11px] font-semibold text-[#1C4D8D]">
-                        {s.questionTypeName}
-                      </span>
-                    )}
-                    <span className="mt-1 block max-w-full truncate text-xs text-[#1E3A5F]">
-                      {s.question.title || 'Chưa có câu hỏi'}
-                    </span>
-                    <span
-                      className={cn(
-                        'mt-2 inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-xs font-bold',
-                        state.tone,
-                      )}
-                    >
-                      <state.icon className="size-3.5 shrink-0" aria-hidden="true" />
-                      {state.label}
                     </span>
                   </button>
                 </Fragment>
@@ -744,10 +791,11 @@ export function ExamPaperAuthoringDialog({
             })}
           </nav>
           <div
+            ref={questionPanelRef}
             role="tabpanel"
             id="author-question-panel"
             aria-labelledby={`author-tab-${index}`}
-            className="w-full max-w-xl min-w-0 space-y-3 justify-self-center px-3.5 pt-3.5 pb-2"
+            className="w-full min-w-0 space-y-4 px-4 py-4 md:h-full md:overflow-y-auto md:overscroll-contain sm:px-6 sm:py-5"
           >
             {slot ? (
               <PaperQuestionFields
@@ -761,6 +809,7 @@ export function ExamPaperAuthoringDialog({
                 onChange={changeQuestion}
                 onStep={selectStep}
                 onUploading={setUploading}
+                onPickFromBank={() => setBank(true)}
                 onClear={touched(slot.question) ? () => setClearIndex(index) : undefined}
               />
             ) : (
@@ -770,7 +819,7 @@ export function ExamPaperAuthoringDialog({
         </div>
       </FormDialog>
       {bank && (
-        <DialogScope name={code.trim() || 'Bộ đề đang soạn'}>
+        <DialogScope name={paperCode.trim() || 'Bộ đề đang soạn'}>
           <PaperBankDialog
             courseId={preparation.courseId}
             paperId={draftId ?? paper?.id}
@@ -786,11 +835,11 @@ export function ExamPaperAuthoringDialog({
         </DialogScope>
       )}
       {replacement && (
-        <DialogScope name={code.trim() || 'Bộ đề đang soạn'}>
+        <DialogScope name={paperCode.trim() || 'Bộ đề đang soạn'}>
           <FormDialog
             title="Xác nhận thay câu hỏi"
             spacing="custom"
-            eyebrow={code.trim() || 'Bộ đề đang soạn'}
+            eyebrow={paperCode.trim() || 'Bộ đề đang soạn'}
             icon={Replace}
             size="md"
             nested
@@ -880,7 +929,7 @@ export function ExamPaperAuthoringDialog({
         </DialogScope>
       )}
       {ai && (
-        <DialogScope name={code.trim() || 'Bộ đề đang soạn'}>
+        <DialogScope name={paperCode.trim() || 'Bộ đề đang soạn'}>
           <FormDialog
             title="AI tạo câu còn thiếu"
             eyebrow={preparation.courseCode}

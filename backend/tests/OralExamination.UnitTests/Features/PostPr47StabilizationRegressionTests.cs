@@ -224,7 +224,7 @@ public sealed class PostPr47StabilizationRegressionTests
             CancellationToken.None);
 
         result.IsSuccess.Should().BeTrue(result.Error);
-        result.Value.SetCode.Should().Be("DE-01");
+        result.Value.SetCode.Should().StartWith("BANK-");
         result.Value.IsActive.Should().BeTrue();
     }
 

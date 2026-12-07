@@ -13,6 +13,7 @@ public partial class StudentExamTicket : ILockableEntity
     public Guid StudentId { get; set; }
     public Guid CandidateId { get; set; }
     public Guid? SessionSetId { get; set; }
+    public string? ExamCode { get; private set; }
     public int SeatNumber { get; set; }
     public string? IpAddress { get; set; }
     public string? DeviceId { get; set; }
@@ -44,4 +45,30 @@ public partial class StudentExamTicket : ILockableEntity
     public virtual ICollection<ExamQuestionSubmission> Submissions { get; set; } = new List<ExamQuestionSubmission>();
     public virtual LecturerAudit? LecturerAudit { get; set; }
     public virtual ICollection<ExamAntiCheatLog> AntiCheatLogs { get; set; } = new List<ExamAntiCheatLog>();
+
+    public void AssignExamCode(string examCode)
+    {
+        if (string.IsNullOrWhiteSpace(examCode))
+            throw new ArgumentException("Mã đề thi không được để trống.", nameof(examCode));
+
+        if (ExamCode is not null)
+            throw new InvalidOperationException("Mã đề thi đã được cấp và không thể thay đổi.");
+
+        ExamCode = examCode;
+    }
+
+    public void ReplaceExamCodeBeforePersisting(string examCode)
+    {
+        if (string.IsNullOrWhiteSpace(ExamCode))
+            throw new InvalidOperationException("Chỉ được thử lại mã đề đã cấp trước khi lưu vé.");
+        if (string.IsNullOrWhiteSpace(examCode))
+            throw new ArgumentException("Mã đề thi không được để trống.", nameof(examCode));
+
+        ExamCode = examCode;
+    }
+
+    public void ClearExamCodeForUnassignedPaper()
+    {
+        ExamCode = null;
+    }
 }

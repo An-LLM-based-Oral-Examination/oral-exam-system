@@ -428,10 +428,10 @@ public class QuestionsController : ControllerBase
     }
 
     /// <summary>
-    /// Trưởng Bộ Môn tạo câu hỏi trực tiếp vào kho Thi thật (exam_questions)
+    /// Giảng viên tạo câu hỏi dự thảo vào kho Thi thật (exam_questions) để Trưởng Bộ Môn duyệt.
     /// </summary>
     [HttpPost("/api/v1/official-exams/questions")]
-    [Authorize(Roles = "department_head")]
+    [Authorize(Roles = "lecturer")]
     public async Task<IActionResult> CreateOfficialExamQuestion([FromBody] CreateDraftQuestionRequestDto request)
     {
         var currentUserId = GetCurrentUserId();

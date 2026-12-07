@@ -749,7 +749,7 @@ public sealed class Round2Mf03AndAuthHardeningTests
 
         // 4. UpdateExamSet trả đầy đủ chi tiết & BankCurationStatus = PENDING_CURATION
         var updated = await new UpdateExamSetCommandHandler(db).Handle(
-            new UpdateExamSetCommand(created.Value.Id, "SWD-FULL-01-V2", null, lec.Id, UserRole.Lecturer),
+            new UpdateExamSetCommand(created.Value.Id, null, null, lec.Id, UserRole.Lecturer),
             CancellationToken.None);
         updated.IsSuccess.Should().BeTrue(updated.Error);
         var updatedQ = updated.Value.Questions.Should().ContainSingle().Subject;

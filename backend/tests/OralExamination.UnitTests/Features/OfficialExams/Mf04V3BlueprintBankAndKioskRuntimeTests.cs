@@ -195,9 +195,13 @@ public sealed class Mf04V3BlueprintBankAndKioskRuntimeTests
                         DurationMinutes = 15,
                         Slots =
                         [
-                            new SaveOfficialBlueprintSlotInput { SlotOrderInSection = 1, QuestionTypeId = typeTheory.Id, CloId = clo1.Id, Difficulty = QuestionDifficulty.Easy, MaxPoints = 4.00m, TranscriptBufferSeconds = 60 },
-                            new SaveOfficialBlueprintSlotInput { SlotOrderInSection = 2, QuestionTypeId = typeCode.Id, CloId = clo1.Id, Difficulty = QuestionDifficulty.Hard, MaxPoints = 5.00m, TranscriptBufferSeconds = 60 }
+                            new SaveOfficialBlueprintSlotInput { SlotOrderInSection = 1, QuestionTypeId = typeTheory.Id, CloId = clo1.Id, Difficulty = QuestionDifficulty.Easy, MaxPoints = 4.00m, TranscriptBufferSeconds = 60 }
                         ]
+                    },
+                    new SaveOfficialBlueprintSectionInput
+                    {
+                        OrderIndex = 2, Title = "Phần 2", DurationMinutes = 15,
+                        Slots = [new SaveOfficialBlueprintSlotInput { SlotOrderInSection = 1, QuestionTypeId = typeCode.Id, CloId = clo1.Id, Difficulty = QuestionDifficulty.Hard, MaxPoints = 5.00m, TranscriptBufferSeconds = 60 }]
                     }
                 ]
             },
@@ -206,7 +210,7 @@ public sealed class Mf04V3BlueprintBankAndKioskRuntimeTests
         invalidPoints.IsSuccess.Should().BeFalse();
         invalidPoints.Error.Should().Contain("BLUEPRINT_POINTS_SUM_INVALID");
 
-        // Lưu hợp lệ lần đầu -> v1 (2 phần, 3 câu, tổng 10.00đ)
+        // Lưu hợp lệ lần đầu -> v1 (3 phần, 3 câu, tổng 10.00đ)
         SaveOfficialBlueprintRequest BuildValidRequest(string name) => new()
         {
             Name = name,
@@ -230,9 +234,13 @@ public sealed class Mf04V3BlueprintBankAndKioskRuntimeTests
                     DurationMinutes = 20,
                     Slots =
                     [
-                        new SaveOfficialBlueprintSlotInput { SlotOrderInSection = 1, QuestionTypeId = typeCode.Id, CloId = clo1.Id, Difficulty = QuestionDifficulty.Medium, MaxPoints = 4.00m, InputMode = ExamInputMode.VoiceWithTranscriptEdit, TranscriptBufferSeconds = 60, HasFollowUp = true, MaxFollowUpQuestions = 2 },
-                        new SaveOfficialBlueprintSlotInput { SlotOrderInSection = 2, QuestionTypeId = typeCode.Id, CloId = clo1.Id, Difficulty = QuestionDifficulty.Hard, MaxPoints = 3.00m, InputMode = ExamInputMode.VoiceWithTranscriptEdit, TranscriptBufferSeconds = 60, HasFollowUp = true, MaxFollowUpQuestions = 1 }
+                        new SaveOfficialBlueprintSlotInput { SlotOrderInSection = 1, QuestionTypeId = typeCode.Id, CloId = clo1.Id, Difficulty = QuestionDifficulty.Medium, MaxPoints = 4.00m, InputMode = ExamInputMode.VoiceWithTranscriptEdit, TranscriptBufferSeconds = 60, HasFollowUp = true, MaxFollowUpQuestions = 2 }
                     ]
+                },
+                new SaveOfficialBlueprintSectionInput
+                {
+                    OrderIndex = 3, Title = "Phần 3: Mở rộng", DurationMinutes = 10,
+                    Slots = [new SaveOfficialBlueprintSlotInput { SlotOrderInSection = 1, QuestionTypeId = typeCode.Id, CloId = clo1.Id, Difficulty = QuestionDifficulty.Hard, MaxPoints = 3.00m, InputMode = ExamInputMode.VoiceWithTranscriptEdit, TranscriptBufferSeconds = 60, HasFollowUp = true, MaxFollowUpQuestions = 1 }]
                 }
             ]
         };
@@ -240,7 +248,7 @@ public sealed class Mf04V3BlueprintBankAndKioskRuntimeTests
         var v1Res = await saveHandler.Handle(new SaveOfficialBlueprintCommand(course.Id, BuildValidRequest("Khung v1"), head.Id, head.Role), default);
         v1Res.IsSuccess.Should().BeTrue(v1Res.Error);
         v1Res.Value.Blueprint.Version.Should().Be(1);
-        v1Res.Value.Blueprint.DurationMinutes.Should().Be(30);
+        v1Res.Value.Blueprint.DurationMinutes.Should().Be(40);
         v1Res.Value.Blueprint.TotalQuestions.Should().Be(3);
         var v1Id = v1Res.Value.Blueprint.Id;
 
@@ -719,9 +727,15 @@ public sealed class Mf04V3BlueprintBankAndKioskRuntimeTests
                     DurationMinutes = 15,
                     Slots =
                     [
-                        new SaveOfficialBlueprintSlotInput { SlotOrderInSection = 1, QuestionTypeId = typeTheory.Id, CloId = clo1.Id, Difficulty = QuestionDifficulty.Medium, BloomLevel = BloomLevel.Analyze, MaxPoints = 5.00m, TranscriptBufferSeconds = 60 },
-                        new SaveOfficialBlueprintSlotInput { SlotOrderInSection = 2, QuestionTypeId = typeTheory.Id, CloId = clo1.Id, Difficulty = QuestionDifficulty.Medium, BloomLevel = BloomLevel.Apply, MaxPoints = 5.00m, TranscriptBufferSeconds = 60 }
+                        new SaveOfficialBlueprintSlotInput { SlotOrderInSection = 1, QuestionTypeId = typeTheory.Id, CloId = clo1.Id, Difficulty = QuestionDifficulty.Medium, BloomLevel = BloomLevel.Analyze, MaxPoints = 5.00m, TranscriptBufferSeconds = 60 }
                     ]
+                },
+                new SaveOfficialBlueprintSectionInput
+                {
+                    OrderIndex = 2,
+                    Title = "Phần 2",
+                    DurationMinutes = 15,
+                    Slots = [new SaveOfficialBlueprintSlotInput { SlotOrderInSection = 1, QuestionTypeId = typeTheory.Id, CloId = clo1.Id, Difficulty = QuestionDifficulty.Medium, BloomLevel = BloomLevel.Apply, MaxPoints = 5.00m, TranscriptBufferSeconds = 60 }]
                 }
             ]
         }, head.Id, head.Role), default);

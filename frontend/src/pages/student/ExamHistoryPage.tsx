@@ -33,6 +33,7 @@ import { toast } from '@/components/common/toastStore'
 import { useAuth } from '@/hooks/useAuth'
 import { shouldIgnoreRowClick } from '@/lib/interactiveRow'
 import { cn } from '@/lib/utils'
+import { userMessage } from '@/lib/userMessage'
 import { isPublishedOfficialTicket } from '@/lib/officialExamStatus'
 import {
   countWords,
@@ -133,12 +134,7 @@ function unwrapDashboardPayload<T>(payload: unknown): T {
 }
 
 function extractErrorMessage(error: unknown, fallback = 'Không thể tải dữ liệu lịch sử.') {
-  if (typeof error === 'object' && error !== null) {
-    const rec = error as Record<string, unknown>
-    const detail = rec.detail ?? rec.Detail ?? rec.error ?? rec.message
-    if (typeof detail === 'string' && detail.trim()) return detail.trim()
-  }
-  return error instanceof Error ? error.message : fallback
+  return userMessage(error, fallback)
 }
 
 function formatDateTime(value: string | null) {
@@ -445,14 +441,14 @@ export function OfficialExamScorecardView({
             <div className="min-w-0">
               <p className="flex items-center gap-1.5 text-xs font-bold tracking-[0.08em] text-[#BDE8F5] uppercase">
                 <Trophy className="size-3.5" />
-                Bảng điểm kỳ thi chính thức · Phòng Lab
+                Bảng điểm kỳ thi chính thức · Phòng thi
               </p>
               <div className="mt-3 flex flex-wrap items-center gap-2">
                 <span className="inline-flex rounded-full border border-white/40 bg-white/15 px-2.5 py-1 text-xs font-bold">
                   {grade.courseCode || ticket.courseCode}
                 </span>
                 <span className="inline-flex rounded-full border border-white/40 bg-[#BDE8F5]/20 px-2.5 py-1 text-xs font-semibold text-white">
-                  {ticket.shiftName} · Phòng {ticket.roomLab} · Máy {ticket.seatNumber}
+                  {ticket.shiftName} · {formatRoomLabel(ticket.roomLab)} · Số ghế {ticket.seatNumber}
                 </span>
               </div>
               <h2 className="mt-2 text-xl leading-snug font-bold">
@@ -597,7 +593,10 @@ export function OfficialExamScorecardView({
                           <span className="flex flex-wrap items-center gap-1.5 text-xs font-bold text-[#1C4D8D]">
                             <span>
                               Câu {parentQuestionNumber}
-                              {question.slotOrder != null ? ` (Slot ${question.slotOrder})` : ''} ·{' '}
+                              {question.slotOrder != null && question.slotOrder !== parentQuestionNumber
+                                ? ` (Câu ${question.slotOrder})`
+                                : ''}{' '}
+                              ·{' '}
                               {question.questionTitle ||
                                 (isWritten ? 'Bài viết luận' : 'Câu hỏi vấn đáp')}
                             </span>
@@ -1703,7 +1702,7 @@ function LiveExamHistoryPage() {
         courseCode: item.courseCode,
         courseName: item.courseName || item.sessionTitle,
         title: item.courseName || item.sessionTitle,
-        subtitle: `${item.shiftName} · ${formatRoomLabel(item.roomLab)} · Máy số ${item.seatNumber}`,
+        subtitle: `${item.shiftName} · ${formatRoomLabel(item.roomLab)} · Số ghế ${item.seatNumber}`,
         timestamp: item.startTime || item.examDate,
         statusRaw: item.status,
         statusLabel: item.isLocked
@@ -1892,7 +1891,7 @@ function LiveExamHistoryPage() {
                 <strong className="text-3xl font-black text-[#0F2854]">
                   {stats.officialCount}
                 </strong>
-                <span className="text-xs font-bold text-[#6d4cc4]">vé thi phòng Lab</span>
+                <span className="text-xs font-bold text-[#6d4cc4]">vé phòng thi</span>
               </div>
               <p className="mt-2 text-xs font-semibold text-[#1E3A5F]">
                 Điểm công bố TB:{' '}
@@ -2237,7 +2236,7 @@ function LiveExamHistoryPage() {
                   courseName: officialGrades[activeModal.id].courseCode,
                   sessionTitle: '',
                   shiftName: 'Ca thi chính thức',
-                  roomLab: 'Lab',
+                  roomLab: 'Phòng thi',
                   examDate: officialGrades[activeModal.id].publishedAt ?? '',
                   startTime: officialGrades[activeModal.id].publishedAt ?? '',
                   endTime: officialGrades[activeModal.id].publishedAt ?? '',

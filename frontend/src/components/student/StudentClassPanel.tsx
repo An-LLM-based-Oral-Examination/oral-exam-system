@@ -76,18 +76,31 @@ function StudentClassCard({ item, onJoin, shifts }: {
   const isInteractive = enrolled || canJoinCard
   const activeShiftCount = shifts?.filter((shift) => shift.classId === item.classId && shift.status === 'ACTIVE').length ?? 0
 
+  const activateCard = () => {
+    if (!isInteractive) return
+    if (enrolled) {
+      navigate(`/classes/${encodeURIComponent(item.classId)}`)
+    } else if (joinable?.canJoin) {
+      onJoin(joinable)
+    }
+  }
+
   return (
     <li
+      tabIndex={isInteractive ? 0 : undefined}
       onClick={(event) => {
         if (!isInteractive || shouldIgnoreRowClick(event)) return
-        if (enrolled) {
-          navigate(`/classes/${encodeURIComponent(item.classId)}`)
-        } else if (joinable?.canJoin) {
-          onJoin(joinable)
+        activateCard()
+      }}
+      onKeyDown={(event) => {
+        if (!isInteractive || event.target !== event.currentTarget) return
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault()
+          activateCard()
         }
       }}
       className={cn(
-        'relative flex h-full w-full flex-col overflow-hidden rounded-[22px] border border-[#9EB7D2] transition duration-200',
+        'relative flex h-full w-full flex-col overflow-hidden rounded-[22px] border border-[#9EB7D2] transition duration-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D]',
         'bg-[linear-gradient(180deg,#EAF5FB_0%,#F8FBFD_22%,#FFFFFF_48%,#FFFFFF_100%)]',
         isInteractive &&
           'cursor-pointer hover:-translate-y-0.5 hover:border-[#4988C4] hover:bg-[linear-gradient(180deg,#DCEFFA_0%,#F4FBFD_24%,#F8FBFD_52%,#F8FBFD_100%)] hover:shadow-[0_14px_28px_rgba(15,40,84,0.16)]',
@@ -121,9 +134,13 @@ function StudentClassCard({ item, onJoin, shifts }: {
         )}
         {joinable?.isAlreadyEnrolled ? (
           <div className="mt-auto pt-3">
-            <span className="flex min-h-10 items-center justify-center rounded-xl border border-[#b7e4cf] bg-[#e8f8f1] px-3 text-sm font-semibold text-[#14765e]">
-              Đã tham gia
-            </span>
+            <Link
+              to={`/classes/${encodeURIComponent(item.classId)}`}
+              className="flex min-h-10 items-center justify-center gap-1.5 rounded-xl border border-[#b7e4cf] bg-[#e8f8f1] px-3 text-sm font-semibold text-[#14765e] transition hover:border-[#14765e] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D]"
+            >
+              Đã tham gia · Mở lớp
+              <ArrowRight className="size-3.5" aria-hidden="true" />
+            </Link>
           </div>
         ) : enrolled ? (
           <div className="mt-auto space-y-0.5 pt-3">
@@ -430,6 +447,7 @@ export function StudentClassPanel({ onClassCount, renderBanner }: { onClassCount
                       return (
                         <li
                           key={item.classId}
+                          tabIndex={isRowInteractive ? 0 : undefined}
                           onClick={(event) => {
                             if (!isRowInteractive || shouldIgnoreRowClick(event)) return
                             if (item.isAlreadyEnrolled) {
@@ -438,8 +456,19 @@ export function StudentClassPanel({ onClassCount, renderBanner }: { onClassCount
                               openJoin(item)
                             }
                           }}
+                          onKeyDown={(event) => {
+                            if (!isRowInteractive || event.target !== event.currentTarget) return
+                            if (event.key === 'Enter' || event.key === ' ') {
+                              event.preventDefault()
+                              if (item.isAlreadyEnrolled) {
+                                navigate(`/classes/${encodeURIComponent(item.classId)}`)
+                              } else if (item.canJoin) {
+                                openJoin(item)
+                              }
+                            }
+                          }}
                           className={cn(
-                            'rounded-xl px-2 py-2 transition-colors',
+                            'rounded-xl px-2 py-2 transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#1C4D8D]',
                             isRowInteractive && 'cursor-pointer hover:bg-[#EBF5FC]',
                           )}
                         >
@@ -450,7 +479,12 @@ export function StudentClassPanel({ onClassCount, renderBanner }: { onClassCount
                               <p className="truncate text-xs text-[#1E3A5F]">{item.courseName} · {item.semesterCode} · {item.enrolledCount}/{item.maxStudents} SV</p>
                             </div>
                             {item.isAlreadyEnrolled ? (
-                              <span className="shrink-0 rounded-full border border-[#b7e4cf] bg-[#e8f8f3] px-2 py-0.5 text-[11px] font-bold text-[#14765e]">Đã tham gia</span>
+                              <Link
+                                to={`/classes/${encodeURIComponent(item.classId)}`}
+                                className="shrink-0 rounded-full border border-[#b7e4cf] bg-[#e8f8f3] px-2 py-0.5 text-[11px] font-bold text-[#14765e] transition hover:border-[#14765e] focus-visible:outline-2 focus-visible:outline-[#1C4D8D]"
+                              >
+                                Đã tham gia
+                              </Link>
                             ) : (
                               <button type="button" disabled={!item.canJoin} onClick={() => openJoin(item)} className={cn(ds.primaryButton, 'h-8 min-h-8 shrink-0 gap-1 px-2 text-xs')}>
                                 <KeyRound className="size-3.5" />

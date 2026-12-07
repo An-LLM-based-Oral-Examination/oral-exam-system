@@ -55,6 +55,12 @@ public sealed class GenerateQuestionsFromCloCommandHandler
                 "FORBIDDEN: Chỉ Giảng viên ('lecturer') hoặc Trưởng Bộ Môn ('department_head') mới được kích hoạt AI sinh câu hỏi.");
         }
 
+        if (user.Role == UserRole.DepartmentHead && request.UsageScope == UsageScope.Exam)
+        {
+            return Result<GenerateQuestionsFromCloResponseDto>.Failure(
+                "FORBIDDEN: Câu hỏi thi thật do giảng viên soạn; Trưởng bộ môn chỉ quản lý khung đề và duyệt câu hỏi.");
+        }
+
         // Kiểm tra phạm vi phụ trách môn học fail-closed (hỗ trợ cả AcademicProgram.DepartmentHeadUserId và Course.DepartmentHeadUserId)
         var hasCourseAccess = await QuestionCourseAccess
             .AllowedCourseIds(_context, user.Role, user.Id)

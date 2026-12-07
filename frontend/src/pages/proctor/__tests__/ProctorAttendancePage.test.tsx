@@ -50,7 +50,8 @@ function createSeats(totalSeats: number) {
         ipAddress: '192.168.1.10',
         deviceId: 'BYOD-WIN-01',
         violationCount: 1,
-        setCode: 'SET-01',
+        setCode: 'BANK-ABCDEF1234567890',
+        examCode: 'PRN231-FA26-01',
         status: 'SCHEDULED',
         isCheckedIn: false,
         isSuspended: false,
@@ -70,6 +71,7 @@ function createSeats(totalSeats: number) {
       deviceId: null,
       violationCount: 0,
       setCode: null,
+      examCode: null,
       status: null,
       isCheckedIn: false,
       isSuspended: false,
@@ -174,8 +176,9 @@ describe('ProctorAttendancePage — Shift Dropdown, 4x6 Grid, BYOD Device & Real
       fireEvent.change(shiftSelect, { target: { value: 'shift-cap' } })
       fireEvent.click(screen.getByRole('button', { name: 'Tải sơ đồ ca thi' }))
 
-      expect(await screen.findByText(`Sơ đồ ${totalSeats} ghế Lab`)).toBeInTheDocument()
-      expect(screen.getByText(/Đề: SET-01/)).toBeInTheDocument()
+      expect(await screen.findByText(`Sơ đồ ${totalSeats} ghế thi`)).toBeInTheDocument()
+      expect(screen.getByText(/Mã đề: PRN231-FA26-01/)).toBeInTheDocument()
+      expect(screen.queryByText(/BANK-ABCDEF1234567890/)).not.toBeInTheDocument()
       expect(screen.getByText('BYOD-WIN-01')).toBeInTheDocument()
       expect(screen.getByText('VP: 2')).toBeInTheDocument()
       expect(screen.getByText(/Mất tiêu điểm màn hình Kiosk/)).toBeInTheDocument()
@@ -329,5 +332,39 @@ describe('ProctorAttendancePage — Shift Dropdown, 4x6 Grid, BYOD Device & Real
     expect(screen.getByRole('button', { name: /Điểm danh có mặt/i })).toBeDisabled()
     expect(screen.getByRole('button', { name: /Ghi vắng/i })).toBeDisabled()
     expect(screen.getByRole('button', { name: /Đổi ghế/i })).toBeDisabled()
+  })
+
+  it('disables seat change as soon as ticket is checked in even without a bound BYOD device', async () => {
+    const seats: ProctorSeatItem[] = createSeats(24).map((seat) =>
+      seat.seatNumber === 1
+        ? { ...seat, status: 'IN_PROGRESS', isCheckedIn: true, deviceId: null }
+        : seat,
+    )
+    getShiftAttendance.mockResolvedValue({
+      shiftId: 'shift-24',
+      shiftName: 'Ca mặc định 24',
+      roomLab: 'Lab 202',
+      shiftStatus: 'IN_PROGRESS',
+      startTime: '2026-11-20T10:00:00.000Z',
+      endTime: '2026-11-20T11:30:00.000Z',
+      totalSeats: 24,
+      assignedTicketsCount: 1,
+      checkedInCount: 1,
+      inProgressCount: 1,
+      submittedCount: 0,
+      suspendedCount: 0,
+      seats,
+    })
+
+    render(<ProctorAttendancePage />)
+    const shiftSelect = await screen.findByLabelText('Chọn ca thi')
+    await screen.findByRole('option', { name: /Ca mặc định 24/ })
+    fireEvent.change(shiftSelect, { target: { value: 'shift-24' } })
+
+    fireEvent.click(await screen.findByRole('button', { name: /#01/i }))
+    expect(screen.getByRole('button', { name: /Điểm danh có mặt/i })).toBeDisabled()
+    expect(screen.getByRole('button', { name: /Ghi vắng/i })).toBeEnabled()
+    expect(screen.getByRole('button', { name: /Đổi ghế/i })).toBeDisabled()
+    expect(screen.getByLabelText('Số ghế mới')).toBeDisabled()
   })
 })

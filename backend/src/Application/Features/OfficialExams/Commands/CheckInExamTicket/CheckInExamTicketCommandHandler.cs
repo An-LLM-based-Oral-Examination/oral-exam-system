@@ -112,7 +112,10 @@ public sealed class CheckInExamTicketCommandHandler : IRequestHandler<CheckInExa
                         return Result<ExamTicketResponse>.Failure(OfficialExamErrors.ShiftClosed);
                     }
 
-                    var isRecoveryCheckIn = string.Equals(ticket.Status, ExamTicketStatus.InProgress, StringComparison.OrdinalIgnoreCase);
+                    var isRecoveryCheckIn = string.Equals(ticket.Status, ExamTicketStatus.InProgress, StringComparison.OrdinalIgnoreCase)
+                        && (!string.IsNullOrWhiteSpace(ticket.DeviceId)
+                            || ticket.DeviceUnlockCount > 0
+                            || ticket.ExamStartedAt.HasValue);
                     var inWindow = isRecoveryCheckIn
                         ? ExamShiftWindow.ContainsWithSubmissionGrace(ticket.Shift, request.AtUtc)
                         : ExamShiftWindow.Contains(ticket.Shift, request.AtUtc);
@@ -188,7 +191,7 @@ public sealed class CheckInExamTicketCommandHandler : IRequestHandler<CheckInExa
                                 CreatedAt = nowUtc
                             });
 
-                            await _context.SaveChangesAsync(ct);
+                            await SaveTicketWithExamCodeAsync(ticket, ct);
 
                             var resumedSync = await SyncSectionsIfShiftPublishedAndInProgressAsync(
                                 ticket, nowUtc, ct);
@@ -253,7 +256,7 @@ public sealed class CheckInExamTicketCommandHandler : IRequestHandler<CheckInExa
                             CreatedAt = nowUtc
                         });
 
-                        await _context.SaveChangesAsync(ct);
+                        await SaveTicketWithExamCodeAsync(ticket, ct);
 
                         var reboundSync = await SyncSectionsIfShiftPublishedAndInProgressAsync(
                             ticket, nowUtc, ct);
@@ -331,7 +334,7 @@ public sealed class CheckInExamTicketCommandHandler : IRequestHandler<CheckInExa
 
                     ticket.Status = ExamTicketStatus.InProgress;
                     ticket.CheckedInAt = nowUtc;
-                    await _context.SaveChangesAsync(ct);
+                    await SaveTicketWithExamCodeAsync(ticket, ct);
 
                     var initialSync = await SyncSectionsIfShiftPublishedAndInProgressAsync(
                         ticket, nowUtc, ct);
@@ -375,6 +378,39 @@ public sealed class CheckInExamTicketCommandHandler : IRequestHandler<CheckInExa
         && !ticket.IsLocked
         && !sync.AutoSubmittedOnTimeout
         && string.Equals(ticket.Status, ExamTicketStatus.InProgress, StringComparison.Ordinal);
+
+    private async Task SaveTicketWithExamCodeAsync(StudentExamTicket ticket, CancellationToken cancellationToken)
+    {
+        if (!ticket.SessionSetId.HasValue || ticket.ExamCode is not null)
+        {
+            await _context.SaveChangesAsync(cancellationToken);
+            return;
+        }
+
+        var components = await _context.OfficialExamSessions.AsNoTracking()
+            .Where(session => session.Id == ticket.Shift.SessionId)
+            .Select(session => new
+            {
+                CourseCode = session.Course.Code,
+                SemesterCode = session.Semester != null
+                    ? session.Semester.Code
+                    : (session.Course.Semester != null ? session.Course.Semester.Code : null),
+                session.ExamAttemptType
+            })
+            .SingleOrDefaultAsync(cancellationToken);
+        // Check-in của sinh viên không được thất bại chỉ vì thiếu dữ liệu để dựng mã đề; vé giữ ExamCode = null.
+        if (components is null
+            || !ExamTicketCodeAllocator.TryBuildPrefix(
+                components.CourseCode, components.SemesterCode, ticket.Shift.ShiftName, components.ExamAttemptType, out var prefix))
+        {
+            await _context.SaveChangesAsync(cancellationToken);
+            return;
+        }
+
+        var allocations = new[] { (Ticket: ticket, Prefix: prefix) };
+        await ExamTicketCodeAllocator.AllocateCodesAsync(_context, allocations, cancellationToken);
+        await ExamTicketCodeAllocator.SaveWithCollisionRetryAsync(_context, allocations, cancellationToken);
+    }
 
     private static ExamTicketResponse EnrichClockResponse(
         ExamTicketResponse baseResponse,

@@ -1106,11 +1106,11 @@ describe('ProductionHardeningEoProctor (#76)', () => {
       // Auto-loads single assigned shift without needing to click Tải sơ đồ ca thi
       expect(await screen.findByText('Ca Duy Nhất Lab 301 · LAB-shift-only-1')).toBeInTheDocument()
 
-      // Select seat #01 -> initially IN_PROGRESS & Ghi vắng / Đổi ghế enabled
+      // Select seat #01 -> initially IN_PROGRESS (isCheckedIn=true, no BYOD device): Ghi vắng enabled, Đổi ghế disabled per BE rule
       fireEvent.click(screen.getByRole('button', { name: /#01/i }))
       expect(screen.getByText(/Trạng thái: Đang thi/i)).toBeInTheDocument()
       expect(screen.getByRole('button', { name: /Ghi vắng/i })).toBeEnabled()
-      expect(screen.getByRole('button', { name: /Đổi ghế/i })).toBeEnabled()
+      expect(screen.getByRole('button', { name: /Đổi ghế/i })).toBeDisabled()
 
       // SignalR emits lock-triggering alert -> refreshAttendanceQuietly updates monitor & derived selectedSeat immediately
       await act(async () => {

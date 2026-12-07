@@ -1178,6 +1178,7 @@ public partial class OralExamDbContext : DbContext, IApplicationDbContext
             entity.Property(e => e.Id).HasColumnName("id").HasDefaultValueSql("gen_random_uuid()");
             entity.Property(e => e.ShiftId).HasColumnName("shift_id").IsRequired();
             entity.Property(e => e.StudentId).HasColumnName("student_id").IsRequired();
+            entity.Property(e => e.ExamCode).HasColumnName("exam_code").HasMaxLength(64);
             entity.Property(e => e.SeatNumber).HasColumnName("seat_number").IsRequired();
             entity.Property(e => e.IpAddress).HasColumnName("ip_address").HasMaxLength(45);
             entity.Property(e => e.AudioObjectKey).HasColumnName("audio_object_key").HasMaxLength(512);
@@ -1192,6 +1193,8 @@ public partial class OralExamDbContext : DbContext, IApplicationDbContext
             entity.Property(e => e.SubmittedAt).HasColumnName("submitted_at");
             entity.HasIndex(e => e.ShiftId).HasDatabaseName("ix_student_exam_tickets_shift");
             entity.HasIndex(e => e.StudentId).HasDatabaseName("ix_student_exam_tickets_student");
+            entity.HasIndex(e => e.ExamCode).IsUnique().HasFilter("exam_code IS NOT NULL")
+                .HasDatabaseName("uq_student_exam_tickets_exam_code");
             entity.HasIndex(e => new { e.ShiftId, e.SeatNumber }).IsUnique().HasDatabaseName("uq_tickets_seat");
             entity.HasIndex(e => new { e.ShiftId, e.StudentId }).IsUnique().HasDatabaseName("uq_tickets_student");
 
@@ -1884,7 +1887,7 @@ public partial class OralExamDbContext : DbContext, IApplicationDbContext
                 "SELECT pg_try_advisory_xact_lock({0}) as \"Value\"", lockKey)
                 .SingleAsync(cancellationToken);
 
-            return new PostgreSqlRefreshTokenLockScope(transaction, acquiredDb);
+            return new PostgreSqlRefreshTokenLockScope(this, tokenHash, transaction, acquiredDb);
         }
         catch
         {
@@ -1895,12 +1898,18 @@ public partial class OralExamDbContext : DbContext, IApplicationDbContext
 
     private sealed class PostgreSqlRefreshTokenLockScope : IRefreshTokenLockScope
     {
+        private readonly OralExamDbContext _context;
+        private readonly string _tokenHash;
         private readonly Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction _transaction;
         private bool _completed;
+        private bool _commitAttempted;
         public bool HasLock { get; }
 
-        public PostgreSqlRefreshTokenLockScope(Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction transaction, bool hasLock)
+        public PostgreSqlRefreshTokenLockScope(OralExamDbContext context, string tokenHash,
+            Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction transaction, bool hasLock)
         {
+            _context = context;
+            _tokenHash = tokenHash;
             _transaction = transaction;
             HasLock = hasLock;
         }
@@ -1908,8 +1917,51 @@ public partial class OralExamDbContext : DbContext, IApplicationDbContext
         public async Task CommitAsync(CancellationToken cancellationToken = default)
         {
             if (_completed) return;
-            await _transaction.CommitAsync(cancellationToken);
+            var original = _context.ChangeTracker.Entries<RefreshToken>()
+                .Select(entry => entry.Entity).SingleOrDefault(token => token.TokenHash == _tokenHash);
+            var replacement = original?.ReplacedByTokenHash is { } replacementHash
+                ? _context.ChangeTracker.Entries<RefreshToken>().Select(entry => entry.Entity)
+                    .SingleOrDefault(token => token.TokenHash == replacementHash && token.UserId == original.UserId)
+                : null;
+            try
+            {
+                _commitAttempted = true;
+                await _transaction.CommitAsync(cancellationToken);
+            }
+            catch (Exception commitError) when (commitError is TimeoutException or Npgsql.NpgsqlException or System.IO.IOException)
+            {
+                // The server may have committed even though its acknowledgement was lost.
+                // Read the exact proposed hashes on a fresh connection, without the failed
+                // context's transaction, interceptors or tracked entities.
+                if (original is null || replacement is null || !original.RevokedAt.HasValue)
+                    throw;
+                bool committed;
+                try
+                {
+                    committed = await VerifyRotationCommittedAsync(original, replacement, cancellationToken);
+                }
+                catch (Exception verificationError)
+                {
+                    throw new AggregateException("Refresh-token commit outcome could not be verified.", commitError, verificationError);
+                }
+                if (!committed) throw;
+            }
             _completed = true;
+        }
+
+        private async Task<bool> VerifyRotationCommittedAsync(RefreshToken original, RefreshToken replacement,
+            CancellationToken cancellationToken)
+        {
+            var options = new DbContextOptionsBuilder<OralExamDbContext>()
+                .UseNpgsql(_context.Database.GetConnectionString(), database => database.CommandTimeout(5)).Options;
+            await using var verification = new OralExamDbContext(options);
+            return await verification.RefreshTokens.AsNoTracking().AnyAsync(token =>
+                token.Id == original.Id && token.UserId == original.UserId && token.TokenHash == _tokenHash &&
+                token.RevokedAt == original.RevokedAt && token.ReplacedByTokenHash == replacement.TokenHash &&
+                verification.RefreshTokens.Any(next => next.Id == replacement.Id && next.UserId == original.UserId &&
+                    next.TokenHash == replacement.TokenHash && next.RevokedAt == null && next.ExpiresAt > DateTime.UtcNow) &&
+                verification.Users.Any(user => user.Id == original.UserId && user.IsActive &&
+                    user.AuthVersion == original.User.AuthVersion), cancellationToken);
         }
 
         public async Task RollbackAsync(CancellationToken cancellationToken = default)
@@ -1923,7 +1975,10 @@ public partial class OralExamDbContext : DbContext, IApplicationDbContext
         {
             try
             {
-                if (!_completed)
+                // A commit error may mean the server already completed the transaction.
+                // Dispose lets Npgsql roll back only if it is still pending, preserving
+                // the original commit/verification error instead of masking it.
+                if (!_completed && !_commitAttempted)
                 {
                     await _transaction.RollbackAsync();
                 }

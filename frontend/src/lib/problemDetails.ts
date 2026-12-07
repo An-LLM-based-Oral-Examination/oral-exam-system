@@ -100,13 +100,15 @@ function statusFallbackMessage(status: number | null, defaultFallback: string): 
     case 401:
       return 'Phiên đăng nhập đã hết hạn hoặc không hợp lệ. Vui lòng đăng nhập lại.'
     case 403:
-      return 'Bạn không có quyền thực hiện thao tác quản trị này.'
+      return 'Bạn không có quyền thực hiện thao tác này.'
     case 409:
       return 'Dữ liệu đang xung đột với trạng thái hiện tại. Vui lòng kiểm tra lại.'
     case 410:
       return 'Tài nguyên hoặc phiên thao tác không còn khả dụng.'
     case 422:
       return 'Dữ liệu gửi lên chưa hợp lệ theo quy tắc nghiệp vụ.'
+    case 426:
+      return 'Phiên bản ứng dụng thi đã cũ. Vui lòng cập nhật ứng dụng Desktop Kiosk lên phiên bản mới nhất trước khi tiếp tục.'
     case 429:
       return 'Hệ thống đang giới hạn tần suất truy cập. Vui lòng thử lại sau ít phút.'
     default:

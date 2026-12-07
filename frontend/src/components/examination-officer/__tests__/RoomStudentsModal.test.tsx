@@ -71,12 +71,21 @@ const shiftOtherSession: ExamShift = {
   roomLab: 'Lab Other',
 }
 
-const shiftPast: ExamShift = {
+const shiftInProgress: ExamShift = {
   ...shiftRoom1,
-  id: 'shift-past',
-  roomLab: 'Lab Past',
+  id: 'shift-in-progress',
+  roomLab: 'Lab In Progress',
+  status: 'in_progress',
+}
+
+const shiftPastScheduled: ExamShift = {
+  ...shiftRoom1,
+  id: 'shift-past-scheduled',
+  roomLab: 'Lab Past Scheduled',
   startTime: '2020-01-01T08:00:00Z',
   endTime: '2020-01-01T10:00:00Z',
+  status: 'scheduled',
+  isExamPublished: false,
 }
 
 function makeSeat(overrides: Partial<ProctorSeatItem> = {}): ProctorSeatItem {
@@ -92,6 +101,7 @@ function makeSeat(overrides: Partial<ProctorSeatItem> = {}): ProctorSeatItem {
     deviceId: null,
     examSetId: null,
     setCode: null,
+    examCode: null,
     isCheckedIn: false,
     isSuspended: false,
     suspensionReason: null,
@@ -186,7 +196,7 @@ describe('RoomStudentsModal', () => {
   it('transfers student to another room with auto seat and warns when exam set is cleared', async () => {
     const infoSpy = vi.spyOn(toast, 'info')
     const onChanged = vi.fn()
-    mockAttendance([makeSeat({ examSetId: 'set-1', setCode: 'DE-01' })])
+    mockAttendance([makeSeat({ examSetId: 'set-1', setCode: 'BANK-01', examCode: 'PRN231-FA26-01' })])
     vi.mocked(officialExamService.updateTicket).mockResolvedValue({
       id: 'ticket-1',
       shiftId: 'shift-2',
@@ -198,6 +208,7 @@ describe('RoomStudentsModal', () => {
       checkedInAt: '2099-11-20T07:00:00Z',
       examSetId: null,
       setCode: null,
+      examCode: null,
     })
 
     render(
@@ -205,17 +216,25 @@ describe('RoomStudentsModal', () => {
         open
         sessionId="session-1"
         shift={shiftRoom1}
-        shifts={[shiftRoom1, shiftRoom2, shiftFull, shiftPublished, shiftOtherSession, shiftPast]}
+        shifts={[
+          shiftRoom1,
+          shiftRoom2,
+          shiftFull,
+          shiftPublished,
+          shiftOtherSession,
+          shiftInProgress,
+        ]}
         onClose={vi.fn()}
         onChanged={onChanged}
       />,
     )
 
     expect(await screen.findByText('SE181313')).toBeInTheDocument()
+    expect(screen.getByText('PRN231-FA26-01')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: /Sửa/i }))
 
     const select = screen.getByLabelText(/Chuyển phòng/i)
-    // Only pre-open same-session shifts appear; full room is disabled
+    // Only scheduled & unpublished same-session shifts appear; full room is disabled
     const options = Array.from(select.querySelectorAll('option'))
     expect(options.map((opt) => opt.value)).toEqual(['shift-1', 'shift-2', 'shift-full'])
     expect(options.find((opt) => opt.value === 'shift-full')?.disabled).toBe(true)
@@ -325,7 +344,7 @@ describe('RoomStudentsModal', () => {
     expect(await screen.findByRole('alert')).toBeInTheDocument()
   })
 
-  it('hides edit and remove buttons when shift is published, already started, or ticket is in-progress/device-bound', async () => {
+  it('hides edit and remove buttons when shift is published, in_progress, or ticket is in-progress/device-bound, without locking scheduled shifts by client clock', async () => {
     // 1. Published shift
     const { rerender } = render(
       <RoomStudentsModal
@@ -341,13 +360,13 @@ describe('RoomStudentsModal', () => {
     expect(screen.queryByRole('button', { name: /^Sửa$/i })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /^Gỡ$/i })).not.toBeInTheDocument()
 
-    // 2. Shift already past startTime
+    // 2. Shift already in_progress -> locked
     rerender(
       <RoomStudentsModal
         open
         sessionId="session-1"
-        shift={shiftPast}
-        shifts={[shiftPast]}
+        shift={shiftInProgress}
+        shifts={[shiftInProgress]}
         onClose={vi.fn()}
         onChanged={vi.fn()}
       />,
@@ -356,7 +375,22 @@ describe('RoomStudentsModal', () => {
     expect(screen.queryByRole('button', { name: /^Sửa$/i })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /^Gỡ$/i })).not.toBeInTheDocument()
 
-    // 3. Scheduled future shift, but tickets are IN_PROGRESS or device-bound
+    // 3. Scheduled & unpublished shift with past client startTime -> STILL editable (server status governs)
+    rerender(
+      <RoomStudentsModal
+        open
+        sessionId="session-1"
+        shift={shiftPastScheduled}
+        shifts={[shiftPastScheduled]}
+        onClose={vi.fn()}
+        onChanged={vi.fn()}
+      />,
+    )
+    expect(await screen.findByText('SE181313')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /^Sửa$/i })).toBeEnabled()
+    expect(screen.getByRole('button', { name: /^Gỡ$/i })).toBeEnabled()
+
+    // 4. Scheduled shift, but tickets are IN_PROGRESS or device-bound
     mockAttendance([
       makeSeat({ ticketId: 't-inprog', seatNumber: 1, studentCode: 'SE181001', status: 'IN_PROGRESS' }),
       makeSeat({ ticketId: 't-device', seatNumber: 2, studentCode: 'SE181002', deviceId: 'dev-01' }),

@@ -595,6 +595,24 @@ public static class TicketSectionClockHelper
         return new TicketSectionClockOutcome(states, finalActive?.SectionId, AutoSubmittedOnTimeout: false, slotStates, finalActiveSlot?.SlotId);
     }
 
+    public static async Task FinalizeOnShiftCloseAsync(
+        IApplicationDbContext db,
+        StudentExamTicket ticket,
+        Guid? examSetId,
+        DateTime nowUtc,
+        CancellationToken ct)
+    {
+        if (!string.Equals(ticket.Status, ExamTicketStatus.InProgress, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        CloseOpenSectionsOnFinalize(ticket.SectionStates, nowUtc, SectionCompletionReason.ExamSubmitted);
+        var slotStates = ticket.SlotStates.ToList();
+        TicketSlotClockHelper.CloseOpenSlotsOnFinalize(slotStates, nowUtc, SlotCompletionReason.ExamSubmitted);
+        await AutoSubmitExpiredTicketAsync(db, ticket, examSetId, slotStates, nowUtc, ct);
+    }
+
     private static async Task AutoSubmitExpiredTicketAsync(
         IApplicationDbContext db,
         StudentExamTicket ticket,

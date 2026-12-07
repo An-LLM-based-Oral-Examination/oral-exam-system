@@ -243,7 +243,7 @@ export function LecturerClassManagementPage() {
                 menuMinWidth={ds.filterMenuMinWidth}
                 wrapOptions
               />
-              <div className="relative w-52 max-w-full shrink-0">
+              <div className="relative w-64 max-w-full shrink-0 sm:w-72">
                 <SearchField
                   type="search"
                   aria-label="Tìm theo tên lớp, mã lớp hoặc mã môn"

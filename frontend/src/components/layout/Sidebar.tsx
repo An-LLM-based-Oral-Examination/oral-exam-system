@@ -55,7 +55,7 @@ const PORTAL_NAVIGATION: Record<CanonicalRole, InstructorNavigationItem[]> = {
     end: true,
   },
   {
-    label: 'Quản lý lớp học',
+    label: 'Lớp học của tôi',
     path: '/classes',
     icon: UsersRound,
   },

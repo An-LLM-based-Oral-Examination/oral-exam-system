@@ -16,6 +16,17 @@ namespace OralExamination.UnitTests.Features.QuestionBank.Handlers;
 
 public class CreateDraftQuestionCommandHandlerTests
 {
+    [Fact]
+    public void OfficialQuestionRoute_AllowsLecturerAuthoring()
+    {
+        var method = typeof(global::API.Controllers.v1.QuestionsController).GetMethod("CreateOfficialExamQuestion");
+        var authorization = method!.GetCustomAttributes(typeof(Microsoft.AspNetCore.Authorization.AuthorizeAttribute), false)
+            .Cast<Microsoft.AspNetCore.Authorization.AuthorizeAttribute>()
+            .Single();
+
+        authorization.Roles.Should().Be(UserRole.Lecturer);
+    }
+
     private OralExamDbContext CreateDbContext()
     {
         var options = new DbContextOptionsBuilder<OralExamDbContext>()
@@ -321,8 +332,10 @@ public class CreateDraftQuestionCommandHandlerTests
         (await context.PracticeQuestions.CountAsync()).Should().Be(0);
     }
 
-    [Fact(DisplayName = "9. Trưởng bộ môn không thể tự duyệt bằng ApprovedBy trong lệnh tạo draft")]
-    public async Task Handle_Should_Ignore_ApprovedBy_When_DepartmentHead_CreatesDraft()
+    [Theory(DisplayName = "9. Trưởng bộ môn không được biên soạn câu hỏi thi thật")]
+    [InlineData("exam")]
+    [InlineData("official_exam")]
+    public async Task Handle_Should_Reject_DepartmentHead_OfficialQuestionAuthoring(string usageScope)
     {
         using var context = CreateDbContext();
         var (deptHead, course) = await SeedUserAndCourseAsync(context, role: UserRole.DepartmentHead);
@@ -331,6 +344,7 @@ public class CreateDraftQuestionCommandHandlerTests
         var command = CreateCommand(
             course.Id,
             deptHead.Id,
+            usageScope: usageScope,
             sampleAnswer: null,
             cloId: ResolveDefaultCloId(context, course.Id),
             questionTypeId: ResolveDefaultQuestionTypeId(context, course.Id)) with
@@ -340,8 +354,26 @@ public class CreateDraftQuestionCommandHandlerTests
 
         var result = await handler.Handle(command, CancellationToken.None);
 
-        result.IsSuccess.Should().BeTrue();
-        var question = await context.ExamQuestions.SingleAsync(q => q.Id == result.Value);
+        result.IsSuccess.Should().BeFalse();
+        result.Error.Should().StartWith("FORBIDDEN:");
+        (await context.ExamQuestions.CountAsync()).Should().Be(0);
+        (await context.Rubrics.CountAsync()).Should().Be(0);
+    }
+
+    [Fact(DisplayName = "Trưởng bộ môn vẫn có thể tạo câu hỏi luyện tập thuộc quyền quản lý môn")]
+    public async Task Handle_Should_Preserve_DepartmentHead_PracticeAuthoring()
+    {
+        using var context = CreateDbContext();
+        var (head, course) = await SeedUserAndCourseAsync(context, role: UserRole.DepartmentHead);
+
+        var result = await new CreateDraftQuestionCommandHandler(context).Handle(
+            CreateCommand(course.Id, head.Id, usageScope: "practice", cloId: ResolveDefaultCloId(context, course.Id)) with
+            {
+                ApprovedBy = head.Id
+            }, CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue(result.Error);
+        var question = await context.PracticeQuestions.SingleAsync(q => q.Id == result.Value);
         question.ApprovalStatus.Should().Be(ApprovalStatus.Draft);
         question.ApprovedBy.Should().BeNull();
     }

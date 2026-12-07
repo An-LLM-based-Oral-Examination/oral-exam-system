@@ -33,6 +33,12 @@ public sealed class CreateDraftQuestionCommandHandler : IRequestHandler<CreateDr
         if (!course.IsActive)
             return Result<Guid>.Failure("Môn học đã ngừng hoạt động hoặc chưa kích hoạt.");
 
+        var normalizedScope = (request.UsageScope ?? "exam").Trim().ToLowerInvariant();
+        if (normalizedScope is not ("practice" or "exam" or "official_exam"))
+        {
+            return Result<Guid>.Failure("Phạm vi sử dụng câu hỏi không hợp lệ. Chỉ chấp nhận 'practice' (Luyện tập & Thi thử) hoặc 'exam' (Thi thật) tách biệt.");
+        }
+
         var actorUserId = request.ActorUserId.HasValue && request.ActorUserId.Value != Guid.Empty
             ? request.ActorUserId.Value
             : request.LecturerId;
@@ -42,6 +48,11 @@ public sealed class CreateDraftQuestionCommandHandler : IRequestHandler<CreateDr
             .FirstOrDefaultAsync(u => u.Id == actorUserId, cancellationToken);
         if (actor == null || !actor.IsActive || (actor.Role != UserRole.Lecturer && actor.Role != UserRole.DepartmentHead))
             return Result<Guid>.Failure("Người dùng không có quyền biên soạn câu hỏi.");
+
+        if (actor.Role == UserRole.DepartmentHead && normalizedScope != "practice")
+        {
+            return Result<Guid>.Failure("FORBIDDEN: Câu hỏi thi thật do giảng viên soạn; Trưởng bộ môn chỉ tạo Khung đề và duyệt câu hỏi.");
+        }
 
         if (actor.Role == UserRole.Lecturer)
         {
@@ -248,12 +259,6 @@ public sealed class CreateDraftQuestionCommandHandler : IRequestHandler<CreateDr
         // Bất biến MF-03: Mọi câu hỏi do Giảng viên tạo đều phải ở trạng thái DRAFT chờ Trưởng Bộ môn duyệt;
         // PracticeQuestion chỉ được kích hoạt sau khi ReviewQuestionDecision phê duyệt.
         var keyPointsJson = JsonSerializer.Serialize(request.KeyPoints ?? new());
-        var normalizedScope = (request.UsageScope ?? "exam").Trim().ToLowerInvariant();
-        if (normalizedScope is not ("practice" or "exam" or "official_exam"))
-        {
-            return Result<Guid>.Failure("Phạm vi sử dụng câu hỏi không hợp lệ. Chỉ chấp nhận 'practice' (Luyện tập & Thi thử) hoặc 'exam' (Thi thật) tách biệt.");
-        }
-
         var imageUrl = string.IsNullOrWhiteSpace(request.ImageUrl) ? null : request.ImageUrl.Trim();
         var imageDescription = string.IsNullOrWhiteSpace(request.ImageDescription) ? null : request.ImageDescription.Trim();
 

@@ -359,6 +359,8 @@ export function AdminUsersPage() {
     }
     if (normalizedFullName.length < 2 || normalizedFullName.length > 150) {
       errors.fullName = 'Họ và tên phải từ 2 đến 150 ký tự.'
+    } else if (isStudent && normalizedFullName.split(/\s+/).filter(Boolean).length < 2) {
+      errors.fullName = 'Họ và tên sinh viên phải có ít nhất 2 từ (Họ và Tên).'
     }
     if (isStudent) {
       if (!normalizedStudentCode) {
@@ -799,7 +801,7 @@ export function AdminUsersPage() {
                         <td className="px-3 py-3">
                           <div
                             data-row-click-ignore="true"
-                            className="flex flex-wrap justify-end gap-1"
+                            className="grid grid-cols-2 justify-end gap-1 xl:flex xl:flex-nowrap"
                           >
                             <button
                               type="button"
@@ -811,6 +813,8 @@ export function AdminUsersPage() {
                             </button>
                             <button
                               type="button"
+                              disabled={isSelf}
+                              title={isSelf ? 'Không thể tự đổi vai trò của tài khoản đang đăng nhập' : undefined}
                               onClick={() => handleOpenEditRole(item)}
                               className={cn(adminUi.btnRowNeutral, 'min-h-8 px-2 text-xs whitespace-nowrap')}
                             >
@@ -818,6 +822,8 @@ export function AdminUsersPage() {
                             </button>
                             <button
                               type="button"
+                              disabled={isSelf}
+                              title={isSelf ? 'Không thể tự khóa tài khoản đang đăng nhập' : undefined}
                               onClick={() => {
                                 setStatusUser(item)
                                 setStatusReason('')
@@ -932,6 +938,8 @@ export function AdminUsersPage() {
                       </button>
                       <button
                         type="button"
+                        disabled={isSelf}
+                        title={isSelf ? 'Không thể tự đổi vai trò của tài khoản đang đăng nhập' : undefined}
                         onClick={() => handleOpenEditRole(item)}
                         className={adminUi.btnMobileNeutral}
                       >
@@ -939,6 +947,8 @@ export function AdminUsersPage() {
                       </button>
                       <button
                         type="button"
+                        disabled={isSelf}
+                        title={isSelf ? 'Không thể tự khóa tài khoản đang đăng nhập' : undefined}
                         onClick={() => {
                           setStatusUser(item)
                           setStatusReason('')

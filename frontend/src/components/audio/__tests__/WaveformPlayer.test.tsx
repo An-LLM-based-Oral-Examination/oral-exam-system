@@ -149,4 +149,17 @@ describe('WaveformPlayer presigned R2 audio URL refresh', () => {
       expect(secondRender.container.querySelector('audio')).toHaveAttribute('src', brokenUrl),
     )
   })
+
+  it('keeps native playback available when waveform fetch is blocked by CORS', async () => {
+    const audioUrl = 'https://r2.example.com/cors-blocked.webm'
+    globalThis.fetch = vi.fn<typeof fetch>().mockRejectedValue(new TypeError('Failed to fetch'))
+
+    const view = render(
+      <WaveformPlayer audioUrl={audioUrl} studentCode="SE170099" seatNumber={9} />,
+    )
+
+    expect(await screen.findByText(/Không thể hiển thị dạng sóng lúc này/i)).toBeInTheDocument()
+    expect(view.container.querySelector('audio')).toHaveAttribute('src', audioUrl)
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
 })

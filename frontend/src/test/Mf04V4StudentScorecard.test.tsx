@@ -262,7 +262,7 @@ describe('MF-04 v4.1 Student Scorecard (OfficialExamScorecardView)', () => {
 
     render(<OfficialExamScorecardView {...buildBaseProps(legacyOralCards, 8.0)} />)
 
-    expect(screen.getByText(/Câu 1 \(Slot 1\) · Clean Architecture/)).toBeInTheDocument()
+    expect(screen.getByText(/Câu 1 · Clean Architecture/)).toBeInTheDocument()
     expect(screen.getByText('Câu trả lời của bạn')).toBeInTheDocument()
     expect(
       screen.getByText('Các tầng ngoài phụ thuộc vào tầng trong, Domain không phụ thuộc hạ tầng.'),

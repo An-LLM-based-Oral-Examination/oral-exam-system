@@ -34,6 +34,7 @@ import {
 } from '@/components/examination-officer/eoFormatters'
 
 interface MetricCardProps {
+  to: string
   label: string
   value: number
   helper: string
@@ -41,15 +42,16 @@ interface MetricCardProps {
   tone: string
 }
 
-function MetricCard({ label, value, helper, icon: Icon, tone }: MetricCardProps) {
+function MetricCard({ to, label, value, helper, icon: Icon, tone }: MetricCardProps) {
   return (
-    <article
+    <Link
+      to={to}
       className={cn(
-        'flex items-center gap-4 rounded-2xl border px-4 py-4 shadow-[0_10px_24px_rgba(15,40,84,0.08)]',
+        'group flex items-center gap-4 rounded-2xl border px-4 py-4 shadow-[0_10px_24px_rgba(15,40,84,0.08)] transition duration-200 hover:-translate-y-0.5 hover:shadow-[0_14px_28px_rgba(15,40,84,0.14)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] motion-reduce:transform-none',
         tone,
       )}
     >
-      <span className="flex size-12 shrink-0 items-center justify-center rounded-2xl bg-[#1C4D8D] text-white">
+      <span className="flex size-12 shrink-0 items-center justify-center rounded-2xl bg-[#1C4D8D] text-white transition group-hover:bg-[#0F2854]">
         <Icon className="size-5" aria-hidden="true" />
       </span>
       <div className="min-w-0">
@@ -61,7 +63,7 @@ function MetricCard({ label, value, helper, icon: Icon, tone }: MetricCardProps)
         </strong>
         <p className="mt-1 truncate text-xs font-semibold text-[#1E3A5F]">{helper}</p>
       </div>
-    </article>
+    </Link>
   )
 }
 
@@ -80,7 +82,6 @@ export function ExaminationOfficerDashboardPage() {
   const [isLoading, setIsLoading] = useState(true)
   const [isRefreshing, setIsRefreshing] = useState(false)
   const [error, setError] = useState('')
-  const [referenceNowMs, setReferenceNowMs] = useState(() => Date.now())
   const loadEpochRef = useRef(0)
 
   const loadDashboard = useCallback(async () => {
@@ -101,7 +102,6 @@ export function ExaminationOfficerDashboardPage() {
     if (shiftResult.status === 'fulfilled') setShifts(shiftResult.value)
     if (appealResult.status === 'fulfilled') setAppeals(appealResult.value)
     if (dlqResult.status === 'fulfilled') setDlqTasks(dlqResult.value)
-    setReferenceNowMs(Date.now())
     if (failed) {
       setError('Một số dữ liệu tổng quan chưa tải được. Bạn có thể thử làm mới.')
       toast.error('Không tải đầy đủ dữ liệu tổng quan Khảo thí.')
@@ -199,6 +199,7 @@ export function ExaminationOfficerDashboardPage() {
 
       <section aria-label="Tổng quan Khảo thí" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <MetricCard
+          to="/examination-officer/exams"
           label="Đợt thi"
           value={sessions.length}
           helper="Kỳ thi chính thức"
@@ -206,6 +207,7 @@ export function ExaminationOfficerDashboardPage() {
           tone="border-[#88b2de]/55 bg-[linear-gradient(145deg,#e9f5fc_0%,#cae3f5_100%)]"
         />
         <MetricCard
+          to="/examination-officer/monitor"
           label="Ca thi hôm nay"
           value={todayShifts.length}
           helper={`Tổng ${shifts.length} ca thi`}
@@ -213,6 +215,7 @@ export function ExaminationOfficerDashboardPage() {
           tone="border-[#edca8c]/55 bg-[linear-gradient(145deg,#fff4e2_0%,#f9dcac_100%)]"
         />
         <MetricCard
+          to="/examination-officer/appeals"
           label="Phúc khảo chờ xử lý"
           value={pendingAppeals.length}
           helper={`${pendingAssignments.length} đơn chưa phân công`}
@@ -220,6 +223,7 @@ export function ExaminationOfficerDashboardPage() {
           tone="border-[#c4afe8]/55 bg-[linear-gradient(145deg,#f2eafc_0%,#ddcef7_100%)]"
         />
         <MetricCard
+          to="/examination-officer/dlq"
           label="Bài chấm cần xử lý"
           value={dlqTasks.length}
           helper="Bài thi chờ chấm lại"
@@ -258,15 +262,17 @@ export function ExaminationOfficerDashboardPage() {
           <Link
             key={to}
             to={to}
-            className="group flex items-center justify-between gap-3 rounded-2xl border border-[#7290B0] bg-white px-4 py-3.5 transition hover:border-[#4988C4] hover:bg-[#F8FBFD]"
+            className="group flex min-w-0 items-center justify-between gap-3 rounded-2xl border border-[#7290B0] bg-white px-4 py-3.5 transition hover:border-[#4988C4] hover:bg-[#F8FBFD]"
           >
             <div className="flex min-w-0 items-center gap-3">
               <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-[#E7F3FB] text-[#1C4D8D] transition group-hover:bg-[#1C4D8D] group-hover:text-white">
                 <Icon className="size-4" aria-hidden="true" />
               </span>
               <div className="min-w-0">
-                <strong className="block truncate text-sm text-[#0F2854]">{title}</strong>
-                <span className="block truncate text-xs font-medium text-[#1E3A5F]">{desc}</span>
+                <strong className="block text-sm leading-snug text-[#0F2854]">{title}</strong>
+                <span className="mt-0.5 block text-xs leading-snug font-medium text-[#1E3A5F]">
+                  {desc}
+                </span>
               </div>
             </div>
             <ArrowRight className="size-4 shrink-0 text-[#1C4D8D] transition group-hover:translate-x-0.5" />
@@ -351,15 +357,12 @@ export function ExaminationOfficerDashboardPage() {
                         >
                           Giám sát <ArrowRight className="size-3.5" />
                         </Link>
-                        {shift.status.toLowerCase() === 'completed' ||
-                        (shift.status.toLowerCase() === 'in_progress' &&
-                          Number.isFinite(Date.parse(shift.endTime)) &&
-                          Date.parse(shift.endTime) <= referenceNowMs) ? (
+                        {shift.status.toLowerCase() === 'completed' ? (
                           <Link
                             to={`/examination-officer/grades/${shift.id}`}
-                            className={ds.primaryButton}
+                            className={shift.isGradesPublished ? ds.outlineButton : ds.primaryButton}
                           >
-                            Công bố điểm
+                            {shift.isGradesPublished ? 'Xem bảng điểm' : 'Công bố điểm'}
                           </Link>
                         ) : null}
                       </div>

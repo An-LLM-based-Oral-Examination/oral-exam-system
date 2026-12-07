@@ -32,6 +32,7 @@ import {
 } from '@/lib/sttSegments'
 import { isLikelySilentOrInvalidTranscript, looksLikeQuestionEcho } from '@/lib/transcriptGuards'
 import { cn } from '@/lib/utils'
+import { userMessage } from '@/lib/userMessage'
 import { ensureFreshAccessToken } from '@/services/api.client'
 import { inClassShiftService } from '@/services/inClassShift.service'
 import { createInClassShiftHubConnection } from '@/services/signalr.service'
@@ -136,12 +137,7 @@ function resolveBootRemainingSeconds(
 }
 
 function getErrorMessage(error: unknown) {
-  if (typeof error === 'object' && error !== null && 'detail' in error) {
-    const detail = (error as { detail?: unknown }).detail
-    if (typeof detail === 'string' && detail.trim()) return detail
-  }
-  if (error instanceof Error && error.message) return error.message
-  return 'Không thể xử lý ca thi trên lớp.'
+  return userMessage(error, 'Không thể xử lý ca thi trên lớp.')
 }
 
 function getRecorderErrorMessage(error: unknown) {

@@ -259,6 +259,7 @@ export const authService = {
   async passwordLogin(request: LoginRequest): Promise<LoginResponse> {
     const response = await apiClient.post<LoginResponse>('/auth/password-login', request)
     clearMockExamSession()
+    clearInClassExamSession(undefined, { includeDrafts: true })
     return persistSession({ ...response.data, user: { ...response.data.user, loginMethod: 'password' } })
   },
 
@@ -271,6 +272,7 @@ export const authService = {
     })
     signal?.throwIfAborted()
     clearMockExamSession()
+    clearInClassExamSession(undefined, { includeDrafts: true })
     return persistSession({ ...response.data, user: { ...response.data.user, loginMethod: 'google' } })
   },
 
@@ -429,7 +431,7 @@ export const authService = {
     rotateSessionEpoch()
     clearPracticeRuntimes()
     clearMockExamSession()
-    clearInClassExamSession()
+    clearInClassExamSession(undefined, { includeDrafts: true })
     safeSessionRemove('access_token')
     safeSessionRemove('refresh_token')
     safeSessionRemove('user_profile')

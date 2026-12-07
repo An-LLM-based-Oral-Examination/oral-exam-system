@@ -384,4 +384,50 @@ describe('StudentDashboardPage (Shared Portal UI)', () => {
     expect(await screen.findByText('2/3 lượt thi thử còn lại hôm nay')).toBeInTheDocument()
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
+
+  it('shows inline error banner with retry button when /student/dashboard API fails', async () => {
+    vi.mocked(apiClient.get).mockRejectedValueOnce(new Error('503 Service Unavailable'))
+
+    render(
+      <MemoryRouter>
+        <StudentDashboardPage />
+      </MemoryRouter>,
+    )
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Thử lại/i })).toBeInTheDocument()
+  })
+
+  it('marks expired official exam ticket as Đã hết giờ ca thi instead of Đang thi CTA', async () => {
+    vi.mocked(apiClient.get).mockResolvedValue({
+      data: {
+        courseQuotas: [],
+        officialExamTickets: [
+          {
+            ticketId: 'ticket-expired-1',
+            courseCode: 'PRN231',
+            courseName: 'Xây dựng dịch vụ Web với .NET',
+            shiftName: 'Ca quá giờ',
+            roomLab: 'Phòng AL-R301',
+            startTime: '2020-01-01T08:00:00Z',
+            endTime: '2020-01-01T09:00:00Z',
+            seatNumber: 1,
+            status: 'IN_PROGRESS',
+          },
+        ],
+      },
+    } as never)
+
+    render(
+      <MemoryRouter>
+        <StudentDashboardPage />
+      </MemoryRouter>,
+    )
+
+    expect(await screen.findByText('Đã hết giờ ca thi')).toBeInTheDocument()
+    expect(screen.getByText('Ca thi đã kết thúc')).toBeInTheDocument()
+    expect(screen.queryByText('Đang thi')).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: /Tiếp tục thi/i })).not.toBeInTheDocument()
+  })
 })

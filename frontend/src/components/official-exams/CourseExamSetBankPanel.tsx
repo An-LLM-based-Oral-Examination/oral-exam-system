@@ -505,10 +505,10 @@ export function CourseExamSetBankPanel({
         badge={`${totalCount} bộ đề`}
         hint="Tra cứu toàn bộ bộ đề chính thức, đề chờ duyệt và lịch sử sử dụng qua các học kỳ. Hỗ trợ phân công soạn bổ sung kho đầu kỳ."
         action={
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
             <button
               type="button"
-              className={ds.outlineButton}
+              className={cn(ds.outlineButton, 'whitespace-nowrap')}
               disabled={loading || assignmentsLoading}
               onClick={() => {
                 void loadMeta()
@@ -517,14 +517,14 @@ export function CourseExamSetBankPanel({
               }}
             >
               <RefreshCw
-                className={cn('size-4', (loading || assignmentsLoading) && 'animate-spin')}
+                className={cn('size-4 shrink-0', (loading || assignmentsLoading) && 'animate-spin')}
                 aria-hidden="true"
               />
               Làm mới
             </button>
             <button
               type="button"
-              className={ds.primaryButton}
+              className={cn(ds.primaryButton, 'whitespace-nowrap')}
               disabled={!activeStructure}
               title={
                 activeStructure
@@ -535,7 +535,7 @@ export function CourseExamSetBankPanel({
               }
               onClick={() => void openAssignDialog()}
             >
-              <UserRoundPlus className="size-4" aria-hidden="true" />
+              <UserRoundPlus className="size-4 shrink-0" aria-hidden="true" />
               Phân công soạn kho
             </button>
           </div>

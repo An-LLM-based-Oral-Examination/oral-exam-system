@@ -17,7 +17,12 @@ import {
   type AdminUserItem,
   type AuditLogItem,
 } from '@/services/admin.service'
-import { AUDIT_ACTION_PRESETS, AUDIT_ENTITY_PRESETS } from '@/pages/admin/adminConstants'
+import {
+  AUDIT_ACTION_PRESETS,
+  AUDIT_ENTITY_PRESETS,
+  getAuditActionLabel,
+  getAuditEntityLabel,
+} from '@/pages/admin/adminConstants'
 import {
   buildAuditDiffSummary,
   summarizeAuditDiff,
@@ -127,23 +132,8 @@ export function AdminAuditLogsPage() {
       const firstPage = await adminService.getUsers({ page: 1, pageSize: 100 })
       if (requestId !== actorsRequestRef.current) return
 
-      const collected: AdminUserItem[] = [...(firstPage.items ?? [])]
-      const extraPageCap = Math.min(Math.max(1, firstPage.totalPages ?? 1), 10)
-      if (extraPageCap > 1) {
-        const extraPromises = Array.from({ length: extraPageCap - 1 }, (_, index) =>
-          adminService.getUsers({ page: index + 2, pageSize: 100 }),
-        )
-        const extraResults = await Promise.allSettled(extraPromises)
-        if (requestId !== actorsRequestRef.current) return
-        for (const result of extraResults) {
-          if (result.status === 'fulfilled' && Array.isArray(result.value.items)) {
-            collected.push(...result.value.items)
-          }
-        }
-      }
-
       const dedupedById = new Map<string, AdminUserItem>()
-      for (const actor of collected) {
+      for (const actor of firstPage.items ?? []) {
         if (!dedupedById.has(actor.id)) {
           dedupedById.set(actor.id, actor)
         }
@@ -470,13 +460,19 @@ export function AdminAuditLogsPage() {
                         </p>
                       </td>
                       <td className="px-2.5 py-3">
-                        <span className={cn(getActionBadgeClass(log.action), 'font-mono text-[11px]')}>
-                          {log.action}
+                        <span
+                          className={cn(getActionBadgeClass(log.action), 'whitespace-nowrap')}
+                          title={log.action}
+                        >
+                          {getAuditActionLabel(log.action)}
                         </span>
                       </td>
-                      <td className="max-w-[130px] px-2.5 py-3">
-                        <p className="truncate font-mono text-xs font-semibold text-[#0F2854]">
-                          {log.entityName}
+                      <td className="max-w-[160px] px-2.5 py-3">
+                        <p
+                          className="truncate text-xs font-semibold text-[#0F2854]"
+                          title={log.entityName}
+                        >
+                          {getAuditEntityLabel(log.entityName)}
                         </p>
                         {log.entityId ? (
                           <p className="mt-0.5 truncate font-mono text-[11px] text-[#1E3A5F]">
@@ -525,16 +521,21 @@ export function AdminAuditLogsPage() {
                   )}
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className={cn(getActionBadgeClass(log.action), 'font-mono')}>
-                      {log.action}
+                    <span className={getActionBadgeClass(log.action)} title={log.action}>
+                      {getAuditActionLabel(log.action)}
                     </span>
                     <span className="text-xs font-medium text-[#1E3A5F] tabular-nums">
                       {formatDateTime(log.createdAt)}
                     </span>
                   </div>
-                  <p className="mt-2 break-all [overflow-wrap:anywhere] font-mono text-sm font-semibold text-[#0F2854]">
-                    {log.entityName}
-                    {log.entityId ? ` · ${log.entityId}` : ''}
+                  <p className="mt-2 break-all [overflow-wrap:anywhere] text-sm font-semibold text-[#0F2854]">
+                    {getAuditEntityLabel(log.entityName)}
+                    {log.entityId ? (
+                      <span className="font-mono text-xs font-normal text-[#1E3A5F]">
+                        {' '}
+                        · {log.entityId}
+                      </span>
+                    ) : null}
                   </p>
                   <p className="mt-1 flex items-start gap-1.5 text-[13px] text-[#1E3A5F]">
                     <UserRound className="mt-0.5 size-4 shrink-0" strokeWidth={1.9} aria-hidden="true" />
@@ -580,7 +581,11 @@ export function AdminAuditLogsPage() {
         variant="calm"
         icon={FileText}
         eyebrow="Chi tiết thay đổi"
-        title={selectedLog ? `${selectedLog.action} · ${selectedLog.entityName}` : 'Chi tiết thay đổi'}
+        title={
+          selectedLog
+            ? `${getAuditActionLabel(selectedLog.action)} · ${getAuditEntityLabel(selectedLog.entityName)}`
+            : 'Chi tiết thay đổi'
+        }
         size="lg"
         footer={
           <DialogFooter variant="calm">
@@ -612,9 +617,14 @@ export function AdminAuditLogsPage() {
               </div>
               <div>
                 <dt className="text-xs font-semibold text-[#1E3A5F]">Đối tượng / Mã bản ghi</dt>
-                <dd className="mt-0.5 break-all [overflow-wrap:anywhere] font-mono text-[#0F2854]">
-                  {selectedLog.entityName}
-                  {selectedLog.entityId ? ` · ${selectedLog.entityId}` : ''}
+                <dd className="mt-0.5 break-all [overflow-wrap:anywhere] font-semibold text-[#0F2854]">
+                  {getAuditEntityLabel(selectedLog.entityName)}
+                  {selectedLog.entityId ? (
+                    <span className="font-mono text-xs font-normal text-[#1E3A5F]">
+                      {' '}
+                      · {selectedLog.entityId}
+                    </span>
+                  ) : null}
                 </dd>
               </div>
               <div>

@@ -396,7 +396,7 @@ test.describe('Area 2 — Admin Portal Completion (R1–R5 & Academic Programs)'
     await page.getByRole('option', { name: /USER_UPDATED/ }).click()
     await expect(page).toHaveURL(/action=USER_UPDATED/)
     if (!isLiveApiMode()) {
-      await expect(page.getByText('USER_UPDATED', { exact: true }).first()).toBeVisible()
+      await expect(page.getByText('Cập nhật hồ sơ tài khoản', { exact: true }).first()).toBeVisible()
       expect(
         apiMocks
           .getRequests('/api/v1/admin/audit-logs*')

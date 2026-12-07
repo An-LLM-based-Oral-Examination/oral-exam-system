@@ -225,7 +225,7 @@ public class ContractCompletenessTests
         questionResult.IsSuccess.Should().BeTrue();
     }
 
-    [Fact(DisplayName = "4. BatchApproveQuestionsCommandHandler kiểm tra quyền Trưởng BM, Barem 10.0đ và lưu tách biệt theo từng kho đề (R8)")]
+    [Fact(DisplayName = "4. BatchApproveQuestionsCommandHandler chỉ lưu hàng loạt câu hỏi luyện tập và chặn tạo trực tiếp câu hỏi thi thật")]
     public async Task BatchApproveQuestionsCommandHandler_Should_Validate_And_Save_Isolated_Questions()
     {
         await using var db = CreateDbContext();
@@ -319,10 +319,10 @@ public class ContractCompletenessTests
                     CloId: clo.Id)
             }), CancellationToken.None);
 
-        result.IsSuccess.Should().BeTrue();
-        result.Value.TotalApproved.Should().Be(2);
-        (await db.ExamQuestions.CountAsync()).Should().Be(1);
-        (await db.PracticeQuestions.CountAsync()).Should().Be(1);
+        result.IsSuccess.Should().BeFalse();
+        result.Error.Should().StartWith("FORBIDDEN:");
+        (await db.ExamQuestions.CountAsync()).Should().Be(0);
+        (await db.PracticeQuestions.CountAsync()).Should().Be(0);
     }
 
     [Fact(DisplayName = "5. ExamStructure, OfficialExamSessions, ExamShifts và GetOfficialExamGrade hoạt động đồng bộ")]
@@ -563,7 +563,7 @@ public class ContractCompletenessTests
                     "Nội dung câu hỏi",
                     "easy",
                     "Understand",
-                    "exam",
+                    "practice",
                     "manual",
                     new string('M', 60),
                     new List<string> { "Ý 1" },

@@ -507,10 +507,17 @@ export function BulkTicketImportPanel({
               </div>
             ))}
           </div>
-          <div className="mx-5 mb-4 rounded-xl border border-[#CBD8E6] bg-[#f8fbfd] px-4 py-3 text-xs font-semibold text-[#0F2854]">
-            {`Danh sách mã bộ đề dự kiến được phân (${reservedSetCodes.length}): ${
-              reservedSetCodes.length > 0 ? reservedSetCodes.join(', ') : 'Chưa có bộ đề dự kiến'
-            }`}
+          <div className="mx-5 mb-4 space-y-1 rounded-xl border border-[#CBD8E6] bg-[#f8fbfd] px-4 py-3 text-xs text-[#0F2854]">
+            <p className="font-semibold">
+              {`Danh sách mã bộ đề kho nội bộ dự kiến (${reservedSetCodes.length}): ${
+                reservedSetCodes.length > 0 ? reservedSetCodes.join(', ') : 'Chưa có bộ đề dự kiến'
+              }`}
+            </p>
+            <p className="font-medium text-[#1E3A5F]">
+              Lưu ý: Bước kiểm tra hiển thị mã bộ đề nội bộ trong kho (BANK-…). Sau khi bấm xác
+              nhận phát vé, hệ thống sẽ tự sinh <strong>Mã đề</strong> cá nhân riêng cho từng thí
+              sinh.
+            </p>
           </div>
           {dedupedGlobalErrors.length > 0 ? (
             <div
@@ -531,7 +538,7 @@ export function BulkTicketImportPanel({
                   <th className="px-3 py-3">Họ tên</th>
                   <th className="px-3 py-3">Ghế</th>
                   <th className="px-3 py-3">Địa chỉ mạng</th>
-                  <th className="px-3 py-3">Bộ đề dự kiến</th>
+                  <th className="px-3 py-3">Bộ đề kho dự kiến</th>
                   <th className="px-3 py-3">Trạng thái/lỗi</th>
                 </tr>
               </thead>
@@ -667,7 +674,7 @@ export function BulkTicketImportPanel({
                   <th className="px-3 py-3">MSSV</th>
                   <th className="px-3 py-3">Họ tên</th>
                   <th className="px-3 py-3">Thiết bị dự thi</th>
-                  <th className="px-3 py-3">Bộ đề được phân</th>
+                  <th className="px-3 py-3">Mã đề được cấp</th>
                   <th className="px-3 py-3">Trạng thái</th>
                 </tr>
               </thead>
@@ -676,7 +683,7 @@ export function BulkTicketImportPanel({
                   .filter((seat) => seat.isOccupied)
                   .map((seat) => {
                     const committedTicket = committedTicketBySeat.get(seat.seatNumber)
-                    const assignedSetCode = seat.setCode || committedTicket?.setCode || '—'
+                    const assignedExamCode = seat.examCode || committedTicket?.examCode || '—'
                     const ticketStatusMeta = getTicketStatusMeta(seat.status)
                     return (
                       <tr key={seat.seatNumber} className="border-b border-[#CBD8E6]">
@@ -693,7 +700,7 @@ export function BulkTicketImportPanel({
                           {seat.deviceId || seat.ipAddress || 'Chưa điểm danh thiết bị'}
                         </td>
                         <td className="px-3 py-3 font-semibold text-[#0F2854]">
-                          {assignedSetCode}
+                          {assignedExamCode}
                         </td>
                         <td className="px-3 py-3">
                           <span className={ticketStatusMeta.chipClass}>

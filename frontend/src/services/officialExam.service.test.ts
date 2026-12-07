@@ -767,4 +767,58 @@ describe('officialExamService MF-04 contract', () => {
     expect(exported.certificateHash).toBe('sha256-abc')
     expect(exported.signatureThumbprint).toBe('THUMBPRINT-999')
   })
+
+  it('issues kiosk emergency exit challenge (PR #61) and preserves examCode on distributeShiftTickets', async () => {
+    const post = vi
+      .spyOn(apiClient, 'post')
+      .mockResolvedValueOnce({
+        data: {
+          challengeId: 'ch-1',
+          ticketId,
+          challenge: 'EXIT-9988',
+          expiresAtUtc: '2026-12-06T09:02:00.000Z',
+        },
+      } as never)
+      .mockResolvedValueOnce({
+        data: {
+          shiftId,
+          totalDistributed: 1,
+          message: 'Đã phân bổ bộ đề thi cho ca thi.',
+          distributedTickets: [
+            {
+              ticketId,
+              studentCode: 'SE170001',
+              seatNumber: 1,
+              examSetId: 'set-1',
+              examCode: 'PRN231-FA26-CA1-FE-0001',
+            },
+          ],
+        },
+      } as never)
+
+    const challenge = await officialExamService.issueEmergencyExitChallenge(
+      ticketId,
+      'Mất kết nối mạng đột ngột cần đổi máy',
+    )
+    expect(challenge).toEqual({
+      challengeId: 'ch-1',
+      ticketId,
+      challenge: 'EXIT-9988',
+      expiresAtUtc: '2026-12-06T09:02:00.000Z',
+    })
+    expect(post).toHaveBeenNthCalledWith(
+      1,
+      `/official-exams/tickets/${ticketId}/emergency-exit-challenges`,
+      { reason: 'Mất kết nối mạng đột ngột cần đổi máy' },
+    )
+
+    const distributed = await officialExamService.distributeShiftTickets(shiftId)
+    expect(distributed.distributedTickets[0]).toMatchObject({
+      ticketId,
+      studentCode: 'SE170001',
+      seatNumber: 1,
+      examSetId: 'set-1',
+      examCode: 'PRN231-FA26-CA1-FE-0001',
+    })
+  })
 })

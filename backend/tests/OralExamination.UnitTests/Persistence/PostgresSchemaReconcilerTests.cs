@@ -50,6 +50,7 @@ public class PostgresSchemaReconcilerTests
     private const string BaselineMigrationId = "20261201144056_InitialCleanBaseline";
     private const string Mf04V4MigrationId = "20261202060757_AddMf04V4MultiArchetypeAndSlotTimers";
     private const string KioskEmergencyExitMigrationId = "20261204173942_AddKioskEmergencyExitChallenge";
+    private const string AssignedExamCodeMigrationId = "20261205135105_AddAssignedExamCode";
 
     private static string LoadBaselineMigrationSource()
     {
@@ -169,7 +170,7 @@ public class PostgresSchemaReconcilerTests
         var postSql = PostgresSchemaReconciler.GetPostMigrationSql();
 
         // Assert
-        migrations.Should().Equal(BaselineMigrationId, Mf04V4MigrationId, KioskEmergencyExitMigrationId);
+        migrations.Should().Equal(BaselineMigrationId, Mf04V4MigrationId, KioskEmergencyExitMigrationId, AssignedExamCodeMigrationId);
         postSql.Should().Contain("INSERT INTO question_review_request_items");
         postSql.Should().Contain("ON CONFLICT DO NOTHING;");
         postSql.Should().NotContain("__EFMigrationsHistory");

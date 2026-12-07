@@ -172,7 +172,7 @@ public sealed class P0HardeningBolaRbacAndClassJoinTests
             Difficulty: "medium",
             BloomLevel: BloomLevel.Understand,
             Source: "manual",
-            UsageScope: "exam",
+            UsageScope: "practice",
             HasFollowUp: false,
             FollowUpPrompt: null,
             Rubric: BuildValidRubricDraft(),
@@ -233,7 +233,7 @@ public sealed class P0HardeningBolaRbacAndClassJoinTests
             Difficulty: "medium",
             BloomLevel: BloomLevel.Understand,
             Source: "manual",
-            UsageScope: "exam",
+            UsageScope: "practice",
             HasFollowUp: false,
             FollowUpPrompt: null,
             Rubric: BuildValidRubricDraft(),
@@ -297,7 +297,7 @@ public sealed class P0HardeningBolaRbacAndClassJoinTests
             Difficulty: "hard",
             BloomLevel: BloomLevel.Analyze,
             Source: "manual",
-            UsageScope: "exam",
+            UsageScope: "practice",
             HasFollowUp: false,
             FollowUpPrompt: null,
             Rubric: BuildValidRubricDraft(),
@@ -307,7 +307,7 @@ public sealed class P0HardeningBolaRbacAndClassJoinTests
             QuestionTypeId: questionTypeA.Id), CancellationToken.None);
 
         validHeadResult.IsSuccess.Should().BeTrue();
-        var created = await db.ExamQuestions.AsNoTracking().FirstAsync(q => q.Id == validHeadResult.Value);
+        var created = await db.PracticeQuestions.AsNoTracking().FirstAsync(q => q.Id == validHeadResult.Value);
         created.SubmittedBy.Should().Be(headA.Id);
         created.ApprovalStatus.Should().Be(ApprovalStatus.Draft);
         created.ApprovedBy.Should().BeNull();

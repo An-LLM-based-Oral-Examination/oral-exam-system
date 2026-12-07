@@ -350,8 +350,12 @@ function readNumberField(record: JsonRecord, ...keys: string[]) {
   return null
 }
 
+type DashboardOfficialTicket = OfficialExamTicketOverview & {
+  endTime?: string
+}
+
 function extractDashboardOverview(payload: unknown): {
-  officialExamTickets: OfficialExamTicketOverview[]
+  officialExamTickets: DashboardOfficialTicket[]
   courseQuotas: MockExamQuota[]
 } {
   const root = isJsonRecord(payload)
@@ -362,7 +366,7 @@ function extractDashboardOverview(payload: unknown): {
   }
 
   const rawTickets = root.officialExamTickets ?? root.OfficialExamTickets
-  const officialExamTickets: OfficialExamTicketOverview[] = Array.isArray(rawTickets)
+  const officialExamTickets: DashboardOfficialTicket[] = Array.isArray(rawTickets)
     ? rawTickets
         .filter(isJsonRecord)
         .map((item) => ({
@@ -372,6 +376,7 @@ function extractDashboardOverview(payload: unknown): {
           shiftName: readStringField(item, 'shiftName', 'ShiftName'),
           roomLab: readStringField(item, 'roomLab', 'RoomLab'),
           startTime: readStringField(item, 'startTime', 'StartTime', 'examDate', 'ExamDate'),
+          endTime: readStringField(item, 'endTime', 'EndTime') || undefined,
           seatNumber: readNumberField(item, 'seatNumber', 'SeatNumber') ?? 0,
           status: readStringField(item, 'status', 'Status'),
         }))
@@ -459,7 +464,7 @@ export function StudentDashboardPage() {
   const [courses, setCourses] = useState<CourseSummary[]>([])
   const [history, setHistory] = useState<PracticeHistoryItem[]>([])
   const [mockHistory, setMockHistory] = useState<MockExamHistoryItem[]>([])
-  const [officialTickets, setOfficialTickets] = useState<OfficialExamTicketOverview[]>([])
+  const [officialTickets, setOfficialTickets] = useState<DashboardOfficialTicket[]>([])
   const [quotas, setQuotas] = useState<MockExamQuota[]>([])
   const [shifts, setShifts] = useState<InClassShift[] | null>(null)
   const [classCount, setClassCount] = useState(0)
@@ -552,10 +557,38 @@ export function StudentDashboardPage() {
       )
       setLoadError(message)
       toast.error(message)
+    } else if (dashboardResult.status === 'rejected') {
+      const message = userMessage(
+        dashboardResult.reason,
+        'Không tải được lịch thi chính thức và hạn ngạch thi thử. Vui lòng thử lại.',
+      )
+      setLoadError(message)
+      toast.error(message)
     } else if (historyResult.status === 'rejected') {
       const message = userMessage(
         historyResult.reason,
         'Không tải được lịch sử luyện tập. Vui lòng thử lại.',
+      )
+      setLoadError(message)
+      toast.error(message)
+    } else if (mockHistoryResult.status === 'rejected') {
+      const message = userMessage(
+        mockHistoryResult.reason,
+        'Không tải được lịch sử thi thử. Vui lòng thử lại.',
+      )
+      setLoadError(message)
+      toast.error(message)
+    } else if (shiftsResult.status === 'rejected') {
+      const message = userMessage(
+        shiftsResult.reason,
+        'Không tải được danh sách ca kiểm tra trên lớp. Vui lòng thử lại.',
+      )
+      setLoadError(message)
+      toast.error(message)
+    } else if (semestersResult.status === 'rejected') {
+      const message = userMessage(
+        semestersResult.reason,
+        'Không tải được thông tin học kỳ hiện tại. Vui lòng thử lại.',
       )
       setLoadError(message)
       toast.error(message)
@@ -709,6 +742,8 @@ export function StudentDashboardPage() {
           <ul className="divide-y divide-[#CBD8E6] px-4 py-2 sm:px-5">
             {activeOfficialTickets.map((ticket) => {
               const isInProgress = ticket.status.trim().toUpperCase() === 'IN_PROGRESS'
+              const endTimeMs = ticket.endTime ? Date.parse(ticket.endTime) : Number.NaN
+              const isShiftExpired = Number.isFinite(endTimeMs) && endTimeMs < now.getTime()
               return (
                 <li
                   key={ticket.ticketId}
@@ -727,12 +762,18 @@ export function StudentDashboardPage() {
                       <span
                         className={cn(
                           'inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-bold',
-                          isInProgress
-                            ? 'border-[#b7e4cf] bg-[#e8f8f1] text-[#14765e]'
-                            : 'border-[#9EB7D2] bg-[#E7F3FB] text-[#1C4D8D]',
+                          isShiftExpired
+                            ? 'border-[#CBD8E6] bg-[#F1F5F9] text-[#475569]'
+                            : isInProgress
+                              ? 'border-[#b7e4cf] bg-[#e8f8f1] text-[#14765e]'
+                              : 'border-[#9EB7D2] bg-[#E7F3FB] text-[#1C4D8D]',
                         )}
                       >
-                        {isInProgress ? 'Đang thi' : 'Đã xếp lịch'}
+                        {isShiftExpired
+                          ? 'Đã hết giờ ca thi'
+                          : isInProgress
+                            ? 'Đang thi'
+                            : 'Đã xếp lịch'}
                       </span>
                       <strong className="truncate text-sm font-bold text-[#0F2854]">
                         {ticket.shiftName || ticket.courseName}
@@ -756,13 +797,19 @@ export function StudentDashboardPage() {
                       )}
                     </div>
                   </div>
-                  <Link
-                    to="/exam"
-                    className={cn(ds.primaryButton, 'w-fit shrink-0')}
-                  >
-                    {isInProgress ? 'Tiếp tục thi (dự phòng)' : 'Vào phòng thi (dự phòng)'}
-                    <ArrowRight className="size-4" aria-hidden="true" />
-                  </Link>
+                  {isShiftExpired ? (
+                    <span className="inline-flex w-fit shrink-0 items-center gap-1.5 rounded-xl border border-[#CBD8E6] bg-[#F8FAFC] px-3 py-2 text-xs font-semibold text-[#475569]">
+                      Ca thi đã kết thúc
+                    </span>
+                  ) : (
+                    <Link
+                      to="/exam"
+                      className={cn(ds.primaryButton, 'w-fit shrink-0')}
+                    >
+                      {isInProgress ? 'Tiếp tục thi (dự phòng)' : 'Vào phòng thi (dự phòng)'}
+                      <ArrowRight className="size-4" aria-hidden="true" />
+                    </Link>
+                  )}
                 </li>
               )
             })}

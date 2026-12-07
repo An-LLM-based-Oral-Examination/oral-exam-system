@@ -300,7 +300,7 @@ describe('MF-04 v4.1 — Department Head (Trưởng Bộ Môn) Multi-Discipline 
     )
   })
 
-  it('OfficialBlueprintEditorPanel enforces strict slot timer sum <= section.durationMinutes * 60 and clears timers when toggled off', async () => {
+  it('OfficialBlueprintEditorPanel bounds a strict slot timer by its Section and clears it when toggled off', async () => {
     const qtOral = makeQuestionType('qt-oral', 'Vấn đáp lý thuyết', 'ORAL_STANDARD')
     vi.mocked(courseQuestionTypeService.list).mockResolvedValue([qtOral])
     const initialBp = makeBlueprint({
@@ -311,11 +311,10 @@ describe('MF-04 v4.1 — Department Head (Trưởng Bộ Môn) Multi-Discipline 
           title: 'Lý thuyết',
           description: null,
           durationMinutes: 2, // 120 seconds budget
-          hasStrictSlotTimers: false,
+          hasStrictSlotTimers: true,
           allowSlotCarryOver: false,
           slots: [
-            makeSlot(1, { maxPoints: 5 }),
-            makeSlot(2, { maxPoints: 5 }),
+            makeSlot(1, { maxPoints: 10, durationSeconds: 120 }),
           ],
         },
       ],
@@ -329,10 +328,9 @@ describe('MF-04 v4.1 — Department Head (Trưởng Bộ Môn) Multi-Discipline 
           description: null,
           durationMinutes: 2,
           hasStrictSlotTimers: true,
-          allowSlotCarryOver: true,
+          allowSlotCarryOver: false,
           slots: [
-            makeSlot(1, { maxPoints: 5, durationSeconds: 45 }),
-            makeSlot(2, { maxPoints: 5, durationSeconds: 60 }),
+            makeSlot(1, { maxPoints: 10, durationSeconds: 45 }),
           ],
         },
       ],
@@ -353,22 +351,22 @@ describe('MF-04 v4.1 — Department Head (Trưởng Bộ Môn) Multi-Discipline 
     expect(
       screen.getByText(/Phần thi là đồng hồ cứng tuyệt đối — không chuyển giờ dư sang Phần sau/i),
     ).toBeInTheDocument()
-    // SE ORAL_STANDARD stays clean (no sub-items / audio / notepad / context source)
-    expect(screen.queryByLabelText(/Câu con tối thiểu/i)).toBeNull()
+    // Single-question ORAL_STANDARD slots hide sub-item corridor and media controls.
+    expect(screen.queryByLabelText('Tối thiểu')).toBeNull()
+    expect(screen.queryByLabelText('Tối đa')).toBeNull()
     expect(screen.queryByText(/Kèm tệp âm thanh ngữ liệu/i)).toBeNull()
-    expect(screen.queryByLabelText(/Thời lượng cứng vị trí/i)).toBeNull()
+    expect(screen.getByLabelText(/Thời lượng cứng vị trí/i)).toHaveValue(120)
 
-    // Enable strict slot timers on Section 1
+    // The pinned one-slot Section starts with its own strict timer.
     const strictToggle = screen.getByLabelText(/Đồng hồ cứng theo từng Vị trí — Phần 1/i)
-    fireEvent.click(strictToggle)
+    expect(strictToggle).toBeChecked()
 
-    const carryToggle = screen.getByLabelText(/Chuyển giờ dư sang Vị trí tiếp theo trong Phần 1/i)
-    fireEvent.click(carryToggle)
+    expect(screen.queryByLabelText(/Chuyển giờ dư sang Vị trí tiếp theo trong Phần 1/i)).toBeNull()
     expect(screen.getByText('Tổng giờ vị trí: 120s / 120s')).toBeInTheDocument()
 
-    // Exceed section budget (70 + 60 = 130 > 120) -> blocked client-side
+    // Exceed section budget (130 > 120) -> blocked client-side
     const durationInputs = screen.getAllByLabelText(/Thời lượng cứng vị trí/i)
-    fireEvent.change(durationInputs[0], { target: { value: '70' } })
+    fireEvent.change(durationInputs[0], { target: { value: '130' } })
     expect(screen.getByText('Tổng giờ vị trí: 130s / 120s')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: /Lưu Khung đề thi thật/i }))
     expect(await screen.findByRole('alert')).toHaveTextContent(
@@ -382,7 +380,7 @@ describe('MF-04 v4.1 — Department Head (Trưởng Bộ Môn) Multi-Discipline 
     expect(await screen.findByRole('alert')).toHaveTextContent(/từ 15 giây trở lên/i)
     expect(officialBlueprintService.save).not.toHaveBeenCalled()
 
-    // Valid budget (45 + 60 = 105 <= 120) -> saves with strict timers + allowSlotCarryOver
+    // Valid budget (45 <= 120) -> saves with strict timer.
     fireEvent.change(durationInputs[0], { target: { value: '45' } })
     fireEvent.click(screen.getByRole('button', { name: /Lưu Khung đề thi thật/i }))
     await waitFor(() =>
@@ -392,11 +390,10 @@ describe('MF-04 v4.1 — Department Head (Trưởng Bộ Môn) Multi-Discipline 
           sections: [
             expect.objectContaining({
               hasStrictSlotTimers: true,
-              allowSlotCarryOver: true,
-              slots: expect.arrayContaining([
+              allowSlotCarryOver: false,
+              slots: [
                 expect.objectContaining({ slotOrderInSection: 1, durationSeconds: 45 }),
-                expect.objectContaining({ slotOrderInSection: 2, durationSeconds: 60 }),
-              ]),
+              ],
             }),
           ],
         }),
@@ -420,10 +417,9 @@ describe('MF-04 v4.1 — Department Head (Trưởng Bộ Môn) Multi-Discipline 
             expect.objectContaining({
               hasStrictSlotTimers: false,
               allowSlotCarryOver: false,
-              slots: expect.arrayContaining([
+              slots: [
                 expect.objectContaining({ slotOrderInSection: 1, durationSeconds: null }),
-                expect.objectContaining({ slotOrderInSection: 2, durationSeconds: null }),
-              ]),
+              ],
             }),
           ],
         }),
@@ -459,9 +455,9 @@ describe('MF-04 v4.1 — Department Head (Trưởng Bộ Môn) Multi-Discipline 
           {
             id: 'sec-1',
             orderIndex: 1,
-            title: 'Đọc Nghe & Viết',
+            title: 'Đọc Nghe',
             description: null,
-            durationMinutes: 25,
+            durationMinutes: 10,
             hasStrictSlotTimers: false,
             allowSlotCarryOver: false,
             slots: [
@@ -474,14 +470,40 @@ describe('MF-04 v4.1 — Department Head (Trưởng Bộ Môn) Multi-Discipline 
                 maxSubItems: 4,
                 gradingMode: 'TRANSCRIPT_RUBRIC',
               }),
+            ],
+          },
+          {
+            id: 'sec-2',
+            orderIndex: 2,
+            title: 'Viết luận',
+            description: null,
+            durationMinutes: 10,
+            hasStrictSlotTimers: false,
+            allowSlotCarryOver: false,
+            slots: [
               makeSlot(2, {
+                sectionId: 'sec-2',
+                slotOrderInSection: 1,
                 questionTypeId: 'qt-write',
                 questionTypeName: qtWriting.name,
                 archetypeCode: 'TEXT_WRITING',
                 maxPoints: 4,
                 gradingMode: 'TEXT_RUBRIC',
               }),
+            ],
+          },
+          {
+            id: 'sec-3',
+            orderIndex: 3,
+            title: 'Đối chiếu',
+            description: null,
+            durationMinutes: 5,
+            hasStrictSlotTimers: false,
+            allowSlotCarryOver: false,
+            slots: [
               makeSlot(3, {
+                sectionId: 'sec-3',
+                slotOrderInSection: 1,
                 questionTypeId: 'qt-repro',
                 questionTypeName: qtRepro.name,
                 archetypeCode: 'ORAL_REPRODUCTION',
@@ -515,7 +537,7 @@ describe('MF-04 v4.1 — Department Head (Trưởng Bộ Môn) Multi-Discipline 
     fireEvent.click(screen.getByLabelText(/Bật bảng nháp/i))
 
     // STIMULUS_MULTI_ORAL blocks minSubItems = 0
-    const minSubInputs = screen.getAllByLabelText(/Câu con tối thiểu/i)
+    const minSubInputs = screen.getAllByLabelText('Tối thiểu')
     fireEvent.change(minSubInputs[0], { target: { value: '0' } })
     fireEvent.click(screen.getByRole('button', { name: /Lưu Khung đề thi thật/i }))
     expect(await screen.findByRole('alert')).toHaveTextContent(
@@ -526,7 +548,7 @@ describe('MF-04 v4.1 — Department Head (Trưởng Bộ Môn) Multi-Discipline 
     // Restore valid minSubItems = 3
     fireEvent.change(minSubInputs[0], { target: { value: '3' } })
 
-    // ORAL_REPRODUCTION (Slot 3) must pick a prior slot (DAG: only Slot 1 and Slot 2 listed, never Slot 3)
+    // ORAL_REPRODUCTION (Phần 3) must pick a prior section (DAG: only Câu 1 and Câu 2).
     const sourceSelect = screen.getByLabelText(
       /Vị trí nguồn đối chiếu/i,
     ) as HTMLSelectElement
@@ -541,7 +563,7 @@ describe('MF-04 v4.1 — Department Head (Trưởng Bộ Môn) Multi-Discipline 
     expect(await screen.findByRole('alert')).toHaveTextContent(/bắt buộc chọn Vị trí nguồn/i)
     expect(officialBlueprintService.save).not.toHaveBeenCalled()
 
-    // Select Slot 2 (TEXT_WRITING) as context source -> save succeeds with contextSourceGlobalOrderIndex: 2
+    // Select Phần 2 (TEXT_WRITING) as context source -> save succeeds with contextSourceGlobalOrderIndex: 2.
     fireEvent.change(sourceSelect, { target: { value: 'slot-2' } })
     fireEvent.click(screen.getByRole('button', { name: /Lưu Khung đề thi thật/i }))
 
@@ -561,16 +583,24 @@ describe('MF-04 v4.1 — Department Head (Trưởng Bộ Môn) Multi-Discipline 
                   keepStimulusVisible: true,
                   gradingMode: 'TRANSCRIPT_RUBRIC',
                 }),
+              ],
+            }),
+            expect.objectContaining({
+              slots: [
                 expect.objectContaining({
-                  slotOrderInSection: 2,
+                  slotOrderInSection: 1,
                   gradingMode: 'TEXT_RUBRIC',
                   hasFollowUp: false,
                   maxFollowUpQuestions: 0,
                   inputMode: 'VoiceOnly',
                   transcriptBufferSeconds: null,
                 }),
+              ],
+            }),
+            expect.objectContaining({
+              slots: [
                 expect.objectContaining({
-                  slotOrderInSection: 3,
+                  slotOrderInSection: 1,
                   gradingMode: 'CROSS_BLOCK_CHECK',
                   contextSourceGlobalOrderIndex: 2,
                 }),
@@ -595,26 +625,32 @@ describe('MF-04 v4.1 — Department Head (Trưởng Bộ Môn) Multi-Discipline 
         expect.objectContaining({
           sections: [
             expect.objectContaining({
-              slots: expect.arrayContaining([
+              slots: [expect.objectContaining({ questionTypeId: 'qt-stim' })],
+            }),
+            expect.objectContaining({
+              slots: [expect.objectContaining({ questionTypeId: 'qt-write' })],
+            }),
+            expect.objectContaining({
+              slots: [
                 expect.objectContaining({
-                  slotOrderInSection: 3,
+                  slotOrderInSection: 1,
                   questionTypeId: 'qt-oral',
                   gradingMode: 'TRANSCRIPT_RUBRIC',
                   contextSourceGlobalOrderIndex: null,
                 }),
-              ]),
+              ],
             }),
           ],
         }),
       ),
     )
 
-    // Toggle percent display & duplicate button works
+    // Adding a new Section creates one new Slot.
     fireEvent.click(screen.getByRole('button', { name: 'Đang hiện: Điểm (10đ)' }))
     expect(screen.getByText('Tổng tỷ trọng: 100.0% / 100.0%')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Nhân bản Slot 1 của Phần 1' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Thêm Phần thi mới' }))
     expect(screen.getByText(/4\/20 câu/)).toBeInTheDocument()
-  })
+  }, 15_000)
 
   it('ExamPreparationDetailPage read-only blueprint modal renders v4.1 section timers and slot chips cleanly', async () => {
     const v4Blueprint = makeBlueprint({
@@ -761,7 +797,7 @@ describe('MF-04 v4.1 — Department Head (Trưởng Bộ Môn) Multi-Discipline 
           {
             id: 'sec-1',
             orderIndex: 1,
-            title: 'Phần tổng hợp',
+            title: 'Đọc & Nghe',
             description: null,
             durationMinutes: 15,
             hasStrictSlotTimers: false,
@@ -776,13 +812,39 @@ describe('MF-04 v4.1 — Department Head (Trưởng Bộ Môn) Multi-Discipline 
                 minSubItems: 2,
                 maxSubItems: 4,
               }),
+            ],
+          },
+          {
+            id: 'sec-2',
+            orderIndex: 2,
+            title: 'Vấn đáp 1',
+            description: null,
+            durationMinutes: 15,
+            hasStrictSlotTimers: false,
+            allowSlotCarryOver: false,
+            slots: [
               makeSlot(2, {
+                sectionId: 'sec-2',
+                slotOrderInSection: 1,
                 questionTypeId: 'qt-oral',
                 questionTypeName: qtOral.name,
                 archetypeCode: 'ORAL_STANDARD',
                 maxPoints: 3,
               }),
+            ],
+          },
+          {
+            id: 'sec-3',
+            orderIndex: 3,
+            title: 'Vấn đáp 2',
+            description: null,
+            durationMinutes: 15,
+            hasStrictSlotTimers: false,
+            allowSlotCarryOver: false,
+            slots: [
               makeSlot(3, {
+                sectionId: 'sec-3',
+                slotOrderInSection: 1,
                 questionTypeId: 'qt-oral',
                 questionTypeName: qtOral.name,
                 archetypeCode: 'ORAL_STANDARD',
@@ -846,15 +908,13 @@ describe('MF-04 v4.1 — Department Head (Trưởng Bộ Môn) Multi-Discipline 
                   prepSeconds: null,
                   maxPoints: 1.25,
                 }),
-                expect.objectContaining({
-                  slotOrderInSection: 2,
-                  maxPoints: 0.05,
-                }),
-                expect.objectContaining({
-                  slotOrderInSection: 3,
-                  maxPoints: 8.7,
-                }),
               ],
+            }),
+            expect.objectContaining({
+              slots: [expect.objectContaining({ slotOrderInSection: 1, maxPoints: 0.05 })],
+            }),
+            expect.objectContaining({
+              slots: [expect.objectContaining({ slotOrderInSection: 1, maxPoints: 8.7 })],
             }),
           ],
         }),

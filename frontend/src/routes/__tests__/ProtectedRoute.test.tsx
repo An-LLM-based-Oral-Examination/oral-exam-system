@@ -1,5 +1,5 @@
 import { render, screen } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { describe, expect, it } from 'vitest'
 import { AuthContext, type AuthContextType } from '@/context/auth-context'
 import { ProtectedRoute } from '@/routes/ProtectedRoute'
@@ -41,20 +41,34 @@ function UnauthorizedMarker() {
   return <p>unauthorized</p>
 }
 
+function LoginMarker() {
+  const location = useLocation()
+  const fromPath = (location.state as { from?: { pathname?: string; search?: string } } | null)?.from
+  return (
+    <div>
+      <p>login</p>
+      {fromPath?.pathname ? (
+        <p data-testid="login-from">{`${fromPath.pathname}${fromPath.search ?? ''}`}</p>
+      ) : null}
+    </div>
+  )
+}
+
 function renderProtectedRoute(
   role: UserRole,
   allowedRoles: UserRole[],
   overrides: Partial<AuthContextType> = {},
+  initialEntry = '/protected',
 ) {
   return render(
     <AuthContext.Provider value={createAuthValue(role, overrides)}>
-      <MemoryRouter initialEntries={['/protected']}>
+      <MemoryRouter initialEntries={[initialEntry]}>
         <Routes>
           <Route element={<ProtectedRoute allowedRoles={allowedRoles} />}>
             <Route path="/protected" element={<PortalMarker />} />
           </Route>
           <Route path="/unauthorized" element={<UnauthorizedMarker />} />
-          <Route path="/login" element={<p>login</p>} />
+          <Route path="/login" element={<LoginMarker />} />
           <Route path="/change-password" element={<p>change password</p>} />
         </Routes>
       </MemoryRouter>
@@ -87,14 +101,20 @@ describe('ProtectedRoute RBAC guard', () => {
     },
   )
 
-  it('redirects an unauthenticated user to login before mounting the protected page', () => {
-    renderProtectedRoute('Student', ['Student'], {
-      user: null,
-      token: null,
-      isAuthenticated: false,
-    })
+  it('redirects an unauthenticated user to login before mounting the protected page and preserves from location', () => {
+    renderProtectedRoute(
+      'Student',
+      ['Student'],
+      {
+        user: null,
+        token: null,
+        isAuthenticated: false,
+      },
+      '/protected?tab=details',
+    )
 
     expect(screen.getByText('login')).toBeInTheDocument()
+    expect(screen.getByTestId('login-from')).toHaveTextContent('/protected?tab=details')
     expect(screen.queryByText('authorized portal')).not.toBeInTheDocument()
   })
 

@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useRef, useState, type FormEvent } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useLocation, useNavigate } from 'react-router-dom'
 import {
   ArrowRight,
   AudioLines,
@@ -19,8 +19,10 @@ import { toast } from '@/components/common/toastStore'
 import { cn } from '@/lib/utils'
 import { userMessage } from '@/lib/userMessage'
 import { useAuth } from '@/hooks/useAuth'
+import { isRouteAllowedForRole } from '@/routes/routeAccess'
 import { authService } from '@/services/auth.service'
 import { googleAuthManager } from '@/services/googleAuth.service'
+import type { User } from '@/types/auth.types'
 import './LoginPage.css'
 const LoginThreeScene = lazy(() =>
   import('./LoginThreeScene').then((module) => ({ default: module.LoginThreeScene })),
@@ -63,8 +65,38 @@ function getLoginErrorMessage(error: unknown): string {
   return userMessage(error, DEFAULT_LOGIN_ERROR)
 }
 
+interface LoginLocationState {
+  from?: {
+    pathname?: string
+    search?: string
+    hash?: string
+  }
+}
+
+function resolvePostLoginTarget(state: unknown, user: User | null): string {
+  if (user?.mustChangePassword) return '/change-password'
+  const from = (state as LoginLocationState | null)?.from
+  const pathname = typeof from?.pathname === 'string' ? from.pathname : ''
+  if (
+    pathname &&
+    pathname.startsWith('/') &&
+    !pathname.startsWith('//') &&
+    pathname !== '/login' &&
+    pathname !== '/unauthorized' &&
+    user &&
+    !(pathname === '/change-password' && user.loginMethod === 'google') &&
+    isRouteAllowedForRole(user.role, pathname)
+  ) {
+    const search = typeof from?.search === 'string' ? from.search : ''
+    const hash = typeof from?.hash === 'string' ? from.hash : ''
+    return `${pathname}${search}${hash}`
+  }
+  return '/'
+}
+
 export function LoginPage() {
   const navigate = useNavigate()
+  const location = useLocation()
   const { loginWithPassword, loginWithGoogle, isAuthenticated, isLoading: isAuthLoading, user } =
     useAuth()
   const [isLoading, setIsLoading] = useState(false)
@@ -82,8 +114,8 @@ export function LoginPage() {
 
   useEffect(() => {
     if (isAuthLoading || !isAuthenticated || !user) return
-    navigate(user.mustChangePassword ? '/change-password' : '/', { replace: true })
-  }, [isAuthLoading, isAuthenticated, navigate, user])
+    navigate(resolvePostLoginTarget(location.state, user), { replace: true })
+  }, [isAuthLoading, isAuthenticated, location.state, navigate, user])
 
   // Intercept GSI_LOGGER warnings/errors to handle origin mismatch gracefully (with safeSerialize against circular structures)
   useEffect(() => {
@@ -149,7 +181,7 @@ export function LoginPage() {
         toast.info('Bạn cần đổi mật khẩu trước khi tiếp tục.')
         navigate('/change-password', { replace: true })
       } else {
-        navigate('/', { replace: true })
+        navigate(resolvePostLoginTarget(location.state, currentUser), { replace: true })
       }
     } catch (loginError: unknown) {
       toast.error(getLoginErrorMessage(loginError))
@@ -187,7 +219,7 @@ export function LoginPage() {
             toast.info('Bạn cần đổi mật khẩu trước khi tiếp tục.')
             navigate('/change-password', { replace: true })
           } else {
-            navigate('/', { replace: true })
+            navigate(resolvePostLoginTarget(location.state, currentUser), { replace: true })
           }
         })
         .catch((loginError: unknown) => {
@@ -239,6 +271,7 @@ export function LoginPage() {
           return
         }
         setGoogleConfigured(true)
+        setGoogleOriginError(false)
         setGoogleChallengeError(false)
         if (renewalId) clearTimeout(renewalId)
         renewalId = setTimeout(() => { void renderGoogleButton() }, Math.max(1, challenge.expiresIn - 15) * 1000)
@@ -255,7 +288,10 @@ export function LoginPage() {
         }, 1000)
       } catch {
         // Do not log credential/nonce or arbitrary SDK/server error payloads.
-        if (isMounted && !challengeRequest.signal.aborted) setGoogleChallengeError(true)
+        if (isMounted && !challengeRequest.signal.aborted) {
+          cleanupGsiContainer()
+          setGoogleChallengeError(true)
+        }
       } finally {
         preparing = false
       }
@@ -289,6 +325,7 @@ export function LoginPage() {
     const handleScriptError = () => {
       if (isMounted) {
         cleanupGsiContainer()
+        script.remove()
         setGoogleOriginError(true)
       }
     }
@@ -312,7 +349,7 @@ export function LoginPage() {
       script.removeEventListener('error', handleScriptError)
       cleanupGsiContainer()
     }
-  }, [loginWithGoogle, navigate, googleAttempt])
+  }, [loginWithGoogle, location.state, navigate, googleAttempt])
 
   return (
     <main className="login-page-shell h-dvh w-full overflow-hidden bg-[#0F2854] p-0.5">
@@ -405,8 +442,8 @@ export function LoginPage() {
             </div>
           </header>
 
-          <div className="login-form-region relative z-10 flex min-h-0 flex-1 items-center justify-center overflow-y-auto px-6 py-4 sm:px-8">
-            <div className="w-full max-w-[400px]">
+          <div className="login-form-region relative z-10 flex min-h-0 flex-1 items-start justify-center overflow-y-auto px-6 py-6 sm:px-8">
+            <div className="my-auto w-full max-w-[400px] py-2">
               <div className="login-form-intro mb-6 text-center">
                 <div className="login-logo relative mx-auto mb-4 flex h-[5.75rem] w-[5.75rem] items-center justify-center sm:h-[6.5rem] sm:w-[6.5rem]">
                   <img
@@ -532,6 +569,10 @@ export function LoginPage() {
                   </span>
                 </div>
 
+                <div
+                  ref={googleButtonRef}
+                  className="flex min-h-[44px] w-full max-w-full items-center justify-center overflow-hidden rounded-lg bg-white [color-scheme:light]"
+                />
                 {googleChallengeError ? (
                   <div role="alert" className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900">
                     <p>Không tạo được phiên đăng nhập Google. Vui lòng thử lại.</p>
@@ -550,13 +591,14 @@ export function LoginPage() {
                     <p className="mt-1 leading-relaxed">
                       Vui lòng sử dụng <strong>tài khoản nhà trường cấp</strong> (tên đăng nhập &amp; mật khẩu) ở biểu mẫu phía trên để đăng nhập.
                     </p>
+                    <button type="button" className="mt-2 rounded-lg border px-3 py-2 font-semibold" onClick={() => {
+                      if (!googleAuthManager.isLoaded()) {
+                        document.querySelector('script[data-google-identity]')?.remove()
+                      }
+                      setGoogleOriginError(false); setGoogleAttempt(value => value + 1)
+                    }}>Thử lại Google</button>
                   </div>
-                ) : (
-                  <div
-                    ref={googleButtonRef}
-                    className="flex min-h-[44px] w-full max-w-full items-center justify-center overflow-hidden rounded-lg bg-white [color-scheme:light]"
-                  />
-                )}
+                ) : null}
 
                 {isLoading && (
                   <p className="mt-2 text-center text-xs font-semibold text-[#1C4D8D]">

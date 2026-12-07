@@ -1,8 +1,10 @@
 import { QuestionDifficultyBadge } from './QuestionDifficultyBadge'
 import { useRef, useState, type ClipboardEvent } from 'react'
 import {
+  AlertCircle,
   ArrowLeft,
   ArrowRight,
+  BookOpen,
   Check,
   ChevronRight,
   FilePenLine,
@@ -66,6 +68,7 @@ export function PaperQuestionFields({
   onChange,
   onStep,
   onUploading,
+  onPickFromBank,
   onClear,
 }: {
   courseId?: string
@@ -76,6 +79,7 @@ export function PaperQuestionFields({
   busy: boolean
   onChange: (question: PaperQuestionDraft) => void
   onStep: (step: 1 | 2) => void
+  onPickFromBank?: () => void
   onClear?: () => void
   onUploading: (uploading: boolean) => void
 }) {
@@ -168,7 +172,35 @@ export function PaperQuestionFields({
   useDocumentImagePaste(canEditImage && slot.step === 1 && !busy, pasteScopeRef, (file) => {
     void upload(file)
   })
-  const total = q.rubric.criteria.reduce((sum, c) => sum + c.maxScore, 0)
+  const total = q.rubric.criteria.reduce((sum, c) => sum + (Number.isFinite(c.maxScore) ? c.maxScore : 0), 0)
+  const isRubricExact = Math.abs(total - 10) < 0.001
+  const allCriteriaScoresValid = q.rubric.criteria.every(
+    (c) => Number.isFinite(c.maxScore) && c.maxScore >= 0.01 && c.maxScore <= 10,
+  )
+  const isRubricHealthy = isRubricExact && allCriteriaScoresValid
+  const rubricDiff = Number((total - 10).toFixed(2))
+  const rubricDeltaLabel =
+    rubricDiff > 0
+      ? `Dư ${rubricDiff.toFixed(2)} đ`
+      : `Thiếu ${Math.abs(rubricDiff).toFixed(2)} đ`
+  const distributePaperRubricEvenly = () => {
+    if (readOnly || q.rubric.criteria.length === 0) return
+    const baseCents = Math.floor(1000 / q.rubric.criteria.length)
+    const remainder = 1000 % q.rubric.criteria.length
+    update({
+      rubric: {
+        ...q.rubric,
+        criteria: q.rubric.criteria.map((c, idx) => {
+          const score = (baseCents + (idx < remainder ? 1 : 0)) / 100
+          return {
+            ...c,
+            maxScore: score,
+            weight: roundWeight(score),
+          }
+        }),
+      },
+    })
+  }
   return (
     <div className="min-w-0 space-y-3">
       <div className="flex flex-wrap items-center gap-2">
@@ -235,15 +267,30 @@ export function PaperQuestionFields({
               ? 'Nguồn AI · Cần rà soát'
               : 'Soạn thủ công'}
         </span>
-        {onClear && (
-          <button
-            type="button"
-            onClick={onClear}
-            disabled={busy}
-            className="ml-auto inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-xl border border-rose-500 bg-[#fff1f2] px-3 text-xs font-bold text-[#b8344b] transition-colors hover:border-[#b8344b] hover:bg-[#ffe4e8] focus-visible:outline-2 focus-visible:outline-[#b8344b] disabled:opacity-45"
-          >
-            <Trash2 className="size-3.5" aria-hidden="true" /> Xóa
-          </button>
+        {(onPickFromBank || onClear) && (
+          <div className="ml-auto flex flex-wrap items-center gap-2">
+            {onPickFromBank && (
+              <button
+                type="button"
+                onClick={onPickFromBank}
+                disabled={busy}
+                className="inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-xl border border-[#4988C4] bg-[#F4FBFD] px-3 text-xs font-bold text-[#1C4D8D] transition-colors hover:border-[#1C4D8D] hover:bg-[#E7F3FB] focus-visible:outline-2 focus-visible:outline-[#1C4D8D] disabled:opacity-45"
+              >
+                <BookOpen className="size-3.5" aria-hidden="true" />
+                {onClear ? 'Đổi từ kho' : 'Chọn từ kho'}
+              </button>
+            )}
+            {onClear && (
+              <button
+                type="button"
+                onClick={onClear}
+                disabled={busy}
+                className="inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-xl border border-rose-500 bg-[#fff1f2] px-3 text-xs font-bold text-[#b8344b] transition-colors hover:border-[#b8344b] hover:bg-[#ffe4e8] focus-visible:outline-2 focus-visible:outline-[#b8344b] disabled:opacity-45"
+              >
+                <Trash2 className="size-3.5" aria-hidden="true" /> Xóa
+              </button>
+            )}
+          </div>
         )}
       </div>
       <TwoStepProgress
@@ -359,11 +406,11 @@ export function PaperQuestionFields({
               </label>
               <TextareaField
                 label="Nội dung câu hỏi"
-                className="[field-sizing:content] min-h-[calc(2lh+1.25rem+2px)]"
+                className="[field-sizing:content] min-h-28"
                 onBlur={() => touch('content')}
                 value={q.content}
                 readOnly={readOnly}
-                rows={2}
+                rows={4}
                 placeholder="Viết đầy đủ yêu cầu mà sinh viên cần trình bày..."
                 onChange={(e) => update({ content: e.target.value })}
                 error={errors.content}
@@ -467,7 +514,7 @@ export function PaperQuestionFields({
                 <QuestionSubItemsEditor
                   items={q.items ?? []}
                   minItems={slotMinItems}
-                  maxItems={Math.max(slotMinItems, slotMaxItems || 20)}
+                  maxItems={slotMaxItems}
                   slotMaxPoints={slot.maxPoints ?? null}
                   readOnly={readOnly}
                   disabled={busy}
@@ -566,7 +613,7 @@ export function PaperQuestionFields({
                   </span>
                 </span>
                 <textarea
-                  rows={2}
+                  rows={4}
                   value={q.sampleAnswer}
                   readOnly={readOnly}
                   onChange={(e) => update({ sampleAnswer: e.target.value })}
@@ -575,7 +622,7 @@ export function PaperQuestionFields({
                   aria-label="Đáp án mẫu"
                   aria-invalid={Boolean(errors.sampleAnswer)}
                   className={cn(
-                    'mt-1.5 [field-sizing:content] min-h-[calc(2lh+1.25rem+2px)] w-full max-w-full min-w-0 resize-y rounded-xl border border-[#4988C4] bg-white px-3 py-2.5 text-sm leading-relaxed text-[#0F2854] placeholder:text-[#27476E] transition outline-none focus:border-[#4988C4] focus:ring-2 focus:ring-[#4988C4]/30',
+                    'mt-1.5 [field-sizing:content] min-h-28 w-full max-w-full min-w-0 resize-y rounded-xl border border-[#4988C4] bg-white px-3 py-2.5 text-sm leading-relaxed text-[#0F2854] placeholder:text-[#27476E] transition outline-none focus:border-[#4988C4] focus:ring-2 focus:ring-[#4988C4]/30',
                     errors.sampleAnswer && fieldInvalidClass,
                   )}
                 />
@@ -644,7 +691,7 @@ export function PaperQuestionFields({
             <section
               className={cn(
                 'mb-2! min-w-0 space-y-3 rounded-2xl border-2 bg-white p-3 sm:p-4',
-                Math.abs(total - 10) < 0.001 ? 'border-[#8bd6bd]' : 'border-[#e46a74]',
+                isRubricHealthy ? 'border-[#8bd6bd]' : 'border-[#c2415b]',
                 ds.panelShadow,
               )}
             >
@@ -654,23 +701,35 @@ export function PaperQuestionFields({
                     Tiêu chí chấm điểm
                   </h4>
                   <p className="mt-0.5 text-xs text-[#1E3A5F]">
-                    Tối thiểu hai tiêu chí, tổng điểm bằng chính xác 10.0.
+                    Tối thiểu hai tiêu chí, tổng điểm bằng chính xác 10.00.
                   </p>
                 </div>
-                <div className="flex shrink-0 items-center gap-2 whitespace-nowrap">
+                <div className="flex shrink-0 flex-wrap items-center gap-2 whitespace-nowrap">
                   <span
                     className={cn(
-                      'inline-flex items-center gap-1 rounded-full border border-current/25 px-2.5 py-1 text-xs font-bold tabular-nums',
-                      Math.abs(total - 10) < 0.001
-                        ? 'bg-[#eaf9f4] text-[#14765c]'
-                        : 'bg-[#fff0f1] text-[#ae3945]',
+                      'inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-bold tabular-nums',
+                      isRubricHealthy
+                        ? 'border-[#8bd6bd] bg-[#eaf9f4] text-[#14765c]'
+                        : 'border-[#c2415b] bg-[#fff0f1] text-[#9f1239]',
                     )}
                   >
-                    {Math.abs(total - 10) < 0.001 && (
+                    {isRubricHealthy ? (
                       <Check className="size-3" aria-hidden="true" />
+                    ) : (
+                      <AlertCircle className="size-3" aria-hidden="true" />
                     )}
-                    {total.toFixed(1)} / 10 điểm
+                    {total.toFixed(2)} / 10.00 điểm
+                    {!isRubricExact && ` · ${rubricDeltaLabel}`}
                   </span>
+                  {!readOnly && !isRubricHealthy && q.rubric.criteria.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={distributePaperRubricEvenly}
+                      className="inline-flex min-h-9 items-center justify-center rounded-xl border border-[#c2415b] bg-[#fff1f3] px-3 text-xs font-bold text-[#9f1239] transition-colors hover:bg-[#fdecec]"
+                    >
+                      Chia đều 10.00 đ
+                    </button>
+                  )}
                   {!readOnly && (
                     <button
                       type="button"
@@ -700,6 +759,27 @@ export function PaperQuestionFields({
                   )}
                 </div>
               </div>
+              {!isRubricHealthy && (
+                <div className="flex items-start gap-2 rounded-xl border border-[#c2415b] bg-[#fff1f3] px-3.5 py-2.5 text-xs font-semibold text-[#9f1239]">
+                  <AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+                  <span>
+                    {!isRubricExact ? (
+                      <>
+                        Tổng điểm các tiêu chí đang lệch (<strong>{rubricDeltaLabel}</strong>). Các ô{' '}
+                        <strong>Điểm</strong> đã được đánh dấu đỏ để bạn chỉnh về đúng{' '}
+                        <strong>10.00</strong>
+                        {!readOnly ? ' hoặc bấm Chia đều 10.00 đ.' : '.'}
+                      </>
+                    ) : (
+                      <>
+                        Có tiêu chí đang có điểm không hợp lệ (cần từ 0.01 đến 10.00). Hãy chỉnh ô{' '}
+                        <strong>Điểm</strong> được đánh dấu đỏ
+                        {!readOnly ? ' hoặc bấm Chia đều 10.00 đ.' : '.'}
+                      </>
+                    )}
+                  </span>
+                </div>
+              )}
               <div className="grid min-w-0 gap-3 sm:grid-cols-2">
                 <label className="block min-w-0">
                   <span className={fieldLabelClass(Boolean(errors.rubricName))}>Tên rubric</span>
@@ -728,18 +808,37 @@ export function PaperQuestionFields({
                   />
                 </label>
               </div>
-              {q.rubric.criteria.map((c, i) => (
+              {q.rubric.criteria.map((c, i) => {
+                const scoreHighlighted =
+                  Boolean(errors[`criterion-${i}-score`]) ||
+                  !Number.isFinite(c.maxScore) ||
+                  c.maxScore < 0.01 ||
+                  c.maxScore > 10 ||
+                  !isRubricExact
+                return (
                 <div key={i} className="relative min-w-0">
                   <details
                     open={
-                      errors[`criterion-${i}-name`] || errors[`criterion-${i}-score`]
+                      errors[`criterion-${i}-name`] || scoreHighlighted
                         ? true
                         : undefined
                     }
-                    className="min-w-0 rounded-2xl border border-[#9EB7D2] bg-white p-3.5"
+                    className={cn(
+                      'min-w-0 rounded-2xl border bg-white p-3.5',
+                      scoreHighlighted ? 'border-[#e58fa1] bg-[#fffafa]' : 'border-[#9EB7D2]',
+                    )}
                   >
                     <summary className="cursor-pointer rounded-lg py-1 pr-10 text-sm font-semibold wrap-anywhere text-[#0F2854]">
-                      {c.criterionName || `Tiêu chí ${i + 1}`} · {c.maxScore} điểm
+                      {c.criterionName || `Tiêu chí ${i + 1}`} ·{' '}
+                      <span
+                        className={cn(
+                          'tabular-nums',
+                          scoreHighlighted &&
+                            'rounded border border-[#c2415b] bg-[#fff1f3] px-1.5 py-0.5 font-extrabold text-[#9f1239]',
+                        )}
+                      >
+                        {Number.isFinite(c.maxScore) ? c.maxScore : '—'} điểm
+                      </span>
                     </summary>
                     <div className="grid min-w-0 gap-3 sm:grid-cols-[minmax(0,1fr)_100px]">
                       <label className="block min-w-0">
@@ -771,19 +870,21 @@ export function PaperQuestionFields({
                         <FieldError message={errors[`criterion-${i}-name`]} />
                       </label>
                       <label className="block min-w-0">
-                        <span className={fieldLabelClass(Boolean(errors[`criterion-${i}-score`]))}>
+                        <span className={fieldLabelClass(scoreHighlighted)}>
                           Điểm
                         </span>
                         <input
                           type="number"
-                          min={0.1}
+                          min={0.01}
                           max={10}
                           step={0.01}
                           className={cn(
-                            'mt-1 min-h-10 w-full max-w-full min-w-0 rounded-xl border border-[#4988C4] bg-white px-2 text-center font-mono text-sm font-black outline-none focus:border-[#4988C4] focus:ring-2 focus:ring-[#4988C4]/30',
-                            errors[`criterion-${i}-score`] && fieldInvalidClass,
+                            'mt-1 min-h-10 w-full max-w-full min-w-0 rounded-xl border px-2 text-center font-mono text-sm font-black outline-none',
+                            scoreHighlighted
+                              ? 'border-[#c2415b] bg-[#fff1f3] text-[#9f1239] ring-2 ring-[#f3bdc9] focus:border-[#be123c]'
+                              : 'border-[#4988C4] bg-white focus:border-[#4988C4] focus:ring-2 focus:ring-[#4988C4]/30',
                           )}
-                          aria-invalid={Boolean(errors[`criterion-${i}-score`])}
+                          aria-invalid={scoreHighlighted}
                           onBlur={() => {
                             touch(`criterion-${i}-score`)
                             touch('rubricTotal')
@@ -853,7 +954,8 @@ export function PaperQuestionFields({
                     )}
                   </div>
                 </div>
-              ))}
+                )
+              })}
               <FieldError message={errors.criteria} />
               <FieldError message={errors.rubricTotal} />
             </section>

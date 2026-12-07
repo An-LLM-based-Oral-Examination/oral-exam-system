@@ -2,7 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } fro
 import {
   AlertCircle,
   AlertTriangle,
+  ArrowDownRight,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Clock3,
   Copy,
   Eye,
@@ -93,6 +96,13 @@ interface EditableSection {
   slots: EditableSlot[]
 }
 
+interface BlueprintValidationIssue {
+  message: string
+  sectionId?: string
+  slotId?: string
+  fieldId?: string
+}
+
 const BLOOM_LEVELS: BloomLevel[] = [
   'Remember',
   'Understand',
@@ -157,7 +167,7 @@ function createEmptySection(
     durationMinutes: '10',
     hasStrictSlotTimers: false,
     allowSlotCarryOver: false,
-    slots: [createEmptySlot(defaultQuestionTypeId, orderIndex === 1 ? 5 : 2.5, archetype)],
+    slots: [createEmptySlot(defaultQuestionTypeId, orderIndex === 1 ? 10 : 2.5, archetype)],
   }
 }
 
@@ -209,7 +219,7 @@ function mapBlueprintToSections(
         description: sec.description ?? '',
         durationMinutes: String(sec.durationMinutes),
         hasStrictSlotTimers,
-        allowSlotCarryOver: hasStrictSlotTimers && Boolean(sec.allowSlotCarryOver),
+        allowSlotCarryOver: hasStrictSlotTimers && sec.slots.length > 1 && Boolean(sec.allowSlotCarryOver),
         slots: [...sec.slots]
           .sort((a, b) => a.slotOrderInSection - b.slotOrderInSection)
           .map((slot) => {
@@ -302,12 +312,16 @@ export function OfficialBlueprintEditorPanel({
   const [name, setName] = useState(`Khung đề thi vấn đáp chính thức ${courseCode}`)
   const [requiredSetCount, setRequiredSetCount] = useState('10')
   const [sections, setSections] = useState<EditableSection[]>([])
+  const [hasEditedPoints, setHasEditedPoints] = useState(false)
   const [showPercent, setShowPercent] = useState(false)
   const [percentDrafts, setPercentDrafts] = useState<Record<string, string>>({})
   const [validationError, setValidationError] = useState('')
+  const [validationIssue, setValidationIssue] = useState<BlueprintValidationIssue | null>(null)
+  const [collapsedSectionIds, setCollapsedSectionIds] = useState<Record<string, boolean>>({})
   const [saveNotice, setSaveNotice] = useState('')
   const [saving, setSaving] = useState(false)
   const savePendingRef = useRef(false)
+  const sectionNodeRefs = useRef<Record<string, HTMLDivElement | null>>({})
 
   const [historyOpen, setHistoryOpen] = useState(false)
   const [previewVersion, setPreviewVersion] = useState<OfficialBlueprintDto | null>(null)
@@ -355,6 +369,10 @@ export function OfficialBlueprintEditorPanel({
         setVersions(versionList)
         setActiveBlueprint(bpRes.hasBlueprint ? bpRes.blueprint : null)
         setPercentDrafts({})
+        setHasEditedPoints(false)
+        setCollapsedSectionIds({})
+        setValidationError('')
+        setValidationIssue(null)
 
         if (bpRes.hasBlueprint && bpRes.blueprint) {
           const qtLookup = new Map(qtList.map((item) => [item.id, item]))
@@ -374,18 +392,7 @@ export function OfficialBlueprintEditorPanel({
               durationMinutes: '10',
               hasStrictSlotTimers: false,
               allowSlotCarryOver: false,
-              slots: [
-                {
-                  ...createEmptySlot(defaultQt, 5, defaultArch),
-                  difficulty: 'easy',
-                  bloomLevel: 'Understand',
-                },
-                {
-                  ...createEmptySlot(defaultQt, 5, defaultArch),
-                  difficulty: 'medium',
-                  bloomLevel: 'Apply',
-                },
-              ],
+              slots: [{ ...createEmptySlot(defaultQt, 10, defaultArch) }],
             },
           ])
         }
@@ -472,11 +479,14 @@ export function OfficialBlueprintEditorPanel({
       }
     }
     const roundedPoints = totalCents / 100
+    const pointsDiffCents = totalCents - 1000
     const isPointsExact = totalQuestions > 0 && allSlotsPositive && totalCents === 1000
     const isQuestionsValid = totalQuestions >= 1 && totalQuestions <= 20
     const isDurationValid = totalDuration >= 1 && totalDuration <= 180
     return {
       totalPoints: roundedPoints,
+      totalCents,
+      pointsDiffCents,
       isPointsExact,
       totalQuestions,
       totalDuration,
@@ -485,8 +495,143 @@ export function OfficialBlueprintEditorPanel({
     }
   }, [sections])
 
-  function updateSection(secId: string, updater: (section: EditableSection) => EditableSection) {
+  const hasPointsMismatch = !summary.isPointsExact
+  const pointsDeltaAbs = Math.abs(summary.pointsDiffCents) / 100
+  const pointsDeltaText =
+    summary.pointsDiffCents > 0
+      ? showPercent
+        ? `Dư ${(pointsDeltaAbs * 10).toFixed(1)}%`
+        : `Dư ${pointsDeltaAbs.toFixed(2)} đ`
+      : showPercent
+        ? `Thiếu ${(pointsDeltaAbs * 10).toFixed(1)}%`
+        : `Thiếu ${pointsDeltaAbs.toFixed(2)} đ`
+
+  function distributePointsEvenly() {
+    if (sections.reduce((acc, sec) => acc + sec.slots.length, 0) <= 0) return
+    clearValidation()
+    setSaveNotice('')
+    setPercentDrafts({})
+    setHasEditedPoints(true)
+    setSections((current) => {
+      const totalSlots = current.reduce((acc, sec) => acc + sec.slots.length, 0)
+      if (totalSlots <= 0) return current
+      const baseCents = Math.floor(1000 / totalSlots)
+      const remainder = 1000 % totalSlots
+      let cursor = 0
+      return current.map((sec) => ({
+        ...sec,
+        slots: sec.slots.map((slot) => {
+          const cents = baseCents + (cursor < remainder ? 1 : 0)
+          cursor += 1
+          return { ...slot, maxPoints: (cents / 100).toFixed(2) }
+        }),
+      }))
+    })
+    toast.success('Đã chia đều trọng số điểm toàn Khung đề về đúng 10.00 điểm.')
+  }
+
+  function focusFirstPointField() {
+    const invalidSlot = sections
+      .flatMap((sec) => sec.slots.map((slot) => ({ sec, slot })))
+      .find(({ slot }) => {
+        const parsed = Number(slot.maxPoints)
+        const cents = Number.isFinite(parsed) ? Math.round(parsed * 100) : NaN
+        return !Number.isFinite(cents) || cents <= 0 || cents > 1000
+      })
+    const targetSec = invalidSlot?.sec ?? sections[0]
+    const targetSlot = invalidSlot?.slot ?? targetSec?.slots[0]
+    if (!targetSec || !targetSlot) return
+    focusIssueTarget({
+      message: '',
+      sectionId: targetSec.localId,
+      slotId: targetSlot.localId,
+      fieldId: `slot-pts-${targetSlot.localId}`,
+    })
+  }
+
+  function clearValidation() {
     setValidationError('')
+    setValidationIssue(null)
+  }
+
+  function focusIssueTarget(issue: BlueprintValidationIssue) {
+    if (issue.sectionId) {
+      setCollapsedSectionIds((prev) =>
+        prev[issue.sectionId!] ? { ...prev, [issue.sectionId!]: false } : prev,
+      )
+    }
+    window.setTimeout(() => {
+      const targetEl =
+        (issue.fieldId ? document.getElementById(issue.fieldId) : null) ??
+        (issue.sectionId ? sectionNodeRefs.current[issue.sectionId] : null)
+      if (!targetEl) return
+      if (typeof targetEl.scrollIntoView === 'function') {
+        targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      }
+      if (
+        targetEl instanceof HTMLInputElement ||
+        targetEl instanceof HTMLSelectElement ||
+        targetEl instanceof HTMLTextAreaElement ||
+        targetEl instanceof HTMLButtonElement
+      ) {
+        targetEl.focus({ preventScroll: true })
+      }
+    }, 40)
+  }
+
+  function reportValidationIssue(issue: BlueprintValidationIssue) {
+    const cleanMessage = issue.message.replace(/\s*\(Slot\)/gi, '')
+    const normalizedIssue: BlueprintValidationIssue = { ...issue, message: cleanMessage }
+    setValidationError(cleanMessage)
+    setValidationIssue(normalizedIssue)
+    focusIssueTarget(normalizedIssue)
+  }
+
+  function toggleSectionExpanded(secId: string) {
+    setCollapsedSectionIds((prev) => ({ ...prev, [secId]: !prev[secId] }))
+  }
+
+  function setAllSectionsCollapsed(collapsed: boolean) {
+    if (!collapsed) {
+      setCollapsedSectionIds({})
+      return
+    }
+    const next: Record<string, boolean> = {}
+    for (const sec of sections) {
+      next[sec.localId] = true
+    }
+    setCollapsedSectionIds(next)
+  }
+
+  function jumpToSection(secId: string) {
+    setCollapsedSectionIds((prev) => (prev[secId] ? { ...prev, [secId]: false } : prev))
+    window.setTimeout(() => {
+      const el = sectionNodeRefs.current[secId]
+      if (el && typeof el.scrollIntoView === 'function') {
+        el.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      }
+    }, 30)
+  }
+
+  function rebalanceNewDraftPoints(nextSections: EditableSection[]): EditableSection[] {
+    if (activeBlueprint || hasEditedPoints) return nextSections
+    const totalSlots = nextSections.reduce((acc, sec) => acc + sec.slots.length, 0)
+    if (totalSlots <= 0) return nextSections
+    const baseCents = Math.floor(1000 / totalSlots)
+    const remainder = 1000 % totalSlots
+    let cursor = 0
+    return nextSections.map((sec) => ({
+      ...sec,
+      slots: sec.slots.map((slot) => {
+        const cents = baseCents + (cursor < remainder ? 1 : 0)
+        cursor += 1
+        return { ...slot, maxPoints: (cents / 100).toFixed(2) }
+      }),
+    }))
+  }
+
+  function updateSection(secId: string, updater: (section: EditableSection) => EditableSection) {
+    clearValidation()
     setSaveNotice('')
     setSections((current) =>
       pruneInvalidContextSources(
@@ -497,60 +642,94 @@ export function OfficialBlueprintEditorPanel({
 
   function addSection() {
     if (summary.totalQuestions >= 20) return
-    setValidationError('')
+    clearValidation()
     setSaveNotice('')
     const defaultQt = questionTypes[0]?.id ?? ''
     const defaultArch = normalizeQuestionArchetype(questionTypes[0]?.archetypeCode)
-    setSections((current) => [
-      ...current,
-      createEmptySection(current.length + 1, defaultQt, defaultArch),
-    ])
+    const remainingCents = 1000 - summary.totalCents
+    const suggestedPoints =
+      remainingCents >= 1 && remainingCents <= 1000 ? remainingCents / 100 : 2.5
+    const created = createEmptySection(sections.length + 1, defaultQt, defaultArch)
+    created.slots[0].maxPoints = suggestedPoints.toFixed(2)
+    setSections((current) => {
+      const currentSlots = current.reduce((acc, sec) => acc + sec.slots.length, 0)
+      if (currentSlots >= 20) return current
+      return rebalanceNewDraftPoints([...current, created])
+    })
+    setCollapsedSectionIds((prev) => ({ ...prev, [created.localId]: false }))
+    window.setTimeout(() => {
+      const el = sectionNodeRefs.current[created.localId]
+      if (el && typeof el.scrollIntoView === 'function') {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      }
+    }, 50)
   }
 
   function removeSection(secId: string) {
-    setValidationError('')
+    clearValidation()
     setSaveNotice('')
     setSections((current) =>
       current.length <= 1
         ? current
-        : pruneInvalidContextSources(current.filter((sec) => sec.localId !== secId)),
+        : rebalanceNewDraftPoints(
+            pruneInvalidContextSources(current.filter((sec) => sec.localId !== secId)),
+          ),
     )
   }
 
   function addSlot(secId: string) {
     if (summary.totalQuestions >= 20) return
-    setValidationError('')
+    clearValidation()
     setSaveNotice('')
     const defaultQt = questionTypes[0]?.id ?? ''
     const defaultArch = normalizeQuestionArchetype(questionTypes[0]?.archetypeCode)
-    updateSection(secId, (sec) => {
-      const newSlot = createEmptySlot(defaultQt, 2, defaultArch)
-      if (sec.hasStrictSlotTimers) {
-        newSlot.durationSeconds = '60'
-      }
-      return {
-        ...sec,
-        slots: [...sec.slots, newSlot],
-      }
+    const remainingCents = 1000 - summary.totalCents
+    const suggestedPoints =
+      remainingCents >= 1 && remainingCents <= 1000 ? remainingCents / 100 : 2.0
+    setSections((current) => {
+      const currentSlots = current.reduce((acc, sec) => acc + sec.slots.length, 0)
+      if (currentSlots >= 20) return current
+      return rebalanceNewDraftPoints(
+        current.map((sec) => {
+          if (sec.localId !== secId) return sec
+          const newSlot = createEmptySlot(defaultQt, suggestedPoints, defaultArch)
+          if (sec.hasStrictSlotTimers) {
+            const budgetSec = (Number(sec.durationMinutes) || 10) * 60
+            const usedSec = sec.slots.reduce((acc, s) => acc + (Number(s.durationSeconds) || 0), 0)
+            newSlot.durationSeconds = String(Math.max(15, budgetSec - usedSec))
+          }
+          return { ...sec, slots: [...sec.slots, newSlot] }
+        }),
+      )
     })
   }
 
   function duplicateSlot(secId: string, slotId: string) {
     if (summary.totalQuestions >= 20) return
-    setValidationError('')
+    clearValidation()
     setSaveNotice('')
-    updateSection(secId, (sec) => {
-      const idx = sec.slots.findIndex((s) => s.localId === slotId)
-      if (idx < 0) return sec
-      const clone: EditableSlot = { ...sec.slots[idx], localId: makeId('slot') }
-      const nextSlots = [...sec.slots]
-      nextSlots.splice(idx + 1, 0, clone)
-      return { ...sec, slots: nextSlots }
+    setSections((current) => {
+      const currentSlots = current.reduce((acc, sec) => acc + sec.slots.length, 0)
+      if (currentSlots >= 20) return current
+      return rebalanceNewDraftPoints(
+        current.map((sec) => {
+          if (sec.localId !== secId) return sec
+          const idx = sec.slots.findIndex((s) => s.localId === slotId)
+          if (idx < 0) return sec
+          const source = sec.slots[idx]
+          const cloned: EditableSlot = {
+            ...source,
+            localId: makeId('slot'),
+          }
+          const nextSlots = [...sec.slots.slice(0, idx + 1), cloned, ...sec.slots.slice(idx + 1)]
+          return { ...sec, slots: nextSlots }
+        }),
+      )
     })
   }
 
   function removeSlot(secId: string, slotId: string) {
-    setValidationError('')
+    clearValidation()
     setSaveNotice('')
     setPercentDrafts((prev) => {
       if (!(slotId in prev)) return prev
@@ -558,10 +737,21 @@ export function OfficialBlueprintEditorPanel({
       delete next[slotId]
       return next
     })
-    updateSection(secId, (sec) => ({
-      ...sec,
-      slots: sec.slots.length <= 1 ? sec.slots : sec.slots.filter((s) => s.localId !== slotId),
-    }))
+    setSections((current) =>
+      rebalanceNewDraftPoints(
+        pruneInvalidContextSources(
+          current.map((sec) => {
+            if (sec.localId !== secId || sec.slots.length <= 1) return sec
+            const nextSlots = sec.slots.filter((s) => s.localId !== slotId)
+            return {
+              ...sec,
+              allowSlotCarryOver: sec.hasStrictSlotTimers && nextSlots.length > 1 && sec.allowSlotCarryOver,
+              slots: nextSlots,
+            }
+          }),
+        ),
+      ),
+    )
   }
 
   function toggleSectionStrictTimers(secId: string, enabled: boolean) {
@@ -594,7 +784,7 @@ export function OfficialBlueprintEditorPanel({
     key: K,
     value: EditableSlot[K],
   ) {
-    setValidationError('')
+    clearValidation()
     setSaveNotice('')
     updateSection(secId, (sec) => ({
       ...sec,
@@ -661,16 +851,22 @@ export function OfficialBlueprintEditorPanel({
 
     const trimmedName = name.trim()
     if (!trimmedName || trimmedName.length > 200) {
-      setValidationError('Vui lòng nhập tên Khung đề thi thật (tối đa 200 ký tự).')
+      reportValidationIssue({
+        message: 'Vui lòng nhập tên Khung đề thi thật (tối đa 200 ký tự).',
+        fieldId: 'bp-name',
+      })
       return
     }
     const parsedRequiredSets = Number(requiredSetCount)
     if (!Number.isInteger(parsedRequiredSets) || parsedRequiredSets < 1 || parsedRequiredSets > 20) {
-      setValidationError('Số bộ đề mục tiêu phải là số nguyên từ 1 đến 20.')
+      reportValidationIssue({
+        message: 'Số bộ đề mục tiêu phải là số nguyên từ 1 đến 20.',
+        fieldId: 'bp-required-sets',
+      })
       return
     }
     if (sections.length === 0) {
-      setValidationError('Khung đề phải có ít nhất 1 Phần.')
+      reportValidationIssue({ message: 'Khung đề phải có ít nhất 1 Phần.' })
       return
     }
 
@@ -689,23 +885,38 @@ export function OfficialBlueprintEditorPanel({
       const secDesc = sec.description.trim()
       const secDur = Number(sec.durationMinutes)
       if (!secTitle || secTitle.length > 150) {
-        setValidationError(`Phần ${sIdx + 1}: Vui lòng nhập tiêu đề Phần (tối đa 150 ký tự).`)
+        reportValidationIssue({
+          message: `Phần ${sIdx + 1}: Vui lòng nhập tiêu đề Phần (tối đa 150 ký tự).`,
+          sectionId: sec.localId,
+          fieldId: `sec-title-${sec.localId}`,
+        })
         return
       }
       if (secDesc.length > 1000) {
-        setValidationError(`Phần ${sIdx + 1}: Mô tả Phần tối đa 1000 ký tự.`)
+        reportValidationIssue({
+          message: `Phần ${sIdx + 1}: Mô tả Phần tối đa 1000 ký tự.`,
+          sectionId: sec.localId,
+          fieldId: `sec-desc-${sec.localId}`,
+        })
         return
       }
       if (!Number.isInteger(secDur) || secDur < 1 || secDur > 180) {
-        setValidationError(`Phần ${sIdx + 1}: Thời lượng phải là số nguyên từ 1 đến 180 phút.`)
+        reportValidationIssue({
+          message: `Phần ${sIdx + 1}: Thời lượng phải là số nguyên từ 1 đến 180 phút.`,
+          sectionId: sec.localId,
+          fieldId: `sec-duration-${sec.localId}`,
+        })
         return
       }
       if (sec.slots.length === 0) {
-        setValidationError(`Phần ${sIdx + 1}: Phải có ít nhất 1 câu hỏi.`)
+        reportValidationIssue({
+          message: `Phần ${sIdx + 1}: Phải có ít nhất 1 câu hỏi.`,
+          sectionId: sec.localId,
+        })
         return
       }
       const hasStrictSlotTimers = Boolean(sec.hasStrictSlotTimers)
-      const allowSlotCarryOver = hasStrictSlotTimers && Boolean(sec.allowSlotCarryOver)
+      const allowSlotCarryOver = hasStrictSlotTimers && sec.slots.length > 1 && Boolean(sec.allowSlotCarryOver)
       const sectionBudgetSeconds = secDur * 60
       let sectionSlotSecondsSum = 0
 
@@ -717,15 +928,21 @@ export function OfficialBlueprintEditorPanel({
         runningGlobalOrder += 1
         const slot = sec.slots[qIdx]
         if (!slot.questionTypeId || !activeQtIds.has(slot.questionTypeId)) {
-          setValidationError(
-            `Phần ${sIdx + 1} · Câu ${qIdx + 1}: Vui lòng chọn Loại câu hỏi đang hoạt động.`,
-          )
+          reportValidationIssue({
+            message: `Phần ${sIdx + 1} · Câu ${qIdx + 1}: Vui lòng chọn Loại câu hỏi đang hoạt động.`,
+            sectionId: sec.localId,
+            slotId: slot.localId,
+            fieldId: `slot-qt-${slot.localId}`,
+          })
           return
         }
         if (slot.cloId && !activeCloIds.has(slot.cloId)) {
-          setValidationError(
-            `Phần ${sIdx + 1} · Câu ${qIdx + 1}: CLO đã chọn không còn hoạt động.`,
-          )
+          reportValidationIssue({
+            message: `Phần ${sIdx + 1} · Câu ${qIdx + 1}: CLO đã chọn không còn hoạt động.`,
+            sectionId: sec.localId,
+            slotId: slot.localId,
+            fieldId: `slot-clo-${slot.localId}`,
+          })
           return
         }
         const qt = allQuestionTypesMap.get(slot.questionTypeId)
@@ -736,9 +953,12 @@ export function OfficialBlueprintEditorPanel({
         const ptsCents = Number.isFinite(rawPts) ? Math.round(rawPts * 100) : NaN
         const pts = ptsCents / 100
         if (!Number.isFinite(ptsCents) || ptsCents <= 0 || ptsCents > 1000) {
-          setValidationError(
-            `Phần ${sIdx + 1} · Câu ${qIdx + 1}: Trọng số điểm phải lớn hơn 0 và không vượt quá 10.00.`,
-          )
+          reportValidationIssue({
+            message: `Phần ${sIdx + 1} · Câu ${qIdx + 1}: Trọng số điểm phải lớn hơn 0 và không vượt quá 10.00.`,
+            sectionId: sec.localId,
+            slotId: slot.localId,
+            fieldId: `slot-pts-${slot.localId}`,
+          })
           return
         }
         sumPoints += ptsCents
@@ -751,9 +971,12 @@ export function OfficialBlueprintEditorPanel({
             !Number.isInteger(parsedSlotDuration) ||
             parsedSlotDuration < 15
           ) {
-            setValidationError(
-              `Phần ${sIdx + 1} · Câu ${qIdx + 1}: Phần thi đang bật đồng hồ cứng theo vị trí nên thời lượng vị trí phải là số nguyên từ 15 giây trở lên.`,
-            )
+            reportValidationIssue({
+              message: `Phần ${sIdx + 1} · Câu ${qIdx + 1}: Phần thi đang bật đồng hồ cứng theo vị trí nên thời lượng vị trí phải là số nguyên từ 15 giây trở lên.`,
+              sectionId: sec.localId,
+              slotId: slot.localId,
+              fieldId: `slot-duration-${slot.localId}`,
+            })
             return
           }
           durationSeconds = parsedSlotDuration
@@ -764,9 +987,12 @@ export function OfficialBlueprintEditorPanel({
         if (slot.prepSeconds.trim() !== '') {
           const parsedPrep = Number(slot.prepSeconds.trim())
           if (!Number.isInteger(parsedPrep) || parsedPrep < 0 || parsedPrep > 600) {
-            setValidationError(
-              `Phần ${sIdx + 1} · Câu ${qIdx + 1}: Thời gian chuẩn bị đọc ngữ liệu phải là số nguyên từ 0 đến 600 giây.`,
-            )
+            reportValidationIssue({
+              message: `Phần ${sIdx + 1} · Câu ${qIdx + 1}: Thời gian chuẩn bị đọc ngữ liệu phải là số nguyên từ 0 đến 600 giây.`,
+              sectionId: sec.localId,
+              slotId: slot.localId,
+              fieldId: `slot-prep-${slot.localId}`,
+            })
             return
           }
           prepSeconds = parsedPrep
@@ -776,9 +1002,12 @@ export function OfficialBlueprintEditorPanel({
           ? meta.defaultGradingMode
           : slot.gradingMode
         if (!isGradingModeAllowed(archetype, effectiveGradingMode)) {
-          setValidationError(
-            `Phần ${sIdx + 1} · Câu ${qIdx + 1}: Cách chấm điểm không tương thích với kiểu bài "${meta.label}".`,
-          )
+          reportValidationIssue({
+            message: `Phần ${sIdx + 1} · Câu ${qIdx + 1}: Cách chấm điểm không tương thích với kiểu bài "${meta.label}".`,
+            sectionId: sec.localId,
+            slotId: slot.localId,
+            fieldId: `slot-grading-${slot.localId}`,
+          })
           return
         }
 
@@ -791,11 +1020,15 @@ export function OfficialBlueprintEditorPanel({
           parsedMaxSub < parsedMinSub ||
           parsedMaxSub > meta.maxSubItemsCeiling
         ) {
-          setValidationError(
-            meta.minSubItemsFloor >= 1
-              ? `Phần ${sIdx + 1} · Câu ${qIdx + 1}: Kiểu bài "${meta.label}" bắt buộc hành lang câu hỏi con từ ${meta.minSubItemsFloor} đến ${meta.maxSubItemsCeiling} (tối thiểu ≤ tối đa).`
-              : `Phần ${sIdx + 1} · Câu ${qIdx + 1}: Hành lang câu hỏi con phải là số nguyên từ 0 đến ${meta.maxSubItemsCeiling} (tối thiểu ≤ tối đa).`,
-          )
+          reportValidationIssue({
+            message:
+              meta.minSubItemsFloor >= 1
+                ? `Phần ${sIdx + 1} · Câu ${qIdx + 1}: Kiểu bài "${meta.label}" bắt buộc hành lang câu hỏi con từ ${meta.minSubItemsFloor} đến ${meta.maxSubItemsCeiling} (tối thiểu ≤ tối đa).`
+                : `Phần ${sIdx + 1} · Câu ${qIdx + 1}: Hành lang câu hỏi con phải là số nguyên từ 0 đến ${meta.maxSubItemsCeiling} (tối thiểu ≤ tối đa).`,
+            sectionId: sec.localId,
+            slotId: slot.localId,
+            fieldId: `slot-min-sub-${slot.localId}`,
+          })
           return
         }
 
@@ -803,9 +1036,12 @@ export function OfficialBlueprintEditorPanel({
         if (meta.supportsAudioStimulus && slot.useAudioStimulus) {
           const parsedAudio = Number(slot.maxAudioPlays.trim())
           if (!Number.isInteger(parsedAudio) || parsedAudio < 1 || parsedAudio > 5) {
-            setValidationError(
-              `Phần ${sIdx + 1} · Câu ${qIdx + 1}: Số lượt nghe tệp âm thanh tối đa phải là số nguyên từ 1 đến 5 lần.`,
-            )
+            reportValidationIssue({
+              message: `Phần ${sIdx + 1} · Câu ${qIdx + 1}: Số lượt nghe tệp âm thanh tối đa phải là số nguyên từ 1 đến 5 lần.`,
+              sectionId: sec.localId,
+              slotId: slot.localId,
+              fieldId: `slot-audio-plays-${slot.localId}`,
+            })
             return
           }
           maxAudioPlays = parsedAudio
@@ -814,9 +1050,12 @@ export function OfficialBlueprintEditorPanel({
         let contextSourceGlobalOrderIndex: number | null = null
         if (meta.requiresContextSource || effectiveGradingMode === 'CROSS_BLOCK_CHECK') {
           if (!slot.contextSourceLocalId) {
-            setValidationError(
-              `Phần ${sIdx + 1} · Câu ${qIdx + 1}: Kiểu bài "${meta.label}" bắt buộc chọn Vị trí nguồn đứng trước để đối chiếu.`,
-            )
+            reportValidationIssue({
+              message: `Phần ${sIdx + 1} · Câu ${qIdx + 1}: Kiểu bài "${meta.label}" bắt buộc chọn Vị trí nguồn đứng trước để đối chiếu.`,
+              sectionId: sec.localId,
+              slotId: slot.localId,
+              fieldId: `slot-source-${slot.localId}`,
+            })
             return
           }
           const resolvedGlobal = slotGlobalOrderMap.get(slot.contextSourceLocalId)
@@ -825,9 +1064,12 @@ export function OfficialBlueprintEditorPanel({
             resolvedGlobal < 1 ||
             resolvedGlobal >= runningGlobalOrder
           ) {
-            setValidationError(
-              `Phần ${sIdx + 1} · Câu ${qIdx + 1}: Vị trí nguồn đối chiếu phải đứng trước vị trí hiện tại (không được tự trỏ hoặc tạo vòng lặp).`,
-            )
+            reportValidationIssue({
+              message: `Phần ${sIdx + 1} · Câu ${qIdx + 1}: Vị trí nguồn đối chiếu phải đứng trước vị trí hiện tại (không được tự trỏ hoặc tạo vòng lặp).`,
+              sectionId: sec.localId,
+              slotId: slot.localId,
+              fieldId: `slot-source-${slot.localId}`,
+            })
             return
           }
           contextSourceGlobalOrderIndex = resolvedGlobal
@@ -840,9 +1082,12 @@ export function OfficialBlueprintEditorPanel({
         if (!meta.forbidsFollowUp && effectiveInputMode === 'VoiceWithTranscriptEdit') {
           const parsedBuf = Number(slot.transcriptBufferSeconds)
           if (!Number.isInteger(parsedBuf) || parsedBuf < 10 || parsedBuf > 300) {
-            setValidationError(
-              `Phần ${sIdx + 1} · Câu ${qIdx + 1}: Thời gian chỉnh sửa văn bản nhận diện phải từ 10 đến 300 giây.`,
-            )
+            reportValidationIssue({
+              message: `Phần ${sIdx + 1} · Câu ${qIdx + 1}: Thời gian chỉnh sửa văn bản nhận diện phải từ 10 đến 300 giây.`,
+              sectionId: sec.localId,
+              slotId: slot.localId,
+              fieldId: `slot-buffer-${slot.localId}`,
+            })
             return
           }
           bufferSeconds = parsedBuf
@@ -853,9 +1098,12 @@ export function OfficialBlueprintEditorPanel({
         if (effectiveHasFollowUp) {
           const parsedFollowUp = Number(slot.maxFollowUpQuestions)
           if (!Number.isInteger(parsedFollowUp) || parsedFollowUp < 1 || parsedFollowUp > 5) {
-            setValidationError(
-              `Phần ${sIdx + 1} · Câu ${qIdx + 1}: Số câu hỏi phụ tối đa phải từ 1 đến 5.`,
-            )
+            reportValidationIssue({
+              message: `Phần ${sIdx + 1} · Câu ${qIdx + 1}: Số câu hỏi phụ tối đa phải từ 1 đến 5.`,
+              sectionId: sec.localId,
+              slotId: slot.localId,
+              fieldId: `slot-fu-${slot.localId}`,
+            })
             return
           }
           maxFollowUp = parsedFollowUp
@@ -886,9 +1134,11 @@ export function OfficialBlueprintEditorPanel({
       }
 
       if (hasStrictSlotTimers && sectionSlotSecondsSum > sectionBudgetSeconds) {
-        setValidationError(
-          `Phần ${sIdx + 1}: Tổng thời lượng các vị trí (${sectionSlotSecondsSum} giây) vượt quá giới hạn thời lượng của Phần (${sectionBudgetSeconds} giây / ${secDur} phút).`,
-        )
+        reportValidationIssue({
+          message: `Phần ${sIdx + 1}: Tổng thời lượng các vị trí (${sectionSlotSecondsSum} giây) vượt quá giới hạn thời lượng của Phần (${sectionBudgetSeconds} giây / ${secDur} phút).`,
+          sectionId: sec.localId,
+          fieldId: `sec-duration-${sec.localId}`,
+        })
         return
       }
 
@@ -904,29 +1154,33 @@ export function OfficialBlueprintEditorPanel({
     }
 
     if (totalSlots < 1 || totalSlots > 20) {
-      setValidationError(
-        `Tổng số câu hỏi toàn Khung đề phải từ 1 đến 20 câu (hiện tại: ${totalSlots} câu).`,
-      )
+      reportValidationIssue({
+        message: `Tổng số câu hỏi toàn Khung đề phải từ 1 đến 20 câu (hiện tại: ${totalSlots} câu).`,
+      })
       return
     }
 
     if (totalDuration < 1 || totalDuration > 180) {
-      setValidationError(
-        `Tổng thời lượng tất cả các Phần phải từ 1 đến 180 phút (hiện tại: ${totalDuration} phút).`,
-      )
+      reportValidationIssue({
+        message: `Tổng thời lượng tất cả các Phần phải từ 1 đến 180 phút (hiện tại: ${totalDuration} phút).`,
+      })
       return
     }
 
     if (sumPoints !== 1000) {
-      setValidationError(
-        `Tổng trọng số điểm toàn Khung đề bắt buộc bằng đúng 10.00 điểm (hiện tại: ${(sumPoints / 100).toFixed(2)} điểm).`,
-      )
+      const firstSlot = sections[0]?.slots[0]
+      reportValidationIssue({
+        message: `Tổng trọng số điểm toàn Khung đề bắt buộc bằng đúng 10.00 điểm (hiện tại: ${(sumPoints / 100).toFixed(2)} điểm).`,
+        sectionId: sections[0]?.localId,
+        slotId: firstSlot?.localId,
+        fieldId: firstSlot ? `slot-pts-${firstSlot.localId}` : undefined,
+      })
       return
     }
 
     savePendingRef.current = true
     setSaving(true)
-    setValidationError('')
+    clearValidation()
     setSaveNotice('')
     try {
       const response = await officialBlueprintService.save(courseId, {
@@ -945,7 +1199,19 @@ export function OfficialBlueprintEditorPanel({
       onChanged?.()
     } catch (err) {
       if (isMountedRef.current) {
-        setValidationError(preparationError(err))
+        const rawErr = preparationError(err)
+        const matchedSection = sections.find((sec, index) => {
+          const title = sec.title.trim()
+          return (
+            (title && rawErr.includes(`"${title}"`)) ||
+            rawErr.includes(`Phần ${index + 1}`)
+          )
+        })
+        reportValidationIssue({
+          message: rawErr,
+          sectionId: matchedSection?.localId,
+          fieldId: matchedSection ? `sec-title-${matchedSection.localId}` : undefined,
+        })
       }
     } finally {
       savePendingRef.current = false
@@ -987,24 +1253,24 @@ export function OfficialBlueprintEditorPanel({
         icon={Layers}
         title="Khung đề thi thật"
         badge={activeBlueprint ? `Phiên bản v${activeBlueprint.version}` : 'Chưa cấu hình'}
-        hint="Thiết kế nhiều Phần thi và từng vị trí câu hỏi kèm trọng số (tổng = 10.00 điểm), chế độ trả lời và câu hỏi phụ cho kỳ thi chính thức."
+        hint="Trưởng Bộ môn thiết kế các Phần thi và các vị trí câu hỏi (Slot) bên trong (loại câu, độ khó, CLO, điểm, thời lượng). Giảng viên chỉ chọn câu từ Ngân hàng hoặc soạn mới lắp đúng vào từng vị trí."
         action={
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
             <button
               type="button"
-              className={ds.outlineButton}
+              className={cn(ds.outlineButton, 'whitespace-nowrap')}
               onClick={() => setHistoryOpen((open) => !open)}
             >
-              <History className="size-4" aria-hidden="true" />
+              <History className="size-4 shrink-0" aria-hidden="true" />
               Lịch sử phiên bản ({versions.length})
             </button>
             <button
               type="button"
-              className={ds.outlineButton}
+              className={cn(ds.outlineButton, 'whitespace-nowrap')}
               disabled={loading}
               onClick={() => void load()}
             >
-              <RefreshCw className={cn('size-4', loading && 'animate-spin')} aria-hidden="true" />
+              <RefreshCw className={cn('size-4 shrink-0', loading && 'animate-spin')} aria-hidden="true" />
               Làm mới
             </button>
           </div>
@@ -1112,7 +1378,7 @@ export function OfficialBlueprintEditorPanel({
             <div className="flex items-start gap-2.5 rounded-xl border border-[#efd092] bg-[#fff8eb] px-4 py-3 text-sm text-[#855209]">
               <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
               <p>
-                Khung đề cũ chưa có cấu trúc Phần/Slot v3 — hãy cấu hình các Phần, trọng số điểm và
+                Khung đề cũ chưa có cấu trúc theo từng Phần — hãy cấu hình các Phần, trọng số điểm và
                 bấm <strong>Lưu Khung đề thi thật</strong> để nâng cấp.
               </p>
             </div>
@@ -1141,6 +1407,11 @@ export function OfficialBlueprintEditorPanel({
           )}
 
           <div className="grid gap-4 rounded-2xl border border-[#CBD8E6] bg-[#F8FBFD] p-4 sm:grid-cols-[minmax(0,1fr)_200px]">
+            <p className="text-sm text-[#1E3A5F] sm:col-span-2">
+              Mỗi Phần thi có đồng hồ cứng riêng và có thể chứa <strong>1 hoặc nhiều vị trí câu hỏi (Slot)</strong>.
+              Tổng số câu hỏi toàn đề tối đa 20 câu và tổng trọng số bằng đúng <strong>10.00 điểm</strong>;
+              Giảng viên sẽ chọn câu từ Ngân hàng hoặc soạn mới lắp vào đúng các vị trí này.
+            </p>
             <div className="min-w-0">
               <label htmlFor="bp-name" className={fieldLabelClass()}>
                 Tên Khung đề thi thật <span className="text-[#c2415b]">*</span>
@@ -1152,10 +1423,14 @@ export function OfficialBlueprintEditorPanel({
                 value={name}
                 onChange={(e) => {
                   setName(e.target.value)
-                  setValidationError('')
+                  clearValidation()
                   setSaveNotice('')
                 }}
-                className={cn(ds.field, 'mt-1.5')}
+                className={cn(
+                  ds.field,
+                  'mt-1.5',
+                  validationIssue?.fieldId === 'bp-name' && 'border-[#c2415b] ring-2 ring-[#f3bdc9]',
+                )}
               />
             </div>
             <div className="min-w-0">
@@ -1170,26 +1445,55 @@ export function OfficialBlueprintEditorPanel({
                 value={requiredSetCount}
                 onChange={(e) => {
                   setRequiredSetCount(e.target.value)
-                  setValidationError('')
+                  clearValidation()
                   setSaveNotice('')
                 }}
-                className={cn(ds.field, 'mt-1.5 tabular-nums')}
+                className={cn(
+                  ds.field,
+                  'mt-1.5 tabular-nums',
+                  validationIssue?.fieldId === 'bp-required-sets' && 'border-[#c2415b] ring-2 ring-[#f3bdc9]',
+                )}
               />
             </div>
             <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#DDE8F2] pt-3 sm:col-span-2">
               <div className="flex flex-wrap items-center gap-2">
                 <div
                   className={cn(
-                    'rounded-xl border px-3.5 py-2 text-xs font-bold tabular-nums',
+                    'inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-bold tabular-nums',
                     summary.isPointsExact
                       ? 'border-[#a9dfc7] bg-[#eaf8f1] text-[#14765e]'
-                      : 'border-[#f3bdc9] bg-[#fff1f3] text-[#9f1239]',
+                      : 'border-[#c2415b] bg-[#fff1f3] text-[#9f1239] ring-1 ring-[#f3bdc9]',
                   )}
                 >
+                  {hasPointsMismatch && <AlertCircle className="size-3.5 shrink-0" aria-hidden="true" />}
                   {showPercent
                     ? `Tổng tỷ trọng: ${(summary.totalPoints * 10).toFixed(1)}% / 100.0%`
                     : `Tổng trọng số: ${summary.totalPoints.toFixed(2)} / 10.00 đ`}
+                  {hasPointsMismatch && (
+                    <span className="rounded-md bg-[#c2415b] px-1.5 py-0.5 text-[11px] font-extrabold text-white">
+                      {pointsDeltaText}
+                    </span>
+                  )}
                 </div>
+                {hasPointsMismatch && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={distributePointsEvenly}
+                      className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-[#c2415b] bg-white px-3 text-xs font-bold text-[#9f1239] transition-colors hover:bg-[#fff1f3]"
+                    >
+                      {showPercent ? 'Chia đều 100%' : 'Chia đều 10.00 đ'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={focusFirstPointField}
+                      className="inline-flex h-8 items-center gap-1 rounded-xl border border-[#f3bdc9] bg-[#fff1f3] px-2.5 text-xs font-semibold text-[#9f1239] transition-colors hover:bg-[#fdecec]"
+                    >
+                      <ArrowDownRight className="size-3.5" aria-hidden="true" />
+                      Đi tới ô điểm
+                    </button>
+                  </>
+                )}
                 <div
                   className={cn(
                     'rounded-xl border px-3.5 py-2 text-xs font-bold tabular-nums',
@@ -1213,10 +1517,125 @@ export function OfficialBlueprintEditorPanel({
                 {showPercent ? 'Đang hiện: Tỷ trọng (%)' : 'Đang hiện: Điểm (10đ)'}
               </button>
             </div>
+            {hasPointsMismatch && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#c2415b] bg-[#fff1f3] px-3.5 py-2.5 text-xs font-semibold text-[#9f1239] sm:col-span-2">
+                <span className="inline-flex items-start gap-2">
+                  <AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+                  <span>
+                    Tổng trọng số các Phần đang lệch (<strong>{pointsDeltaText}</strong>). Các ô{' '}
+                    <strong>{showPercent ? 'Tỷ trọng (%)' : 'Trọng số điểm'}</strong> bên dưới đã
+                    được đánh dấu đỏ để bạn điều chỉnh về đúng{' '}
+                    <strong>{showPercent ? '100.0%' : '10.00 đ'}</strong>.
+                  </span>
+                </span>
+              </div>
+            )}
           </div>
 
-          <div className="space-y-4">
+          {validationError && !validationIssue?.sectionId && (
+            <div
+              role="alert"
+              className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#f3bdc9] bg-[#fff1f3] px-4 py-3 text-sm text-[#9f1239]"
+            >
+              <span className="inline-flex items-start gap-2 font-medium">
+                <AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+                <span>{validationError}</span>
+              </span>
+              {validationIssue?.fieldId && (
+                <button
+                  type="button"
+                  onClick={() => validationIssue && focusIssueTarget(validationIssue)}
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[#c2415b] bg-white px-3 py-1.5 text-xs font-bold text-[#9f1239] hover:bg-[#fdecec]"
+                >
+                  <ArrowDownRight className="size-3.5" aria-hidden="true" />
+                  Đi tới chỗ lỗi
+                </button>
+              )}
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#CBD8E6] bg-[#F4F9FD] px-3.5 py-2.5">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="mr-1 text-xs font-bold uppercase tracking-wide text-[#1E3A5F]">
+                Điều hướng nhanh:
+              </span>
+              {sections.map((sec, idx) => {
+                const secTitleInvalid = !sec.title.trim() || sec.title.trim().length > 150
+                const secDurNum = Number(sec.durationMinutes)
+                const secDurInvalid = !Number.isInteger(secDurNum) || secDurNum < 1 || secDurNum > 180
+                const secSlotPointsInvalid = sec.slots.some((s) => {
+                  const n = Number(s.maxPoints)
+                  const cents = Number.isFinite(n) ? Math.round(n * 100) : NaN
+                  return !Number.isFinite(cents) || cents <= 0 || cents > 1000
+                })
+                const secHasIssue =
+                  secTitleInvalid ||
+                  secDurInvalid ||
+                  secSlotPointsInvalid ||
+                  validationIssue?.sectionId === sec.localId
+                const secPoints = sec.slots.reduce((acc, s) => {
+                  const n = Number(s.maxPoints)
+                  return acc + (Number.isFinite(n) ? n : 0)
+                }, 0)
+                const isCollapsed = Boolean(collapsedSectionIds[sec.localId])
+                return (
+                  <button
+                    key={sec.localId}
+                    type="button"
+                    onClick={() => jumpToSection(sec.localId)}
+                    className={cn(
+                      'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold transition-colors',
+                      secHasIssue || hasPointsMismatch
+                        ? 'border-[#c2415b] bg-[#fff1f3] text-[#9f1239] hover:bg-[#fdecec]'
+                        : isCollapsed
+                          ? 'border-[#CBD8E6] bg-white text-[#1E3A5F] hover:border-[#1C4D8D]'
+                          : 'border-[#1C4D8D] bg-[#E7F3FB] text-[#0F2854]',
+                    )}
+                  >
+                    <span className="font-bold">Phần {idx + 1}</span>
+                    <span className="max-w-[140px] truncate text-[11px] opacity-85">
+                      {sec.title.trim() || 'Chưa đặt tên'}
+                    </span>
+                    <span
+                      className={cn(
+                        'tabular-nums text-[11px]',
+                        hasPointsMismatch || secSlotPointsInvalid
+                          ? 'rounded bg-[#c2415b] px-1.5 py-0.5 font-extrabold text-white'
+                          : 'opacity-80',
+                      )}
+                    >
+                      {showPercent ? `${(secPoints * 10).toFixed(0)}%` : `${secPoints.toFixed(1)}đ`}
+                    </span>
+                    {(secHasIssue || hasPointsMismatch) && (
+                      <AlertCircle className="size-3.5 shrink-0 text-[#c2415b]" aria-hidden="true" />
+                    )}
+                  </button>
+                )
+              })}
+            </div>
+            {sections.length > 1 && (
+              <div className="flex shrink-0 items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setAllSectionsCollapsed(false)}
+                  className="rounded-lg border border-[#CBD8E6] bg-white px-2.5 py-1 text-xs font-semibold text-[#1C4D8D] hover:bg-[#E7F3FB]"
+                >
+                  Bung tất cả
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAllSectionsCollapsed(true)}
+                  className="rounded-lg border border-[#CBD8E6] bg-white px-2.5 py-1 text-xs font-semibold text-[#1E3A5F] hover:bg-[#E7F3FB]"
+                >
+                  Thu gọn tất cả
+                </button>
+              </div>
+            )}
+          </div>
+
+          <div className="space-y-5">
             {sections.map((section, sectionIndex) => {
+              const isCollapsed = Boolean(collapsedSectionIds[section.localId])
               const sectionDurationNum = Number(section.durationMinutes)
               const sectionBudgetSeconds =
                 Number.isInteger(sectionDurationNum) && sectionDurationNum > 0
@@ -1235,143 +1654,350 @@ export function OfficialBlueprintEditorPanel({
                     const parsed = Number(s.durationSeconds.trim())
                     return !s.durationSeconds.trim() || !Number.isInteger(parsed) || parsed < 15
                   }))
+              const sectionPointsSum = section.slots.reduce((acc, s) => {
+                const n = Number(s.maxPoints)
+                return acc + (Number.isFinite(n) ? n : 0)
+              }, 0)
+              const sectionQtSummary = Array.from(
+                new Set(
+                  section.slots.map(
+                    (s) => allQuestionTypesMap.get(s.questionTypeId)?.name ?? 'Chưa chọn loại câu',
+                  ),
+                ),
+              ).join(', ')
+              const sectionTitleInvalid = !section.title.trim() || section.title.trim().length > 150
+              const sectionDurationInvalid =
+                !Number.isInteger(sectionDurationNum) ||
+                sectionDurationNum < 1 ||
+                sectionDurationNum > 180
+              const sectionHasSlotPointError = section.slots.some((s) => {
+                const n = Number(s.maxPoints)
+                const cents = Number.isFinite(n) ? Math.round(n * 100) : NaN
+                return !Number.isFinite(cents) || cents <= 0 || cents > 1000
+              })
+              const sectionHasError =
+                sectionTitleInvalid ||
+                sectionDurationInvalid ||
+                sectionSlotTimerInvalid ||
+                sectionHasSlotPointError ||
+                validationIssue?.sectionId === section.localId
+              const sectionHighlightRed = sectionHasError || hasPointsMismatch
 
               return (
               <div
                 key={section.localId}
-                className="rounded-2xl border border-[#9EB7D2] bg-white p-4 shadow-sm"
+                ref={(node) => {
+                  sectionNodeRefs.current[section.localId] = node
+                }}
+                className={cn(
+                  'overflow-hidden rounded-2xl border border-l-4 bg-white shadow-sm transition-colors',
+                  sectionHighlightRed
+                    ? 'border-[#e58fa1] border-l-[#c2415b] ring-1 ring-[#f3bdc9]'
+                    : 'border-[#9EB7D2] border-l-[#1C4D8D]',
+                )}
               >
-                <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#E2ECF5] pb-3">
-                  <div className="grid min-w-0 flex-1 gap-3 md:grid-cols-[minmax(0,1fr)_160px]">
-                    <div>
-                      <label
-                        htmlFor={`sec-title-${section.localId}`}
-                        className={fieldLabelClass()}
-                      >
-                        Tiêu đề Phần {sectionIndex + 1} <span className="text-[#c2415b]">*</span>
-                      </label>
-                      <input
-                        id={`sec-title-${section.localId}`}
-                        type="text"
-                        maxLength={150}
-                        value={section.title}
-                        onChange={(e) =>
-                          updateSection(section.localId, (prev) => ({
-                            ...prev,
-                            title: e.target.value,
-                          }))
-                        }
-                        className={cn(ds.field, 'mt-1')}
-                      />
+                <div
+                  className={cn(
+                    'flex flex-wrap items-center justify-between gap-3 border-b px-4 py-3',
+                    sectionHighlightRed
+                      ? 'border-[#f3bdc9] bg-[#fff1f3]'
+                      : 'border-[#D5E3F0] bg-[#EAF3FC]',
+                  )}
+                >
+                  <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2.5">
+                    <span
+                      className={cn(
+                        'inline-flex shrink-0 items-center rounded-lg px-2.5 py-1 text-xs font-extrabold uppercase tracking-wider text-white',
+                        sectionHighlightRed ? 'bg-[#be123c]' : 'bg-[#0F2854]',
+                      )}
+                    >
+                      Phần {sectionIndex + 1}
+                    </span>
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-bold text-[#0F2854]">
+                        {section.title.trim() || `Chưa đặt tiêu đề cho Phần ${sectionIndex + 1}`}
+                      </p>
+                      <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-[#1E3A5F]">
+                        <span
+                          className={cn(
+                            'font-semibold tabular-nums',
+                            (sectionDurationInvalid || sectionSlotTimerInvalid) &&
+                              'rounded border border-[#c2415b] bg-white px-1.5 py-0.5 font-extrabold text-[#9f1239]',
+                          )}
+                        >
+                          {section.durationMinutes || '0'} phút
+                        </span>
+                        <span>·</span>
+                        <span
+                          className={cn(
+                            'font-semibold tabular-nums',
+                            (hasPointsMismatch || sectionHasSlotPointError) &&
+                              'rounded border border-[#c2415b] bg-[#c2415b] px-1.5 py-0.5 font-extrabold text-white',
+                          )}
+                        >
+                          {showPercent
+                            ? `${(sectionPointsSum * 10).toFixed(1)}%`
+                            : `${sectionPointsSum.toFixed(2)} đ`}
+                        </span>
+                        <span>·</span>
+                        <span className="font-semibold tabular-nums">
+                          {section.slots.length} câu hỏi
+                        </span>
+                        <span>·</span>
+                        <span className="max-w-[260px] truncate">{sectionQtSummary}</span>
+                      </div>
                     </div>
-                    <div>
-                      <label
-                        htmlFor={`sec-duration-${section.localId}`}
-                        className={fieldLabelClass()}
-                      >
-                        Thời lượng (phút) <span className="text-[#c2415b]">*</span>
-                      </label>
-                      <input
-                        id={`sec-duration-${section.localId}`}
-                        type="number"
-                        min={1}
-                        max={180}
-                        value={section.durationMinutes}
-                        onChange={(e) =>
-                          updateSection(section.localId, (prev) => ({
-                            ...prev,
-                            durationMinutes: e.target.value,
-                          }))
-                        }
-                        className={cn(ds.field, 'mt-1 tabular-nums')}
-                      />
-                    </div>
-                    <div className="md:col-span-2">
-                      <label
-                        htmlFor={`sec-desc-${section.localId}`}
-                        className={fieldLabelClass()}
-                      >
-                        Mô tả Phần (không bắt buộc)
-                      </label>
-                      <input
-                        id={`sec-desc-${section.localId}`}
-                        type="text"
-                        maxLength={1000}
-                        value={section.description}
-                        placeholder="Hướng dẫn ngắn cho sinh viên khi bước vào Phần này"
-                        onChange={(e) =>
-                          updateSection(section.localId, (prev) => ({
-                            ...prev,
-                            description: e.target.value,
-                          }))
-                        }
-                        className={cn(ds.field, 'mt-1')}
-                      />
-                    </div>
-                    <div className="flex flex-wrap items-center gap-3 rounded-xl border border-[#CBD8E6] bg-[#F8FBFD] px-3 py-2.5 text-xs md:col-span-2">
-                      <span className="inline-flex items-center gap-1.5 font-semibold text-[#1E3A5F]">
-                        <Clock3 className="size-3.5 text-[#1C4D8D]" aria-hidden="true" />
-                        Phần thi là đồng hồ cứng tuyệt đối — không chuyển giờ dư sang Phần sau.
+                    {sectionHasError ? (
+                      <span className="inline-flex items-center gap-1 rounded-full border border-[#f3bdc9] bg-white px-2.5 py-0.5 text-xs font-bold text-[#9f1239]">
+                        <AlertCircle className="size-3.5 shrink-0" aria-hidden="true" />
+                        Cần sửa ở Phần này
                       </span>
-                      <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-[#CBD8E6] bg-white px-2.5 py-1.5 font-semibold text-[#0F2854]">
-                        <input
-                          type="checkbox"
-                          aria-label={`Đồng hồ cứng theo từng Vị trí — Phần ${sectionIndex + 1}`}
-                          checked={section.hasStrictSlotTimers}
-                          onChange={(e) =>
-                            toggleSectionStrictTimers(section.localId, e.target.checked)
-                          }
-                          className="size-4 accent-[#1C4D8D]"
-                        />
-                        Đồng hồ cứng theo từng Vị trí
-                      </label>
-                      {section.hasStrictSlotTimers && (
+                    ) : hasPointsMismatch ? (
+                      <span className="inline-flex items-center gap-1 rounded-full border border-[#c2415b] bg-white px-2.5 py-0.5 text-xs font-bold text-[#9f1239]">
+                        <AlertCircle className="size-3.5 shrink-0" aria-hidden="true" />
+                        Lệch tổng điểm ({pointsDeltaText})
+                      </span>
+                    ) : null}
+                  </div>
+                  <div className="flex shrink-0 items-center gap-2">
+                    <button
+                      type="button"
+                      aria-expanded={!isCollapsed}
+                      aria-label={
+                        isCollapsed
+                          ? `Bung Phần ${sectionIndex + 1}`
+                          : `Thu gọn Phần ${sectionIndex + 1}`
+                      }
+                      onClick={() => toggleSectionExpanded(section.localId)}
+                      className={cn(ds.outlineButton, 'h-9 px-3 text-xs whitespace-nowrap')}
+                    >
+                      {isCollapsed ? (
                         <>
-                          <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-[#CBD8E6] bg-white px-2.5 py-1.5 font-semibold text-[#0F2854]">
-                            <input
-                              type="checkbox"
-                              aria-label={`Chuyển giờ dư sang Vị trí tiếp theo trong Phần ${sectionIndex + 1}`}
-                              checked={section.allowSlotCarryOver}
-                              onChange={(e) =>
-                                updateSection(section.localId, (prev) => ({
-                                  ...prev,
-                                  allowSlotCarryOver: e.target.checked,
-                                }))
-                              }
-                              className="size-4 accent-[#1C4D8D]"
-                            />
-                            Chuyển giờ dư sang Vị trí tiếp theo trong cùng Phần
-                          </label>
-                          <span
-                            className={cn(
-                              'ml-auto rounded-full border px-2.5 py-1 font-bold tabular-nums',
-                              sectionSlotTimerInvalid
-                                ? 'border-[#f3bdc9] bg-[#fff1f3] text-[#9f1239]'
-                                : 'border-[#a9dfc7] bg-[#eaf8f1] text-[#14765e]',
-                            )}
-                          >
-                            Tổng giờ vị trí: {sectionSlotSecondsSum}s / {sectionBudgetSeconds}s
-                          </span>
+                          <ChevronDown className="size-4" aria-hidden="true" />
+                          Bung ra
+                        </>
+                      ) : (
+                        <>
+                          <ChevronUp className="size-4" aria-hidden="true" />
+                          Thu gọn
                         </>
                       )}
-                    </div>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={sections.length <= 1}
+                      aria-label={`Xóa Phần ${sectionIndex + 1}`}
+                      onClick={() => removeSection(section.localId)}
+                      className={cn(
+                        ds.outlineButton,
+                        'h-9 border-[#c2415b] px-3 text-xs text-[#9f1239] whitespace-nowrap disabled:opacity-40',
+                      )}
+                    >
+                      <Trash2 className="size-3.5" aria-hidden="true" />
+                      Xóa Phần
+                    </button>
                   </div>
-                  <button
-                    type="button"
-                    disabled={sections.length <= 1}
-                    aria-label={`Xóa Phần ${sectionIndex + 1}`}
-                    onClick={() => removeSection(section.localId)}
-                    className={cn(
-                      ds.outlineButton,
-                      'h-9 border-[#c2415b] px-3 text-xs text-[#9f1239] disabled:opacity-40',
-                    )}
-                  >
-                    <Trash2 className="size-3.5" aria-hidden="true" />
-                    Xóa Phần
-                  </button>
                 </div>
 
-                <div className="mt-3 space-y-3">
+                {!isCollapsed && (
+                <div className="space-y-4 p-4">
+                  {validationIssue?.sectionId === section.localId && (
+                    <div
+                      role="alert"
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#f3bdc9] bg-[#fff1f3] px-3.5 py-2.5 text-xs font-semibold text-[#9f1239]"
+                    >
+                      <span className="inline-flex items-start gap-2">
+                        <AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+                        <span>{validationIssue.message}</span>
+                      </span>
+                      {validationIssue.fieldId && (
+                        <button
+                          type="button"
+                          onClick={() => focusIssueTarget(validationIssue)}
+                          className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-[#c2415b] bg-white px-2.5 py-1 text-[11px] font-bold text-[#9f1239] hover:bg-[#fdecec]"
+                        >
+                          <ArrowDownRight className="size-3" aria-hidden="true" />
+                          Sửa ngay
+                        </button>
+                      )}
+                    </div>
+                  )}
+
+                  <div className="rounded-xl border border-[#DDE8F2] bg-[#FCFDFE] p-3.5">
+                    <p className="mb-3 text-[11px] font-bold uppercase tracking-wider text-[#1C4D8D]">
+                      1. Thông tin chung của Phần {sectionIndex + 1}
+                    </p>
+                    <div className="grid min-w-0 gap-3 md:grid-cols-[minmax(0,1fr)_160px]">
+                      <div>
+                        <label
+                          htmlFor={`sec-title-${section.localId}`}
+                          className={fieldLabelClass()}
+                        >
+                          Tiêu đề Phần {sectionIndex + 1} <span className="text-[#c2415b]">*</span>
+                        </label>
+                        <input
+                          id={`sec-title-${section.localId}`}
+                          type="text"
+                          maxLength={150}
+                          value={section.title}
+                          onChange={(e) =>
+                            updateSection(section.localId, (prev) => ({
+                              ...prev,
+                              title: e.target.value,
+                            }))
+                          }
+                          aria-invalid={
+                            sectionTitleInvalid ||
+                            validationIssue?.fieldId === `sec-title-${section.localId}`
+                          }
+                          className={cn(
+                            ds.field,
+                            'mt-1',
+                            (sectionTitleInvalid ||
+                              validationIssue?.fieldId === `sec-title-${section.localId}`) &&
+                              'border-[#c2415b] bg-[#fff1f3] text-[#9f1239] ring-2 ring-[#f3bdc9]',
+                          )}
+                        />
+                        {sectionTitleInvalid && (
+                          <p className="mt-1 text-[11px] font-semibold text-[#9f1239]">
+                            Vui lòng nhập tiêu đề Phần (1–150 ký tự).
+                          </p>
+                        )}
+                      </div>
+                      <div>
+                        <label
+                          htmlFor={`sec-duration-${section.localId}`}
+                          className={fieldLabelClass(sectionDurationInvalid || sectionSlotTimerInvalid)}
+                        >
+                          Thời lượng (phút) <span className="text-[#c2415b]">*</span>
+                        </label>
+                        <input
+                          id={`sec-duration-${section.localId}`}
+                          type="number"
+                          min={1}
+                          max={180}
+                          value={section.durationMinutes}
+                          onChange={(e) =>
+                            updateSection(section.localId, (prev) => ({
+                              ...prev,
+                              durationMinutes: e.target.value,
+                            }))
+                          }
+                          aria-invalid={
+                            sectionDurationInvalid ||
+                            sectionSlotTimerInvalid ||
+                            validationIssue?.fieldId === `sec-duration-${section.localId}`
+                          }
+                          className={cn(
+                            ds.field,
+                            'mt-1 tabular-nums',
+                            (sectionDurationInvalid ||
+                              sectionSlotTimerInvalid ||
+                              validationIssue?.fieldId === `sec-duration-${section.localId}`) &&
+                              'border-[#c2415b] bg-[#fff1f3] text-[#9f1239] ring-2 ring-[#f3bdc9]',
+                          )}
+                        />
+                        {sectionDurationInvalid && (
+                          <p className="mt-1 text-[11px] font-semibold text-[#9f1239]">
+                            Nhập số nguyên từ 1 đến 180 phút.
+                          </p>
+                        )}
+                      </div>
+                      <div className="md:col-span-2">
+                        <label
+                          htmlFor={`sec-desc-${section.localId}`}
+                          className={fieldLabelClass()}
+                        >
+                          Mô tả Phần (không bắt buộc)
+                        </label>
+                        <input
+                          id={`sec-desc-${section.localId}`}
+                          type="text"
+                          maxLength={1000}
+                          value={section.description}
+                          placeholder="Hướng dẫn ngắn cho sinh viên khi bước vào Phần này"
+                          onChange={(e) =>
+                            updateSection(section.localId, (prev) => ({
+                              ...prev,
+                              description: e.target.value,
+                            }))
+                          }
+                          className={cn(
+                            ds.field,
+                            'mt-1',
+                            validationIssue?.fieldId === `sec-desc-${section.localId}` &&
+                              'border-[#c2415b] ring-2 ring-[#f3bdc9]',
+                          )}
+                        />
+                      </div>
+                      <div className="flex flex-wrap items-center gap-3 rounded-xl border border-[#CBD8E6] bg-[#F8FBFD] px-3 py-2.5 text-xs md:col-span-2">
+                        <span className="inline-flex items-center gap-1.5 font-semibold text-[#1E3A5F]">
+                          <Clock3 className="size-3.5 shrink-0 text-[#1C4D8D]" aria-hidden="true" />
+                          Phần thi là đồng hồ cứng tuyệt đối — không chuyển giờ dư sang Phần sau.
+                        </span>
+                        <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-[#CBD8E6] bg-white px-2.5 py-1.5 font-semibold text-[#0F2854]">
+                          <input
+                            type="checkbox"
+                            aria-label={`Đồng hồ cứng theo từng Vị trí — Phần ${sectionIndex + 1}`}
+                            checked={section.hasStrictSlotTimers}
+                            onChange={(e) =>
+                              toggleSectionStrictTimers(section.localId, e.target.checked)
+                            }
+                            className="size-4 accent-[#1C4D8D]"
+                          />
+                          Đồng hồ cứng theo từng Vị trí
+                        </label>
+                        {section.hasStrictSlotTimers && (
+                          <>
+                            {section.slots.length > 1 && (
+                              <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-[#CBD8E6] bg-white px-2.5 py-1.5 font-semibold text-[#0F2854]">
+                                <input
+                                  type="checkbox"
+                                  aria-label={`Chuyển giờ dư sang Vị trí tiếp theo trong Phần ${sectionIndex + 1}`}
+                                  checked={section.allowSlotCarryOver}
+                                  onChange={(e) =>
+                                    updateSection(section.localId, (prev) => ({
+                                      ...prev,
+                                      allowSlotCarryOver: e.target.checked,
+                                    }))
+                                  }
+                                  className="size-4 accent-[#1C4D8D]"
+                                />
+                                Chuyển giờ dư sang Vị trí tiếp theo trong cùng Phần
+                              </label>
+                            )}
+                            <span
+                              className={cn(
+                                'ml-auto rounded-full border px-2.5 py-1 font-bold tabular-nums',
+                                sectionSlotTimerInvalid
+                                  ? 'border-[#f3bdc9] bg-[#fff1f3] text-[#9f1239]'
+                                  : 'border-[#a9dfc7] bg-[#eaf8f1] text-[#14765e]',
+                              )}
+                            >
+                              Tổng giờ vị trí: {sectionSlotSecondsSum}s / {sectionBudgetSeconds}s
+                            </span>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="text-[11px] font-bold uppercase tracking-wider text-[#1C4D8D]">
+                        2. Danh sách vị trí câu hỏi (Slot) trong Phần {sectionIndex + 1} ({section.slots.length} câu)
+                      </p>
+                      <button
+                        type="button"
+                        disabled={summary.totalQuestions >= 20}
+                        aria-label={`Thêm vị trí câu hỏi vào Phần ${sectionIndex + 1}`}
+                        onClick={() => addSlot(section.localId)}
+                        className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#1C4D8D] bg-white px-3 text-xs font-bold text-[#1C4D8D] transition-colors hover:bg-[#E7F3FB] disabled:cursor-not-allowed disabled:opacity-40"
+                      >
+                        <Plus className="size-3.5" aria-hidden="true" />
+                        Thêm câu hỏi (Slot)
+                      </button>
+                    </div>
                   {section.slots.map((slot, slotIndex) => {
                     const qt = allQuestionTypesMap.get(slot.questionTypeId)
                     const archetype = normalizeQuestionArchetype(qt?.archetypeCode)
@@ -1381,11 +2007,6 @@ export function OfficialBlueprintEditorPanel({
                       (candidate) => candidate.globalOrderIndex < currentGlobalOrder,
                     )
                     const isTextWriting = archetype === 'TEXT_WRITING'
-                    const showSubItemsCorridor =
-                      archMeta.minSubItemsFloor >= 1 ||
-                      isTextWriting ||
-                      Number(slot.maxSubItems) > 0 ||
-                      Number(slot.minSubItems) > 0
                     const showGradingModeSelect =
                       !archMeta.isSimpleStandard || slot.gradingMode !== 'TRANSCRIPT_RUBRIC'
                     const showPrepField = !archMeta.isSimpleStandard || slot.prepSeconds.trim() !== ''
@@ -1396,16 +2017,70 @@ export function OfficialBlueprintEditorPanel({
                     const pointsDisplayValue = showPercent
                       ? (percentDrafts[slot.localId] ?? formattedPercent)
                       : slot.maxPoints
+                    const rawSlotPts = Number(slot.maxPoints)
+                    const slotPtsCents = Number.isFinite(rawSlotPts) ? Math.round(rawSlotPts * 100) : NaN
+                    const slotPointsInvalid =
+                      !Number.isFinite(slotPtsCents) || slotPtsCents <= 0 || slotPtsCents > 1000
+                    const slotPointsHighlighted =
+                      slotPointsInvalid ||
+                      hasPointsMismatch ||
+                      validationIssue?.fieldId === `slot-pts-${slot.localId}`
+                    const slotQtInvalid =
+                      !slot.questionTypeId || !questionTypes.some((qtItem) => qtItem.id === slot.questionTypeId)
+                    const parsedMinSubLive = Number(slot.minSubItems.trim() || '0')
+                    const parsedMaxSubLive = Number(slot.maxSubItems.trim() || '0')
+                    const slotSubItemsInvalid =
+                      !Number.isInteger(parsedMinSubLive) ||
+                      !Number.isInteger(parsedMaxSubLive) ||
+                      parsedMinSubLive < archMeta.minSubItemsFloor ||
+                      parsedMaxSubLive < parsedMinSubLive ||
+                      parsedMaxSubLive > archMeta.maxSubItemsCeiling
+                    const parsedSlotDurLive = Number(slot.durationSeconds.trim())
+                    const slotDurationInvalid =
+                      section.hasStrictSlotTimers &&
+                      (!slot.durationSeconds.trim() ||
+                        !Number.isInteger(parsedSlotDurLive) ||
+                        parsedSlotDurLive < 15 ||
+                        sectionSlotSecondsSum > sectionBudgetSeconds)
+                    const slotHasAdvancedIssue =
+                      slotDurationInvalid ||
+                      (validationIssue?.slotId === slot.localId &&
+                        Boolean(
+                          validationIssue.fieldId &&
+                            [
+                              `slot-duration-${slot.localId}`,
+                              `slot-prep-${slot.localId}`,
+                              `slot-grading-${slot.localId}`,
+                              `slot-buffer-${slot.localId}`,
+                              `slot-fu-${slot.localId}`,
+                              `slot-audio-plays-${slot.localId}`,
+                              `slot-source-${slot.localId}`,
+                            ].includes(validationIssue.fieldId),
+                        ))
 
                     return (
                     <div
                       key={slot.localId}
-                      className="rounded-xl border border-[#CBD8E6] bg-[#F8FBFD] p-3.5"
+                      className={cn(
+                        'rounded-xl border bg-[#F5F9FD] p-3.5',
+                        validationIssue?.slotId === slot.localId ||
+                          slotPointsInvalid ||
+                          slotQtInvalid ||
+                          slotSubItemsInvalid ||
+                          slotDurationInvalid
+                          ? 'border-[#c2415b] ring-2 ring-[#f3bdc9]'
+                          : hasPointsMismatch
+                            ? 'border-[#e58fa1]'
+                            : 'border-[#B8D0E8]',
+                      )}
                     >
                       <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
                         <div className="flex flex-wrap items-center gap-2">
+                          <span className="inline-flex items-center rounded-md bg-[#1C4D8D] px-2 py-0.5 text-[11px] font-bold text-white tabular-nums">
+                            Câu {currentGlobalOrder}
+                          </span>
                           <span className="text-xs font-bold uppercase tracking-wide text-[#1C4D8D]">
-                            Phần {sectionIndex + 1} · Slot {slotIndex + 1}
+                            Phần {sectionIndex + 1} · Vị trí {slotIndex + 1}
                           </span>
                           {!archMeta.isSimpleStandard && (
                             <span className={ds.infoChip}>{archMeta.shortLabel}</span>
@@ -1415,28 +2090,25 @@ export function OfficialBlueprintEditorPanel({
                           <button
                             type="button"
                             disabled={summary.totalQuestions >= 20}
-                            aria-label={`Nhân bản Slot ${slotIndex + 1} của Phần ${sectionIndex + 1}`}
-                            title={
-                              summary.totalQuestions >= 20
-                                ? 'Khung đề thi thật tối đa 20 câu hỏi.'
-                                : 'Nhân bản vị trí câu hỏi'
-                            }
+                            aria-label={`Nhân bản vị trí ${slotIndex + 1} của Phần ${sectionIndex + 1}`}
                             onClick={() => duplicateSlot(section.localId, slot.localId)}
                             className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-semibold text-[#1C4D8D] hover:bg-[#E7F3FB] disabled:opacity-40"
                           >
                             <Copy className="size-3.5" aria-hidden="true" />
                             Nhân bản
                           </button>
-                          <button
-                            type="button"
-                            disabled={section.slots.length <= 1}
-                            aria-label={`Xóa Slot ${slotIndex + 1} của Phần ${sectionIndex + 1}`}
-                            onClick={() => removeSlot(section.localId, slot.localId)}
-                            className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-semibold text-[#9f1239] hover:bg-[#fff1f3] disabled:opacity-40"
-                          >
-                            <Trash2 className="size-3.5" aria-hidden="true" />
-                            Gỡ Slot
-                          </button>
+                          {section.slots.length > 1 && (
+                            <button
+                              type="button"
+                              disabled={section.slots.length <= 1}
+                              aria-label={`Xóa vị trí ${slotIndex + 1} của Phần ${sectionIndex + 1}`}
+                              onClick={() => removeSlot(section.localId, slot.localId)}
+                              className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-semibold text-[#9f1239] hover:bg-[#fff1f3] disabled:opacity-40"
+                            >
+                              <Trash2 className="size-3.5" aria-hidden="true" />
+                              Xóa vị trí
+                            </button>
+                          )}
                         </div>
                       </div>
 
@@ -1444,17 +2116,31 @@ export function OfficialBlueprintEditorPanel({
                         <div>
                           <label
                             htmlFor={`slot-qt-${slot.localId}`}
-                            className="text-xs font-semibold text-[#1E3A5F]"
+                            className={cn(
+                              'text-xs font-semibold',
+                              slotQtInvalid || validationIssue?.fieldId === `slot-qt-${slot.localId}`
+                                ? 'font-bold text-[#9f1239]'
+                                : 'text-[#1E3A5F]',
+                            )}
                           >
                             Loại câu hỏi *
                           </label>
                           <select
                             id={`slot-qt-${slot.localId}`}
                             value={slot.questionTypeId}
+                            aria-invalid={
+                              slotQtInvalid || validationIssue?.fieldId === `slot-qt-${slot.localId}`
+                            }
                             onChange={(e) =>
                               updateSlot(section.localId, slot.localId, 'questionTypeId', e.target.value)
                             }
-                            className={cn(ds.field, 'mt-1 h-10 text-xs')}
+                            className={cn(
+                              ds.field,
+                              'mt-1 h-10 text-xs',
+                              (slotQtInvalid ||
+                                validationIssue?.fieldId === `slot-qt-${slot.localId}`) &&
+                                'border-[#c2415b] bg-[#fff1f3] text-[#9f1239] ring-2 ring-[#f3bdc9]',
+                            )}
                           >
                             <option value="">-- Chọn loại --</option>
                             {slot.questionTypeId &&
@@ -1563,7 +2249,12 @@ export function OfficialBlueprintEditorPanel({
                         <div>
                           <label
                             htmlFor={`slot-pts-${slot.localId}`}
-                            className="text-xs font-semibold text-[#1E3A5F]"
+                            className={cn(
+                              'text-xs',
+                              slotPointsHighlighted
+                                ? 'font-bold text-[#9f1239]'
+                                : 'font-semibold text-[#1E3A5F]',
+                            )}
                           >
                             {showPercent ? 'Tỷ trọng (%) *' : 'Trọng số điểm *'}
                           </label>
@@ -1574,13 +2265,16 @@ export function OfficialBlueprintEditorPanel({
                             min={showPercent ? undefined : 0.01}
                             max={showPercent ? undefined : 10}
                             step={showPercent ? undefined : 0.01}
+                            aria-invalid={slotPointsHighlighted}
                             value={pointsDisplayValue}
                             onChange={(e) => {
                               const raw = e.target.value
                               if (!showPercent) {
+                                setHasEditedPoints(true)
                                 updateSlot(section.localId, slot.localId, 'maxPoints', raw)
                                 return
                               }
+                              setHasEditedPoints(true)
                               setPercentDrafts((prev) => ({ ...prev, [slot.localId]: raw }))
                               const normalized = raw.trim().replace(',', '.')
                               if (normalized === '') {
@@ -1607,11 +2301,109 @@ export function OfficialBlueprintEditorPanel({
                                 })
                               }
                             }}
-                            className={cn(ds.field, 'mt-1 h-10 text-xs tabular-nums')}
+                            className={cn(
+                              ds.field,
+                              'mt-1 h-10 text-xs tabular-nums',
+                              slotPointsHighlighted &&
+                                'border-[#c2415b] bg-[#fff1f3] font-bold text-[#9f1239] ring-2 ring-[#f3bdc9] focus:border-[#be123c] focus:ring-[#f3bdc9]',
+                            )}
                           />
+                          {slotPointsHighlighted && (
+                            <p className="mt-1 text-[11px] font-semibold text-[#9f1239]">
+                              {slotPointsInvalid
+                                ? showPercent
+                                  ? 'Nhập tỷ trọng > 0% và ≤ 100%.'
+                                  : 'Nhập điểm từ 0.01 đến 10.00.'
+                                : `Tổng đề đang lệch (${pointsDeltaText}).`}
+                            </p>
+                          )}
                         </div>
                       </div>
 
+                      {(archMeta.minSubItemsFloor >= 1 ||
+                        (!archMeta.isSimpleStandard && !isTextWriting) ||
+                        parsedMaxSubLive > 0 ||
+                        slotSubItemsInvalid) && (
+                      <div
+                        className={cn(
+                          'mt-3 rounded-xl border bg-white p-3',
+                          slotSubItemsInvalid ? 'border-[#c2415b] ring-1 ring-[#f3bdc9]' : 'border-[#9EB7D2]',
+                        )}
+                      >
+                        <p
+                          className={cn(
+                            'text-xs font-semibold',
+                            slotSubItemsInvalid ? 'font-bold text-[#9f1239]' : 'text-[#1E3A5F]',
+                          )}
+                        >
+                          Khoảng số câu con giảng viên được soạn trong vị trí này
+                        </p>
+                        <div className="mt-2 grid grid-cols-2 gap-3 sm:max-w-sm">
+                          <div>
+                            <label htmlFor={`slot-min-sub-${slot.localId}`} className="text-xs font-semibold text-[#1E3A5F]">
+                              Tối thiểu
+                            </label>
+                            <input
+                              id={`slot-min-sub-${slot.localId}`}
+                              type="number"
+                              min={archMeta.minSubItemsFloor}
+                              max={archMeta.maxSubItemsCeiling}
+                              step={1}
+                              aria-invalid={slotSubItemsInvalid}
+                              value={slot.minSubItems}
+                              onChange={(event) => updateSlot(section.localId, slot.localId, 'minSubItems', event.target.value)}
+                              className={cn(
+                                ds.field,
+                                'mt-1 h-10 text-xs tabular-nums',
+                                slotSubItemsInvalid &&
+                                  'border-[#c2415b] bg-[#fff1f3] text-[#9f1239] ring-2 ring-[#f3bdc9]',
+                              )}
+                            />
+                          </div>
+                          <div>
+                            <label htmlFor={`slot-max-sub-${slot.localId}`} className="text-xs font-semibold text-[#1E3A5F]">
+                              Tối đa
+                            </label>
+                            <input
+                              id={`slot-max-sub-${slot.localId}`}
+                              type="number"
+                              min={archMeta.minSubItemsFloor}
+                              max={archMeta.maxSubItemsCeiling}
+                              step={1}
+                              aria-invalid={slotSubItemsInvalid}
+                              value={slot.maxSubItems}
+                              onChange={(event) => updateSlot(section.localId, slot.localId, 'maxSubItems', event.target.value)}
+                              className={cn(
+                                ds.field,
+                                'mt-1 h-10 text-xs tabular-nums',
+                                slotSubItemsInvalid &&
+                                  'border-[#c2415b] bg-[#fff1f3] text-[#9f1239] ring-2 ring-[#f3bdc9]',
+                              )}
+                            />
+                          </div>
+                        </div>
+                        {slotSubItemsInvalid ? (
+                          <p className="mt-2 text-xs font-semibold text-[#9f1239]">
+                            Khoảng câu con phải từ {archMeta.minSubItemsFloor} đến {archMeta.maxSubItemsCeiling} và Tối thiểu ≤ Tối đa.
+                          </p>
+                        ) : (
+                          <p className="mt-2 text-xs text-[#1C4D8D]">
+                            Giảng viên tự chọn số câu con thực tế trong khoảng này; tổng điểm của vị trí vẫn theo trọng số phía trên.
+                          </p>
+                        )}
+                      </div>
+                      )}
+
+                      <details
+                        className={cn(
+                          'mt-3 rounded-xl border bg-white p-3',
+                          slotHasAdvancedIssue ? 'border-[#c2415b] ring-1 ring-[#f3bdc9]' : 'border-[#CBD8E6]',
+                        )}
+                        open={!archMeta.isSimpleStandard || slotHasAdvancedIssue}
+                      >
+                        <summary className="cursor-pointer text-xs font-semibold text-[#1C4D8D]">
+                          Quy chế thi và cách chấm nâng cao
+                        </summary>
                       {!isTextWriting && (
                         <div className="mt-3 grid gap-3 border-t border-[#E2ECF5] pt-3 md:grid-cols-3">
                           <div>
@@ -1716,7 +2508,15 @@ export function OfficialBlueprintEditorPanel({
                                       e.target.value,
                                     )
                                   }
-                                  className={cn(ds.field, 'mt-1 h-10 text-xs tabular-nums')}
+                                  aria-invalid={
+                                    validationIssue?.fieldId === `slot-fu-${slot.localId}`
+                                  }
+                                  className={cn(
+                                    ds.field,
+                                    'mt-1 h-10 text-xs tabular-nums',
+                                    validationIssue?.fieldId === `slot-fu-${slot.localId}` &&
+                                      'border-[#c2415b] bg-[#fff1f3] text-[#9f1239] ring-2 ring-[#f3bdc9]',
+                                  )}
                                 />
                               </div>
                             )}
@@ -1727,7 +2527,6 @@ export function OfficialBlueprintEditorPanel({
                       {(section.hasStrictSlotTimers ||
                         !archMeta.isSimpleStandard ||
                         showPrepField ||
-                        showSubItemsCorridor ||
                         showGradingModeSelect) && (
                         <div className="mt-3 space-y-3 rounded-xl border border-[#CBD8E6] bg-white p-3">
                           {isTextWriting && (
@@ -1767,8 +2566,23 @@ export function OfficialBlueprintEditorPanel({
                                       e.target.value,
                                     )
                                   }
-                                  className={cn(ds.field, 'mt-1 h-10 text-xs tabular-nums')}
+                                  aria-invalid={
+                                    slotDurationInvalid ||
+                                    validationIssue?.fieldId === `slot-duration-${slot.localId}`
+                                  }
+                                  className={cn(
+                                    ds.field,
+                                    'mt-1 h-10 text-xs tabular-nums',
+                                    (slotDurationInvalid ||
+                                      validationIssue?.fieldId === `slot-duration-${slot.localId}`) &&
+                                      'border-[#c2415b] bg-[#fff1f3] text-[#9f1239] ring-2 ring-[#f3bdc9]',
+                                  )}
                                 />
+                                {slotDurationInvalid && (
+                                  <p className="mt-1 text-[11px] font-semibold text-[#9f1239]">
+                                    Tối thiểu 15s và không vượt quá {sectionBudgetSeconds}s của Phần.
+                                  </p>
+                                )}
                               </div>
                             )}
 
@@ -1796,7 +2610,15 @@ export function OfficialBlueprintEditorPanel({
                                       e.target.value,
                                     )
                                   }
-                                  className={cn(ds.field, 'mt-1 h-10 text-xs tabular-nums')}
+                                  aria-invalid={
+                                    validationIssue?.fieldId === `slot-prep-${slot.localId}`
+                                  }
+                                  className={cn(
+                                    ds.field,
+                                    'mt-1 h-10 text-xs tabular-nums',
+                                    validationIssue?.fieldId === `slot-prep-${slot.localId}` &&
+                                      'border-[#c2415b] bg-[#fff1f3] text-[#9f1239] ring-2 ring-[#f3bdc9]',
+                                  )}
                                 />
                               </div>
                             )}
@@ -1839,60 +2661,6 @@ export function OfficialBlueprintEditorPanel({
                               </div>
                             )}
 
-                            {showSubItemsCorridor && (
-                              <div className="grid grid-cols-2 gap-2">
-                                <div>
-                                  <label
-                                    htmlFor={`slot-min-sub-${slot.localId}`}
-                                    className="text-xs font-semibold text-[#1E3A5F]"
-                                  >
-                                    Câu con tối thiểu{archMeta.minSubItemsFloor >= 1 ? ' *' : ''}
-                                  </label>
-                                  <input
-                                    id={`slot-min-sub-${slot.localId}`}
-                                    type="number"
-                                    min={archMeta.minSubItemsFloor}
-                                    max={archMeta.maxSubItemsCeiling}
-                                    step={1}
-                                    value={slot.minSubItems}
-                                    onChange={(e) =>
-                                      updateSlot(
-                                        section.localId,
-                                        slot.localId,
-                                        'minSubItems',
-                                        e.target.value,
-                                      )
-                                    }
-                                    className={cn(ds.field, 'mt-1 h-10 text-xs tabular-nums')}
-                                  />
-                                </div>
-                                <div>
-                                  <label
-                                    htmlFor={`slot-max-sub-${slot.localId}`}
-                                    className="text-xs font-semibold text-[#1E3A5F]"
-                                  >
-                                    Câu con tối đa{archMeta.minSubItemsFloor >= 1 ? ' *' : ''}
-                                  </label>
-                                  <input
-                                    id={`slot-max-sub-${slot.localId}`}
-                                    type="number"
-                                    min={archMeta.minSubItemsFloor}
-                                    max={archMeta.maxSubItemsCeiling}
-                                    step={1}
-                                    value={slot.maxSubItems}
-                                    onChange={(e) =>
-                                      updateSlot(
-                                        section.localId,
-                                        slot.localId,
-                                        'maxSubItems',
-                                        e.target.value,
-                                      )
-                                    }
-                                    className={cn(ds.field, 'mt-1 h-10 text-xs tabular-nums')}
-                                  />
-                                </div>
-                              </div>
-                            )}
                           </div>
 
                           {(archMeta.supportsAudioStimulus ||
@@ -2012,7 +2780,15 @@ export function OfficialBlueprintEditorPanel({
                                       e.target.value,
                                     )
                                   }
-                                  className={cn(ds.field, 'mt-1 h-10 text-xs')}
+                                  aria-invalid={
+                                    validationIssue?.fieldId === `slot-source-${slot.localId}`
+                                  }
+                                  className={cn(
+                                    ds.field,
+                                    'mt-1 h-10 text-xs',
+                                    validationIssue?.fieldId === `slot-source-${slot.localId}` &&
+                                      'border-[#c2415b] bg-[#fff1f3] text-[#9f1239] ring-2 ring-[#f3bdc9]',
+                                  )}
                                 >
                                   <option value="">-- Chọn vị trí nguồn đứng trước --</option>
                                   {priorSlotOptions.map((candidate) => (
@@ -2028,39 +2804,33 @@ export function OfficialBlueprintEditorPanel({
                           )}
                         </div>
                       )}
+                      </details>
                     </div>
                     )
                   })}
+                  </div>
                 </div>
-
-                <div className="mt-3">
-                  <button
-                    type="button"
-                    disabled={summary.totalQuestions >= 20}
-                    title={
-                      summary.totalQuestions >= 20
-                        ? 'Khung đề thi thật tối đa 20 câu hỏi.'
-                        : undefined
-                    }
-                    className={cn(ds.outlineButton, 'h-9 px-3 text-xs')}
-                    onClick={() => addSlot(section.localId)}
-                  >
-                    <Plus className="size-3.5" aria-hidden="true" />
-                    Thêm Slot vào Phần {sectionIndex + 1}
-                  </button>
-                </div>
+                )}
               </div>
               )
             })}
           </div>
 
-          {validationError && (
-            <div
-              role="alert"
-              className="flex items-start gap-2 rounded-xl border border-[#f3bdc9] bg-[#fff1f3] px-4 py-3 text-sm text-[#9f1239]"
-            >
-              <AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-              <span>{validationError}</span>
+          {validationIssue?.sectionId && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#f3bdc9] bg-[#fff1f3] px-4 py-2.5 text-xs font-semibold text-[#9f1239]">
+              <span className="inline-flex items-center gap-2">
+                <AlertCircle className="size-4 shrink-0" aria-hidden="true" />
+                Có lỗi cần chỉnh sửa ở Phần{' '}
+                {Math.max(1, sections.findIndex((s) => s.localId === validationIssue.sectionId) + 1)}.
+              </span>
+              <button
+                type="button"
+                onClick={() => focusIssueTarget(validationIssue)}
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[#c2415b] bg-white px-3 py-1.5 text-xs font-bold text-[#9f1239] hover:bg-[#fdecec]"
+              >
+                <ArrowDownRight className="size-3.5" aria-hidden="true" />
+                Đi tới chỗ lỗi
+              </button>
             </div>
           )}
 
@@ -2081,14 +2851,23 @@ export function OfficialBlueprintEditorPanel({
             </button>
             <div className="flex flex-wrap items-center justify-end gap-3">
               {!summary.isPointsExact && (
-                <span className="text-xs font-semibold text-[#9f1239]">
-                  Cần tổng trọng số bằng đúng 10.00 đ để lưu (hiện tại:{' '}
-                  {summary.totalPoints.toFixed(2)} đ)
-                </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-xs font-semibold text-[#9f1239]">
+                    Cần tổng trọng số bằng đúng 10.00 đ để lưu (hiện tại:{' '}
+                    {summary.totalPoints.toFixed(2)} đ · {pointsDeltaText})
+                  </span>
+                  <button
+                    type="button"
+                    onClick={distributePointsEvenly}
+                    className="inline-flex h-8 items-center rounded-lg border border-[#c2415b] bg-[#fff1f3] px-2.5 text-xs font-bold text-[#9f1239] hover:bg-[#fdecec]"
+                  >
+                    {showPercent ? 'Chia đều 100%' : 'Chia đều 10.00 đ'}
+                  </button>
+                </div>
               )}
               <button
                 type="submit"
-                disabled={saving || !summary.isPointsExact}
+                disabled={saving}
                 className={ds.primaryButton}
               >
                 <Save className="size-4" aria-hidden="true" />

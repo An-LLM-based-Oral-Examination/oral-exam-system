@@ -1,3 +1,4 @@
+import { StrictMode } from 'react'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -445,24 +446,24 @@ describe('MF-04 Redesign v3 — Department Head (Trưởng Bộ Môn) Wave 3 Ver
     expect(officialBlueprintService.save).not.toHaveBeenCalled()
     unmount()
 
-    // 4. totalSlots = 21 > 20 (with exact 10.00 points sum: 19 * 0.50 + 2 * 0.25 = 10.00)
-    const twentyOneSlots: OfficialBlueprintSlotDto[] = Array.from({ length: 21 }, (_, idx) =>
-      makeBlueprintSlot(idx + 1, { maxPoints: idx < 19 ? 0.5 : 0.25 }),
-    )
+    // 4. 21 Phần, mỗi Phần đúng một Slot; tổng 19 * 0.50 + 2 * 0.25 = 10.00.
+    const twentyOneSections = Array.from({ length: 21 }, (_, idx) => ({
+      id: `sec-${idx + 1}`,
+      orderIndex: idx + 1,
+      title: `Phần ${idx + 1}`,
+      description: null,
+      durationMinutes: 1,
+      slots: [makeBlueprintSlot(idx + 1, {
+        sectionId: `sec-${idx + 1}`,
+        slotOrderInSection: 1,
+        maxPoints: idx < 19 ? 0.5 : 0.25,
+      })],
+    }))
     vi.mocked(officialBlueprintService.getActive).mockResolvedValue({
       hasBlueprint: true,
       blueprint: makeBlueprint({
         totalQuestions: 21,
-        sections: [
-          {
-            id: 'sec-many',
-            orderIndex: 1,
-            title: 'Phần nhiều câu',
-            description: null,
-            durationMinutes: 60,
-            slots: twentyOneSlots,
-          },
-        ],
+        sections: twentyOneSections,
       }),
     })
 
@@ -475,7 +476,7 @@ describe('MF-04 Redesign v3 — Department Head (Trưởng Bộ Môn) Wave 3 Ver
       ),
     ).toBeInTheDocument()
     expect(officialBlueprintService.save).not.toHaveBeenCalled()
-  })
+  }, 15_000)
 
   it('OfficialBlueprintEditorPanel keeps version history accessible with 0 question types and handles bloomLevel=null without React warnings', async () => {
     const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
@@ -545,15 +546,12 @@ describe('MF-04 Redesign v3 — Department Head (Trưởng Bộ Môn) Wave 3 Ver
       blueprint: makeBlueprint({
         sections: [
           {
-            id: 'sec-1',
-            orderIndex: 1,
-            title: 'Phần 1',
-            description: null,
-            durationMinutes: 20,
-            slots: [
-              makeBlueprintSlot(1, { bloomLevel: null, maxPoints: 5 }),
-              makeBlueprintSlot(2, { bloomLevel: 'Analyze', maxPoints: 5 }),
-            ],
+            id: 'sec-1', orderIndex: 1, title: 'Phần 1', description: null, durationMinutes: 10,
+            slots: [makeBlueprintSlot(1, { bloomLevel: null, maxPoints: 5 })],
+          },
+          {
+            id: 'sec-2', orderIndex: 2, title: 'Phần 2', description: null, durationMinutes: 10,
+            slots: [makeBlueprintSlot(2, { sectionId: 'sec-2', slotOrderInSection: 1, bloomLevel: 'Analyze', maxPoints: 5 })],
           },
         ],
       }),
@@ -577,12 +575,8 @@ describe('MF-04 Redesign v3 — Department Head (Trưởng Bộ Môn) Wave 3 Ver
         'course-1',
         expect.objectContaining({
           sections: [
-            expect.objectContaining({
-              slots: expect.arrayContaining([
-                expect.objectContaining({ slotOrderInSection: 1, bloomLevel: null }),
-                expect.objectContaining({ slotOrderInSection: 2, bloomLevel: 'Analyze' }),
-              ]),
-            }),
+            expect.objectContaining({ slots: [expect.objectContaining({ slotOrderInSection: 1, bloomLevel: null })] }),
+            expect.objectContaining({ slots: [expect.objectContaining({ slotOrderInSection: 1, bloomLevel: 'Analyze' })] }),
           ],
         }),
       ),
@@ -1077,36 +1071,214 @@ describe('MF-04 Redesign v3 — Department Head (Trưởng Bộ Môn) Wave 3 Ver
       <OfficialBlueprintEditorPanel courseId="course-1" courseCode="SWP391" />,
     )
     expect(
-      await screen.findByText(/Khung đề cũ chưa có cấu trúc Phần\/Slot v3/i),
+      await screen.findByText(/Khung đề cũ chưa có cấu trúc theo từng Phần/i),
     ).toBeInTheDocument()
+    expect(
+      screen.getByText(/Phần thi là đồng hồ cứng tuyệt đối — không chuyển giờ dư sang Phần sau/i),
+    ).toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('Trọng số điểm *'), { target: { value: '9' } })
     expect(
       screen.getByText(/Cần tổng trọng số bằng đúng 10\.00 đ để lưu/i),
     ).toBeInTheDocument()
     unmount2()
 
-    // 20 slots disables Add Slot and Add Section buttons
-    const twentySlots: OfficialBlueprintSlotDto[] = Array.from({ length: 20 }, (_, idx) =>
-      makeBlueprintSlot(idx + 1, { maxPoints: 0.5 }),
-    )
+    // 20 Phần, mỗi Phần một Slot, disables adding another Phần.
+    const twentySections = Array.from({ length: 20 }, (_, idx) => ({
+      id: `sec-${idx + 1}`,
+      orderIndex: idx + 1,
+      title: `Phần ${idx + 1}`,
+      description: null,
+      durationMinutes: 1,
+      slots: [makeBlueprintSlot(idx + 1, {
+        sectionId: `sec-${idx + 1}`,
+        slotOrderInSection: 1,
+        maxPoints: 0.5,
+      })],
+    }))
     vi.mocked(officialBlueprintService.getActive).mockResolvedValue({
       hasBlueprint: true,
       blueprint: makeBlueprint({
         totalQuestions: 20,
-        sections: [
-          {
-            id: 'sec-20',
-            orderIndex: 1,
-            title: 'Tổng hợp',
-            description: null,
-            durationMinutes: 60,
-            slots: twentySlots,
-          },
-        ],
+        sections: twentySections,
       }),
     })
     render(<OfficialBlueprintEditorPanel courseId="course-1" courseCode="SWP391" />)
     expect(await screen.findByText(/20\/20 câu/)).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /Thêm Slot vào Phần 1/i })).toBeDisabled()
+    expect(screen.getByRole('button', { name: /Thêm vị trí câu hỏi vào Phần 1$/i })).toBeDisabled()
     expect(screen.getByRole('button', { name: /Thêm Phần thi mới/i })).toBeDisabled()
+  }, 15_000)
+
+  it('ExamBankDeliverySelector disables and badges sets whose structureId mismatches the preparation blueprint', async () => {
+    vi.mocked(examSetBankService.list).mockResolvedValue({
+      items: [
+        makeBankItem('set-match', {
+          setCode: 'SWP391-V1',
+          structureId: 'bp-v1',
+          structureVersion: 1,
+        }),
+        makeBankItem('set-mismatch', {
+          setCode: 'SWP391-V2',
+          structureId: 'bp-v2',
+          structureVersion: 2,
+        }),
+      ],
+      totalCount: 2,
+      pageNumber: 1,
+      pageSize: 12,
+      totalPages: 1,
+    })
+
+    render(
+      <ExamBankDeliverySelector
+        preparation={makePreparation({ examStructureId: 'bp-v1' })}
+        onClose={vi.fn()}
+        onDelivered={vi.fn()}
+      />,
+    )
+
+    expect(
+      await screen.findByRole('checkbox', { name: /Chọn bàn giao bộ đề SWP391-V1/ }),
+    ).toBeEnabled()
+    expect(
+      screen.getByRole('checkbox', { name: /Chọn bàn giao bộ đề SWP391-V2/ }),
+    ).toBeDisabled()
+    expect(screen.getByText('Lệch khung đề')).toBeInTheDocument()
+  })
+
+  it('OfficialBlueprintEditorPanel highlights mismatched point inputs in red, shows delta, and supports 1-click Chia đều 10.00 đ', async () => {
+    vi.mocked(courseQuestionTypeService.list).mockResolvedValue([sampleQuestionType])
+    vi.mocked(officialBlueprintService.listVersions).mockResolvedValue([])
+    vi.mocked(officialBlueprintService.getActive).mockResolvedValue({
+      hasBlueprint: true,
+      blueprint: makeBlueprint({
+        sections: [
+          {
+            id: 'sec-1',
+            orderIndex: 1,
+            title: 'Phần 1',
+            description: null,
+            durationMinutes: 10,
+            slots: [makeBlueprintSlot(1, { maxPoints: 6 })],
+          },
+          {
+            id: 'sec-2',
+            orderIndex: 2,
+            title: 'Phần 2',
+            description: null,
+            durationMinutes: 10,
+            slots: [makeBlueprintSlot(2, { sectionId: 'sec-2', maxPoints: 4 })],
+          },
+        ],
+      }),
+    })
+
+    render(<OfficialBlueprintEditorPanel courseId="course-1" courseCode="SWP391" />)
+    expect(await screen.findByText(/Tổng trọng số: 10\.00 \/ 10\.00 đ/)).toBeInTheDocument()
+
+    const pointInputs = screen.getAllByLabelText('Trọng số điểm *') as HTMLInputElement[]
+    expect(pointInputs).toHaveLength(2)
+    expect(pointInputs[0]).toHaveAttribute('aria-invalid', 'false')
+    expect(pointInputs[1]).toHaveAttribute('aria-invalid', 'false')
+
+    // Change Phần 1 from 6.00 to 5.00 -> total 9.00 (Thiếu 1.00 đ)
+    fireEvent.change(pointInputs[0], { target: { value: '5' } })
+    expect(pointInputs[0]).toHaveAttribute('aria-invalid', 'true')
+    expect(pointInputs[1]).toHaveAttribute('aria-invalid', 'true')
+    expect(screen.getAllByText(/Thiếu 1\.00 đ/i).length).toBeGreaterThan(0)
+
+    // Clicking Save when mismatched triggers validation alert & does not call save API
+    fireEvent.click(screen.getByRole('button', { name: /Lưu Khung đề thi thật/i }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(/bắt buộc bằng đúng 10\.00 điểm/i)
+    expect(officialBlueprintService.save).not.toHaveBeenCalled()
+
+    // 1-click Chia đều 10.00 đ rebalances to 5.00 + 5.00 and clears red state
+    const splitButtons = screen.getAllByRole('button', { name: 'Chia đều 10.00 đ' })
+    fireEvent.click(splitButtons[0])
+    expect(screen.getByText(/Tổng trọng số: 10\.00 \/ 10\.00 đ/)).toBeInTheDocument()
+    expect(pointInputs[0].value).toBe('5.00')
+    expect(pointInputs[1].value).toBe('5.00')
+    expect(pointInputs[0]).toHaveAttribute('aria-invalid', 'false')
+    expect(pointInputs[1]).toHaveAttribute('aria-invalid', 'false')
+  })
+
+  it('OfficialBlueprintEditorPanel lets TBM add multiple Slots in one Section and saves multi-slot payload', async () => {
+    vi.mocked(courseQuestionTypeService.list).mockResolvedValue([sampleQuestionType])
+    vi.mocked(officialBlueprintService.listVersions).mockResolvedValue([])
+    vi.mocked(officialBlueprintService.getActive).mockResolvedValue({
+      hasBlueprint: false,
+      blueprint: null,
+    })
+    vi.mocked(officialBlueprintService.save).mockResolvedValue({
+      blueprint: makeBlueprint(),
+      createdNewVersion: false,
+      previousStructureId: null,
+    })
+
+    render(<OfficialBlueprintEditorPanel courseId="course-1" courseCode="SWT301" />)
+    expect(await screen.findByText(/Tổng trọng số: 10\.00 \/ 10\.00 đ/)).toBeInTheDocument()
+
+    // Add a second slot into Phần 1 -> auto-rebalances 5.00 + 5.00 = 10.00
+    fireEvent.click(screen.getByRole('button', { name: 'Thêm vị trí câu hỏi vào Phần 1' }))
+    const pointInputs = screen.getAllByLabelText('Trọng số điểm *') as HTMLInputElement[]
+    expect(pointInputs).toHaveLength(2)
+    expect(pointInputs[0].value).toBe('5.00')
+    expect(pointInputs[1].value).toBe('5.00')
+
+    fireEvent.click(screen.getByRole('button', { name: /Lưu Khung đề thi thật/i }))
+    await waitFor(() =>
+      expect(officialBlueprintService.save).toHaveBeenCalledWith(
+        'course-1',
+        expect.objectContaining({
+          sections: [
+            expect.objectContaining({
+              orderIndex: 1,
+              slots: [
+                expect.objectContaining({ slotOrderInSection: 1, maxPoints: 5 }),
+                expect.objectContaining({ slotOrderInSection: 2, maxPoints: 5 }),
+              ],
+            }),
+          ],
+        }),
+      ),
+    )
+  })
+
+  it('OfficialBlueprintEditorPanel distributes 10.00 evenly across 3 Slots under React StrictMode (3.34 + 3.33 + 3.33)', async () => {
+    vi.mocked(courseQuestionTypeService.list).mockResolvedValue([sampleQuestionType])
+    vi.mocked(officialBlueprintService.listVersions).mockResolvedValue([])
+    vi.mocked(officialBlueprintService.getActive).mockResolvedValue({
+      hasBlueprint: true,
+      blueprint: makeBlueprint({
+        sections: [
+          {
+            id: 'sec-1',
+            orderIndex: 1,
+            title: 'Phần 1',
+            description: null,
+            durationMinutes: 15,
+            slots: [
+              makeBlueprintSlot(1, { maxPoints: 3 }),
+              makeBlueprintSlot(2, { slotOrderInSection: 2, maxPoints: 3 }),
+              makeBlueprintSlot(3, { slotOrderInSection: 3, maxPoints: 3 }),
+            ],
+          },
+        ],
+      }),
+    })
+
+    render(
+      <StrictMode>
+        <OfficialBlueprintEditorPanel courseId="course-1" courseCode="SWP391" />
+      </StrictMode>,
+    )
+    expect(await screen.findByText(/Tổng trọng số: 9\.00 \/ 10\.00 đ/)).toBeInTheDocument()
+
+    const splitButtons = screen.getAllByRole('button', { name: 'Chia đều 10.00 đ' })
+    fireEvent.click(splitButtons[0])
+
+    const pointInputs = screen.getAllByLabelText('Trọng số điểm *') as HTMLInputElement[]
+    expect(pointInputs).toHaveLength(3)
+    expect(pointInputs.map((i) => i.value)).toEqual(['3.34', '3.33', '3.33'])
+    expect(screen.getByText(/Tổng trọng số: 10\.00 \/ 10\.00 đ/)).toBeInTheDocument()
   })
 })
