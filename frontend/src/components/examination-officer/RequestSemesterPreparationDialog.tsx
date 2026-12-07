@@ -15,6 +15,7 @@ import { ds } from '@/design/system'
 import { cn } from '@/lib/utils'
 import { EmptyState } from '@/components/common/EmptyState'
 import { toast } from '@/components/common/toastStore'
+import { pickCurrentSemester, sortSemestersNewestFirst } from '@/lib/semester'
 import { userMessage } from '@/lib/userMessage'
 import {
   computeDefaultRequiredExamSets,
@@ -52,12 +53,20 @@ function defaultDeadlineLocal(): string {
 }
 
 export function RequestSemesterPreparationDialog(props: RequestSemesterPreparationDialogProps) {
+  const sortedSemesters = useMemo(
+    () => sortSemestersNewestFirst(props.semesters),
+    [props.semesters],
+  )
   if (!props.open) return null
-  const initialSemesterId = props.defaultSemesterId || props.semesters[0]?.id || ''
+  const initialSemesterId =
+    props.defaultSemesterId ||
+    pickCurrentSemester(sortedSemesters)?.id ||
+    sortedSemesters[0]?.id ||
+    ''
   return (
     <RequestSemesterPreparationContent
       key={initialSemesterId}
-      semesters={props.semesters}
+      semesters={sortedSemesters}
       initialSemesterId={initialSemesterId}
       sessions={props.sessions}
       activeShiftCountBySessionId={props.activeShiftCountBySessionId}

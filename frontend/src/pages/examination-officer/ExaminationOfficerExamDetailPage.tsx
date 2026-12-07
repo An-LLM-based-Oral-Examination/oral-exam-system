@@ -18,6 +18,7 @@ import {
   Shuffle,
   TicketCheck,
   Trash2,
+  UserCog,
   UserPlus,
   UsersRound,
 } from 'lucide-react'
@@ -56,9 +57,15 @@ import { BatchShiftCreatorModal } from '@/components/examination-officer/BatchSh
 import { AutoAllocateWizardDialog } from '@/components/examination-officer/AutoAllocateWizardDialog'
 import { RoomStudentsModal } from '@/components/examination-officer/RoomStudentsModal'
 import {
+  ReassignShiftStaffDialog,
+  type ReassignShiftStaffTarget,
+} from '@/components/examination-officer/ReassignShiftStaffDialog'
+import {
+  collectBusyScheduleForWindow,
   resolveShiftStaffPools,
   toDateTimeLocalValue,
 } from '@/components/examination-officer/shiftStaffHelpers'
+import { ExamRoomSelect } from '@/components/examination-officer/ExamRoomSelect'
 import { ShiftTimeRangePicker } from '@/components/examination-officer/ShiftTimeRangePicker'
 import {
   computeDefaultRequiredExamSets,
@@ -179,6 +186,52 @@ function resolveEffectiveSessionStatus(
   return sessionStatus || 'scheduled'
 }
 
+function resolveInitialWorkflowStep(params: {
+  candidateCount: number
+  allocatedCount: number
+  activeShifts: ReadonlyArray<Pick<ExamShift, 'status' | 'isExamPublished'>>
+  handedOverCount: number
+  requiredSetCount?: number | null
+  effectiveSessionStatus?: string | null
+}): DetailStepId {
+  const {
+    candidateCount,
+    allocatedCount,
+    activeShifts,
+    handedOverCount,
+    requiredSetCount,
+    effectiveSessionStatus,
+  } = params
+
+  const normalizedSession = (effectiveSessionStatus ?? '').trim().toLowerCase()
+  const hasActiveOrFinishedShift = activeShifts.some((shift) => {
+    const status = (shift.status ?? '').trim().toLowerCase()
+    return status === 'in_progress' || status === 'completed'
+  })
+  const publishedCount = activeShifts.filter((shift) => Boolean(shift.isExamPublished)).length
+
+  if (
+    normalizedSession === 'in_progress' ||
+    normalizedSession === 'completed' ||
+    hasActiveOrFinishedShift ||
+    (activeShifts.length > 0 && allocatedCount > 0 && publishedCount === activeShifts.length)
+  ) {
+    return 5
+  }
+
+  if (candidateCount <= 0 && allocatedCount <= 0) {
+    return 1
+  }
+  if (activeShifts.length === 0) {
+    return 2
+  }
+  const minSetsNeeded = requiredSetCount && requiredSetCount > 0 ? requiredSetCount : 1
+  if (handedOverCount < minSetsNeeded) {
+    return 3
+  }
+  return 4
+}
+
 export function ExaminationOfficerExamDetailPage() {
   const { sessionId = '' } = useParams<{ sessionId: string }>()
   return <ExaminationOfficerExamDetailContent key={sessionId} sessionId={sessionId} />
@@ -187,9 +240,13 @@ export function ExaminationOfficerExamDetailPage() {
 function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string }) {
   const navigate = useNavigate()
   const [searchParams, setSearchParams] = useSearchParams()
+  const hasExplicitStepParamOnMountRef = useRef(searchParams.has('step'))
+  const userChangedStepRef = useRef(false)
+  const hasAutoSelectedStepRef = useRef(false)
   const activeStep: DetailStepId = parseDetailStepParam(searchParams.get('step'))
   const setActiveStep = useCallback(
     (next: DetailStepId | ((prev: DetailStepId) => DetailStepId)) => {
+      userChangedStepRef.current = true
       setSearchParams(
         (prevParams) => {
           const current = parseDetailStepParam(prevParams.get('step'))
@@ -223,6 +280,9 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
   const [showBatchShiftModal, setShowBatchShiftModal] = useState(false)
   const [showAutoAllocateModal, setShowAutoAllocateModal] = useState(false)
   const [roomStudentsShiftId, setRoomStudentsShiftId] = useState<string | null>(null)
+  const [reassignStaffTarget, setReassignStaffTarget] = useState<ReassignShiftStaffTarget | null>(
+    null,
+  )
 
   const [editingShift, setEditingShift] = useState<ExamShift | null>(null)
   const [editMaxSeats, setEditMaxSeats] = useState(String(DEFAULT_SHIFT_CAPACITY))
@@ -606,6 +666,22 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
     return examiners
   }, [editingShift, examiners])
 
+  const existingRoomNames = useMemo(
+    () =>
+      shifts
+        .map((item) => item.roomLab)
+        .filter((room): room is string => Boolean(room && room.trim())),
+    [shifts],
+  )
+
+  const editBusySchedule = useMemo(
+    () =>
+      editingShift
+        ? collectBusyScheduleForWindow(shifts, editStartTime, editEndTime, editingShift.id)
+        : null,
+    [editEndTime, editStartTime, editingShift, shifts],
+  )
+
   const submitEditShift = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     if (!editingShift || editBusy || editSubmitPendingRef.current) return
@@ -805,6 +881,52 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
     () => (session ? resolveEffectiveSessionStatus(session.status, activeShifts) : null),
     [activeShifts, session],
   )
+
+  useEffect(() => {
+    if (
+      loading ||
+      !session ||
+      hasExplicitStepParamOnMountRef.current ||
+      userChangedStepRef.current ||
+      hasAutoSelectedStepRef.current
+    ) {
+      return
+    }
+    hasAutoSelectedStepRef.current = true
+    const recommendedStep = resolveInitialWorkflowStep({
+      candidateCount: stepStats.candidateCount,
+      allocatedCount: stepStats.allocatedCount,
+      activeShifts,
+      handedOverCount,
+      requiredSetCount: preparation?.requiredSetCount,
+      effectiveSessionStatus,
+    })
+    if (recommendedStep !== activeStep) {
+      setSearchParams(
+        (prevParams) => {
+          const nextParams = new URLSearchParams(prevParams)
+          if (recommendedStep === 1) {
+            nextParams.delete('step')
+          } else {
+            nextParams.set('step', String(recommendedStep))
+          }
+          return nextParams
+        },
+        { replace: true },
+      )
+    }
+  }, [
+    activeShifts,
+    activeStep,
+    effectiveSessionStatus,
+    handedOverCount,
+    loading,
+    preparation?.requiredSetCount,
+    session,
+    setSearchParams,
+    stepStats.allocatedCount,
+    stepStats.candidateCount,
+  ])
 
   const sessionStatusHint = session
     ? [
@@ -1158,21 +1280,51 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
                         const normalizedShiftStatus = (shift.status ?? '').trim().toLowerCase()
                         const isPreOpenEditable =
                           normalizedShiftStatus === 'scheduled' && !shift.isExamPublished
+                        const canReassignStaffAfterLock =
+                          !isPreOpenEditable &&
+                          normalizedShiftStatus !== 'cancelled' &&
+                          !shift.isGradesPublished &&
+                          typeof officialExamService.reassignShiftStaff === 'function'
                         const editBlockedTitle = shift.isExamPublished
                           ? 'Ca thi đã mở đề, không thể chỉnh sửa thông tin ca.'
                           : normalizedShiftStatus !== 'scheduled'
                             ? 'Chỉ có thể cập nhật ca thi đang ở trạng thái Đã lên lịch trước khi mở đề.'
                             : undefined
                         return (
-                          <button
-                            type="button"
-                            disabled={!isPreOpenEditable}
-                            title={editBlockedTitle}
-                            onClick={() => openEditShift(shift)}
-                            className={ds.outlineButton}
-                          >
-                            Cập nhật ca
-                          </button>
+                          <>
+                            <button
+                              type="button"
+                              disabled={!isPreOpenEditable}
+                              title={editBlockedTitle}
+                              onClick={() => openEditShift(shift)}
+                              className={ds.outlineButton}
+                            >
+                              Cập nhật ca
+                            </button>
+                            {canReassignStaffAfterLock ? (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setReassignStaffTarget({
+                                    shiftId: shift.id,
+                                    shiftName: shift.shiftName,
+                                    roomLab: shift.roomLab,
+                                    courseId: session?.courseId,
+                                    semesterId: session?.semesterId,
+                                    startTime: shift.startTime,
+                                    endTime: shift.endTime,
+                                    proctorUserId: shift.proctorUserId,
+                                    proctorName: shift.proctorName,
+                                    examinerUserId: shift.examinerUserId,
+                                    examinerName: shift.examinerName,
+                                  })
+                                }
+                                className={ds.outlineButton}
+                              >
+                                <UserCog className="size-4" /> Đổi Giám thị / Giám khảo
+                              </button>
+                            ) : null}
+                          </>
                         )
                       })()}
                       {canDeleteShift ? (
@@ -1669,6 +1821,16 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
                           <p className="mt-1 text-xs font-semibold text-[#1C4D8D]">
                             {capacity.assignedTicketsCount}/{capacity.maxSeats ?? 24} thí sinh đã xếp
                           </p>
+                          <p className="mt-1 text-xs font-medium text-[#1E3A5F]">
+                            Giám thị:{' '}
+                            <strong className="text-[#0F2854]">
+                              {shift.proctorName || 'Chưa gán'}
+                            </strong>{' '}
+                            · Giám khảo:{' '}
+                            <strong className="text-[#0F2854]">
+                              {shift.examinerName || 'Chưa gán'}
+                            </strong>
+                          </p>
                         </div>
                         <div className="flex shrink-0 flex-col items-end gap-1">
                           <span className={statusMeta.chipClass}>{statusMeta.label}</span>
@@ -1723,6 +1885,31 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
                             className={ds.outlineButton}
                           >
                             Đổi trạng thái
+                          </button>
+                        ) : null}
+                        {normalizedStatus !== 'cancelled' &&
+                        !shift.isGradesPublished &&
+                        typeof officialExamService.reassignShiftStaff === 'function' ? (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setReassignStaffTarget({
+                                shiftId: shift.id,
+                                shiftName: shift.shiftName,
+                                roomLab: shift.roomLab,
+                                courseId: session?.courseId,
+                                semesterId: session?.semesterId,
+                                startTime: shift.startTime,
+                                endTime: shift.endTime,
+                                proctorUserId: shift.proctorUserId,
+                                proctorName: shift.proctorName,
+                                examinerUserId: shift.examinerUserId,
+                                examinerName: shift.examinerName,
+                              })
+                            }
+                            className={ds.outlineButton}
+                          >
+                            <UserCog className="size-4" /> Đổi Giám thị / Giám khảo
                           </button>
                         ) : null}
                         <Link
@@ -1904,6 +2091,7 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
             }
             proctors={proctors}
             examiners={examiners}
+            existingShifts={shifts}
             onClose={() => setShowBatchShiftModal(false)}
             onCreated={load}
           />
@@ -2144,15 +2332,18 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
                 htmlFor="detail-edit-shift-room"
               >
                 Tên phòng *
-                <input
+                <ExamRoomSelect
                   id="detail-edit-shift-room"
                   required
-                  className={ds.field}
+                  disabled={editBusy}
                   value={editRoomLab}
-                  onChange={(event) => {
-                    setEditRoomLab(event.target.value)
+                  onChange={(nextRoom) => {
+                    setEditRoomLab(nextRoom)
                     if (editError) setEditError('')
                   }}
+                  existingRooms={existingRoomNames}
+                  busyRoomKeys={editBusySchedule?.busyRoomKeys}
+                  busyRoomLabels={editBusySchedule?.busyRoomLabels}
                 />
               </label>
               <ShiftTimeRangePicker
@@ -2172,7 +2363,7 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
               />
               <div className="grid gap-3 sm:grid-cols-2">
                 <label
-                  className="grid gap-1.5 text-xs font-bold text-[#1E3A5F]"
+                  className="grid min-w-0 gap-1.5 text-xs font-bold text-[#1E3A5F]"
                   htmlFor="detail-edit-proctor"
                 >
                   Giám thị *
@@ -2195,12 +2386,22 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
                       >
                         {candidate.fullName}
                         {candidate.detail ? ` · ${candidate.detail}` : ''}
+                        {editBusySchedule?.busyStaffIds.has(candidate.userId)
+                          ? ' — Bận ca khác cùng giờ'
+                          : ''}
                       </option>
                     ))}
                   </select>
+                  {editProctorUserId && editBusySchedule?.busyStaffLabels.get(editProctorUserId) ? (
+                    <span className="flex items-center gap-1 text-[11px] font-semibold text-[#9a630a]">
+                      <AlertTriangle className="size-3 shrink-0" aria-hidden="true" />
+                      Đang bận ca khác cùng giờ (
+                      {editBusySchedule.busyStaffLabels.get(editProctorUserId)})
+                    </span>
+                  ) : null}
                 </label>
                 <label
-                  className="grid gap-1.5 text-xs font-bold text-[#1E3A5F]"
+                  className="grid min-w-0 gap-1.5 text-xs font-bold text-[#1E3A5F]"
                   htmlFor="detail-edit-examiner"
                 >
                   Giám khảo *
@@ -2223,9 +2424,20 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
                       >
                         {candidate.fullName}
                         {candidate.detail ? ` · ${candidate.detail}` : ''}
+                        {editBusySchedule?.busyStaffIds.has(candidate.userId)
+                          ? ' — Bận ca khác cùng giờ'
+                          : ''}
                       </option>
                     ))}
                   </select>
+                  {editExaminerUserId &&
+                  editBusySchedule?.busyStaffLabels.get(editExaminerUserId) ? (
+                    <span className="flex items-center gap-1 text-[11px] font-semibold text-[#9a630a]">
+                      <AlertTriangle className="size-3 shrink-0" aria-hidden="true" />
+                      Đang bận ca khác cùng giờ (
+                      {editBusySchedule.busyStaffLabels.get(editExaminerUserId)})
+                    </span>
+                  ) : null}
                 </label>
               </div>
               <label
@@ -2255,6 +2467,16 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
             </form>
           </FormDialog>
         ) : null}
+
+        <ReassignShiftStaffDialog
+          open={Boolean(reassignStaffTarget)}
+          target={reassignStaffTarget}
+          existingShifts={shifts}
+          initialProctors={proctors}
+          initialExaminers={examiners}
+          onClose={() => setReassignStaffTarget(null)}
+          onReassigned={load}
+        />
 
         {showRequestPrepModal ? (
           <RequestExamPreparationDialog

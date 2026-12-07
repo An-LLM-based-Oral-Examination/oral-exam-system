@@ -5,6 +5,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
+using OralExamination.Application.Features.OfficialExams.Commands.FinalizeShiftGrading;
 using OralExamination.Application.Features.OfficialExams.Commands.LockExamTicket;
 using OralExamination.Application.Features.OfficialExams.Commands.PublishGrades;
 using OralExamination.Application.Features.Proctor.Commands.SuspendExamTicket;
@@ -29,7 +30,8 @@ public class PublishGradesCommandHandlerTests
     private async Task<(User Lecturer, RealExamSessionShift Shift, List<StudentExamTicket> Tickets)> SeedShiftDataAsync(
         OralExamDbContext context,
         int ticketCount = 3,
-        bool allScored = true)
+        bool allScored = true,
+        bool finalized = false)
     {
         var lecturer = new User
         {
@@ -110,8 +112,8 @@ public class PublishGradesCommandHandlerTests
                 StudentId = student.Id,
                 SeatNumber = i,
                 IpAddress = $"192.168.1.{100 + i}",
-                Status = "AUDITED",
-                IsLocked = false
+                Status = finalized ? ExamTicketStatus.Locked : ExamTicketStatus.Audited,
+                IsLocked = finalized
             };
 
             // Nếu allScored = true, tất cả đều có điểm. Nếu false, sinh viên cuối cùng chưa có điểm.
@@ -141,11 +143,11 @@ public class PublishGradesCommandHandlerTests
         return (lecturer, shift, tickets);
     }
 
-    [Fact(DisplayName = "1. HARD VERIFICATION GATE: Công bố điểm THÀNH CÔNG khi 100% sinh viên ca thi có điểm")]
+    [Fact(DisplayName = "1. HARD VERIFICATION GATE: Công bố điểm THÀNH CÔNG khi 100% sinh viên ca thi có điểm và đã chốt điểm")]
     public async Task Handle_Should_Publish_Successfully_When_100_Percent_Students_Scored()
     {
         using var context = CreateDbContext();
-        var (lecturer, shift, tickets) = await SeedShiftDataAsync(context, ticketCount: 3, allScored: true);
+        var (lecturer, shift, tickets) = await SeedShiftDataAsync(context, ticketCount: 3, allScored: true, finalized: true);
 
         var handler = new PublishGradesCommandHandler(context);
         var command = new PublishGradesCommand(shift.Id, lecturer.Id);
@@ -344,6 +346,8 @@ public class PublishGradesCommandHandlerTests
         };
         context.LecturerAudits.Add(audit);
         ticket.LecturerAudit = audit;
+        ticket.Status = ExamTicketStatus.Locked;
+        ticket.IsLocked = true;
         await context.SaveChangesAsync();
 
         var handler = new PublishGradesCommandHandler(context);
@@ -362,7 +366,7 @@ public class PublishGradesCommandHandlerTests
     public async Task Handle_Should_Pass_When_Actor_Is_ExaminationOfficer()
     {
         using var context = CreateDbContext();
-        var (_, shift, _) = await SeedShiftDataAsync(context, ticketCount: 2, allScored: true);
+        var (_, shift, _) = await SeedShiftDataAsync(context, ticketCount: 2, allScored: true, finalized: true);
 
         var examOfficer = new User
         {
@@ -449,6 +453,23 @@ public class PublishGradesCommandHandlerTests
         suspendResult.Value.Status.Should().Be(ExamTicketStatus.Audited);
         suspendResult.Value.IsSuspended.Should().BeTrue();
 
+        var examiner = new User
+        {
+            Id = Guid.NewGuid(),
+            Email = "examiner.utdef001@fpt.edu.vn",
+            FullName = "Giám khảo chốt điểm",
+            Role = UserRole.Lecturer,
+            IsActive = true
+        };
+        context.Users.Add(examiner);
+        shift.ExaminerUserId = examiner.Id;
+        await context.SaveChangesAsync();
+
+        var finalizeResult = await new FinalizeShiftGradingCommandHandler(context).Handle(
+            new FinalizeShiftGradingCommand(examiner.Id, shift.Id),
+            CancellationToken.None);
+        finalizeResult.IsSuccess.Should().BeTrue(because: finalizeResult.Error);
+
         var publishHandler = new PublishGradesCommandHandler(context);
         var publishResult = await publishHandler.Handle(
             new PublishGradesCommand(shift.Id, officer.Id),
@@ -477,7 +498,7 @@ public class PublishGradesCommandHandlerTests
     public async Task Handle_Should_Allow_Manually_Locked_Ticket_With_IsLocked_True()
     {
         using var context = CreateDbContext();
-        var (officer, shift, tickets) = await SeedShiftDataAsync(context, ticketCount: 2, allScored: true);
+        var (officer, shift, tickets) = await SeedShiftDataAsync(context, ticketCount: 2, allScored: true, finalized: true);
 
         var manuallyLockedTicket = tickets[1];
         manuallyLockedTicket.Status = ExamTicketStatus.Locked;
@@ -651,7 +672,8 @@ public class PublishGradesCommandHandlerTests
         var (officer, shift, tickets) = await SeedShiftDataAsync(context, ticketCount: 1, allScored: true);
         var ticket = tickets[0];
         var submission = ticket.Submissions.Single();
-        ticket.Status = ExamTicketStatus.AiGraded;
+        ticket.Status = ExamTicketStatus.Locked;
+        ticket.IsLocked = true;
         submission.GradingStatus = "ai_graded";
         submission.AiScore = 8.5m;
         submission.FinalScore = null;
@@ -705,5 +727,79 @@ public class PublishGradesCommandHandlerTests
         result.IsSuccess.Should().BeFalse();
         result.Error.Should().Be(PublishGradesErrors.IncompleteGrades);
         tickets[0].IsLocked.Should().BeFalse();
+    }
+
+    [Fact(DisplayName = "21. HARD GATE: Chặn PublishGrades khi vé đang ở AI_GRADED (IsLocked=false) chưa được Giám khảo chốt điểm")]
+    public async Task Handle_Should_Block_When_Tickets_Are_AiGraded_And_Not_Finalized()
+    {
+        using var context = CreateDbContext();
+        var (officer, shift, tickets) = await SeedShiftDataAsync(context, ticketCount: 2, allScored: true, finalized: false);
+        foreach (var ticket in tickets)
+        {
+            ticket.Status = ExamTicketStatus.AiGraded;
+            ticket.IsLocked = false;
+            ticket.Submissions.First().GradingStatus = "ai_graded";
+        }
+        await context.SaveChangesAsync();
+
+        var result = await new PublishGradesCommandHandler(context)
+            .Handle(new PublishGradesCommand(shift.Id, officer.Id), CancellationToken.None);
+
+        result.IsSuccess.Should().BeFalse();
+        result.Error.Should().Be(PublishGradesErrors.GradingNotFinalized);
+        tickets.Should().OnlyContain(t => !t.IsLocked && t.Status == ExamTicketStatus.AiGraded && t.GradesPublishedAt == null);
+    }
+
+    [Fact(DisplayName = "22. HARD GATE: Chặn PublishGrades khi vé đang ở AUDITED (IsLocked=false) chưa được Giám khảo chốt điểm")]
+    public async Task Handle_Should_Block_When_Tickets_Are_Audited_And_Not_Finalized()
+    {
+        using var context = CreateDbContext();
+        var (officer, shift, tickets) = await SeedShiftDataAsync(context, ticketCount: 2, allScored: true, finalized: false);
+
+        var result = await new PublishGradesCommandHandler(context)
+            .Handle(new PublishGradesCommand(shift.Id, officer.Id), CancellationToken.None);
+
+        result.IsSuccess.Should().BeFalse();
+        result.Error.Should().Be(PublishGradesErrors.GradingNotFinalized);
+        tickets.Should().OnlyContain(t => !t.IsLocked && t.Status == ExamTicketStatus.Audited && t.GradesPublishedAt == null);
+    }
+
+    [Fact(DisplayName = "23. HARD GATE: PublishGrades thành công ngay sau khi Giám khảo gọi FinalizeShiftGradingCommandHandler")]
+    public async Task Handle_Should_Succeed_Immediately_After_Examiner_Finalizes_Shift_Grading()
+    {
+        using var context = CreateDbContext();
+        var (officer, shift, tickets) = await SeedShiftDataAsync(context, ticketCount: 2, allScored: true, finalized: false);
+
+        var examiner = new User
+        {
+            Id = Guid.NewGuid(),
+            Email = "examiner.finalize.gate@fpt.edu.vn",
+            FullName = "Giám khảo ca thi",
+            Role = UserRole.Lecturer,
+            IsActive = true
+        };
+        context.Users.Add(examiner);
+        shift.ExaminerUserId = examiner.Id;
+        await context.SaveChangesAsync();
+
+        // Trước khi chốt điểm -> bị chặn GradingNotFinalized
+        var prePublish = await new PublishGradesCommandHandler(context)
+            .Handle(new PublishGradesCommand(shift.Id, officer.Id), CancellationToken.None);
+        prePublish.IsSuccess.Should().BeFalse();
+        prePublish.Error.Should().Be(PublishGradesErrors.GradingNotFinalized);
+
+        // Giám khảo chốt điểm toàn ca
+        var finalize = await new FinalizeShiftGradingCommandHandler(context)
+            .Handle(new FinalizeShiftGradingCommand(examiner.Id, shift.Id), CancellationToken.None);
+        finalize.IsSuccess.Should().BeTrue(finalize.Error);
+        finalize.Value.FinalizedCount.Should().Be(2);
+        finalize.Value.TotalTickets.Should().Be(2);
+
+        // Khảo thí công bố điểm thành công ngay sau đó
+        var publish = await new PublishGradesCommandHandler(context)
+            .Handle(new PublishGradesCommand(shift.Id, officer.Id), CancellationToken.None);
+        publish.IsSuccess.Should().BeTrue(publish.Error);
+        publish.Value.TotalPublished.Should().Be(2);
+        tickets.Should().OnlyContain(t => t.Status == ExamTicketStatus.Published && t.IsLocked && t.GradesPublishedAt != null);
     }
 }

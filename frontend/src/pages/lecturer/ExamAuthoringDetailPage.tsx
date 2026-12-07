@@ -473,25 +473,55 @@ export function ExamAuthoringDetailPage() {
           />
         </div>
         {!locked && status === 'DRAFT' && ready.length > 0 && (
-          <div className="mt-3 flex flex-wrap items-center gap-2 border-y border-[#9EB7D2] bg-[#F4FBFD] px-5 py-3">
-            <button
-              type="button"
-              disabled={loading}
-              onClick={() =>
-                setCheckedIds(checkedReady.length === ready.length ? [] : ready.map((p) => p.id))
-              }
-              className="inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-[#4988C4] bg-white px-3 text-xs font-bold text-[#1E3A5F] transition duration-200 hover:-translate-y-0.5 hover:bg-white disabled:opacity-45 motion-reduce:transform-none"
-            >
-              {checkedReady.length === ready.length ? (
-                <X className="size-3.5" />
-              ) : (
-                <Check className="size-3.5" />
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-y border-[#9EB7D2] bg-[#F4FBFD] px-5 py-3">
+            <div className="flex flex-wrap items-center gap-2">
+              {checkedReady.length < ready.length && (
+                <button
+                  type="button"
+                  disabled={loading}
+                  title="Chọn tất cả bản nháp hoàn chỉnh sẵn sàng gửi duyệt"
+                  onClick={() => setCheckedIds(ready.map((p) => p.id))}
+                  className="inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-[#4988C4] bg-white px-3 text-xs font-bold text-[#1E3A5F] transition duration-200 hover:-translate-y-0.5 hover:bg-white disabled:opacity-45 motion-reduce:transform-none"
+                >
+                  <Check className="size-3.5" aria-hidden="true" />
+                  Chọn tất cả
+                </button>
               )}
-              {checkedReady.length === ready.length ? 'Bỏ chọn' : 'Chọn tất cả'}
-            </button>
-            <span className="text-xs font-semibold text-[#1E3A5F]">
-              Đã chọn {checkedReady.length} bộ đề hoàn chỉnh
-            </span>
+              {checkedReady.length > 0 && (
+                <button
+                  type="button"
+                  disabled={loading}
+                  onClick={() => setCheckedIds([])}
+                  className="inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-[#9EB7D2] bg-white px-3 text-xs font-bold text-[#1E3A5F] transition duration-200 hover:border-[#4988C4] disabled:opacity-45"
+                >
+                  <X className="size-3.5" aria-hidden="true" />
+                  Bỏ chọn
+                </button>
+              )}
+              <span className="text-xs font-semibold text-[#1E3A5F]">
+                Đã chọn{' '}
+                <strong className="text-[#0F2854] tabular-nums">
+                  {checkedReady.length}/{ready.length}
+                </strong>{' '}
+                bản nháp hoàn chỉnh
+                {filtered.length > ready.length
+                  ? ` (${filtered.length - ready.length} bản chưa đủ điều kiện)`
+                  : ''}
+              </span>
+            </div>
+            {canSubmit && checkedReady.length > 0 && (
+              <button
+                type="button"
+                className={cn(ds.primaryButton, 'min-h-9 px-3 text-xs')}
+                onClick={() => {
+                  setSubmitIds(sendable.map((p) => p.id))
+                  setSubmitError('')
+                }}
+              >
+                <Send className="size-3.5" aria-hidden="true" />
+                Gửi duyệt các bản đã chọn
+              </button>
+            )}
           </div>
         )}
         {!locked && (

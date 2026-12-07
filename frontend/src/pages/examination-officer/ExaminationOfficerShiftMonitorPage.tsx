@@ -12,8 +12,10 @@ import {
   Play,
   Radio,
   RefreshCw,
+  RotateCcw,
   ScanSearch,
   ShieldAlert,
+  UserX,
 } from 'lucide-react'
 import { Link, useParams } from 'react-router-dom'
 import { proctorService } from '@/services/proctor.service'
@@ -24,6 +26,7 @@ import type {
   AuditEvidenceItem,
   ExamAntiCheatLog,
   OfficialShiftStatusValue,
+  ShiftOverview,
 } from '@/types/officialExam.types'
 import { PageBanner, SectionHeader } from '@/design/ui'
 import { ConfirmDialog } from '@/design/ConfirmDialog'
@@ -39,6 +42,15 @@ import {
   SuspendTicketDialog,
   type SuspendTicketTarget,
 } from '@/components/examination-officer/SuspendTicketDialog'
+import {
+  UnsuspendTicketDialog,
+  type UnsuspendTicketTarget,
+} from '@/components/examination-officer/UnsuspendTicketDialog'
+import {
+  ReassignShiftStaffDialog,
+  type ReassignShiftStaffTarget,
+} from '@/components/examination-officer/ReassignShiftStaffDialog'
+import { ShiftOverviewPanel } from '@/components/examination-officer/ShiftOverviewPanel'
 import {
   EmergencyExitChallengeDialog,
   type EmergencyExitTarget,
@@ -148,11 +160,16 @@ function formatDeviceShort(deviceId?: string | null) {
 export function ExaminationOfficerShiftMonitorPage() {
   const { shiftId = '' } = useParams<{ shiftId: string }>()
   const [attendance, setAttendance] = useState<ShiftAttendanceMonitor | null>(null)
+  const [overview, setOverview] = useState<ShiftOverview | null>(null)
   const [evidence, setEvidence] = useState<AuditEvidenceItem[]>([])
   const [antiCheatLogs, setAntiCheatLogs] = useState<ExamAntiCheatLog[]>([])
   const [unlockTarget, setUnlockTarget] = useState<UnlockDeviceTarget | null>(null)
   const [suspendTarget, setSuspendTarget] = useState<SuspendTicketTarget | null>(null)
+  const [unsuspendTarget, setUnsuspendTarget] = useState<UnsuspendTicketTarget | null>(null)
+  const [reassignTarget, setReassignTarget] = useState<ReassignShiftStaffTarget | null>(null)
   const [emergencyExitTarget, setEmergencyExitTarget] = useState<EmergencyExitTarget | null>(null)
+  const [confirmMarkAbsentOpen, setConfirmMarkAbsentOpen] = useState(false)
+  const [markAbsentBusy, setMarkAbsentBusy] = useState(false)
   const [seatFilter, setSeatFilter] = useState<SeatFilter>('all')
   const [confirmShiftAction, setConfirmShiftAction] = useState<OfficialShiftStatusValue | null>(null)
   const [statusBusy, setStatusBusy] = useState(false)
@@ -165,6 +182,7 @@ export function ExaminationOfficerShiftMonitorPage() {
   const activeShiftIdRef = useRef(shiftId)
   const abortControllerRef = useRef<AbortController | null>(null)
   const statusBusyRef = useRef(false)
+  const markAbsentPendingRef = useRef(false)
   const attendanceRefreshInFlightRef = useRef(false)
 
   useEffect(() => {
@@ -200,10 +218,13 @@ export function ExaminationOfficerShiftMonitorPage() {
     const environmentPolicyRequest = typeof officialExamService.getKioskEnvironmentPolicy === 'function'
       ? officialExamService.getKioskEnvironmentPolicy(shiftId)
       : Promise.resolve({ shiftId, allowMultipleDisplays: false })
-    const [attendanceResult, antiCheatResult, environmentPolicyResult] = await Promise.allSettled([
+    const [attendanceResult, antiCheatResult, environmentPolicyResult, overviewResult] = await Promise.allSettled([
       proctorService.getShiftAttendance(shiftId),
       officialExamService.getAntiCheatLogs(shiftId, undefined, controller.signal),
       environmentPolicyRequest,
+      typeof officialExamService.getShiftOverview === 'function'
+        ? officialExamService.getShiftOverview(shiftId, controller.signal)
+        : Promise.resolve(null as ShiftOverview | null),
     ])
     if (epoch !== loadEpochRef.current || controller.signal.aborted) return
 
@@ -217,6 +238,9 @@ export function ExaminationOfficerShiftMonitorPage() {
     }
     if (environmentPolicyResult.status === 'fulfilled') {
       setAllowMultipleDisplays(environmentPolicyResult.value.allowMultipleDisplays)
+    }
+    if (overviewResult.status === 'fulfilled') {
+      setOverview(overviewResult.value)
     }
 
     const shouldSkipEvidence =
@@ -252,11 +276,15 @@ export function ExaminationOfficerShiftMonitorPage() {
       if (prevShiftIdRef.current !== shiftId) {
         prevShiftIdRef.current = shiftId
         setAttendance(null)
+        setOverview(null)
         setEvidence([])
         setAntiCheatLogs([])
         setUnlockTarget(null)
         setSuspendTarget(null)
+        setUnsuspendTarget(null)
+        setReassignTarget(null)
         setEmergencyExitTarget(null)
+        setConfirmMarkAbsentOpen(false)
         setConfirmShiftAction(null)
         setSeatFilter('all')
         setError('')
@@ -328,8 +356,53 @@ export function ExaminationOfficerShiftMonitorPage() {
   const normalizedShiftStatus = (attendance?.shiftStatus ?? '').trim().toLowerCase()
   const shiftStatusMeta = getShiftStatusMeta(attendance?.shiftStatus)
   const canSuspendTickets = typeof proctorService.suspendTicket === 'function'
+  const canUnsuspendTickets = typeof officialExamService.unsuspendTicket === 'function'
   const canUpdateShiftStatus = typeof officialExamService.updateShiftStatus === 'function'
   const assignedTicketsCount = attendance?.assignedTicketsCount ?? 0
+  const scheduledAbsentSeatsCount = useMemo(
+    () =>
+      seats.filter(
+        (seat) => seat.isOccupied && (seat.status ?? '').trim().toUpperCase() === 'SCHEDULED',
+      ).length,
+    [seats],
+  )
+  const canMarkAbsent = Boolean(
+    !overview?.isGradesPublished &&
+      scheduledAbsentSeatsCount > 0 &&
+      (normalizedShiftStatus === 'completed' || overview?.summary.canMarkAbsent) &&
+      typeof officialExamService.markAbsentTickets === 'function',
+  )
+
+  const executeMarkAbsent = async () => {
+    if (
+      !shiftId ||
+      !canMarkAbsent ||
+      markAbsentPendingRef.current ||
+      markAbsentBusy ||
+      typeof officialExamService.markAbsentTickets !== 'function'
+    ) {
+      return
+    }
+    markAbsentPendingRef.current = true
+    setMarkAbsentBusy(true)
+    setError('')
+    try {
+      const result = await officialExamService.markAbsentTickets(shiftId)
+      setConfirmMarkAbsentOpen(false)
+      toast.success(
+        result.message || `Đã chốt vắng thi (0đ) cho ${result.markedCount} thí sinh.`,
+      )
+      await load()
+    } catch (absentError) {
+      const message = userMessage(absentError, 'Không thể chốt vắng thi cho ca này.')
+      setError(message)
+      toast.error(message)
+      setConfirmMarkAbsentOpen(false)
+    } finally {
+      markAbsentPendingRef.current = false
+      setMarkAbsentBusy(false)
+    }
+  }
   const occupiedSeatsWithoutExamSetCount = useMemo(
     () => seats.filter((seat) => seat.isOccupied && !seat.setCode?.trim()).length,
     [seats],
@@ -465,6 +538,16 @@ export function ExaminationOfficerShiftMonitorPage() {
               <CheckCircle2 className="size-4" /> Kết thúc ca thi
             </button>
           ) : null}
+          {canMarkAbsent ? (
+            <button
+              type="button"
+              onClick={() => setConfirmMarkAbsentOpen(true)}
+              disabled={markAbsentBusy}
+              className={ds.outlineButton}
+            >
+              <UserX className="size-4" /> Chốt vắng thi (0đ) ({scheduledAbsentSeatsCount})
+            </button>
+          ) : null}
           <Link to={`/examination-officer/grades/${shiftId}`} className={ds.outlineButton}>
             <FileBarChart2 className="size-4" /> Công bố điểm
           </Link>
@@ -500,6 +583,59 @@ export function ExaminationOfficerShiftMonitorPage() {
           </label>
         </div>
       </section>
+
+      {overview ? (
+        <ShiftOverviewPanel
+          overview={overview}
+          defaultShowStudentTable={false}
+          canReassignStaff={
+            overview.summary.canReassignStaff &&
+            typeof officialExamService.reassignShiftStaff === 'function'
+          }
+          onReassignStaff={() =>
+            setReassignTarget({
+              shiftId: overview.shiftId,
+              shiftName: overview.shiftName,
+              roomLab: overview.roomLab,
+              courseId: overview.courseId,
+              semesterId: overview.semesterId ?? undefined,
+              startTime: overview.startTime,
+              endTime: overview.endTime,
+              proctorUserId: overview.proctorUserId,
+              proctorName: overview.proctorName,
+              examinerUserId: overview.examinerUserId,
+              examinerName: overview.examinerName,
+            })
+          }
+          onUnsuspendStudent={
+            canUnsuspendTickets && !overview.isGradesPublished
+              ? (student) =>
+                  setUnsuspendTarget({
+                    ticketId: student.ticketId,
+                    studentCode: student.studentCode,
+                    fullName: student.fullName,
+                    seatNumber: student.seatNumber,
+                    suspensionReason: student.overrideReason,
+                    canReopenForExam: normalizedShiftStatus === 'in_progress',
+                  })
+              : undefined
+          }
+          onSuspendStudent={
+            canSuspendTickets &&
+            !overview.isGradesPublished &&
+            (normalizedShiftStatus === 'in_progress' || normalizedShiftStatus === 'completed')
+              ? (student) =>
+                  setSuspendTarget({
+                    ticketId: student.ticketId,
+                    studentCode: student.studentCode,
+                    fullName: student.fullName,
+                    seatNumber: student.seatNumber,
+                    violationCount: student.violationCount,
+                  })
+              : undefined
+          }
+        />
+      ) : null}
 
       <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
         {[
@@ -573,7 +709,9 @@ export function ExaminationOfficerShiftMonitorPage() {
                 !NON_UNLOCKABLE_TICKET_STATUSES.has(statusUpper),
             )
             const canSuspend = Boolean(
-              isShiftActive &&
+              (isShiftActive ||
+                (normalizedShiftStatus === 'completed' && statusUpper === 'LOCKED')) &&
+                !overview?.isGradesPublished &&
                 canSuspendTickets &&
                 seat.ticketId &&
                 !seat.isSuspended &&
@@ -586,6 +724,13 @@ export function ExaminationOfficerShiftMonitorPage() {
                 seat.deviceId &&
                 !seatHardLocked &&
                 !NON_UNLOCKABLE_TICKET_STATUSES.has(statusUpper),
+            )
+            const canUnsuspendSeat = Boolean(
+              canUnsuspendTickets &&
+                seat.ticketId &&
+                seat.isSuspended &&
+                !seatHardLocked &&
+                !overview?.isGradesPublished,
             )
             const formattedSuspensionReason = formatSuspensionReason(seat.suspensionReason)
 
@@ -646,7 +791,7 @@ export function ExaminationOfficerShiftMonitorPage() {
                   ) : null}
                 </div>
 
-                {canUnlock || canIssueEmergencyExit || canSuspend ? (
+                {canUnlock || canIssueEmergencyExit || canSuspend || canUnsuspendSeat ? (
                   <div className="mt-2.5 flex flex-col gap-1.5">
                     {canUnlock ? (
                       <button
@@ -698,6 +843,24 @@ export function ExaminationOfficerShiftMonitorPage() {
                         className="inline-flex w-full items-center justify-center gap-1 rounded-lg border border-rose-600 bg-white px-2 py-1 text-[11px] font-bold text-[#9f1239] transition hover:border-rose-700 hover:bg-[#fdecec]"
                       >
                         <Ban className="size-3" /> Đình chỉ thi
+                      </button>
+                    ) : null}
+                    {canUnsuspendSeat ? (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setUnsuspendTarget({
+                            ticketId: seat.ticketId!,
+                            studentCode: seat.studentCode || seat.studentId || 'Thí sinh',
+                            fullName: seat.fullName,
+                            seatNumber: seat.seatNumber,
+                            suspensionReason: seat.suspensionReason,
+                            canReopenForExam: isShiftActive,
+                          })
+                        }
+                        className="inline-flex w-full items-center justify-center gap-1 rounded-lg border border-[#1C4D8D] bg-white px-2 py-1 text-[11px] font-bold text-[#1C4D8D] transition hover:bg-[#e9f4fc]"
+                      >
+                        <RotateCcw className="size-3" /> Gỡ đình chỉ
                       </button>
                     ) : null}
                   </div>
@@ -890,6 +1053,36 @@ export function ExaminationOfficerShiftMonitorPage() {
         target={emergencyExitTarget}
         onClose={() => setEmergencyExitTarget(null)}
       />
+
+      <UnsuspendTicketDialog
+        open={Boolean(unsuspendTarget)}
+        target={unsuspendTarget}
+        onClose={() => setUnsuspendTarget(null)}
+        onUnsuspended={() => void load()}
+      />
+
+      <ReassignShiftStaffDialog
+        open={Boolean(reassignTarget)}
+        target={reassignTarget}
+        onClose={() => setReassignTarget(null)}
+        onReassigned={() => void load()}
+      />
+
+      {confirmMarkAbsentOpen ? (
+        <ConfirmDialog
+          variant="calm"
+          tone="warning"
+          icon={UserX}
+          eyebrow="CHỐT VẮNG THI (0.00Đ)"
+          title={`Chốt vắng thi (0đ) cho ${scheduledAbsentSeatsCount} thí sinh?`}
+          message={`Hệ thống sẽ ghi nhận 0.00 điểm vắng thi cho ${scheduledAbsentSeatsCount} thí sinh chưa vào phòng sau khi ca thi kết thúc.`}
+          confirmLabel="Xác nhận chốt vắng thi"
+          cancelLabel="Hủy"
+          pending={markAbsentBusy}
+          onConfirm={() => void executeMarkAbsent()}
+          onCancel={() => !markAbsentBusy && setConfirmMarkAbsentOpen(false)}
+        />
+      ) : null}
 
       {confirmShiftAction ? (
         <ConfirmDialog

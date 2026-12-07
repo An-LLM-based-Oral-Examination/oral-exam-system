@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import {
   AlertCircle,
   AlertTriangle,
@@ -8,6 +8,7 @@ import {
   Lock,
   RefreshCw,
   Send,
+  Sparkles,
   Undo2,
 } from 'lucide-react'
 import { EmptyState } from '@/components/common/EmptyState'
@@ -45,7 +46,9 @@ export function ExamBankDeliverySelector({
   const [totalCount, setTotalCount] = useState(0)
   const [searchDraft, setSearchDraft] = useState('')
   const [searchQuery, setSearchQuery] = useState('')
-  const [onlyMatchingStructure, setOnlyMatchingStructure] = useState(false)
+  const [onlyMatchingStructure, setOnlyMatchingStructure] = useState(() =>
+    Boolean(preparation.examStructureId),
+  )
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
 
@@ -54,12 +57,17 @@ export function ExamBankDeliverySelector({
   const [reuseWarnings, setReuseWarnings] = useState<string[]>([])
   const [busy, setBusy] = useState(false)
   const pendingRef = useRef(false)
+  const hasAutoSelectedRef = useRef(false)
 
   const [revokeTarget, setRevokeTarget] = useState<{ examSetId: string; setCode: string } | null>(
     null,
   )
   const loadEpochRef = useRef(0)
   const loadControllerRef = useRef<AbortController | null>(null)
+
+  const alreadyHandedOverCount = preparation.handedOverSetCount
+  const remainingNeeded = Math.max(0, preparation.requiredSetCount - alreadyHandedOverCount)
+  const isSupplemental = alreadyHandedOverCount > 0
 
   const isStructureMismatched = useCallback(
     (item: ExamSetBankItemDto) =>
@@ -69,6 +77,28 @@ export function ExamBankDeliverySelector({
           item.structureId !== preparation.examStructureId,
       ),
     [preparation.examStructureId],
+  )
+
+  const isItemEligibleForDelivery = useCallback(
+    (item: ExamSetBankItemDto) =>
+      !item.isSampleSet &&
+      !item.usedInCurrentSemester &&
+      !item.handedOverToCurrentSession &&
+      !isStructureMismatched(item),
+    [isStructureMismatched],
+  )
+
+  const prioritizeEligibleItems = useCallback(
+    (list: readonly ExamSetBankItemDto[]) =>
+      list
+        .filter((item) => isItemEligibleForDelivery(item))
+        .sort((left, right) => {
+          const leftFresh = (left.pastUsageCount ?? 0) === 0 ? 0 : 1
+          const rightFresh = (right.pastUsageCount ?? 0) === 0 ? 0 : 1
+          if (leftFresh !== rightFresh) return leftFresh - rightFresh
+          return (left.pastUsageCount ?? 0) - (right.pastUsageCount ?? 0)
+        }),
+    [isItemEligibleForDelivery],
   )
 
   const load = useCallback(async () => {
@@ -96,27 +126,36 @@ export function ExamBankDeliverySelector({
       )
       if (!controller.signal.aborted && epoch === loadEpochRef.current) {
         const nextTotalPages = Math.max(1, res.totalPages)
+        const visibleItems = res.items.filter((item) => !item.isSampleSet)
         const ineligibleIds = new Set(
-          res.items
-            .filter(
-              (item) =>
-                item.isSampleSet ||
-                item.usedInCurrentSemester ||
-                item.handedOverToCurrentSession ||
-                isStructureMismatched(item),
-            )
-            .map((item) => item.id),
+          res.items.filter((item) => !isItemEligibleForDelivery(item)).map((item) => item.id),
         )
-        setSelectedIds((current) => {
-          const pruned = current.filter((id) => !ineligibleIds.has(id))
-          return pruned.length === current.length ? current : pruned
-        })
+        if (!hasAutoSelectedRef.current && pageNumber === 1) {
+          const prioritizedEligible = prioritizeEligibleItems(visibleItems)
+          if (remainingNeeded > 0 && prioritizedEligible.length > 0) {
+            hasAutoSelectedRef.current = true
+            setSelectedIds(prioritizedEligible.slice(0, remainingNeeded).map((item) => item.id))
+          } else {
+            if (visibleItems.length > 0) {
+              hasAutoSelectedRef.current = true
+            }
+            setSelectedIds((current) => {
+              const pruned = current.filter((id) => !ineligibleIds.has(id))
+              return pruned.length === current.length ? current : pruned
+            })
+          }
+        } else {
+          setSelectedIds((current) => {
+            const pruned = current.filter((id) => !ineligibleIds.has(id))
+            return pruned.length === current.length ? current : pruned
+          })
+        }
         setTotalCount(res.totalCount)
         setTotalPages(nextTotalPages)
         if (pageNumber > nextTotalPages) {
           setPageNumber(nextTotalPages)
         } else {
-          setItems(res.items.filter((item) => !item.isSampleSet))
+          setItems(visibleItems)
         }
       }
     } catch (err) {
@@ -129,12 +168,14 @@ export function ExamBankDeliverySelector({
       }
     }
   }, [
-    isStructureMismatched,
+    isItemEligibleForDelivery,
     onlyMatchingStructure,
     pageNumber,
     preparation.courseId,
     preparation.examStructureId,
     preparation.sessionId,
+    prioritizeEligibleItems,
+    remainingNeeded,
     searchQuery,
   ])
 
@@ -149,9 +190,21 @@ export function ExamBankDeliverySelector({
     }
   }, [load])
 
-  const alreadyHandedOverCount = preparation.handedOverSetCount
-  const remainingNeeded = Math.max(0, preparation.requiredSetCount - alreadyHandedOverCount)
-  const isSupplemental = alreadyHandedOverCount > 0
+  const prioritizedEligibleVisible = useMemo(
+    () => prioritizeEligibleItems(items),
+    [items, prioritizeEligibleItems],
+  )
+  const quickPickTargetCount =
+    remainingNeeded > 0
+      ? Math.min(remainingNeeded, prioritizedEligibleVisible.length)
+      : prioritizedEligibleVisible.length
+
+  function quickSelectNeeded() {
+    if (prioritizedEligibleVisible.length === 0) return
+    hasAutoSelectedRef.current = true
+    setSubmitError('')
+    setSelectedIds(prioritizedEligibleVisible.slice(0, quickPickTargetCount).map((item) => item.id))
+  }
 
   function toggleItem(item: ExamSetBankItemDto) {
     if (
@@ -272,6 +325,47 @@ export function ExamBankDeliverySelector({
             </div>
           </div>
 
+          {!loading && (prioritizedEligibleVisible.length > 0 || selectedIds.length > 0) && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#CBD8E6] bg-[#F4FBFD] px-3.5 py-2.5">
+              <p className="text-xs font-semibold text-[#1E3A5F]">
+                Khả dụng trang này:{' '}
+                <strong className="text-[#0F2854] tabular-nums">
+                  {prioritizedEligibleVisible.length}
+                </strong>{' '}
+                bộ đề · Ưu tiên bộ đề chưa từng sử dụng ở kỳ trước.
+              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                {quickPickTargetCount > 0 && (
+                  <button
+                    type="button"
+                    className={cn(ds.outlineButton, 'h-8 min-h-8 px-3 text-xs')}
+                    disabled={busy}
+                    onClick={quickSelectNeeded}
+                  >
+                    <Sparkles className="size-3.5" aria-hidden="true" />
+                    {remainingNeeded > 0
+                      ? `Chọn đủ ${quickPickTargetCount} đề`
+                      : `Chọn ${quickPickTargetCount} đề khả dụng`}
+                  </button>
+                )}
+                {selectedIds.length > 0 && (
+                  <button
+                    type="button"
+                    className={cn(ds.outlineButton, 'h-8 min-h-8 px-3 text-xs')}
+                    disabled={busy}
+                    onClick={() => {
+                      hasAutoSelectedRef.current = true
+                      setSelectedIds([])
+                      setSubmitError('')
+                    }}
+                  >
+                    Bỏ chọn
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
           <div className="flex flex-wrap items-center gap-2">
             <div className="relative min-w-0 flex-1">
               <SearchField
@@ -328,19 +422,6 @@ export function ExamBankDeliverySelector({
                 Chỉ hiện đúng khung đề kỳ thi
               </label>
             )}
-            {selectedIds.length > 0 && (
-              <button
-                type="button"
-                className={ds.outlineButton}
-                disabled={busy}
-                onClick={() => {
-                  setSelectedIds([])
-                  setSubmitError('')
-                }}
-              >
-                Bỏ chọn tất cả ({selectedIds.length})
-              </button>
-            )}
           </div>
 
           {error && (
@@ -367,8 +448,30 @@ export function ExamBankDeliverySelector({
           ) : error && items.length === 0 ? null : items.length === 0 ? (
             <EmptyState
               icon={Library}
-              title="Không có bộ đề chính thức (đã duyệt) phù hợp trong Ngân hàng"
-              description="Hãy duyệt bộ đề của giảng viên hoặc phân công thêm giảng viên soạn bổ sung."
+              title={
+                onlyMatchingStructure && preparation.examStructureId
+                  ? 'Chưa có bộ đề đã duyệt khớp đúng phiên bản khung đề này'
+                  : 'Không có bộ đề chính thức (đã duyệt) phù hợp trong Ngân hàng'
+              }
+              description={
+                onlyMatchingStructure && preparation.examStructureId
+                  ? 'Bạn có thể tắt bộ lọc khung đề để kiểm tra các bộ đề thuộc phiên bản khung khác hoặc phân công giảng viên soạn bổ sung.'
+                  : 'Hãy duyệt bộ đề của giảng viên hoặc phân công thêm giảng viên soạn bổ sung.'
+              }
+              action={
+                onlyMatchingStructure && preparation.examStructureId ? (
+                  <button
+                    type="button"
+                    className={ds.outlineButton}
+                    onClick={() => {
+                      setOnlyMatchingStructure(false)
+                      setPageNumber(1)
+                    }}
+                  >
+                    Tắt lọc khung đề để xem toàn bộ kho
+                  </button>
+                ) : undefined
+              }
             />
           ) : (
             <div className="overflow-hidden rounded-xl border border-[#9EB7D2] bg-white">

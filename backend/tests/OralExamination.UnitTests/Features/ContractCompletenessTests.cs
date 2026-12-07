@@ -942,6 +942,10 @@ public class ContractCompletenessTests
         lowScoreEvidence.IsSuspicious.Should().BeTrue();
         lowScoreEvidence.SuspiciousReason.Should().Contain("< 5.00");
 
+        var finalizeShiftRes = await new OralExamination.Application.Features.OfficialExams.Commands.FinalizeShiftGrading.FinalizeShiftGradingCommandHandler(db)
+            .Handle(new OralExamination.Application.Features.OfficialExams.Commands.FinalizeShiftGrading.FinalizeShiftGradingCommand(lecturer.Id, shift.Id), CancellationToken.None);
+        finalizeShiftRes.IsSuccess.Should().BeTrue(finalizeShiftRes.Error);
+
         var publishHandler = new OralExamination.Application.Features.OfficialExams.Commands.PublishGrades.PublishGradesCommandHandler(db);
         var publishRes = await publishHandler.Handle(
             new OralExamination.Application.Features.OfficialExams.Commands.PublishGrades.PublishGradesCommand(shift.Id, officer.Id),

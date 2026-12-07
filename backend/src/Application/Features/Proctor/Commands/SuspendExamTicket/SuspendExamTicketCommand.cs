@@ -6,6 +6,7 @@ using MediatR;
 using Microsoft.EntityFrameworkCore;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
+using OralExamination.Application.Features.OfficialExams;
 using OralExamination.Application.Features.OfficialExams.Common;
 using OralExamination.Application.Features.Proctor.DTOs;
 using OralExamination.Domain.Entities;
@@ -70,6 +71,7 @@ public sealed class SuspendExamTicketCommandHandler
             .Include(t => t.Student)
             .Include(t => t.LecturerAudit)
             .Include(t => t.Submissions)
+                .ThenInclude(s => s.GradingJob)
             .Include(t => t.SectionStates)
             .Include(t => t.SlotStates)
             .FirstOrDefaultAsync(t => t.Id == request.TicketId, cancellationToken);
@@ -78,6 +80,18 @@ public sealed class SuspendExamTicketCommandHandler
         {
             return Result<TicketProctorActionResponseDto>.Failure(
                 "NOT_FOUND: Không tìm thấy vé thi trong hệ thống.");
+        }
+
+        var shiftStatus = await _context.RealExamSessionShifts
+            .AsNoTracking()
+            .Where(s => s.Id == ticket.ShiftId)
+            .Select(s => s.Status)
+            .FirstOrDefaultAsync(cancellationToken);
+
+        if (string.Equals(shiftStatus, ExamShiftWindow.Cancelled, StringComparison.OrdinalIgnoreCase))
+        {
+            return Result<TicketProctorActionResponseDto>.Failure(
+                "CONFLICT: Ca thi đã bị hủy, không thể đình chỉ vé thi này.");
         }
 
         // Cho phép Khảo thí đình chỉ & gán 0đ cả vé bị Kiosk auto-lock do vi phạm (Status == LOCKED, IsLocked == false, chưa công bố)
@@ -101,12 +115,24 @@ public sealed class SuspendExamTicketCommandHandler
         ticket.Status = ExamTicketStatus.Audited;
         ticket.SubmittedAt ??= now;
 
-        foreach (var submission in ticket.Submissions)
+        foreach (var submission in ticket.Submissions.Where(s =>
+            !string.Equals(s.GradingStatus, "draft", StringComparison.OrdinalIgnoreCase)))
         {
             submission.FinalScore = 0.00m;
             submission.GradingStatus = "audited";
             submission.IsSuspicious = true;
             submission.SuspiciousReason = formattedReason;
+
+            if (submission.GradingJob is not null
+                && (string.Equals(submission.GradingJob.Status, "pending", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(submission.GradingJob.Status, "processing", StringComparison.OrdinalIgnoreCase)))
+            {
+                submission.GradingJob.Status = "completed";
+                submission.GradingJob.LockedUntil = null;
+                submission.GradingJob.CompletedAt ??= now;
+                submission.GradingJob.LastError = "TICKET_SUSPENDED";
+                submission.GradingJob.UpdatedAt = now;
+            }
         }
 
         if (ticket.LecturerAudit is null)

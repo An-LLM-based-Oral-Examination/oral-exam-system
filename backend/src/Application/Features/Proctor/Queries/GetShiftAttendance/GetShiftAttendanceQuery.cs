@@ -7,6 +7,7 @@ using MediatR;
 using Microsoft.EntityFrameworkCore;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
+using OralExamination.Application.Features.OfficialExams.Common;
 using OralExamination.Application.Features.Proctor.DTOs;
 using OralExamination.Domain.Enums;
 
@@ -52,16 +53,6 @@ public sealed class GetShiftAttendanceQueryHandler
             .ToListAsync(cancellationToken);
 
         var ticketIds = tickets.Select(t => t.Id).ToList();
-        var suspensionLogs = ticketIds.Count > 0
-            ? await _context.AuditLogs
-                .AsNoTracking()
-                .Where(a => a.Action == "KIOSK_TICKET_SUSPENDED" && a.EntityId.HasValue && ticketIds.Contains(a.EntityId.Value))
-                .ToListAsync(cancellationToken)
-            : [];
-
-        var suspensionMap = suspensionLogs
-            .GroupBy(a => a.EntityId!.Value)
-            .ToDictionary(g => g.Key, g => g.OrderByDescending(x => x.CreatedAt).First().NewValues);
 
         var violationCountMap = ticketIds.Count > 0
             ? await _context.ExamAntiCheatLogs
@@ -86,10 +77,8 @@ public sealed class GetShiftAttendanceQueryHandler
         {
             if (ticketBySeat.TryGetValue(seatNumber, out var ticket))
             {
-                var isSuspended = suspensionMap.TryGetValue(ticket.Id, out var suspReason) ||
-                                  (ticket.LecturerAudit?.OverrideReason?.StartsWith("[SUSPENDED", StringComparison.OrdinalIgnoreCase) ?? false);
-
-                var resolvedSuspReason = suspReason ?? ticket.LecturerAudit?.OverrideReason;
+                var isSuspended = OfficialExamTicketScoreHelper.IsSuspended(ticket);
+                var resolvedSuspReason = isSuspended ? ticket.LecturerAudit?.OverrideReason : null;
                 var isCheckedIn = !string.Equals(ticket.Status, ExamTicketStatus.Scheduled, StringComparison.OrdinalIgnoreCase);
 
                 if (isCheckedIn)

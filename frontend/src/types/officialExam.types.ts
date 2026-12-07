@@ -918,3 +918,136 @@ export interface OfficialExamShiftStaffResponse {
   proctors: OfficialExamShiftStaffMember[]
   examiners: OfficialExamShiftStaffMember[]
 }
+
+export interface ReassignExamShiftStaffRequest {
+  proctorUserId: string
+  examinerUserId: string
+  reason?: string | null
+}
+
+export interface ReassignExamShiftStaffResponse {
+  shiftId: string
+  proctorUserId: string
+  proctorName: string
+  examinerUserId: string
+  examinerName: string
+  updatedAt: string
+}
+
+export interface ShiftOverviewSummary {
+  totalTickets: number
+  scheduledCount: number
+  inProgressCount: number
+  submittedCount: number
+  aiGradedCount: number
+  auditedCount: number
+  violationLockedCount: number
+  finalizedCount: number
+  publishedCount: number
+  absentCount: number
+  suspendedCount: number
+  canReassignStaff: boolean
+  canMarkAbsent: boolean
+  canFinalizeGrading: boolean
+  canPublishGrades: boolean
+}
+
+export interface ShiftOverviewStudent {
+  ticketId: string
+  studentId: string
+  studentCode: string
+  fullName: string
+  seatNumber: number
+  status: ExamTicketStatus | string
+  isLocked: boolean
+  isViolationLocked: boolean
+  isSuspended: boolean
+  isAbsent: boolean
+  examSetCode: string | null
+  deviceId: string | null
+  deviceUnlockCount: number
+  violationCount: number
+  aiScore: number | null
+  finalScore: number | null
+  auditedByName: string | null
+  overrideReason: string | null
+  submittedAt: string | null
+  gradesPublishedAt: string | null
+}
+
+export interface ShiftAuditLogItem {
+  id: string
+  action: string
+  actorName: string
+  detail: string | null
+  createdAt: string
+}
+
+export interface ShiftOverview {
+  shiftId: string
+  sessionId: string
+  semesterId?: string | null
+  semesterCode: string | null
+  semesterName: string | null
+  courseId: string
+  courseCode: string | null
+  courseName: string | null
+  examAttemptType: ExamAttemptType
+  shiftName: string
+  roomLab: string
+  maxSeats: number
+  startTime: string
+  endTime: string
+  status: string
+  isExamPublished: boolean
+  publishedAt: string | null
+  isGradesPublished: boolean
+  gradesPublishedAt: string | null
+  certificateHash: string | null
+  proctorUserId: string | null
+  proctorName: string | null
+  proctorEmail: string | null
+  examinerUserId: string | null
+  examinerName: string | null
+  examinerEmail: string | null
+  examOfficerName: string | null
+  summary: ShiftOverviewSummary
+  students: ShiftOverviewStudent[]
+  recentAuditLogs: ShiftAuditLogItem[]
+}
+
+export interface UnsuspendExamTicketRequest {
+  reason: string
+  reopenForExam?: boolean
+}
+
+export interface UnsuspendExamTicketResponse {
+  ticketId: string
+  shiftId: string
+  studentCode: string
+  fullName: string
+  seatNumber: number
+  previousStatus: string
+  newStatus: string
+  reopenedForExam: boolean
+  requeuedGradingJobs: number
+  updatedAt: string
+  message: string
+}
+
+export interface MarkAbsentTicketsResponse {
+  shiftId: string
+  markedCount: number
+  markedStudentCodes: string[]
+  updatedAt: string
+  message: string
+}
+
+export interface FinalizeShiftGradingResponse {
+  shiftId: string
+  finalizedCount: number
+  alreadyFinalizedCount: number
+  totalTickets: number
+  finalizedAt: string
+  message: string
+}

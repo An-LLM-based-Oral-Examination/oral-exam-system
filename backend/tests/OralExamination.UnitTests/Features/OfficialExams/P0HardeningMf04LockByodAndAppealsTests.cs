@@ -1697,6 +1697,12 @@ public sealed class P0HardeningMf04LockByodAndAppealsTests
             CancellationToken.None);
         lockRes.IsSuccess.Should().BeTrue(because: lockRes.Error);
 
+        // Chốt điểm vé còn lại (ticket2) trên inner context để thỏa chốt chặn GradingNotFinalized mà không làm lệch số lần ghi nhận của 5 handler gốc trên spy
+        var finalizeRemainingRes = await new OralExamination.Application.Features.OfficialExams.Commands.FinalizeShiftGrading.FinalizeShiftGradingCommandHandler(inner).Handle(
+            new OralExamination.Application.Features.OfficialExams.Commands.FinalizeShiftGrading.FinalizeShiftGradingCommand(examiner.Id, shift.Id),
+            CancellationToken.None);
+        finalizeRemainingRes.IsSuccess.Should().BeTrue(because: finalizeRemainingRes.Error);
+
         // 4. PublishGradesCommandHandler (publishes both manually locked ticket1 and suspended ticket2)
         var publishRes = await new PublishGradesCommandHandler(spy).Handle(
             new PublishGradesCommand(shift.Id, officer.Id),

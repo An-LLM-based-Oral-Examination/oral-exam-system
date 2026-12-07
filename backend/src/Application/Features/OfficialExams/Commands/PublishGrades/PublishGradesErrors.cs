@@ -9,4 +9,5 @@ public static class PublishGradesErrors
     public const string NoTickets = "Ca thi không có vé thi nào để công bố điểm.";
     public const string AlreadyPublished = "Ca thi đã được công bố hoặc có trạng thái khóa không nhất quán.";
     public const string IncompleteGrades = "Không thể công bố điểm. Còn sinh viên chưa có điểm hoàn chỉnh.";
+    public const string GradingNotFinalized = "Không thể công bố điểm. Giám khảo cần chốt điểm toàn bộ ca thi trước khi Khảo thí công bố.";
 }

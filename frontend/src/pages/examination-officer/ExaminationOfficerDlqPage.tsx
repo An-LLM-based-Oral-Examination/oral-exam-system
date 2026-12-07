@@ -16,6 +16,7 @@ import { ds } from '@/design/system'
 import { cn } from '@/lib/utils'
 import { EmptyState } from '@/components/common/EmptyState'
 import { ListPagination } from '@/components/common/ListPagination'
+import { StatusTabs } from '@/components/common/StatusTabs'
 import { FieldError } from '@/components/common/formField'
 import { fieldInvalidClass, fieldLabelClass } from '@/components/common/formFieldClasses'
 import { toast } from '@/components/common/toastStore'
@@ -76,9 +77,11 @@ function formatDate(value: string): string {
   return Number.isNaN(date.getTime()) ? value : date.toLocaleString('vi-VN')
 }
 
+type DlqStatusTab = 'pending' | 'resolved' | 'abandoned' | 'all'
+
 export function ExaminationOfficerDlqPage() {
   const [tasks, setTasks] = useState<DeadLetterQueueTask[]>([])
-  const [status, setStatus] = useState('pending')
+  const [status, setStatus] = useState<DlqStatusTab>('pending')
   const [searchQuery, setSearchQuery] = useState('')
   const [pageNumber, setPageNumber] = useState(1)
   const [loading, setLoading] = useState(true)
@@ -236,6 +239,18 @@ export function ExaminationOfficerDlqPage() {
   }
 
   const isAnyTaskBusy = Boolean(busyId)
+  const pendingCountInAll = useMemo(
+    () => tasks.filter((item) => item.status.trim().toLowerCase() === 'pending').length,
+    [tasks],
+  )
+  const resolvedCountInAll = useMemo(
+    () => tasks.filter((item) => item.status.trim().toLowerCase() === 'resolved').length,
+    [tasks],
+  )
+  const abandonedCountInAll = useMemo(
+    () => tasks.filter((item) => item.status.trim().toLowerCase() === 'abandoned').length,
+    [tasks],
+  )
 
   return (
     <div className={ds.page}>
@@ -282,8 +297,8 @@ export function ExaminationOfficerDlqPage() {
               /{tasks.length} mục).
             </p>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <label className="relative block w-64">
+          <div className="flex w-full flex-wrap items-center gap-2 lg:w-auto">
+            <label className="relative block min-w-0 flex-1 sm:w-64 sm:flex-initial">
               <span className="sr-only">Tìm kiếm theo MSSV, mã vé, mã bài nộp hoặc lỗi</span>
               <Search
                 className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-[#1E3A5F]"
@@ -301,30 +316,66 @@ export function ExaminationOfficerDlqPage() {
                 }}
               />
             </label>
-            <select
-              aria-label="Lọc trạng thái bài chấm"
-              className={cn(ds.field, ds.filterStatus)}
-              value={status}
-              disabled={isAnyTaskBusy}
-              onChange={(event) => {
-                setStatus(event.target.value)
-                setPageNumber(1)
-              }}
-            >
-              <option value="pending">Chờ xử lý</option>
-              <option value="resolved">Đã xử lý</option>
-              <option value="abandoned">Đã đóng</option>
-              <option value="all">Tất cả trạng thái</option>
-            </select>
             <button
               type="button"
-              className={ds.outlineButton}
+              className={cn(ds.outlineButton, 'shrink-0')}
               onClick={() => void load()}
               disabled={loading || isAnyTaskBusy}
             >
               <RefreshCw className={cn('size-4', loading && 'animate-spin')} /> Làm mới
             </button>
           </div>
+        </div>
+        <div className="border-b border-[#CBD8E6] px-5 pt-3">
+          <StatusTabs
+            label="Lọc trạng thái bài chấm"
+            value={status}
+            onChange={(nextStatus) => {
+              if (isAnyTaskBusy) return
+              setStatus(nextStatus)
+              setPageNumber(1)
+            }}
+            options={[
+              {
+                value: 'pending',
+                label: 'Chờ xử lý',
+                count:
+                  status === 'pending'
+                    ? tasks.length
+                    : status === 'all'
+                      ? pendingCountInAll
+                      : undefined,
+                dotClass: 'bg-rose-500',
+              },
+              {
+                value: 'resolved',
+                label: 'Đã xử lý',
+                count:
+                  status === 'resolved'
+                    ? tasks.length
+                    : status === 'all'
+                      ? resolvedCountInAll
+                      : undefined,
+                dotClass: 'bg-emerald-600',
+              },
+              {
+                value: 'abandoned',
+                label: 'Đã bỏ qua',
+                count:
+                  status === 'abandoned'
+                    ? tasks.length
+                    : status === 'all'
+                      ? abandonedCountInAll
+                      : undefined,
+                dotClass: 'bg-slate-400',
+              },
+              {
+                value: 'all',
+                label: 'Tất cả',
+                count: status === 'all' ? tasks.length : undefined,
+              },
+            ]}
+          />
         </div>
         {loading ? (
           <div className="p-8 text-center text-sm font-semibold text-[#1E3A5F]">

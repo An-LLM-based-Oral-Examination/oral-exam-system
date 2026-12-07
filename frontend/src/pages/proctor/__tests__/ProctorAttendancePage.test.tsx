@@ -238,6 +238,7 @@ describe('ProctorAttendancePage — Shift Dropdown, 4x6 Grid, BYOD Device & Real
     ).toBeInTheDocument()
     expect(updateTicketAttendance).not.toHaveBeenCalled()
 
+    const callsBeforeSeatChange = getShiftAttendance.mock.calls.length
     fireEvent.change(seatInput, { target: { value: '12' } })
     fireEvent.click(screen.getByRole('button', { name: /Đổi ghế/i }))
 
@@ -247,7 +248,7 @@ describe('ProctorAttendancePage — Shift Dropdown, 4x6 Grid, BYOD Device & Real
         seatNumber: 12,
       }),
     )
-    expect(getShiftAttendance).toHaveBeenCalledTimes(2)
+    expect(getShiftAttendance).toHaveBeenCalledTimes(callsBeforeSeatChange + 1)
   })
 
   it('does not expose EO ticket suspension controls on ProctorAttendancePage', async () => {
@@ -366,5 +367,66 @@ describe('ProctorAttendancePage — Shift Dropdown, 4x6 Grid, BYOD Device & Real
     expect(screen.getByRole('button', { name: /Ghi vắng/i })).toBeEnabled()
     expect(screen.getByRole('button', { name: /Đổi ghế/i })).toBeDisabled()
     expect(screen.getByLabelText('Số ghế mới')).toBeDisabled()
+  })
+
+  it('auto-selects the highest priority shift (in_progress before scheduled) when multiple shifts exist and switches via 1-click quick pills', async () => {
+    getShifts.mockResolvedValue([
+      {
+        id: 'shift-scheduled-later',
+        sessionId: 'session-1',
+        shiftName: 'Ca Chiều',
+        roomLab: 'Lab 301',
+        startTime: '2026-12-10T14:00:00.000Z',
+        endTime: '2026-12-10T15:30:00.000Z',
+        proctorUserId: 'proctor-1',
+        examinerUserId: 'examiner-1',
+        proctorName: 'Giám thị 1',
+        examinerName: 'Giám khảo 1',
+        status: 'scheduled',
+      },
+      {
+        id: 'shift-live-now',
+        sessionId: 'session-1',
+        shiftName: 'Ca Đang Thi',
+        roomLab: 'Lab 302',
+        startTime: '2026-12-06T08:00:00.000Z',
+        endTime: '2026-12-06T09:30:00.000Z',
+        proctorUserId: 'proctor-1',
+        examinerUserId: 'examiner-1',
+        proctorName: 'Giám thị 1',
+        examinerName: 'Giám khảo 1',
+        status: 'in_progress',
+      },
+    ])
+    getShiftAttendance.mockImplementation(async (targetId) => ({
+      shiftId: targetId,
+      shiftName: targetId === 'shift-live-now' ? 'Ca Đang Thi' : 'Ca Chiều',
+      roomLab: targetId === 'shift-live-now' ? 'Lab 302' : 'Lab 301',
+      shiftStatus: targetId === 'shift-live-now' ? 'IN_PROGRESS' : 'SCHEDULED',
+      startTime: '2026-12-06T08:00:00.000Z',
+      endTime: '2026-12-06T09:30:00.000Z',
+      totalSeats: 24,
+      assignedTicketsCount: 1,
+      checkedInCount: 0,
+      inProgressCount: 0,
+      submittedCount: 0,
+      suspendedCount: 0,
+      seats: createSeats(24),
+    }))
+
+    render(<ProctorAttendancePage />)
+
+    // Auto-loads in_progress shift without manual selection
+    expect(await screen.findByRole('heading', { name: 'Ca Đang Thi · Lab 302' })).toBeInTheDocument()
+    expect(getShiftAttendance).toHaveBeenCalledWith('shift-live-now')
+
+    // Quick switch pill switches immediately to the other shift
+    const quickGroup = screen.getByRole('group', { name: 'Chuyển nhanh ca thi' })
+    const afternoonPill = quickGroup.querySelectorAll('button')[1]
+    expect(afternoonPill).toHaveTextContent('Ca Chiều · Lab 301')
+    fireEvent.click(afternoonPill)
+
+    expect(await screen.findByRole('heading', { name: 'Ca Chiều · Lab 301' })).toBeInTheDocument()
+    expect(getShiftAttendance).toHaveBeenCalledWith('shift-scheduled-later')
   })
 })
