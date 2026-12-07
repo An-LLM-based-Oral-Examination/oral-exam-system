@@ -151,7 +151,9 @@ public sealed class GetShiftOverviewQueryHandler(
             ? new Dictionary<Guid, int>()
             : await context.ExamAntiCheatLogs
                 .AsNoTracking()
-                .Where(l => ticketIds.Contains(l.TicketId))
+                .Where(l =>
+                    ticketIds.Contains(l.TicketId)
+                    && l.EventType != AntiCheatEventType.CameraUnavailableAtCheckIn)
                 .GroupBy(l => l.TicketId)
                 .Select(g => new { TicketId = g.Key, Count = g.Count() })
                 .ToDictionaryAsync(x => x.TicketId, x => x.Count, cancellationToken);
@@ -267,7 +269,9 @@ public sealed class GetShiftOverviewQueryHandler(
                 FinalScore: finalScore,
                 AuditedByName: auditedByName,
                 AuditedAt: auditedAt,
-                OverrideReason: overrideReason));
+                OverrideReason: overrideReason,
+                HasCheckInPhoto: !string.IsNullOrWhiteSpace(ticket.CheckInPhotoObjectKey),
+                CheckInPhotoCapturedAtUtc: ticket.CheckInPhotoCapturedAt));
         }
 
         var now = _clock.GetUtcNow().UtcDateTime;

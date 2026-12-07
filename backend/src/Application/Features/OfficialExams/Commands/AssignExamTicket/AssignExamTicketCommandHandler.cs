@@ -299,6 +299,8 @@ public sealed class AssignExamTicketCommandHandler : IRequestHandler<AssignExamT
             ticket.CandidateId,
             ticket.ExamStartedAt,
             ticket.ExamDeadlineUtc,
-            ExamCode: ticket.ExamCode);
+            ExamCode: ticket.ExamCode,
+            HasCheckInPhoto: !string.IsNullOrWhiteSpace(ticket.CheckInPhotoObjectKey),
+            CheckInPhotoCapturedAtUtc: ticket.CheckInPhotoCapturedAt);
     }
 }

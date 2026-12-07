@@ -57,7 +57,10 @@ public sealed class GetShiftAttendanceQueryHandler
         var violationCountMap = ticketIds.Count > 0
             ? await _context.ExamAntiCheatLogs
                 .AsNoTracking()
-                .Where(l => l.ShiftId == shift.Id && ticketIds.Contains(l.TicketId))
+                .Where(l =>
+                    l.ShiftId == shift.Id
+                    && ticketIds.Contains(l.TicketId)
+                    && l.EventType != AntiCheatEventType.CameraUnavailableAtCheckIn)
                 .GroupBy(l => l.TicketId)
                 .Select(g => new { TicketId = g.Key, Count = g.Count() })
                 .ToDictionaryAsync(x => x.TicketId, x => x.Count, cancellationToken)
@@ -123,7 +126,9 @@ public sealed class GetShiftAttendanceQueryHandler
                     DeviceId = ticket.DeviceId,
                     DeviceLockedAt = ticket.DeviceLockedAt,
                     DeviceUnlockCount = ticket.DeviceUnlockCount,
-                    ViolationCount = violationCountMap.TryGetValue(ticket.Id, out var vCount) ? vCount : 0
+                    ViolationCount = violationCountMap.TryGetValue(ticket.Id, out var vCount) ? vCount : 0,
+                    HasCheckInPhoto = !string.IsNullOrWhiteSpace(ticket.CheckInPhotoObjectKey),
+                    CheckInPhotoCapturedAtUtc = ticket.CheckInPhotoCapturedAt
                 });
             }
             else

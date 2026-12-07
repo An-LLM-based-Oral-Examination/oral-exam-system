@@ -2,7 +2,62 @@ import apiClient from './api.client'
 
 export const DEFAULT_TTS_VOICE = 'vi-VN-HoaiMyNeural'
 export const DEFAULT_ENGLISH_TTS_VOICE = 'en-US-JennyNeural'
+export const MAX_TTS_STYLE_PROMPT_LENGTH = 200
 const MAX_AUDIO_SIZE_BYTES = 25 * 1024 * 1024
+
+const EXPRESSIVE_BOLD_REGEX = /(?<!\*)\*\*[^\s*](?:[^*]*[^\s*])?\*\*(?!\*)/
+const EXPRESSIVE_PAUSE_REGEX = /\|\||<short\s+pause>/i
+
+export interface SynthesizeSpeechRequest {
+  text: string
+  voiceName?: string
+  speakingRate?: number
+  stylePrompt?: string
+  preferExpressive?: boolean
+}
+
+export interface SpeakSpeechOptions {
+  voiceName?: string
+  speakingRate?: number
+  stylePrompt?: string
+  preferExpressive?: boolean
+}
+
+export function hasExpressiveTtsMarkup(text?: string | null): boolean {
+  if (!text) return false
+  return EXPRESSIVE_BOLD_REGEX.test(text) || EXPRESSIVE_PAUSE_REGEX.test(text)
+}
+
+function normalizeStylePrompt(stylePrompt?: string | null): string | undefined {
+  const trimmed = stylePrompt?.trim()
+  if (!trimmed) return undefined
+  return trimmed.slice(0, MAX_TTS_STYLE_PROMPT_LENGTH)
+}
+
+function buildTtsRequestBody(
+  normalizedText: string,
+  voiceName: string,
+  speakingRate: number,
+  options?: Pick<SpeakSpeechOptions, 'stylePrompt' | 'preferExpressive'>,
+): {
+  text: string
+  voiceName: string
+  speakingRate: number
+  stylePrompt?: string
+  preferExpressive?: boolean
+} {
+  const safeStylePrompt = normalizeStylePrompt(options?.stylePrompt)
+  const effectivePreferExpressive =
+    Boolean(options?.preferExpressive) || hasExpressiveTtsMarkup(normalizedText)
+
+  return {
+    text: normalizedText,
+    voiceName,
+    speakingRate,
+    ...(safeStylePrompt ? { stylePrompt: safeStylePrompt } : {}),
+    ...(effectivePreferExpressive ? { preferExpressive: true } : {}),
+  }
+}
 
 const VIETNAMESE_CHAR_REGEX =
   /[ăâđêôơưáàảãạấầẩẫậắằẳẵặéèẻẽẹếềểễệíìỉĩịóòỏõọốồổỗộớờởỡợúùủũụứừửữựýỳỷỹỵ]/i
@@ -196,33 +251,33 @@ export function stopSpeechPlayback() {
   if (typeof window !== 'undefined') window.speechSynthesis?.cancel()
 }
 
-export async function playNaturalSpeech(
-  text: string,
-  voiceName = DEFAULT_TTS_VOICE,
-  speakingRate = 1,
-): Promise<void> {
-  const normalizedText = sanitizeTextForTts(text)
-  if (!normalizedText) return
+export async function synthesizeSpeech(
+  request: SynthesizeSpeechRequest,
+  signal?: AbortSignal,
+): Promise<Blob> {
+  const normalizedText = sanitizeTextForTts(request.text)
+  if (!normalizedText) {
+    throw new Error('TTS text is empty after sanitization.')
+  }
 
-  playbackGeneration += 1
-  const requestGeneration = playbackGeneration
-  stopActivePlayback(new SpeechPlaybackCancelledError())
-
-  const abortController = new AbortController()
-  activeAbortController = abortController
+  const voiceName = request.voiceName ?? DEFAULT_TTS_VOICE
+  const speakingRate = request.speakingRate ?? 1
+  const payload = buildTtsRequestBody(normalizedText, voiceName, speakingRate, {
+    stylePrompt: request.stylePrompt,
+    preferExpressive: request.preferExpressive,
+  })
 
   let responseData: Blob
   try {
-    const response = await apiClient.post<Blob>(
-      '/speech/tts',
-      { text: normalizedText, voiceName, speakingRate },
-      { responseType: 'blob', timeout: 30000, signal: abortController.signal },
-    )
+    const response = await apiClient.post<Blob>('/speech/tts', payload, {
+      responseType: 'blob',
+      timeout: 30000,
+      ...(signal ? { signal } : {}),
+    })
     responseData = response.data
   } catch (error: unknown) {
     if (
-      requestGeneration !== playbackGeneration ||
-      abortController.signal.aborted ||
+      signal?.aborted ||
       isSpeechPlaybackCancellation(error) ||
       (isRecord(error) && (error.code === 'ERR_CANCELED' || error.name === 'CanceledError'))
     ) {
@@ -241,13 +296,8 @@ export async function playNaturalSpeech(
       }
     }
     throw error
-  } finally {
-    if (activeAbortController === abortController) {
-      activeAbortController = null
-    }
   }
 
-  if (requestGeneration !== playbackGeneration) throw new SpeechPlaybackCancelledError()
   if (!(responseData instanceof Blob) || responseData.size === 0) {
     throw new Error('TTS service returned an empty audio response.')
   }
@@ -271,6 +321,49 @@ export async function playNaturalSpeech(
       throw parsedProblem
     }
   }
+
+  return responseData
+}
+
+export async function playNaturalSpeech(
+  text: string,
+  voiceName = DEFAULT_TTS_VOICE,
+  speakingRate = 1,
+  options?: Pick<SpeakSpeechOptions, 'stylePrompt' | 'preferExpressive'>,
+): Promise<void> {
+  const normalizedText = sanitizeTextForTts(text)
+  if (!normalizedText) return
+
+  playbackGeneration += 1
+  const requestGeneration = playbackGeneration
+  stopActivePlayback(new SpeechPlaybackCancelledError())
+
+  const abortController = new AbortController()
+  activeAbortController = abortController
+
+  let responseData: Blob
+  try {
+    responseData = await synthesizeSpeech(
+      {
+        text: normalizedText,
+        voiceName,
+        speakingRate,
+        stylePrompt: options?.stylePrompt,
+        preferExpressive: options?.preferExpressive,
+      },
+      abortController.signal,
+    )
+  } catch (error: unknown) {
+    if (requestGeneration !== playbackGeneration) {
+      throw new SpeechPlaybackCancelledError()
+    }
+    throw error
+  } finally {
+    if (activeAbortController === abortController) {
+      activeAbortController = null
+    }
+  }
+
   if (requestGeneration !== playbackGeneration) throw new SpeechPlaybackCancelledError()
 
   const objectUrl = URL.createObjectURL(responseData)
@@ -304,6 +397,20 @@ export async function playNaturalSpeech(
     void audio.play().catch((error: unknown) => {
       finish(error instanceof Error ? error : new Error('Unable to start speech playback.'))
     })
+  })
+}
+
+export async function speak(text: string, options?: SpeakSpeechOptions): Promise<void> {
+  const resolvedVoice =
+    options?.voiceName ??
+    getTtsVoiceForCourse(
+      options?.stylePrompt?.trim() === 'ent_natural_stress' ? 'ENT101' : undefined,
+      undefined,
+      text,
+    )
+  await playNaturalSpeech(text, resolvedVoice, options?.speakingRate ?? 1, {
+    stylePrompt: options?.stylePrompt,
+    preferExpressive: options?.preferExpressive,
   })
 }
 
@@ -398,4 +505,16 @@ export async function transcribeSpeech(
       detail: getSpeechErrorMessage(error, 'Không thể bóc băng bản ghi âm.'),
     }
   }
+}
+
+export const speechService = {
+  synthesizeSpeech,
+  speak,
+  playNaturalSpeech,
+  stopSpeechPlayback,
+  transcribeSpeech,
+  getTtsVoiceForCourse,
+  getSpeechRecognitionLangForCourse,
+  sanitizeTextForTts,
+  hasExpressiveTtsMarkup,
 }

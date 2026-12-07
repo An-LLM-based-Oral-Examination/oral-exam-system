@@ -55,7 +55,7 @@ vi.mock('@/hooks/useAudioRecorder', async () => {
       preserveFullTurnAudio?: boolean
     }) => {
       const [isRecording, setIsRecording] = React.useState(false)
-      React.useEffect(() => {
+      React.useLayoutEffect(() => {
         mockRecorderState.onSegment = options?.onSegment
         mockRecorderState.preserveFullTurnAudio = options?.preserveFullTurnAudio
       }, [options?.onSegment, options?.preserveFullTurnAudio])

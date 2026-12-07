@@ -78,7 +78,9 @@ public sealed record ShiftOverviewStudentDto(
     decimal? FinalScore,
     string? AuditedByName,
     DateTime? AuditedAt,
-    string? OverrideReason);
+    string? OverrideReason,
+    bool HasCheckInPhoto = false,
+    DateTime? CheckInPhotoCapturedAtUtc = null);
 
 public sealed record ShiftAuditLogItemDto(
     Guid Id,

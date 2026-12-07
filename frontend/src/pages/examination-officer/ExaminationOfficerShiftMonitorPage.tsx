@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowLeft,
   Ban,
+  Camera,
   CheckCircle2,
   FileBarChart2,
   KeyRound,
@@ -55,6 +56,10 @@ import {
   EmergencyExitChallengeDialog,
   type EmergencyExitTarget,
 } from './EmergencyExitChallengeDialog'
+import {
+  TicketCheckInPhotoDialog,
+  type TicketCheckInPhotoTarget,
+} from '@/components/official-exams/TicketCheckInPhotoDialog'
 import {
   formatAntiCheatEventLabel,
   formatEoTimeRange,
@@ -168,6 +173,7 @@ export function ExaminationOfficerShiftMonitorPage() {
   const [unsuspendTarget, setUnsuspendTarget] = useState<UnsuspendTicketTarget | null>(null)
   const [reassignTarget, setReassignTarget] = useState<ReassignShiftStaffTarget | null>(null)
   const [emergencyExitTarget, setEmergencyExitTarget] = useState<EmergencyExitTarget | null>(null)
+  const [photoTarget, setPhotoTarget] = useState<TicketCheckInPhotoTarget | null>(null)
   const [confirmMarkAbsentOpen, setConfirmMarkAbsentOpen] = useState(false)
   const [markAbsentBusy, setMarkAbsentBusy] = useState(false)
   const [seatFilter, setSeatFilter] = useState<SeatFilter>('all')
@@ -275,6 +281,7 @@ export function ExaminationOfficerShiftMonitorPage() {
         setUnsuspendTarget(null)
         setReassignTarget(null)
         setEmergencyExitTarget(null)
+        setPhotoTarget(null)
         setConfirmMarkAbsentOpen(false)
         setConfirmShiftAction(null)
         setSeatFilter('all')
@@ -317,6 +324,7 @@ export function ExaminationOfficerShiftMonitorPage() {
     const map = new Map<string, number>()
     for (const item of mergedLogs) {
       if (!item.ticketId) continue
+      if (item.eventType?.toUpperCase() === 'CAMERA_UNAVAILABLE_AT_CHECKIN') continue
       const prev = map.get(item.ticketId) ?? 0
       map.set(item.ticketId, Math.max(prev, item.violationCount))
     }
@@ -682,6 +690,7 @@ export function ExaminationOfficerShiftMonitorPage() {
                 !seatHardLocked &&
                 !overview?.isGradesPublished,
             )
+            const canViewCheckInPhoto = Boolean(seat.ticketId && seat.hasCheckInPhoto)
             const formattedSuspensionReason = formatSuspensionReason(seat.suspensionReason)
 
             return (
@@ -731,6 +740,21 @@ export function ExaminationOfficerShiftMonitorPage() {
                     <Laptop className="size-3 shrink-0" />
                     {formatDeviceShort(seat.deviceId)}
                   </p>
+                  {seat.isOccupied && seat.ticketId ? (
+                    <div className="mt-1.5">
+                      <span
+                        className={cn(
+                          'inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold',
+                          seat.hasCheckInPhoto
+                            ? 'border border-[#a9dfc7] bg-[#eaf8f1] text-[#14765e]'
+                            : 'border border-[#CBD8E6] bg-white text-[#536B87]',
+                        )}
+                      >
+                        <Camera className="size-2.5 shrink-0" aria-hidden="true" />
+                        {seat.hasCheckInPhoto ? 'Đã chụp ảnh' : 'Chưa có ảnh'}
+                      </span>
+                    </div>
+                  ) : null}
                   {seat.isSuspended && formattedSuspensionReason ? (
                     <p
                       className="mt-1.5 line-clamp-2 rounded-lg bg-[#fdecec] px-2 py-1 text-[11px] font-medium text-[#a43d4b]"
@@ -741,8 +765,29 @@ export function ExaminationOfficerShiftMonitorPage() {
                   ) : null}
                 </div>
 
-                {canUnlock || canIssueEmergencyExit || canSuspend || canUnsuspendSeat ? (
+                {canViewCheckInPhoto ||
+                canUnlock ||
+                canIssueEmergencyExit ||
+                canSuspend ||
+                canUnsuspendSeat ? (
                   <div className="mt-2.5 flex flex-col gap-1.5">
+                    {canViewCheckInPhoto ? (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPhotoTarget({
+                            ticketId: seat.ticketId!,
+                            studentCode: seat.studentCode || seat.studentId,
+                            fullName: seat.fullName,
+                            seatNumber: seat.seatNumber,
+                            capturedAtUtc: seat.checkInPhotoCapturedAtUtc ?? null,
+                          })
+                        }
+                        className="inline-flex w-full items-center justify-center gap-1 rounded-lg border border-[#a9dfc7] bg-white px-2 py-1 text-[11px] font-bold text-[#14765e] transition hover:border-[#14765e] hover:bg-[#eaf8f1]"
+                      >
+                        <Camera className="size-3" /> Xem ảnh
+                      </button>
+                    ) : null}
                     {canUnlock ? (
                       <button
                         type="button"
@@ -1016,6 +1061,13 @@ export function ExaminationOfficerShiftMonitorPage() {
         target={reassignTarget}
         onClose={() => setReassignTarget(null)}
         onReassigned={() => void load()}
+      />
+
+      <TicketCheckInPhotoDialog
+        key={photoTarget?.ticketId ?? 'eo-photo-closed'}
+        open={Boolean(photoTarget)}
+        target={photoTarget}
+        onClose={() => setPhotoTarget(null)}
       />
 
       {confirmMarkAbsentOpen ? (

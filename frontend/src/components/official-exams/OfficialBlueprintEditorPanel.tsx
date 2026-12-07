@@ -23,6 +23,7 @@ import { toast } from '@/components/common/toastStore'
 import { FormDialog } from '@/design/overlays'
 import { ds } from '@/design/system'
 import { SectionHeader } from '@/design/ui'
+import { isLanguageCourse } from '@/lib/courseLanguage'
 import {
   DIFFICULTY_LABELS,
   formatSectionHeading,
@@ -2767,11 +2768,13 @@ export function OfficialBlueprintEditorPanel({
                                       )}
                                     </div>
 
-                                    {(archMeta.supportsAudioStimulus ||
+                                    {((archMeta.supportsAudioStimulus &&
+                                      (isLanguageCourse(courseCode) || slot.useAudioStimulus)) ||
                                       archMeta.supportsNotepad ||
                                       archMeta.supportsKeepStimulusVisible) && (
                                       <div className="flex flex-wrap items-center gap-2 text-xs">
-                                        {archMeta.supportsAudioStimulus && (
+                                        {archMeta.supportsAudioStimulus &&
+                                          (isLanguageCourse(courseCode) || slot.useAudioStimulus) && (
                                           <div className="flex flex-wrap items-center gap-2">
                                             <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[#CBD8E6] bg-[#F8FBFD] px-2.5 py-1 font-semibold text-[#0F2854]">
                                               <input

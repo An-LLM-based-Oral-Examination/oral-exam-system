@@ -58,6 +58,7 @@ import type {
   CandidateImportMode,
   CandidateImportPreviewResponse,
   CandidateImportPreviewRow,
+  CheckInPhotoUrlResponse,
   ConfigureOfficialExamFollowUpRequest,
   DistributeShiftTicketsItem,
   DistributeShiftTicketsRequest,
@@ -113,6 +114,7 @@ import type {
   StudentWorkstationTicket,
   SubmitOfficialExamRequest,
   SubmitOfficialExamResponse,
+  TicketCheckInPhotoResponse,
   UnlockTicketDeviceResponse,
   UnsuspendExamTicketRequest,
   UnsuspendExamTicketResponse,
@@ -357,6 +359,12 @@ export function normalizeAuditEvidence(value: unknown): AuditEvidenceItem {
     weightedFinalScore,
     ticketTotalAiScore: readNullableNumber(record, 'ticketTotalAiScore'),
     ticketTotalFinalScore: readNullableNumber(record, 'ticketTotalFinalScore'),
+    hasCheckInPhoto: readBoolean(record, 'hasCheckInPhoto') ?? undefined,
+    checkInPhotoCapturedAtUtc: readNullableString(
+      record,
+      'checkInPhotoCapturedAtUtc',
+      'checkInPhotoCapturedAt',
+    ),
     criterionDetails,
     mainSubmissions,
     followUpItems: Array.isArray(rawFollowUps)
@@ -625,6 +633,12 @@ export function normalizeTicket(value: unknown): ExamTicket {
     examCode: readNullableString(record, 'examCode'),
     examStartedAt: readNullableString(record, 'examStartedAt'),
     examDeadlineUtc: readNullableString(record, 'examDeadlineUtc'),
+    hasCheckInPhoto: readBoolean(record, 'hasCheckInPhoto') ?? undefined,
+    checkInPhotoCapturedAtUtc: readNullableString(
+      record,
+      'checkInPhotoCapturedAtUtc',
+      'checkInPhotoCapturedAt',
+    ),
   }
 }
 
@@ -872,6 +886,54 @@ export function normalizeWorkstationTicket(payload: unknown): StudentWorkstation
     submittedQuestionItemIds: normalizeSubmittedQuestionItemIds(
       field(record, 'submittedQuestionItemIds'),
     ),
+    hasCheckInPhoto: readBoolean(record, 'hasCheckInPhoto') ?? undefined,
+    checkInPhotoCapturedAtUtc: readNullableString(
+      record,
+      'checkInPhotoCapturedAtUtc',
+      'checkInPhotoCapturedAt',
+    ),
+    requireCheckInPhoto: readBoolean(record, 'requireCheckInPhoto') ?? undefined,
+  }
+}
+
+export function normalizeCheckInPhotoResponse(payload: unknown): TicketCheckInPhotoResponse {
+  const record = requireRecord(unwrapPayload(payload), 'Phản hồi tải ảnh xác thực không hợp lệ.')
+  const capturedAtUtc =
+    readString(record, 'capturedAtUtc', 'checkInPhotoCapturedAtUtc', 'capturedAt') ??
+    new Date().toISOString()
+  return {
+    ticketId: requiredString(record, 'ticketId', 'Phản hồi tải ảnh xác thực thiếu mã vé.'),
+    hasCheckInPhoto: readBoolean(record, 'hasCheckInPhoto') ?? true,
+    capturedAtUtc,
+    sha256: readString(record, 'sha256', 'checkInPhotoSha256') ?? '',
+    previewUrl: requiredString(
+      record,
+      'previewUrl',
+      'Phản hồi tải ảnh xác thực thiếu đường dẫn xem trước.',
+    ),
+    previewExpiresAtUtc:
+      readString(record, 'previewExpiresAtUtc', 'expiresAtUtc', 'expiresAt') ?? '',
+    contentType: readString(record, 'contentType') ?? 'image/jpeg',
+    sizeBytes: readNumber(record, 'sizeBytes') ?? 0,
+  }
+}
+
+export function normalizeCheckInPhotoUrlResponse(payload: unknown): CheckInPhotoUrlResponse {
+  const record = requireRecord(
+    unwrapPayload(payload),
+    'Phản hồi đường dẫn xem ảnh xác thực không hợp lệ.',
+  )
+  return {
+    ticketId: requiredString(record, 'ticketId', 'Phản hồi xem ảnh xác thực thiếu mã vé.'),
+    previewUrl: requiredString(
+      record,
+      'previewUrl',
+      'Phản hồi xem ảnh xác thực thiếu đường dẫn hình ảnh.',
+    ),
+    expiresAtUtc: readString(record, 'expiresAtUtc', 'expiresAt', 'previewExpiresAtUtc') ?? '',
+    capturedAtUtc:
+      readString(record, 'capturedAtUtc', 'checkInPhotoCapturedAtUtc', 'capturedAt') ?? '',
+    sha256: readString(record, 'sha256', 'checkInPhotoSha256') ?? '',
   }
 }
 
@@ -2106,6 +2168,12 @@ export const officialExamService = {
             overrideReason: readNullableString(item, 'overrideReason'),
             submittedAt: readNullableString(item, 'submittedAt'),
             gradesPublishedAt: readNullableString(item, 'gradesPublishedAt'),
+            hasCheckInPhoto: readBoolean(item, 'hasCheckInPhoto') ?? undefined,
+            checkInPhotoCapturedAtUtc: readNullableString(
+              item,
+              'checkInPhotoCapturedAtUtc',
+              'checkInPhotoCapturedAt',
+            ),
           }))
       : []
     const rawAuditLogs = field(record, 'recentAuditLogs')
@@ -2257,6 +2325,36 @@ export const officialExamService = {
         readString(record, 'message') ??
         'Đã chốt điểm toàn ca — Phòng Khảo thí có thể công bố điểm.',
     }
+  },
+
+  async uploadCheckInPhoto(
+    ticketId: string,
+    photoBlob: Blob,
+    headers?: KioskRequestHeaders,
+  ): Promise<TicketCheckInPhotoResponse> {
+    const formData = new FormData()
+    const fileExtension = photoBlob.type.toLowerCase().includes('webp') ? 'webp' : 'jpg'
+    formData.append('photo', photoBlob, `check-in.${fileExtension}`)
+    const response = await apiClient.post<unknown>(
+      `/official-exams/tickets/${encodeURIComponent(ticketId)}/check-in-photo`,
+      formData,
+      {
+        headers: buildOfficialKioskHeaders(ticketId, headers),
+        timeout: 30_000,
+      },
+    )
+    return normalizeCheckInPhotoResponse(response.data)
+  },
+
+  async getCheckInPhotoUrl(
+    ticketId: string,
+    signal?: AbortSignal,
+  ): Promise<CheckInPhotoUrlResponse> {
+    const response = await apiClient.get<unknown>(
+      `/official-exams/tickets/${encodeURIComponent(ticketId)}/check-in-photo-url`,
+      ...(signal ? [{ signal }] : []),
+    )
+    return normalizeCheckInPhotoUrlResponse(response.data)
   },
 }
 

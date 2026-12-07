@@ -24,6 +24,8 @@ import { toast } from '@/components/common/toastStore'
 import { questionService } from '@/services/question.service'
 import { examPreparationService as service } from '@/services/examPreparation.service'
 import { DIFFICULTY_LABELS, preparationError } from '@/lib/examPreparation'
+import { isLanguageCourse } from '@/lib/courseLanguage'
+import { normalizeQuestionArchetype } from '@/lib/mf04V4Archetypes'
 import { roundScore, roundWeight } from '@/lib/questionValidation'
 import {
   bloomOptions,
@@ -67,6 +69,37 @@ const AI_INELIGIBLE_ARCHETYPES = new Set([
   'ORAL_CLOZE_READ_ALOUD',
   'AI_ROLEPLAY',
 ])
+
+function isAudioRequiredForSlot(
+  slot: Pick<QuestionSlot, 'maxAudioPlays' | 'archetypeCode'>,
+  question?: Pick<PaperQuestionDraft, 'archetypeCode'>,
+): boolean {
+  if (slotRequiresAudio(slot)) return true
+  const archetype = normalizeQuestionArchetype(slot.archetypeCode ?? question?.archetypeCode)
+  return archetype === 'AUDIO_PROMPT_ORAL'
+}
+
+function validateSlotQuestion(
+  slot: QuestionSlot,
+  activeClos: CourseClo[],
+): Record<string, string> {
+  const found = questionErrors(
+    slot.question,
+    activeClos,
+    slot.targetCloId,
+    slot.bloomLevel,
+    slotToConstraints(slot),
+  )
+  if (
+    isAudioRequiredForSlot(slot, slot.question) &&
+    !slot.question.audioObjectKey?.trim() &&
+    !slot.question.hasAudio &&
+    !found.audioObjectKey
+  ) {
+    found.audioObjectKey = 'Vị trí này yêu cầu đính kèm tệp âm thanh bài nghe (Audio R2).'
+  }
+  return found
+}
 
 export function ExamPaperAuthoringDialog({
   preparation,
@@ -174,17 +207,13 @@ export function ExamPaperAuthoringDialog({
     }
   }, [blueprint.totalQuestions, slots, yellowUsageMap])
   const completed = slots.filter(
-    (s) =>
-      touched(s.question) &&
-      !Object.keys(
-        questionErrors(s.question, activeClos, s.targetCloId, s.bloomLevel, slotToConstraints(s)),
-      ).length,
+    (s) => touched(s.question) && !Object.keys(validateSlotQuestion(s, activeClos)).length,
   ).length
   const remaining = slots.filter((s) => !touched(s.question))
   const aiEligibleRemaining = remaining.filter(
     (s) =>
       (s.minSubItems ?? 0) === 0 &&
-      !slotRequiresAudio(s) &&
+      !isAudioRequiredForSlot(s) &&
       (!s.archetypeCode || !AI_INELIGIBLE_ARCHETYPES.has(s.archetypeCode)),
   )
   const aiDisabledReason = !activeClos.length
@@ -211,13 +240,7 @@ export function ExamPaperAuthoringDialog({
   function selectStep(step: 1 | 2) {
     if (!slot) return
     if (step === 2 && slot.step === 1 && slot.question.origin !== 'bank') {
-      const validation = questionErrors(
-        slot.question,
-        activeClos,
-        slot.targetCloId,
-        slot.bloomLevel,
-        slotToConstraints(slot),
-      )
+      const validation = validateSlotQuestion(slot, activeClos)
       const contentErrors = Object.fromEntries(
         Object.entries(validation).filter(([key]) => isStepOneErrorKey(key)),
       )
@@ -320,20 +343,10 @@ export function ExamPaperAuthoringDialog({
   async function save() {
     if (pending.current || uploading) return
     const invalid = slots.findIndex(
-      (s) =>
-        touched(s.question) &&
-        Object.keys(
-          questionErrors(s.question, activeClos, s.targetCloId, s.bloomLevel, slotToConstraints(s)),
-        ).length,
+      (s) => touched(s.question) && Object.keys(validateSlotQuestion(s, activeClos)).length,
     )
     if (invalid >= 0) {
-      const found = questionErrors(
-        slots[invalid].question,
-        activeClos,
-        slots[invalid].targetCloId,
-        slots[invalid].bloomLevel,
-        slotToConstraints(slots[invalid]),
-      )
+      const found = validateSlotQuestion(slots[invalid], activeClos)
       setIndex(invalid)
       setErrors(found)
       setSlots((current) =>
@@ -386,7 +399,16 @@ export function ExamPaperAuthoringDialog({
           const resolvedQuestionTypeId =
             slots[i].questionTypeId ?? q.questionTypeId ?? questionTypes[0]?.id
           const serializedItems = serializeQuestionItems(q.items)
-          const safeAudioObjectKey = q.audioObjectKey?.trim() || null
+          const resolvedArchetype = normalizeQuestionArchetype(
+            slots[i].archetypeCode ?? q.archetypeCode,
+          )
+          const slotAllowsAudio =
+            isAudioRequiredForSlot(slots[i], q) ||
+            (isLanguageCourse(preparation.courseCode) &&
+              (resolvedArchetype === 'STIMULUS_MULTI_ORAL' ||
+                resolvedArchetype === 'ORAL_STANDARD')) ||
+            Boolean(q.audioObjectKey?.trim() || q.hasAudio)
+          const safeAudioObjectKey = slotAllowsAudio ? q.audioObjectKey?.trim() || null : null
           const safeAuthoringConfigJson = q.authoringConfigJson?.trim() || null
           const created = await service.createQuestion({
             courseId: preparation.courseId,
@@ -649,13 +671,7 @@ export function ExamPaperAuthoringDialog({
           >
             {slots.map((s, i) => {
               const filled = touched(s.question)
-              const validation = questionErrors(
-                s.question,
-                activeClos,
-                s.targetCloId,
-                s.bloomLevel,
-                slotToConstraints(s),
-              )
+              const validation = validateSlotQuestion(s, activeClos)
               const complete = filled && !Object.keys(validation).length
               const missingContent = Object.keys(validation).some((key) => isStepOneErrorKey(key))
               const state = !filled
@@ -801,6 +817,7 @@ export function ExamPaperAuthoringDialog({
               <PaperQuestionFields
                 key={`${index}-${slotVersions[index] ?? 0}`}
                 courseId={preparation.courseId}
+                courseCode={preparation.courseCode}
                 slot={slot}
                 index={index}
                 clos={activeClos}

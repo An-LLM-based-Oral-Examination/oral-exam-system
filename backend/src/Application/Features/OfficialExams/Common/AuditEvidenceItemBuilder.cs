@@ -512,6 +512,8 @@ internal static class AuditEvidenceItemBuilder
             WeightedFinalScore = OfficialExamScoreAggregator.ComputeWeightedQuestionScore(latestEffectiveFinal, latestSlot?.MaxPoints),
             TicketTotalAiScore = aiScore,
             TicketTotalFinalScore = finalScore,
+            HasCheckInPhoto = !string.IsNullOrWhiteSpace(ticket.CheckInPhotoObjectKey),
+            CheckInPhotoCapturedAtUtc = ticket.CheckInPhotoCapturedAt,
             CriterionDetails = BuildCriterionDetails(latestSubmission, latestSubmissionEval),
             MainSubmissions = mainSubmissionItems.Count > 0 ? mainSubmissionItems : null,
             FollowUpItems = followUpItems.Count > 0 ? followUpItems : null

@@ -15,6 +15,7 @@ using System.Security;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -46,6 +47,33 @@ public class ResilientTextToSpeechService : ITextToSpeechService
     private const int MaxConfiguredCacheTtlHours = 48;
     private const int DefaultGeminiTtsCooldownSeconds = 60;
     private const int MaxGeminiTtsCooldownSeconds = 600;
+    public const int MaxStylePromptLength = 200;
+
+    private static readonly IReadOnlyDictionary<string, string> StylePromptPresets =
+        new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["examiner_clear"] =
+                "Speak clearly and calmly like a university oral examiner, with natural pacing and clear articulation.",
+            ["ent_natural_stress"] =
+                "Speak in natural academic English with clear word stress, natural intonation, and brief pauses at punctuation.",
+            ["se_technical_clear"] =
+                "Speak clearly in Vietnamese while pronouncing English software engineering terms accurately and naturally."
+        };
+
+    private static readonly Regex StylePromptInjectionRegex = new(
+        @"(?:\bignore\s+(?:all\s+|any\s+)?(?:previous|prior|above|system)\b|\bdisregard\s+(?:all\s+|any\s+)?(?:previous|prior|above|system)\b|\boverride\s+(?:all\s+|any\s+)?(?:previous\s+|prior\s+|system\s+)?instructions?\b|\bforget\s+(?:all|everything|previous|prior)\b|\b(?:system|developer|assistant)\s*:|\bjailbreak\b|\binstead\s+say\b)",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled | RegexOptions.CultureInvariant,
+        TimeSpan.FromMilliseconds(200));
+
+    private static readonly Regex StylePromptCodeFenceRegex = new(
+        @"```+",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant,
+        TimeSpan.FromMilliseconds(200));
+
+    private static readonly Regex StylePromptMultiSpaceRegex = new(
+        @"\s+",
+        RegexOptions.Compiled,
+        TimeSpan.FromMilliseconds(200));
 
     private readonly record struct GeminiTtsCandidate(string ApiUrl, string? InteractionsModel);
 
@@ -250,21 +278,114 @@ public class ResilientTextToSpeechService : ITextToSpeechService
 
     public IReadOnlyList<TtsVoiceOptionDto> GetAvailableVoices() => SupportedVoices;
 
-    public async Task<SpeechSynthesisResult> SynthesizeSpeechAsync(
+    public static bool IsAllowedStylePromptPreset(string? stylePrompt) =>
+        !string.IsNullOrWhiteSpace(stylePrompt)
+        && StylePromptPresets.ContainsKey(stylePrompt.Trim());
+
+    /// <summary>
+    /// Chuẩn hóa và kiểm lọc chỉ dẫn sắc thái giọng đọc (stylePrompt) cho Gemini 3.8 TTS:
+    /// hỗ trợ preset dựng sẵn, khử ký tự điều khiển/thẻ góc/code-fence, chặn prompt injection và giới hạn 200 ký tự.
+    /// </summary>
+    public static string? SanitizeStylePrompt(string? stylePrompt)
+    {
+        if (string.IsNullOrWhiteSpace(stylePrompt))
+        {
+            return null;
+        }
+
+        var trimmed = stylePrompt.Trim();
+        if (StylePromptPresets.TryGetValue(trimmed, out var preset))
+        {
+            return preset;
+        }
+
+        var sb = new StringBuilder(trimmed.Length);
+        foreach (var ch in trimmed)
+        {
+            if (char.IsControl(ch) || ch is '<' or '>')
+            {
+                sb.Append(' ');
+            }
+            else
+            {
+                sb.Append(ch);
+            }
+        }
+
+        var cleaned = StylePromptCodeFenceRegex.Replace(sb.ToString(), " ");
+        cleaned = StylePromptMultiSpaceRegex.Replace(cleaned, " ").Trim();
+        if (string.IsNullOrWhiteSpace(cleaned))
+        {
+            return null;
+        }
+
+        try
+        {
+            if (StylePromptInjectionRegex.IsMatch(cleaned))
+            {
+                return null;
+            }
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            return null;
+        }
+
+        if (cleaned.Length > MaxStylePromptLength)
+        {
+            cleaned = cleaned[..MaxStylePromptLength].Trim();
+        }
+
+        return string.IsNullOrWhiteSpace(cleaned) ? null : cleaned;
+    }
+
+    public Task<SpeechSynthesisResult> SynthesizeSpeechAsync(
         string text,
         string? voiceName = null,
         double speakingRate = 1.0,
         CancellationToken cancellationToken = default)
+        => SynthesizeSpeechAsync(
+            text,
+            voiceName,
+            speakingRate,
+            stylePrompt: null,
+            preferExpressive: false,
+            cancellationToken);
+
+    public async Task<SpeechSynthesisResult> SynthesizeSpeechAsync(
+        string text,
+        string? voiceName,
+        double speakingRate,
+        string? stylePrompt,
+        bool preferExpressive,
+        CancellationToken cancellationToken = default)
     {
-        var cleanedText = SeTerminologyNormalizer.PrepareTextForTts(text);
-        if (string.IsNullOrWhiteSpace(cleanedText))
+        var effectiveStylePrompt = SanitizeStylePrompt(stylePrompt);
+        var useExpressiveMode = preferExpressive || !string.IsNullOrWhiteSpace(effectiveStylePrompt);
+
+        var plainText = SeTerminologyNormalizer.PrepareTextForTts(text, preserveEmphasisForGemini: false);
+        if (string.IsNullOrWhiteSpace(plainText))
         {
             throw new ArgumentException("Nội dung văn bản cần tổng hợp giọng nói không được để trống.", nameof(text));
         }
 
+        var geminiText = useExpressiveMode
+            ? SeTerminologyNormalizer.PrepareTextForTts(text, preserveEmphasisForGemini: true)
+            : plainText;
+        if (string.IsNullOrWhiteSpace(geminiText))
+        {
+            geminiText = plainText;
+        }
+
         var resolvedVoice = ResolveVoiceName(voiceName);
         var clampedRate = Math.Clamp(speakingRate, 0.75, 1.35);
-        var cacheKey = ComputeCacheKeySha256(resolvedVoice, clampedRate, cleanedText);
+        var cacheKey = ComputeCacheKeySha256(
+            resolvedVoice,
+            clampedRate,
+            plainText,
+            effectiveStylePrompt,
+            useExpressiveMode,
+            geminiText);
 
         // Kiểm tra bộ nhớ đệm SHA-256
         if (_cache.TryGetValid(cacheKey, _cacheTtl, out var cachedEntry) && cachedEntry is not null)
@@ -280,16 +401,19 @@ public class ResilientTextToSpeechService : ITextToSpeechService
                 CacheKeySha256: cacheKey);
         }
 
+        var geminiApiKeys = GeminiApiKeyPriority.GetCandidates(_configuration);
+
         // Production can restrict TTS to official Gemini endpoints when OfficialTtsOnly=true.
         if (string.Equals(_configuration["Speech:OfficialTtsOnly"], "true", StringComparison.OrdinalIgnoreCase))
         {
-            var apiKeys = GeminiApiKeyPriority.GetCandidates(_configuration);
             var officialResult = await TrySynthesizeWithGeminiCandidatesAsync(
-                cleanedText,
+                geminiText,
+                plainText,
                 resolvedVoice,
-                apiKeys,
+                geminiApiKeys,
                 cancellationToken,
-                respectCooldown: false);
+                respectCooldown: false,
+                stylePrompt: effectiveStylePrompt);
 
             if (officialResult is not null)
             {
@@ -302,9 +426,43 @@ public class ResilientTextToSpeechService : ITextToSpeechService
             throw new InvalidOperationException("Gemini TTS không khả dụng hoặc chưa cấu hình API key hợp lệ.");
         }
 
+        var triedGeminiPrimary = false;
+        var geminiPrimaryFailed = false;
+
+        // Nhánh Expressive (PA-1): Ưu tiên Gemini 3.8 TTS có speech_metadata / nhấn trọng âm & <short pause>
+        if (useExpressiveMode && geminiApiKeys.Count > 0)
+        {
+            triedGeminiPrimary = true;
+            var expressiveResult = await TrySynthesizeWithGeminiCandidatesAsync(
+                geminiText,
+                plainText,
+                resolvedVoice,
+                geminiApiKeys,
+                cancellationToken,
+                respectCooldown: true,
+                stylePrompt: effectiveStylePrompt);
+
+            if (expressiveResult is not null)
+            {
+                var (expressiveBytes, expressiveContentType) = expressiveResult.Value;
+                StoreInCache(cacheKey, expressiveBytes, "GeminiAudioTts", usedFallback: false, contentType: expressiveContentType);
+                return new SpeechSynthesisResult(
+                    AudioBytes: expressiveBytes,
+                    ContentType: expressiveContentType,
+                    Provider: "GeminiAudioTts",
+                    VoiceName: resolvedVoice,
+                    SpeakingRate: clampedRate,
+                    UsedFallback: false,
+                    FromCache: false,
+                    CacheKeySha256: cacheKey);
+            }
+
+            geminiPrimaryFailed = true;
+        }
+
         Exception? primaryException = null;
 
-        // Bước 1: Phương án 1 (Primary) — Edge Neural TTS (Hoài My & Nam Minh chuẩn Neural)
+        // Bước 1: Phương án 1 (Primary) — Edge Neural TTS (Hoài My & Nam Minh chuẩn Neural) — luôn dùng plainText
         var disablePrimary = string.Equals(
             _configuration["Speech:DisableEdgePrimary"],
             "true",
@@ -316,7 +474,7 @@ public class ResilientTextToSpeechService : ITextToSpeechService
         {
             try
             {
-                var edgeBytes = await _primaryEdgeSynthesizer(cleanedText, resolvedVoice, clampedRate, cancellationToken);
+                var edgeBytes = await _primaryEdgeSynthesizer(plainText, resolvedVoice, clampedRate, cancellationToken);
                 if (edgeBytes is { Length: > 0 })
                 {
                     if (_trackCooldown && Interlocked.Read(ref _edgeCooldownUntilUtcTicks) > 0)
@@ -324,14 +482,14 @@ public class ResilientTextToSpeechService : ITextToSpeechService
                         Interlocked.Exchange(ref _edgeCooldownUntilUtcTicks, 0);
                     }
 
-                    StoreInCache(cacheKey, edgeBytes, "EdgeNeuralTts", usedFallback: false, contentType: "audio/mpeg");
+                    StoreInCache(cacheKey, edgeBytes, "EdgeNeuralTts", usedFallback: geminiPrimaryFailed, contentType: "audio/mpeg");
                     return new SpeechSynthesisResult(
                         AudioBytes: edgeBytes,
                         ContentType: "audio/mpeg",
                         Provider: "EdgeNeuralTts",
                         VoiceName: resolvedVoice,
                         SpeakingRate: clampedRate,
-                        UsedFallback: false,
+                        UsedFallback: geminiPrimaryFailed,
                         FromCache: false,
                         CacheKeySha256: cacheKey);
                 }
@@ -362,22 +520,24 @@ public class ResilientTextToSpeechService : ITextToSpeechService
             }
         }
 
-        var geminiApiKeys = GeminiApiKeyPriority.GetCandidates(_configuration);
         var preferGeminiFallback = string.Equals(
             _configuration["Speech:PreferGeminiTtsFallback"],
             "true",
             StringComparison.OrdinalIgnoreCase);
-        var triedGeminiFallback = false;
+        var triedGeminiFallback = triedGeminiPrimary;
 
         // Nếu cấu hình ưu tiên Gemini TTS làm Fallback số 1 khi Edge Neural lỗi
-        if (preferGeminiFallback && geminiApiKeys.Count > 0)
+        if (!triedGeminiFallback && preferGeminiFallback && geminiApiKeys.Count > 0)
         {
             triedGeminiFallback = true;
             var geminiFirstResult = await TrySynthesizeWithGeminiCandidatesAsync(
-                cleanedText,
+                geminiText,
+                plainText,
                 resolvedVoice,
                 geminiApiKeys,
-                cancellationToken);
+                cancellationToken,
+                respectCooldown: true,
+                stylePrompt: effectiveStylePrompt);
 
             if (geminiFirstResult is not null)
             {
@@ -402,10 +562,10 @@ public class ResilientTextToSpeechService : ITextToSpeechService
             string.Equals(resolvedVoice, DefaultMaleVoice, StringComparison.OrdinalIgnoreCase) &&
             OperatingSystem.IsWindows())
         {
-            var maleWavBytes = TrySynthesizeWindowsOneCoreMaleVoice(cleanedText, clampedRate);
+            var maleWavBytes = TrySynthesizeWindowsOneCoreMaleVoice(plainText, clampedRate);
             if (maleWavBytes is { Length: > 0 })
             {
-                var isFallback = primaryException is not null || isEdgeInCooldown;
+                var isFallback = geminiPrimaryFailed || primaryException is not null || isEdgeInCooldown;
                 return new SpeechSynthesisResult(
                     AudioBytes: maleWavBytes,
                     ContentType: "audio/wav",
@@ -418,10 +578,10 @@ public class ResilientTextToSpeechService : ITextToSpeechService
             }
         }
 
-        // Bước 2: Phương án 2 (Auto-Fallback) — Google Neural HTTP TTS
+        // Bước 2: Phương án 2 (Auto-Fallback) — Google Neural HTTP TTS (luôn dùng plainText)
         try
         {
-            var fallbackBytes = await SynthesizeWithGoogleTranslateTtsAsync(cleanedText, resolvedVoice, clampedRate, cancellationToken);
+            var fallbackBytes = await SynthesizeWithGoogleTranslateTtsAsync(plainText, resolvedVoice, clampedRate, cancellationToken);
             if (fallbackBytes is { Length: > 0 })
             {
                 StoreInCache(cacheKey, fallbackBytes, "GoogleNeuralTranslateTts", usedFallback: true, contentType: "audio/mpeg");
@@ -451,10 +611,13 @@ public class ResilientTextToSpeechService : ITextToSpeechService
             if (!triedGeminiFallback && geminiApiKeys.Count > 0)
             {
                 var geminiFallbackResult = await TrySynthesizeWithGeminiCandidatesAsync(
-                    cleanedText,
+                    geminiText,
+                    plainText,
                     resolvedVoice,
                     geminiApiKeys,
-                    cancellationToken);
+                    cancellationToken,
+                    respectCooldown: true,
+                    stylePrompt: effectiveStylePrompt);
 
                 if (geminiFallbackResult is not null)
                 {
@@ -530,6 +693,25 @@ public class ResilientTextToSpeechService : ITextToSpeechService
     public static string ComputeCacheKeySha256(string resolvedVoice, double clampedRate, string cleanedText)
     {
         var rawKey = $"{resolvedVoice}|{clampedRate.ToString("F2", CultureInfo.InvariantCulture)}|{cleanedText}";
+        var hashBytes = SHA256.HashData(Encoding.UTF8.GetBytes(rawKey));
+        return Convert.ToHexString(hashBytes).ToLowerInvariant();
+    }
+
+    public static string ComputeCacheKeySha256(
+        string resolvedVoice,
+        double clampedRate,
+        string plainText,
+        string? effectiveStylePrompt,
+        bool useExpressiveMode,
+        string? expressiveText = null)
+    {
+        if (!useExpressiveMode)
+        {
+            return ComputeCacheKeySha256(resolvedVoice, clampedRate, plainText);
+        }
+
+        var rawKey =
+            $"{resolvedVoice}|{clampedRate.ToString("F2", CultureInfo.InvariantCulture)}|{plainText}|expr:1|{effectiveStylePrompt ?? string.Empty}|{expressiveText ?? plainText}";
         var hashBytes = SHA256.HashData(Encoding.UTF8.GetBytes(rawKey));
         return Convert.ToHexString(hashBytes).ToLowerInvariant();
     }
@@ -909,11 +1091,13 @@ public class ResilientTextToSpeechService : ITextToSpeechService
     }
 
     private async Task<(byte[] AudioBytes, string ContentType)?> TrySynthesizeWithGeminiCandidatesAsync(
-        string cleanedText,
+        string geminiText,
+        string plainText,
         string resolvedVoice,
         IReadOnlyList<string> apiKeys,
         CancellationToken cancellationToken,
-        bool respectCooldown = true)
+        bool respectCooldown = true,
+        string? stylePrompt = null)
     {
         if (_trackCooldown &&
             respectCooldown &&
@@ -938,7 +1122,12 @@ public class ResilientTextToSpeechService : ITextToSpeechService
             try
             {
                 var (audioBytes, contentType) = await SynthesizeWithGeminiAudioFallbackAsync(
-                    cleanedText, resolvedVoice, apiKey, multiKeyBudgetCts.Token);
+                    geminiText,
+                    plainText,
+                    resolvedVoice,
+                    apiKey,
+                    multiKeyBudgetCts.Token,
+                    stylePrompt);
                 if (audioBytes.Length > 0)
                 {
                     if (_trackCooldown && Interlocked.Read(ref _geminiTtsCooldownUntilUtcTicks) > 0)
@@ -993,10 +1182,12 @@ public class ResilientTextToSpeechService : ITextToSpeechService
     }
 
     private async Task<(byte[] AudioBytes, string ContentType)> SynthesizeWithGeminiAudioFallbackAsync(
-        string cleanedText,
+        string geminiText,
+        string plainText,
         string resolvedVoice,
         string apiKey,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string? stylePrompt = null)
     {
         var candidates = BuildGeminiTtsCandidates();
         var geminiVoiceName = string.Equals(resolvedVoice, DefaultMaleVoice, StringComparison.OrdinalIgnoreCase) ||
@@ -1005,7 +1196,7 @@ public class ResilientTextToSpeechService : ITextToSpeechService
             : "Kore";
 
         // Payload cổ điển cho :generateContent (dự phòng gemini-2.5-flash-preview-tts hoặc model 2.5 cấu hình thủ công)
-        // Gemini TTS accepts only the spoken text in contents. Do not add unsupported
+        // Gemini 2.5 TTS accepts only plain spoken text in contents. Do not add unsupported
         // speech_metadata or set multiple voice_config oneof fields.
         var generateContentPayload = new
         {
@@ -1015,7 +1206,7 @@ public class ResilientTextToSpeechService : ITextToSpeechService
                 {
                     parts = new[]
                     {
-                        new { text = cleanedText }
+                        new { text = plainText }
                     }
                 }
             },
@@ -1036,6 +1227,25 @@ public class ResilientTextToSpeechService : ITextToSpeechService
         };
 
         var serializedGenerateContentPayload = JsonSerializer.Serialize(generateContentPayload);
+        object interactionsContentBlock = !string.IsNullOrWhiteSpace(stylePrompt)
+            ? new
+            {
+                type = "text",
+                text = geminiText,
+                annotations = new[]
+                {
+                    new
+                    {
+                        type = "speech_metadata",
+                        style = stylePrompt
+                    }
+                }
+            }
+            : new
+            {
+                type = "text",
+                text = geminiText
+            };
         HttpRequestException? lastException = null;
 
         foreach (var candidate in candidates)
@@ -1049,14 +1259,7 @@ public class ResilientTextToSpeechService : ITextToSpeechService
                         new
                         {
                             type = "user_input",
-                            content = new[]
-                            {
-                                new
-                                {
-                                    type = "text",
-                                    text = cleanedText
-                                }
-                            }
+                            content = new[] { interactionsContentBlock }
                         }
                     },
                     response_format = new

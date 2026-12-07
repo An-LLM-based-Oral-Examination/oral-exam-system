@@ -39,6 +39,7 @@ import {
 import { courseCloService } from '@/services/courseClo.service'
 import { courseQuestionTypeService } from '@/services/courseQuestionType.service'
 import { questionService } from '@/services/question.service'
+import { isLanguageCourse } from '@/lib/courseLanguage'
 import type { CourseClo } from '@/types/courseClo.types'
 import type { CourseQuestionTypeDto } from '@/types/mf04V3.types'
 import type {
@@ -67,6 +68,7 @@ interface FormFieldErrors {
   content?: string
   imageUrl?: string
   imageDescription?: string
+  audioObjectKey?: string
   authoringConfig?: string
   items?: string
   sampleAnswer?: string
@@ -349,8 +351,16 @@ function EditQuestionDraftForm({
     ? normalizeQuestionArchetype(selectedQuestionType?.archetypeCode ?? question.archetypeCode)
     : 'ORAL_STANDARD'
   const resolvedArchetypeMeta = getArchetypeMeta(resolvedArchetype)
-  const supportsAudioStimulus = isExamScope && resolvedArchetype === 'STIMULUS_MULTI_ORAL'
-  const showAudioField = supportsAudioStimulus || (isExamScope && Boolean(audioObjectKey))
+  const isLanguageExamCourse = isExamScope && isLanguageCourse(question.courseCode)
+  const supportsAudioStimulus =
+    isLanguageExamCourse &&
+    (resolvedArchetype === 'STIMULUS_MULTI_ORAL' ||
+      resolvedArchetype === 'AUDIO_PROMPT_ORAL' ||
+      resolvedArchetype === 'ORAL_STANDARD')
+  const requiresAudioStimulus =
+    supportsAudioStimulus && resolvedArchetype === 'AUDIO_PROMPT_ORAL'
+  const hasExistingAudio = Boolean(audioObjectKey?.trim())
+  const showAudioField = supportsAudioStimulus || (isExamScope && hasExistingAudio)
   const requiresSubItems =
     isExamScope &&
     (resolvedArchetype === 'STIMULUS_MULTI_ORAL' || resolvedArchetype === 'AUDIO_PROMPT_ORAL')
@@ -560,6 +570,11 @@ function EditQuestionDraftForm({
         'Chỉ câu hỏi tạo thủ công mới hỗ trợ đính kèm hình ảnh. Vui lòng bấm "Bỏ ảnh" trước khi lưu.'
     }
 
+    if (requiresAudioStimulus && !audioObjectKey?.trim()) {
+      nextErrors.audioObjectKey =
+        'Loại câu hỏi này bắt buộc đính kèm tệp âm thanh bài nghe (Audio R2).'
+    }
+
     if (showSubItemsEditor) {
       if (requiresSubItems && subItems.length < 1) {
         nextErrors.items = 'Loại câu hỏi này cần ít nhất 1 câu hỏi con.'
@@ -671,14 +686,14 @@ function EditQuestionDraftForm({
           ? { imageUrl: null, imageDescription: null, clearImage: true }
           : {}
       const effectiveAudioKey = showAudioField ? audioObjectKey?.trim() || null : null
-      const shouldClearAudio = Boolean(question.audioObjectKey && !effectiveAudioKey)
+      const shouldClearAudio = Boolean(question.audioObjectKey?.trim() && !effectiveAudioKey)
       const nextAuthoringConfig = showWritingConfig
         ? buildWritingWordLimitsJson(minWordsInput, maxWordsInput)
         : null
       const hadAuthoringConfig = Boolean(question.authoringConfigJson?.trim())
       const hadSubItems = (question.items?.length ?? 0) > 0
       const v4Payload = {
-        ...(showAudioField || shouldClearAudio
+        ...(supportsAudioStimulus || shouldClearAudio || Boolean(effectiveAudioKey)
           ? { audioObjectKey: effectiveAudioKey, clearAudio: shouldClearAudio }
           : {}),
         ...(showWritingConfig || hadAuthoringConfig
@@ -858,7 +873,11 @@ function EditQuestionDraftForm({
                     setSelectedQuestionTypeId(value)
                     const nextQt = availableQuestionTypes.find((qt) => qt.id === value)
                     const nextArchetype = normalizeQuestionArchetype(nextQt?.archetypeCode)
-                    const nextSupportsAudio = nextArchetype === 'STIMULUS_MULTI_ORAL'
+                    const nextSupportsAudio =
+                      isLanguageExamCourse &&
+                      (nextArchetype === 'STIMULUS_MULTI_ORAL' ||
+                        nextArchetype === 'AUDIO_PROMPT_ORAL' ||
+                        nextArchetype === 'ORAL_STANDARD')
                     const nextSupportsSubItems =
                       nextArchetype === 'STIMULUS_MULTI_ORAL' ||
                       nextArchetype === 'AUDIO_PROMPT_ORAL'
@@ -880,7 +899,7 @@ function EditQuestionDraftForm({
                       setMaxWordsInput('')
                     }
                     setSubItemErrors({})
-                    clearFieldError('questionTypeId', 'items', 'authoringConfig')
+                    clearFieldError('questionTypeId', 'audioObjectKey', 'items', 'authoringConfig')
                   }}
                   options={questionTypeOptions}
                   disabled={isSaving || isLoadingQuestionTypes}
@@ -1064,11 +1083,14 @@ function EditQuestionDraftForm({
               questionId={question.id}
               audioObjectKey={audioObjectKey}
               initialPreviewUrl={audioPreviewUrl}
+              required={requiresAudioStimulus}
               disabled={isSaving || isUploadingImage}
+              error={errors.audioObjectKey}
               onUploading={setIsUploadingAudio}
               onChange={({ audioObjectKey: nextKey, previewUrl }) => {
                 setAudioObjectKey(nextKey)
                 setAudioPreviewUrl(previewUrl ?? null)
+                clearFieldError('audioObjectKey')
               }}
             />
           )}

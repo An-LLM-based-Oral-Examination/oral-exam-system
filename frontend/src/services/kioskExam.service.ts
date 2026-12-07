@@ -16,6 +16,8 @@ import {
   normalizeAudioSeal,
   normalizeAuditEvidence,
   normalizeAuthorization,
+  normalizeCheckInPhotoResponse,
+  normalizeCheckInPhotoUrlResponse,
   normalizeLock,
   normalizeOverride,
   normalizeSubmissionStatus,
@@ -36,6 +38,7 @@ import type {
 import type {
   AuditEvidenceItem,
   AuthorizeQuestionAudioUploadRequest,
+  CheckInPhotoUrlResponse,
   CompleteTicketSectionRequest,
   CompleteTicketSectionResponse,
   CompleteTicketSlotRequest,
@@ -66,6 +69,7 @@ import type {
   SlotCompletionReason,
   SubmitOfficialQuestionAnswerRequest,
   SubmitOfficialQuestionAnswerResponse,
+  TicketCheckInPhotoResponse,
   TicketSectionStatus,
   TicketSlotStatus,
   WorkstationFollowUpItem,
@@ -404,6 +408,11 @@ function normalizeKioskWorkstationTicket(payload: unknown): KioskWorkstationTick
     submittedQuestionItemIds:
       normalizeSubmittedQuestionItemIds(field(record, 'submittedQuestionItemIds')) ??
       base.submittedQuestionItemIds,
+    hasCheckInPhoto: readBoolean(record, 'hasCheckInPhoto') ?? base.hasCheckInPhoto,
+    checkInPhotoCapturedAtUtc:
+      readNullableString(record, 'checkInPhotoCapturedAtUtc', 'checkInPhotoCapturedAt') ??
+      base.checkInPhotoCapturedAtUtc,
+    requireCheckInPhoto: readBoolean(record, 'requireCheckInPhoto') ?? base.requireCheckInPhoto,
   }
 }
 
@@ -454,6 +463,13 @@ function normalizeKioskTicketState(payload: unknown): KioskTicketState {
     submittedQuestionItemIds: normalizeSubmittedQuestionItemIds(
       field(record, 'submittedQuestionItemIds'),
     ),
+    hasCheckInPhoto: readBoolean(record, 'hasCheckInPhoto') ?? undefined,
+    checkInPhotoCapturedAtUtc: readNullableString(
+      record,
+      'checkInPhotoCapturedAtUtc',
+      'checkInPhotoCapturedAt',
+    ),
+    requireCheckInPhoto: readBoolean(record, 'requireCheckInPhoto') ?? undefined,
   }
 }
 
@@ -486,6 +502,10 @@ function normalizeKioskCheckIn(payload: unknown): KioskCheckInResponse {
     slotStates: normalizeKioskSlotStateList(field(record, 'slotStates'), sectionOrderById),
     mediaPreCache: normalizeKioskMediaPreCacheList(field(record, 'mediaPreCache')),
     autoSubmittedOnTimeout: readBoolean(record, 'autoSubmittedOnTimeout') ?? false,
+    hasCheckInPhoto: readBoolean(record, 'hasCheckInPhoto') ?? base.hasCheckInPhoto,
+    checkInPhotoCapturedAtUtc:
+      readNullableString(record, 'checkInPhotoCapturedAtUtc', 'checkInPhotoCapturedAt') ??
+      base.checkInPhotoCapturedAtUtc,
   }
 }
 
@@ -717,6 +737,40 @@ export const kioskExamService = {
       { headers: mergedHeaders },
     )
     return normalizeKioskCheckIn(response.data)
+  },
+
+  async uploadCheckInPhoto(
+    ticketId: string,
+    photoBlob: Blob,
+    headers?: KioskRequestHeaders,
+  ): Promise<TicketCheckInPhotoResponse> {
+    const formData = new FormData()
+    const fileExtension = photoBlob.type.toLowerCase().includes('webp') ? 'webp' : 'jpg'
+    formData.append('photo', photoBlob, `check-in.${fileExtension}`)
+    const response = await apiClient.post<unknown>(
+      `/official-exams/tickets/${encodeURIComponent(ticketId)}/check-in-photo`,
+      formData,
+      {
+        headers: buildKioskHeaders(headers),
+        timeout: 30_000,
+      },
+    )
+    return normalizeCheckInPhotoResponse(response.data)
+  },
+
+  async getCheckInPhotoUrl(
+    ticketId: string,
+    headers?: KioskRequestHeaders,
+    signal?: AbortSignal,
+  ): Promise<CheckInPhotoUrlResponse> {
+    const response = await apiClient.get<unknown>(
+      `/official-exams/tickets/${encodeURIComponent(ticketId)}/check-in-photo-url`,
+      {
+        headers: buildKioskHeaders(headers),
+        ...(signal ? { signal } : {}),
+      },
+    )
+    return normalizeCheckInPhotoUrlResponse(response.data)
   },
 
   async heartbeat(

@@ -22,6 +22,7 @@ public class AdversarialPostgresSchemaReconcilerChallengerTests
     private const string Mf04V4MigrationId = "20261202060757_AddMf04V4MultiArchetypeAndSlotTimers";
     private const string KioskEmergencyExitMigrationId = "20261204173942_AddKioskEmergencyExitChallenge";
     private const string AssignedExamCodeMigrationId = "20261205135105_AddAssignedExamCode";
+    private const string TicketCheckInPhotoMigrationId = "20261207094247_AddTicketCheckInPhoto";
 
     private static readonly string[] RequiredCompositeForeignKeys =
     [
@@ -157,7 +158,12 @@ public class AdversarialPostgresSchemaReconcilerChallengerTests
         using var db = new OralExamDbContext(options);
 
         var migrations = db.Database.GetMigrations().ToList();
-        migrations.Should().Equal(BaselineMigrationId, Mf04V4MigrationId, KioskEmergencyExitMigrationId, AssignedExamCodeMigrationId);
+        migrations.Should().Equal(
+            BaselineMigrationId,
+            Mf04V4MigrationId,
+            KioskEmergencyExitMigrationId,
+            AssignedExamCodeMigrationId,
+            TicketCheckInPhotoMigrationId);
 
         var migrator = db.GetService<IMigrator>();
         var upSql = migrator.GenerateScript(fromMigration: Migration.InitialDatabase, toMigration: KioskEmergencyExitMigrationId);

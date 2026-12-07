@@ -30,6 +30,7 @@ import {
 } from '@/lib/sttSegments'
 import { isLikelySilentOrInvalidTranscript, looksLikeQuestionEcho } from '@/lib/transcriptGuards'
 import { cn } from '@/lib/utils'
+import { renderTtsFormattedPrompt } from '@/lib/ttsPromptFormat'
 import { userMessage } from '@/lib/userMessage'
 import { ensureFreshAccessToken } from '@/services/api.client'
 import { inClassShiftService } from '@/services/inClassShift.service'
@@ -1755,7 +1756,7 @@ export function InClassExamSessionPage() {
                     Câu hỏi phụ #{currentTurn.followUpIndex}/{maxFollowUps} · Phát vấn theo ngữ cảnh
                   </p>
                   <p className="mt-1.5 text-base leading-snug font-semibold text-[#0F2854]">
-                    {currentTurn.followUpPrompt}
+                    {renderTtsFormattedPrompt(currentTurn.followUpPrompt)}
                   </p>
                 </div>
               ) : (
@@ -1763,7 +1764,7 @@ export function InClassExamSessionPage() {
                   <div className="p-3.5">
                     <h2 className="text-[18px] leading-snug font-semibold whitespace-pre-line text-[#0F2854]">
                       <span className="font-semibold">Câu {questionIndex + 1}. </span>
-                      {question.content || question.title}
+                      {renderTtsFormattedPrompt(question.content || question.title)}
                     </h2>
                     {question.imageUrl?.trim() && (
                       <QuestionImage
