@@ -37,6 +37,20 @@ public static partial class DevelopmentDataSeeder
     public static readonly Guid StudentTotTestId = Guid.Parse("00000000-0000-0000-0000-000000000024");
     public static readonly Guid StudentThanhTestId = Guid.Parse("00000000-0000-0000-0000-000000000025");
 
+    // MF-04 FE & RE Proctors and Examiners for SWT301, SWR302, SWD392
+    public static readonly Guid ProctorSwtFeId = Guid.Parse("00000000-0000-0000-000a-000000000001");
+    public static readonly Guid ProctorSwrFeId = Guid.Parse("00000000-0000-0000-000a-000000000002");
+    public static readonly Guid ProctorSwdFeId = Guid.Parse("00000000-0000-0000-000a-000000000003");
+    public static readonly Guid ProctorSwtReId = Guid.Parse("00000000-0000-0000-000a-000000000004");
+    public static readonly Guid ProctorSwrReId = Guid.Parse("00000000-0000-0000-000a-000000000005");
+    public static readonly Guid ProctorSwdReId = Guid.Parse("00000000-0000-0000-000a-000000000006");
+    public static readonly Guid ExaminerSwtFeId = Guid.Parse("00000000-0000-0000-000a-000000000007");
+    public static readonly Guid ExaminerSwrFeId = Guid.Parse("00000000-0000-0000-000a-000000000008");
+    public static readonly Guid ExaminerSwdFeId = Guid.Parse("00000000-0000-0000-000a-000000000009");
+    public static readonly Guid ExaminerSwtReId = Guid.Parse("00000000-0000-0000-000a-00000000000a");
+    public static readonly Guid ExaminerSwrReId = Guid.Parse("00000000-0000-0000-000a-00000000000b");
+    public static readonly Guid ExaminerSwdReId = Guid.Parse("00000000-0000-0000-000a-00000000000c");
+
     public static readonly Guid CoursePrn231Id = Guid.Parse("00000000-0000-0000-0000-000000000008");
 
     // ENT (English Speaking) Courses
@@ -396,6 +410,162 @@ public static partial class DevelopmentDataSeeder
                 IsActive = true,
                 CreatedAt = SeedTimestampUtc,
                 UpdatedAt = SeedTimestampUtc
+            },
+            new()
+            {
+                Id = ProctorSwtFeId,
+                Email = "giamthiswt@fe.edu.vn",
+                FullName = "Giám thị SWT301",
+                Username = "giamthiswt",
+                PasswordHash = Pbkdf2PasswordHasher.HashForSeed("Giamthi@123", "giamthiswt"),
+                MustChangePassword = false,
+                Role = UserRole.Proctor,
+                IsActive = true,
+                CreatedAt = SeedTimestampUtc,
+                UpdatedAt = SeedTimestampUtc
+            },
+            new()
+            {
+                Id = ProctorSwrFeId,
+                Email = "giamthiswr@fe.edu.vn",
+                FullName = "Giám thị SWR302",
+                Username = "giamthiswr",
+                PasswordHash = Pbkdf2PasswordHasher.HashForSeed("Giamthi@123", "giamthiswr"),
+                MustChangePassword = false,
+                Role = UserRole.Proctor,
+                IsActive = true,
+                CreatedAt = SeedTimestampUtc,
+                UpdatedAt = SeedTimestampUtc
+            },
+            new()
+            {
+                Id = ProctorSwdFeId,
+                Email = "giamthiswd@fe.edu.vn",
+                FullName = "Giám thị SWD392",
+                Username = "giamthiswd",
+                PasswordHash = Pbkdf2PasswordHasher.HashForSeed("Giamthi@123", "giamthiswd"),
+                MustChangePassword = false,
+                Role = UserRole.Proctor,
+                IsActive = true,
+                CreatedAt = SeedTimestampUtc,
+                UpdatedAt = SeedTimestampUtc
+            },
+            new()
+            {
+                Id = ProctorSwtReId,
+                Email = "giamthiswtre@fe.edu.vn",
+                FullName = "Giám thị RE SWT301",
+                Username = "giamthiswtre",
+                PasswordHash = Pbkdf2PasswordHasher.HashForSeed("Giamthi@123", "giamthiswtre"),
+                MustChangePassword = false,
+                Role = UserRole.Proctor,
+                IsActive = true,
+                CreatedAt = SeedTimestampUtc,
+                UpdatedAt = SeedTimestampUtc
+            },
+            new()
+            {
+                Id = ProctorSwrReId,
+                Email = "giamthiswrre@fe.edu.vn",
+                FullName = "Giám thị RE SWR302",
+                Username = "giamthiswrre",
+                PasswordHash = Pbkdf2PasswordHasher.HashForSeed("Giamthi@123", "giamthiswrre"),
+                MustChangePassword = false,
+                Role = UserRole.Proctor,
+                IsActive = true,
+                CreatedAt = SeedTimestampUtc,
+                UpdatedAt = SeedTimestampUtc
+            },
+            new()
+            {
+                Id = ProctorSwdReId,
+                Email = "giamthiswdre@fe.edu.vn",
+                FullName = "Giám thị RE SWD392",
+                Username = "giamthiswdre",
+                PasswordHash = Pbkdf2PasswordHasher.HashForSeed("Giamthi@123", "giamthiswdre"),
+                MustChangePassword = false,
+                Role = UserRole.Proctor,
+                IsActive = true,
+                CreatedAt = SeedTimestampUtc,
+                UpdatedAt = SeedTimestampUtc
+            },
+            new()
+            {
+                Id = ExaminerSwtFeId,
+                Email = "giamkhaoswt@fe.edu.vn",
+                FullName = "Giám khảo SWT301",
+                Username = "giamkhaoswt",
+                PasswordHash = Pbkdf2PasswordHasher.HashForSeed("Giamkhao@123", "giamkhaoswt"),
+                MustChangePassword = false,
+                Role = UserRole.Lecturer,
+                IsActive = true,
+                CreatedAt = SeedTimestampUtc,
+                UpdatedAt = SeedTimestampUtc
+            },
+            new()
+            {
+                Id = ExaminerSwrFeId,
+                Email = "giamkhaoswr@fe.edu.vn",
+                FullName = "Giám khảo SWR302",
+                Username = "giamkhaoswr",
+                PasswordHash = Pbkdf2PasswordHasher.HashForSeed("Giamkhao@123", "giamkhaoswr"),
+                MustChangePassword = false,
+                Role = UserRole.Lecturer,
+                IsActive = true,
+                CreatedAt = SeedTimestampUtc,
+                UpdatedAt = SeedTimestampUtc
+            },
+            new()
+            {
+                Id = ExaminerSwdFeId,
+                Email = "giamkhaoswd@fe.edu.vn",
+                FullName = "Giám khảo SWD392",
+                Username = "giamkhaoswd",
+                PasswordHash = Pbkdf2PasswordHasher.HashForSeed("Giamkhao@123", "giamkhaoswd"),
+                MustChangePassword = false,
+                Role = UserRole.Lecturer,
+                IsActive = true,
+                CreatedAt = SeedTimestampUtc,
+                UpdatedAt = SeedTimestampUtc
+            },
+            new()
+            {
+                Id = ExaminerSwtReId,
+                Email = "giamkhaoswtre@fe.edu.vn",
+                FullName = "Giám khảo RE SWT301",
+                Username = "giamkhaoswtre",
+                PasswordHash = Pbkdf2PasswordHasher.HashForSeed("Giamkhao@123", "giamkhaoswtre"),
+                MustChangePassword = false,
+                Role = UserRole.Lecturer,
+                IsActive = true,
+                CreatedAt = SeedTimestampUtc,
+                UpdatedAt = SeedTimestampUtc
+            },
+            new()
+            {
+                Id = ExaminerSwrReId,
+                Email = "giamkhaoswrre@fe.edu.vn",
+                FullName = "Giám khảo RE SWR302",
+                Username = "giamkhaoswrre",
+                PasswordHash = Pbkdf2PasswordHasher.HashForSeed("Giamkhao@123", "giamkhaoswrre"),
+                MustChangePassword = false,
+                Role = UserRole.Lecturer,
+                IsActive = true,
+                CreatedAt = SeedTimestampUtc,
+                UpdatedAt = SeedTimestampUtc
+            },
+            new()
+            {
+                Id = ExaminerSwdReId,
+                Email = "giamkhaoswdre@fe.edu.vn",
+                FullName = "Giám khảo RE SWD392",
+                Username = "giamkhaoswdre",
+                PasswordHash = Pbkdf2PasswordHasher.HashForSeed("Giamkhao@123", "giamkhaoswdre"),
+                MustChangePassword = false,
+                Role = UserRole.Lecturer,
+                IsActive = true,
+                CreatedAt = SeedTimestampUtc,
+                UpdatedAt = SeedTimestampUtc
             }
         };
 
@@ -407,7 +577,19 @@ public static partial class DevelopmentDataSeeder
             StudentHaiId,
             StudentHoangTestId,
             StudentTotTestId,
-            StudentThanhTestId
+            StudentThanhTestId,
+            ProctorSwtFeId,
+            ProctorSwrFeId,
+            ProctorSwdFeId,
+            ProctorSwtReId,
+            ProctorSwrReId,
+            ProctorSwdReId,
+            ExaminerSwtFeId,
+            ExaminerSwrFeId,
+            ExaminerSwdFeId,
+            ExaminerSwtReId,
+            ExaminerSwrReId,
+            ExaminerSwdReId
         };
 
         var testUsernames = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
@@ -416,7 +598,19 @@ public static partial class DevelopmentDataSeeder
             "haise181313",
             "hoangse181212",
             "totse181414",
-            "thanhse181515"
+            "thanhse181515",
+            "giamthiswt",
+            "giamthiswr",
+            "giamthiswd",
+            "giamthiswtre",
+            "giamthiswrre",
+            "giamthiswdre",
+            "giamkhaoswt",
+            "giamkhaoswr",
+            "giamkhaoswd",
+            "giamkhaoswtre",
+            "giamkhaoswrre",
+            "giamkhaoswdre"
         };
 
         foreach (var user in defaultUsers)
