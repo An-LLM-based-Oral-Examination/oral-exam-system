@@ -13,6 +13,7 @@ import {
   Volume2,
 } from 'lucide-react'
 import { computeSubItemScaledPoints, sanitizeSafeMediaUrl } from '@/lib/mf04V4Archetypes'
+import { renderTtsFormattedPrompt } from '@/lib/ttsPromptFormat'
 import { cn } from '@/lib/utils'
 import { ds } from '@/design/system'
 import type {
@@ -419,7 +420,7 @@ export function StimulusMultiOralCard({
 
         {item && (
           <p className="mt-2 select-none text-sm font-semibold leading-relaxed text-[#0F2854]">
-            {item.promptText}
+            {renderTtsFormattedPrompt(item.promptText)}
           </p>
         )}
 
@@ -545,7 +546,7 @@ export function StimulusMultiOralCard({
           ) : (
             <div className="space-y-2 rounded-xl border border-[#CBD8E6] bg-white p-3.5">
               <h3 className="select-none text-sm font-bold leading-relaxed whitespace-pre-line text-[#0F2854]">
-                {question.content}
+                {renderTtsFormattedPrompt(question.content)}
               </h3>
               {imageUrl && (
                 <img

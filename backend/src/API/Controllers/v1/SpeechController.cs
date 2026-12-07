@@ -66,6 +66,8 @@ public class SpeechController : ControllerBase
             request.Text,
             request.VoiceName,
             request.SpeakingRate ?? 1.0,
+            request.StylePrompt,
+            request.PreferExpressive ?? false,
             ct);
     }
 
@@ -77,6 +79,8 @@ public class SpeechController : ControllerBase
         [FromQuery] string? text,
         [FromQuery] string? voiceName = null,
         [FromQuery] double speakingRate = 1.0,
+        [FromQuery] string? stylePrompt = null,
+        [FromQuery] bool preferExpressive = false,
         CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(text))
@@ -87,7 +91,7 @@ public class SpeechController : ControllerBase
                 "Nội dung văn bản cần đọc không được để trống."));
         }
 
-        return await ExecuteSynthesizeSpeechAsync(text, voiceName, speakingRate, ct);
+        return await ExecuteSynthesizeSpeechAsync(text, voiceName, speakingRate, stylePrompt, preferExpressive, ct);
     }
 
     /// <summary>
@@ -301,9 +305,25 @@ public class SpeechController : ControllerBase
         string text,
         string? voiceName,
         double speakingRate,
+        string? stylePrompt,
+        bool preferExpressive,
         CancellationToken ct)
     {
-        var query = new SynthesizeSpeechQuery(text, voiceName, speakingRate);
+        var isPrivilegedTtsRole = User?.IsInRole("lecturer") == true
+            || User?.IsInRole("department_head") == true
+            || User?.IsInRole("admin") == true;
+
+        var effectiveStylePrompt = isPrivilegedTtsRole
+            ? stylePrompt
+            : (ResilientTextToSpeechService.IsAllowedStylePromptPreset(stylePrompt) ? stylePrompt!.Trim() : null);
+
+        var effectivePreferExpressive = isPrivilegedTtsRole
+            ? preferExpressive
+            : (preferExpressive
+                && (!string.IsNullOrWhiteSpace(effectiveStylePrompt)
+                    || SeTerminologyNormalizer.ContainsExpressiveTtsMarkup(text)));
+
+        var query = new SynthesizeSpeechQuery(text, voiceName, speakingRate, effectiveStylePrompt, effectivePreferExpressive);
         var result = await _sender.Send(query, ct);
 
         if (!result.IsSuccess || result.Value is null)
@@ -361,5 +381,7 @@ public class SpeechController : ControllerBase
 public sealed record SynthesizeSpeechHttpRequest(
     string Text,
     string? VoiceName = null,
-    double? SpeakingRate = 1.0
+    double? SpeakingRate = 1.0,
+    string? StylePrompt = null,
+    bool? PreferExpressive = null
 );
