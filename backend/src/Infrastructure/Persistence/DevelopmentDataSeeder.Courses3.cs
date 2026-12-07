@@ -174,7 +174,31 @@ public static partial class DevelopmentDataSeeder
                 continue;
             }
 
-            foreach (var extraLecturerId in new[] { Lecturer2UserId, Lecturer3UserId, Lecturer4UserId })
+            var subjectExaminersByCourse = new Dictionary<string, (string Username, Guid FallbackId)[]>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["SWT301"] = [("giamkhaoswt", ExaminerSwtFeId), ("giamkhaoswtre", ExaminerSwtReId)],
+                ["SWR302"] = [("giamkhaoswr", ExaminerSwrFeId), ("giamkhaoswrre", ExaminerSwrReId)],
+                ["SWD392"] = [("giamkhaoswd", ExaminerSwdFeId), ("giamkhaoswdre", ExaminerSwdReId)]
+            };
+
+            var extraLecturerIds = new List<Guid> { Lecturer2UserId, Lecturer3UserId, Lecturer4UserId };
+            if (subjectExaminersByCourse.TryGetValue(courseCode, out var subjectExaminers))
+            {
+                foreach (var (username, fallbackId) in subjectExaminers)
+                {
+                    var matchedUser = await context.Users
+                        .FirstOrDefaultAsync(
+                            u => u.Username != null && u.Username.ToLower() == username,
+                            cancellationToken);
+                    var resolvedId = matchedUser?.Id ?? fallbackId;
+                    if (!extraLecturerIds.Contains(resolvedId))
+                    {
+                        extraLecturerIds.Add(resolvedId);
+                    }
+                }
+            }
+
+            foreach (var extraLecturerId in extraLecturerIds)
             {
                 var extraAssignment = existingCourseLecturers.FirstOrDefault(cl =>
                     cl.CourseId == actualCourse.Id && cl.LecturerUserId == extraLecturerId);
