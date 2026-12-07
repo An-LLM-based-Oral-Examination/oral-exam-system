@@ -445,13 +445,14 @@ export function ExaminationOfficerShiftMonitorPage() {
     <DialogScope name={attendance?.shiftName}>
       <div className={ds.page}>
       <PageBanner
+        compact
         icon={ScanSearch}
         eyebrow="GIÁM SÁT PHÒNG THI"
         title={attendance?.shiftName || 'Giám sát phòng thi'}
         description={
           attendance
             ? `${attendance.roomLab} · ${formatEoTimeRange(attendance.startTime, attendance.endTime)} · ${shiftStatusMeta.label}`
-            : 'Theo dõi điểm danh, trạng thái vé, thiết bị dự thi, đình chỉ vi phạm và cảnh báo quy chế trực tiếp.'
+            : 'Theo dõi điểm danh, thiết bị dự thi và cảnh báo quy chế trực tiếp.'
         }
       />
 

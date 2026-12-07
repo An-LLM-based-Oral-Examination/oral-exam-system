@@ -401,13 +401,14 @@ export function ExaminationOfficerGradePublicationPage() {
     <DialogScope name={shift?.shiftName}>
       <div className={ds.page}>
       <PageBanner
+        compact
         icon={FileBarChart2}
         eyebrow="CÔNG BỐ ĐIỂM"
         title={shift ? `Hậu kiểm & khóa điểm · ${shift.shiftName}` : 'Hậu kiểm và khóa điểm'}
         description={
           shift
             ? `Phòng ${shift.roomLab} · ${formatEoTimeRange(shift.startTime, shift.endTime)} · ${getShiftStatusMeta(shift.status).label}`
-            : 'Chỉ công bố sau khi hoàn tất chấm điểm và hậu kiểm. Sau khi công bố, bảng điểm sẽ được khóa cố định trên hệ thống.'
+            : 'Công bố và khóa cố định bảng điểm sau khi hoàn tất chấm & hậu kiểm.'
         }
       />
       <div className="flex flex-wrap gap-2">
