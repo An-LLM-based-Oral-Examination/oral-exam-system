@@ -14,6 +14,7 @@ import {
   captureVideoFrameAsJpeg,
   formatCheckInPhotoTime,
   isCameraApiAvailable,
+  isVideoFrameReady,
   mapCameraErrorMessage,
   stopMediaStream,
   type MappedCameraError,
@@ -106,12 +107,15 @@ export function CheckInPhotoPreCheckCard({
   )
   const [uploadError, setUploadError] = useState<string | null>(null)
   const [localPreviewUrl, setLocalPreviewUrl] = useState<string | null>(null)
+  const [fallbackBlobPreviewUrl, setFallbackBlobPreviewUrl] = useState<string | null>(null)
   const [localCapturedAt, setLocalCapturedAt] = useState<string | null>(null)
   const [confirmingFallback, setConfirmingFallback] = useState(false)
+  const [videoFrameReady, setVideoFrameReady] = useState(false)
 
   const effectivePhase: CheckInPhotoCameraPhase =
     hasCheckInPhoto && !retaking ? 'confirmed' : phase
   const effectiveCapturedAt = localCapturedAt ?? capturedAtUtc ?? null
+  const activePreviewUrl = localPreviewUrl ?? fallbackBlobPreviewUrl
 
   const videoRef = useRef<HTMLVideoElement | null>(null)
   const streamRef = useRef<MediaStream | null>(null)
@@ -119,6 +123,24 @@ export function CheckInPhotoPreCheckCard({
   const requestSeqRef = useRef(0)
   const autoStartAttemptedTicketRef = useRef<string | null>(null)
   const captureInFlightRef = useRef(false)
+  const blobObjectUrlRef = useRef<string | null>(null)
+
+  const revokeFallbackBlobPreview = useCallback(() => {
+    if (blobObjectUrlRef.current) {
+      try {
+        URL.revokeObjectURL(blobObjectUrlRef.current)
+      } catch {
+        // Bỏ qua nếu môi trường không hỗ trợ revokeObjectURL.
+      }
+      blobObjectUrlRef.current = null
+    }
+  }, [])
+
+  const syncVideoFrameReady = useCallback(() => {
+    if (isVideoFrameReady(videoRef.current)) {
+      setVideoFrameReady(true)
+    }
+  }, [])
 
   const stopCamera = useCallback(() => {
     requestSeqRef.current += 1
@@ -152,6 +174,7 @@ export function CheckInPhotoPreCheckCard({
 
     stopCamera()
     const seq = ++requestSeqRef.current
+    setVideoFrameReady(false)
     setCameraError(null)
     setPhase('starting')
 
@@ -182,24 +205,51 @@ export function CheckInPhotoPreCheckCard({
     return () => {
       mountedRef.current = false
       stopCamera()
+      revokeFallbackBlobPreview()
     }
-  }, [stopCamera])
+  }, [revokeFallbackBlobPreview, stopCamera])
 
   useEffect(() => {
-    if (effectivePhase === 'streaming' && videoRef.current && streamRef.current) {
-      try {
-        videoRef.current.srcObject = streamRef.current
-      } catch {
-        // Bỏ qua trong môi trường jsdom không hỗ trợ srcObject.
-      }
-      if (typeof videoRef.current.play === 'function') {
-        const playResult = videoRef.current.play()
-        if (playResult && typeof playResult.catch === 'function') {
-          void playResult.catch(() => undefined)
-        }
+    if (effectivePhase !== 'streaming' || !videoRef.current || !streamRef.current) return
+    const videoEl = videoRef.current
+    try {
+      videoEl.srcObject = streamRef.current
+    } catch {
+      // Bỏ qua trong môi trường jsdom không hỗ trợ srcObject.
+    }
+    if (typeof videoEl.play === 'function') {
+      const playResult = videoEl.play()
+      if (playResult && typeof playResult.then === 'function') {
+        void playResult
+          .then(() => {
+            if (mountedRef.current && isVideoFrameReady(videoRef.current)) {
+              setVideoFrameReady(true)
+            }
+          })
+          .catch(() => undefined)
       }
     }
+    const readyCheckTimer = window.setTimeout(() => {
+      if (mountedRef.current && isVideoFrameReady(videoRef.current)) {
+        setVideoFrameReady(true)
+      }
+    }, 0)
+    return () => {
+      window.clearTimeout(readyCheckTimer)
+    }
   }, [effectivePhase])
+
+  useEffect(() => {
+    if (effectivePhase !== 'streaming' || videoFrameReady) return
+    const pollId = window.setInterval(() => {
+      if (mountedRef.current && isVideoFrameReady(videoRef.current)) {
+        setVideoFrameReady(true)
+      }
+    }, 200)
+    return () => {
+      window.clearInterval(pollId)
+    }
+  }, [effectivePhase, videoFrameReady])
 
   useEffect(() => {
     if (hasCheckInPhoto && !retaking) {
@@ -240,19 +290,40 @@ export function CheckInPhotoPreCheckCard({
   }, [effectivePhase, onPhaseChange])
 
   const handleCapture = async () => {
-    if (!videoRef.current || disabled || effectivePhase !== 'streaming' || captureInFlightRef.current) return
+    if (
+      !videoRef.current ||
+      disabled ||
+      effectivePhase !== 'streaming' ||
+      !videoFrameReady ||
+      captureInFlightRef.current
+    ) {
+      return
+    }
     captureInFlightRef.current = true
     setUploadError(null)
     try {
       const captured = await captureVideoFrameAsJpeg(videoRef.current)
       // CRITICAL: Tắt đèn webcam ngay lập tức sau khi chụp khung hình.
       stopCamera()
+      setVideoFrameReady(false)
       if (!mountedRef.current) return
       setPhase('uploading')
 
       const response = await kioskExamService.uploadCheckInPhoto(ticketId, captured.blob, headers)
       if (!mountedRef.current) return
 
+      revokeFallbackBlobPreview()
+      let nextBlobPreviewUrl: string | null = null
+      if (typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+        try {
+          nextBlobPreviewUrl = URL.createObjectURL(captured.blob)
+          blobObjectUrlRef.current = nextBlobPreviewUrl
+        } catch {
+          nextBlobPreviewUrl = null
+        }
+      }
+
+      setFallbackBlobPreviewUrl(nextBlobPreviewUrl)
       setLocalPreviewUrl(response.previewUrl || null)
       setLocalCapturedAt(response.capturedAtUtc || new Date().toISOString())
       setRetaking(false)
@@ -262,6 +333,7 @@ export function CheckInPhotoPreCheckCard({
       onPhotoUploaded(response)
     } catch (captureOrUploadError) {
       stopCamera()
+      setVideoFrameReady(false)
       if (!mountedRef.current) return
       setUploadError(mapUploadErrorMessage(captureOrUploadError))
       setPhase(hasCheckInPhoto ? 'confirmed' : 'idle')
@@ -280,6 +352,7 @@ export function CheckInPhotoPreCheckCard({
 
   const handleCancelRetake = () => {
     stopCamera()
+    setVideoFrameReady(false)
     setRetaking(false)
     setUploadError(null)
     setCameraError(null)
@@ -288,11 +361,13 @@ export function CheckInPhotoPreCheckCard({
 
   const handleContinueWithoutCamera = async () => {
     if (disabled || confirmingFallback || requireCheckInPhoto) return
+    stopCamera()
+    setVideoFrameReady(false)
     setConfirmingFallback(true)
     try {
       const reason = cameraError
         ? `${cameraError.code}: ${cameraError.message}`
-        : 'CameraUnavailable: Thiết bị không phát hiện webcam tại bước Pre-Check.'
+        : 'CameraUnavailable: Thiết bị không phát hiện hoặc lỗi camera tại bước Pre-Check.'
       await onConfirmCameraUnavailable(reason)
     } finally {
       if (mountedRef.current) {
@@ -355,13 +430,19 @@ export function CheckInPhotoPreCheckCard({
 
       {isConfirmedView ? (
         <div className="mt-3 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex items-center gap-3">
-            {localPreviewUrl ? (
+          <div className="flex items-center gap-3.5">
+            {activePreviewUrl ? (
               <img
-                src={localPreviewUrl}
+                src={activePreviewUrl}
                 alt="Ảnh xác thực khuôn mặt vừa chụp"
-                onError={() => setLocalPreviewUrl(null)}
-                className="h-16 w-20 rounded-xl border border-[#9EB7D2] bg-[#F4FBFD] object-cover"
+                onError={() => {
+                  if (localPreviewUrl) {
+                    setLocalPreviewUrl(null)
+                  } else {
+                    setFallbackBlobPreviewUrl(null)
+                  }
+                }}
+                className="aspect-[4/3] w-32 shrink-0 rounded-xl border-2 border-[#9EB7D2] bg-[#F4FBFD] object-cover shadow-xs sm:w-36"
               />
             ) : null}
             <div className="text-xs text-[#1E3A5F]">
@@ -371,6 +452,10 @@ export function CheckInPhotoPreCheckCard({
                   Thời điểm chụp: {formatCheckInPhotoTime(effectiveCapturedAt)}
                 </p>
               ) : null}
+              <p className="mt-1 text-[11px] font-medium text-[#1E3A5F]">
+                Kiểm tra ảnh xem trước rõ mặt; nếu chưa ưng bạn có thể bấm Chụp lại trước khi vào
+                thi.
+              </p>
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -389,7 +474,7 @@ export function CheckInPhotoPreCheckCard({
               type="button"
               disabled={disabled}
               onClick={handleStartRetake}
-              className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[#7290B0] bg-[#F4FBFD] px-3 text-xs font-bold text-[#1C4D8D] transition hover:border-[#1C4D8D] hover:bg-[#E7F3FB] disabled:opacity-50"
+              className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[#1C4D8D] bg-[#E7F3FB] px-3.5 text-xs font-bold text-[#0F2854] shadow-2xs transition hover:bg-[#D7F1F8] disabled:opacity-50"
             >
               <RefreshCw className="size-3.5" aria-hidden="true" />
               Chụp lại
@@ -414,20 +499,60 @@ export function CheckInPhotoPreCheckCard({
               autoPlay
               playsInline
               muted
+              onLoadedMetadata={syncVideoFrameReady}
+              onLoadedData={syncVideoFrameReady}
+              onCanPlay={syncVideoFrameReady}
+              onPlaying={syncVideoFrameReady}
+              onResize={syncVideoFrameReady}
               aria-label="Khung xem trước camera xác thực"
               className="aspect-[4/3] w-full object-cover"
             />
           </div>
+          {!videoFrameReady ? (
+            <p
+              role="status"
+              className="flex items-center justify-center gap-1.5 text-center text-xs font-medium text-[#1E3A5F]"
+            >
+              <LoaderCircle className="size-3.5 animate-spin text-[#1C4D8D]" aria-hidden="true" />
+              Đang chờ camera hiển thị khung hình rõ nét…
+            </p>
+          ) : null}
           <div className="flex flex-wrap items-center justify-center gap-2">
             <button
               type="button"
-              disabled={disabled}
+              disabled={disabled || !videoFrameReady}
               onClick={() => void handleCapture()}
               className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[#1C4D8D] px-4 text-xs font-bold text-white transition hover:bg-[#0F2854] disabled:opacity-50"
             >
               <Camera className="size-3.5" aria-hidden="true" />
               Chụp ảnh
             </button>
+            {!videoFrameReady ? (
+              <button
+                type="button"
+                disabled={disabled}
+                onClick={() => void startCamera()}
+                className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[#7290B0] bg-white px-3 text-xs font-bold text-[#1C4D8D] transition hover:border-[#1C4D8D] hover:bg-[#F4FBFD] disabled:opacity-50"
+              >
+                <RefreshCw className="size-3.5" aria-hidden="true" />
+                Thử mở lại camera
+              </button>
+            ) : null}
+            {!videoFrameReady && !requireCheckInPhoto && !fallbackConfirmed && !hasCheckInPhoto ? (
+              <button
+                type="button"
+                disabled={disabled || confirmingFallback}
+                onClick={() => void handleContinueWithoutCamera()}
+                className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[#d69e2e] bg-[#fff8e7] px-3 text-xs font-bold text-[#8a5d17] transition hover:bg-[#feefc7] disabled:opacity-50"
+              >
+                {confirmingFallback ? (
+                  <LoaderCircle className="size-3.5 animate-spin" aria-hidden="true" />
+                ) : (
+                  <AlertTriangle className="size-3.5" aria-hidden="true" />
+                )}
+                Bỏ qua (máy lỗi / không có camera)
+              </button>
+            ) : null}
             {retaking && hasCheckInPhoto ? (
               <button
                 type="button"
@@ -516,15 +641,32 @@ export function CheckInPhotoPreCheckCard({
           <p className="text-xs font-medium text-[#1E3A5F]">
             Mở webcam để chụp một ảnh chân dung rõ mặt trước khi vào bài thi.
           </p>
-          <button
-            type="button"
-            disabled={disabled}
-            onClick={() => void startCamera()}
-            className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[#1C4D8D] px-3.5 text-xs font-bold text-white transition hover:bg-[#0F2854] disabled:opacity-50"
-          >
-            <Camera className="size-3.5" aria-hidden="true" />
-            Mở camera chụp ảnh
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={disabled}
+              onClick={() => void startCamera()}
+              className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[#1C4D8D] px-3.5 text-xs font-bold text-white transition hover:bg-[#0F2854] disabled:opacity-50"
+            >
+              <Camera className="size-3.5" aria-hidden="true" />
+              Mở camera chụp ảnh
+            </button>
+            {!requireCheckInPhoto && !fallbackConfirmed && !hasCheckInPhoto ? (
+              <button
+                type="button"
+                disabled={disabled || confirmingFallback}
+                onClick={() => void handleContinueWithoutCamera()}
+                className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[#d69e2e] bg-[#fff8e7] px-3 text-xs font-bold text-[#8a5d17] transition hover:bg-[#feefc7] disabled:opacity-50"
+              >
+                {confirmingFallback ? (
+                  <LoaderCircle className="size-3.5 animate-spin" aria-hidden="true" />
+                ) : (
+                  <AlertTriangle className="size-3.5" aria-hidden="true" />
+                )}
+                Bỏ qua (máy lỗi / không có camera)
+              </button>
+            ) : null}
+          </div>
         </div>
       )}
     </div>

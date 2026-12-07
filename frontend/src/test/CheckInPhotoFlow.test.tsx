@@ -185,7 +185,7 @@ describe('Package 2 — Student Check-in Photo Capture, Contract v2.2 & RBAC Vie
         }
       })
 
-      const fakeVideo = { videoWidth: 1280, videoHeight: 960 } as HTMLVideoElement
+      const fakeVideo = { readyState: 2, videoWidth: 1280, videoHeight: 960 } as HTMLVideoElement
       const result = await captureVideoFrameAsJpeg(fakeVideo)
 
       expect(result.width).toBe(640)
@@ -193,6 +193,25 @@ describe('Package 2 — Student Check-in Photo Capture, Contract v2.2 & RBAC Vie
       expect(result.qualityUsed).toBe(CHECK_IN_PHOTO_FALLBACK_QUALITY)
       expect(qualities).toEqual([CHECK_IN_PHOTO_DEFAULT_QUALITY, CHECK_IN_PHOTO_FALLBACK_QUALITY])
       expect(drawImage).toHaveBeenCalledWith(fakeVideo, 0, 0, 640, 480)
+    })
+
+    it('rejects capture before webcam decodes a real frame (prevents uploading black 640x480 JPEG)', async () => {
+      const drawImage = vi.fn()
+      HTMLCanvasElement.prototype.getContext = vi.fn(() => ({ drawImage }) as never)
+
+      await expect(
+        captureVideoFrameAsJpeg({ readyState: 1, videoWidth: 640, videoHeight: 480 } as HTMLVideoElement),
+      ).rejects.toThrow(/Camera chưa sẵn sàng khung hình thật/i)
+
+      await expect(
+        captureVideoFrameAsJpeg({ readyState: 2, videoWidth: 0, videoHeight: 480 } as HTMLVideoElement),
+      ).rejects.toThrow(/Camera chưa sẵn sàng khung hình thật/i)
+
+      await expect(
+        captureVideoFrameAsJpeg({ readyState: 2, videoWidth: 640, videoHeight: 0 } as HTMLVideoElement),
+      ).rejects.toThrow(/Camera chưa sẵn sàng khung hình thật/i)
+
+      expect(drawImage).not.toHaveBeenCalled()
     })
 
     it('maps camera errors cleanly into Vietnamese messages', () => {
@@ -330,11 +349,20 @@ describe('Package 2 — Student Check-in Photo Capture, Contract v2.2 & RBAC Vie
       expect(getUserMedia).toHaveBeenCalledWith({
         video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: 'user' },
       })
+      expect(captureBtn).toBeDisabled()
+      expect(screen.getByText(/Đang chờ camera hiển thị khung hình rõ nét/i)).toBeInTheDocument()
 
       const startBtn = screen.getByRole('button', {
         name: 'Bắt đầu làm bài & Vào chế độ toàn màn hình',
       })
       expect(startBtn).toBeDisabled()
+
+      const videoEl = screen.getByLabelText('Khung xem trước camera xác thực') as HTMLVideoElement
+      Object.defineProperty(videoEl, 'readyState', { configurable: true, value: 2 })
+      Object.defineProperty(videoEl, 'videoWidth', { configurable: true, value: 640 })
+      Object.defineProperty(videoEl, 'videoHeight', { configurable: true, value: 480 })
+      fireEvent.loadedData(videoEl)
+      expect(captureBtn).toBeEnabled()
 
       fireEvent.click(captureBtn)
 
@@ -348,8 +376,149 @@ describe('Package 2 — Student Check-in Photo Capture, Contract v2.2 & RBAC Vie
       )
 
       expect(await screen.findByText('Đã chụp ảnh xác thực')).toBeInTheDocument()
+      expect(screen.getByAltText('Ảnh xác thực khuôn mặt vừa chụp')).toHaveAttribute(
+        'src',
+        'https://r2.example.com/photo-1.jpg',
+      )
       expect(screen.getByRole('button', { name: 'Chụp lại' })).toBeInTheDocument()
       expect(startBtn).toBeEnabled()
+    })
+
+    it('lets student preview captured photo and retake freely before entering the exam', async () => {
+      const stopTrack = vi.fn()
+      const fakeStream = {
+        getTracks: () => [{ stop: stopTrack }],
+      } as unknown as MediaStream
+      const getUserMedia = vi.fn(async () => fakeStream)
+      Object.defineProperty(navigator, 'mediaDevices', {
+        configurable: true,
+        writable: true,
+        value: { getUserMedia },
+      })
+
+      HTMLCanvasElement.prototype.getContext = vi.fn(() => ({ drawImage: vi.fn() }) as never)
+      HTMLCanvasElement.prototype.toBlob = vi.fn((callback) => {
+        callback(new Blob(['captured-jpeg'], { type: 'image/jpeg' }))
+      })
+
+      const ticket = createWritingOnlyTicket({ hasCheckInPhoto: false, requireCheckInPhoto: false })
+      vi.spyOn(kioskExamService, 'getCurrentTicket').mockResolvedValue(ticket)
+      vi.spyOn(kioskExamService, 'getTicketState').mockResolvedValue(createTicketState(ticket))
+      const uploadSpy = vi
+        .spyOn(kioskExamService, 'uploadCheckInPhoto')
+        .mockResolvedValueOnce({
+          ticketId: ticket.id,
+          hasCheckInPhoto: true,
+          capturedAtUtc: '2026-12-07T08:05:30Z',
+          sha256: '1'.repeat(64),
+          previewUrl: 'https://r2.example.com/photo-first.jpg',
+          previewExpiresAtUtc: '2026-12-07T08:10:30Z',
+          contentType: 'image/jpeg',
+          sizeBytes: 150000,
+        })
+        .mockResolvedValueOnce({
+          ticketId: ticket.id,
+          hasCheckInPhoto: true,
+          capturedAtUtc: '2026-12-07T08:06:00Z',
+          sha256: '2'.repeat(64),
+          previewUrl: 'https://r2.example.com/photo-retake.jpg',
+          previewExpiresAtUtc: '2026-12-07T08:11:00Z',
+          contentType: 'image/jpeg',
+          sizeBytes: 162000,
+        })
+
+      render(<OfficialExamPage />)
+
+      const captureFirstBtn = await screen.findByRole('button', { name: 'Chụp ảnh' })
+      const firstVideo = screen.getByLabelText('Khung xem trước camera xác thực') as HTMLVideoElement
+      Object.defineProperty(firstVideo, 'readyState', { configurable: true, value: 2 })
+      Object.defineProperty(firstVideo, 'videoWidth', { configurable: true, value: 640 })
+      Object.defineProperty(firstVideo, 'videoHeight', { configurable: true, value: 480 })
+      fireEvent.canPlay(firstVideo)
+      fireEvent.click(captureFirstBtn)
+
+      expect(await screen.findByAltText('Ảnh xác thực khuôn mặt vừa chụp')).toHaveAttribute(
+        'src',
+        'https://r2.example.com/photo-first.jpg',
+      )
+
+      fireEvent.click(screen.getByRole('button', { name: 'Chụp lại' }))
+
+      const captureSecondBtn = await screen.findByRole('button', { name: 'Chụp ảnh' })
+      expect(captureSecondBtn).toBeDisabled()
+      const secondVideo = screen.getByLabelText('Khung xem trước camera xác thực') as HTMLVideoElement
+      Object.defineProperty(secondVideo, 'readyState', { configurable: true, value: 2 })
+      Object.defineProperty(secondVideo, 'videoWidth', { configurable: true, value: 640 })
+      Object.defineProperty(secondVideo, 'videoHeight', { configurable: true, value: 480 })
+      fireEvent.loadedData(secondVideo)
+      expect(captureSecondBtn).toBeEnabled()
+
+      fireEvent.click(captureSecondBtn)
+
+      await waitFor(() => expect(uploadSpy).toHaveBeenCalledTimes(2))
+      expect(await screen.findByAltText('Ảnh xác thực khuôn mặt vừa chụp')).toHaveAttribute(
+        'src',
+        'https://r2.example.com/photo-retake.jpg',
+      )
+      expect(stopTrack).toHaveBeenCalledTimes(2)
+    })
+
+    it('lets student skip when webcam hangs on blank frame and requireCheckInPhoto=false', async () => {
+      const stopTrack = vi.fn()
+      const fakeStream = {
+        getTracks: () => [{ stop: stopTrack }],
+      } as unknown as MediaStream
+      Object.defineProperty(navigator, 'mediaDevices', {
+        configurable: true,
+        writable: true,
+        value: { getUserMedia: vi.fn(async () => fakeStream) },
+      })
+
+      const ticket = createWritingOnlyTicket({ hasCheckInPhoto: false, requireCheckInPhoto: false })
+      vi.spyOn(kioskExamService, 'getCurrentTicket').mockResolvedValue(ticket)
+      vi.spyOn(kioskExamService, 'getTicketState').mockResolvedValue(createTicketState(ticket))
+      const logSpy = vi.spyOn(kioskExamService, 'logAntiCheat').mockResolvedValue({
+        id: 'log-cam-blank',
+        clientEventId: 'evt-cam-blank',
+        ticketId: ticket.id,
+        shiftId: ticket.shiftId,
+        studentId: ticket.studentId,
+        studentCode: 'SE180123',
+        studentName: 'Nguyễn Minh Quân',
+        eventType: 'CAMERA_UNAVAILABLE_AT_CHECKIN',
+        severity: 'low',
+        details: 'CameraUnavailable',
+        violationCount: 0,
+        occurredAt: '2026-12-07T08:06:30Z',
+        isLocked: false,
+        maxViolations: 3,
+        lockThreshold: 4,
+        remainingStrikes: 4,
+      })
+
+      render(<OfficialExamPage />)
+
+      await screen.findByLabelText('Khung xem trước camera xác thực')
+      const skipBtn = await screen.findByRole('button', {
+        name: /Bỏ qua \(máy lỗi \/ không có camera\)/i,
+      })
+      fireEvent.click(skipBtn)
+
+      await waitFor(() => expect(stopTrack).toHaveBeenCalledTimes(1))
+      await waitFor(() =>
+        expect(logSpy).toHaveBeenCalledWith(
+          expect.objectContaining({
+            ticketId: ticket.id,
+            eventType: 'CAMERA_UNAVAILABLE_AT_CHECKIN',
+            severity: 'low',
+          }),
+          expect.any(Object),
+        ),
+      )
+      expect(await screen.findByText('Đã ghi nhận thiếu camera')).toBeInTheDocument()
+      expect(
+        screen.getByRole('button', { name: 'Bắt đầu làm bài & Vào chế độ toàn màn hình' }),
+      ).toBeEnabled()
     })
 
     it('stops webcam tracks immediately on unmount while streaming', async () => {
@@ -461,6 +630,70 @@ describe('Package 2 — Student Check-in Photo Capture, Contract v2.2 & RBAC Vie
       expect(
         screen.getByRole('button', { name: 'Bắt đầu làm bài & Vào chế độ toàn màn hình' }),
       ).toBeDisabled()
+    })
+
+    it('renders CheckInPhotoPreCheckCard and unblocks check-in after photo when Proctor marked IN_PROGRESS early with requireCheckInPhoto=true', async () => {
+      const stopTrack = vi.fn()
+      const fakeStream = {
+        getTracks: () => [{ stop: stopTrack }],
+      } as unknown as MediaStream
+      const getUserMedia = vi.fn(async () => fakeStream)
+      Object.defineProperty(navigator, 'mediaDevices', {
+        configurable: true,
+        writable: true,
+        value: { getUserMedia },
+      })
+
+      HTMLCanvasElement.prototype.getContext = vi.fn(() => ({ drawImage: vi.fn() }) as never)
+      HTMLCanvasElement.prototype.toBlob = vi.fn((callback) => {
+        callback(new Blob(['captured-jpeg'], { type: 'image/jpeg' }))
+      })
+
+      const ticket = createWritingOnlyTicket({
+        status: 'IN_PROGRESS',
+        deviceId: null,
+        examStartedAt: null,
+        hasCheckInPhoto: false,
+        requireCheckInPhoto: true,
+      })
+      vi.spyOn(kioskExamService, 'getCurrentTicket').mockResolvedValue(ticket)
+      vi.spyOn(kioskExamService, 'getTicketState').mockResolvedValue(createTicketState(ticket))
+      vi.spyOn(kioskExamService, 'uploadCheckInPhoto').mockResolvedValue({
+        ticketId: ticket.id,
+        hasCheckInPhoto: true,
+        capturedAtUtc: '2026-12-07T08:06:00Z',
+        sha256: 'f'.repeat(64),
+        previewUrl: 'https://r2.example.com/early-proctor-checkin.jpg',
+        previewExpiresAtUtc: '2026-12-07T08:11:00Z',
+        contentType: 'image/jpeg',
+        sizeBytes: 140000,
+      })
+
+      render(<OfficialExamPage />)
+
+      const videoEl = (await screen.findByLabelText(
+        'Khung xem trước camera xác thực',
+      )) as HTMLVideoElement
+      const checkInBtn = screen.getByRole('button', {
+        name: 'Khôi phục phiên / Gắn lại máy tính dự thi',
+      })
+      expect(checkInBtn).toBeDisabled()
+
+      const captureBtn = screen.getByRole('button', { name: 'Chụp ảnh' })
+      expect(captureBtn).toBeDisabled()
+      // Nút "Thử mở lại camera" luôn sẵn sàng kể cả khi requireCheckInPhoto=true
+      expect(screen.getByRole('button', { name: 'Thử mở lại camera' })).toBeEnabled()
+
+      // Không fire sự kiện DOM -> xác minh interval 200ms tự phát hiện khung hình thật sẵn sàng
+      Object.defineProperty(videoEl, 'readyState', { configurable: true, value: 2 })
+      Object.defineProperty(videoEl, 'videoWidth', { configurable: true, value: 640 })
+      Object.defineProperty(videoEl, 'videoHeight', { configurable: true, value: 480 })
+
+      await waitFor(() => expect(captureBtn).toBeEnabled(), { timeout: 1000 })
+      fireEvent.click(captureBtn)
+
+      expect(await screen.findByText('Đã chụp ảnh xác thực')).toBeInTheDocument()
+      expect(checkInBtn).toBeEnabled()
     })
   })
 
@@ -785,6 +1018,85 @@ describe('Package 2 — Student Check-in Photo Capture, Contract v2.2 & RBAC Vie
       expect(
         await screen.findByAltText(/Ảnh xác thực khuôn mặt của SV Test Lỗi/i),
       ).toHaveAttribute('src', 'https://r2.example.com/recovered.jpg')
+    })
+
+    it('guards against displaying stale photo from previous ticket when caller switches target without key', async () => {
+      let resolveTicketB: ((value: {
+        ticketId: string
+        previewUrl: string
+        expiresAtUtc: string
+        capturedAtUtc: string
+        sha256: string
+      }) => void) | null = null
+
+      const fetchPhotoUrl = vi.fn((ticketId: string) => {
+        if (ticketId === 'ticket-A') {
+          return Promise.resolve({
+            ticketId: 'ticket-A',
+            previewUrl: 'https://r2.example.com/ticket-a.jpg',
+            expiresAtUtc: '2026-12-07T08:20:00Z',
+            capturedAtUtc: '2026-12-07T08:00:00Z',
+            sha256: 'a'.repeat(64),
+          })
+        }
+        return new Promise<{
+          ticketId: string
+          previewUrl: string
+          expiresAtUtc: string
+          capturedAtUtc: string
+          sha256: string
+        }>((resolve) => {
+          resolveTicketB = resolve
+        })
+      })
+
+      const { rerender } = render(
+        <TicketCheckInPhotoDialog
+          open
+          target={{
+            ticketId: 'ticket-A',
+            studentCode: 'SE180001',
+            fullName: 'Sinh viên A',
+            seatNumber: 1,
+          }}
+          onClose={vi.fn()}
+          fetchPhotoUrl={fetchPhotoUrl}
+        />,
+      )
+
+      expect(
+        await screen.findByAltText(/Ảnh xác thực khuôn mặt của Sinh viên A/i),
+      ).toHaveAttribute('src', 'https://r2.example.com/ticket-a.jpg')
+
+      rerender(
+        <TicketCheckInPhotoDialog
+          open
+          target={{
+            ticketId: 'ticket-B',
+            studentCode: 'SE180002',
+            fullName: 'Sinh viên B',
+            seatNumber: 2,
+          }}
+          onClose={vi.fn()}
+          fetchPhotoUrl={fetchPhotoUrl}
+        />,
+      )
+
+      expect(screen.queryByRole('img')).not.toBeInTheDocument()
+      expect(screen.getByText(/Đang tải ảnh xác thực từ máy chủ lưu trữ/i)).toBeInTheDocument()
+
+      await waitFor(() => expect(resolveTicketB).not.toBeNull())
+      resolveTicketB!({
+        ticketId: 'ticket-B',
+        previewUrl: 'https://r2.example.com/ticket-b.jpg',
+        expiresAtUtc: '2026-12-07T08:25:00Z',
+        capturedAtUtc: '2026-12-07T08:05:00Z',
+        sha256: 'b'.repeat(64),
+      })
+
+      expect(
+        await screen.findByAltText(/Ảnh xác thực khuôn mặt của Sinh viên B/i),
+      ).toHaveAttribute('src', 'https://r2.example.com/ticket-b.jpg')
     })
   })
 })

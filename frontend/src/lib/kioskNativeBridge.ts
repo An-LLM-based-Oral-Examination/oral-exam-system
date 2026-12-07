@@ -2,6 +2,7 @@ import type { KioskRequestHeaders } from '@/types/kiosk.types'
 
 const SESSION_DEVICE_ID_KEY = 'oes_web_kiosk_device_id'
 const SESSION_TOKEN_PREFIX = 'oes_web_kiosk_session_token_'
+const KIOSK_SESSION_STORAGE_PREFIXES = ['oes_web_kiosk_', 'mf04_kiosk_'] as const
 const KIOSK_WEB_VERSION = 'web-prototype-2.0.0'
 
 /**
@@ -165,9 +166,42 @@ export class WebKioskBridge implements IKioskNativeBridge {
       // Bỏ qua lỗi xóa sessionStorage.
     }
   }
+
+  clearAllSessionState(options?: ClearWebKioskSessionOptions): void {
+    const preserveDeviceId = Boolean(options?.preserveDeviceId)
+    if (!preserveDeviceId) {
+      this.cachedDeviceId = null
+    }
+    this.memorySessionTokens.clear()
+    try {
+      if (typeof sessionStorage === 'undefined') return
+      const keysToRemove: string[] = []
+      for (let i = 0; i < sessionStorage.length; i += 1) {
+        const key = sessionStorage.key(i)
+        if (!key) continue
+        if (preserveDeviceId && key === SESSION_DEVICE_ID_KEY) continue
+        if (KIOSK_SESSION_STORAGE_PREFIXES.some((prefix) => key.startsWith(prefix))) {
+          keysToRemove.push(key)
+        }
+      }
+      for (const key of keysToRemove) {
+        sessionStorage.removeItem(key)
+      }
+    } catch {
+      // Bỏ qua lỗi truy cập sessionStorage trong môi trường sandboxed/test.
+    }
+  }
+}
+
+export interface ClearWebKioskSessionOptions {
+  preserveDeviceId?: boolean
 }
 
 export const webKioskBridge = new WebKioskBridge()
+
+export function clearWebKioskSessionState(options?: ClearWebKioskSessionOptions): void {
+  webKioskBridge.clearAllSessionState(options)
+}
 
 export function getActiveKioskBridge(): IKioskNativeBridge {
   if (typeof window !== 'undefined' && window.__OES_DESKTOP_KIOSK_BRIDGE__) {

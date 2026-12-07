@@ -3,6 +3,21 @@ export const CHECK_IN_PHOTO_MAX_HEIGHT = 480
 export const CHECK_IN_PHOTO_MAX_BYTES = 1_048_576
 export const CHECK_IN_PHOTO_DEFAULT_QUALITY = 0.82
 export const CHECK_IN_PHOTO_FALLBACK_QUALITY = 0.65
+export const VIDEO_HAVE_CURRENT_DATA = 2
+
+export function isVideoFrameReady(
+  video: Pick<HTMLVideoElement, 'readyState' | 'videoWidth' | 'videoHeight'> | null | undefined,
+): boolean {
+  if (!video) return false
+  return (
+    Number.isFinite(video.readyState) &&
+    video.readyState >= VIDEO_HAVE_CURRENT_DATA &&
+    Number.isFinite(video.videoWidth) &&
+    video.videoWidth > 0 &&
+    Number.isFinite(video.videoHeight) &&
+    video.videoHeight > 0
+  )
+}
 
 export interface CapturedCheckInPhoto {
   blob: Blob
@@ -147,6 +162,10 @@ export async function captureVideoFrameAsJpeg(
   const primaryQuality = options?.quality ?? CHECK_IN_PHOTO_DEFAULT_QUALITY
   const fallbackQuality = options?.fallbackQuality ?? CHECK_IN_PHOTO_FALLBACK_QUALITY
   const maxBytes = options?.maxBytes ?? CHECK_IN_PHOTO_MAX_BYTES
+
+  if (!isVideoFrameReady(video)) {
+    throw new Error('Camera chưa sẵn sàng khung hình thật. Vui lòng đợi hình hiển thị rõ rồi chụp lại.')
+  }
 
   const { width, height } = computeBoundedDimensions(
     video.videoWidth,

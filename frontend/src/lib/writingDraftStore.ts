@@ -506,6 +506,34 @@ export function clearWritingDraftsForTicketLocal(ticketId: string): Promise<void
 
 export const clearTicketDrafts = clearWritingDraftsForTicketLocal
 
+function purgeSyncDraftStores(normalizedCurrent: string | null): void {
+  for (const [key, item] of Array.from(memoryDraftFallback.entries())) {
+    const recordUserId = normalizeUserId(item.userId)
+    if (!normalizedCurrent || recordUserId !== normalizedCurrent) {
+      memoryDraftFallback.delete(key)
+    }
+  }
+
+  for (const storage of [getSafeSessionStorage(), getSafeLocalStorage()]) {
+    if (!storage) continue
+    const draftKeys = collectStorageKeysWithPrefix(storage, SESSION_KEY_PREFIX)
+    for (const storageKey of draftKeys) {
+      try {
+        if (!normalizedCurrent) {
+          storage.removeItem(storageKey)
+          continue
+        }
+        const parsed = parseDraftRecord(storage.getItem(storageKey))
+        if (!parsed || normalizeUserId(parsed.userId) !== normalizedCurrent) {
+          storage.removeItem(storageKey)
+        }
+      } catch {
+        // Bỏ qua lỗi truy cập storage.
+      }
+    }
+  }
+}
+
 /**
  * Bảo vệ máy phòng lab dùng chung:
  * - Khi `currentUserId` có giá trị: xóa toàn bộ bản nháp của thí sinh khác, bản nháp cũ không gắn `userId`, và các khóa JSON hỏng có prefix bản nháp.
@@ -514,34 +542,12 @@ export const clearTicketDrafts = clearWritingDraftsForTicketLocal
 export function clearDraftsForOtherUsers(
   currentUserId: string | null | undefined,
 ): Promise<void> {
+  const normalizedCurrent = normalizeUserId(currentUserId)
+  // Dọn ngay bộ nhớ đệm & Web Storage đồng bộ để tránh race khi clearSession() gọi fire-and-forget.
+  purgeSyncDraftStores(normalizedCurrent)
+
   return enqueueMutation(async () => {
-    const normalizedCurrent = normalizeUserId(currentUserId)
-
-    for (const [key, item] of Array.from(memoryDraftFallback.entries())) {
-      const recordUserId = normalizeUserId(item.userId)
-      if (!normalizedCurrent || recordUserId !== normalizedCurrent) {
-        memoryDraftFallback.delete(key)
-      }
-    }
-
-    for (const storage of [getSafeSessionStorage(), getSafeLocalStorage()]) {
-      if (!storage) continue
-      const draftKeys = collectStorageKeysWithPrefix(storage, SESSION_KEY_PREFIX)
-      for (const storageKey of draftKeys) {
-        try {
-          if (!normalizedCurrent) {
-            storage.removeItem(storageKey)
-            continue
-          }
-          const parsed = parseDraftRecord(storage.getItem(storageKey))
-          if (!parsed || normalizeUserId(parsed.userId) !== normalizedCurrent) {
-            storage.removeItem(storageKey)
-          }
-        } catch {
-          // Bỏ qua lỗi truy cập storage.
-        }
-      }
-    }
+    purgeSyncDraftStores(normalizedCurrent)
 
     await deleteByPredicateInIdb((_key, value) => {
       if (!normalizedCurrent) return true
