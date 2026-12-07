@@ -63,7 +63,6 @@ import { PaperQuestionFields } from './PaperQuestionFields'
 import { PaperBankDialog, type IncomingQuestion } from './PaperBankDialog'
 
 const AI_INELIGIBLE_ARCHETYPES = new Set([
-  'TEXT_WRITING',
   'ORAL_REPRODUCTION',
   'ORAL_CLOZE_READ_ALOUD',
   'AI_ROLEPLAY',
@@ -238,6 +237,7 @@ export function ExamPaperAuthoringDialog({
             ? {
                 ...item.question,
                 questionTypeId: s.questionTypeId ?? item.question.questionTypeId ?? null,
+                archetypeCode: s.archetypeCode ?? item.question.archetypeCode,
                 cloId: s.targetCloId ?? item.question.cloId,
                 bloomLevel: s.bloomLevel ?? item.question.bloomLevel,
                 imageUrl: '',

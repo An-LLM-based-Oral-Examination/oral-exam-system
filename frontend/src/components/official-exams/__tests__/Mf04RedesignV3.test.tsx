@@ -596,12 +596,11 @@ describe('MF-04 Redesign v3 — 4-Role Web SPA Contract Verification', () => {
     expect(screen.queryByText(/Câu hỏi phụ:/i)).toBeNull()
     expect(screen.getByText(/Cảnh báo lệch thời lượng ca thi/i)).toBeInTheDocument()
 
-    // Strict Gate Q7: disable Yêu cầu chuẩn bị đề early when activeShifts.length === 0
+    // Early exam preparation request: Step 3 request button stays enabled even with 0 shifts
     const requestPrepBtn = screen.getByRole('button', { name: /Yêu cầu chuẩn bị đề/i })
-    expect(requestPrepBtn).toBeDisabled()
-    expect(requestPrepBtn).toHaveAttribute('title', expect.stringMatching(/tạo ít nhất 1 ca thi/i))
+    expect(requestPrepBtn).toBeEnabled()
     expect(screen.getByText(/Đợt thi chưa có ca thi hoạt động nào/i)).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /Về Bước 2 · Tạo Ca/i })).toBeEnabled()
+    expect(screen.getByRole('button', { name: /Sang Bước 2 · Tạo Ca/i })).toBeEnabled()
   })
 
   it('OfficialExamPage renders Multi-Section Stepper, 2 timers, per-question VoiceOnly, and early-next 0đ confirmation modal', async () => {
