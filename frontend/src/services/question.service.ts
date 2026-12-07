@@ -659,7 +659,7 @@ export const questionService = {
 
   async batchApprove(payload: BatchApproveQuestionsRequest): Promise<BatchApproveQuestionsResult> {
     if (payload.questions.length === 0) {
-      return { approvedCount: 0 }
+      return { approvedCount: 0, questionIds: [] }
     }
 
     const response = await apiClient.post<unknown>('/questions/batch-approve', {
@@ -671,7 +671,13 @@ export const questionService = {
     const count =
       (candidate ? readNumber(candidate, 'totalApproved', 'approvedCount') : null) ??
       payload.questions.length
-    return { approvedCount: count }
+    const rawApproved = candidate ? field(candidate, 'approvedQuestions') : undefined
+    const questionIds = Array.isArray(rawApproved)
+      ? rawApproved
+          .map((item) => (isRecord(item) ? readString(item, 'questionId', 'id') : null))
+          .filter((value): value is string => Boolean(value))
+      : []
+    return questionIds.length > 0 ? { approvedCount: count, questionIds } : { approvedCount: count }
   },
 
   async batchApprovePendingQuestions(
