@@ -669,10 +669,20 @@ public static partial class DevelopmentDataSeeder
         foreach (var (target, offeringId) in targetCourses)
         {
             var existing = existingCourses.FirstOrDefault(c =>
-                c.Id == target.Id || string.Equals(c.Code, target.Code, StringComparison.OrdinalIgnoreCase));
+                string.Equals(c.Code, target.Code, StringComparison.OrdinalIgnoreCase));
 
             if (existing is null)
             {
+                // Older development databases used some of the canonical IDs below for a
+                // different course (notably ENT001 used CoursePrn231Id). Reusing that row by
+                // ID silently loses PRN231 and makes rubric seeding fail. Preserve the legacy
+                // row and allocate an ID for the missing course; subsequent runs resolve it by
+                // course code and therefore remain idempotent.
+                if (existingCourses.Any(c => c.Id == target.Id))
+                {
+                    target.Id = Guid.NewGuid();
+                }
+
                 context.Courses.Add(target);
                 existingCourses.Add(target);
                 actualCourses.Add((target, offeringId));
