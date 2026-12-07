@@ -16,8 +16,10 @@ import {
   Save,
   Send,
   Sparkles,
+  Square,
   Trash2,
   ImageIcon,
+  Volume2,
   WandSparkles,
   X,
 } from 'lucide-react'
@@ -38,6 +40,8 @@ import { courseService } from '@/services/course.service'
 import { courseCloService } from '@/services/courseClo.service'
 import { courseQuestionTypeService } from '@/services/courseQuestionType.service'
 import { questionService } from '@/services/question.service'
+import { isSpeechPlaybackCancellation, speechService } from '@/services/speech.service'
+import { isLanguageCourse } from '@/lib/courseLanguage'
 import type { CourseClo } from '@/types/courseClo.types'
 import type { CourseQuestionTypeDto } from '@/types/mf04V3.types'
 import type {
@@ -97,6 +101,7 @@ type ManualFieldErrors = {
   content?: string
   imageUrl?: string
   imageDescription?: string
+  audioObjectKey?: string
   authoringConfig?: string
   items?: string
   sampleAnswer?: string
@@ -355,6 +360,8 @@ export function CreatePracticeQuestionForm({
   const [audioObjectKey, setAudioObjectKey] = useState<string | null>(null)
   const [audioPreviewUrl, setAudioPreviewUrl] = useState<string | null>(null)
   const [isUploadingAudio, setIsUploadingAudio] = useState(false)
+  const [isTestingTts, setIsTestingTts] = useState(false)
+  const isTestingTtsRef = useRef(false)
   const [subItems, setSubItems] = useState<ExamQuestionItemDraft[]>([])
   const [subItemErrors, setSubItemErrors] = useState<Record<string, string>>({})
   const [minWordsInput, setMinWordsInput] = useState('')
@@ -363,6 +370,12 @@ export function CreatePracticeQuestionForm({
   const pasteScopeRef = useRef<HTMLElement>(null)
   const isUploadingImageRef = useRef(false)
 
+  const selectedCourse = useMemo(
+    () => availableCourses.find((course) => course.id === courseId),
+    [availableCourses, courseId],
+  )
+  const selectedCourseCode = selectedCourse?.code ?? ''
+  const isLanguageExamCourse = isExamScope && isLanguageCourse(selectedCourseCode)
   const selectedQuestionType = useMemo(
     () => availableQuestionTypes.find((qt) => qt.id === selectedQuestionTypeId),
     [availableQuestionTypes, selectedQuestionTypeId],
@@ -371,7 +384,13 @@ export function CreatePracticeQuestionForm({
     ? normalizeQuestionArchetype(selectedQuestionType?.archetypeCode)
     : 'ORAL_STANDARD'
   const selectedArchetypeMeta = getArchetypeMeta(selectedArchetype)
-  const supportsAudioStimulus = isExamScope && selectedArchetype === 'STIMULUS_MULTI_ORAL'
+  const supportsAudioStimulus =
+    isLanguageExamCourse &&
+    (selectedArchetype === 'STIMULUS_MULTI_ORAL' ||
+      selectedArchetype === 'AUDIO_PROMPT_ORAL' ||
+      selectedArchetype === 'ORAL_STANDARD')
+  const requiresAudioStimulus =
+    supportsAudioStimulus && selectedArchetype === 'AUDIO_PROMPT_ORAL'
   const showAudioField = supportsAudioStimulus
   const requiresSubItems =
     isExamScope &&
@@ -379,6 +398,41 @@ export function CreatePracticeQuestionForm({
   const showSubItemsEditor = requiresSubItems
   const supportsWritingConfig = isExamScope && selectedArchetype === 'TEXT_WRITING'
   const showWritingConfig = supportsWritingConfig
+
+  useEffect(() => {
+    return () => {
+      if (isTestingTtsRef.current) {
+        isTestingTtsRef.current = false
+        speechService.stopSpeechPlayback()
+      }
+    }
+  }, [])
+
+  const handlePreviewTts = async () => {
+    if (isTestingTtsRef.current) {
+      isTestingTtsRef.current = false
+      setIsTestingTts(false)
+      speechService.stopSpeechPlayback()
+      return
+    }
+    const text = content.trim()
+    if (!text) return
+    isTestingTtsRef.current = true
+    setIsTestingTts(true)
+    try {
+      await speechService.speak(text, {
+        preferExpressive: true,
+        stylePrompt: isLanguageCourse(selectedCourseCode) ? 'ent_natural_stress' : 'examiner_clear',
+      })
+    } catch (ttsError) {
+      if (!isSpeechPlaybackCancellation(ttsError)) {
+        toast.error(userMessage(ttsError, 'Không thể phát thử giọng đọc AI. Vui lòng thử lại.'))
+      }
+    } finally {
+      isTestingTtsRef.current = false
+      setIsTestingTts(false)
+    }
+  }
 
   const clearManualError = (...keys: Array<keyof ManualFieldErrors>) => {
     setManualErrors((current) => {
@@ -528,7 +582,7 @@ export function CreatePracticeQuestionForm({
     setCloLoadError('')
     setIsLoadingClos(isUuid(value))
     setCourseId(value)
-    clearManualError('courseId', 'cloId', 'questionTypeId', 'items', 'authoringConfig')
+    clearManualError('courseId', 'cloId', 'questionTypeId', 'audioObjectKey', 'items', 'authoringConfig')
     clearAiError('courseId', 'clo', 'questionTypeId')
   }
 
@@ -733,6 +787,10 @@ export function CreatePracticeQuestionForm({
         errors.imageDescription = 'Mô tả ảnh không được vượt quá 2000 ký tự.'
       }
     }
+    if (requiresAudioStimulus && !audioObjectKey?.trim()) {
+      errors.audioObjectKey =
+        'Loại câu hỏi này bắt buộc đính kèm tệp âm thanh bài nghe (Audio R2).'
+    }
     if (showSubItemsEditor) {
       if (requiresSubItems && subItems.length < 1) {
         errors.items = 'Loại câu hỏi này cần ít nhất 1 câu hỏi con.'
@@ -797,6 +855,7 @@ export function CreatePracticeQuestionForm({
         content,
         imageUrl: imageUrlError,
         imageDescription: imageDescError,
+        audioObjectKey: audioObjectKeyError,
         authoringConfig: authoringConfigError,
         items: itemsError,
         sampleAnswer,
@@ -809,6 +868,7 @@ export function CreatePracticeQuestionForm({
         content,
         imageUrl: imageUrlError,
         imageDescription: imageDescError,
+        audioObjectKey: audioObjectKeyError,
         authoringConfig: authoringConfigError,
         items: itemsError,
         sampleAnswer,
@@ -822,6 +882,7 @@ export function CreatePracticeQuestionForm({
         !content &&
         !imageUrlError &&
         !imageDescError &&
+        !audioObjectKeyError &&
         !authoringConfigError &&
         !itemsError &&
         Object.keys(validation.subItemErrors).length === 0 &&
@@ -851,7 +912,7 @@ export function CreatePracticeQuestionForm({
     const safeImageDescription =
       safeImageUrl && imageDescription.trim() ? imageDescription.trim() : null
     const safeAudioObjectKey =
-      supportsAudioStimulus && audioObjectKey?.trim() ? audioObjectKey.trim() : null
+      showAudioField && audioObjectKey?.trim() ? audioObjectKey.trim() : null
     const safeAuthoringConfigJson = supportsWritingConfig
       ? buildWritingWordLimitsJson(minWordsInput, maxWordsInput)
       : null
@@ -1564,7 +1625,7 @@ export function CreatePracticeQuestionForm({
                   setSubItemErrors({})
                   setMinWordsInput('')
                   setMaxWordsInput('')
-                  clearManualError('questionTypeId', 'items', 'authoringConfig')
+                  clearManualError('questionTypeId', 'audioObjectKey', 'items', 'authoringConfig')
                   setAiErrors((current) => ({ ...current, questionTypeId: undefined }))
                 }
               }}
@@ -1595,7 +1656,11 @@ export function CreatePracticeQuestionForm({
                   setSelectedQuestionTypeId(value)
                   const nextQt = availableQuestionTypes.find((qt) => qt.id === value)
                   const nextArchetype = normalizeQuestionArchetype(nextQt?.archetypeCode)
-                  const nextSupportsAudio = nextArchetype === 'STIMULUS_MULTI_ORAL'
+                  const nextSupportsAudio =
+                    isLanguageExamCourse &&
+                    (nextArchetype === 'STIMULUS_MULTI_ORAL' ||
+                      nextArchetype === 'AUDIO_PROMPT_ORAL' ||
+                      nextArchetype === 'ORAL_STANDARD')
                   const nextSupportsSubItems =
                     nextArchetype === 'STIMULUS_MULTI_ORAL' ||
                     nextArchetype === 'AUDIO_PROMPT_ORAL'
@@ -1617,7 +1682,7 @@ export function CreatePracticeQuestionForm({
                     setMaxWordsInput('')
                   }
                   setSubItemErrors({})
-                  clearManualError('questionTypeId', 'items', 'authoringConfig')
+                  clearManualError('questionTypeId', 'audioObjectKey', 'items', 'authoringConfig')
                   setAiErrors((current) => ({ ...current, questionTypeId: undefined }))
                 }}
                 options={questionTypeOptions}
@@ -1799,6 +1864,33 @@ export function CreatePracticeQuestionForm({
                 <FieldError message={manualErrors.content} />
               </label>
 
+              <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs text-[#1E3A5F]">
+                  Mẹo đọc TTS: bọc{' '}
+                  <code className="rounded bg-[#E7F3FB] px-1 font-mono text-[11px] text-[#0F2854]">
+                    **từ khóa**
+                  </code>{' '}
+                  để AI nhấn giọng, dùng{' '}
+                  <code className="rounded bg-[#E7F3FB] px-1 font-mono text-[11px] text-[#0F2854]">
+                    ||
+                  </code>{' '}
+                  để ngắt nhịp ngắn
+                </p>
+                <button
+                  type="button"
+                  onClick={() => void handlePreviewTts()}
+                  disabled={!isTestingTts && (!content.trim() || dialogBusy)}
+                  className="inline-flex min-h-8 shrink-0 items-center gap-1.5 rounded-lg border border-[#4988C4] bg-[#F4FBFD] px-2.5 text-xs font-bold text-[#1C4D8D] transition hover:border-[#1C4D8D] hover:bg-[#E7F3FB] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] disabled:cursor-not-allowed disabled:opacity-45"
+                >
+                  {isTestingTts ? (
+                    <Square className="size-3.5 fill-current" aria-hidden="true" />
+                  ) : (
+                    <Volume2 className="size-3.5" aria-hidden="true" />
+                  )}
+                  {isTestingTts ? 'Dừng nghe thử' : 'Nghe thử TTS'}
+                </button>
+              </div>
+
               {manualSource === 'manual' ? (
                 <div className="mt-3 space-y-2">
                   <input
@@ -1896,11 +1988,14 @@ export function CreatePracticeQuestionForm({
                     courseId={courseId || undefined}
                     audioObjectKey={audioObjectKey}
                     initialPreviewUrl={audioPreviewUrl}
+                    required={requiresAudioStimulus}
                     disabled={dialogBusy}
+                    error={manualErrors.audioObjectKey}
                     onUploading={setIsUploadingAudio}
                     onChange={({ audioObjectKey: nextKey, previewUrl }) => {
                       setAudioObjectKey(nextKey)
                       setAudioPreviewUrl(previewUrl ?? null)
+                      clearManualError('audioObjectKey')
                     }}
                   />
                 </div>
