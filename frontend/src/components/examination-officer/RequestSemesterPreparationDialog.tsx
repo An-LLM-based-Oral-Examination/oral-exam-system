@@ -20,6 +20,7 @@ import { userMessage } from '@/lib/userMessage'
 import {
   computeDefaultRequiredExamSets,
   formatPreparationStatusLabel,
+  resolveDefaultExamDate,
   STANDARD_STUDENTS_PER_ROOM,
 } from './eoFormatters'
 
@@ -41,7 +42,6 @@ interface SemesterCourseRow {
   recommendedSets: number
   existingSessionId: string | null
   activeShiftCount: number | null
-  missingShifts: boolean
   isNonScheduled: boolean
   existingPreparation: ExamPreparation | null
 }
@@ -180,19 +180,19 @@ function RequestSemesterPreparationContent({
 
   const rows: SemesterCourseRow[] = useMemo(() => {
     return courses.map((course) => {
+      const sameAttemptSessions = sessions.filter(
+        (s) =>
+          s.courseId === course.courseId &&
+          (s.examAttemptType ?? 'FE') === attemptType &&
+          (s.semesterId === semesterId || !s.semesterId),
+      )
+      const exactSemesterSessions = sameAttemptSessions.filter((s) => s.semesterId === semesterId)
+      const candidatePool =
+        exactSemesterSessions.length > 0 ? exactSemesterSessions : sameAttemptSessions
+      // Ưu tiên đợt ở trạng thái scheduled trước để tránh một phiên cancelled cũ che khuất đợt đang hoạt động
       const matchedSession =
-        sessions.find(
-          (s) =>
-            s.courseId === course.courseId &&
-            (s.examAttemptType ?? 'FE') === attemptType &&
-            s.semesterId === semesterId,
-        ) ??
-        sessions.find(
-          (s) =>
-            s.courseId === course.courseId &&
-            (s.examAttemptType ?? 'FE') === attemptType &&
-            !s.semesterId,
-        )
+        candidatePool.find((s) => (s.status ?? '').trim().toLowerCase() === 'scheduled') ??
+        candidatePool[0]
       const fallbackAttemptSummary = attemptType === 'RE' ? course.reSession : course.feSession
       const sessionId = matchedSession?.id ?? fallbackAttemptSummary?.sessionId ?? null
       const normalizedStatus = (
@@ -214,7 +214,6 @@ function RequestSemesterPreparationContent({
           : typeof fallbackShiftCount === 'number'
             ? fallbackShiftCount
             : null
-      const missingShifts = !sessionId || activeShiftCount === null || activeShiftCount <= 0
       const existingPreparation = sessionId
         ? preparations.find((p) => p.sessionId === sessionId) ?? null
         : null
@@ -234,7 +233,6 @@ function RequestSemesterPreparationContent({
         recommendedSets,
         existingSessionId: sessionId,
         activeShiftCount,
-        missingShifts,
         isNonScheduled,
         existingPreparation,
       }
@@ -242,10 +240,7 @@ function RequestSemesterPreparationContent({
   }, [activeShiftCountBySessionId, attemptType, courses, preparations, semesterId, sessions])
 
   const requestableRows = useMemo(
-    () =>
-      rows.filter(
-        (row) => !row.existingPreparation && !row.missingShifts && !row.isNonScheduled,
-      ),
+    () => rows.filter((row) => !row.existingPreparation && !row.isNonScheduled),
     [rows],
   )
 
@@ -294,15 +289,71 @@ function RequestSemesterPreparationContent({
     setBusy(true)
     setError('')
     try {
+      const sessionIdByCourseId = new Map<string, string>()
+      const nonScheduledCourseIds = new Set<string>()
+      for (const row of selectedRows) {
+        if (row.existingSessionId) {
+          sessionIdByCourseId.set(row.courseId, row.existingSessionId)
+        }
+      }
+
+      let createdAnySession = false
+      const rowsMissingSession = selectedRows.filter((row) => !sessionIdByCourseId.has(row.courseId))
+      if (rowsMissingSession.length > 0) {
+        const selectedSemesterObj = semesters.find((item) => item.id === semesterId)
+        const examDate = resolveDefaultExamDate(parsedDeadline, selectedSemesterObj)
+        const batchResult = await officialExamService.batchCreateSessions(semesterId, {
+          examDate,
+          examAttemptType: attemptType,
+          skipExisting: true,
+          courses: rowsMissingSession.map((row) => ({ courseId: row.courseId })),
+        })
+        if (batchResult.sessions.length > 0) {
+          createdAnySession = true
+        }
+        for (const created of batchResult.sessions) {
+          if (
+            created.courseId &&
+            (created.examAttemptType ?? 'FE') === attemptType &&
+            (created.status ?? '').trim().toLowerCase() === 'scheduled'
+          ) {
+            sessionIdByCourseId.set(created.courseId, created.id)
+          }
+        }
+
+        const stillMissing = rowsMissingSession.filter(
+          (row) => !sessionIdByCourseId.has(row.courseId),
+        )
+        if (
+          stillMissing.length > 0 &&
+          typeof officialExamService.getSessions === 'function'
+        ) {
+          const refreshedSessions = await officialExamService.getSessions({ semesterId })
+          for (const existing of refreshedSessions) {
+            if (!existing.courseId || (existing.examAttemptType ?? 'FE') !== attemptType) {
+              continue
+            }
+            const statusNorm = (existing.status ?? '').trim().toLowerCase()
+            if (statusNorm === 'scheduled' && !sessionIdByCourseId.has(existing.courseId)) {
+              sessionIdByCourseId.set(existing.courseId, existing.id)
+            } else if (statusNorm && statusNorm !== 'scheduled') {
+              nonScheduledCourseIds.add(existing.courseId)
+            }
+          }
+        }
+      }
+
       let successCount = 0
       const failedMessages: string[] = []
       for (const row of selectedRows) {
-        const targetSessionId = row.existingSessionId
-        if (!targetSessionId || row.missingShifts || row.isNonScheduled) {
+        const targetSessionId = sessionIdByCourseId.get(row.courseId) ?? null
+        if (!targetSessionId || row.isNonScheduled) {
+          const becameNonScheduled =
+            row.isNonScheduled || (!targetSessionId && nonScheduledCourseIds.has(row.courseId))
           failedMessages.push(
-            row.isNonScheduled
+            becameNonScheduled
               ? `${row.courseCode}: đợt thi không còn ở trạng thái đã lên lịch để gửi yêu cầu chuẩn bị đề.`
-              : `${row.courseCode}: cần tạo đợt thi và ít nhất 1 ca thi (Bước 2) trước khi gửi yêu cầu chuẩn bị đề.`,
+              : `${row.courseCode}: không khởi tạo được đợt thi tự động để gửi yêu cầu chuẩn bị đề.`,
           )
           continue
         }
@@ -315,10 +366,7 @@ function RequestSemesterPreparationContent({
           successCount += 1
         } catch (reqError) {
           const detail = userMessage(reqError, 'Không gửi được yêu cầu.')
-          const formatted = /SHIFTS_REQUIRED_BEFORE_PREPARATION/i.test(detail)
-            ? 'chưa có ca thi nào — vui lòng tạo ít nhất 1 ca thi ở Bước 2 trước.'
-            : detail
-          failedMessages.push(`${row.courseCode}: ${formatted}`)
+          failedMessages.push(`${row.courseCode}: ${detail}`)
         }
       }
 
@@ -326,6 +374,8 @@ function RequestSemesterPreparationContent({
         toast.success(
           `Đã gửi yêu cầu chuẩn bị đề cho ${successCount} môn và thông báo tới Trưởng Bộ môn tương ứng.`,
         )
+      }
+      if (successCount > 0 || createdAnySession) {
         await Promise.resolve(onCompleted())
       }
       if (failedMessages.length > 0) {
@@ -378,9 +428,9 @@ function RequestSemesterPreparationContent({
         className="space-y-4"
       >
         <p className="rounded-xl border border-[#bcd6ef] bg-[#F4FBFD] px-3.5 py-2.5 text-xs font-medium text-[#1E3A5F]">
-          Theo trình tự MF-04 v3 (Bước 2 → Bước 3), chỉ các môn đã mở đợt thi và có ít nhất 1 ca
-          thi mới đủ điều kiện gửi yêu cầu chuẩn bị đề tới Trưởng Bộ môn. Các môn chưa có ca thi sẽ
-          được khóa cho đến khi bạn tạo ca ở màn chi tiết đợt thi.
+          Bạn có thể gửi yêu cầu chuẩn bị đề sớm cho Trưởng Bộ môn ngay cả khi chưa xếp ca thi. Với
+          các môn chưa mở đợt thi, hệ thống sẽ tự khởi tạo đợt thi ở trạng thái đã lên lịch trước
+          khi gửi yêu cầu; lịch phòng và ca thi có thể bổ sung sau ở Bước 2.
         </p>
 
         {error ? (
@@ -514,7 +564,7 @@ function RequestSemesterPreparationContent({
             <div className="max-h-60 space-y-2 overflow-y-auto pr-1">
               {rows.map((row) => {
                 const alreadyRequested = Boolean(row.existingPreparation)
-                const isDisabledRow = alreadyRequested || row.missingShifts || row.isNonScheduled
+                const isDisabledRow = alreadyRequested || row.isNonScheduled
                 const checked = !isDisabledRow && selectedIds.includes(row.courseId)
                 return (
                   <label
@@ -552,16 +602,14 @@ function RequestSemesterPreparationContent({
                       <span className="inline-flex items-center rounded-full border border-[#CBD8E6] bg-[#F1F5F9] px-2.5 py-0.5 text-xs font-bold text-[#475569]">
                         Đã qua giai đoạn chuẩn bị
                       </span>
-                    ) : row.missingShifts ? (
-                      <span className="inline-flex items-center rounded-full border border-[#efd092] bg-[#fff8eb] px-2.5 py-0.5 text-xs font-bold text-[#855209]">
-                        Cần tạo ca thi trước (Bước 2)
+                    ) : !row.existingSessionId ? (
+                      <span className={ds.infoChip}>Tự tạo đợt &amp; đặt đề sớm</span>
+                    ) : row.activeShiftCount != null && row.activeShiftCount > 0 ? (
+                      <span className={ds.infoChip}>
+                        {row.activeShiftCount} ca · Sẵn sàng gửi
                       </span>
                     ) : (
-                      <span className={ds.infoChip}>
-                        {row.activeShiftCount != null
-                          ? `${row.activeShiftCount} ca · Sẵn sàng gửi`
-                          : 'Sẵn sàng gửi'}
-                      </span>
+                      <span className={ds.infoChip}>Đã mở đợt · Đặt đề sớm</span>
                     )}
                   </label>
                 )

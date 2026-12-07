@@ -875,6 +875,150 @@ describe('ExaminationOfficerExamManagementPage', () => {
     )
   })
 
+  it('creates shift and allocates students with assignHandedOverExamSets=false (zero red error) when handedOverExamSetCount is 0', async () => {
+    const getEligibleCoursesMock = vi.fn().mockResolvedValue([
+      {
+        courseId: 'course-1',
+        courseCode: 'PRN231',
+        courseName: offering.courseName,
+        semesterId: 'semester-1',
+        semesterCode: 'FA26',
+        activeClassCount: 1,
+        eligibleStudentCount: 3,
+        maxStudentsPerRoom: 24,
+        recommendedRoomCount: 1,
+        activeExamStructureId: 'structure-1',
+        activeExamStructureName: 'Official',
+        handedOverExamSetCount: 0,
+        hasFollowUp: false,
+        maxFollowUpQuestions: 0,
+        existingSessionId: 'session-1',
+        existingSessionTitle: existingSession.title,
+        existingSessionStatus: 'SCHEDULED',
+        feSession: null,
+        reSession: null,
+      },
+    ])
+    const serviceRecord = officialExamService as unknown as Record<string, unknown>
+    const previousGetEligibleCourses = serviceRecord.getEligibleCourses
+    serviceRecord.getEligibleCourses = getEligibleCoursesMock
+
+    try {
+      previewCandidateImport.mockResolvedValueOnce({
+        sessionId: 'session-1',
+        examAttemptType: 'FE',
+        mode: 'REPLACE',
+        totalRows: 3,
+        validCount: 3,
+        invalidCount: 0,
+        duplicateCount: 0,
+        canCommit: true,
+        existingCandidateCount: 0,
+        projectedTotalCandidates: 3,
+        maxStudentsPerRoom: 24,
+        recommendedTotalRooms: 1,
+        issues: [],
+        rows: [],
+      })
+      commitCandidateImport.mockResolvedValueOnce({
+        sessionId: 'session-1',
+        examAttemptType: 'FE',
+        mode: 'REPLACE',
+        importedCount: 3,
+        totalCandidateCount: 3,
+        recommendedTotalRooms: 1,
+        importedAt: '2026-11-20T07:00:00Z',
+      })
+      autoAllocateStudents.mockResolvedValueOnce({
+        sessionId: 'session-1',
+        dryRun: false,
+        totalEligibleStudents: 3,
+        previouslyAllocatedCount: 0,
+        newlyAllocatedCount: 3,
+        shiftGroups: [
+          {
+            startTime: '2026-11-20T08:00:00Z',
+            endTime: '2026-11-20T09:00:00Z',
+            isFinalBalancedShift: true,
+            totalAssignedInGroup: 3,
+            rooms: [
+              {
+                shiftId: 'shift-1',
+                roomLab: 'Phòng 101',
+                maxSeats: 3,
+                assignedBefore: 0,
+                assignedNow: 3,
+                totalAfter: 3,
+              },
+            ],
+          },
+        ],
+      })
+
+      render(
+        <MemoryRouter>
+          <ExaminationOfficerExamManagementPage />
+        </MemoryRouter>,
+      )
+
+      await openCreateDialog()
+      await waitFor(() => expect(screen.getByLabelText(/Môn thi trong học kỳ/)).toHaveValue('course-1'))
+
+      const csvFile = new File(['student_code\nSE190001\nSE190002\nSE190003'], 'dssv_test_3_sv.csv', {
+        type: 'text/csv',
+      })
+      fireEvent.change(screen.getByLabelText('Chọn tệp Excel danh sách thí sinh'), {
+        target: { files: [csvFile] },
+      })
+      expect(await screen.findByText(/Hợp lệ: 3 thí sinh/)).toBeInTheDocument()
+
+      fireEvent.click(screen.getByRole('button', { name: /Áp dụng đề xuất & sang Bước 2/i }))
+      await waitFor(() =>
+        expect(screen.getAllByRole('option', { name: /Nguyễn Giám thị/ })).not.toHaveLength(0),
+      )
+      fireEvent.change(screen.getByLabelText(/Bắt đầu/), { target: { value: '2026-11-20T08:00' } })
+      fireEvent.change(screen.getByLabelText(/Kết thúc/), { target: { value: '2026-11-20T09:00' } })
+      fireEvent.change(screen.getByLabelText(/Tên phòng/), { target: { value: 'Phòng 101' } })
+      fireEvent.change(screen.getByLabelText(/Giám thị/), { target: { value: 'proctor-1' } })
+      fireEvent.change(screen.getByLabelText(/Giám khảo/), { target: { value: 'examiner-1' } })
+
+      const dialog = screen.getByRole('dialog', { name: 'Tạo ca thi' })
+      fireEvent.click(within(dialog).getByRole('button', { name: /Tiếp tục: Xem lại/i }))
+
+      expect(
+        within(dialog).getByText(/Hiện có 0\/3 bộ đề đã bàn giao \(tối đa 3 SV\/phòng\)\./),
+      ).toBeInTheDocument()
+      expect(within(dialog).getByRole('button', { name: /Yêu cầu TBM làm đề/i })).toBeInTheDocument()
+      expect(
+        within(dialog).queryByRole('checkbox', {
+          name: /Phát bộ đề đã bàn giao không trùng ngay khi chia phòng/i,
+        }),
+      ).not.toBeInTheDocument()
+      expect(
+        within(dialog).getByText(/Tự chia phòng ngẫu nhiên \(phát đề sau khi TBM bàn giao\)/),
+      ).toBeInTheDocument()
+      expect(within(dialog).queryByRole('alert')).not.toBeInTheDocument()
+
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Tạo ca thi' }))
+
+      await waitFor(() =>
+        expect(autoAllocateStudents).toHaveBeenCalledWith('session-1', {
+          shiftIds: ['shift-1'],
+          assignHandedOverExamSets: false,
+          dryRun: false,
+        }),
+      )
+      expect(await screen.findByText(/chia ngẫu nhiên 3 thí sinh/)).toBeInTheDocument()
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    } finally {
+      if (previousGetEligibleCourses === undefined) {
+        delete serviceRecord.getEligibleCourses
+      } else {
+        serviceRecord.getEligibleCourses = previousGetEligibleCourses
+      }
+    }
+  })
+
   it('skips already-created shifts on retry after a partial failure so Ca 1 is never duplicated', async () => {
     createShift
       .mockResolvedValueOnce({

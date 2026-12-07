@@ -545,3 +545,45 @@ export function buildShiftRoomRecommendation(totalStudents: number): ShiftRoomRe
     shifts,
   }
 }
+
+function formatLocalDateIso(date: Date): string {
+  const pad = (value: number) => String(value).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
+}
+
+function parseDateOnlyIso(value?: string | null): string | null {
+  if (!value) return null
+  const match = /^(\d{4}-\d{2}-\d{2})/.exec(value.trim())
+  return match ? match[1] : null
+}
+
+/**
+ * Tính ngày thi mặc định (`YYYY-MM-DD` theo lịch nội địa, tránh lệch ngày UTC)
+ * từ mốc tham chiếu (ví dụ hạn bàn giao bộ đề + 2 ngày) và kẹp gọn trong khoảng [startDate, endDate] của học kỳ.
+ */
+export function resolveDefaultExamDate(
+  reference: Date | string,
+  semester?: { startDate?: string | null; endDate?: string | null } | null,
+  addDays = 2,
+): string {
+  const baseDate = reference instanceof Date ? reference : new Date(reference)
+  const effectiveBase = Number.isNaN(baseDate.getTime()) ? new Date() : baseDate
+  const shifted = new Date(
+    effectiveBase.getFullYear(),
+    effectiveBase.getMonth(),
+    effectiveBase.getDate() + addDays,
+  )
+  let candidate = formatLocalDateIso(shifted)
+  const startIso = parseDateOnlyIso(semester?.startDate)
+  const endIso = parseDateOnlyIso(semester?.endDate)
+
+  if (startIso && candidate < startIso) {
+    candidate = startIso
+  }
+  if (endIso && candidate > endIso) {
+    const baseIso = formatLocalDateIso(effectiveBase)
+    candidate =
+      baseIso <= endIso && (!startIso || baseIso >= startIso) ? baseIso : endIso
+  }
+  return candidate
+}
