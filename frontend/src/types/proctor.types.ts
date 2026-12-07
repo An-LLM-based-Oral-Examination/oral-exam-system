@@ -20,6 +20,8 @@ export interface ProctorSeatItem {
   suspensionReason: string | null
   checkedInAt: string | null
   submittedAt: string | null
+  hasCheckInPhoto?: boolean
+  checkInPhotoCapturedAtUtc?: string | null
 }
 
 export interface ShiftAttendanceMonitor {

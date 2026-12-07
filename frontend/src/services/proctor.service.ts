@@ -46,6 +46,12 @@ function normalizeSeat(value: unknown): ProctorSeatItem {
     suspensionReason: readNullableString(record, 'suspensionReason'),
     checkedInAt: readNullableString(record, 'checkedInAt'),
     submittedAt: readNullableString(record, 'submittedAt'),
+    hasCheckInPhoto: readBoolean(record, 'hasCheckInPhoto') ?? undefined,
+    checkInPhotoCapturedAtUtc: readNullableString(
+      record,
+      'checkInPhotoCapturedAtUtc',
+      'checkInPhotoCapturedAt',
+    ),
   }
 }
 

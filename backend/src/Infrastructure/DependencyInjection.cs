@@ -33,11 +33,13 @@ public static class DependencyInjection
             ?? OralExamination.Application.Features.OfficialExams.Common.KioskSecurityOptions.DefaultEmergencyExitLifetimeSeconds;
         if (emergencyExitLifetimeSeconds is < 30 or > 300)
             throw new InvalidOperationException("KioskSecurity:EmergencyExitLifetimeSeconds must be between 30 and 300.");
+        var requireCheckInPhoto = configuration.GetValue<bool>("OfficialExam:RequireCheckInPhoto", false);
         services.AddSingleton(new OralExamination.Application.Features.OfficialExams.Common.KioskSecurityOptions
         {
             MinimumSupportedVersion = minimumKioskVersion,
             EnforceMinimumVersion = true,
-            EmergencyExitLifetimeSeconds = emergencyExitLifetimeSeconds
+            EmergencyExitLifetimeSeconds = emergencyExitLifetimeSeconds,
+            RequireCheckInPhoto = requireCheckInPhoto
         });
         var connectionString = configuration.GetConnectionString("DefaultConnection")
             ?? throw new InvalidOperationException(

@@ -59,6 +59,7 @@ using OralExamination.Application.Features.OfficialExams.Queries.GetOfficialExam
 using OralExamination.Application.Features.OfficialExams.Queries.GetSemesterEligibleExamCourses;
 using OralExamination.Application.Features.OfficialExams.Queries.GetSessionCandidates;
 using OralExamination.Application.Features.OfficialExams.Queries.GetShiftOverview;
+using OralExamination.Application.Features.OfficialExams.Queries.GetTicketCheckInPhotoUrl;
 using OralExamination.Domain.Enums;
 
 namespace API.Controllers.v1;
@@ -1283,6 +1284,34 @@ public class OfficialExamsController : ControllerBase
     }
 
     /// <summary>
+    /// Cấp liên kết presigned GET (TTL 5 phút) để xem ảnh xác thực điểm danh của thí sinh theo đúng ma trận RBAC.
+    /// </summary>
+    [HttpGet("tickets/{ticketId:guid}/check-in-photo-url")]
+    [Authorize(Roles = "student,proctor,examination_officer,lecturer")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    [ProducesResponseType(typeof(TicketCheckInPhotoUrlResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status503ServiceUnavailable)]
+    public async Task<IActionResult> GetTicketCheckInPhotoUrl(
+        [FromRoute] Guid ticketId,
+        CancellationToken cancellationToken = default)
+    {
+        var actorId = GetActorId();
+        if (actorId is null)
+        {
+            return Unauthorized();
+        }
+
+        var result = await _sender.Send(
+            new GetTicketCheckInPhotoUrlQuery(actorId.Value, ticketId),
+            cancellationToken);
+
+        return result.IsSuccess ? Ok(result.Value) : OfficialExamWorkflowProblem(result.Error);
+    }
+
+    /// <summary>
     /// Sinh viên điểm danh mở vé thi tại máy trạm/BYOD (Check-in Ticket -> IN_PROGRESS).
     /// Khóa vé theo X-Device-Id và cấp 1-lần X-Kiosk-Session-Token; ip_address chỉ ghi nhận kiểm toán.
     /// </summary>
@@ -1971,6 +2000,8 @@ public class OfficialExamsController : ControllerBase
                 (StatusCodes.Status409Conflict, error),
             _ when error.StartsWith("UNPROCESSABLE:", StringComparison.OrdinalIgnoreCase) =>
                 (StatusCodes.Status422UnprocessableEntity, error["UNPROCESSABLE:".Length..].Trim()),
+            _ when error.StartsWith("STORAGE_UNAVAILABLE:", StringComparison.OrdinalIgnoreCase) =>
+                (StatusCodes.Status503ServiceUnavailable, error["STORAGE_UNAVAILABLE:".Length..].Trim()),
             _ when error is OfficialExamErrors.ExamSetNoQuestions =>
                 (StatusCodes.Status422UnprocessableEntity, error),
             _ when error.StartsWith("VALIDATION:", StringComparison.OrdinalIgnoreCase) =>
@@ -2011,6 +2042,7 @@ public class OfficialExamsController : ControllerBase
                 StatusCodes.Status404NotFound => "Không tìm thấy tài nguyên.",
                 StatusCodes.Status409Conflict => "Xung đột dữ liệu hoặc trạng thái tài nguyên.",
                 StatusCodes.Status422UnprocessableEntity => "Không thể xử lý yêu cầu nghiệp vụ.",
+                StatusCodes.Status503ServiceUnavailable => "Dịch vụ lưu trữ tạm thời không khả dụng.",
                 _ => "Dữ liệu đầu vào không hợp lệ."
             },
             Detail = string.IsNullOrWhiteSpace(cleanDetail) ? error : cleanDetail,

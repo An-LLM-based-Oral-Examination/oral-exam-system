@@ -27,6 +27,8 @@ public sealed record ProctorSeatItemDto
     public DateTime? DeviceLockedAt { get; init; }
     public int DeviceUnlockCount { get; init; }
     public int ViolationCount { get; init; }
+    public bool HasCheckInPhoto { get; init; }
+    public DateTime? CheckInPhotoCapturedAtUtc { get; init; }
 }
 
 public sealed record ShiftAttendanceMonitorResponseDto

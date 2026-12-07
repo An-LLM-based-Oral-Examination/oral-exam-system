@@ -271,6 +271,13 @@ public sealed class CheckInExamTicketCommandHandler : IRequestHandler<CheckInExa
                         return Result<ExamTicketResponse>.Failure(OfficialExamErrors.TicketNotScheduled);
                     }
 
+                    if (_kioskSecurityOptions.RequireCheckInPhoto
+                        && string.IsNullOrWhiteSpace(ticket.CheckInPhotoObjectKey))
+                    {
+                        return Result<ExamTicketResponse>.Failure(
+                            "CONFLICT: CHECK_IN_PHOTO_REQUIRED — Bạn phải chụp ảnh xác thực khuôn mặt trước khi bắt đầu làm bài thi.");
+                    }
+
                     if (!string.IsNullOrWhiteSpace(ticket.DeviceId)
                         && !string.Equals(ticket.DeviceId, normalizedDeviceId, StringComparison.Ordinal))
                     {
@@ -412,7 +419,7 @@ public sealed class CheckInExamTicketCommandHandler : IRequestHandler<CheckInExa
         await ExamTicketCodeAllocator.SaveWithCollisionRetryAsync(_context, allocations, cancellationToken);
     }
 
-    private static ExamTicketResponse EnrichClockResponse(
+    private ExamTicketResponse EnrichClockResponse(
         ExamTicketResponse baseResponse,
         string rawSessionToken,
         TicketSectionClockOutcome sync,
@@ -432,7 +439,8 @@ public sealed class CheckInExamTicketCommandHandler : IRequestHandler<CheckInExa
             ActiveSlotDeadlineUtc = activeSlot?.DeadlineUtc,
             ActiveSlotRemainingSeconds = activeSlotRemaining,
             SlotStates = TicketSlotClockHelper.ToDtos(slotStates, sync.States, nowUtc),
-            MediaPreCache = []
+            MediaPreCache = [],
+            RequireCheckInPhoto = _kioskSecurityOptions.RequireCheckInPhoto
         };
     }
 

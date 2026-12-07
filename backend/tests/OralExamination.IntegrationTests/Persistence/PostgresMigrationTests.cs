@@ -78,8 +78,9 @@ public sealed class PostgresMigrationTests(PostgresFixture fixture)
         await using var database = await fixture.CreateDatabaseAsync(migrate: false);
         await using var context = database.CreateContext();
         var expected = context.Database.GetMigrations().ToArray();
-        expected.Should().HaveCount(4);
+        expected.Should().HaveCount(5);
         expected.Should().Contain("20261205135105_AddAssignedExamCode");
+        expected.Should().Contain("20261207094247_AddTicketCheckInPhoto");
 
         await context.Database.MigrateAsync();
         (await context.Database.GetAppliedMigrationsAsync()).Should().Equal(expected);

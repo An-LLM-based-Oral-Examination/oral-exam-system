@@ -226,6 +226,7 @@ export const OFFICIAL_ANTI_CHEAT_EVENT_LABELS: Readonly<Record<string, string>> 
   IDENTITY_MISMATCH: 'Sai lệch thẻ SV / CCCD',
   PROCTOR_REPORTED_VIOLATION: 'Giám thị lập biên bản vi phạm',
   PROCTOR_REPORT: 'Giám thị lập biên bản',
+  CAMERA_UNAVAILABLE_AT_CHECKIN: 'Thiếu camera khi vào thi (cần đối chiếu thẻ SV)',
 }
 
 export function formatAntiCheatEventLabel(eventType?: string | null): string {

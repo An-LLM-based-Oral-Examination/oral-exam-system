@@ -812,6 +812,39 @@ $reconcile_post$;
                         $"[FAIL CLOSED] Startup Verification Probe: Bảng '{table}' bắt buộc phải cấu hình WITH (fillfactor = 80) để giảm WAL/HOT-update bloat!");
                 }
             }
+
+            // 5. Kiểm tra 3 cột 3NF ảnh xác thực check-in trên bảng student_exam_tickets
+            var requiredTicketCheckInPhotoColumns = new[]
+            {
+                "check_in_photo_object_key",
+                "check_in_photo_sha256",
+                "check_in_photo_captured_at"
+            };
+            var ticketPhotoColsSql = string.Join(", ", requiredTicketCheckInPhotoColumns.Select(c => $"'{c}'"));
+            cmd.CommandText = $"""
+                SELECT column_name
+                FROM information_schema.columns
+                WHERE table_schema = 'public'
+                  AND table_name = 'student_exam_tickets'
+                  AND column_name IN ({ticketPhotoColsSql});
+                """;
+            var foundTicketPhotoColumns = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            using (var reader = await cmd.ExecuteReaderAsync(cancellationToken))
+            {
+                while (await reader.ReadAsync(cancellationToken))
+                {
+                    foundTicketPhotoColumns.Add(reader.GetString(0));
+                }
+            }
+
+            foreach (var col in requiredTicketCheckInPhotoColumns)
+            {
+                if (!foundTicketPhotoColumns.Contains(col))
+                {
+                    throw new InvalidOperationException(
+                        $"[FAIL CLOSED] Startup Verification Probe: Thiếu cột 3NF bắt buộc '{col}' trên bảng 'student_exam_tickets'!");
+                }
+            }
         }
         finally
         {
