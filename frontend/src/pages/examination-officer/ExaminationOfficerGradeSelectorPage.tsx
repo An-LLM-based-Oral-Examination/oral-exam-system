@@ -341,10 +341,11 @@ export function ExaminationOfficerGradeSelectorPage() {
   return (
     <div className={ds.page}>
       <PageBanner
+        compact
         icon={FileBarChart2}
         eyebrow="CÔNG BỐ ĐIỂM"
         title="Chọn ca thi để công bố điểm"
-        description="Kiểm tra kết quả hậu kiểm, khóa điểm chính thức và tải biên bản Excel hoặc PDF."
+        description="Kiểm tra hậu kiểm, khóa điểm chính thức và xuất biên bản."
       />
       <section className={ds.section}>
         <SectionHeader

@@ -875,6 +875,11 @@ export function placementPlan(
   options?: { emptyOnly?: boolean },
 ) {
   const emptyOnly = options?.emptyOnly ?? false
+  const aiIneligibleArchetypes = new Set([
+    'ORAL_REPRODUCTION',
+    'ORAL_CLOZE_READ_ALOUD',
+    'AI_ROLEPLAY',
+  ])
   const getCandidates = (
     item: { difficulty: QuestionDifficulty; question: PaperQuestionDraft },
     requireClo: boolean,
@@ -886,6 +891,7 @@ export function placementPlan(
     const matchingIndices = slots
       .map((slot, index) =>
         (!emptyOnly || !touched(slot.question)) &&
+        (!isAiDraft || !slot.archetypeCode || !aiIneligibleArchetypes.has(slot.archetypeCode)) &&
         slotMatchesQuestion(
           slot,
           item.difficulty,

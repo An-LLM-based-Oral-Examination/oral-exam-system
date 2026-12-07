@@ -188,6 +188,7 @@ export function ExaminationOfficerDashboardPage() {
   return (
     <div className={ds.page}>
       <PageBanner
+        compact
         icon={TicketCheck}
         eyebrow="CỔNG KHẢO THÍ"
         title={
@@ -196,7 +197,7 @@ export function ExaminationOfficerDashboardPage() {
             <span className="text-[#BDE8F5]">{user?.fullName ?? 'Cán bộ Khảo thí'}</span>
           </>
         }
-        description="Quản lý đợt thi, chia phòng thi, giám sát ca thi trực tiếp, công bố điểm và điều phối phúc khảo."
+        description="Quản lý đợt thi, chia phòng, giám sát trực tiếp, công bố điểm và phúc khảo."
         extras={
           <>
             <BannerFact icon={CalendarDays}>Điều phối ca thi</BannerFact>

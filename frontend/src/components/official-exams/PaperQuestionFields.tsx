@@ -131,11 +131,12 @@ export function PaperQuestionFields({
   const pinnedClo = slot.targetCloId ? clos.find((c) => c.id === slot.targetCloId) : undefined
   const requiredCloLabel = slot.targetCloCode ?? pinnedClo?.cloCode ?? null
   const cloOptions = pinnedClo ? [pinnedClo] : clos
-  const cloLocked =
-    readOnly || busy || Boolean(slot.targetCloId && pinnedClo && q.cloId === slot.targetCloId)
+  const cloFixed = readOnly || Boolean(slot.targetCloId && pinnedClo && q.cloId === slot.targetCloId)
+  const cloLocked = cloFixed || busy
   const pinnedBloom = slot.bloomLevel ?? null
   const availableBloomOptions = pinnedBloom ? [pinnedBloom] : bloomOptions
-  const bloomLocked = readOnly || busy || Boolean(pinnedBloom && q.bloomLevel === pinnedBloom)
+  const bloomFixed = readOnly || Boolean(pinnedBloom && q.bloomLevel === pinnedBloom)
+  const bloomLocked = bloomFixed || busy
   const clo = clos.find((c) => c.id === q.cloId)
   async function upload(file?: File) {
     if (!file || !canEditImage || busy || isUploadingRef.current) return
@@ -326,7 +327,7 @@ export function PaperQuestionFields({
               <div className="min-w-0">
                 <p className={fieldLabelClass(Boolean(errors.cloId))}>
                   Chuẩn đầu ra (CLO)
-                  {slot.targetCloId && requiredCloLabel ? ` · Bắt buộc ${requiredCloLabel}` : ''}
+                  {slot.targetCloId && requiredCloLabel ? ` · Khóa ${requiredCloLabel}` : ''}
                 </p>
                 <FilterDropMenu
                   label="CLO của câu hỏi"
@@ -343,40 +344,39 @@ export function PaperQuestionFields({
                   menuMinWidth={0}
                 />
                 <FieldError message={errors.cloId} />
-                {slot.targetCloId && pinnedClo && (
-                  <p className="mt-1.5 text-xs font-semibold text-[#1C4D8D]">
-                    Vị trí này được Khung đề khóa cố định theo {pinnedClo.cloCode}.
-                  </p>
-                )}
                 {clo && (
                   <p className="mt-1.5 text-xs text-[#1E3A5F]">
-                    Bloom mục tiêu của CLO:{' '}
-                    <span className="font-semibold text-[#1C4D8D]">{clo.bloomLevel}</span> · Thông
-                    tin tham khảo
+                    Bloom mục tiêu CLO:{' '}
+                    <span className="font-semibold text-[#1C4D8D]">{clo.bloomLevel}</span>
                   </p>
                 )}
               </div>
               <div className="min-w-0">
                 <p className={fieldLabelClass(Boolean(errors.bloomLevel))}>
                   Bloom của câu hỏi
-                  {pinnedBloom ? ` · Bắt buộc ${pinnedBloom}` : ''}
                 </p>
-                <FilterDropMenu
-                  invalid={Boolean(errors.bloomLevel)}
-                  label="Bloom câu hỏi"
-                  value={q.bloomLevel}
-                  options={availableBloomOptions.map((value) => ({ value, label: value }))}
-                  onChange={(value) => update({ bloomLevel: value as BloomLevel })}
-                  disabled={bloomLocked}
-                  className="mt-1.5 w-full"
-                  menuMinWidth={0}
-                />
-                <FieldError message={errors.bloomLevel} />
-                {pinnedBloom && (
-                  <p className="mt-1.5 text-xs font-semibold text-[#1C4D8D]">
-                    Vị trí này được Khung đề khóa cố định bậc Bloom {pinnedBloom}.
-                  </p>
+                {bloomFixed ? (
+                  <div
+                    role="note"
+                    aria-label={`Bloom câu hỏi: ${q.bloomLevel || '—'} (cố định)`}
+                    className="mt-1.5 inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-[#CBD8E6] bg-[#F4F8FC] px-3.5 text-sm font-bold text-[#1C4D8D]"
+                  >
+                    <Lock className="size-3.5 shrink-0 text-[#4A6788]" aria-hidden="true" />
+                    <span>{q.bloomLevel || '—'}</span>
+                  </div>
+                ) : (
+                  <FilterDropMenu
+                    invalid={Boolean(errors.bloomLevel)}
+                    label="Bloom câu hỏi"
+                    value={q.bloomLevel}
+                    options={availableBloomOptions.map((value) => ({ value, label: value }))}
+                    onChange={(value) => update({ bloomLevel: value as BloomLevel })}
+                    disabled={bloomLocked}
+                    className="mt-1.5 w-full"
+                    menuMinWidth={0}
+                  />
                 )}
+                <FieldError message={errors.bloomLevel} />
               </div>
             </div>
             <section

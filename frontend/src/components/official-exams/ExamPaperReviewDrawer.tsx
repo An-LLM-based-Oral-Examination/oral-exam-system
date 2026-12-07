@@ -10,7 +10,7 @@ import {
   LoaderCircle,
   X,
 } from 'lucide-react'
-import { SideDrawer, FormDialog } from '@/design/overlays'
+import { FormDialog } from '@/design/overlays'
 import { ds } from '@/design/system'
 import { cn } from '@/lib/utils'
 import { QuestionDetailContent } from '@/components/question/QuestionDetailContent'
@@ -222,9 +222,12 @@ export function ExamPaperReviewDrawer({
   }
   return (
     <DialogScope name={paper.setCode}>
-      <SideDrawer
+      <FormDialog
+        spacing="custom"
+        align="center"
+        size="3xl"
+        maxHeight="max-h-[min(92dvh,880px)]"
         label={reviewer ? 'Xem và duyệt bộ đề' : 'Xem bộ đề'}
-        size="2xl"
         busy={busy}
         onClose={close}
         bodyClassName="bg-white p-0 sm:p-0"
@@ -534,7 +537,7 @@ export function ExamPaperReviewDrawer({
               ))}
           </details>
         </div>
-      </SideDrawer>
+      </FormDialog>
       {promotion && (
         <PaperBankPromotionDialog
           paperId={paper.id}

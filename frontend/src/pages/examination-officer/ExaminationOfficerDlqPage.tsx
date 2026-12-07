@@ -10,7 +10,7 @@ import {
 } from 'lucide-react'
 import { deadLetterQueueService } from '@/services/deadLetterQueue.service'
 import type { DeadLetterQueueTask } from '@/types/deadLetterQueue.types'
-import { PageBanner } from '@/design/ui'
+import { BannerFact, PageBanner } from '@/design/ui'
 import { DialogFooter, FormDialog } from '@/design/overlays'
 import { ds } from '@/design/system'
 import { cn } from '@/lib/utils'
@@ -255,14 +255,15 @@ export function ExaminationOfficerDlqPage() {
   return (
     <div className={ds.page}>
       <PageBanner
+        compact
         icon={AlertTriangle}
         eyebrow="CỔNG KHẢO THÍ"
         title="Bài chấm cần xử lý"
-        description="Theo dõi, gửi chấm lại và xác nhận xử lý các bài thi chính thức gặp gián đoạn trong quá trình chấm tự động."
+        description="Chấm lại hoặc xác nhận các bài thi chính thức gặp lỗi chấm tự động."
         extras={
-          <span className={ds.bannerChip}>
-            <ShieldCheck className="size-4" /> Bảo toàn dữ liệu bài thi
-          </span>
+          <BannerFact icon={ShieldCheck} tone="green">
+            Bảo toàn dữ liệu bài thi
+          </BannerFact>
         }
       />
 

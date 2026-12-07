@@ -1495,9 +1495,11 @@ describe('Soạn bộ đề với các tab cố định', () => {
     expect(screen.queryByText(/Phần 1:\s*Phần 1/)).toBeNull()
     expect(screen.getAllByText('Phần 1: Lý thuyết cốt lõi').length).toBeGreaterThanOrEqual(2)
 
-    // Slot 1 pins Analyze -> shows chip and locks Bloom dropdown
+    // Slot 1 pins Analyze -> shows chip and renders static locked Bloom pill (no dropdown button, no 2-line helper)
     expect(screen.getByText('Bloom bắt buộc: Analyze')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Bloom câu hỏi' })).toBeDisabled()
+    expect(screen.queryByRole('button', { name: 'Bloom câu hỏi' })).toBeNull()
+    expect(screen.getByLabelText('Bloom câu hỏi: Analyze (cố định)')).toBeInTheDocument()
+    expect(screen.queryByText(/Vị trí này được Khung đề khóa cố định bậc Bloom/)).toBeNull()
 
     // Open PaperBankDialog on Slot 1: Analyze is selectable; switch filter to all -> Remember is disabled due to Bloom mismatch
     fireEvent.click(screen.getByRole('button', { name: 'Ngân hàng câu hỏi' }))
@@ -1572,5 +1574,178 @@ describe('Soạn bộ đề với các tab cố định', () => {
         }),
       ),
     )
+  })
+
+  it('shows incomplete amber chip on partial draft rows and lets lecturer pick exact subset when ready drafts exceed setCount', async () => {
+    const refresh = vi.fn()
+    vi.mocked(useExamPreparationDetail).mockReturnValue({
+      data: {
+        preparation,
+        session: { id: 'session', status: 'scheduled' },
+        course: { id: 'course', name: 'Môn học' },
+        papers: [
+          paper('one'),
+          paper('two'),
+          paper('three'),
+          paper('partial', [item('partial')]),
+        ],
+        clos,
+      } as NonNullable<ReturnType<typeof useExamPreparationDetail>['data']>,
+      loading: false,
+      error: undefined,
+      refresh,
+      updatePaper: vi.fn(),
+    })
+    vi.mocked(service.submitAssignment).mockResolvedValue({ submittedCount: 2 })
+
+    render(
+      <MemoryRouter initialEntries={['/session/assignment']}>
+        <Routes>
+          <Route path="/:sessionId/:assignmentId" element={<ExamAuthoringDetailPage />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    // Partial draft (1/2 questions) displays concise amber chip right on the row
+    expect(screen.getByText('Thiếu 1/2 câu')).toBeInTheDocument()
+
+    // With 3 ready drafts and setCount = 2, "Gửi duyệt (2)" pre-selects only the needed 2 drafts
+    const submitBtn = screen.getByRole('button', { name: 'Gửi duyệt (2)' })
+    await waitFor(() => expect(submitBtn).toBeEnabled())
+    fireEvent.click(submitBtn)
+    const submitDialog = await screen.findByRole('dialog', { name: 'Gửi bộ đề duyệt' })
+    const cbOne = within(submitDialog).getByRole('checkbox', { name: /DE-one/ })
+    const cbTwo = within(submitDialog).getByRole('checkbox', { name: /DE-two/ })
+    const cbThree = within(submitDialog).getByRole('checkbox', { name: /DE-three/ })
+    expect(cbOne).toBeChecked()
+    expect(cbTwo).toBeChecked()
+    expect(cbThree).not.toBeChecked()
+
+    // Swap DE-one for DE-three so lecturer chooses exact 2 drafts to submit
+    fireEvent.click(cbOne)
+    fireEvent.click(cbThree)
+    fireEvent.click(within(submitDialog).getByRole('button', { name: 'Xác nhận gửi' }))
+
+    await waitFor(() =>
+      expect(service.submitAssignment).toHaveBeenCalledWith('assignment', ['two', 'three']),
+    )
+    await waitFor(() => expect(refresh).toHaveBeenCalled())
+  })
+
+  it('renders lecturer blueprint preview in 2 columns and omits voice-only badges on TEXT_WRITING slots', async () => {
+    vi.mocked(officialBlueprintService.getVersion).mockResolvedValue({
+      id: 'blueprint',
+      courseId: 'course',
+      courseCode: 'SWD392',
+      name: 'Khung đề chuẩn SE — 2 Phần · 4 Câu',
+      structureKind: 'OFFICIAL',
+      version: 2,
+      parentStructureId: null,
+      totalQuestions: 4,
+      easyCount: 1,
+      mediumCount: 2,
+      hardCount: 1,
+      durationMinutes: 20,
+      requiredSetCount: 4,
+      isActive: true,
+      isReferenced: false,
+      createdBy: 'tbm-1',
+      createdAt: '2026-12-07T00:00:00Z',
+      sections: [
+        {
+          id: 'sec-1',
+          orderIndex: 1,
+          title: 'Lý thuyết nền tảng',
+          description: null,
+          durationMinutes: 8,
+          hasStrictSlotTimers: false,
+          allowSlotCarryOver: false,
+          slots: [
+            {
+              id: 'sl-1',
+              sectionId: 'sec-1',
+              slotOrderInSection: 1,
+              globalOrderIndex: 1,
+              questionTypeId: 'qt-oral',
+              questionTypeName: 'Lý thuyết kiến trúc',
+              archetypeCode: 'ORAL_STANDARD',
+              gradingMode: 'TRANSCRIPT_RUBRIC',
+              cloId: null,
+              cloCode: null,
+              difficulty: 'easy',
+              bloomLevel: 'Understand',
+              maxPoints: 2,
+              inputMode: 'VoiceWithTranscriptEdit',
+              transcriptBufferSeconds: 60,
+              hasFollowUp: false,
+              maxFollowUpQuestions: 0,
+            },
+          ],
+        },
+        {
+          id: 'sec-2',
+          orderIndex: 2,
+          title: 'Tình huống & Tự luận',
+          description: null,
+          durationMinutes: 12,
+          hasStrictSlotTimers: false,
+          allowSlotCarryOver: false,
+          slots: [
+            {
+              id: 'sl-4',
+              sectionId: 'sec-2',
+              slotOrderInSection: 1,
+              globalOrderIndex: 4,
+              questionTypeId: 'qt-writing',
+              questionTypeName: 'Đề xuất giải pháp (Tự luận)',
+              archetypeCode: 'TEXT_WRITING',
+              gradingMode: 'TEXT_RUBRIC',
+              cloId: null,
+              cloCode: null,
+              difficulty: 'medium',
+              bloomLevel: 'Evaluate',
+              maxPoints: 3,
+              inputMode: 'VoiceOnly',
+              transcriptBufferSeconds: null,
+              hasFollowUp: true,
+              maxFollowUpQuestions: 2,
+            },
+          ],
+        },
+      ],
+    })
+    const detailData = {
+      preparation,
+      session: { id: 'session', status: 'scheduled' },
+      course: { id: 'course', name: 'Software Architecture and Design' },
+      papers: [] as ExamPaper[],
+      clos,
+    }
+    vi.mocked(useExamPreparationDetail).mockReturnValue({
+      data: detailData as NonNullable<ReturnType<typeof useExamPreparationDetail>['data']>,
+      loading: false,
+      error: undefined,
+      refresh: vi.fn(),
+      updatePaper: vi.fn(),
+    })
+
+    render(
+      <MemoryRouter initialEntries={['/session/assignment']}>
+        <Routes>
+          <Route path="/:sessionId/:assignmentId" element={<ExamAuthoringDetailPage />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Xem cấu trúc' }))
+    const dialog = await screen.findByRole('dialog', {
+      name: /Khung đề v2: Khung đề chuẩn SE — 2 Phần · 4 Câu/,
+    })
+    expect(dialog.className).toContain('max-w-5xl')
+    expect(within(dialog).getByText(/Câu 1:/)).toBeInTheDocument()
+    expect(within(dialog).getByText(/Câu 4:/)).toBeInTheDocument()
+    expect(within(dialog).getByText('Sửa nhận diện 60s')).toBeInTheDocument()
+    expect(within(dialog).queryByText('Chỉ ghi âm')).not.toBeInTheDocument()
+    expect(within(dialog).queryByText(/Hỏi phụ tối đa/i)).not.toBeInTheDocument()
   })
 })

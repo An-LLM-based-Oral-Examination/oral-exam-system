@@ -49,6 +49,7 @@ import {
   formatEoDate,
   formatPreparationStatusLabel,
   getSessionStatusMeta,
+  resolveDefaultExamDate,
 } from '@/components/examination-officer/eoFormatters'
 import {
   createInitialShiftForm,
@@ -733,12 +734,10 @@ export function ExaminationOfficerExamManagementPage() {
     if (!selectedSemester || !selectedCourse) {
       throw new Error('Vui lòng chọn học kỳ và môn thi trước khi gửi yêu cầu chuẩn bị đề.')
     }
-    if (!selectedAttemptSession || selectedAttemptActiveShiftCount <= 0) {
-      throw new Error(
-        'Hãy tạo ít nhất 1 ca thi trước, sau đó gửi yêu cầu chuẩn bị đề tại Bước 3 của trang Chi tiết kỳ thi.',
-      )
-    }
-    const session = selectedAttemptSession
+    const refStart =
+      shiftForm.shifts[0]?.startTime ||
+      resolveDefaultExamDate(input.deadline, selectedSemester, 2)
+    const session = selectedAttemptSession ?? (await resolveSession(refStart))
     const created = await examPreparationService.request(session.id, input)
     let refreshedFromServer = false
     if (typeof examPreparationService.list === 'function') {
@@ -1105,9 +1104,22 @@ export function ExaminationOfficerExamManagementPage() {
         candidatePreview?.canCommit &&
         typeof officialExamService.autoAllocateStudents === 'function'
       ) {
+        const maxPlannedRoomSeats = validatedShifts.reduce(
+          (maxVal, shiftItem) =>
+            shiftItem.rooms.reduce((roomMax, room) => Math.max(roomMax, room.maxSeats), maxVal),
+          0,
+        )
+        const requiredSetsForAutoAllocate = Math.max(
+          1,
+          Math.min(50, maxPlannedRoomSeats || DEFAULT_SHIFT_CAPACITY),
+        )
+        const effectiveAssignSets =
+          shiftForm.assignHandedOverExamSets &&
+          (!selectedEligibleCourse ||
+            selectedEligibleCourse.handedOverExamSetCount >= requiredSetsForAutoAllocate)
         const allocation = await officialExamService.autoAllocateStudents(session.id, {
           shiftIds: createdShiftIds.length > 0 ? createdShiftIds : null,
-          assignHandedOverExamSets: shiftForm.assignHandedOverExamSets,
+          assignHandedOverExamSets: effectiveAssignSets,
           dryRun: false,
         })
         allocatedCount = allocation.newlyAllocatedCount

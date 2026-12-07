@@ -1351,7 +1351,7 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
                     compact
                     icon={CalendarDays}
                     title="Chưa có ca thi / phòng thi nào"
-                    description="Nhấn “+ Tạo Ca / Phòng” để tạo ít nhất 1 ca thi trước khi chuyển sang Bước 3 gửi yêu cầu chuẩn bị bộ đề."
+                    description="Nhấn “+ Tạo Ca / Phòng” để xếp lịch phòng thi. Bạn cũng có thể sang Bước 3 đặt đề sớm cho Trưởng Bộ môn trước khi xếp ca."
                   />
                 </div>
               ) : null}
@@ -1365,7 +1365,7 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
               icon={TicketCheck}
               title="Bước 3 · Yêu cầu & Nhận bàn giao Bộ đề"
               badge={`${handedOverCount} bộ đề bàn giao · Gợi ý ${suggestedRequiredSetCount} bộ`}
-              hint="Gửi yêu cầu chuẩn bị đề đến Trưởng Bộ môn sau khi đã tạo ca thi (Bước 2) và theo dõi bộ đề được bàn giao."
+              hint="Gửi yêu cầu chuẩn bị đề đến Trưởng Bộ môn (có thể đặt sớm trước khi xếp ca thi) và theo dõi bộ đề được bàn giao."
               action={
                 <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
                   {session &&
@@ -1374,12 +1374,6 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
                   !preparationLoadError ? (
                     <button
                       type="button"
-                      disabled={activeShifts.length === 0}
-                      title={
-                        activeShifts.length === 0
-                          ? 'Cần tạo ít nhất 1 ca thi ở Bước 2 trước khi gửi yêu cầu chuẩn bị đề.'
-                          : undefined
-                      }
                       onClick={() => setShowRequestPrepModal(true)}
                       className={cn(ds.primaryButton, 'whitespace-nowrap')}
                     >
@@ -1415,20 +1409,20 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
             ) : null}
             {activeShifts.length === 0 ? (
               <div
-                role="alert"
-                className="mx-5 mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#efd092] bg-[#fff8eb] px-4 py-3 text-xs font-semibold text-[#855209]"
+                role="status"
+                className="mx-5 mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#bcd6ef] bg-[#F4FBFD] px-4 py-3 text-xs font-semibold text-[#1E3A5F]"
               >
                 <span className="inline-flex items-center gap-2">
-                  <AlertTriangle className="size-4 shrink-0" aria-hidden="true" />
-                  Đợt thi chưa có ca thi hoạt động nào. Theo quy định Bước 2 → Bước 3, bạn cần tạo
-                  ít nhất 1 ca thi trước khi gửi yêu cầu chuẩn bị đề cho Trưởng Bộ môn.
+                  <AlertTriangle className="size-4 shrink-0 text-[#1C4D8D]" aria-hidden="true" />
+                  Đợt thi chưa có ca thi hoạt động nào. Bạn vẫn có thể gửi yêu cầu chuẩn bị đề sớm
+                  cho Trưởng Bộ môn và tạo ca thi sau ở Bước 2 trước khi phân bổ thí sinh.
                 </span>
                 <button
                   type="button"
                   onClick={() => setActiveStep(2)}
                   className={cn(ds.outlineButton, 'h-8 px-3 text-xs')}
                 >
-                  Về Bước 2 · Tạo Ca
+                  Sang Bước 2 · Tạo Ca
                 </button>
               </div>
             ) : (
@@ -1511,9 +1505,7 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
                     description={
                       preparation
                         ? 'Yêu cầu đã được gửi và thông báo cho Trưởng Bộ môn. Bộ đề sẽ xuất hiện ngay sau khi Trưởng Bộ môn chọn bàn giao từ kho.'
-                        : activeShifts.length === 0
-                          ? 'Hãy tạo ít nhất 1 ca thi ở Bước 2 trước khi gửi yêu cầu chuẩn bị đề tới Trưởng Bộ môn.'
-                          : 'Nhấn “Yêu cầu chuẩn bị đề” để gửi yêu cầu tới Trưởng Bộ môn.'
+                        : 'Nhấn “Yêu cầu chuẩn bị đề” để gửi yêu cầu tới Trưởng Bộ môn.'
                     }
                   />
                 </div>

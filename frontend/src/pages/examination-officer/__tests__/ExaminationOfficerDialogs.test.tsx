@@ -617,7 +617,7 @@ describe('EO Design-System Dialogs (zero window.confirm / window.prompt)', () =>
     expect(await screen.findByLabelText(/Số bộ đề cần chuẩn bị/)).toHaveValue(10)
     thirdRender.unmount()
 
-    // Strict Gate Q7: when there are 0 active shifts, the Step 3 request button stays disabled
+    // Early preparation request: even with 0 active shifts, Step 3 request button stays enabled and defaults cleanly
     vi.mocked(officialExamService.getShifts).mockResolvedValueOnce([])
     vi.mocked(officialExamService.getEnrollmentEstimate).mockResolvedValueOnce(null as never)
     render(
@@ -630,13 +630,14 @@ describe('EO Design-System Dialogs (zero window.confirm / window.prompt)', () =>
         </Routes>
       </MemoryRouter>,
     )
-    const disabledRequestBtn = await screen.findByRole(
+    const earlyRequestBtn = await screen.findByRole(
       'button',
       { name: /Yêu cầu chuẩn bị đề/i },
       { timeout: 3000 },
     )
-    expect(disabledRequestBtn).toBeDisabled()
-    expect(disabledRequestBtn).toHaveAttribute('title', expect.stringMatching(/Tạo ít nhất 1 ca thi/i))
+    expect(earlyRequestBtn).toBeEnabled()
+    fireEvent.click(earlyRequestBtn)
+    expect(await screen.findByLabelText(/Số bộ đề cần chuẩn bị/)).toHaveValue(24)
   })
 
   it('allows clearing and typing multi-digit roomCountInput in BatchShiftCreatorModal and normalizes [1..50] on blur', async () => {
@@ -1287,7 +1288,7 @@ describe('EO Design-System Dialogs (zero window.confirm / window.prompt)', () =>
     expect(screen.queryByText(/Cảnh báo lệch thời lượng ca thi/i)).not.toBeInTheDocument()
     expect(screen.queryByText(/Ngắn hơn Khung/i)).not.toBeInTheDocument()
 
-    // Step 3 enforces Strict Gate Q7 (treats 0 active shifts as missing shifts & disables request CTA)
+    // Step 3 allows early preparation request even when all existing shifts are cancelled (0 active shifts)
     fireEvent.click(screen.getByRole('tab', { name: /Yêu cầu & Nhận đề/i }))
     expect(
       await screen.findByText(/Đợt thi chưa có ca thi hoạt động nào/i),
@@ -1295,10 +1296,10 @@ describe('EO Design-System Dialogs (zero window.confirm / window.prompt)', () =>
     expect(screen.queryByText(/Số ca đang mở:/i)).not.toBeInTheDocument()
 
     const requestBtn = screen.getByRole('button', { name: /Yêu cầu chuẩn bị đề/i })
-    expect(requestBtn).toBeDisabled()
-    expect(requestBtn).toHaveAttribute('title', expect.stringMatching(/Tạo ít nhất 1 ca thi/i))
+    expect(requestBtn).toBeEnabled()
     fireEvent.click(requestBtn)
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(await screen.findByRole('dialog')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /^Hủy$/i }))
 
     // Step 4 keeps auto-allocate disabled because activeShifts.length === 0
     fireEvent.click(screen.getByRole('tab', { name: /Phân bổ & Phát đề/i }))

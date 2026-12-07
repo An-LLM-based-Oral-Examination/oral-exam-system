@@ -258,7 +258,6 @@ function CreateShiftWizardContent({
   selectedEligibleCourse,
   selectedCourseSessions,
   existingShifts = [],
-  existingAttemptActiveShiftCount,
   existingPreparation = null,
   proctorOptions,
   examinerOptions,
@@ -953,22 +952,23 @@ function CreateShiftWizardContent({
   const hasInsufficientExamSets =
     Boolean(selectedCourse && selectedEligibleCourse) && handedOverSetCount < requiredSetsNeeded
 
-  const matchingAttemptSession = selectedCourseSessions.find(
-    (session) =>
-      session.status.trim().toLowerCase() === 'scheduled' &&
-      (session.examAttemptType ?? 'FE') === shiftForm.examAttemptType,
+  const sameAttemptSessions = selectedCourseSessions.filter(
+    (session) => (session.examAttemptType ?? 'FE') === shiftForm.examAttemptType,
   )
-  const effectiveActiveShiftCount =
-    typeof existingAttemptActiveShiftCount === 'number'
-      ? existingAttemptActiveShiftCount
-      : typeof matchingAttemptSession?.activeShiftCount === 'number'
-        ? matchingAttemptSession.activeShiftCount
-        : 0
+  const matchingAttemptSession =
+    sameAttemptSessions.find((session) => (session.status ?? '').trim().toLowerCase() === 'scheduled') ??
+    sameAttemptSessions[0]
+  const isMatchingAttemptNonScheduled = Boolean(
+    matchingAttemptSession &&
+      (matchingAttemptSession.status ?? '').trim().toLowerCase() !== 'scheduled',
+  )
   const canRequestInlinePreparation = Boolean(
-    matchingAttemptSession && effectiveActiveShiftCount > 0,
+    selectedSemester && selectedCourse && !isMatchingAttemptNonScheduled,
   )
   const q7GateGuidance =
-    'Hãy tạo ít nhất 1 ca thi trước, sau đó gửi yêu cầu chuẩn bị đề tại Bước 3 của trang Chi tiết kỳ thi.'
+    isMatchingAttemptNonScheduled
+      ? 'Đợt thi hiện tại không còn ở trạng thái đã lên lịch để gửi yêu cầu chuẩn bị đề.'
+      : 'Vui lòng chọn học kỳ và môn thi trước khi gửi yêu cầu chuẩn bị đề.'
 
   const openInlinePrepDialog = () => {
     if (!canRequestInlinePreparation) return
@@ -1020,10 +1020,7 @@ function CreateShiftWizardContent({
       })
       setInlinePrepOpen(false)
     } catch (requestFailure) {
-      const detail = preparationError(requestFailure)
-      setInlinePrepError(
-        /SHIFTS_REQUIRED_BEFORE_PREPARATION/i.test(detail) ? q7GateGuidance : detail,
-      )
+      setInlinePrepError(preparationError(requestFailure))
     } finally {
       inlinePrepPendingRef.current = false
       setInlinePrepBusy(false)
@@ -2299,7 +2296,13 @@ function CreateShiftWizardContent({
                   <dt className="font-bold text-[#1E3A5F]">Danh sách thí sinh</dt>
                   <dd className="mt-0.5 font-bold text-[#146c54]">
                     {candidateFile && candidatePreview?.canCommit
-                      ? `${candidatePreview.validCount} SV (${candidateFile.name}) · Tự chia phòng ngẫu nhiên${shiftForm.assignHandedOverExamSets ? ' & phát bộ đề đã bàn giao' : ''}`
+                      ? `${candidatePreview.validCount} SV (${candidateFile.name}) · Tự chia phòng ngẫu nhiên${
+                          hasInsufficientExamSets
+                            ? ' (phát đề sau khi TBM bàn giao)'
+                            : shiftForm.assignHandedOverExamSets
+                              ? ' & phát bộ đề đã bàn giao'
+                              : ''
+                        }`
                       : 'Không đính kèm tệp (mở phòng trống)'}
                   </dd>
                 </div>
@@ -2343,7 +2346,7 @@ function CreateShiftWizardContent({
                 )
               ) : null}
 
-              {candidateFile && candidatePreview?.canCommit ? (
+              {candidateFile && candidatePreview?.canCommit && !hasInsufficientExamSets ? (
                 <label className="mt-3 flex cursor-pointer items-center gap-2.5 rounded-xl border border-[#7290B0] bg-white px-3.5 py-2.5 text-xs font-bold text-[#0F2854]">
                   <input
                     type="checkbox"

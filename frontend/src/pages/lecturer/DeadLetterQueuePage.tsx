@@ -288,11 +288,12 @@ export function DeadLetterQueuePage() {
         />
       ) : (
         <PageBanner
+          compact
           variant="default"
           icon={ClipboardList}
           eyebrow="Cổng Khảo thí · Thi chính thức"
           title="Bài chấm cần xử lý lại"
-          description="Theo dõi, chấm lại và xác nhận xử lý các bài nộp gặp sự cố chấm điểm trong kỳ thi chính thức."
+          description="Chấm lại hoặc xác nhận xử lý các bài thi chính thức gặp sự cố chấm điểm."
           extras={
             <>
               <BannerFact icon={RotateCcw} tone="green" surface="banner">

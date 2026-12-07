@@ -317,11 +317,13 @@ export function OfficialBlueprintEditorPanel({
   const [percentDrafts, setPercentDrafts] = useState<Record<string, string>>({})
   const [validationError, setValidationError] = useState('')
   const [validationIssue, setValidationIssue] = useState<BlueprintValidationIssue | null>(null)
-  const [collapsedSectionIds, setCollapsedSectionIds] = useState<Record<string, boolean>>({})
+  const [activeSectionId, setActiveSectionId] = useState('')
+  const [showAllSections, setShowAllSections] = useState(false)
   const [saveNotice, setSaveNotice] = useState('')
   const [saving, setSaving] = useState(false)
   const savePendingRef = useRef(false)
   const sectionNodeRefs = useRef<Record<string, HTMLDivElement | null>>({})
+  const focusTimerRef = useRef<number | null>(null)
 
   const [historyOpen, setHistoryOpen] = useState(false)
   const [previewVersion, setPreviewVersion] = useState<OfficialBlueprintDto | null>(null)
@@ -370,31 +372,36 @@ export function OfficialBlueprintEditorPanel({
         setActiveBlueprint(bpRes.hasBlueprint ? bpRes.blueprint : null)
         setPercentDrafts({})
         setHasEditedPoints(false)
-        setCollapsedSectionIds({})
         setValidationError('')
         setValidationIssue(null)
 
         if (bpRes.hasBlueprint && bpRes.blueprint) {
           const qtLookup = new Map(qtList.map((item) => [item.id, item]))
+          const mappedSections = mapBlueprintToSections(bpRes.blueprint, qtLookup)
           setName(bpRes.blueprint.name)
           setRequiredSetCount(String(bpRes.blueprint.requiredSetCount || 10))
-          setSections(mapBlueprintToSections(bpRes.blueprint, qtLookup))
+          setSections(mappedSections)
+          setActiveSectionId((prev) =>
+            mappedSections.some((sec) => sec.localId === prev)
+              ? prev
+              : (mappedSections[0]?.localId ?? ''),
+          )
         } else {
           const defaultQt = activeQts[0]?.id ?? ''
           const defaultArch = normalizeQuestionArchetype(activeQts[0]?.archetypeCode)
+          const initialSec: EditableSection = {
+            localId: makeId('sec'),
+            title: 'Lý thuyết nền tảng',
+            description: '',
+            durationMinutes: '10',
+            hasStrictSlotTimers: false,
+            allowSlotCarryOver: false,
+            slots: [{ ...createEmptySlot(defaultQt, 10, defaultArch) }],
+          }
           setName(`Khung đề thi vấn đáp chính thức ${courseCode}`)
           setRequiredSetCount('10')
-          setSections([
-            {
-              localId: makeId('sec'),
-              title: 'Lý thuyết nền tảng',
-              description: '',
-              durationMinutes: '10',
-              hasStrictSlotTimers: false,
-              allowSlotCarryOver: false,
-              slots: [{ ...createEmptySlot(defaultQt, 10, defaultArch) }],
-            },
-          ])
+          setSections([initialSec])
+          setActiveSectionId(initialSec.localId)
         }
       } catch (err) {
         if (isMountedRef.current && !controller.signal.aborted && epoch === loadEpochRef.current) {
@@ -554,13 +561,25 @@ export function OfficialBlueprintEditorPanel({
     setValidationIssue(null)
   }
 
+  useEffect(
+    () => () => {
+      if (focusTimerRef.current !== null) {
+        window.clearTimeout(focusTimerRef.current)
+        focusTimerRef.current = null
+      }
+    },
+    [],
+  )
+
   function focusIssueTarget(issue: BlueprintValidationIssue) {
     if (issue.sectionId) {
-      setCollapsedSectionIds((prev) =>
-        prev[issue.sectionId!] ? { ...prev, [issue.sectionId!]: false } : prev,
-      )
+      setActiveSectionId(issue.sectionId)
     }
-    window.setTimeout(() => {
+    if (focusTimerRef.current !== null) {
+      window.clearTimeout(focusTimerRef.current)
+    }
+    focusTimerRef.current = window.setTimeout(() => {
+      focusTimerRef.current = null
       const targetEl =
         (issue.fieldId ? document.getElementById(issue.fieldId) : null) ??
         (issue.sectionId ? sectionNodeRefs.current[issue.sectionId] : null)
@@ -587,30 +606,34 @@ export function OfficialBlueprintEditorPanel({
     focusIssueTarget(normalizedIssue)
   }
 
-  function toggleSectionExpanded(secId: string) {
-    setCollapsedSectionIds((prev) => ({ ...prev, [secId]: !prev[secId] }))
+  const resolvedActiveSectionId = sections.some((s) => s.localId === activeSectionId)
+    ? activeSectionId
+    : (sections[0]?.localId ?? '')
+
+  function selectSection(secId: string) {
+    setActiveSectionId(secId)
+    if (showAllSections) {
+      window.setTimeout(() => {
+        const el = sectionNodeRefs.current[secId]
+        if (el && typeof el.scrollIntoView === 'function') {
+          el.scrollIntoView({ behavior: 'smooth', block: 'start' })
+        }
+      }, 30)
+    }
   }
 
-  function setAllSectionsCollapsed(collapsed: boolean) {
-    if (!collapsed) {
-      setCollapsedSectionIds({})
-      return
-    }
-    const next: Record<string, boolean> = {}
-    for (const sec of sections) {
-      next[sec.localId] = true
-    }
-    setCollapsedSectionIds(next)
-  }
-
-  function jumpToSection(secId: string) {
-    setCollapsedSectionIds((prev) => (prev[secId] ? { ...prev, [secId]: false } : prev))
-    window.setTimeout(() => {
-      const el = sectionNodeRefs.current[secId]
-      if (el && typeof el.scrollIntoView === 'function') {
-        el.scrollIntoView({ behavior: 'smooth', block: 'start' })
-      }
-    }, 30)
+  function moveSection(secId: string, direction: -1 | 1) {
+    clearValidation()
+    setSaveNotice('')
+    setSections((current) => {
+      const idx = current.findIndex((sec) => sec.localId === secId)
+      const target = idx + direction
+      if (idx < 0 || target < 0 || target >= current.length) return current
+      const next = [...current]
+      const [moved] = next.splice(idx, 1)
+      next.splice(target, 0, moved)
+      return pruneInvalidContextSources(next)
+    })
   }
 
   function rebalanceNewDraftPoints(nextSections: EditableSection[]): EditableSection[] {
@@ -656,25 +679,22 @@ export function OfficialBlueprintEditorPanel({
       if (currentSlots >= 20) return current
       return rebalanceNewDraftPoints([...current, created])
     })
-    setCollapsedSectionIds((prev) => ({ ...prev, [created.localId]: false }))
-    window.setTimeout(() => {
-      const el = sectionNodeRefs.current[created.localId]
-      if (el && typeof el.scrollIntoView === 'function') {
-        el.scrollIntoView({ behavior: 'smooth', block: 'center' })
-      }
-    }, 50)
+    setActiveSectionId(created.localId)
   }
 
   function removeSection(secId: string) {
     clearValidation()
     setSaveNotice('')
-    setSections((current) =>
-      current.length <= 1
-        ? current
-        : rebalanceNewDraftPoints(
-            pruneInvalidContextSources(current.filter((sec) => sec.localId !== secId)),
-          ),
-    )
+    setSections((current) => {
+      if (current.length <= 1) return current
+      const idx = current.findIndex((sec) => sec.localId === secId)
+      const filtered = current.filter((sec) => sec.localId !== secId)
+      if (secId === resolvedActiveSectionId && filtered.length > 0) {
+        const fallback = filtered[Math.min(idx, filtered.length - 1)]
+        setActiveSectionId(fallback.localId)
+      }
+      return rebalanceNewDraftPoints(pruneInvalidContextSources(filtered))
+    })
   }
 
   function addSlot(secId: string) {
@@ -1253,7 +1273,6 @@ export function OfficialBlueprintEditorPanel({
         icon={Layers}
         title="Khung đề thi thật"
         badge={activeBlueprint ? `Phiên bản v${activeBlueprint.version}` : 'Chưa cấu hình'}
-        hint="Trưởng Bộ môn thiết kế các Phần thi và các vị trí câu hỏi (Slot) bên trong (loại câu, độ khó, CLO, điểm, thời lượng). Giảng viên chỉ chọn câu từ Ngân hàng hoặc soạn mới lắp đúng vào từng vị trí."
         action={
           <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
             <button
@@ -1294,8 +1313,8 @@ export function OfficialBlueprintEditorPanel({
 
       {historyOpen && (
         <div className="px-4 pt-4 sm:px-5">
-          <div className="rounded-2xl border border-[#9EB7D2] bg-white p-4">
-            <div className="mb-3 flex items-center justify-between gap-2">
+          <div className="rounded-2xl border border-[#9EB7D2] bg-white p-3.5">
+            <div className="mb-2.5 flex items-center justify-between gap-2">
               <h3 className="text-sm font-bold text-[#0F2854]">
                 Lịch sử phiên bản Khung đề ({versions.length})
               </h3>
@@ -1314,7 +1333,7 @@ export function OfficialBlueprintEditorPanel({
                 {versions.map((ver) => (
                   <div
                     key={ver.id}
-                    className="flex flex-wrap items-center justify-between gap-3 py-2.5 text-sm"
+                    className="flex flex-wrap items-center justify-between gap-3 py-2 text-sm"
                   >
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
@@ -1330,7 +1349,7 @@ export function OfficialBlueprintEditorPanel({
                       </div>
                       <p className="mt-0.5 text-xs text-[#1E3A5F]">
                         {ver.sectionCount} Phần · {ver.totalQuestions} câu · {ver.durationMinutes}{' '}
-                        phút · Tạo lúc {preparationDate(ver.createdAt)}
+                        phút · {preparationDate(ver.createdAt)}
                       </p>
                     </div>
                     <button
@@ -1358,7 +1377,7 @@ export function OfficialBlueprintEditorPanel({
           <EmptyState
             icon={Layers}
             title="Cần tạo Loại câu hỏi trước khi thiết lập Khung đề thi thật"
-            description={`Môn ${courseCode} chưa có Loại câu hỏi nào đang hoạt động. Mỗi vị trí trong Khung đề thi thật bắt buộc gắn 1 Loại câu hỏi.`}
+            description={`Môn ${courseCode} chưa có Loại câu hỏi đang hoạt động.`}
             action={
               onOpenQuestionTypesTab ? (
                 <button
@@ -1373,130 +1392,120 @@ export function OfficialBlueprintEditorPanel({
           />
         </div>
       ) : (
-        <form onSubmit={(e) => void handleSave(e)} className="space-y-5 p-4 sm:p-5" noValidate>
-          {activeBlueprint && (!activeBlueprint.sections || activeBlueprint.sections.length === 0) && (
-            <div className="flex items-start gap-2.5 rounded-xl border border-[#efd092] bg-[#fff8eb] px-4 py-3 text-sm text-[#855209]">
-              <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-              <p>
-                Khung đề cũ chưa có cấu trúc theo từng Phần — hãy cấu hình các Phần, trọng số điểm và
-                bấm <strong>Lưu Khung đề thi thật</strong> để nâng cấp.
-              </p>
+        <form onSubmit={(e) => void handleSave(e)} className="space-y-4 p-4 sm:p-5" noValidate>
+          {(activeBlueprint && (!activeBlueprint.sections || activeBlueprint.sections.length === 0)) && (
+            <div className="flex items-center gap-2 rounded-xl border border-[#efd092] bg-[#fff8eb] px-3.5 py-2 text-xs font-medium text-[#855209]">
+              <AlertTriangle className="size-4 shrink-0" aria-hidden="true" />
+              <span>
+                Khung đề cũ chưa có cấu trúc theo từng Phần — cấu hình Phần & bấm{' '}
+                <strong>Lưu Khung đề thi thật</strong> để nâng cấp.
+              </span>
             </div>
           )}
 
           {activeBlueprint?.isReferenced && (
-            <div className="flex items-start gap-2.5 rounded-xl border border-[#efd092] bg-[#fff8eb] px-4 py-3 text-sm text-[#855209]">
-              <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-              <p>
-                Phiên bản hiện tại <strong>v{activeBlueprint.version}</strong> đã được bộ đề hoặc kỳ
-                thi tham chiếu. Khi bạn lưu thay đổi, hệ thống sẽ tự động giữ nguyên{' '}
-                <strong>v{activeBlueprint.version}</strong> và nâng cấp lên{' '}
-                <strong>v{activeBlueprint.version + 1}</strong>.
-              </p>
+            <div className="flex items-center gap-2 rounded-xl border border-[#efd092] bg-[#fff8eb] px-3.5 py-2 text-xs font-medium text-[#855209]">
+              <AlertTriangle className="size-4 shrink-0" aria-hidden="true" />
+              <span>
+                <strong>v{activeBlueprint.version}</strong> đã được tham chiếu — lưu thay đổi sẽ
+                tự động tạo <strong>v{activeBlueprint.version + 1}</strong>.
+              </span>
             </div>
           )}
 
           {saveNotice && (
             <div
               role="status"
-              className="flex items-center gap-2 rounded-xl border border-[#a9dfc7] bg-[#eaf8f1] px-4 py-3 text-sm font-semibold text-[#14765e]"
+              className="flex items-center gap-2 rounded-xl border border-[#a9dfc7] bg-[#eaf8f1] px-3.5 py-2.5 text-xs font-semibold text-[#14765e]"
             >
               <CheckCircle2 className="size-4 shrink-0" aria-hidden="true" />
               {saveNotice}
             </div>
           )}
 
-          <div className="grid gap-4 rounded-2xl border border-[#CBD8E6] bg-[#F8FBFD] p-4 sm:grid-cols-[minmax(0,1fr)_200px]">
-            <p className="text-sm text-[#1E3A5F] sm:col-span-2">
-              Mỗi Phần thi có đồng hồ cứng riêng và có thể chứa <strong>1 hoặc nhiều vị trí câu hỏi (Slot)</strong>.
-              Tổng số câu hỏi toàn đề tối đa 20 câu và tổng trọng số bằng đúng <strong>10.00 điểm</strong>;
-              Giảng viên sẽ chọn câu từ Ngân hàng hoặc soạn mới lắp vào đúng các vị trí này.
-            </p>
-            <div className="min-w-0">
-              <label htmlFor="bp-name" className={fieldLabelClass()}>
-                Tên Khung đề thi thật <span className="text-[#c2415b]">*</span>
-              </label>
-              <input
-                id="bp-name"
-                type="text"
-                maxLength={200}
-                value={name}
-                onChange={(e) => {
-                  setName(e.target.value)
-                  clearValidation()
-                  setSaveNotice('')
-                }}
-                className={cn(
-                  ds.field,
-                  'mt-1.5',
-                  validationIssue?.fieldId === 'bp-name' && 'border-[#c2415b] ring-2 ring-[#f3bdc9]',
-                )}
-              />
+          {/* Sticky Compact Top Toolbar */}
+          <div className="sticky top-2 z-20 space-y-2.5 rounded-2xl border border-[#9EB7D2] bg-white/95 p-3.5 shadow-[0_6px_18px_rgba(15,40,84,0.08)] backdrop-blur-sm">
+            <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_160px_auto] md:items-end">
+              <div className="min-w-0">
+                <label htmlFor="bp-name" className={fieldLabelClass()}>
+                  Tên Khung đề thi thật <span className="text-[#c2415b]">*</span>
+                </label>
+                <input
+                  id="bp-name"
+                  type="text"
+                  maxLength={200}
+                  value={name}
+                  onChange={(e) => {
+                    setName(e.target.value)
+                    clearValidation()
+                    setSaveNotice('')
+                  }}
+                  className={cn(
+                    ds.field,
+                    'mt-1 h-9 text-sm',
+                    validationIssue?.fieldId === 'bp-name' &&
+                      'border-[#c2415b] ring-2 ring-[#f3bdc9]',
+                  )}
+                />
+              </div>
+              <div className="min-w-0">
+                <label htmlFor="bp-required-sets" className={fieldLabelClass()}>
+                  Số bộ đề mục tiêu (1–20)
+                </label>
+                <input
+                  id="bp-required-sets"
+                  type="number"
+                  min={1}
+                  max={20}
+                  value={requiredSetCount}
+                  onChange={(e) => {
+                    setRequiredSetCount(e.target.value)
+                    clearValidation()
+                    setSaveNotice('')
+                  }}
+                  className={cn(
+                    ds.field,
+                    'mt-1 h-9 text-sm tabular-nums',
+                    validationIssue?.fieldId === 'bp-required-sets' &&
+                      'border-[#c2415b] ring-2 ring-[#f3bdc9]',
+                  )}
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={saving}
+                className={cn(ds.primaryButton, 'h-9 whitespace-nowrap px-4')}
+              >
+                <Save className="size-4" aria-hidden="true" />
+                {saving ? 'Đang lưu…' : 'Lưu Khung đề thi thật'}
+              </button>
             </div>
-            <div className="min-w-0">
-              <label htmlFor="bp-required-sets" className={fieldLabelClass()}>
-                Số bộ đề mục tiêu (1–20)
-              </label>
-              <input
-                id="bp-required-sets"
-                type="number"
-                min={1}
-                max={20}
-                value={requiredSetCount}
-                onChange={(e) => {
-                  setRequiredSetCount(e.target.value)
-                  clearValidation()
-                  setSaveNotice('')
-                }}
-                className={cn(
-                  ds.field,
-                  'mt-1.5 tabular-nums',
-                  validationIssue?.fieldId === 'bp-required-sets' && 'border-[#c2415b] ring-2 ring-[#f3bdc9]',
-                )}
-              />
-            </div>
-            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#DDE8F2] pt-3 sm:col-span-2">
+
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#E2ECF5] pt-2.5">
               <div className="flex flex-wrap items-center gap-2">
                 <div
                   className={cn(
-                    'inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-bold tabular-nums',
+                    'inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-bold tabular-nums',
                     summary.isPointsExact
                       ? 'border-[#a9dfc7] bg-[#eaf8f1] text-[#14765e]'
-                      : 'border-[#c2415b] bg-[#fff1f3] text-[#9f1239] ring-1 ring-[#f3bdc9]',
+                      : 'border-[#c2415b] bg-[#fff1f3] text-[#9f1239]',
                   )}
                 >
-                  {hasPointsMismatch && <AlertCircle className="size-3.5 shrink-0" aria-hidden="true" />}
+                  {hasPointsMismatch && (
+                    <AlertCircle className="size-3.5 shrink-0" aria-hidden="true" />
+                  )}
                   {showPercent
                     ? `Tổng tỷ trọng: ${(summary.totalPoints * 10).toFixed(1)}% / 100.0%`
                     : `Tổng trọng số: ${summary.totalPoints.toFixed(2)} / 10.00 đ`}
                   {hasPointsMismatch && (
-                    <span className="rounded-md bg-[#c2415b] px-1.5 py-0.5 text-[11px] font-extrabold text-white">
+                    <span className="rounded bg-[#c2415b] px-1.5 py-0.5 text-[11px] font-extrabold text-white">
                       {pointsDeltaText}
                     </span>
                   )}
                 </div>
-                {hasPointsMismatch && (
-                  <>
-                    <button
-                      type="button"
-                      onClick={distributePointsEvenly}
-                      className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-[#c2415b] bg-white px-3 text-xs font-bold text-[#9f1239] transition-colors hover:bg-[#fff1f3]"
-                    >
-                      {showPercent ? 'Chia đều 100%' : 'Chia đều 10.00 đ'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={focusFirstPointField}
-                      className="inline-flex h-8 items-center gap-1 rounded-xl border border-[#f3bdc9] bg-[#fff1f3] px-2.5 text-xs font-semibold text-[#9f1239] transition-colors hover:bg-[#fdecec]"
-                    >
-                      <ArrowDownRight className="size-3.5" aria-hidden="true" />
-                      Đi tới ô điểm
-                    </button>
-                  </>
-                )}
                 <div
                   className={cn(
-                    'rounded-xl border px-3.5 py-2 text-xs font-bold tabular-nums',
+                    'rounded-lg border px-2.5 py-1 text-xs font-bold tabular-nums',
                     summary.isQuestionsValid && summary.isDurationValid
                       ? 'border-[#9EB7D2] bg-[#E7F3FB] text-[#1C4D8D]'
                       : 'border-[#f3bdc9] bg-[#fff1f3] text-[#9f1239]',
@@ -1505,10 +1514,32 @@ export function OfficialBlueprintEditorPanel({
                   {sections.length} Phần · {summary.totalQuestions}/20 câu · {summary.totalDuration}
                   /180 phút
                 </div>
+                {hasPointsMismatch && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={distributePointsEvenly}
+                      className="inline-flex h-7 items-center gap-1 rounded-lg border border-[#c2415b] bg-white px-2.5 text-xs font-bold text-[#9f1239] transition-colors hover:bg-[#fff1f3]"
+                    >
+                      {showPercent ? 'Chia đều 100%' : 'Chia đều 10.00 đ'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={focusFirstPointField}
+                      className="inline-flex h-7 items-center gap-1 rounded-lg border border-[#f3bdc9] bg-[#fff1f3] px-2 text-xs font-semibold text-[#9f1239] transition-colors hover:bg-[#fdecec]"
+                    >
+                      <ArrowDownRight className="size-3.5" aria-hidden="true" />
+                      Ô điểm
+                    </button>
+                    <span className="text-xs font-semibold text-[#9f1239]">
+                      Cần tổng trọng số bằng đúng 10.00 đ để lưu
+                    </span>
+                  </>
+                )}
               </div>
               <button
                 type="button"
-                className={cn(ds.outlineButton, 'h-9 shrink-0 px-3 text-xs whitespace-nowrap')}
+                className={cn(ds.outlineButton, 'h-7 shrink-0 px-2.5 text-xs whitespace-nowrap')}
                 onClick={() => {
                   setPercentDrafts({})
                   setShowPercent((current) => !current)
@@ -1517,27 +1548,14 @@ export function OfficialBlueprintEditorPanel({
                 {showPercent ? 'Đang hiện: Tỷ trọng (%)' : 'Đang hiện: Điểm (10đ)'}
               </button>
             </div>
-            {hasPointsMismatch && (
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#c2415b] bg-[#fff1f3] px-3.5 py-2.5 text-xs font-semibold text-[#9f1239] sm:col-span-2">
-                <span className="inline-flex items-start gap-2">
-                  <AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-                  <span>
-                    Tổng trọng số các Phần đang lệch (<strong>{pointsDeltaText}</strong>). Các ô{' '}
-                    <strong>{showPercent ? 'Tỷ trọng (%)' : 'Trọng số điểm'}</strong> bên dưới đã
-                    được đánh dấu đỏ để bạn điều chỉnh về đúng{' '}
-                    <strong>{showPercent ? '100.0%' : '10.00 đ'}</strong>.
-                  </span>
-                </span>
-              </div>
-            )}
           </div>
 
           {validationError && !validationIssue?.sectionId && (
             <div
               role="alert"
-              className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#f3bdc9] bg-[#fff1f3] px-4 py-3 text-sm text-[#9f1239]"
+              className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#f3bdc9] bg-[#fff1f3] px-3.5 py-2.5 text-xs font-semibold text-[#9f1239]"
             >
-              <span className="inline-flex items-start gap-2 font-medium">
+              <span className="inline-flex items-start gap-2">
                 <AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
                 <span>{validationError}</span>
               </span>
@@ -1545,397 +1563,447 @@ export function OfficialBlueprintEditorPanel({
                 <button
                   type="button"
                   onClick={() => validationIssue && focusIssueTarget(validationIssue)}
-                  className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[#c2415b] bg-white px-3 py-1.5 text-xs font-bold text-[#9f1239] hover:bg-[#fdecec]"
+                  className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-[#c2415b] bg-white px-2.5 py-1 text-xs font-bold text-[#9f1239] hover:bg-[#fdecec]"
                 >
                   <ArrowDownRight className="size-3.5" aria-hidden="true" />
-                  Đi tới chỗ lỗi
+                  Đi tới lỗi
                 </button>
               )}
             </div>
           )}
 
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#CBD8E6] bg-[#F4F9FD] px-3.5 py-2.5">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="mr-1 text-xs font-bold uppercase tracking-wide text-[#1E3A5F]">
-                Điều hướng nhanh:
-              </span>
-              {sections.map((sec, idx) => {
-                const secTitleInvalid = !sec.title.trim() || sec.title.trim().length > 150
-                const secDurNum = Number(sec.durationMinutes)
-                const secDurInvalid = !Number.isInteger(secDurNum) || secDurNum < 1 || secDurNum > 180
-                const secSlotPointsInvalid = sec.slots.some((s) => {
+          {/* 2-Column Master-Detail Workspace */}
+          <div className="grid items-start gap-4 lg:grid-cols-[296px_minmax(0,1fr)]">
+            {/* Left Column: Outline Navigator */}
+            <aside className="space-y-2.5 rounded-2xl border border-[#CBD8E6] bg-[#F8FBFD] p-3 lg:sticky lg:top-36 lg:max-h-[calc(100vh-11rem)] lg:overflow-y-auto">
+              <div className="flex items-center justify-between gap-2 px-0.5">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-[#1C4D8D]">
+                  Mục lục Phần ({sections.length})
+                </span>
+                {sections.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowAllSections((current) => !current)}
+                    className="rounded-md border border-[#CBD8E6] bg-white px-2 py-0.5 text-[11px] font-semibold text-[#1C4D8D] hover:bg-[#E7F3FB]"
+                  >
+                    {showAllSections ? 'Chỉ hiện Phần chọn' : 'Hiện tất cả'}
+                  </button>
+                )}
+              </div>
+
+              <div className="space-y-2">
+                {sections.map((sec, idx) => {
+                  const isActive = showAllSections || sec.localId === resolvedActiveSectionId
+                  const isSelected = sec.localId === resolvedActiveSectionId
+                  const secTitleInvalid = !sec.title.trim() || sec.title.trim().length > 150
+                  const secDurNum = Number(sec.durationMinutes)
+                  const secDurInvalid =
+                    !Number.isInteger(secDurNum) || secDurNum < 1 || secDurNum > 180
+                  const secSlotPointsInvalid = sec.slots.some((s) => {
+                    const n = Number(s.maxPoints)
+                    const cents = Number.isFinite(n) ? Math.round(n * 100) : NaN
+                    return !Number.isFinite(cents) || cents <= 0 || cents > 1000
+                  })
+                  const secBudgetSeconds =
+                    Number.isInteger(secDurNum) && secDurNum > 0 ? secDurNum * 60 : 0
+                  const secSlotSecondsSum = sec.hasStrictSlotTimers
+                    ? sec.slots.reduce((sum, s) => {
+                        const dur = Number(s.durationSeconds.trim())
+                        const prep = s.prepSeconds.trim() ? Number(s.prepSeconds.trim()) : 0
+                        return (
+                          sum +
+                          (Number.isFinite(dur) && dur > 0 ? dur : 0) +
+                          (Number.isFinite(prep) && prep > 0 ? prep : 0)
+                        )
+                      }, 0)
+                    : 0
+                  const secSlotTimerInvalid =
+                    sec.hasStrictSlotTimers &&
+                    (secSlotSecondsSum > secBudgetSeconds ||
+                      sec.slots.some((s) => {
+                        const parsed = Number(s.durationSeconds.trim())
+                        return !s.durationSeconds.trim() || !Number.isInteger(parsed) || parsed < 15
+                      }))
+                  const secHasIssue =
+                    secTitleInvalid ||
+                    secDurInvalid ||
+                    secSlotTimerInvalid ||
+                    secSlotPointsInvalid ||
+                    validationIssue?.sectionId === sec.localId
+                  const secPoints = sec.slots.reduce((acc, s) => {
+                    const n = Number(s.maxPoints)
+                    return acc + (Number.isFinite(n) ? n : 0)
+                  }, 0)
+
+                  return (
+                    <div
+                      key={sec.localId}
+                      className={cn(
+                        'rounded-xl border transition-colors',
+                        secHasIssue
+                          ? 'border-[#c2415b] bg-[#fff1f3]'
+                          : isSelected
+                            ? 'border-[#1C4D8D] bg-white shadow-[0_4px_12px_rgba(28,77,141,0.12)] ring-1 ring-[#1C4D8D]/20'
+                            : isActive
+                              ? 'border-[#9EB7D2] bg-white'
+                              : 'border-[#D5E3F0] bg-white/80 hover:border-[#4988C4]',
+                      )}
+                    >
+                      <div className="flex items-start gap-1.5 p-2.5">
+                        <button
+                          type="button"
+                          aria-pressed={isSelected}
+                          onClick={() => selectSection(sec.localId)}
+                          className="min-w-0 flex-1 text-left"
+                        >
+                          <div className="flex items-center justify-between gap-1.5">
+                            <span
+                              className={cn(
+                                'inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-white',
+                                secHasIssue
+                                  ? 'bg-[#be123c]'
+                                  : isSelected
+                                    ? 'bg-[#1C4D8D]'
+                                    : 'bg-[#49698C]',
+                              )}
+                            >
+                              Phần {idx + 1}
+                            </span>
+                            <span
+                              className={cn(
+                                'text-[11px] font-bold tabular-nums',
+                                hasPointsMismatch || secSlotPointsInvalid
+                                  ? 'text-[#9f1239]'
+                                  : 'text-[#14765e]',
+                              )}
+                            >
+                              {showPercent
+                                ? `${(secPoints * 10).toFixed(0)}%`
+                                : `${secPoints.toFixed(2)} đ`}
+                            </span>
+                          </div>
+                          <p className="mt-1 truncate text-xs font-bold text-[#0F2854]">
+                            {sec.title.trim() || `Chưa đặt tiêu đề`}
+                          </p>
+                          <p className="mt-0.5 text-[11px] text-[#1E3A5F] tabular-nums">
+                            {sec.durationMinutes || '0'} phút · {sec.slots.length} câu
+                          </p>
+                        </button>
+
+                        {sections.length > 1 && (
+                          <div className="flex shrink-0 flex-col gap-0.5">
+                            <button
+                              type="button"
+                              disabled={idx === 0}
+                              aria-label={`Đưa Phần ${idx + 1} lên`}
+                              onClick={() => moveSection(sec.localId, -1)}
+                              className="rounded p-0.5 text-[#1E3A5F] hover:bg-[#E7F3FB] disabled:opacity-30"
+                            >
+                              <ChevronUp className="size-3.5" aria-hidden="true" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={idx === sections.length - 1}
+                              aria-label={`Đưa Phần ${idx + 1} xuống`}
+                              onClick={() => moveSection(sec.localId, 1)}
+                              className="rounded p-0.5 text-[#1E3A5F] hover:bg-[#E7F3FB] disabled:opacity-30"
+                            >
+                              <ChevronDown className="size-3.5" aria-hidden="true" />
+                            </button>
+                          </div>
+                        )}
+                      </div>
+
+                      {sec.slots.length > 0 && (
+                        <div className="border-t border-[#EEF3F8] px-2.5 py-1.5">
+                          <div className="space-y-1">
+                            {sec.slots.map((slot) => {
+                              const gOrder = slotGlobalOrderMap.get(slot.localId) ?? 1
+                              const qtName =
+                                allQuestionTypesMap.get(slot.questionTypeId)?.name ?? 'Chưa chọn'
+                              const ptsVal = Number(slot.maxPoints)
+                              return (
+                                <button
+                                  key={slot.localId}
+                                  type="button"
+                                  onClick={() => selectSection(sec.localId)}
+                                  className="flex w-full items-center justify-between gap-1.5 rounded px-1.5 py-0.5 text-left text-[11px] text-[#1E3A5F] hover:bg-[#F4FBFD]"
+                                >
+                                  <span className="truncate">
+                                    <strong className="text-[#0F2854]">C{gOrder}</strong> · {qtName}
+                                  </span>
+                                  <span className="shrink-0 font-semibold text-[#1C4D8D] tabular-nums">
+                                    {Number.isFinite(ptsVal)
+                                      ? showPercent
+                                        ? `${(ptsVal * 10).toFixed(0)}%`
+                                        : `${ptsVal.toFixed(1)}đ`
+                                      : '—'}
+                                  </span>
+                                </button>
+                              )
+                            })}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )
+                })}
+              </div>
+
+              <button
+                type="button"
+                disabled={summary.totalQuestions >= 20}
+                title={
+                  summary.totalQuestions >= 20
+                    ? 'Khung đề thi thật tối đa 20 câu hỏi.'
+                    : undefined
+                }
+                className={cn(ds.outlineButton, 'h-9 w-full text-xs')}
+                onClick={addSection}
+              >
+                <Plus className="size-3.5" aria-hidden="true" />
+                Thêm Phần thi mới
+              </button>
+            </aside>
+
+            {/* Right Column: Focused Section Inspector */}
+            <div className="min-w-0 space-y-4">
+              <div className="flex items-center gap-1.5 rounded-xl border border-[#CBD8E6] bg-[#F8FBFD] px-3 py-1.5 text-xs font-medium text-[#1E3A5F]">
+                <Clock3 className="size-3.5 shrink-0 text-[#1C4D8D]" aria-hidden="true" />
+                <span>Phần thi là đồng hồ cứng tuyệt đối — không chuyển giờ dư sang Phần sau.</span>
+              </div>
+
+              {sections.map((section, sectionIndex) => {
+                const isVisible = showAllSections || section.localId === resolvedActiveSectionId
+                const sectionDurationNum = Number(section.durationMinutes)
+                const sectionBudgetSeconds =
+                  Number.isInteger(sectionDurationNum) && sectionDurationNum > 0
+                    ? sectionDurationNum * 60
+                    : 0
+                const sectionSlotSecondsSum = section.hasStrictSlotTimers
+                  ? section.slots.reduce((acc, s) => {
+                      const parsed = Number(s.durationSeconds.trim())
+                      return acc + (Number.isInteger(parsed) && parsed > 0 ? parsed : 0)
+                    }, 0)
+                  : 0
+                const sectionSlotTimerInvalid =
+                  section.hasStrictSlotTimers &&
+                  (sectionSlotSecondsSum > sectionBudgetSeconds ||
+                    section.slots.some((s) => {
+                      const parsed = Number(s.durationSeconds.trim())
+                      return !s.durationSeconds.trim() || !Number.isInteger(parsed) || parsed < 15
+                    }))
+                const sectionPointsSum = section.slots.reduce((acc, s) => {
+                  const n = Number(s.maxPoints)
+                  return acc + (Number.isFinite(n) ? n : 0)
+                }, 0)
+                const sectionTitleInvalid =
+                  !section.title.trim() || section.title.trim().length > 150
+                const sectionDurationInvalid =
+                  !Number.isInteger(sectionDurationNum) ||
+                  sectionDurationNum < 1 ||
+                  sectionDurationNum > 180
+                const sectionHasSlotPointError = section.slots.some((s) => {
                   const n = Number(s.maxPoints)
                   const cents = Number.isFinite(n) ? Math.round(n * 100) : NaN
                   return !Number.isFinite(cents) || cents <= 0 || cents > 1000
                 })
-                const secHasIssue =
-                  secTitleInvalid ||
-                  secDurInvalid ||
-                  secSlotPointsInvalid ||
-                  validationIssue?.sectionId === sec.localId
-                const secPoints = sec.slots.reduce((acc, s) => {
-                  const n = Number(s.maxPoints)
-                  return acc + (Number.isFinite(n) ? n : 0)
-                }, 0)
-                const isCollapsed = Boolean(collapsedSectionIds[sec.localId])
+                const sectionHasError =
+                  sectionTitleInvalid ||
+                  sectionDurationInvalid ||
+                  sectionSlotTimerInvalid ||
+                  sectionHasSlotPointError ||
+                  validationIssue?.sectionId === section.localId
+                const sectionHighlightRed = sectionHasError || hasPointsMismatch
+
                 return (
-                  <button
-                    key={sec.localId}
-                    type="button"
-                    onClick={() => jumpToSection(sec.localId)}
+                  <div
+                    key={section.localId}
+                    ref={(node) => {
+                      sectionNodeRefs.current[section.localId] = node
+                    }}
                     className={cn(
-                      'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold transition-colors',
-                      secHasIssue || hasPointsMismatch
-                        ? 'border-[#c2415b] bg-[#fff1f3] text-[#9f1239] hover:bg-[#fdecec]'
-                        : isCollapsed
-                          ? 'border-[#CBD8E6] bg-white text-[#1E3A5F] hover:border-[#1C4D8D]'
-                          : 'border-[#1C4D8D] bg-[#E7F3FB] text-[#0F2854]',
+                      'overflow-hidden rounded-2xl border bg-white shadow-sm transition-colors',
+                      !isVisible && 'hidden',
+                      sectionHighlightRed
+                        ? 'border-[#e58fa1] ring-1 ring-[#f3bdc9]'
+                        : 'border-[#9EB7D2]',
                     )}
                   >
-                    <span className="font-bold">Phần {idx + 1}</span>
-                    <span className="max-w-[140px] truncate text-[11px] opacity-85">
-                      {sec.title.trim() || 'Chưa đặt tên'}
-                    </span>
-                    <span
-                      className={cn(
-                        'tabular-nums text-[11px]',
-                        hasPointsMismatch || secSlotPointsInvalid
-                          ? 'rounded bg-[#c2415b] px-1.5 py-0.5 font-extrabold text-white'
-                          : 'opacity-80',
-                      )}
-                    >
-                      {showPercent ? `${(secPoints * 10).toFixed(0)}%` : `${secPoints.toFixed(1)}đ`}
-                    </span>
-                    {(secHasIssue || hasPointsMismatch) && (
-                      <AlertCircle className="size-3.5 shrink-0 text-[#c2415b]" aria-hidden="true" />
-                    )}
-                  </button>
-                )
-              })}
-            </div>
-            {sections.length > 1 && (
-              <div className="flex shrink-0 items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => setAllSectionsCollapsed(false)}
-                  className="rounded-lg border border-[#CBD8E6] bg-white px-2.5 py-1 text-xs font-semibold text-[#1C4D8D] hover:bg-[#E7F3FB]"
-                >
-                  Bung tất cả
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setAllSectionsCollapsed(true)}
-                  className="rounded-lg border border-[#CBD8E6] bg-white px-2.5 py-1 text-xs font-semibold text-[#1E3A5F] hover:bg-[#E7F3FB]"
-                >
-                  Thu gọn tất cả
-                </button>
-              </div>
-            )}
-          </div>
-
-          <div className="space-y-5">
-            {sections.map((section, sectionIndex) => {
-              const isCollapsed = Boolean(collapsedSectionIds[section.localId])
-              const sectionDurationNum = Number(section.durationMinutes)
-              const sectionBudgetSeconds =
-                Number.isInteger(sectionDurationNum) && sectionDurationNum > 0
-                  ? sectionDurationNum * 60
-                  : 0
-              const sectionSlotSecondsSum = section.hasStrictSlotTimers
-                ? section.slots.reduce((acc, s) => {
-                    const parsed = Number(s.durationSeconds.trim())
-                    return acc + (Number.isInteger(parsed) && parsed > 0 ? parsed : 0)
-                  }, 0)
-                : 0
-              const sectionSlotTimerInvalid =
-                section.hasStrictSlotTimers &&
-                (sectionSlotSecondsSum > sectionBudgetSeconds ||
-                  section.slots.some((s) => {
-                    const parsed = Number(s.durationSeconds.trim())
-                    return !s.durationSeconds.trim() || !Number.isInteger(parsed) || parsed < 15
-                  }))
-              const sectionPointsSum = section.slots.reduce((acc, s) => {
-                const n = Number(s.maxPoints)
-                return acc + (Number.isFinite(n) ? n : 0)
-              }, 0)
-              const sectionQtSummary = Array.from(
-                new Set(
-                  section.slots.map(
-                    (s) => allQuestionTypesMap.get(s.questionTypeId)?.name ?? 'Chưa chọn loại câu',
-                  ),
-                ),
-              ).join(', ')
-              const sectionTitleInvalid = !section.title.trim() || section.title.trim().length > 150
-              const sectionDurationInvalid =
-                !Number.isInteger(sectionDurationNum) ||
-                sectionDurationNum < 1 ||
-                sectionDurationNum > 180
-              const sectionHasSlotPointError = section.slots.some((s) => {
-                const n = Number(s.maxPoints)
-                const cents = Number.isFinite(n) ? Math.round(n * 100) : NaN
-                return !Number.isFinite(cents) || cents <= 0 || cents > 1000
-              })
-              const sectionHasError =
-                sectionTitleInvalid ||
-                sectionDurationInvalid ||
-                sectionSlotTimerInvalid ||
-                sectionHasSlotPointError ||
-                validationIssue?.sectionId === section.localId
-              const sectionHighlightRed = sectionHasError || hasPointsMismatch
-
-              return (
-              <div
-                key={section.localId}
-                ref={(node) => {
-                  sectionNodeRefs.current[section.localId] = node
-                }}
-                className={cn(
-                  'overflow-hidden rounded-2xl border border-l-4 bg-white shadow-sm transition-colors',
-                  sectionHighlightRed
-                    ? 'border-[#e58fa1] border-l-[#c2415b] ring-1 ring-[#f3bdc9]'
-                    : 'border-[#9EB7D2] border-l-[#1C4D8D]',
-                )}
-              >
-                <div
-                  className={cn(
-                    'flex flex-wrap items-center justify-between gap-3 border-b px-4 py-3',
-                    sectionHighlightRed
-                      ? 'border-[#f3bdc9] bg-[#fff1f3]'
-                      : 'border-[#D5E3F0] bg-[#EAF3FC]',
-                  )}
-                >
-                  <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2.5">
-                    <span
-                      className={cn(
-                        'inline-flex shrink-0 items-center rounded-lg px-2.5 py-1 text-xs font-extrabold uppercase tracking-wider text-white',
-                        sectionHighlightRed ? 'bg-[#be123c]' : 'bg-[#0F2854]',
-                      )}
-                    >
-                      Phần {sectionIndex + 1}
-                    </span>
-                    <div className="min-w-0">
-                      <p className="truncate text-sm font-bold text-[#0F2854]">
-                        {section.title.trim() || `Chưa đặt tiêu đề cho Phần ${sectionIndex + 1}`}
-                      </p>
-                      <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-[#1E3A5F]">
-                        <span
-                          className={cn(
-                            'font-semibold tabular-nums',
-                            (sectionDurationInvalid || sectionSlotTimerInvalid) &&
-                              'rounded border border-[#c2415b] bg-white px-1.5 py-0.5 font-extrabold text-[#9f1239]',
-                          )}
-                        >
-                          {section.durationMinutes || '0'} phút
-                        </span>
-                        <span>·</span>
-                        <span
-                          className={cn(
-                            'font-semibold tabular-nums',
-                            (hasPointsMismatch || sectionHasSlotPointError) &&
-                              'rounded border border-[#c2415b] bg-[#c2415b] px-1.5 py-0.5 font-extrabold text-white',
-                          )}
-                        >
-                          {showPercent
-                            ? `${(sectionPointsSum * 10).toFixed(1)}%`
-                            : `${sectionPointsSum.toFixed(2)} đ`}
-                        </span>
-                        <span>·</span>
-                        <span className="font-semibold tabular-nums">
-                          {section.slots.length} câu hỏi
-                        </span>
-                        <span>·</span>
-                        <span className="max-w-[260px] truncate">{sectionQtSummary}</span>
-                      </div>
-                    </div>
-                    {sectionHasError ? (
-                      <span className="inline-flex items-center gap-1 rounded-full border border-[#f3bdc9] bg-white px-2.5 py-0.5 text-xs font-bold text-[#9f1239]">
-                        <AlertCircle className="size-3.5 shrink-0" aria-hidden="true" />
-                        Cần sửa ở Phần này
-                      </span>
-                    ) : hasPointsMismatch ? (
-                      <span className="inline-flex items-center gap-1 rounded-full border border-[#c2415b] bg-white px-2.5 py-0.5 text-xs font-bold text-[#9f1239]">
-                        <AlertCircle className="size-3.5 shrink-0" aria-hidden="true" />
-                        Lệch tổng điểm ({pointsDeltaText})
-                      </span>
-                    ) : null}
-                  </div>
-                  <div className="flex shrink-0 items-center gap-2">
-                    <button
-                      type="button"
-                      aria-expanded={!isCollapsed}
-                      aria-label={
-                        isCollapsed
-                          ? `Bung Phần ${sectionIndex + 1}`
-                          : `Thu gọn Phần ${sectionIndex + 1}`
-                      }
-                      onClick={() => toggleSectionExpanded(section.localId)}
-                      className={cn(ds.outlineButton, 'h-9 px-3 text-xs whitespace-nowrap')}
-                    >
-                      {isCollapsed ? (
-                        <>
-                          <ChevronDown className="size-4" aria-hidden="true" />
-                          Bung ra
-                        </>
-                      ) : (
-                        <>
-                          <ChevronUp className="size-4" aria-hidden="true" />
-                          Thu gọn
-                        </>
-                      )}
-                    </button>
-                    <button
-                      type="button"
-                      disabled={sections.length <= 1}
-                      aria-label={`Xóa Phần ${sectionIndex + 1}`}
-                      onClick={() => removeSection(section.localId)}
-                      className={cn(
-                        ds.outlineButton,
-                        'h-9 border-[#c2415b] px-3 text-xs text-[#9f1239] whitespace-nowrap disabled:opacity-40',
-                      )}
-                    >
-                      <Trash2 className="size-3.5" aria-hidden="true" />
-                      Xóa Phần
-                    </button>
-                  </div>
-                </div>
-
-                {!isCollapsed && (
-                <div className="space-y-4 p-4">
-                  {validationIssue?.sectionId === section.localId && (
+                    {/* Section Compact Header & Metadata */}
                     <div
-                      role="alert"
-                      className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#f3bdc9] bg-[#fff1f3] px-3.5 py-2.5 text-xs font-semibold text-[#9f1239]"
-                    >
-                      <span className="inline-flex items-start gap-2">
-                        <AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-                        <span>{validationIssue.message}</span>
-                      </span>
-                      {validationIssue.fieldId && (
-                        <button
-                          type="button"
-                          onClick={() => focusIssueTarget(validationIssue)}
-                          className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-[#c2415b] bg-white px-2.5 py-1 text-[11px] font-bold text-[#9f1239] hover:bg-[#fdecec]"
-                        >
-                          <ArrowDownRight className="size-3" aria-hidden="true" />
-                          Sửa ngay
-                        </button>
+                      className={cn(
+                        'space-y-3 border-b p-3.5',
+                        sectionHighlightRed
+                          ? 'border-[#f3bdc9] bg-[#fff6f8]'
+                          : 'border-[#D5E3F0] bg-[#F4F9FD]',
                       )}
-                    </div>
-                  )}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span
+                            className={cn(
+                              'inline-flex shrink-0 items-center rounded-lg px-2.5 py-1 text-xs font-extrabold uppercase tracking-wider text-white',
+                              sectionHighlightRed ? 'bg-[#be123c]' : 'bg-[#0F2854]',
+                            )}
+                          >
+                            Phần {sectionIndex + 1}
+                          </span>
+                          <span className="text-xs font-bold text-[#1C4D8D] tabular-nums">
+                            {showPercent
+                              ? `${(sectionPointsSum * 10).toFixed(1)}%`
+                              : `${sectionPointsSum.toFixed(2)} đ`}{' '}
+                            · {section.slots.length} câu
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={summary.totalQuestions >= 20}
+                            aria-label={`Thêm vị trí câu hỏi vào Phần ${sectionIndex + 1}`}
+                            onClick={() => addSlot(section.localId)}
+                            className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#1C4D8D] bg-white px-2.5 text-xs font-bold text-[#1C4D8D] transition-colors hover:bg-[#E7F3FB] disabled:cursor-not-allowed disabled:opacity-40"
+                          >
+                            <Plus className="size-3.5" aria-hidden="true" />
+                            Thêm câu
+                          </button>
+                          <button
+                            type="button"
+                            disabled={sections.length <= 1}
+                            aria-label={`Xóa Phần ${sectionIndex + 1}`}
+                            onClick={() => removeSection(section.localId)}
+                            className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#c2415b] bg-white px-2.5 text-xs font-bold text-[#9f1239] hover:bg-[#fff1f3] disabled:opacity-40"
+                          >
+                            <Trash2 className="size-3.5" aria-hidden="true" />
+                            Xóa
+                          </button>
+                        </div>
+                      </div>
 
-                  <div className="rounded-xl border border-[#DDE8F2] bg-[#FCFDFE] p-3.5">
-                    <p className="mb-3 text-[11px] font-bold uppercase tracking-wider text-[#1C4D8D]">
-                      1. Thông tin chung của Phần {sectionIndex + 1}
-                    </p>
-                    <div className="grid min-w-0 gap-3 md:grid-cols-[minmax(0,1fr)_160px]">
-                      <div>
-                        <label
-                          htmlFor={`sec-title-${section.localId}`}
-                          className={fieldLabelClass()}
+                      {validationIssue?.sectionId === section.localId && (
+                        <div
+                          role="alert"
+                          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#f3bdc9] bg-[#fff1f3] px-3 py-2 text-xs font-semibold text-[#9f1239]"
                         >
-                          Tiêu đề Phần {sectionIndex + 1} <span className="text-[#c2415b]">*</span>
-                        </label>
-                        <input
-                          id={`sec-title-${section.localId}`}
-                          type="text"
-                          maxLength={150}
-                          value={section.title}
-                          onChange={(e) =>
-                            updateSection(section.localId, (prev) => ({
-                              ...prev,
-                              title: e.target.value,
-                            }))
-                          }
-                          aria-invalid={
-                            sectionTitleInvalid ||
-                            validationIssue?.fieldId === `sec-title-${section.localId}`
-                          }
-                          className={cn(
-                            ds.field,
-                            'mt-1',
-                            (sectionTitleInvalid ||
-                              validationIssue?.fieldId === `sec-title-${section.localId}`) &&
-                              'border-[#c2415b] bg-[#fff1f3] text-[#9f1239] ring-2 ring-[#f3bdc9]',
+                          <span className="inline-flex items-start gap-2">
+                            <AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+                            <span>{validationIssue.message}</span>
+                          </span>
+                          {validationIssue.fieldId && (
+                            <button
+                              type="button"
+                              onClick={() => focusIssueTarget(validationIssue)}
+                              className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-[#c2415b] bg-white px-2 py-1 text-[11px] font-bold text-[#9f1239] hover:bg-[#fdecec]"
+                            >
+                              <ArrowDownRight className="size-3" aria-hidden="true" />
+                              Sửa ngay
+                            </button>
                           )}
-                        />
-                        {sectionTitleInvalid && (
-                          <p className="mt-1 text-[11px] font-semibold text-[#9f1239]">
-                            Vui lòng nhập tiêu đề Phần (1–150 ký tự).
-                          </p>
-                        )}
-                      </div>
-                      <div>
-                        <label
-                          htmlFor={`sec-duration-${section.localId}`}
-                          className={fieldLabelClass(sectionDurationInvalid || sectionSlotTimerInvalid)}
-                        >
-                          Thời lượng (phút) <span className="text-[#c2415b]">*</span>
-                        </label>
-                        <input
-                          id={`sec-duration-${section.localId}`}
-                          type="number"
-                          min={1}
-                          max={180}
-                          value={section.durationMinutes}
-                          onChange={(e) =>
-                            updateSection(section.localId, (prev) => ({
-                              ...prev,
-                              durationMinutes: e.target.value,
-                            }))
-                          }
-                          aria-invalid={
-                            sectionDurationInvalid ||
-                            sectionSlotTimerInvalid ||
-                            validationIssue?.fieldId === `sec-duration-${section.localId}`
-                          }
-                          className={cn(
-                            ds.field,
-                            'mt-1 tabular-nums',
-                            (sectionDurationInvalid ||
+                        </div>
+                      )}
+
+                      <div className="grid min-w-0 gap-2.5 md:grid-cols-12">
+                        <div className="md:col-span-5">
+                          <label
+                            htmlFor={`sec-title-${section.localId}`}
+                            className="text-xs font-semibold text-[#1E3A5F]"
+                          >
+                            Tiêu đề Phần {sectionIndex + 1} <span className="text-[#c2415b]">*</span>
+                          </label>
+                          <input
+                            id={`sec-title-${section.localId}`}
+                            type="text"
+                            maxLength={150}
+                            value={section.title}
+                            onChange={(e) =>
+                              updateSection(section.localId, (prev) => ({
+                                ...prev,
+                                title: e.target.value,
+                              }))
+                            }
+                            aria-invalid={
+                              sectionTitleInvalid ||
+                              validationIssue?.fieldId === `sec-title-${section.localId}`
+                            }
+                            className={cn(
+                              ds.field,
+                              'mt-1 h-9 text-xs',
+                              (sectionTitleInvalid ||
+                                validationIssue?.fieldId === `sec-title-${section.localId}`) &&
+                                'border-[#c2415b] bg-[#fff1f3] text-[#9f1239] ring-2 ring-[#f3bdc9]',
+                            )}
+                          />
+                        </div>
+                        <div className="md:col-span-2">
+                          <label
+                            htmlFor={`sec-duration-${section.localId}`}
+                            className={cn(
+                              'text-xs font-semibold',
+                              sectionDurationInvalid || sectionSlotTimerInvalid
+                                ? 'font-bold text-[#9f1239]'
+                                : 'text-[#1E3A5F]',
+                            )}
+                          >
+                            Phút <span className="text-[#c2415b]">*</span>
+                          </label>
+                          <input
+                            id={`sec-duration-${section.localId}`}
+                            type="number"
+                            min={1}
+                            max={180}
+                            value={section.durationMinutes}
+                            onChange={(e) =>
+                              updateSection(section.localId, (prev) => ({
+                                ...prev,
+                                durationMinutes: e.target.value,
+                              }))
+                            }
+                            aria-invalid={
+                              sectionDurationInvalid ||
                               sectionSlotTimerInvalid ||
-                              validationIssue?.fieldId === `sec-duration-${section.localId}`) &&
-                              'border-[#c2415b] bg-[#fff1f3] text-[#9f1239] ring-2 ring-[#f3bdc9]',
-                          )}
-                        />
-                        {sectionDurationInvalid && (
-                          <p className="mt-1 text-[11px] font-semibold text-[#9f1239]">
-                            Nhập số nguyên từ 1 đến 180 phút.
-                          </p>
-                        )}
+                              validationIssue?.fieldId === `sec-duration-${section.localId}`
+                            }
+                            className={cn(
+                              ds.field,
+                              'mt-1 h-9 text-xs tabular-nums',
+                              (sectionDurationInvalid ||
+                                sectionSlotTimerInvalid ||
+                                validationIssue?.fieldId === `sec-duration-${section.localId}`) &&
+                                'border-[#c2415b] bg-[#fff1f3] text-[#9f1239] ring-2 ring-[#f3bdc9]',
+                            )}
+                          />
+                        </div>
+                        <div className="md:col-span-5">
+                          <label
+                            htmlFor={`sec-desc-${section.localId}`}
+                            className="text-xs font-semibold text-[#1E3A5F]"
+                          >
+                            Mô tả (không bắt buộc)
+                          </label>
+                          <input
+                            id={`sec-desc-${section.localId}`}
+                            type="text"
+                            maxLength={1000}
+                            value={section.description}
+                            placeholder="Hướng dẫn ngắn cho sinh viên"
+                            onChange={(e) =>
+                              updateSection(section.localId, (prev) => ({
+                                ...prev,
+                                description: e.target.value,
+                              }))
+                            }
+                            className={cn(
+                              ds.field,
+                              'mt-1 h-9 text-xs',
+                              validationIssue?.fieldId === `sec-desc-${section.localId}` &&
+                                'border-[#c2415b] ring-2 ring-[#f3bdc9]',
+                            )}
+                          />
+                        </div>
                       </div>
-                      <div className="md:col-span-2">
-                        <label
-                          htmlFor={`sec-desc-${section.localId}`}
-                          className={fieldLabelClass()}
-                        >
-                          Mô tả Phần (không bắt buộc)
-                        </label>
-                        <input
-                          id={`sec-desc-${section.localId}`}
-                          type="text"
-                          maxLength={1000}
-                          value={section.description}
-                          placeholder="Hướng dẫn ngắn cho sinh viên khi bước vào Phần này"
-                          onChange={(e) =>
-                            updateSection(section.localId, (prev) => ({
-                              ...prev,
-                              description: e.target.value,
-                            }))
-                          }
-                          className={cn(
-                            ds.field,
-                            'mt-1',
-                            validationIssue?.fieldId === `sec-desc-${section.localId}` &&
-                              'border-[#c2415b] ring-2 ring-[#f3bdc9]',
-                          )}
-                        />
-                      </div>
-                      <div className="flex flex-wrap items-center gap-3 rounded-xl border border-[#CBD8E6] bg-[#F8FBFD] px-3 py-2.5 text-xs md:col-span-2">
-                        <span className="inline-flex items-center gap-1.5 font-semibold text-[#1E3A5F]">
-                          <Clock3 className="size-3.5 shrink-0 text-[#1C4D8D]" aria-hidden="true" />
-                          Phần thi là đồng hồ cứng tuyệt đối — không chuyển giờ dư sang Phần sau.
-                        </span>
-                        <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-[#CBD8E6] bg-white px-2.5 py-1.5 font-semibold text-[#0F2854]">
+
+                      <div className="flex flex-wrap items-center gap-2 text-xs">
+                        <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[#CBD8E6] bg-white px-2.5 py-1 font-semibold text-[#0F2854]">
                           <input
                             type="checkbox"
                             aria-label={`Đồng hồ cứng theo từng Vị trí — Phần ${sectionIndex + 1}`}
@@ -1943,936 +2011,921 @@ export function OfficialBlueprintEditorPanel({
                             onChange={(e) =>
                               toggleSectionStrictTimers(section.localId, e.target.checked)
                             }
-                            className="size-4 accent-[#1C4D8D]"
+                            className="size-3.5 accent-[#1C4D8D]"
                           />
                           Đồng hồ cứng theo từng Vị trí
                         </label>
+                        {section.hasStrictSlotTimers && section.slots.length > 1 && (
+                          <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[#CBD8E6] bg-white px-2.5 py-1 font-semibold text-[#0F2854]">
+                            <input
+                              type="checkbox"
+                              aria-label={`Chuyển giờ dư sang Vị trí tiếp theo trong Phần ${sectionIndex + 1}`}
+                              checked={section.allowSlotCarryOver}
+                              onChange={(e) =>
+                                updateSection(section.localId, (prev) => ({
+                                  ...prev,
+                                  allowSlotCarryOver: e.target.checked,
+                                }))
+                              }
+                              className="size-3.5 accent-[#1C4D8D]"
+                            />
+                            Chuyển giờ dư trong Phần
+                          </label>
+                        )}
                         {section.hasStrictSlotTimers && (
-                          <>
-                            {section.slots.length > 1 && (
-                              <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-[#CBD8E6] bg-white px-2.5 py-1.5 font-semibold text-[#0F2854]">
-                                <input
-                                  type="checkbox"
-                                  aria-label={`Chuyển giờ dư sang Vị trí tiếp theo trong Phần ${sectionIndex + 1}`}
-                                  checked={section.allowSlotCarryOver}
-                                  onChange={(e) =>
-                                    updateSection(section.localId, (prev) => ({
-                                      ...prev,
-                                      allowSlotCarryOver: e.target.checked,
-                                    }))
-                                  }
-                                  className="size-4 accent-[#1C4D8D]"
-                                />
-                                Chuyển giờ dư sang Vị trí tiếp theo trong cùng Phần
-                              </label>
+                          <span
+                            className={cn(
+                              'ml-auto rounded-full border px-2.5 py-0.5 font-bold tabular-nums',
+                              sectionSlotTimerInvalid
+                                ? 'border-[#f3bdc9] bg-[#fff1f3] text-[#9f1239]'
+                                : 'border-[#a9dfc7] bg-[#eaf8f1] text-[#14765e]',
                             )}
-                            <span
-                              className={cn(
-                                'ml-auto rounded-full border px-2.5 py-1 font-bold tabular-nums',
-                                sectionSlotTimerInvalid
-                                  ? 'border-[#f3bdc9] bg-[#fff1f3] text-[#9f1239]'
-                                  : 'border-[#a9dfc7] bg-[#eaf8f1] text-[#14765e]',
-                              )}
-                            >
-                              Tổng giờ vị trí: {sectionSlotSecondsSum}s / {sectionBudgetSeconds}s
-                            </span>
-                          </>
+                          >
+                            Tổng giờ vị trí: {sectionSlotSecondsSum}s / {sectionBudgetSeconds}s
+                          </span>
                         )}
                       </div>
                     </div>
-                  </div>
 
-                  <div className="space-y-3">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <p className="text-[11px] font-bold uppercase tracking-wider text-[#1C4D8D]">
-                        2. Danh sách vị trí câu hỏi (Slot) trong Phần {sectionIndex + 1} ({section.slots.length} câu)
-                      </p>
-                      <button
-                        type="button"
-                        disabled={summary.totalQuestions >= 20}
-                        aria-label={`Thêm vị trí câu hỏi vào Phần ${sectionIndex + 1}`}
-                        onClick={() => addSlot(section.localId)}
-                        className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#1C4D8D] bg-white px-3 text-xs font-bold text-[#1C4D8D] transition-colors hover:bg-[#E7F3FB] disabled:cursor-not-allowed disabled:opacity-40"
-                      >
-                        <Plus className="size-3.5" aria-hidden="true" />
-                        Thêm câu hỏi (Slot)
-                      </button>
-                    </div>
-                  {section.slots.map((slot, slotIndex) => {
-                    const qt = allQuestionTypesMap.get(slot.questionTypeId)
-                    const archetype = normalizeQuestionArchetype(qt?.archetypeCode)
-                    const archMeta = getArchetypeMeta(archetype)
-                    const currentGlobalOrder = slotGlobalOrderMap.get(slot.localId) ?? 1
-                    const priorSlotOptions = flatSlots.filter(
-                      (candidate) => candidate.globalOrderIndex < currentGlobalOrder,
-                    )
-                    const isTextWriting = archetype === 'TEXT_WRITING'
-                    const showGradingModeSelect =
-                      !archMeta.isSimpleStandard || slot.gradingMode !== 'TRANSCRIPT_RUBRIC'
-                    const showPrepField = !archMeta.isSimpleStandard || slot.prepSeconds.trim() !== ''
-                    const formattedPercent =
-                      slot.maxPoints.trim() && Number.isFinite(Number(slot.maxPoints))
-                        ? String(Number((Number(slot.maxPoints) * 10).toFixed(2)))
-                        : ''
-                    const pointsDisplayValue = showPercent
-                      ? (percentDrafts[slot.localId] ?? formattedPercent)
-                      : slot.maxPoints
-                    const rawSlotPts = Number(slot.maxPoints)
-                    const slotPtsCents = Number.isFinite(rawSlotPts) ? Math.round(rawSlotPts * 100) : NaN
-                    const slotPointsInvalid =
-                      !Number.isFinite(slotPtsCents) || slotPtsCents <= 0 || slotPtsCents > 1000
-                    const slotPointsHighlighted =
-                      slotPointsInvalid ||
-                      hasPointsMismatch ||
-                      validationIssue?.fieldId === `slot-pts-${slot.localId}`
-                    const slotQtInvalid =
-                      !slot.questionTypeId || !questionTypes.some((qtItem) => qtItem.id === slot.questionTypeId)
-                    const parsedMinSubLive = Number(slot.minSubItems.trim() || '0')
-                    const parsedMaxSubLive = Number(slot.maxSubItems.trim() || '0')
-                    const slotSubItemsInvalid =
-                      !Number.isInteger(parsedMinSubLive) ||
-                      !Number.isInteger(parsedMaxSubLive) ||
-                      parsedMinSubLive < archMeta.minSubItemsFloor ||
-                      parsedMaxSubLive < parsedMinSubLive ||
-                      parsedMaxSubLive > archMeta.maxSubItemsCeiling
-                    const parsedSlotDurLive = Number(slot.durationSeconds.trim())
-                    const slotDurationInvalid =
-                      section.hasStrictSlotTimers &&
-                      (!slot.durationSeconds.trim() ||
-                        !Number.isInteger(parsedSlotDurLive) ||
-                        parsedSlotDurLive < 15 ||
-                        sectionSlotSecondsSum > sectionBudgetSeconds)
-                    const slotHasAdvancedIssue =
-                      slotDurationInvalid ||
-                      (validationIssue?.slotId === slot.localId &&
-                        Boolean(
-                          validationIssue.fieldId &&
-                            [
-                              `slot-duration-${slot.localId}`,
-                              `slot-prep-${slot.localId}`,
-                              `slot-grading-${slot.localId}`,
-                              `slot-buffer-${slot.localId}`,
-                              `slot-fu-${slot.localId}`,
-                              `slot-audio-plays-${slot.localId}`,
-                              `slot-source-${slot.localId}`,
-                            ].includes(validationIssue.fieldId),
-                        ))
-
-                    return (
-                    <div
-                      key={slot.localId}
-                      className={cn(
-                        'rounded-xl border bg-[#F5F9FD] p-3.5',
-                        validationIssue?.slotId === slot.localId ||
+                    {/* Slots inside active Section */}
+                    <div className="space-y-3 p-3.5">
+                      {section.slots.map((slot, slotIndex) => {
+                        const qt = allQuestionTypesMap.get(slot.questionTypeId)
+                        const archetype = normalizeQuestionArchetype(qt?.archetypeCode)
+                        const archMeta = getArchetypeMeta(archetype)
+                        const currentGlobalOrder = slotGlobalOrderMap.get(slot.localId) ?? 1
+                        const priorSlotOptions = flatSlots.filter(
+                          (candidate) => candidate.globalOrderIndex < currentGlobalOrder,
+                        )
+                        const isTextWriting = archetype === 'TEXT_WRITING'
+                        const showGradingModeSelect =
+                          !archMeta.isSimpleStandard || slot.gradingMode !== 'TRANSCRIPT_RUBRIC'
+                        const showPrepField =
+                          !archMeta.isSimpleStandard || slot.prepSeconds.trim() !== ''
+                        const formattedPercent =
+                          slot.maxPoints.trim() && Number.isFinite(Number(slot.maxPoints))
+                            ? String(Number((Number(slot.maxPoints) * 10).toFixed(2)))
+                            : ''
+                        const pointsDisplayValue = showPercent
+                          ? (percentDrafts[slot.localId] ?? formattedPercent)
+                          : slot.maxPoints
+                        const rawSlotPts = Number(slot.maxPoints)
+                        const slotPtsCents = Number.isFinite(rawSlotPts)
+                          ? Math.round(rawSlotPts * 100)
+                          : NaN
+                        const slotPointsInvalid =
+                          !Number.isFinite(slotPtsCents) || slotPtsCents <= 0 || slotPtsCents > 1000
+                        const slotPointsHighlighted =
                           slotPointsInvalid ||
-                          slotQtInvalid ||
-                          slotSubItemsInvalid ||
-                          slotDurationInvalid
-                          ? 'border-[#c2415b] ring-2 ring-[#f3bdc9]'
-                          : hasPointsMismatch
-                            ? 'border-[#e58fa1]'
-                            : 'border-[#B8D0E8]',
-                      )}
-                    >
-                      <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="inline-flex items-center rounded-md bg-[#1C4D8D] px-2 py-0.5 text-[11px] font-bold text-white tabular-nums">
-                            Câu {currentGlobalOrder}
-                          </span>
-                          <span className="text-xs font-bold uppercase tracking-wide text-[#1C4D8D]">
-                            Phần {sectionIndex + 1} · Vị trí {slotIndex + 1}
-                          </span>
-                          {!archMeta.isSimpleStandard && (
-                            <span className={ds.infoChip}>{archMeta.shortLabel}</span>
-                          )}
-                        </div>
-                        <div className="flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            disabled={summary.totalQuestions >= 20}
-                            aria-label={`Nhân bản vị trí ${slotIndex + 1} của Phần ${sectionIndex + 1}`}
-                            onClick={() => duplicateSlot(section.localId, slot.localId)}
-                            className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-semibold text-[#1C4D8D] hover:bg-[#E7F3FB] disabled:opacity-40"
-                          >
-                            <Copy className="size-3.5" aria-hidden="true" />
-                            Nhân bản
-                          </button>
-                          {section.slots.length > 1 && (
-                            <button
-                              type="button"
-                              disabled={section.slots.length <= 1}
-                              aria-label={`Xóa vị trí ${slotIndex + 1} của Phần ${sectionIndex + 1}`}
-                              onClick={() => removeSlot(section.localId, slot.localId)}
-                              className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-semibold text-[#9f1239] hover:bg-[#fff1f3] disabled:opacity-40"
-                            >
-                              <Trash2 className="size-3.5" aria-hidden="true" />
-                              Xóa vị trí
-                            </button>
-                          )}
-                        </div>
-                      </div>
+                          hasPointsMismatch ||
+                          validationIssue?.fieldId === `slot-pts-${slot.localId}`
+                        const slotQtInvalid =
+                          !slot.questionTypeId ||
+                          !questionTypes.some((qtItem) => qtItem.id === slot.questionTypeId)
+                        const parsedMinSubLive = Number(slot.minSubItems.trim() || '0')
+                        const parsedMaxSubLive = Number(slot.maxSubItems.trim() || '0')
+                        const slotSubItemsInvalid =
+                          !Number.isInteger(parsedMinSubLive) ||
+                          !Number.isInteger(parsedMaxSubLive) ||
+                          parsedMinSubLive < archMeta.minSubItemsFloor ||
+                          parsedMaxSubLive < parsedMinSubLive ||
+                          parsedMaxSubLive > archMeta.maxSubItemsCeiling
+                        const parsedSlotDurLive = Number(slot.durationSeconds.trim())
+                        const slotDurationInvalid =
+                          section.hasStrictSlotTimers &&
+                          (!slot.durationSeconds.trim() ||
+                            !Number.isInteger(parsedSlotDurLive) ||
+                            parsedSlotDurLive < 15 ||
+                            sectionSlotSecondsSum > sectionBudgetSeconds)
+                        const slotHasAdvancedIssue =
+                          slotDurationInvalid ||
+                          (validationIssue?.slotId === slot.localId &&
+                            Boolean(
+                              validationIssue.fieldId &&
+                                [
+                                  `slot-duration-${slot.localId}`,
+                                  `slot-prep-${slot.localId}`,
+                                  `slot-grading-${slot.localId}`,
+                                  `slot-buffer-${slot.localId}`,
+                                  `slot-fu-${slot.localId}`,
+                                  `slot-audio-plays-${slot.localId}`,
+                                  `slot-source-${slot.localId}`,
+                                ].includes(validationIssue.fieldId),
+                            ))
 
-                      <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
-                        <div>
-                          <label
-                            htmlFor={`slot-qt-${slot.localId}`}
+                        return (
+                          <div
+                            key={slot.localId}
                             className={cn(
-                              'text-xs font-semibold',
-                              slotQtInvalid || validationIssue?.fieldId === `slot-qt-${slot.localId}`
-                                ? 'font-bold text-[#9f1239]'
-                                : 'text-[#1E3A5F]',
+                              'rounded-xl border bg-[#FCFDFE] p-3',
+                              validationIssue?.slotId === slot.localId ||
+                                slotPointsInvalid ||
+                                slotQtInvalid ||
+                                slotSubItemsInvalid ||
+                                slotDurationInvalid
+                                ? 'border-[#c2415b] ring-2 ring-[#f3bdc9]'
+                                : hasPointsMismatch
+                                  ? 'border-[#e58fa1]'
+                                  : 'border-[#CBD8E6]',
                             )}
                           >
-                            Loại câu hỏi *
-                          </label>
-                          <select
-                            id={`slot-qt-${slot.localId}`}
-                            value={slot.questionTypeId}
-                            aria-invalid={
-                              slotQtInvalid || validationIssue?.fieldId === `slot-qt-${slot.localId}`
-                            }
-                            onChange={(e) =>
-                              updateSlot(section.localId, slot.localId, 'questionTypeId', e.target.value)
-                            }
-                            className={cn(
-                              ds.field,
-                              'mt-1 h-10 text-xs',
-                              (slotQtInvalid ||
-                                validationIssue?.fieldId === `slot-qt-${slot.localId}`) &&
-                                'border-[#c2415b] bg-[#fff1f3] text-[#9f1239] ring-2 ring-[#f3bdc9]',
-                            )}
-                          >
-                            <option value="">-- Chọn loại --</option>
-                            {slot.questionTypeId &&
-                              !questionTypes.some((qtItem) => qtItem.id === slot.questionTypeId) && (
-                                <option value={slot.questionTypeId}>
-                                  {allQuestionTypes.find((qtItem) => qtItem.id === slot.questionTypeId)
-                                    ?.name ?? 'Loại câu hỏi cũ'}{' '}
-                                  (Ngừng hoạt động)
-                                </option>
-                              )}
-                            {questionTypes.map((qtItem) => (
-                              <option key={qtItem.id} value={qtItem.id}>
-                                {qtItem.code ? `${qtItem.name} (${qtItem.code})` : qtItem.name}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-
-                        <div>
-                          <label
-                            htmlFor={`slot-clo-${slot.localId}`}
-                            className="text-xs font-semibold text-[#1E3A5F]"
-                          >
-                            CLO mục tiêu
-                          </label>
-                          <select
-                            id={`slot-clo-${slot.localId}`}
-                            value={slot.cloId}
-                            onChange={(e) =>
-                              updateSlot(section.localId, slot.localId, 'cloId', e.target.value)
-                            }
-                            className={cn(ds.field, 'mt-1 h-10 text-xs')}
-                          >
-                            <option value="">Bất kỳ CLO hoạt động</option>
-                            {slot.cloId && !clos.some((clo) => clo.id === slot.cloId) && (
-                              <option value={slot.cloId}>
-                                {allClos.find((clo) => clo.id === slot.cloId)?.cloCode ?? 'CLO cũ'}{' '}
-                                (Ngừng hoạt động)
-                              </option>
-                            )}
-                            {clos.map((clo) => (
-                              <option key={clo.id} value={clo.id}>
-                                {clo.cloCode} · {clo.description}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-
-                        <div>
-                          <label
-                            htmlFor={`slot-diff-${slot.localId}`}
-                            className="text-xs font-semibold text-[#1E3A5F]"
-                          >
-                            Độ khó
-                          </label>
-                          <select
-                            id={`slot-diff-${slot.localId}`}
-                            value={slot.difficulty}
-                            onChange={(e) =>
-                              updateSlot(
-                                section.localId,
-                                slot.localId,
-                                'difficulty',
-                                e.target.value as QuestionDifficulty,
-                              )
-                            }
-                            className={cn(ds.field, 'mt-1 h-10 text-xs')}
-                          >
-                            {DIFFICULTIES.map((d) => (
-                              <option key={d.value} value={d.value}>
-                                {d.label}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-
-                        <div>
-                          <label
-                            htmlFor={`slot-bloom-${slot.localId}`}
-                            className="text-xs font-semibold text-[#1E3A5F]"
-                          >
-                            Mức Bloom
-                          </label>
-                          <select
-                            id={`slot-bloom-${slot.localId}`}
-                            value={slot.bloomLevel}
-                            onChange={(e) =>
-                              updateSlot(
-                                section.localId,
-                                slot.localId,
-                                'bloomLevel',
-                                e.target.value as BloomLevel | '',
-                              )
-                            }
-                            className={cn(ds.field, 'mt-1 h-10 text-xs')}
-                          >
-                            <option value="">Không cố định</option>
-                            {BLOOM_LEVELS.map((level) => (
-                              <option key={level} value={level}>
-                                {level}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-
-                        <div>
-                          <label
-                            htmlFor={`slot-pts-${slot.localId}`}
-                            className={cn(
-                              'text-xs',
-                              slotPointsHighlighted
-                                ? 'font-bold text-[#9f1239]'
-                                : 'font-semibold text-[#1E3A5F]',
-                            )}
-                          >
-                            {showPercent ? 'Tỷ trọng (%) *' : 'Trọng số điểm *'}
-                          </label>
-                          <input
-                            id={`slot-pts-${slot.localId}`}
-                            type={showPercent ? 'text' : 'number'}
-                            inputMode="decimal"
-                            min={showPercent ? undefined : 0.01}
-                            max={showPercent ? undefined : 10}
-                            step={showPercent ? undefined : 0.01}
-                            aria-invalid={slotPointsHighlighted}
-                            value={pointsDisplayValue}
-                            onChange={(e) => {
-                              const raw = e.target.value
-                              if (!showPercent) {
-                                setHasEditedPoints(true)
-                                updateSlot(section.localId, slot.localId, 'maxPoints', raw)
-                                return
-                              }
-                              setHasEditedPoints(true)
-                              setPercentDrafts((prev) => ({ ...prev, [slot.localId]: raw }))
-                              const normalized = raw.trim().replace(',', '.')
-                              if (normalized === '') {
-                                updateSlot(section.localId, slot.localId, 'maxPoints', '')
-                                return
-                              }
-                              const parsedPct = Number(normalized)
-                              const nextPts = Number.isFinite(parsedPct)
-                                ? (Math.round(parsedPct * 10) / 100).toFixed(2)
-                                : raw
-                              updateSlot(section.localId, slot.localId, 'maxPoints', nextPts)
-                            }}
-                            onBlur={() => {
-                              if (!showPercent) return
-                              const draft = percentDrafts[slot.localId]
-                              if (draft === undefined) return
-                              const normalized = draft.trim().replace(',', '.')
-                              if (normalized === '' || Number.isFinite(Number(normalized))) {
-                                setPercentDrafts((prev) => {
-                                  if (!(slot.localId in prev)) return prev
-                                  const next = { ...prev }
-                                  delete next[slot.localId]
-                                  return next
-                                })
-                              }
-                            }}
-                            className={cn(
-                              ds.field,
-                              'mt-1 h-10 text-xs tabular-nums',
-                              slotPointsHighlighted &&
-                                'border-[#c2415b] bg-[#fff1f3] font-bold text-[#9f1239] ring-2 ring-[#f3bdc9] focus:border-[#be123c] focus:ring-[#f3bdc9]',
-                            )}
-                          />
-                          {slotPointsHighlighted && (
-                            <p className="mt-1 text-[11px] font-semibold text-[#9f1239]">
-                              {slotPointsInvalid
-                                ? showPercent
-                                  ? 'Nhập tỷ trọng > 0% và ≤ 100%.'
-                                  : 'Nhập điểm từ 0.01 đến 10.00.'
-                                : `Tổng đề đang lệch (${pointsDeltaText}).`}
-                            </p>
-                          )}
-                        </div>
-                      </div>
-
-                      {(archMeta.minSubItemsFloor >= 1 ||
-                        (!archMeta.isSimpleStandard && !isTextWriting) ||
-                        parsedMaxSubLive > 0 ||
-                        slotSubItemsInvalid) && (
-                      <div
-                        className={cn(
-                          'mt-3 rounded-xl border bg-white p-3',
-                          slotSubItemsInvalid ? 'border-[#c2415b] ring-1 ring-[#f3bdc9]' : 'border-[#9EB7D2]',
-                        )}
-                      >
-                        <p
-                          className={cn(
-                            'text-xs font-semibold',
-                            slotSubItemsInvalid ? 'font-bold text-[#9f1239]' : 'text-[#1E3A5F]',
-                          )}
-                        >
-                          Khoảng số câu con giảng viên được soạn trong vị trí này
-                        </p>
-                        <div className="mt-2 grid grid-cols-2 gap-3 sm:max-w-sm">
-                          <div>
-                            <label htmlFor={`slot-min-sub-${slot.localId}`} className="text-xs font-semibold text-[#1E3A5F]">
-                              Tối thiểu
-                            </label>
-                            <input
-                              id={`slot-min-sub-${slot.localId}`}
-                              type="number"
-                              min={archMeta.minSubItemsFloor}
-                              max={archMeta.maxSubItemsCeiling}
-                              step={1}
-                              aria-invalid={slotSubItemsInvalid}
-                              value={slot.minSubItems}
-                              onChange={(event) => updateSlot(section.localId, slot.localId, 'minSubItems', event.target.value)}
-                              className={cn(
-                                ds.field,
-                                'mt-1 h-10 text-xs tabular-nums',
-                                slotSubItemsInvalid &&
-                                  'border-[#c2415b] bg-[#fff1f3] text-[#9f1239] ring-2 ring-[#f3bdc9]',
-                              )}
-                            />
-                          </div>
-                          <div>
-                            <label htmlFor={`slot-max-sub-${slot.localId}`} className="text-xs font-semibold text-[#1E3A5F]">
-                              Tối đa
-                            </label>
-                            <input
-                              id={`slot-max-sub-${slot.localId}`}
-                              type="number"
-                              min={archMeta.minSubItemsFloor}
-                              max={archMeta.maxSubItemsCeiling}
-                              step={1}
-                              aria-invalid={slotSubItemsInvalid}
-                              value={slot.maxSubItems}
-                              onChange={(event) => updateSlot(section.localId, slot.localId, 'maxSubItems', event.target.value)}
-                              className={cn(
-                                ds.field,
-                                'mt-1 h-10 text-xs tabular-nums',
-                                slotSubItemsInvalid &&
-                                  'border-[#c2415b] bg-[#fff1f3] text-[#9f1239] ring-2 ring-[#f3bdc9]',
-                              )}
-                            />
-                          </div>
-                        </div>
-                        {slotSubItemsInvalid ? (
-                          <p className="mt-2 text-xs font-semibold text-[#9f1239]">
-                            Khoảng câu con phải từ {archMeta.minSubItemsFloor} đến {archMeta.maxSubItemsCeiling} và Tối thiểu ≤ Tối đa.
-                          </p>
-                        ) : (
-                          <p className="mt-2 text-xs text-[#1C4D8D]">
-                            Giảng viên tự chọn số câu con thực tế trong khoảng này; tổng điểm của vị trí vẫn theo trọng số phía trên.
-                          </p>
-                        )}
-                      </div>
-                      )}
-
-                      <details
-                        className={cn(
-                          'mt-3 rounded-xl border bg-white p-3',
-                          slotHasAdvancedIssue ? 'border-[#c2415b] ring-1 ring-[#f3bdc9]' : 'border-[#CBD8E6]',
-                        )}
-                        open={!archMeta.isSimpleStandard || slotHasAdvancedIssue}
-                      >
-                        <summary className="cursor-pointer text-xs font-semibold text-[#1C4D8D]">
-                          Quy chế thi và cách chấm nâng cao
-                        </summary>
-                      {!isTextWriting && (
-                        <div className="mt-3 grid gap-3 border-t border-[#E2ECF5] pt-3 md:grid-cols-3">
-                          <div>
-                            <label
-                              htmlFor={`slot-mode-${slot.localId}`}
-                              className="text-xs font-semibold text-[#1E3A5F]"
-                            >
-                              Chế độ trả lời
-                            </label>
-                            <select
-                              id={`slot-mode-${slot.localId}`}
-                              value={slot.inputMode}
-                              onChange={(e) =>
-                                updateSlot(
-                                  section.localId,
-                                  slot.localId,
-                                  'inputMode',
-                                  e.target.value as BlueprintInputMode,
-                                )
-                              }
-                              className={cn(ds.field, 'mt-1 h-10 text-xs')}
-                            >
-                              <option value="VoiceOnly">Chỉ ghi âm</option>
-                              <option value="VoiceWithTranscriptEdit">
-                                Ghi âm + Sửa văn bản nhận diện
-                              </option>
-                            </select>
-                          </div>
-
-                          <div>
-                            <label
-                              htmlFor={`slot-buffer-${slot.localId}`}
-                              className="text-xs font-semibold text-[#1E3A5F]"
-                            >
-                              Thời gian sửa văn bản nhận diện (giây)
-                            </label>
-                            <input
-                              id={`slot-buffer-${slot.localId}`}
-                              type="number"
-                              min={10}
-                              max={300}
-                              step={5}
-                              disabled={slot.inputMode === 'VoiceOnly'}
-                              value={
-                                slot.inputMode === 'VoiceOnly' ? '' : slot.transcriptBufferSeconds
-                              }
-                              placeholder={
-                                slot.inputMode === 'VoiceOnly' ? 'Không áp dụng' : '10–300'
-                              }
-                              onChange={(e) =>
-                                updateSlot(
-                                  section.localId,
-                                  slot.localId,
-                                  'transcriptBufferSeconds',
-                                  e.target.value,
-                                )
-                              }
-                              className={cn(
-                                ds.field,
-                                'mt-1 h-10 text-xs tabular-nums disabled:bg-[#EEF3F8]',
-                              )}
-                            />
-                          </div>
-
-                          <div className="flex flex-wrap items-end gap-3">
-                            <label className="inline-flex h-10 cursor-pointer items-center gap-2 rounded-xl border border-[#CBD8E6] bg-white px-3 text-xs font-semibold text-[#0F2854]">
-                              <input
-                                type="checkbox"
-                                checked={slot.hasFollowUp}
-                                onChange={(e) =>
-                                  updateSlot(
-                                    section.localId,
-                                    slot.localId,
-                                    'hasFollowUp',
-                                    e.target.checked,
-                                  )
-                                }
-                                className="size-4 accent-[#1C4D8D]"
-                              />
-                              Bật câu hỏi phụ
-                            </label>
-                            {slot.hasFollowUp && (
-                              <div className="w-28">
-                                <label
-                                  htmlFor={`slot-fu-${slot.localId}`}
-                                  className="text-xs font-semibold text-[#1E3A5F]"
-                                >
-                                  Tối đa (1–5)
-                                </label>
-                                <input
-                                  id={`slot-fu-${slot.localId}`}
-                                  type="number"
-                                  min={1}
-                                  max={5}
-                                  step={1}
-                                  value={slot.maxFollowUpQuestions}
-                                  onChange={(e) =>
-                                    updateSlot(
-                                      section.localId,
-                                      slot.localId,
-                                      'maxFollowUpQuestions',
-                                      e.target.value,
-                                    )
-                                  }
-                                  aria-invalid={
-                                    validationIssue?.fieldId === `slot-fu-${slot.localId}`
-                                  }
-                                  className={cn(
-                                    ds.field,
-                                    'mt-1 h-10 text-xs tabular-nums',
-                                    validationIssue?.fieldId === `slot-fu-${slot.localId}` &&
-                                      'border-[#c2415b] bg-[#fff1f3] text-[#9f1239] ring-2 ring-[#f3bdc9]',
-                                  )}
-                                />
+                            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="inline-flex items-center rounded-md bg-[#1C4D8D] px-2 py-0.5 text-[11px] font-bold text-white tabular-nums">
+                                  Câu {currentGlobalOrder}
+                                </span>
+                                <span className="text-xs font-semibold text-[#49698C]">
+                                  Vị trí {slotIndex + 1}
+                                </span>
+                                {!archMeta.isSimpleStandard && (
+                                  <span className={ds.infoChip}>{archMeta.shortLabel}</span>
+                                )}
                               </div>
-                            )}
-                          </div>
-                        </div>
-                      )}
-
-                      {(section.hasStrictSlotTimers ||
-                        !archMeta.isSimpleStandard ||
-                        showPrepField ||
-                        showGradingModeSelect) && (
-                        <div className="mt-3 space-y-3 rounded-xl border border-[#CBD8E6] bg-white p-3">
-                          {isTextWriting && (
-                            <div className="flex flex-wrap items-center gap-2 text-xs text-[#14765e]">
-                              <span className={ds.successChip}>
-                                Cách chấm khóa: {getGradingModeMeta('TEXT_RUBRIC').label}
-                              </span>
-                              <span className="font-medium text-[#1E3A5F]">
-                                Bài viết luận văn bản không sử dụng ghi âm giọng nói và không có
-                                câu hỏi phụ.
-                              </span>
+                              <div className="flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  disabled={summary.totalQuestions >= 20}
+                                  aria-label={`Nhân bản vị trí ${slotIndex + 1} của Phần ${sectionIndex + 1}`}
+                                  onClick={() => duplicateSlot(section.localId, slot.localId)}
+                                  className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-semibold text-[#1C4D8D] hover:bg-[#E7F3FB] disabled:opacity-40"
+                                >
+                                  <Copy className="size-3.5" aria-hidden="true" />
+                                  Nhân bản
+                                </button>
+                                {section.slots.length > 1 && (
+                                  <button
+                                    type="button"
+                                    disabled={section.slots.length <= 1}
+                                    aria-label={`Xóa vị trí ${slotIndex + 1} của Phần ${sectionIndex + 1}`}
+                                    onClick={() => removeSlot(section.localId, slot.localId)}
+                                    className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-semibold text-[#9f1239] hover:bg-[#fff1f3] disabled:opacity-40"
+                                  >
+                                    <Trash2 className="size-3.5" aria-hidden="true" />
+                                    Xóa
+                                  </button>
+                                )}
+                              </div>
                             </div>
-                          )}
 
-                          <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-4">
-                            {section.hasStrictSlotTimers && (
+                            <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-5">
                               <div>
                                 <label
-                                  htmlFor={`slot-duration-${slot.localId}`}
-                                  className="text-xs font-semibold text-[#1E3A5F]"
+                                  htmlFor={`slot-qt-${slot.localId}`}
+                                  className={cn(
+                                    'text-[11px] font-semibold',
+                                    slotQtInvalid ||
+                                      validationIssue?.fieldId === `slot-qt-${slot.localId}`
+                                      ? 'font-bold text-[#9f1239]'
+                                      : 'text-[#1E3A5F]',
+                                  )}
                                 >
-                                  Thời lượng cứng vị trí (giây) *
+                                  Loại câu hỏi *
                                 </label>
-                                <input
-                                  id={`slot-duration-${slot.localId}`}
-                                  type="number"
-                                  min={15}
-                                  max={Math.max(15, sectionBudgetSeconds || 10800)}
-                                  step={5}
-                                  value={slot.durationSeconds}
-                                  placeholder="Tối thiểu 15s"
+                                <select
+                                  id={`slot-qt-${slot.localId}`}
+                                  value={slot.questionTypeId}
+                                  aria-invalid={
+                                    slotQtInvalid ||
+                                    validationIssue?.fieldId === `slot-qt-${slot.localId}`
+                                  }
                                   onChange={(e) =>
                                     updateSlot(
                                       section.localId,
                                       slot.localId,
-                                      'durationSeconds',
+                                      'questionTypeId',
                                       e.target.value,
                                     )
                                   }
-                                  aria-invalid={
-                                    slotDurationInvalid ||
-                                    validationIssue?.fieldId === `slot-duration-${slot.localId}`
-                                  }
                                   className={cn(
                                     ds.field,
-                                    'mt-1 h-10 text-xs tabular-nums',
-                                    (slotDurationInvalid ||
-                                      validationIssue?.fieldId === `slot-duration-${slot.localId}`) &&
+                                    'mt-1 h-9 text-xs',
+                                    (slotQtInvalid ||
+                                      validationIssue?.fieldId === `slot-qt-${slot.localId}`) &&
                                       'border-[#c2415b] bg-[#fff1f3] text-[#9f1239] ring-2 ring-[#f3bdc9]',
                                   )}
+                                >
+                                  <option value="">-- Chọn loại --</option>
+                                  {slot.questionTypeId &&
+                                    !questionTypes.some(
+                                      (qtItem) => qtItem.id === slot.questionTypeId,
+                                    ) && (
+                                      <option value={slot.questionTypeId}>
+                                        {allQuestionTypes.find(
+                                          (qtItem) => qtItem.id === slot.questionTypeId,
+                                        )?.name ?? 'Loại câu hỏi cũ'}{' '}
+                                        (Ngừng hoạt động)
+                                      </option>
+                                    )}
+                                  {questionTypes.map((qtItem) => (
+                                    <option key={qtItem.id} value={qtItem.id}>
+                                      {qtItem.code ? `${qtItem.name} (${qtItem.code})` : qtItem.name}
+                                    </option>
+                                  ))}
+                                </select>
+                              </div>
+
+                              <div>
+                                <label
+                                  htmlFor={`slot-clo-${slot.localId}`}
+                                  className="text-[11px] font-semibold text-[#1E3A5F]"
+                                >
+                                  CLO mục tiêu
+                                </label>
+                                <select
+                                  id={`slot-clo-${slot.localId}`}
+                                  value={slot.cloId}
+                                  onChange={(e) =>
+                                    updateSlot(
+                                      section.localId,
+                                      slot.localId,
+                                      'cloId',
+                                      e.target.value,
+                                    )
+                                  }
+                                  className={cn(ds.field, 'mt-1 h-9 text-xs')}
+                                >
+                                  <option value="">Bất kỳ CLO</option>
+                                  {slot.cloId && !clos.some((clo) => clo.id === slot.cloId) && (
+                                    <option value={slot.cloId}>
+                                      {allClos.find((clo) => clo.id === slot.cloId)?.cloCode ??
+                                        'CLO cũ'}{' '}
+                                      (Ngừng hoạt động)
+                                    </option>
+                                  )}
+                                  {clos.map((clo) => (
+                                    <option key={clo.id} value={clo.id}>
+                                      {clo.cloCode} · {clo.description}
+                                    </option>
+                                  ))}
+                                </select>
+                              </div>
+
+                              <div>
+                                <label
+                                  htmlFor={`slot-diff-${slot.localId}`}
+                                  className="text-[11px] font-semibold text-[#1E3A5F]"
+                                >
+                                  Độ khó
+                                </label>
+                                <select
+                                  id={`slot-diff-${slot.localId}`}
+                                  value={slot.difficulty}
+                                  onChange={(e) =>
+                                    updateSlot(
+                                      section.localId,
+                                      slot.localId,
+                                      'difficulty',
+                                      e.target.value as QuestionDifficulty,
+                                    )
+                                  }
+                                  className={cn(ds.field, 'mt-1 h-9 text-xs')}
+                                >
+                                  {DIFFICULTIES.map((d) => (
+                                    <option key={d.value} value={d.value}>
+                                      {d.label}
+                                    </option>
+                                  ))}
+                                </select>
+                              </div>
+
+                              <div>
+                                <label
+                                  htmlFor={`slot-bloom-${slot.localId}`}
+                                  className="text-[11px] font-semibold text-[#1E3A5F]"
+                                >
+                                  Mức Bloom
+                                </label>
+                                <select
+                                  id={`slot-bloom-${slot.localId}`}
+                                  value={slot.bloomLevel}
+                                  onChange={(e) =>
+                                    updateSlot(
+                                      section.localId,
+                                      slot.localId,
+                                      'bloomLevel',
+                                      e.target.value as BloomLevel | '',
+                                    )
+                                  }
+                                  className={cn(ds.field, 'mt-1 h-9 text-xs')}
+                                >
+                                  <option value="">Không cố định</option>
+                                  {BLOOM_LEVELS.map((level) => (
+                                    <option key={level} value={level}>
+                                      {level}
+                                    </option>
+                                  ))}
+                                </select>
+                              </div>
+
+                              <div>
+                                <label
+                                  htmlFor={`slot-pts-${slot.localId}`}
+                                  className={cn(
+                                    'text-[11px]',
+                                    slotPointsHighlighted
+                                      ? 'font-bold text-[#9f1239]'
+                                      : 'font-semibold text-[#1E3A5F]',
+                                  )}
+                                >
+                                  {showPercent ? 'Tỷ trọng (%) *' : 'Trọng số điểm *'}
+                                </label>
+                                <input
+                                  id={`slot-pts-${slot.localId}`}
+                                  type={showPercent ? 'text' : 'number'}
+                                  inputMode="decimal"
+                                  min={showPercent ? undefined : 0.01}
+                                  max={showPercent ? undefined : 10}
+                                  step={showPercent ? undefined : 0.01}
+                                  aria-invalid={slotPointsHighlighted}
+                                  value={pointsDisplayValue}
+                                  onChange={(e) => {
+                                    const raw = e.target.value
+                                    if (!showPercent) {
+                                      setHasEditedPoints(true)
+                                      updateSlot(section.localId, slot.localId, 'maxPoints', raw)
+                                      return
+                                    }
+                                    setHasEditedPoints(true)
+                                    setPercentDrafts((prev) => ({ ...prev, [slot.localId]: raw }))
+                                    const normalized = raw.trim().replace(',', '.')
+                                    if (normalized === '') {
+                                      updateSlot(section.localId, slot.localId, 'maxPoints', '')
+                                      return
+                                    }
+                                    const parsedPct = Number(normalized)
+                                    const nextPts = Number.isFinite(parsedPct)
+                                      ? (Math.round(parsedPct * 10) / 100).toFixed(2)
+                                      : raw
+                                    updateSlot(section.localId, slot.localId, 'maxPoints', nextPts)
+                                  }}
+                                  onBlur={() => {
+                                    if (!showPercent) return
+                                    const draft = percentDrafts[slot.localId]
+                                    if (draft === undefined) return
+                                    const normalized = draft.trim().replace(',', '.')
+                                    if (normalized === '' || Number.isFinite(Number(normalized))) {
+                                      setPercentDrafts((prev) => {
+                                        if (!(slot.localId in prev)) return prev
+                                        const next = { ...prev }
+                                        delete next[slot.localId]
+                                        return next
+                                      })
+                                    }
+                                  }}
+                                  className={cn(
+                                    ds.field,
+                                    'mt-1 h-9 text-xs tabular-nums',
+                                    slotPointsHighlighted &&
+                                      'border-[#c2415b] bg-[#fff1f3] font-bold text-[#9f1239] ring-2 ring-[#f3bdc9]',
+                                  )}
                                 />
-                                {slotDurationInvalid && (
-                                  <p className="mt-1 text-[11px] font-semibold text-[#9f1239]">
-                                    Tối thiểu 15s và không vượt quá {sectionBudgetSeconds}s của Phần.
+                                {slotPointsInvalid && (
+                                  <p className="mt-0.5 text-[11px] font-semibold text-[#9f1239]">
+                                    {showPercent ? '0% < x ≤ 100%' : '0.01 – 10.00'}
                                   </p>
+                                )}
+                              </div>
+                            </div>
+
+                            {(archMeta.minSubItemsFloor >= 1 ||
+                              (!archMeta.isSimpleStandard && !isTextWriting) ||
+                              parsedMaxSubLive > 0 ||
+                              slotSubItemsInvalid) && (
+                              <div
+                                className={cn(
+                                  'mt-2.5 flex flex-wrap items-end gap-3 rounded-lg border bg-white px-3 py-2',
+                                  slotSubItemsInvalid
+                                    ? 'border-[#c2415b] ring-1 ring-[#f3bdc9]'
+                                    : 'border-[#CBD8E6]',
+                                )}
+                              >
+                                <span
+                                  className={cn(
+                                    'text-xs font-semibold',
+                                    slotSubItemsInvalid ? 'text-[#9f1239]' : 'text-[#0F2854]',
+                                  )}
+                                >
+                                  Số câu con:
+                                </span>
+                                <div className="flex items-center gap-1.5">
+                                  <label
+                                    htmlFor={`slot-min-sub-${slot.localId}`}
+                                    className="text-xs font-medium text-[#1E3A5F]"
+                                  >
+                                    Tối thiểu
+                                  </label>
+                                  <input
+                                    id={`slot-min-sub-${slot.localId}`}
+                                    type="number"
+                                    min={archMeta.minSubItemsFloor}
+                                    max={archMeta.maxSubItemsCeiling}
+                                    step={1}
+                                    aria-invalid={slotSubItemsInvalid}
+                                    value={slot.minSubItems}
+                                    onChange={(event) =>
+                                      updateSlot(
+                                        section.localId,
+                                        slot.localId,
+                                        'minSubItems',
+                                        event.target.value,
+                                      )
+                                    }
+                                    className={cn(
+                                      ds.field,
+                                      'h-8 w-20 text-xs tabular-nums',
+                                      slotSubItemsInvalid &&
+                                        'border-[#c2415b] bg-[#fff1f3] text-[#9f1239]',
+                                    )}
+                                  />
+                                </div>
+                                <div className="flex items-center gap-1.5">
+                                  <label
+                                    htmlFor={`slot-max-sub-${slot.localId}`}
+                                    className="text-xs font-medium text-[#1E3A5F]"
+                                  >
+                                    Tối đa
+                                  </label>
+                                  <input
+                                    id={`slot-max-sub-${slot.localId}`}
+                                    type="number"
+                                    min={archMeta.minSubItemsFloor}
+                                    max={archMeta.maxSubItemsCeiling}
+                                    step={1}
+                                    aria-invalid={slotSubItemsInvalid}
+                                    value={slot.maxSubItems}
+                                    onChange={(event) =>
+                                      updateSlot(
+                                        section.localId,
+                                        slot.localId,
+                                        'maxSubItems',
+                                        event.target.value,
+                                      )
+                                    }
+                                    className={cn(
+                                      ds.field,
+                                      'h-8 w-20 text-xs tabular-nums',
+                                      slotSubItemsInvalid &&
+                                        'border-[#c2415b] bg-[#fff1f3] text-[#9f1239]',
+                                    )}
+                                  />
+                                </div>
+                                {slotSubItemsInvalid && (
+                                  <span className="text-[11px] font-semibold text-[#9f1239]">
+                                    {archMeta.minSubItemsFloor}–{archMeta.maxSubItemsCeiling} (Tối
+                                    thiểu ≤ Tối đa)
+                                  </span>
                                 )}
                               </div>
                             )}
 
-                            {showPrepField && (
-                              <div>
-                                <label
-                                  htmlFor={`slot-prep-${slot.localId}`}
-                                  className="text-xs font-semibold text-[#1E3A5F]"
-                                >
-                                  Thời gian chuẩn bị (giây, 0–600)
-                                </label>
-                                <input
-                                  id={`slot-prep-${slot.localId}`}
-                                  type="number"
-                                  min={0}
-                                  max={600}
-                                  step={5}
-                                  value={slot.prepSeconds}
-                                  placeholder="Không bắt buộc"
-                                  onChange={(e) =>
-                                    updateSlot(
-                                      section.localId,
-                                      slot.localId,
-                                      'prepSeconds',
-                                      e.target.value,
-                                    )
-                                  }
-                                  aria-invalid={
-                                    validationIssue?.fieldId === `slot-prep-${slot.localId}`
-                                  }
-                                  className={cn(
-                                    ds.field,
-                                    'mt-1 h-10 text-xs tabular-nums',
-                                    validationIssue?.fieldId === `slot-prep-${slot.localId}` &&
-                                      'border-[#c2415b] bg-[#fff1f3] text-[#9f1239] ring-2 ring-[#f3bdc9]',
+                            <details
+                              className={cn(
+                                'mt-2.5 rounded-lg border bg-white px-3 py-2',
+                                slotHasAdvancedIssue
+                                  ? 'border-[#c2415b] ring-1 ring-[#f3bdc9]'
+                                  : 'border-[#DCE6F2]',
+                              )}
+                              open={
+                                !archMeta.isSimpleStandard ||
+                                section.hasStrictSlotTimers ||
+                                slotHasAdvancedIssue
+                              }
+                            >
+                              <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-xs font-semibold text-[#1C4D8D]">
+                                <span>Tùy chọn nâng cao</span>
+                                <span className="flex flex-wrap items-center gap-1 font-normal text-[#49698C]">
+                                  {!isTextWriting && (
+                                    <span>
+                                      {slot.inputMode === 'VoiceOnly'
+                                        ? 'Chỉ ghi âm'
+                                        : `Sửa ${slot.transcriptBufferSeconds || 60}s`}
+                                    </span>
                                   )}
-                                />
-                              </div>
-                            )}
-
-                            {showGradingModeSelect && (
-                              <div>
-                                <label
-                                  htmlFor={`slot-grading-${slot.localId}`}
-                                  className="text-xs font-semibold text-[#1E3A5F]"
-                                >
-                                  Cách chấm điểm
-                                </label>
-                                <select
-                                  id={`slot-grading-${slot.localId}`}
-                                  disabled={archMeta.allowedGradingModes.length === 1}
-                                  value={
-                                    archMeta.allowedGradingModes.length === 1
-                                      ? archMeta.defaultGradingMode
-                                      : slot.gradingMode
-                                  }
-                                  onChange={(e) =>
-                                    updateSlot(
-                                      section.localId,
-                                      slot.localId,
-                                      'gradingMode',
-                                      e.target.value as SlotGradingMode,
-                                    )
-                                  }
-                                  className={cn(
-                                    ds.field,
-                                    'mt-1 h-10 text-xs disabled:bg-[#EEF3F8]',
+                                  {slot.hasFollowUp && (
+                                    <span>· Phụ ≤ {slot.maxFollowUpQuestions}</span>
                                   )}
-                                >
-                                  {archMeta.allowedGradingModes.map((mode) => (
-                                    <option key={mode} value={mode}>
-                                      {getGradingModeMeta(mode).label}
-                                    </option>
-                                  ))}
-                                </select>
-                              </div>
-                            )}
+                                  {section.hasStrictSlotTimers && slot.durationSeconds && (
+                                    <span>· {slot.durationSeconds}s</span>
+                                  )}
+                                </span>
+                              </summary>
 
-                          </div>
-
-                          {(archMeta.supportsAudioStimulus ||
-                            archMeta.supportsNotepad ||
-                            archMeta.supportsKeepStimulusVisible) && (
-                            <div className="flex flex-wrap items-center gap-3 border-t border-[#E2ECF5] pt-2.5 text-xs">
-                              {archMeta.supportsAudioStimulus && (
-                                <div className="flex flex-wrap items-center gap-2">
-                                  <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-[#CBD8E6] bg-[#F8FBFD] px-2.5 py-1.5 font-semibold text-[#0F2854]">
-                                    <input
-                                      type="checkbox"
-                                      checked={slot.useAudioStimulus}
-                                      onChange={(e) =>
-                                        updateSlot(
-                                          section.localId,
-                                          slot.localId,
-                                          'useAudioStimulus',
-                                          e.target.checked,
-                                        )
-                                      }
-                                      className="size-4 accent-[#1C4D8D]"
-                                    />
-                                    Kèm tệp âm thanh ngữ liệu (Audio R2)
-                                  </label>
-                                  {slot.useAudioStimulus && (
-                                    <div className="flex items-center gap-1.5">
+                              <div className="mt-2.5 space-y-2.5 border-t border-[#EEF3F8] pt-2.5">
+                                {!isTextWriting && (
+                                  <div className="grid gap-2.5 md:grid-cols-3">
+                                    <div>
                                       <label
-                                        htmlFor={`slot-audio-plays-${slot.localId}`}
-                                        className="font-semibold text-[#1E3A5F]"
+                                        htmlFor={`slot-mode-${slot.localId}`}
+                                        className="text-[11px] font-semibold text-[#1E3A5F]"
                                       >
-                                        Số lượt nghe tối đa (1–5)
+                                        Chế độ trả lời
                                       </label>
-                                      <input
-                                        id={`slot-audio-plays-${slot.localId}`}
-                                        type="number"
-                                        min={1}
-                                        max={5}
-                                        step={1}
-                                        value={slot.maxAudioPlays}
+                                      <select
+                                        id={`slot-mode-${slot.localId}`}
+                                        value={slot.inputMode}
                                         onChange={(e) =>
                                           updateSlot(
                                             section.localId,
                                             slot.localId,
-                                            'maxAudioPlays',
+                                            'inputMode',
+                                            e.target.value as BlueprintInputMode,
+                                          )
+                                        }
+                                        className={cn(ds.field, 'mt-1 h-9 text-xs')}
+                                      >
+                                        <option value="VoiceOnly">Chỉ ghi âm</option>
+                                        <option value="VoiceWithTranscriptEdit">
+                                          Ghi âm + Sửa văn bản nhận diện
+                                        </option>
+                                      </select>
+                                    </div>
+
+                                    <div>
+                                      <label
+                                        htmlFor={`slot-buffer-${slot.localId}`}
+                                        className="text-[11px] font-semibold text-[#1E3A5F]"
+                                      >
+                                        Sửa nhận diện (giây)
+                                      </label>
+                                      <input
+                                        id={`slot-buffer-${slot.localId}`}
+                                        type="number"
+                                        min={10}
+                                        max={300}
+                                        step={5}
+                                        disabled={slot.inputMode === 'VoiceOnly'}
+                                        value={
+                                          slot.inputMode === 'VoiceOnly'
+                                            ? ''
+                                            : slot.transcriptBufferSeconds
+                                        }
+                                        placeholder={
+                                          slot.inputMode === 'VoiceOnly' ? '—' : '10–300'
+                                        }
+                                        onChange={(e) =>
+                                          updateSlot(
+                                            section.localId,
+                                            slot.localId,
+                                            'transcriptBufferSeconds',
                                             e.target.value,
                                           )
                                         }
-                                        className={cn(ds.field, 'h-8 w-16 px-2 text-center tabular-nums')}
+                                        className={cn(
+                                          ds.field,
+                                          'mt-1 h-9 text-xs tabular-nums disabled:bg-[#EEF3F8]',
+                                        )}
                                       />
-                                      <span className="text-[11px] font-medium text-[#1C4D8D]">
-                                        (Bật Audio yêu cầu câu chọn từ Ngân hàng phải có file nghe R2)
-                                      </span>
                                     </div>
-                                  )}
-                                </div>
-                              )}
-                              {archMeta.supportsNotepad && (
-                                <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-[#CBD8E6] bg-[#F8FBFD] px-2.5 py-1.5 font-semibold text-[#0F2854]">
-                                  <input
-                                    type="checkbox"
-                                    checked={slot.allowNotepad}
-                                    onChange={(e) =>
-                                      updateSlot(
-                                        section.localId,
-                                        slot.localId,
-                                        'allowNotepad',
-                                        e.target.checked,
-                                      )
-                                    }
-                                    className="size-4 accent-[#1C4D8D]"
-                                  />
-                                  Bật bảng nháp (Notepad)
-                                </label>
-                              )}
-                              {archMeta.supportsKeepStimulusVisible && (
-                                <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-[#CBD8E6] bg-[#F8FBFD] px-2.5 py-1.5 font-semibold text-[#0F2854]">
-                                  <input
-                                    type="checkbox"
-                                    checked={slot.keepStimulusVisible}
-                                    onChange={(e) =>
-                                      updateSlot(
-                                        section.localId,
-                                        slot.localId,
-                                        'keepStimulusVisible',
-                                        e.target.checked,
-                                      )
-                                    }
-                                    className="size-4 accent-[#1C4D8D]"
-                                  />
-                                  Giữ ngữ liệu hiển thị khi trả lời
-                                </label>
-                              )}
-                            </div>
-                          )}
 
-                          {archMeta.requiresContextSource && (
-                            <div className="border-t border-[#E2ECF5] pt-2.5">
-                              <label
-                                htmlFor={`slot-source-${slot.localId}`}
-                                className="text-xs font-semibold text-[#1E3A5F]"
-                              >
-                                Vị trí nguồn đối chiếu (phải đứng trước vị trí này) *
-                              </label>
-                              {priorSlotOptions.length === 0 ? (
-                                <p className="mt-1 rounded-lg border border-[#efd092] bg-[#fff8eb] px-3 py-2 text-xs font-medium text-[#855209]">
-                                  Cần có ít nhất 1 vị trí đứng trước để chọn làm nguồn đối chiếu chéo.
-                                </p>
-                              ) : (
-                                <select
-                                  id={`slot-source-${slot.localId}`}
-                                  value={slot.contextSourceLocalId}
-                                  onChange={(e) =>
-                                    updateSlot(
-                                      section.localId,
-                                      slot.localId,
-                                      'contextSourceLocalId',
-                                      e.target.value,
-                                    )
-                                  }
-                                  aria-invalid={
-                                    validationIssue?.fieldId === `slot-source-${slot.localId}`
-                                  }
-                                  className={cn(
-                                    ds.field,
-                                    'mt-1 h-10 text-xs',
-                                    validationIssue?.fieldId === `slot-source-${slot.localId}` &&
-                                      'border-[#c2415b] bg-[#fff1f3] text-[#9f1239] ring-2 ring-[#f3bdc9]',
-                                  )}
-                                >
-                                  <option value="">-- Chọn vị trí nguồn đứng trước --</option>
-                                  {priorSlotOptions.map((candidate) => (
-                                    <option key={candidate.localId} value={candidate.localId}>
-                                      Phần {candidate.sectionIndex + 1} · Vị trí{' '}
-                                      {candidate.sectionIndex + 1}.{candidate.slotIndex + 1} (Câu{' '}
-                                      {candidate.globalOrderIndex} · {candidate.questionTypeName})
-                                    </option>
-                                  ))}
-                                </select>
-                              )}
-                            </div>
-                          )}
-                        </div>
-                      )}
-                      </details>
+                                    <div className="flex flex-wrap items-end gap-2">
+                                      <label className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg border border-[#CBD8E6] bg-[#F8FBFD] px-2.5 text-xs font-semibold text-[#0F2854]">
+                                        <input
+                                          type="checkbox"
+                                          checked={slot.hasFollowUp}
+                                          onChange={(e) =>
+                                            updateSlot(
+                                              section.localId,
+                                              slot.localId,
+                                              'hasFollowUp',
+                                              e.target.checked,
+                                            )
+                                          }
+                                          className="size-3.5 accent-[#1C4D8D]"
+                                        />
+                                        Câu hỏi phụ
+                                      </label>
+                                      {slot.hasFollowUp && (
+                                        <div className="w-24">
+                                          <label
+                                            htmlFor={`slot-fu-${slot.localId}`}
+                                            className="text-[11px] font-semibold text-[#1E3A5F]"
+                                          >
+                                            Tối đa (1–5)
+                                          </label>
+                                          <input
+                                            id={`slot-fu-${slot.localId}`}
+                                            type="number"
+                                            min={1}
+                                            max={5}
+                                            step={1}
+                                            value={slot.maxFollowUpQuestions}
+                                            onChange={(e) =>
+                                              updateSlot(
+                                                section.localId,
+                                                slot.localId,
+                                                'maxFollowUpQuestions',
+                                                e.target.value,
+                                              )
+                                            }
+                                            aria-invalid={
+                                              validationIssue?.fieldId === `slot-fu-${slot.localId}`
+                                            }
+                                            className={cn(
+                                              ds.field,
+                                              'mt-1 h-9 text-xs tabular-nums',
+                                              validationIssue?.fieldId ===
+                                                `slot-fu-${slot.localId}` &&
+                                                'border-[#c2415b] bg-[#fff1f3] text-[#9f1239]',
+                                            )}
+                                          />
+                                        </div>
+                                      )}
+                                    </div>
+                                  </div>
+                                )}
+
+                                {(section.hasStrictSlotTimers ||
+                                  !archMeta.isSimpleStandard ||
+                                  showPrepField ||
+                                  showGradingModeSelect) && (
+                                  <div className="space-y-2.5 border-t border-[#EEF3F8] pt-2.5">
+                                    {isTextWriting && (
+                                      <div className="flex flex-wrap items-center gap-2 text-xs">
+                                        <span className={ds.successChip}>
+                                          Cách chấm khóa: {getGradingModeMeta('TEXT_RUBRIC').label}
+                                        </span>
+                                      </div>
+                                    )}
+
+                                    <div className="grid gap-2.5 md:grid-cols-3">
+                                      {section.hasStrictSlotTimers && (
+                                        <div>
+                                          <label
+                                            htmlFor={`slot-duration-${slot.localId}`}
+                                            className="text-[11px] font-semibold text-[#1E3A5F]"
+                                          >
+                                            Thời lượng cứng vị trí (giây) *
+                                          </label>
+                                          <input
+                                            id={`slot-duration-${slot.localId}`}
+                                            type="number"
+                                            min={15}
+                                            max={Math.max(15, sectionBudgetSeconds || 10800)}
+                                            step={5}
+                                            value={slot.durationSeconds}
+                                            placeholder="≥ 15s"
+                                            onChange={(e) =>
+                                              updateSlot(
+                                                section.localId,
+                                                slot.localId,
+                                                'durationSeconds',
+                                                e.target.value,
+                                              )
+                                            }
+                                            aria-invalid={
+                                              slotDurationInvalid ||
+                                              validationIssue?.fieldId ===
+                                                `slot-duration-${slot.localId}`
+                                            }
+                                            className={cn(
+                                              ds.field,
+                                              'mt-1 h-9 text-xs tabular-nums',
+                                              (slotDurationInvalid ||
+                                                validationIssue?.fieldId ===
+                                                  `slot-duration-${slot.localId}`) &&
+                                                'border-[#c2415b] bg-[#fff1f3] text-[#9f1239]',
+                                            )}
+                                          />
+                                        </div>
+                                      )}
+
+                                      {showPrepField && (
+                                        <div>
+                                          <label
+                                            htmlFor={`slot-prep-${slot.localId}`}
+                                            className="text-[11px] font-semibold text-[#1E3A5F]"
+                                          >
+                                            Thời gian chuẩn bị (giây, 0–600)
+                                          </label>
+                                          <input
+                                            id={`slot-prep-${slot.localId}`}
+                                            type="number"
+                                            min={0}
+                                            max={600}
+                                            step={5}
+                                            value={slot.prepSeconds}
+                                            placeholder="0–600"
+                                            onChange={(e) =>
+                                              updateSlot(
+                                                section.localId,
+                                                slot.localId,
+                                                'prepSeconds',
+                                                e.target.value,
+                                              )
+                                            }
+                                            aria-invalid={
+                                              validationIssue?.fieldId ===
+                                              `slot-prep-${slot.localId}`
+                                            }
+                                            className={cn(
+                                              ds.field,
+                                              'mt-1 h-9 text-xs tabular-nums',
+                                              validationIssue?.fieldId ===
+                                                `slot-prep-${slot.localId}` &&
+                                                'border-[#c2415b] bg-[#fff1f3] text-[#9f1239]',
+                                            )}
+                                          />
+                                        </div>
+                                      )}
+
+                                      {showGradingModeSelect && (
+                                        <div>
+                                          <label
+                                            htmlFor={`slot-grading-${slot.localId}`}
+                                            className="text-[11px] font-semibold text-[#1E3A5F]"
+                                          >
+                                            Cách chấm điểm
+                                          </label>
+                                          <select
+                                            id={`slot-grading-${slot.localId}`}
+                                            disabled={archMeta.allowedGradingModes.length === 1}
+                                            value={
+                                              archMeta.allowedGradingModes.length === 1
+                                                ? archMeta.defaultGradingMode
+                                                : slot.gradingMode
+                                            }
+                                            onChange={(e) =>
+                                              updateSlot(
+                                                section.localId,
+                                                slot.localId,
+                                                'gradingMode',
+                                                e.target.value as SlotGradingMode,
+                                              )
+                                            }
+                                            className={cn(
+                                              ds.field,
+                                              'mt-1 h-9 text-xs disabled:bg-[#EEF3F8]',
+                                            )}
+                                          >
+                                            {archMeta.allowedGradingModes.map((mode) => (
+                                              <option key={mode} value={mode}>
+                                                {getGradingModeMeta(mode).label}
+                                              </option>
+                                            ))}
+                                          </select>
+                                        </div>
+                                      )}
+                                    </div>
+
+                                    {(archMeta.supportsAudioStimulus ||
+                                      archMeta.supportsNotepad ||
+                                      archMeta.supportsKeepStimulusVisible) && (
+                                      <div className="flex flex-wrap items-center gap-2 text-xs">
+                                        {archMeta.supportsAudioStimulus && (
+                                          <div className="flex flex-wrap items-center gap-2">
+                                            <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[#CBD8E6] bg-[#F8FBFD] px-2.5 py-1 font-semibold text-[#0F2854]">
+                                              <input
+                                                type="checkbox"
+                                                checked={slot.useAudioStimulus}
+                                                onChange={(e) =>
+                                                  updateSlot(
+                                                    section.localId,
+                                                    slot.localId,
+                                                    'useAudioStimulus',
+                                                    e.target.checked,
+                                                  )
+                                                }
+                                                className="size-3.5 accent-[#1C4D8D]"
+                                              />
+                                              Kèm tệp âm thanh ngữ liệu (Audio R2)
+                                            </label>
+                                            {slot.useAudioStimulus && (
+                                              <div className="flex flex-wrap items-center gap-1.5">
+                                                <label
+                                                  htmlFor={`slot-audio-plays-${slot.localId}`}
+                                                  className="font-semibold text-[#1E3A5F]"
+                                                >
+                                                  Số lượt nghe tối đa (1–5)
+                                                </label>
+                                                <input
+                                                  id={`slot-audio-plays-${slot.localId}`}
+                                                  type="number"
+                                                  min={1}
+                                                  max={5}
+                                                  step={1}
+                                                  value={slot.maxAudioPlays}
+                                                  onChange={(e) =>
+                                                    updateSlot(
+                                                      section.localId,
+                                                      slot.localId,
+                                                      'maxAudioPlays',
+                                                      e.target.value,
+                                                    )
+                                                  }
+                                                  className={cn(
+                                                    ds.field,
+                                                    'h-8 w-16 px-2 text-center tabular-nums',
+                                                  )}
+                                                />
+                                                <span className="text-[11px] font-medium text-[#1C4D8D]">
+                                                  (Bật Audio yêu cầu câu chọn từ Ngân hàng phải có file nghe R2)
+                                                </span>
+                                              </div>
+                                            )}
+                                          </div>
+                                        )}
+                                        {archMeta.supportsNotepad && (
+                                          <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[#CBD8E6] bg-[#F8FBFD] px-2.5 py-1 font-semibold text-[#0F2854]">
+                                            <input
+                                              type="checkbox"
+                                              checked={slot.allowNotepad}
+                                              onChange={(e) =>
+                                                updateSlot(
+                                                  section.localId,
+                                                  slot.localId,
+                                                  'allowNotepad',
+                                                  e.target.checked,
+                                                )
+                                              }
+                                              className="size-3.5 accent-[#1C4D8D]"
+                                            />
+                                            Bật bảng nháp (Notepad)
+                                          </label>
+                                        )}
+                                        {archMeta.supportsKeepStimulusVisible && (
+                                          <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[#CBD8E6] bg-[#F8FBFD] px-2.5 py-1 font-semibold text-[#0F2854]">
+                                            <input
+                                              type="checkbox"
+                                              checked={slot.keepStimulusVisible}
+                                              onChange={(e) =>
+                                                updateSlot(
+                                                  section.localId,
+                                                  slot.localId,
+                                                  'keepStimulusVisible',
+                                                  e.target.checked,
+                                                )
+                                              }
+                                              className="size-3.5 accent-[#1C4D8D]"
+                                            />
+                                            Giữ ngữ liệu khi trả lời
+                                          </label>
+                                        )}
+                                      </div>
+                                    )}
+
+                                    {archMeta.requiresContextSource && (
+                                      <div>
+                                        <label
+                                          htmlFor={`slot-source-${slot.localId}`}
+                                          className="text-[11px] font-semibold text-[#1E3A5F]"
+                                        >
+                                          Vị trí nguồn đối chiếu (đứng trước) *
+                                        </label>
+                                        {priorSlotOptions.length === 0 ? (
+                                          <p className="mt-1 rounded-lg border border-[#efd092] bg-[#fff8eb] px-3 py-1.5 text-xs font-medium text-[#855209]">
+                                            Cần ít nhất 1 vị trí đứng trước để đối chiếu.
+                                          </p>
+                                        ) : (
+                                          <select
+                                            id={`slot-source-${slot.localId}`}
+                                            value={slot.contextSourceLocalId}
+                                            onChange={(e) =>
+                                              updateSlot(
+                                                section.localId,
+                                                slot.localId,
+                                                'contextSourceLocalId',
+                                                e.target.value,
+                                              )
+                                            }
+                                            aria-invalid={
+                                              validationIssue?.fieldId ===
+                                              `slot-source-${slot.localId}`
+                                            }
+                                            className={cn(
+                                              ds.field,
+                                              'mt-1 h-9 text-xs',
+                                              validationIssue?.fieldId ===
+                                                `slot-source-${slot.localId}` &&
+                                                'border-[#c2415b] bg-[#fff1f3] text-[#9f1239]',
+                                            )}
+                                          >
+                                            <option value="">-- Chọn vị trí nguồn --</option>
+                                            {priorSlotOptions.map((candidate) => (
+                                              <option
+                                                key={candidate.localId}
+                                                value={candidate.localId}
+                                              >
+                                                Phần {candidate.sectionIndex + 1} · Vị trí{' '}
+                                                {candidate.sectionIndex + 1}.{candidate.slotIndex + 1}{' '}
+                                                (Câu {candidate.globalOrderIndex} ·{' '}
+                                                {candidate.questionTypeName})
+                                              </option>
+                                            ))}
+                                          </select>
+                                        )}
+                                      </div>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+                            </details>
+                          </div>
+                        )
+                      })}
                     </div>
-                    )
-                  })}
                   </div>
-                </div>
-                )}
-              </div>
-              )
-            })}
-          </div>
-
-          {validationIssue?.sectionId && (
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#f3bdc9] bg-[#fff1f3] px-4 py-2.5 text-xs font-semibold text-[#9f1239]">
-              <span className="inline-flex items-center gap-2">
-                <AlertCircle className="size-4 shrink-0" aria-hidden="true" />
-                Có lỗi cần chỉnh sửa ở Phần{' '}
-                {Math.max(1, sections.findIndex((s) => s.localId === validationIssue.sectionId) + 1)}.
-              </span>
-              <button
-                type="button"
-                onClick={() => focusIssueTarget(validationIssue)}
-                className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[#c2415b] bg-white px-3 py-1.5 text-xs font-bold text-[#9f1239] hover:bg-[#fdecec]"
-              >
-                <ArrowDownRight className="size-3.5" aria-hidden="true" />
-                Đi tới chỗ lỗi
-              </button>
-            </div>
-          )}
-
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#CBD8E6] pt-4">
-            <button
-              type="button"
-              disabled={summary.totalQuestions >= 20}
-              title={
-                summary.totalQuestions >= 20
-                  ? 'Khung đề thi thật tối đa 20 câu hỏi.'
-                  : undefined
-              }
-              className={ds.outlineButton}
-              onClick={addSection}
-            >
-              <Plus className="size-4" aria-hidden="true" />
-              Thêm Phần thi mới
-            </button>
-            <div className="flex flex-wrap items-center justify-end gap-3">
-              {!summary.isPointsExact && (
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-xs font-semibold text-[#9f1239]">
-                    Cần tổng trọng số bằng đúng 10.00 đ để lưu (hiện tại:{' '}
-                    {summary.totalPoints.toFixed(2)} đ · {pointsDeltaText})
-                  </span>
-                  <button
-                    type="button"
-                    onClick={distributePointsEvenly}
-                    className="inline-flex h-8 items-center rounded-lg border border-[#c2415b] bg-[#fff1f3] px-2.5 text-xs font-bold text-[#9f1239] hover:bg-[#fdecec]"
-                  >
-                    {showPercent ? 'Chia đều 100%' : 'Chia đều 10.00 đ'}
-                  </button>
-                </div>
-              )}
-              <button
-                type="submit"
-                disabled={saving}
-                className={ds.primaryButton}
-              >
-                <Save className="size-4" aria-hidden="true" />
-                {saving ? 'Đang lưu Khung đề…' : 'Lưu Khung đề thi thật'}
-              </button>
+                )
+              })}
             </div>
           </div>
         </form>
@@ -2883,7 +2936,8 @@ export function OfficialBlueprintEditorPanel({
           title={`Khung đề v${previewVersion.version}: ${previewVersion.name}`}
           eyebrow={previewVersion.courseCode}
           icon={History}
-          size="lg"
+          size="3xl"
+          maxHeight="max-h-[min(92dvh,840px)]"
           onClose={() => setPreviewVersion(null)}
           footer={
             <div className="flex justify-end">
@@ -2897,108 +2951,128 @@ export function OfficialBlueprintEditorPanel({
             </div>
           }
         >
-          <div className="space-y-4">
-            <div className="flex flex-wrap gap-2">
-              <span className={ds.infoChip}>
-                <Clock3 className="size-3.5" aria-hidden="true" />
+          <div className="space-y-3.5">
+            <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[#CBD8E6] bg-white px-3.5 py-2 text-xs font-semibold text-[#1E3A5F]">
+              <span className="inline-flex items-center gap-1 font-bold text-[#0F2854]">
+                <Clock3 className="size-3.5 text-[#1C4D8D]" aria-hidden="true" />
                 {previewVersion.durationMinutes} phút
               </span>
-              <span className={ds.infoChip}>{previewVersion.totalQuestions} câu hỏi</span>
-              <span className={ds.infoChip}>
+              <span className="text-[#9EB7D2]">·</span>
+              <span className="font-bold text-[#0F2854]">
+                {previewVersion.sections.length} Phần · {previewVersion.totalQuestions} câu hỏi
+              </span>
+              <span className="text-[#9EB7D2]">·</span>
+              <span>
                 Dễ {previewVersion.easyCount} / TB {previewVersion.mediumCount} / Khó{' '}
                 {previewVersion.hardCount}
               </span>
             </div>
-            {previewVersion.sections.map((sec) => (
-              <div key={sec.id} className="rounded-xl border border-[#CBD8E6] bg-[#F8FBFD] p-3.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h4 className="font-bold text-[#0F2854]">
-                    {formatSectionHeading(sec.orderIndex, sec.title)}
-                  </h4>
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className={ds.infoChip}>{sec.durationMinutes} phút</span>
-                    {sec.hasStrictSlotTimers && (
-                      <span className={ds.infoChip}>
-                        Đồng hồ cứng vị trí ·{' '}
-                        {sec.allowSlotCarryOver ? 'Chuyển giờ dư trong Phần' : 'Không chuyển giờ dư'}
-                      </span>
-                    )}
+            <div
+              className={cn(
+                'grid gap-3.5',
+                previewVersion.sections.length >= 2 && 'lg:grid-cols-2',
+              )}
+            >
+              {previewVersion.sections.map((sec) => (
+                <div key={sec.id} className="rounded-xl border border-[#CBD8E6] bg-white p-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E2ECF5] pb-2">
+                    <h4 className="text-sm font-bold text-[#0F2854]">
+                      {formatSectionHeading(sec.orderIndex, sec.title)}
+                    </h4>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className={ds.infoChip}>{sec.durationMinutes} phút</span>
+                      {sec.hasStrictSlotTimers && (
+                        <span className={ds.infoChip}>
+                          Đồng hồ cứng vị trí ·{' '}
+                          {sec.allowSlotCarryOver
+                            ? 'Chuyển giờ dư trong Phần'
+                            : 'Không chuyển giờ dư'}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  {sec.description && (
+                    <p className="mt-1.5 text-xs text-[#1E3A5F]">{sec.description}</p>
+                  )}
+                  <div className="mt-2 divide-y divide-[#EEF3F8]">
+                    {sec.slots.map((slot) => {
+                      const slotArch = normalizeQuestionArchetype(slot.archetypeCode)
+                      const slotMeta = getArchetypeMeta(slotArch)
+                      const sourceRef = resolveContextSourceLabel(previewVersion, slot)
+                      const minSub = slot.minSubItems ?? 0
+                      const maxSub = slot.maxSubItems ?? 0
+                      return (
+                        <div key={slot.id} className="space-y-1.5 py-2 text-xs text-[#1E3A5F]">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <strong className="text-[#0F2854]">
+                                Câu {slot.globalOrderIndex}:
+                              </strong>{' '}
+                              {slot.questionTypeName} ·{' '}
+                              {DIFFICULTY_LABELS[slot.difficulty] ?? slot.difficulty} ·{' '}
+                              {slot.bloomLevel ?? 'Mức Bloom linh hoạt'} ·{' '}
+                              {slot.cloCode ?? 'Bất kỳ CLO'}
+                            </div>
+                            <span className={cn(ds.successChip, 'shrink-0 tabular-nums')}>
+                              {slot.maxPoints.toFixed(2)} đ
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-1">
+                            {!slotMeta.isSimpleStandard && (
+                              <span className={ds.infoChip}>{slotMeta.shortLabel}</span>
+                            )}
+                            {slot.durationSeconds != null && (
+                              <span className={ds.infoChip}>Giờ cứng {slot.durationSeconds}s</span>
+                            )}
+                            {slot.prepSeconds != null && slot.prepSeconds > 0 && (
+                              <span className={ds.mutedChip}>Chuẩn bị {slot.prepSeconds}s</span>
+                            )}
+                            {maxSub > 0 && (
+                              <span className={ds.infoChip}>
+                                {minSub === maxSub
+                                  ? `${minSub} câu con`
+                                  : `${minSub}–${maxSub} câu con`}
+                              </span>
+                            )}
+                            {slot.maxAudioPlays != null && (
+                              <span className={ds.infoChip}>
+                                Audio tối đa {slot.maxAudioPlays} lần
+                              </span>
+                            )}
+                            {slot.allowNotepad && <span className={ds.mutedChip}>Bảng nháp</span>}
+                            {!slotMeta.isSimpleStandard && slot.keepStimulusVisible === false && (
+                              <span className={ds.mutedChip}>Ẩn ngữ liệu khi trả lời</span>
+                            )}
+                            {sourceRef && (
+                              <span className={ds.infoChip}>Đối chiếu từ {sourceRef}</span>
+                            )}
+                            {slot.gradingMode &&
+                              (!slotMeta.isSimpleStandard ||
+                                slot.gradingMode !== 'TRANSCRIPT_RUBRIC') && (
+                                <span className={ds.mutedChip}>
+                                  {getGradingModeMeta(slot.gradingMode).shortLabel}
+                                </span>
+                              )}
+                            {slotArch !== 'TEXT_WRITING' && (
+                              <span className={ds.mutedChip}>
+                                {slot.inputMode === 'VoiceOnly'
+                                  ? 'Chỉ ghi âm'
+                                  : `Sửa nhận diện ${slot.transcriptBufferSeconds ?? 60}s`}
+                              </span>
+                            )}
+                            {slotArch !== 'TEXT_WRITING' && slot.hasFollowUp && (
+                              <span className={ds.infoChip}>
+                                Câu hỏi phụ tối đa {slot.maxFollowUpQuestions}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      )
+                    })}
                   </div>
                 </div>
-                {sec.description && (
-                  <p className="mt-1 text-xs text-[#1E3A5F]">{sec.description}</p>
-                )}
-                <div className="mt-2.5 divide-y divide-[#E2ECF5]">
-                  {sec.slots.map((slot) => {
-                    const slotArch = normalizeQuestionArchetype(slot.archetypeCode)
-                    const slotMeta = getArchetypeMeta(slotArch)
-                    const sourceRef = resolveContextSourceLabel(previewVersion, slot)
-                    const minSub = slot.minSubItems ?? 0
-                    const maxSub = slot.maxSubItems ?? 0
-                    return (
-                    <div
-                      key={slot.id}
-                      className="flex flex-wrap items-center justify-between gap-2 py-2 text-xs text-[#1E3A5F]"
-                    >
-                      <div>
-                        <strong className="text-[#0F2854]">Câu {slot.globalOrderIndex}:</strong>{' '}
-                        {slot.questionTypeName} ·{' '}
-                        {DIFFICULTY_LABELS[slot.difficulty] ?? slot.difficulty} ·{' '}
-                        {slot.bloomLevel ?? 'Mức Bloom linh hoạt'} · {slot.cloCode ?? 'Bất kỳ CLO'}
-                      </div>
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className={ds.successChip}>{slot.maxPoints.toFixed(2)} đ</span>
-                        {!slotMeta.isSimpleStandard && (
-                          <span className={ds.infoChip}>{slotMeta.shortLabel}</span>
-                        )}
-                        {slot.durationSeconds != null && (
-                          <span className={ds.infoChip}>Giờ cứng {slot.durationSeconds}s</span>
-                        )}
-                        {slot.prepSeconds != null && slot.prepSeconds > 0 && (
-                          <span className={ds.mutedChip}>Chuẩn bị {slot.prepSeconds}s</span>
-                        )}
-                        {maxSub > 0 && (
-                          <span className={ds.infoChip}>
-                            {minSub === maxSub ? `${minSub} câu con` : `${minSub}–${maxSub} câu con`}
-                          </span>
-                        )}
-                        {slot.maxAudioPlays != null && (
-                          <span className={ds.infoChip}>Audio tối đa {slot.maxAudioPlays} lần</span>
-                        )}
-                        {slot.allowNotepad && <span className={ds.mutedChip}>Bảng nháp</span>}
-                        {!slotMeta.isSimpleStandard && slot.keepStimulusVisible === false && (
-                          <span className={ds.mutedChip}>Ẩn ngữ liệu khi trả lời</span>
-                        )}
-                        {sourceRef && (
-                          <span className={ds.infoChip}>Đối chiếu từ {sourceRef}</span>
-                        )}
-                        {slot.gradingMode &&
-                          (!slotMeta.isSimpleStandard || slot.gradingMode !== 'TRANSCRIPT_RUBRIC') && (
-                            <span className={ds.mutedChip}>
-                              {getGradingModeMeta(slot.gradingMode).shortLabel}
-                            </span>
-                          )}
-                        {slotArch !== 'TEXT_WRITING' && (
-                          <>
-                            <span className={ds.mutedChip}>
-                              {slot.inputMode === 'VoiceOnly'
-                                ? 'Chỉ ghi âm'
-                                : `Sửa nhận diện ${slot.transcriptBufferSeconds ?? 60}s`}
-                            </span>
-                            <span className={ds.mutedChip}>
-                              {slot.hasFollowUp
-                                ? `Câu hỏi phụ tối đa ${slot.maxFollowUpQuestions}`
-                                : 'Không có câu hỏi phụ'}
-                            </span>
-                          </>
-                        )}
-                      </div>
-                    </div>
-                    )
-                  })}
-                </div>
-              </div>
-            ))}
+              ))}
+            </div>
           </div>
         </FormDialog>
       )}

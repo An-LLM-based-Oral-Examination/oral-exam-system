@@ -1,5 +1,5 @@
 import { courseCodeTone } from '@/lib/courseCodeTone'
-import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { CompactPagination } from '@/components/common/CompactPagination'
 import {
@@ -26,12 +26,6 @@ import { toast } from '@/components/common/toastStore'
 import { BannerFact, PageBanner } from '@/design/ui'
 import { ds } from '@/design/system'
 import { userMessage } from '@/lib/userMessage'
-
-const LecturerOverviewThreeScene = lazy(() =>
-  import('./LecturerOverviewThreeScene').then((module) => ({
-    default: module.LecturerOverviewThreeScene,
-  })),
-)
 
 interface DashboardMetric {
   label: string
@@ -276,6 +270,7 @@ export function LecturerDashboardPage() {
   return (
     <div className={ds.page}>
       <PageBanner
+        compact
         icon={GraduationCap}
         eyebrow={`Học kỳ ${semester?.name || semesterCode || 'hiện tại'}`}
         title={
@@ -284,7 +279,7 @@ export function LecturerDashboardPage() {
             <span className="text-[#BDE8F5]">{user?.fullName ?? 'Giảng viên'}</span>
           </>
         }
-        description="Soạn câu hỏi luyện tập, mở ca vấn đáp trên lớp với mã vào phòng đổi mỗi 5 phút, rồi hậu kiểm bằng chứng trước khi công bố điểm chính thức."
+        description="Soạn câu hỏi luyện tập, mở ca vấn đáp trên lớp và hậu kiểm bằng chứng."
         extras={
           <>
             <BannerFact icon={FilePenLine}>Soạn câu hỏi luyện tập</BannerFact>
@@ -295,17 +290,6 @@ export function LecturerDashboardPage() {
               Hậu kiểm bằng chứng
             </BannerFact>
           </>
-        }
-        scene={
-          <Suspense
-            fallback={
-              <div className="flex size-full items-center justify-center" aria-hidden="true">
-                <div className="size-28 animate-pulse rounded-3xl border border-[#7cdff4]/40 bg-[#dffaff]/30 motion-reduce:animate-none" />
-              </div>
-            }
-          >
-            <LecturerOverviewThreeScene />
-          </Suspense>
         }
       />
 

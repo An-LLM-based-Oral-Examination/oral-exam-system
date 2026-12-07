@@ -540,6 +540,7 @@ export function ProctorAttendancePage() {
   return (
     <div className={ds.page}>
       <LecturerPageBanner
+        compact
         icon={MonitorCheck}
         eyebrow={
           seatCapacity ? `Giám thị phòng thi · ${seatCapacity} ghế` : 'Giám thị phòng thi'
@@ -547,8 +548,8 @@ export function ProctorAttendancePage() {
         title="Điểm danh & Báo cáo vi phạm phòng thi"
         description={
           seatCapacity
-            ? `Giám thị đối chiếu thẻ sinh viên/CCCD để điểm danh theo số ghế (1–${seatCapacity}), giám sát máy tính dự thi và ghi nhận vi phạm trong phòng thi.`
-            : 'Chọn ca thi được phân công để đối chiếu thẻ sinh viên/CCCD, theo dõi sơ đồ ghế phòng thi và nhận cảnh báo giám sát trực tiếp.'
+            ? `Đối chiếu thẻ SV/CCCD điểm danh theo ghế (1–${seatCapacity}) và ghi nhận vi phạm.`
+            : 'Chọn ca thi để điểm danh theo sơ đồ ghế và theo dõi cảnh báo trực tiếp.'
         }
         extras={
           <>
