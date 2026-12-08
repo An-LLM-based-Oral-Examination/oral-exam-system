@@ -625,7 +625,6 @@ function CreateInClassShiftDialog({
     } catch (createError) {
       const problem = parseProblemAlert(createError)
       setSubmitProblem(problem)
-      toast.error(problem.detail)
       submitPendingRef.current = false
       setBusy(false)
     }
@@ -1342,7 +1341,6 @@ export function InClassShiftHubPage({
         if (!cancelled) {
           const message = getErrorMessage(err)
           setLoadError(message)
-          toast.error(message)
         }
       } finally {
         if (!cancelled) setLoading(false)

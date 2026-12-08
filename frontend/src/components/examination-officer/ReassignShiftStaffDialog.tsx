@@ -217,7 +217,6 @@ function ReassignShiftStaffDialogContent({
     } catch (submitError) {
       const message = userMessage(submitError, 'Không thể điều chỉnh Giám thị / Giám khảo ca thi.')
       setError(message)
-      toast.error(message)
     } finally {
       pendingRef.current = false
       setBusy(false)

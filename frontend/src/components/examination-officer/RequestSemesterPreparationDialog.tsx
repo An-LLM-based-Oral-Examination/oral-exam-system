@@ -386,7 +386,6 @@ function RequestSemesterPreparationContent({
     } catch (submitError) {
       const message = userMessage(submitError, 'Không gửi được yêu cầu chuẩn bị đề theo kỳ.')
       setError(message)
-      toast.error(message)
     } finally {
       submitPendingRef.current = false
       setBusy(false)

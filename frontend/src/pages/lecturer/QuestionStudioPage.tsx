@@ -456,7 +456,6 @@ export function QuestionStudioPage() {
           setLoadError(message)
           setQuestions([])
           setTotalCount(0)
-          toast.error(message)
         }
       } finally {
         if (!controller.signal.aborted) setIsLoading(false)

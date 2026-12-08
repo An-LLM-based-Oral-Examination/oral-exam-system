@@ -497,7 +497,6 @@ export function ExaminationOfficerExamManagementPage() {
       if (epoch !== pageEpochRef.current) return
       const message = userMessage(loadError, 'Không tải được dữ liệu học kỳ và ca thi.')
       setError(message)
-      toast.error(message)
     } finally {
       if (epoch === pageEpochRef.current) {
         setIsLoading(false)
@@ -727,7 +726,6 @@ export function ExaminationOfficerExamManagementPage() {
         'Không đọc được tệp danh sách thí sinh. Vui lòng kiểm tra định dạng .xlsx / .csv.',
       )
       setCandidateImportError(message)
-      toast.error(message)
     } finally {
       if (epoch === candidatePreviewEpochRef.current) {
         setCandidateImportBusy(false)
@@ -793,7 +791,6 @@ export function ExaminationOfficerExamManagementPage() {
     if (!selectedSemester || !selectedCourse) {
       const selectionError = 'Vui lòng chọn học kỳ và môn thi trước khi tạo ca.'
       setError(selectionError)
-      toast.error(selectionError)
       return
     }
 
@@ -801,7 +798,6 @@ export function ExaminationOfficerExamManagementPage() {
     if (shiftGroups.length === 0) {
       const emptyShiftError = 'Cần ít nhất 1 ca thi.'
       setError(emptyShiftError)
-      toast.error(emptyShiftError)
       return
     }
 
@@ -824,7 +820,6 @@ export function ExaminationOfficerExamManagementPage() {
     const failAtShift = (shiftId: string, message: string) => {
       setShiftForm((current) => ({ ...current, activeShiftId: shiftId }))
       setError(message)
-      toast.error(message)
     }
 
     for (let sIdx = 0; sIdx < shiftGroups.length; sIdx += 1) {
@@ -958,7 +953,6 @@ export function ExaminationOfficerExamManagementPage() {
       if (candidateImportBusy) {
         const waitMessage = 'Đang kiểm tra tệp danh sách thí sinh, vui lòng đợi trong giây lát.'
         setError(waitMessage)
-        toast.error(waitMessage)
         return
       }
       if (!candidatePreview || !candidatePreview.canCommit || candidatePreview.validCount <= 0) {
@@ -966,7 +960,6 @@ export function ExaminationOfficerExamManagementPage() {
           candidateImportError ||
           'Tệp danh sách thí sinh có dòng lỗi hoặc chưa hợp lệ. Hãy kiểm tra lại hoặc gỡ tệp trước khi tạo ca.'
         setError(fileError)
-        toast.error(fileError)
         return
       }
       const totalEffectiveSeats = validatedShifts.reduce(
@@ -981,7 +974,6 @@ export function ExaminationOfficerExamManagementPage() {
       if (totalEffectiveSeats < candidatePreview.validCount) {
         const seatError = `Tổng sức chứa (${totalEffectiveSeats} ghế) chưa đủ để chia ngẫu nhiên ${candidatePreview.validCount} thí sinh trong tệp Excel. Hãy bấm "Áp dụng đề xuất" hoặc thêm phòng (tối đa 40 ghế/phòng).`
         setError(seatError)
-        toast.error(seatError)
         return
       }
     }
@@ -1174,15 +1166,6 @@ export function ExaminationOfficerExamManagementPage() {
         sessionId: session.id,
       })
       setIsCreateShiftOpen(false)
-      toast.success(
-        allocatedCount > 0
-          ? `Đã tạo ${validatedShifts.length} ca (${totalRooms} phòng) và chia ngẫu nhiên ${allocatedCount} thí sinh cho ${selectedCourse.courseCode}.`
-          : validatedShifts.length > 1
-            ? `Đã tạo ${validatedShifts.length} ca (${totalRooms} phòng · ${totalSeats} ghế) cho ${selectedCourse.courseCode}.`
-            : totalRooms > 1
-              ? `Đã tạo ${totalRooms} phòng (${totalSeats} ghế) cho ${selectedCourse.courseCode}.`
-              : `Đã tạo ca thi cho ${selectedCourse.courseCode}.`,
-      )
       const [sessionResult, shiftResult] = await Promise.all([
         officialExamService.getSessions(),
         officialExamService.getShifts(),
@@ -1205,7 +1188,6 @@ export function ExaminationOfficerExamManagementPage() {
       }
       const message = userMessage(submitError, 'Không tạo được ca thi.')
       setError(message)
-      toast.error(message)
     } finally {
       submitShiftPendingRef.current = false
       setBusy(false)

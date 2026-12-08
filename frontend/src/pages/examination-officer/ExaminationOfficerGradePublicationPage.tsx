@@ -190,7 +190,6 @@ export function ExaminationOfficerGradePublicationPage() {
     } catch (publishError) {
       const message = userMessage(publishError, 'Không thể công bố điểm.')
       setError(message)
-      toast.error(message)
       setConfirmPublishOpen(false)
     } finally {
       actionPendingRef.current = false
@@ -220,7 +219,6 @@ export function ExaminationOfficerGradePublicationPage() {
     } catch (absentError) {
       const message = userMessage(absentError, 'Không thể chốt vắng thi cho ca này.')
       setError(message)
-      toast.error(message)
       setConfirmMarkAbsentOpen(false)
     } finally {
       actionPendingRef.current = false

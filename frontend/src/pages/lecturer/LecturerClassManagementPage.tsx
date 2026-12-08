@@ -21,7 +21,6 @@ import { EmptyState } from '@/components/common/EmptyState'
 import { FieldError } from '@/components/common/formField'
 import { fieldInvalidClass, fieldLabelClass } from '@/components/common/formFieldClasses'
 import { StatusToast } from '@/components/common/toast'
-import { toast } from '@/components/common/toastStore'
 import { FilterDropMenu } from '@/components/common/FilterDropMenu'
 import { FormDialog } from '@/design/overlays'
 import { ds } from '@/design/system'
@@ -499,7 +498,6 @@ function CreateClassDialog({
     } catch (createError) {
       const message = getErrorMessage(createError)
       setSubmitError(message)
-      toast.error(message)
       submitPendingRef.current = false
       setBusy(false)
     }

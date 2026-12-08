@@ -395,7 +395,6 @@ export function ExaminationOfficerShiftMonitorPage() {
     } catch (absentError) {
       const message = userMessage(absentError, 'Không thể chốt vắng thi cho ca này.')
       setError(message)
-      toast.error(message)
       setConfirmMarkAbsentOpen(false)
     } finally {
       markAbsentPendingRef.current = false
@@ -441,7 +440,6 @@ export function ExaminationOfficerShiftMonitorPage() {
         ? 'Thời lượng ca thi đang ngắn hơn thời lượng tối thiểu của Khung đề thi thật. Vui lòng quay lại Bước 2 · Tạo Ca ở chi tiết đợt thi để tăng khung giờ ca thi trước khi bắt đầu ca.'
         : userMessage(statusError, 'Không thể chuyển trạng thái ca thi.')
       setError(message)
-      toast.error(message)
       setConfirmShiftAction(null)
     } finally {
       statusBusyRef.current = false

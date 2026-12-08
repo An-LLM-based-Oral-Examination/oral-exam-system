@@ -646,7 +646,6 @@ export function InClassExamSessionPage() {
           if (failedChunkCount > 0) {
             const chunkWarning = `Có ${failedChunkCount} đoạn ghi âm (20 giây) gặp lỗi kết nối khi nhận diện giọng nói nên nội dung ghi nhận có thể chưa đầy đủ. Phần đã nhận diện vẫn được giữ — vui lòng kiểm tra/chỉnh sửa lại hoặc ghi âm lại.`
             setSegmentWarning(chunkWarning)
-            toast.warning(chunkWarning)
           }
         }
         saveInClassExamDrafts(targetShift.id, {
@@ -1513,9 +1512,6 @@ export function InClassExamSessionPage() {
           const message = getErrorMessage(followUpError)
           setAnswerError(
             `Đã lưu câu trả lời chính, nhưng tạm chưa tải được câu hỏi phụ: ${message}`,
-          )
-          toast.warning(
-            'Đã lưu câu trả lời chính, nhưng tạm không tải được câu hỏi phụ do lỗi kết nối.',
           )
         }
       }

@@ -2,6 +2,7 @@ import { MemoryRouter } from 'react-router-dom'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ExaminationOfficerExamManagementPage } from '../ExaminationOfficerExamManagementPage'
+import { toast } from '@/components/common/toastStore'
 import { classService } from '@/services/class.service'
 import { courseService } from '@/services/course.service'
 import { officialExamService } from '@/services/officialExam.service'
@@ -1086,14 +1087,23 @@ describe('ExaminationOfficerExamManagementPage', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: /Tiếp tục: Xem lại/i }))
     const submitBtn = () => within(dialog).getByRole('button', { name: 'Tạo ca thi' })
 
-    // Lần 1: Ca 1 thành công, Ca 2 lỗi
-    fireEvent.click(submitBtn())
-    await waitFor(() => expect(createShift).toHaveBeenCalledTimes(2))
+    const toastErrorSpy = vi.spyOn(toast, 'error')
+    try {
+      // Lần 1: Ca 1 thành công, Ca 2 lỗi -> chỉ hiện lỗi trong form, không bắn toast trùng góc phải
+      fireEvent.click(submitBtn())
+      await waitFor(() => expect(createShift).toHaveBeenCalledTimes(2))
+      expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+        'Giám thị ở Ca 2 đang bị khóa.',
+      )
+      expect(toastErrorSpy).not.toHaveBeenCalled()
 
-    // Lần 2: Retry — chỉ tạo Ca 2, tuyệt đối không gọi lại Ca 1
-    fireEvent.click(submitBtn())
-    await waitFor(() => expect(createShift).toHaveBeenCalledTimes(3))
-    expect(createShift).toHaveBeenNthCalledWith(3, expect.objectContaining({ shiftName: 'Ca 2' }))
+      // Lần 2: Retry — chỉ tạo Ca 2, tuyệt đối không gọi lại Ca 1
+      fireEvent.click(submitBtn())
+      await waitFor(() => expect(createShift).toHaveBeenCalledTimes(3))
+      expect(createShift).toHaveBeenNthCalledWith(3, expect.objectContaining({ shiftName: 'Ca 2' }))
+    } finally {
+      toastErrorSpy.mockRestore()
+    }
   })
 
   it('auto-fills distinct proctor and examiner across multiple rooms in Step 2 via 1-click button while excluding department heads', async () => {

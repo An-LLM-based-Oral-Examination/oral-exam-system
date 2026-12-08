@@ -25,7 +25,6 @@ import { PageBanner, BannerFact } from '@/design/ui'
 import { ds } from '@/design/system'
 import { cn } from '@/lib/utils'
 import { EmptyState } from '@/components/common/EmptyState'
-import { toast } from '@/components/common/toastStore'
 import {
   formatDlqStatusLabel,
   formatDlqTaskTypeLabel,
@@ -104,7 +103,6 @@ export function ExaminationOfficerDashboardPage() {
     if (dlqResult.status === 'fulfilled') setDlqTasks(dlqResult.value)
     if (failed) {
       setError('Một số dữ liệu tổng quan chưa tải được. Bạn có thể thử làm mới.')
-      toast.error('Không tải đầy đủ dữ liệu tổng quan Khảo thí.')
     }
     setIsLoading(false)
     setIsRefreshing(false)

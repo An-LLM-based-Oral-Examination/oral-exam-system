@@ -12,7 +12,6 @@ import { MicrophoneRecoveryBanner } from '@/components/audio/MicrophoneRecoveryB
 import { FieldError } from '@/components/common/formField'
 import { fieldInvalidClass } from '@/components/common/formFieldClasses'
 import { StatusToast } from '@/components/common/toast'
-import { toast } from '@/components/common/toastStore'
 import { DialogFooter, FormDialog } from '@/design/overlays'
 import { BannerFact, PageBanner } from '@/design/ui'
 import { ds } from '@/design/system'
@@ -635,7 +634,6 @@ export function StudentInClassExamPage() {
     } catch (enterError) {
       const message = getErrorMessage(enterError)
       setOtpError(message)
-      toast.error(message)
       if (/hoàn thành|không thể tham gia lại|đã nộp|hết thời gian làm bài/i.test(message)) {
         markInClassShiftCompleted(joinTarget.id)
         setShifts((current) =>

@@ -125,7 +125,6 @@ export function LecturerClassDetailPage() {
       if (requestId !== loadRequestIdRef.current) return
       const message = formatClassError(error, 'Không tải được dữ liệu lớp học. Vui lòng thử lại.')
       setLoadError(message)
-      toast.error(message)
       setDetail((current) => (current?.classId === targetClassId ? current : null))
     } finally {
       if (requestId === loadRequestIdRef.current) {
@@ -616,7 +615,6 @@ function AddStudentDialog({
     } catch (err) {
       const message = formatClassError(err, 'Không thêm được sinh viên. Vui lòng thử lại.')
       setAddError(message)
-      toast.error(message)
       addPendingRef.current = false
       setAdding(false)
     }
@@ -816,7 +814,6 @@ function ResetClassPasswordDialog({
         'Không đặt lại được mật khẩu lớp. Vui lòng thử lại.',
       )
       setSubmitError(message)
-      toast.error(message)
       submitPendingRef.current = false
       setBusy(false)
     }
@@ -952,7 +949,6 @@ function EditClassDialog({
         'Không cập nhật được thông tin lớp học. Vui lòng thử lại.',
       )
       setSubmitError(message)
-      toast.error(message)
       submitPendingRef.current = false
       setBusy(false)
     }

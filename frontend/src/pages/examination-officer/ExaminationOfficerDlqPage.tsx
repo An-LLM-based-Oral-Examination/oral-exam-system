@@ -108,7 +108,6 @@ export function ExaminationOfficerDlqPage() {
       if (epoch !== loadEpochRef.current) return
       const message = userMessage(requestError, 'Không thể tải danh sách bài chấm cần xử lý.')
       setError(message)
-      toast.error(message)
     } finally {
       if (epoch === loadEpochRef.current) {
         setLoading(false)
@@ -184,7 +183,6 @@ export function ExaminationOfficerDlqPage() {
     } catch (requestError) {
       const message = userMessage(requestError, 'Không thể gửi yêu cầu chấm lại bài thi.')
       setError(message)
-      toast.error(message)
     } finally {
       actionPendingRef.current = false
       setBusyId('')
@@ -231,7 +229,6 @@ export function ExaminationOfficerDlqPage() {
     } catch (requestError) {
       const message = userMessage(requestError, 'Không thể xác nhận xử lý bài chấm.')
       setResolveApiError(message)
-      toast.error(message)
     } finally {
       actionPendingRef.current = false
       setBusyId('')

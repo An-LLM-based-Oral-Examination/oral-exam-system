@@ -132,13 +132,9 @@ describe('AdminConfigsPage — MF-01 Configs Validation & Management (M3)', () =
     // Decimal string '2.5'
     fireEvent.change(input, { target: { value: '2.5' } })
     fireEvent.click(screen.getByRole('button', { name: /lưu cấu hình/i }))
-    expect(mockToastError).toHaveBeenCalledWith(
-      'Giá trị cấu hình [MaxPracticeFollowUpQuestions] phải là một số nguyên hợp lệ.',
-    )
+    expect(mockToastError).not.toHaveBeenCalled()
     expect(
-      screen.getByText(
-        'Giá trị cấu hình [MaxPracticeFollowUpQuestions] phải là một số nguyên hợp lệ.',
-      ),
+      screen.getByText('Giá trị cấu hình phải là một số nguyên hợp lệ.'),
     ).toBeInTheDocument()
 
     // Non-numeric 'abc' (coerced to empty by number input) and explicit empty ''
@@ -146,27 +142,21 @@ describe('AdminConfigsPage — MF-01 Configs Validation & Management (M3)', () =
     fireEvent.change(input, { target: { value: 'abc' } })
     fireEvent.click(screen.getByRole('button', { name: /lưu cấu hình/i }))
     expect(
-      screen.getByText(
-        'Giá trị cấu hình [MaxPracticeFollowUpQuestions] phải là một số nguyên hợp lệ.',
-      ),
+      screen.getByText('Giá trị cấu hình phải là một số nguyên hợp lệ.'),
     ).toBeInTheDocument()
 
     fireEvent.change(input, { target: { value: '3' } })
     fireEvent.change(input, { target: { value: '' } })
     fireEvent.click(screen.getByRole('button', { name: /lưu cấu hình/i }))
     expect(
-      screen.getByText(
-        'Giá trị cấu hình [MaxPracticeFollowUpQuestions] phải là một số nguyên hợp lệ.',
-      ),
+      screen.getByText('Giá trị cấu hình phải là một số nguyên hợp lệ.'),
     ).toBeInTheDocument()
 
     // Out-of-range '6'
     fireEvent.change(input, { target: { value: '6' } })
     fireEvent.click(screen.getByRole('button', { name: /lưu cấu hình/i }))
 
-    expect(mockToastError).toHaveBeenCalledWith(
-      expect.stringContaining('phải nằm trong khoảng từ 1 đến 5'),
-    )
+    expect(mockToastError).not.toHaveBeenCalled()
     expect(screen.getByText(/phải nằm trong khoảng từ 1 đến 5/i)).toBeInTheDocument()
     expect(mockUpdateSystemConfig).not.toHaveBeenCalled()
 
@@ -215,9 +205,7 @@ describe('AdminConfigsPage — MF-01 Configs Validation & Management (M3)', () =
     fireEvent.change(screen.getByLabelText(/Giá trị cấu hình/i), { target: { value: '6' } })
     fireEvent.click(screen.getByRole('button', { name: /lưu cấu hình/i }))
 
-    expect(mockToastError).toHaveBeenCalledWith(
-      'Số câu tối đa (6) không được nhỏ hơn số câu tối thiểu (7).',
-    )
+    expect(mockToastError).not.toHaveBeenCalled()
     expect(
       screen.getByText('Số câu tối đa (6) không được nhỏ hơn số câu tối thiểu (7).'),
     ).toBeInTheDocument()
@@ -261,9 +249,10 @@ describe('AdminConfigsPage — MF-01 Configs Validation & Management (M3)', () =
     fireEvent.change(screen.getByLabelText(/Giá trị cấu hình/i), { target: { value: '6' } })
     fireEvent.click(screen.getByRole('button', { name: /lưu cấu hình/i }))
 
-    expect(mockToastError).toHaveBeenCalledWith(
-      'Số câu tối thiểu (6) không được lớn hơn số câu tối đa (5).',
-    )
+    expect(mockToastError).not.toHaveBeenCalled()
+    expect(
+      screen.getByText('Số câu tối thiểu (6) không được lớn hơn số câu tối đa (5).'),
+    ).toBeInTheDocument()
     expect(mockUpdateSystemConfig).not.toHaveBeenCalled()
   })
 
@@ -297,9 +286,7 @@ describe('AdminConfigsPage — MF-01 Configs Validation & Management (M3)', () =
         value: '1',
         description: 'Số câu hỏi phụ tối đa khi điểm câu gốc trong [4.0, 8.0].',
       })
-      expect(mockToastSuccess).toHaveBeenCalledWith(
-        expect.stringContaining('Đã cập nhật cấu hình [MaxPracticeFollowUpQuestions]'),
-      )
+      expect(mockToastSuccess).not.toHaveBeenCalled()
       expect(screen.getByRole('status')).toHaveTextContent(
         'Đã cập nhật cấu hình [MaxPracticeFollowUpQuestions].',
       )
@@ -342,9 +329,7 @@ describe('AdminConfigsPage — MF-01 Configs Validation & Management (M3)', () =
     fireEvent.click(screen.getByRole('button', { name: /lưu cấu hình/i }))
 
     await waitFor(() => {
-      expect(mockToastError).toHaveBeenCalledWith(
-        'Giá trị cấu hình không nằm trong giới hạn cho phép của hệ thống.',
-      )
+      expect(mockToastError).not.toHaveBeenCalled()
       expect(screen.getByRole('alert')).toHaveTextContent(
         'Giá trị cấu hình không nằm trong giới hạn cho phép của hệ thống.',
       )
@@ -484,6 +469,7 @@ describe('AdminConfigsPage — MF-01 Configs Validation & Management (M3)', () =
 
     await waitFor(() => {
       expect(mockGetSystemConfigs).toHaveBeenCalledTimes(2)
+      expect(mockToastError).not.toHaveBeenCalled()
       expect(screen.getByRole('alert')).toHaveTextContent('Vượt giới hạn tốc độ.')
     })
 
@@ -602,10 +588,10 @@ describe('AdminConfigsPage — MF-01 Configs Validation & Management (M3)', () =
 
   it('12. M1-3: Chặn cận dưới 2 cho MinMixedPracticeQuestions và MaxMixedPracticeQuestions (3..50)', async () => {
     expect(MF01_CONFIG_RULES.MinMixedPracticeQuestions.validate?.(2, initialMF01Configs)).toBe(
-      'Giá trị [MinMixedPracticeQuestions] phải nằm trong khoảng từ 3 đến 50.',
+      'Giá trị phải nằm trong khoảng từ 3 đến 50.',
     )
     expect(MF01_CONFIG_RULES.MaxMixedPracticeQuestions.validate?.(2, initialMF01Configs)).toBe(
-      'Giá trị [MaxMixedPracticeQuestions] phải nằm trong khoảng từ 3 đến 50.',
+      'Giá trị phải nằm trong khoảng từ 3 đến 50.',
     )
 
     render(
