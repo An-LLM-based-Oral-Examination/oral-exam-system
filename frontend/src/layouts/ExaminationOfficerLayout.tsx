@@ -6,6 +6,7 @@ import { useStudentNotifications } from '@/hooks/useStudentNotifications'
 import { useEffect, useState, type ReactNode } from 'react'
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import {
+  Activity,
   AlertTriangle,
   Bell,
   CalendarDays,
@@ -41,6 +42,7 @@ const navigation: OfficerNavItem[] = [
   { label: 'Giám sát ca thi', path: '/examination-officer/monitor', icon: ScanSearch },
   { label: 'Công bố điểm', path: '/examination-officer/grades', icon: FileBarChart2 },
   { label: 'Phúc khảo', path: '/examination-officer/appeals', icon: ClipboardCheck },
+  { label: 'Hiệu chuẩn điểm AI', path: '/examination-officer/ai-calibration', icon: Activity },
   { label: 'Bài chấm cần xử lý', path: '/examination-officer/dlq', icon: AlertTriangle },
 ]
 
@@ -57,6 +59,7 @@ const pageLabels: Array<{ prefix: string; label: string; icon: LucideIcon }> = [
   { prefix: '/examination-officer/monitor', label: 'Giám sát ca thi', icon: ScanSearch },
   { prefix: '/examination-officer/grades', label: 'Công bố điểm', icon: FileBarChart2 },
   { prefix: '/examination-officer/appeals', label: 'Phúc khảo', icon: ClipboardCheck },
+  { prefix: '/examination-officer/ai-calibration', label: 'Hiệu chuẩn điểm AI', icon: Activity },
   { prefix: '/examination-officer/dlq', label: 'Bài chấm cần xử lý', icon: AlertTriangle },
   { prefix: '/profile', label: 'Hồ sơ & Đổi mật khẩu', icon: UserRound },
 ]
