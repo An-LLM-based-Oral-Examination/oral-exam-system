@@ -302,7 +302,6 @@ export function ExamAuthoringPage() {
           'Môn học chưa có Khung đề thi thật (Official Blueprint) hợp lệ để soạn bộ đề vào kho.'
         setError(msg)
         setProactiveError(msg)
-        toast.error(msg)
         return
       }
       setProactiveCourseId(bankAssign.courseId)
@@ -323,7 +322,6 @@ export function ExamAuthoringPage() {
         const msg = preparationError(err)
         setError(msg)
         setProactiveError(msg)
-        toast.error(msg)
       }
     } finally {
       if (openPaperEpochRef.current === requestEpoch) {
@@ -378,7 +376,6 @@ export function ExamAuthoringPage() {
       ) {
         const msg = preparationError(err)
         setProactiveError(msg)
-        toast.error(msg)
       }
     } finally {
       if (openPaperEpochRef.current === requestEpoch) {
@@ -401,7 +398,6 @@ export function ExamAuthoringPage() {
       const message = preparationError(err)
       setConfirmSubmitItem(null)
       setProactiveError(message)
-      toast.error(message)
     } finally {
       submittingProactiveRef.current = false
       setProactiveActionBusyId(null)
@@ -422,7 +418,6 @@ export function ExamAuthoringPage() {
       const message = preparationError(err)
       setConfirmDeleteItem(null)
       setProactiveError(message)
-      toast.error(message)
     } finally {
       submittingProactiveRef.current = false
       setProactiveActionBusyId(null)

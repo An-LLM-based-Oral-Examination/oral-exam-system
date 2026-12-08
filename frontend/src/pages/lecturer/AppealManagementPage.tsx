@@ -34,7 +34,6 @@ import { StatusTabs } from '@/components/common/StatusTabs'
 import { WaveformPlayer } from '@/components/audio/WaveformPlayer'
 import { QuestionImage } from '@/components/question/QuestionImage'
 import { AppealRegradeEvidenceDrawer } from '@/components/appeals/AppealRegradeEvidenceDrawer'
-import { toast } from '@/components/common/toastStore'
 import { PageBanner, SectionHeader } from '@/design/ui'
 import { ConfirmDialog } from '@/design/ConfirmDialog'
 import { ds } from '@/design/system'
@@ -758,7 +757,6 @@ function AppealManagementPageContent({
     try {
       await action()
       setNotice(successMessage)
-      toast.success(successMessage)
       await loadAppeals()
       if (canManageAppeals) {
         setProposalRefreshTick((current) => current + 1)
@@ -767,7 +765,6 @@ function AppealManagementPageContent({
     } catch (actionError) {
       const message = getErrorMessage(actionError)
       setError(message)
-      toast.error(message)
     } finally {
       actionPendingRef.current = false
       setBusy(false)
@@ -844,7 +841,6 @@ function AppealManagementPageContent({
     } catch (actionError) {
       const message = getErrorMessage(actionError)
       setError(message)
-      toast.error(message)
     } finally {
       actionPendingRef.current = false
       setBusy(false)

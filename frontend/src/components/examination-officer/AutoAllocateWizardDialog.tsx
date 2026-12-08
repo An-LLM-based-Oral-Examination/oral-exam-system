@@ -157,7 +157,6 @@ export function AutoAllocateWizardDialog({
       setShowCommitConfirm(false)
       const message = userMessage(commitError, 'Không thể xác nhận chia phòng ngẫu nhiên.')
       setError(message)
-      toast.error(message)
     } finally {
       commitPendingRef.current = false
       setCommitting(false)

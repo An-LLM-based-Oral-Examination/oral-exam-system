@@ -150,7 +150,6 @@ export function AdminImportUsersDialog({
     } catch (err: unknown) {
       const parsed = extractProblemDetails(err, 'Không thể tải file mẫu import tài khoản.')
       setDialogProblem(parsed)
-      toast.error(parsed.detail)
     } finally {
       actionPendingRef.current = false
       setDownloadingFormat(null)
@@ -247,7 +246,6 @@ export function AdminImportUsersDialog({
     } catch (err: unknown) {
       const parsed = extractProblemDetails(err, 'Không thể kiểm tra tệp danh sách tài khoản.')
       setDialogProblem(parsed)
-      toast.error(parsed.detail)
     } finally {
       actionPendingRef.current = false
       setIsPreviewing(false)
@@ -278,7 +276,6 @@ export function AdminImportUsersDialog({
     } catch (err: unknown) {
       const parsed = extractProblemDetails(err, 'Không thể hoàn tất import tài khoản.')
       setDialogProblem(parsed)
-      toast.error(parsed.detail)
     } finally {
       actionPendingRef.current = false
       setIsCommitting(false)

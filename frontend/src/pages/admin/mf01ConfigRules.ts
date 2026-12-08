@@ -33,7 +33,7 @@ export const MF01_CONFIG_RULES: Record<string, MF01ConfigRule> = {
     description: 'Số câu hỏi tối thiểu trong phiên luyện tập hỗn hợp (3 đến 50 câu, không vượt quá số tối đa).',
     validate: (val, allConfigs) => {
       if (!Number.isInteger(val) || val < 3 || val > 50) {
-        return 'Giá trị [MinMixedPracticeQuestions] phải nằm trong khoảng từ 3 đến 50.'
+        return 'Giá trị phải nằm trong khoảng từ 3 đến 50.'
       }
       const maxCfg = allConfigs.find(c => c.key === 'MaxMixedPracticeQuestions')
       if (maxCfg) {
@@ -53,7 +53,7 @@ export const MF01_CONFIG_RULES: Record<string, MF01ConfigRule> = {
     description: 'Số câu hỏi tối đa trong phiên luyện tập hỗn hợp (3 đến 50 câu, không nhỏ hơn số tối thiểu).',
     validate: (val, allConfigs) => {
       if (!Number.isInteger(val) || val < 3 || val > 50) {
-        return 'Giá trị [MaxMixedPracticeQuestions] phải nằm trong khoảng từ 3 đến 50.'
+        return 'Giá trị phải nằm trong khoảng từ 3 đến 50.'
       }
       const minCfg = allConfigs.find(c => c.key === 'MinMixedPracticeQuestions')
       if (minCfg) {

@@ -89,7 +89,6 @@ function SuspendTicketDialogContent({
     } catch (submitError) {
       const message = userMessage(submitError, 'Không thể đình chỉ vé thi này.')
       setError(message)
-      toast.error(message)
     } finally {
       pendingRef.current = false
       setBusy(false)

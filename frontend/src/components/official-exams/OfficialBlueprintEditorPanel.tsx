@@ -1212,7 +1212,6 @@ export function OfficialBlueprintEditorPanel({
       const message = response.createdNewVersion
         ? `Đã nâng cấp Khung đề thi thật lên phiên bản v${response.blueprint.version} (bản cũ vẫn giữ nguyên cho các bộ đề trước đó).`
         : `Đã lưu Khung đề thi thật phiên bản v${response.blueprint.version}.`
-      toast.success(message)
       if (!isMountedRef.current) return
       setSaveNotice(message)
       await load()

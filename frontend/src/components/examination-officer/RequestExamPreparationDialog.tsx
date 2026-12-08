@@ -195,11 +195,9 @@ function RequestExamPreparationDialogContent({
           'Chưa thể gửi yêu cầu chuẩn bị đề vì đợt thi chưa có ca thi nào. Vui lòng quay lại Bước 2 để tạo ít nhất 1 ca thi trước.'
         setShiftsRequiredError(true)
         setApiError(message)
-        toast.error(message)
       } else {
         const message = preparationError(requestError)
         setApiError(message)
-        toast.error(message)
       }
     } finally {
       pendingRef.current = false

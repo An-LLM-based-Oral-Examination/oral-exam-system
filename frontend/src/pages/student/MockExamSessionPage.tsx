@@ -1158,7 +1158,6 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
         if (failedChunkCount > 0) {
           const chunkWarning = `Có ${failedChunkCount} đoạn ghi âm (20 giây) gặp lỗi kết nối khi nhận diện giọng nói nên nội dung ghi nhận có thể chưa đầy đủ. Phần đã nhận diện vẫn được giữ — vui lòng kiểm tra/chỉnh sửa lại hoặc ghi âm lại.`
           setSegmentWarning(chunkWarning)
-          toast.warning(chunkWarning)
         }
       } catch (error) {
         if (getMockExamErrorStatus(error) === 410) {

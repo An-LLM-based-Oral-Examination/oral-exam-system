@@ -458,7 +458,6 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
         `Không thể mở đợt ${formatAttemptTypeLabel(attemptType)}.`,
       )
       setError(message)
-      toast.error(message)
     } finally {
       siblingAttemptPendingRef.current = false
       setCreatingAttempt(false)
@@ -481,7 +480,6 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
         ? 'Thời lượng ca thi đang ngắn hơn thời lượng tối thiểu của Khung đề thi thật. Vui lòng quay lại Bước 2 · Tạo Ca để tăng khung giờ ca thi trước khi mở đề.'
         : userMessage(publishError, 'Không thể mở đề cho ca thi.')
       setError(message)
-      toast.error(message)
       setConfirmPublishShift(null)
     } finally {
       publishPendingRef.current = false
@@ -509,7 +507,6 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
     } catch (distributeError) {
       const message = userMessage(distributeError, 'Không thể phát bộ đề cho ca thi.')
       setError(message)
-      toast.error(message)
     } finally {
       distributePendingRef.current = false
       setDistributingShiftId(null)
@@ -549,7 +546,6 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
         ? 'Thời lượng ca thi đang ngắn hơn thời lượng tối thiểu của Khung đề thi thật. Vui lòng quay lại Bước 2 · Tạo Ca để tăng khung giờ ca thi trước khi bắt đầu ca.'
         : userMessage(statusError, 'Không thể cập nhật trạng thái ca thi.')
       setStatusModalError(message)
-      toast.error(message)
     } finally {
       statusPendingRef.current = false
       setStatusBusy(false)
@@ -584,7 +580,6 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
         ? 'Thời lượng ca thi đang ngắn hơn thời lượng tối thiểu của Khung đề thi thật. Vui lòng quay lại Bước 2 · Tạo Ca để tăng khung giờ ca thi trước khi bắt đầu ca.'
         : userMessage(statusError, 'Không thể cập nhật trạng thái ca thi.')
       setError(message)
-      toast.error(message)
       setQuickStatusTarget(null)
     } finally {
       statusPendingRef.current = false
@@ -612,7 +607,6 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
     } catch (deleteError) {
       const message = userMessage(deleteError, 'Không thể xóa ca thi.')
       setError(message)
-      toast.error(message)
       setConfirmDeleteShift(null)
     } finally {
       deletePendingRef.current = false
@@ -689,14 +683,12 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
     if (!trimmedShiftName) {
       const message = 'Vui lòng nhập tên ca thi.'
       setEditError(message)
-      toast.error(message)
       return
     }
     const trimmedRoomLab = editRoomLab.trim()
     if (!trimmedRoomLab) {
       const message = 'Vui lòng nhập tên phòng thi.'
       setEditError(message)
-      toast.error(message)
       return
     }
     const capacityCheck = validateShiftCapacityInput(editMaxSeats, {
@@ -704,33 +696,28 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
     })
     if (capacityCheck.error || capacityCheck.value === null) {
       setEditError(capacityCheck.error)
-      toast.error(capacityCheck.error)
       return
     }
     const proctorId = editProctorUserId.trim()
     if (!proctorId) {
       const message = 'Vui lòng chọn Giám thị cho ca thi trước khi lưu.'
       setEditError(message)
-      toast.error(message)
       return
     }
     const examinerId = editExaminerUserId.trim()
     if (!examinerId) {
       const message = 'Vui lòng chọn Giám khảo cho ca thi trước khi lưu.'
       setEditError(message)
-      toast.error(message)
       return
     }
     if (proctorId === examinerId) {
       const message = 'Giám thị và Giám khảo trong cùng một phòng thi phải là hai người khác nhau.'
       setEditError(message)
-      toast.error(message)
       return
     }
     if (!editStartTime.trim() || !editEndTime.trim()) {
       const message = 'Vui lòng nhập đầy đủ thời gian bắt đầu và kết thúc ca thi.'
       setEditError(message)
-      toast.error(message)
       return
     }
     const startDate = new Date(editStartTime)
@@ -738,7 +725,6 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
     if (Number.isNaN(startDate.getTime()) || Number.isNaN(endDate.getTime()) || endDate <= startDate) {
       const message = 'Thời gian kết thúc phải lớn hơn thời gian bắt đầu ca thi.'
       setEditError(message)
-      toast.error(message)
       return
     }
     editSubmitPendingRef.current = true
@@ -760,7 +746,6 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
     } catch (updateError) {
       const message = userMessage(updateError, 'Không cập nhật được ca thi.')
       setEditError(message)
-      toast.error(message)
     } finally {
       editSubmitPendingRef.current = false
       setEditBusy(false)
