@@ -1294,9 +1294,6 @@ export function CreatePracticeQuestionForm({
                   )}
                   {isSubmittingReview ? 'Đang gửi...' : 'Gửi duyệt'}
                 </button>
-                <button type="button" onClick={onClose} disabled={dialogBusy} className={cn(ds.outlineButton, 'enabled:hover:border-[#1C4D8D] enabled:hover:bg-[#E7F3FB]')}>
-                  Đóng
-                </button>
               </>
             ) : (
               <>

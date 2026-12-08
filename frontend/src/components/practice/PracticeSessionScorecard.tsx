@@ -291,23 +291,28 @@ export function PracticeSessionScorecard({ session }: { session: PracticeSession
 
     let averageScore: number | null = null
     if (!hasPendingAnswers) {
-      const isCompletedFullSession =
-        session.practiceMode === 'full_session' && session.status === 'completed'
+      const isFinished = session.status === 'completed' || session.status === 'timed_out'
       let totalScore = 0
       let scoredCount = 0
       combinedQuestions.forEach((item) => {
-        const effectiveScore = computeEffectiveQuestionScore(item, isCompletedFullSession)
+        const effectiveScore = computeEffectiveQuestionScore(item, isFinished)
         if (effectiveScore !== null) {
           totalScore += effectiveScore
           scoredCount += 1
         }
       })
-      if (scoredCount > 0) {
+      if (session.totalScore != null) {
+        averageScore = session.totalScore
+      } else if (scoredCount > 0) {
         averageScore = Math.round((totalScore / scoredCount) * 100) / 100
       }
     }
 
-    const classification = hasPendingAnswers ? 'Đang chấm' : classifyScore(averageScore)
+    const classification = hasPendingAnswers
+      ? 'Đang chấm'
+      : session.status === 'completed' && mainAnsweredCount === 0
+        ? 'Không trả lời'
+        : classifyScore(averageScore)
     return {
       mainAnsweredCount,
       totalMainQuestions: combinedQuestions.length,
@@ -315,7 +320,7 @@ export function PracticeSessionScorecard({ session }: { session: PracticeSession
       averageScore,
       classification,
     }
-  }, [combinedQuestions, session.answers, session.practiceMode, session.status])
+  }, [combinedQuestions, session.answers, session.status, session.totalScore])
 
   const classificationClassName =
     CLASSIFICATION_STYLES[summary.classification] ?? 'bg-[#eef5fd] text-[#0F2854]'

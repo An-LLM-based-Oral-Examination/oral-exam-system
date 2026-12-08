@@ -185,6 +185,7 @@ function initialFurthestIndex(session: StoredMockExamSession) {
 }
 
 export function MockExamSessionPage() {
+  const navigate = useNavigate()
   const [searchParams] = useSearchParams()
   const sessionId = searchParams.get('session')
   const [session, setSession] = useState<StoredMockExamSession | null>(() =>
@@ -234,6 +235,13 @@ export function MockExamSessionPage() {
       .catch((error: unknown) => {
         if (cancelled) return
         const errStatus = getMockExamErrorStatus(error)
+        const detail = getMockExamErrorDetail(error, '')
+        if (errStatus === 410 || (errStatus === 409 && /ca thi này đã kết thúc/i.test(detail))) {
+          clearMockExamSession(sessionId)
+          toast.info('Ca thi thử đã kết thúc. Bạn có thể theo dõi kết quả trong lịch sử.')
+          navigate('/mock-exam', { replace: true })
+          return
+        }
         if (errStatus === 404 || errStatus === 409 || errStatus === 410) {
           clearMockExamSession(sessionId)
         }
@@ -252,7 +260,7 @@ export function MockExamSessionPage() {
     return () => {
       cancelled = true
     }
-  }, [sessionId])
+  }, [navigate, sessionId])
 
   if (!sessionId) return <MissingSession message="Thiếu mã ca thi trên đường dẫn." />
   if (isRestoring) {

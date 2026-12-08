@@ -22,7 +22,7 @@ function notification(overrides: Partial<StudentNotification> = {}): StudentNoti
 describe('resolveStudentNotificationRoute', () => {
   it('creates an official result route from a ticket notification', () => {
     expect(resolveStudentNotificationRoute(notification())).toBe(
-      '/results?type=official&id=00000000-0000-4000-8000-000000000003',
+      '/exam?tab=results&id=00000000-0000-4000-8000-000000000003',
     )
   })
 
@@ -36,7 +36,7 @@ describe('resolveStudentNotificationRoute', () => {
           metadata: { ticketId: '00000000-0000-4000-8000-000000000005' },
         }),
       ),
-    ).toBe('/results?type=official&id=00000000-0000-4000-8000-000000000005')
+    ).toBe('/exam?tab=results&id=00000000-0000-4000-8000-000000000005&section=appeal')
   })
 
   it('routes IN_CLASS_SHIFT_FINALIZED notifications to in-class exam results', () => {
@@ -49,7 +49,7 @@ describe('resolveStudentNotificationRoute', () => {
           relatedEntityId: shiftId,
         }),
       ),
-    ).toBe(`/results?type=in_class&id=${shiftId}`)
+    ).toBe(`/in-class-exam?result=${shiftId}`)
 
     expect(
       resolveStudentNotificationRoute(
@@ -60,7 +60,7 @@ describe('resolveStudentNotificationRoute', () => {
           metadata: {},
         }),
       ),
-    ).toBe('/results?type=in_class')
+    ).toBe('/classes')
   })
 
   it('returns null for SYSTEM_ANNOUNCEMENT and Admin/Proctor non-routable notifications', () => {

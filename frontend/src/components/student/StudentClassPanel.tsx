@@ -1,4 +1,5 @@
 import { SearchField } from '@/components/common/SearchField'
+import { CompactPagination } from '@/components/common/CompactPagination'
 import { ClassCapacity } from '@/components/common/ClassCapacity'
 import { inClassShiftService } from '@/services/inClassShift.service'
 import type { InClassShift } from '@/types/inClassShift.types'
@@ -19,6 +20,8 @@ import { cn } from '@/lib/utils'
 import { userMessage } from '@/lib/userMessage'
 import { classService } from '@/services/class.service'
 import type { JoinableClassItem, SemesterOption, StudentClassItem } from '@/types/class.types'
+
+const MY_CLASSES_PAGE_SIZE = 6
 
 function getErrorMessage(error: unknown) {
   return userMessage(error, 'Không tải được lớp học. Vui lòng thử lại.')
@@ -180,6 +183,7 @@ export function StudentClassPanel({ onClassCount, renderBanner }: { onClassCount
   const [submittedKeyword, setSubmittedKeyword] = useState('')
   const [semesters, setSemesters] = useState<SemesterOption[]>([])
   const [semesterId, setSemesterId] = useState('')
+  const [classPage, setClassPage] = useState(1)
   const [shifts, setShifts] = useState<InClassShift[] | null>(null)
   const [mine, setMine] = useState<StudentClassItem[]>([])
   const [directory, setDirectory] = useState<JoinableClassItem[]>([])
@@ -319,6 +323,10 @@ export function StudentClassPanel({ onClassCount, renderBanner }: { onClassCount
     [semesters],
   )
   const myClasses = mine.filter((item) => item.semesterId === semesterId)
+  const classPageCount = Math.max(1, Math.ceil(myClasses.length / MY_CLASSES_PAGE_SIZE))
+  const currentClassPage = Math.min(classPage, classPageCount)
+  const pageStart = (currentClassPage - 1) * MY_CLASSES_PAGE_SIZE
+  const visibleClasses = myClasses.slice(pageStart, pageStart + MY_CLASSES_PAGE_SIZE)
   const openClasses = directory.filter((item) => item.semesterId === semesterId)
 
   const clearSearch = () => {
@@ -514,7 +522,7 @@ export function StudentClassPanel({ onClassCount, renderBanner }: { onClassCount
         </button>
       )}
         <section className={cn(ds.section, 'overflow-visible')}>
-          <div className={cn(ds.sectionHeader, 'relative z-20 flex flex-wrap items-center justify-between gap-3 p-5 sm:p-5')}>
+          <div className={cn(ds.sectionHeader, 'relative z-20 flex flex-wrap items-center justify-between gap-3')}>
             <div className={ds.sectionHeading}>
               <div className={ds.sectionTitleRow}>
                 <span className={ds.sectionIconWrap}><UsersRound className={ds.sectionIcon} /></span>
@@ -534,7 +542,10 @@ export function StudentClassPanel({ onClassCount, renderBanner }: { onClassCount
               <FilterDropMenu
                 label="Học kỳ"
                 value={semesterId}
-                onChange={setSemesterId}
+                onChange={(id) => {
+                  setSemesterId(id)
+                  setClassPage(1)
+                }}
                 options={semesterOptions}
                 emptyText="Chưa có học kỳ"
                 className={ds.filterSemester}
@@ -619,11 +630,21 @@ export function StudentClassPanel({ onClassCount, renderBanner }: { onClassCount
                       description="Tìm đúng tên lớp hoặc mã môn rồi nhập mật khẩu để tham gia."
                     />
                   ) : (
-                    <ul className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                      {myClasses.map((item) => (
-                        <StudentClassCard key={item.classId} item={item} onJoin={openJoin} shifts={shifts} />
-                      ))}
-                    </ul>
+                    <div className="space-y-4">
+                      <ul className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                        {visibleClasses.map((item) => (
+                          <StudentClassCard key={item.classId} item={item} onJoin={openJoin} shifts={shifts} />
+                        ))}
+                      </ul>
+                      {classPageCount > 1 && (
+                        <CompactPagination
+                          label="Phân trang lớp học của tôi"
+                          page={currentClassPage}
+                          pageCount={classPageCount}
+                          onPageChange={setClassPage}
+                        />
+                      )}
+                    </div>
                   )}
                 </div>
               </div>

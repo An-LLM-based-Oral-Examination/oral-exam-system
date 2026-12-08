@@ -103,7 +103,7 @@ export function PageBanner({
           hasScene && 'grid lg:grid-cols-[minmax(0,1.25fr)_minmax(280px,0.7fr)]',
         )}
       >
-        <div className={'relative z-10 flex flex-col justify-center p-5'}>
+        <div className="relative z-10 flex flex-col justify-center p-[24px]">
           {eyebrow != null && eyebrow !== false ? (
             <span
               className={
@@ -220,7 +220,7 @@ export function SectionHeader({
     <div
       className={cn(
         isCalm
-          ? 'rounded-t-2xl border-b border-[#9EB7D2] bg-[linear-gradient(180deg,#BDE8F5_0%,#E7F3FC_100%)] p-5'
+          ? 'rounded-t-2xl border-b border-[#9EB7D2] bg-[linear-gradient(180deg,#BDE8F5_0%,#E7F3FC_100%)] px-5 py-4'
           : ds.sectionHeader,
         action && 'flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between',
         className,

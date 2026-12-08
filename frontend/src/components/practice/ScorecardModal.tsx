@@ -300,44 +300,46 @@ export const ScorecardModal: React.FC<ScorecardModalProps> = ({
 
         </CardContent>
 
-        <CardFooter className="mt-0 shrink-0 flex-col-reverse justify-end gap-2 border-t border-[#9EB7D2] bg-white p-4 sm:flex-row sm:px-5">
-          {onSkipFollowUp && (
-            <Button
-              variant="outline"
-              size="md"
-              onClick={onSkipFollowUp}
-              isLoading={isActionPending}
-              className="h-10 w-full rounded-xl border-[#4988C4] bg-white px-5 text-sm font-bold text-[#1C4D8D] hover:-translate-y-0.5 hover:bg-[#edf5ff] focus:ring-[#1C4D8D] sm:w-auto motion-reduce:transform-none"
-            >
-              <SkipForward className="size-4" aria-hidden="true" />
-              Bỏ qua câu hỏi đào sâu
-            </Button>
-          )}
-          {onNextQuestion ? (
-            <Button
-              variant="primary"
-              size="md"
-              onClick={onNextQuestion}
-              isLoading={isActionPending}
-              className="h-10 w-full rounded-xl bg-[#1C4D8D] px-5 text-sm font-bold text-white shadow-[0_10px_24px_rgba(36,94,234,0.22)] hover:-translate-y-0.5 hover:bg-[#0F2854] hover:shadow-[0_12px_22px_rgba(15,40,84,0.28)] focus:ring-[#1C4D8D] sm:w-auto motion-reduce:transform-none"
-            >
-              {nextActionLabel ||
-                (scorecard.needsFollowUp ? 'Trả lời câu hỏi đào sâu' : 'Luyện tập câu tiếp theo')}
-              <ArrowRight className="size-4" aria-hidden="true" />
-            </Button>
-          ) : (
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={onClose}
-              disabled={isActionPending}
-              className="min-h-10 w-full rounded-xl border-[#4988C4] bg-white px-4 text-xs font-bold text-[#1E3A5F] hover:-translate-y-0.5 hover:bg-[#4988C4]/18 focus:ring-[#1C4D8D] sm:w-auto motion-reduce:transform-none"
-            >
-              <Check className="size-4 text-[#0f765b]" aria-hidden="true" />
-              {nextActionLabel ?? 'Đóng bảng điểm'}
-            </Button>
-          )}
-        </CardFooter>
+        {(onSkipFollowUp || onNextQuestion || nextActionLabel) && (
+          <CardFooter className="mt-0 shrink-0 flex-col-reverse justify-end gap-2 border-t border-[#9EB7D2] bg-white p-4 sm:flex-row sm:px-5">
+            {onSkipFollowUp && (
+              <Button
+                variant="outline"
+                size="md"
+                onClick={onSkipFollowUp}
+                isLoading={isActionPending}
+                className="h-10 w-full rounded-xl border-[#4988C4] bg-white px-5 text-sm font-bold text-[#1C4D8D] hover:-translate-y-0.5 hover:bg-[#edf5ff] focus:ring-[#1C4D8D] sm:w-auto motion-reduce:transform-none"
+              >
+                <SkipForward className="size-4" aria-hidden="true" />
+                Bỏ qua câu hỏi đào sâu
+              </Button>
+            )}
+            {onNextQuestion ? (
+              <Button
+                variant="primary"
+                size="md"
+                onClick={onNextQuestion}
+                isLoading={isActionPending}
+                className="h-10 w-full rounded-xl bg-[#1C4D8D] px-5 text-sm font-bold text-white shadow-[0_10px_24px_rgba(36,94,234,0.22)] hover:-translate-y-0.5 hover:bg-[#0F2854] hover:shadow-[0_12px_22px_rgba(15,40,84,0.28)] focus:ring-[#1C4D8D] sm:w-auto motion-reduce:transform-none"
+              >
+                {nextActionLabel ||
+                  (scorecard.needsFollowUp ? 'Trả lời câu hỏi đào sâu' : 'Luyện tập câu tiếp theo')}
+                <ArrowRight className="size-4" aria-hidden="true" />
+              </Button>
+            ) : nextActionLabel ? (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={onClose}
+                disabled={isActionPending}
+                className="min-h-10 w-full rounded-xl border-[#4988C4] bg-white px-4 text-xs font-bold text-[#1E3A5F] hover:-translate-y-0.5 hover:bg-[#4988C4]/18 focus:ring-[#1C4D8D] sm:w-auto motion-reduce:transform-none"
+              >
+                <Check className="size-4 text-[#0f765b]" aria-hidden="true" />
+                {nextActionLabel}
+              </Button>
+            ) : null}
+          </CardFooter>
+        )}
       </Card>
     </div>
   )

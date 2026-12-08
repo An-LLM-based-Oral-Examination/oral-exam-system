@@ -3,7 +3,6 @@ import { useEffect, useState } from 'react'
 import { NavLink, useLocation } from 'react-router-dom'
 import {
   AlertTriangle,
-  BarChart3,
   Bell,
   Mic2,
   TimerReset,
@@ -19,7 +18,6 @@ import {
   LayoutDashboard,
   PanelLeftClose,
   PanelLeftOpen,
-  ShieldCheck,
   SlidersHorizontal,
   UsersRound,
   X,
@@ -70,14 +68,9 @@ const PORTAL_NAVIGATION: Record<CanonicalRole, InstructorNavigationItem[]> = {
     icon: TimerReset,
   },
   {
-    label: 'Phòng thi thật',
+    label: 'Thi chính thức',
     path: '/exam',
-    icon: ShieldCheck,
-  },
-  {
-    label: 'Kết quả',
-    path: '/results',
-    icon: BarChart3,
+    icon: CalendarDays,
   },
   ],
   Instructor: [
@@ -97,7 +90,7 @@ const PORTAL_NAVIGATION: Record<CanonicalRole, InstructorNavigationItem[]> = {
   ],
   ExaminationOfficer: [],
   Proctor: [
-    { label: 'Điểm danh', path: ROUTE_PATHS.proctor.attendance, icon: ClipboardCheck, end: true },
+    { label: 'Ca coi thi', path: ROUTE_PATHS.proctor.shifts, icon: CalendarDays },
   ],
   Admin: [
     { label: 'Tổng quan', path: ROUTE_PATHS.admin.dashboard, icon: LayoutDashboard, end: true },

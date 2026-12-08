@@ -307,15 +307,6 @@ export function ExamBlueprintDialog({
             )
           ) : (
             <DialogFooter key="blueprint-view-footer">
-              <button
-                key="blueprint-close"
-                type="button"
-                className={ds.outlineButton}
-                disabled={busy}
-                onClick={onClose}
-              >
-                Đóng
-              </button>
               {!locked && (
                 <button
                   key="blueprint-start-edit"

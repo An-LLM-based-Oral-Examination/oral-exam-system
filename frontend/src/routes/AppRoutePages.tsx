@@ -119,12 +119,8 @@ export const OfficialExamPage = lazy(
     })),
   ),
 )
-export const ExamHistoryPage = lazy(
-  withChunkRetry(() =>
-    import('@/pages/student/ExamHistoryPage').then((module) => ({
-      default: module.ExamHistoryPage,
-    })),
-  ),
+export const StudentOfficialExamsPage = lazy(
+  withChunkRetry(() => import('@/pages/student/ExamHistoryPage').then((m) => ({ default: m.StudentOfficialExamsPage }))),
 )
 
 export const QuestionReviewRequestsPage = lazy(
@@ -175,6 +171,13 @@ export const AppealManagementPage = lazy(
   withChunkRetry(() =>
     import('@/pages/lecturer/AppealManagementPage').then((module) => ({
       default: module.AppealManagementPage,
+    })),
+  ),
+)
+export const ProctorShiftsPage = lazy(
+  withChunkRetry(() =>
+    import('@/pages/proctor/ProctorShiftsPage').then((module) => ({
+      default: module.ProctorShiftsPage,
     })),
   ),
 )

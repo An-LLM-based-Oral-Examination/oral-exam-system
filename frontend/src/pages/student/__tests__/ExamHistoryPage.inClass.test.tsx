@@ -1,8 +1,8 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, render, screen } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { ExamHistoryPage } from '../ExamHistoryPage'
-import type { InClassShift, StudentExamResult } from '@/types/inClassShift.types'
+import { StudentOfficialExamsPage } from '../ExamHistoryPage'
+import type { InClassShift } from '@/types/inClassShift.types'
 
 const mocks = vi.hoisted(() => ({
   getStudentHistory: vi.fn(),
@@ -95,7 +95,7 @@ function makeShift(overrides: Partial<InClassShift>): InClassShift {
   }
 }
 
-describe('ExamHistoryPage MF-05 In-Class Exam integration & Invariant #9', () => {
+describe('Thi chính thức', () => {
   beforeEach(() => {
     mocks.getStudentHistory.mockResolvedValue([])
     mocks.getMockHistory.mockResolvedValue({
@@ -114,153 +114,7 @@ describe('ExamHistoryPage MF-05 In-Class Exam integration & Invariant #9', () =>
     vi.clearAllMocks()
   })
 
-  it('hides scores & AI feedback before FINALIZED and displays them once FINALIZED', async () => {
-    const unfinalizedShift = makeShift({
-      id: 'shift-pending',
-      title: 'Ca kiểm tra chưa chốt sổ',
-      status: 'CLOSED',
-      isLocked: false,
-      myParticipationStatus: 'GRADED',
-      // Even if a stale object carried a number, UI must guard Invariant #9:
-      myFinalScore: 9.25,
-    })
-    const finalizedShift = makeShift({
-      id: 'shift-finalized',
-      title: 'Ca kiểm tra đã chốt sổ',
-      status: 'FINALIZED',
-      isLocked: true,
-      myParticipationStatus: 'FINALIZED',
-      finalizedAt: '2026-11-18T09:00:00Z',
-      myFinalScore: 8.5,
-    })
-    const unjoinedShift = makeShift({
-      id: 'shift-not-joined',
-      title: 'Ca sinh viên chưa tham gia',
-      myParticipationStatus: null,
-    })
-
-    mocks.listStudentShifts.mockResolvedValue([
-      unfinalizedShift,
-      finalizedShift,
-      unjoinedShift,
-    ])
-
-    const sampleResults: Record<string, StudentExamResult[]> = {
-      'shift-pending': [
-        {
-          submissionId: 'sub-p-1',
-          questionId: 'q-p-1',
-          mainOrderIndex: 1,
-          title: 'Dependency Injection',
-          content: 'Phân biệt Scoped và Transient trong .NET.',
-          transcript: 'Scoped sống theo từng HTTP request còn Transient tạo mới mỗi lần inject.',
-          aiScore: 9.25,
-          aiFeedback: 'Nhận xét nội bộ chưa được phép lộ trước khi chốt sổ.',
-          finalScore: 9.25,
-          lecturerNotes: 'Ghi chú hậu kiểm nội bộ.',
-          status: 'AUDITED',
-          isFollowUp: false,
-        },
-      ],
-      'shift-finalized': [
-        {
-          submissionId: 'sub-f-1',
-          questionId: 'q-f-1',
-          mainOrderIndex: 1,
-          title: 'Clean Architecture',
-          content: 'Trình bày vai trò tầng Application.',
-          transcript: 'Tầng Application điều phối use cases thông qua CQRS MediatR.',
-          aiScore: 8.0,
-          aiFeedback: 'Nắm vững vai trò điều phối use case.',
-          finalScore: 8.5,
-          lecturerNotes: 'Bổ sung ví dụ tốt khi trả lời.',
-          status: 'AUDITED',
-          isFollowUp: false,
-        },
-      ],
-    }
-    mocks.listStudentResults.mockImplementation((shiftId: string) =>
-      Promise.resolve(sampleResults[shiftId] ?? []),
-    )
-
-    render(
-      <MemoryRouter initialEntries={['/results?type=in_class']}>
-        <ExamHistoryPage />
-      </MemoryRouter>,
-    )
-
-    // Chỉ hiện 2 ca đã tham gia, loại bỏ ca chưa tham gia
-    expect(await screen.findByText('Ca kiểm tra chưa chốt sổ')).toBeInTheDocument()
-    expect(screen.getByText('Ca kiểm tra đã chốt sổ')).toBeInTheDocument()
-    expect(screen.queryByText('Ca sinh viên chưa tham gia')).toBeNull()
-
-    // Ca đã FINALIZED hiện điểm 8.50 / 10; ca chưa FINALIZED tuyệt đối KHÔNG hiện 9.25
-    expect(screen.getByText('8.50 / 10')).toBeInTheDocument()
-    expect(screen.queryByText(/9\.25/)).toBeNull()
-    expect(screen.getByText('Đã nộp · Chờ GV chốt điểm')).toBeInTheDocument()
-
-    // Bấm xem chi tiết ca CHƯA FINALIZED -> hiện transcript nhưng ẩn sạch điểm & nhận xét
-    const detailButtons = screen.getAllByRole('button', { name: /Xem câu hỏi & nhận xét/i })
-    // Sắp xếp theo thời gian mới nhất: shift-finalized (09:00) đứng trên, shift-pending (07:05) đứng dưới
-    fireEvent.click(detailButtons[1])
-
-    expect(
-      await screen.findByText(
-        'Điểm số và nhận xét chi tiết sẽ được hiển thị sau khi Giảng viên chốt bảng điểm của ca kiểm tra.',
-      ),
-    ).toBeInTheDocument()
-    expect(
-      screen.getByText(
-        'Scoped sống theo từng HTTP request còn Transient tạo mới mỗi lần inject.',
-      ),
-    ).toBeInTheDocument()
-    expect(screen.queryByText('Nhận xét nội bộ chưa được phép lộ trước khi chốt sổ.')).toBeNull()
-    expect(screen.queryByText(/Ghi chú hậu kiểm nội bộ/)).toBeNull()
-    expect(screen.queryByText('9.3/10')).toBeNull()
-
-    // Đóng modal và mở ca ĐÃ FINALIZED -> hiện đầy đủ điểm và nhận xét
-    fireEvent.click(screen.getAllByRole('button', { name: 'Đóng' })[0])
-    await waitFor(() =>
-      expect(
-        screen.queryByText(
-          'Điểm số và nhận xét chi tiết sẽ được hiển thị sau khi Giảng viên chốt bảng điểm của ca kiểm tra.',
-        ),
-      ).toBeNull(),
-    )
-
-    fireEvent.click(screen.getAllByRole('button', { name: /Xem câu hỏi & nhận xét/i })[0])
-
-    expect(
-      await screen.findByText('Tầng Application điều phối use cases thông qua CQRS MediatR.'),
-    ).toBeInTheDocument()
-    expect(screen.getByText('Nắm vững vai trò điều phối use case.')).toBeInTheDocument()
-    expect(screen.getByText(/Bổ sung ví dụ tốt khi trả lời/)).toBeInTheDocument()
-    expect(screen.getByText('8.5/10')).toBeInTheDocument()
-  })
-
-  it('renders continue link with ?shiftId= param when shift is ACTIVE and student is IN_PROGRESS', async () => {
-    const activeShift = makeShift({
-      id: 'shift-live-42',
-      title: 'Ca đang làm bài dở',
-      status: 'ACTIVE',
-      isLocked: false,
-      myParticipationStatus: 'IN_PROGRESS',
-      myRemainingSeconds: 420,
-    })
-    mocks.listStudentShifts.mockResolvedValue([activeShift])
-
-    render(
-      <MemoryRouter initialEntries={['/results']}>
-        <ExamHistoryPage />
-      </MemoryRouter>,
-    )
-
-    expect(await screen.findByText('Ca đang làm bài dở')).toBeInTheDocument()
-    const continueLink = screen.getByRole('link', { name: /Tiếp tục làm/i })
-    expect(continueLink).toHaveAttribute('href', '/in-class-exam/session?shiftId=shift-live-42')
-  })
-
-  it('M1-4: excludes unfinalized in-class & unpublished official tickets from KPI counts and hides detail button for mock in_progress', async () => {
+  it('excludes in-class history and unpublished official grades, with no details for an unfinished mock exam', async () => {
     mocks.getMockHistory.mockResolvedValue({
       items: [
         {
@@ -315,19 +169,18 @@ describe('ExamHistoryPage MF-05 In-Class Exam integration & Invariant #9', () =>
     })
 
     render(
-      <MemoryRouter initialEntries={['/results']}>
-        <ExamHistoryPage />
+      <MemoryRouter initialEntries={['/exam']}>
+        <StudentOfficialExamsPage />
       </MemoryRouter>,
     )
 
-    expect(await screen.findByText('Ca lab chưa chốt')).toBeInTheDocument()
-    // Mock IN_PROGRESS must NOT render "Xem câu hỏi & nhận xét", while In-Class still has 1
-    expect(screen.getAllByRole('button', { name: /Xem câu hỏi & nhận xét/i })).toHaveLength(1)
-    expect(screen.getByText('ca kiểm tra').closest('article')).toHaveTextContent('0ca kiểm tra')
-    expect(screen.getByText('vé phòng thi').closest('article')).toHaveTextContent('0vé phòng thi')
+    expect(await screen.findByText('Web API')).toBeInTheDocument()
+    expect(mocks.listStudentShifts).not.toHaveBeenCalled()
+    expect(screen.queryByText('Ca lab chưa chốt')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Xem câu hỏi & nhận xét/i })).not.toBeInTheDocument()
   })
 
-  it('M1-4: excludes blur-locked unpublished LOCKED tickets from officialCount and results list while keeping published LOCKED tickets', async () => {
+  it('only opens the scorecard for the published locked ticket', async () => {
     mocks.listStudentShifts.mockResolvedValue([])
     mocks.apiGet.mockResolvedValue({
       data: {
@@ -392,20 +245,18 @@ describe('ExamHistoryPage MF-05 In-Class Exam integration & Invariant #9', () =>
     })
 
     render(
-      <MemoryRouter initialEntries={['/results']}>
-        <ExamHistoryPage />
+      <MemoryRouter initialEntries={['/exam']}>
+        <StudentOfficialExamsPage />
       </MemoryRouter>,
     )
 
     expect(await screen.findByText('Published Locked Exam')).toBeInTheDocument()
-    expect(screen.queryByText('Blur Locked With Flag')).toBeNull()
-    expect(screen.queryByText('Blur Locked Without Flag')).toBeNull()
-    expect(screen.queryByText('Đã công bố điểm')).toBeNull()
-    expect(screen.getByText('Đã công bố & Khóa điểm')).toBeInTheDocument()
-    expect(screen.getByText('vé phòng thi').closest('article')).toHaveTextContent('1vé phòng thi')
+    expect(screen.getByText('Blur Locked With Flag')).toBeInTheDocument()
+    expect(screen.getByText('Blur Locked Without Flag')).toBeInTheDocument()
+    expect(screen.getAllByRole('button', { name: /Xem chi tiết/i })).toHaveLength(1)
   })
 
-  it('M1-4: reports officialCount === 0 when only blur-locked unpublished LOCKED tickets exist', async () => {
+  it('keeps unpublished locked results private', async () => {
     mocks.listStudentShifts.mockResolvedValue([])
     mocks.apiGet.mockResolvedValue({
       data: {
@@ -433,15 +284,12 @@ describe('ExamHistoryPage MF-05 In-Class Exam integration & Invariant #9', () =>
     })
 
     render(
-      <MemoryRouter initialEntries={['/results']}>
-        <ExamHistoryPage />
+      <MemoryRouter initialEntries={['/exam']}>
+        <StudentOfficialExamsPage />
       </MemoryRouter>,
     )
 
-    await waitFor(() => {
-      expect(screen.getByText('vé phòng thi').closest('article')).toHaveTextContent('0vé phòng thi')
-    })
-    expect(screen.queryByText('Unpublished Blur Ticket')).toBeNull()
+    expect(await screen.findByText('Unpublished Blur Ticket')).toBeInTheDocument()
     expect(screen.queryByText('Đã công bố điểm')).toBeNull()
   })
 })

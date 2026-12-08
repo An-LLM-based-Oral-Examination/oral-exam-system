@@ -214,7 +214,7 @@ export function LecturerClassDetailPage() {
       {detail ? (
         <>
           <section className={cn(ds.section, 'overflow-hidden')}>
-            <div className={cn(ds.sectionHeader, 'space-y-3 p-5 sm:p-5')}>
+            <div className={cn(ds.sectionHeader, 'space-y-3')}>
               <div className={ds.sectionHeading}>
                 <div className={ds.sectionTitleRow}>
                   <span className={ds.sectionIconWrap}>

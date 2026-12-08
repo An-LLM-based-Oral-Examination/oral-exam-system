@@ -2,6 +2,7 @@ import { HubConnectionState } from '@microsoft/signalr'
 import { DialogScope } from '@/design/DialogContext'
 import { normalizeMicrophoneLevel, readMicrophoneLevel } from '@/utils/microphoneDiagnostics'
 import { StatusTabs } from '@/components/common/StatusTabs'
+import { CompactPagination } from '@/components/common/CompactPagination'
 import { BackLink } from '@/components/common/BackLink'
 import { classService } from '@/services/class.service'
 import type { StudentClassItem } from '@/types/class.types'
@@ -241,6 +242,7 @@ export function StudentInClassExamPage() {
 
   const [shifts, setShifts] = useState<InClassShift[]>([])
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('ALL')
+  const [shiftPage, setShiftPage] = useState(1)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
@@ -868,6 +870,11 @@ export function StudentInClassExamPage() {
   const filteredShifts = statusFilter === 'ALL'
     ? orderedShifts
     : orderedShifts.filter((shift) => shift.status === statusFilter)
+  const pageSize = 5
+  const pageCount = Math.max(1, Math.ceil(filteredShifts.length / pageSize))
+  const currentPage = Math.min(shiftPage, pageCount)
+  const pageStart = (currentPage - 1) * pageSize
+  const visibleShifts = filteredShifts.slice(pageStart, pageStart + pageSize)
   const effectiveQuestionScores: number[] = []
   const resultsByQuestion = new Map<string, StudentExamResult[]>()
   results.forEach((item) => {
@@ -927,7 +934,7 @@ export function StudentInClassExamPage() {
 
       {routeClassId && (
         <section className={cn(ds.section, 'overflow-hidden')}>
-          <div className={cn(ds.sectionHeader, 'space-y-3 p-5 sm:p-5')}>
+          <div className={cn(ds.sectionHeader, 'space-y-3')}>
             <div className={ds.sectionHeading}>
               <div className={ds.sectionTitleRow}>
                 <span className={ds.sectionIconWrap}>
@@ -979,7 +986,7 @@ export function StudentInClassExamPage() {
       />
 
       <section className={ds.section}>
-        <div className={cn(ds.sectionHeader, 'flex flex-wrap items-center justify-between gap-3 p-5 sm:p-5')}>
+        <div className={cn(ds.sectionHeader, 'flex flex-wrap items-center justify-between gap-3')}>
           <div className={ds.sectionHeading}>
             <div className={ds.sectionTitleRow}>
               <span className={ds.sectionIconWrap}>
@@ -995,13 +1002,11 @@ export function StudentInClassExamPage() {
           </button>
         </div>
 
-        <div className="bg-white">
-          <div className="px-5 pt-3">
-            <StatusTabs label="Lọc trạng thái ca" value={statusFilter} options={STATUS_FILTERS.map(tab => ({ ...tab, count: tab.value === 'ALL' ? orderedShifts.length : orderedShifts.filter(shift => shift.status === tab.value).length }))} onChange={setStatusFilter} />
-          </div>
-        </div>
-
-        <div className={cn(ds.sectionBody, 'space-y-4 border-t-0', (loading || filteredShifts.length > 0) && 'pt-3')}>
+        <div className={cn(ds.sectionBody, 'space-y-4 px-3.5 py-3')}>
+            <StatusTabs label="Lọc trạng thái ca" value={statusFilter} options={STATUS_FILTERS.map(tab => ({ ...tab, count: tab.value === 'ALL' ? orderedShifts.length : orderedShifts.filter(shift => shift.status === tab.value).length }))} onChange={(status) => {
+              setStatusFilter(status)
+              setShiftPage(1)
+            }} />
           {loading ? (
             <div className="flex items-center gap-2 text-sm font-semibold text-[#1E3A5F]">
               <LoaderCircle className="size-4 animate-spin text-[#1C4D8D]" />
@@ -1014,8 +1019,8 @@ export function StudentInClassExamPage() {
               description={orderedShifts.length ? "Chọn trạng thái khác để xem danh sách ca." : classId ? "Các ca do giảng viên tạo cho lớp sẽ hiển thị tại đây." : "Tham gia lớp học phần để xem các ca kiểm tra."}
             />
           ) : (
-            <ul className="divide-y divide-[#CBD8E6] overflow-hidden rounded-2xl border border-[#9EB7D2]">
-              {filteredShifts.map((shift) => {
+            <ul className="-mx-3.5 divide-y divide-[#B7CBE0] border-y border-[#B7CBE0] bg-white">
+              {visibleShifts.map((shift) => {
                 const alreadyDone = participationDone(shift.myParticipationStatus)
                 const myStatusKey = (shift.myParticipationStatus ?? '').toUpperCase()
                 const myStatus = MY_PARTICIPATION_STATUS[myStatusKey]
@@ -1041,8 +1046,8 @@ export function StudentInClassExamPage() {
                       }
                     }}
                     className={cn(
-                      'flex flex-col gap-3 bg-white px-4 py-4 transition sm:flex-row sm:items-center sm:justify-between sm:px-5',
-                      isInteractive && 'cursor-pointer hover:bg-[#EBF5FC]',
+                      'flex flex-col gap-3 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5',
+                      isInteractive && 'cursor-pointer',
                     )}
                   >
                     <div className="min-w-0">
@@ -1107,6 +1112,14 @@ export function StudentInClassExamPage() {
                 )
               })}
             </ul>
+          )}
+          {!loading && filteredShifts.length > 0 && (
+            <CompactPagination
+              label="Phân trang ca kiểm tra"
+              page={currentPage}
+              pageCount={pageCount}
+              onPageChange={setShiftPage}
+            />
           )}
         </div>
       </section>

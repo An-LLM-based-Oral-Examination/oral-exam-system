@@ -2885,17 +2885,6 @@ export function OfficialBlueprintEditorPanel({
           icon={History}
           size="lg"
           onClose={() => setPreviewVersion(null)}
-          footer={
-            <div className="flex justify-end">
-              <button
-                type="button"
-                className={ds.outlineButton}
-                onClick={() => setPreviewVersion(null)}
-              >
-                Đóng
-              </button>
-            </div>
-          }
         >
           <div className="space-y-4">
             <div className="flex flex-wrap gap-2">

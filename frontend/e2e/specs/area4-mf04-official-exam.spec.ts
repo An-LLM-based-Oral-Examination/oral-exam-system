@@ -186,6 +186,7 @@ test.describe('Area 4 — MF-04 Official Exam End-to-End Flows', () => {
     authSession,
     apiMocks,
   }) => {
+    await page.setViewportSize({ width: 390, height: 844 })
     const student = makeUser('Student')
     let isCheckedIn = false
 
@@ -278,38 +279,57 @@ test.describe('Area 4 — MF-04 Official Exam End-to-End Flows', () => {
       shiftId,
       ticketId,
       studentId: student.id,
-      eventType: 'PROCTOR_REPORTED_VIOLATION',
+      eventType: 'UNAUTHORIZED_DEVICE',
       severity: 'HIGH',
-      details: 'Thí sinh mở tài liệu giấy trên bàn thi.',
+      details: 'Thí sinh sử dụng thiết bị cấm trong phòng thi.',
       occurredAt: '2026-11-20T08:12:00.000Z',
     })
 
-    await page.goto(`/proctor/attendance?shiftId=${shiftId}`, { waitUntil: 'domcontentloaded' })
-    await expect(page.getByText('SE180001')).toBeVisible()
+    await page.goto('/proctor', { waitUntil: 'domcontentloaded' })
+    await expect(page.getByRole('heading', { name: 'Ca coi thi của tôi' })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Mở menu điều hướng' })).toHaveCount(0)
+    await page.getByRole('link', { name: /Vào phòng thi.*PRN231/ }).click()
 
-    await page.getByRole('button', { name: /#01.*SE180001/ }).click()
-    await expect(page.getByRole('button', { name: 'Điểm danh có mặt' })).toBeVisible()
+    const seat = page.getByRole('button', { name: /#01/ }).filter({ hasText: 'SE180001' })
+    const details = page.getByRole('dialog', { name: 'Chi tiết thí sinh' })
+    await expect(seat).toBeVisible()
+    await expect(details).toHaveCount(0)
+    await seat.click()
+    await expect(details.getByRole('button', { name: 'Có mặt' })).toBeInViewport()
+    await page.keyboard.press('Escape')
+    await expect(seat).toBeFocused()
+    await seat.click()
     await expect(page.getByRole('button', { name: /Công bố điểm/ })).toHaveCount(0)
     await expect(page.getByRole('button', { name: /Đình chỉ vé/ })).toHaveCount(0)
     await expect(page.getByRole('button', { name: /Mở khóa máy/ })).toHaveCount(0)
 
-    await page.getByRole('button', { name: 'Điểm danh có mặt' }).click()
+    await details.getByRole('button', { name: 'Có mặt' }).click()
     await expect(page.getByText('Đã điểm danh ghế 1.')).toBeVisible()
 
-    await page.getByRole('button', { name: /#01.*SE180001/ }).click()
-    await page
-      .getByPlaceholder('Mô tả hành vi vi phạm trong phòng thi...')
-      .fill('Thí sinh mở tài liệu giấy trên bàn thi.')
-    await page.getByRole('button', { name: 'Báo cáo vi phạm' }).click()
+    await details.getByRole('button', { name: 'Báo cáo vi phạm' }).click()
+    const report = page.getByRole('dialog', { name: 'Báo cáo vi phạm' })
+    const violationType = report.getByRole('button', { name: 'Loại vi phạm' })
+    await violationType.click()
+    await page.getByRole('option', { name: 'Thiết bị cấm' }).click()
+    await expect(violationType).toBeFocused()
+    const severity = report.getByRole('button', { name: 'Mức độ' })
+    await severity.click()
+    await page.keyboard.press('Escape')
+    await expect(report).toBeVisible()
+    await expect(severity).toBeFocused()
+    await report
+      .getByLabel('Nội dung biên bản')
+      .fill('Thí sinh sử dụng thiết bị cấm trong phòng thi.')
+    await report.getByRole('button', { name: 'Gửi biên bản' }).click()
     await expect(page.getByText(/Đã ghi nhận biên bản vi phạm tại ghế #1/)).toBeVisible()
 
     const violationRequests = apiMocks.getRequests(`/api/v1/proctor/shifts/${shiftId}/violations`)
     expect(violationRequests).toHaveLength(1)
     expect(violationRequests[0]?.body).toMatchObject({
       ticketId,
-      eventType: 'PROCTOR_REPORTED_VIOLATION',
+      eventType: 'UNAUTHORIZED_DEVICE',
       severity: 'HIGH',
-      details: 'Thí sinh mở tài liệu giấy trên bàn thi.',
+      details: 'Thí sinh sử dụng thiết bị cấm trong phòng thi.',
     })
   })
 

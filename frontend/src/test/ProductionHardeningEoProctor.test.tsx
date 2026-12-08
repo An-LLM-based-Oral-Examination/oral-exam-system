@@ -1,4 +1,4 @@
-import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom'
+import { BrowserRouter, MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { RoomStudentsModal } from '@/components/examination-officer/RoomStudentsModal'
@@ -23,6 +23,7 @@ import type {
 } from '@/types/officialExam.types'
 import type { DeadLetterQueueTask } from '@/types/deadLetterQueue.types'
 import type { ShiftAttendanceMonitor } from '@/types/proctor.types'
+import { getToasts } from '@/components/common/toastStore'
 
 vi.mock('@/services/officialExam.service', () => ({
   officialExamService: {
@@ -744,27 +745,22 @@ describe('ProductionHardeningEoProctor (#76)', () => {
           }),
       )
 
-      render(<ProctorAttendancePage />)
-
-      const shiftSelect = await screen.findByLabelText('Chọn ca thi')
-      await screen.findByRole('option', { name: /Ca A Lab 101/ })
-      // Selecting shift immediately triggers load without needing to click button
-      fireEvent.change(shiftSelect, { target: { value: 'shift-a' } })
-
-      expect(await screen.findByText('Ca A Lab 101 · LAB-shift-a')).toBeInTheDocument()
+      window.history.replaceState({}, '', '/proctor/attendance?shiftId=shift-a')
+      const roomA = render(<ProctorAttendancePage />, { wrapper: BrowserRouter })
+      expect(await screen.findByRole('heading', { name: 'Ca A Lab 101' })).toBeInTheDocument()
       expect(mockGetAntiCheatLogs).toHaveBeenCalledWith('shift-a')
 
-      const feedSection = screen.getByLabelText('Cảnh báo giám sát phòng thi trực tiếp')
+      const feedSection = await screen.findByRole('complementary', { name: 'Chi tiết thí sinh' })
       for (const expectedLabel of [
-        '[Phát hiện nhiều màn hình]',
-        '[Chuyển tab trình duyệt]',
-        '[Phát hiện điều khiển từ xa]',
-        '[Phát hiện ứng dụng bị cấm]',
-        '[Nghi vấn can thiệp âm thanh]',
-        '[Mất tín hiệu kết nối thiết bị]',
-        '[Ngắt kết nối thiết bị]',
-        '[Phát hiện nhiều khuôn mặt]',
-        '[Phát hiện giọng nói lạ]',
+        'Phát hiện nhiều màn hình',
+        'Chuyển tab trình duyệt',
+        'Phát hiện điều khiển từ xa',
+        'Phát hiện ứng dụng bị cấm',
+        'Nghi vấn can thiệp âm thanh',
+        'Mất tín hiệu kết nối thiết bị',
+        'Ngắt kết nối thiết bị',
+        'Phát hiện nhiều khuôn mặt',
+        'Phát hiện giọng nói lạ',
       ]) {
         expect(within(feedSection).getByText(expectedLabel)).toBeInTheDocument()
       }
@@ -792,12 +788,13 @@ describe('ProductionHardeningEoProctor (#76)', () => {
         expect(mockGetShiftAttendance).toHaveBeenCalledTimes(attendanceCallsBeforeAlert + 1)
       })
 
-      // Select seat #01 and double-click Báo cáo vi phạm -> sends clientEventId once
+      // Select seat #01, open popup, double-submit -> sends clientEventId once
       fireEvent.click(screen.getByRole('button', { name: /#01/i }))
+      fireEvent.click(screen.getByRole('button', { name: 'Báo cáo vi phạm' }))
       fireEvent.change(screen.getByPlaceholderText('Mô tả hành vi vi phạm trong phòng thi...'), {
         target: { value: 'Mở điện thoại trong phòng thi' },
       })
-      const reportButton = screen.getByRole('button', { name: /Báo cáo vi phạm/i })
+      const reportButton = screen.getByRole('button', { name: /Gửi biên bản/i })
       fireEvent.click(reportButton)
       fireEvent.click(reportButton)
       expect(mockRecordViolation).toHaveBeenCalledTimes(1)
@@ -816,13 +813,16 @@ describe('ProductionHardeningEoProctor (#76)', () => {
         resolveViolation?.()
       })
       await waitFor(() => {
-        expect(screen.getByText(/Đã ghi nhận biên bản vi phạm tại ghế #1/)).toBeInTheDocument()
+        expect(
+          getToasts().some((item) => /Đã ghi nhận biên bản vi phạm tại ghế #1/.test(item.message)),
+        ).toBe(true)
       })
 
-      // Switch <select> to shift-b -> resets old monitor & loads shift-b immediately
-      fireEvent.change(shiftSelect, { target: { value: 'shift-b' } })
-      expect(await screen.findByText('Ca B Lab 102 · LAB-shift-b')).toBeInTheDocument()
-      expect(screen.queryByText('Ca A Lab 101 · LAB-shift-a')).not.toBeInTheDocument()
+      roomA.unmount()
+      window.history.replaceState({}, '', '/proctor/attendance?shiftId=shift-b')
+      render(<ProctorAttendancePage />, { wrapper: BrowserRouter })
+      expect(await screen.findByRole('heading', { name: 'Ca B Lab 102' })).toBeInTheDocument()
+      expect(screen.queryByText('Phát hiện nhiều màn hình')).not.toBeInTheDocument()
     })
 
     it('removes dead EO suspend UI even when accessed by ExaminationOfficer', async () => {
@@ -841,11 +841,7 @@ describe('ProductionHardeningEoProctor (#76)', () => {
       )
       mockGetAntiCheatLogs.mockResolvedValue([])
 
-      render(<ProctorAttendancePage />)
-
-      const shiftSelect = await screen.findByLabelText('Chọn ca thi')
-      await screen.findByRole('option', { name: /Ca A Lab 101/ })
-      fireEvent.change(shiftSelect, { target: { value: 'shift-a' } })
+      render(<ProctorAttendancePage />, { wrapper: BrowserRouter })
 
       const seat1 = await screen.findByRole('button', { name: /#01/i })
       fireEvent.click(seat1)
@@ -1101,16 +1097,15 @@ describe('ProductionHardeningEoProctor (#76)', () => {
         .mockResolvedValueOnce(initialAttendance)
         .mockResolvedValueOnce(lockedAttendance)
 
-      render(<ProctorAttendancePage />)
+      render(<ProctorAttendancePage />, { wrapper: BrowserRouter })
 
-      // Auto-loads single assigned shift without needing to click Tải sơ đồ ca thi
-      expect(await screen.findByText('Ca Duy Nhất Lab 301 · LAB-shift-only-1')).toBeInTheDocument()
+      expect(await screen.findByRole('heading', { name: 'Ca Duy Nhất Lab 301' })).toBeInTheDocument()
 
-      // Select seat #01 -> initially IN_PROGRESS (isCheckedIn=true, no BYOD device): Ghi vắng enabled, Đổi ghế disabled per BE rule
-      fireEvent.click(screen.getByRole('button', { name: /#01/i }))
-      expect(screen.getByText(/Trạng thái: Đang thi/i)).toBeInTheDocument()
-      expect(screen.getByRole('button', { name: /Ghi vắng/i })).toBeEnabled()
-      expect(screen.getByRole('button', { name: /Đổi ghế/i })).toBeDisabled()
+      fireEvent.click(await screen.findByRole('button', { name: /#01/i }))
+      const details = within(screen.getByRole('complementary', { name: 'Chi tiết thí sinh' }))
+      expect(details.getByText('Đang thi')).toBeInTheDocument()
+      expect(details.getByRole('button', { name: 'Báo cáo vi phạm' })).toBeEnabled()
+      expect(screen.queryByRole('button', { name: /Đổi ghế/i })).not.toBeInTheDocument()
 
       // SignalR emits lock-triggering alert -> refreshAttendanceQuietly updates monitor & derived selectedSeat immediately
       await act(async () => {
@@ -1133,11 +1128,11 @@ describe('ProductionHardeningEoProctor (#76)', () => {
       })
 
       await waitFor(() => {
-        expect(screen.getByText(/Trạng thái: Đã khóa/i)).toBeInTheDocument()
+        expect(details.getByText('Đã khóa')).toBeInTheDocument()
       })
-      expect(screen.getByRole('button', { name: /Điểm danh có mặt/i })).toBeDisabled()
-      expect(screen.getByRole('button', { name: /Ghi vắng/i })).toBeDisabled()
-      expect(screen.getByRole('button', { name: /Đổi ghế/i })).toBeDisabled()
+      expect(details.queryByRole('button', { name: 'Có mặt' })).not.toBeInTheDocument()
+      expect(details.queryByRole('button', { name: 'Báo vắng' })).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: /Đổi ghế/i })).not.toBeInTheDocument()
     })
   })
 })

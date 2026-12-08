@@ -5,6 +5,7 @@ import { dialogPageName } from '@/routes/dialogPageNames'
 import { resetBodyScrollLock } from '@/design/bodyScrollLock'
 import { Navbar } from './Navbar'
 import { Sidebar } from './Sidebar'
+import { portalContentGutters, portalContentWidth } from './PortalChrome'
 import { cn } from '@/lib/utils'
 
 const SIDEBAR_COLLAPSED_STORAGE_KEY = 'oes:sidebar-collapsed'
@@ -18,7 +19,7 @@ function readSidebarCollapsedPreference(): boolean {
   }
 }
 
-export function AppLayout() {
+export function AppLayout({ showSidebar = true }: { showSidebar?: boolean }) {
   const location = useLocation()
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(readSidebarCollapsedPreference)
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false)
@@ -70,18 +71,20 @@ export function AppLayout() {
         Chuyển đến nội dung chính
       </a>
 
-      <Sidebar
-        collapsed={isSidebarCollapsed}
-        mobileOpen={isMobileSidebarOpen}
-        onCollapse={() => setIsSidebarCollapsed((isCollapsed) => !isCollapsed)}
-        onMobileClose={() => setIsMobileSidebarOpen(false)}
-      />
+      {showSidebar && (
+        <Sidebar
+          collapsed={isSidebarCollapsed}
+          mobileOpen={isMobileSidebarOpen}
+          onCollapse={() => setIsSidebarCollapsed((isCollapsed) => !isCollapsed)}
+          onMobileClose={() => setIsMobileSidebarOpen(false)}
+        />
+      )}
 
       <div
         data-layout-content
         className={cn(
           'min-h-dvh w-full min-w-0 motion-reduce:transition-none',
-          isDesktop
+          showSidebar && isDesktop
             ? cn(
                 'md:transition-[padding] md:duration-300 md:ease-out',
                 isSidebarCollapsed ? 'md:pl-20' : 'md:pl-[220px] xl:pl-[240px]',
@@ -89,14 +92,14 @@ export function AppLayout() {
             : 'pl-0',
         )}
       >
-        <Navbar onOpenSidebar={() => setIsMobileSidebarOpen(true)} />
+        <Navbar onOpenSidebar={showSidebar ? () => setIsMobileSidebarOpen(true) : undefined} />
 
         <main
           id="portal-main-content"
           tabIndex={-1}
-          className="px-4 pt-2 pb-5 focus:outline-none sm:px-6 xl:px-8"
+          className={cn('pt-2 pb-5 focus:outline-none', portalContentGutters)}
         >
-          <div className="mx-auto w-full max-w-[1380px]">
+          <div className={portalContentWidth}>
             <DialogScope name={dialogPageName(location.pathname)}>
               <Outlet />
             </DialogScope>

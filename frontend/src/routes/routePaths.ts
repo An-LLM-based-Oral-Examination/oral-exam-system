@@ -34,6 +34,7 @@ export const ROUTE_PATHS = {
     dlq: '/admin/dlq',
   },
   proctor: {
+    shifts: '/proctor',
     attendance: '/proctor/attendance',
   },
 } as const

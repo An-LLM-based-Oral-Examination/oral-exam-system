@@ -841,7 +841,7 @@ export function InClassShiftResultsPage() {
           to={classId ? `/lecturer/classes/${classId}?tab=shifts` : shift?.classId ? `/lecturer/classes/${shift.classId}?tab=shifts` : '/lecturer/classes'}>Về lớp</BackLink>
 
         <section className={cn(ds.section, 'overflow-hidden')} aria-labelledby="shift-results-title">
-        <div className={cn(ds.sectionHeader, 'flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between p-5 sm:p-5')}>
+        <div className={cn(ds.sectionHeader, 'flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between')}>
           <div className={ds.sectionHeading}>
             <div className={ds.sectionTitleRow}>
               <span className={ds.sectionIconWrap}><ClipboardList className={ds.sectionIcon} aria-hidden="true" /></span>
@@ -1605,18 +1605,6 @@ export function InClassShiftResultsPage() {
           onClose={() => {
             if (!busy) setAbsentPickerOpen(false)
           }}
-          footer={(
-            <DialogFooter>
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => setAbsentPickerOpen(false)}
-                className={ds.outlineButton}
-              >
-                Đóng
-              </button>
-            </DialogFooter>
-          )}
         >
           <p className="text-xs leading-relaxed text-[#1E3A5F]">
             Chọn sinh viên thuộc lớp chưa vào ca hoặc chưa nộp câu trả lời nào để đánh dấu{' '}

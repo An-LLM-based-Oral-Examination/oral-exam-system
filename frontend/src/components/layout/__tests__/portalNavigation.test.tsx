@@ -65,7 +65,7 @@ describe('portal navigation boundaries', () => {
         '/department-head/exam-structures',
       ],
     ],
-    ['Proctor', ['/proctor/attendance']],
+    ['Proctor', ['/proctor']],
     [
       'Admin',
       [
@@ -94,10 +94,11 @@ describe('portal navigation boundaries', () => {
 
     const links = screen.getAllByRole('link').map((link) => link.getAttribute('href'))
     expect(links).toEqual(
-      expect.arrayContaining(['/student/overview', '/classes', '/practice', '/mock-exam', '/exam', '/results']),
+      expect.arrayContaining(['/student/overview', '/classes', '/practice', '/mock-exam', '/exam']),
     )
     expect(links.some((path) => path?.startsWith('/lecturer/'))).toBe(false)
     expect(links.some((path) => path?.startsWith('/admin/'))).toBe(false)
+    expect(links).not.toContain('/results')
     expect(links.some((path) => path?.startsWith('/examination-officer/'))).toBe(false)
   })
 

@@ -632,17 +632,6 @@ export function ExamAuthoringDetailPage() {
             icon={Layers}
             size="lg"
             onClose={() => setShowBlueprint(false)}
-            footer={
-              <DialogFooter>
-                <button
-                  type="button"
-                  className={ds.outlineButton}
-                  onClick={() => setShowBlueprint(false)}
-                >
-                  Đóng
-                </button>
-              </DialogFooter>
-            }
           >
             <div className="space-y-4">
               <div className="flex flex-wrap gap-2">

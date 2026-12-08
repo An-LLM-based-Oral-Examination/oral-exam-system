@@ -40,7 +40,7 @@ export const ds = {
   section:
     `overflow-hidden rounded-2xl border border-[#9EB7D2] bg-white ${panelShadow}`,
   sectionHeader:
-    'rounded-t-2xl border-b border-[#9EB7D2] bg-[linear-gradient(180deg,#BDE8F5_0%,#E7F3FC_100%)] p-5',
+    'rounded-t-2xl border-b border-[#9EB7D2] bg-[linear-gradient(180deg,#BDE8F5_0%,#E7F3FC_100%)] px-5 py-4',
   /** Khối heading: hàng icon+title+badge, hint bên dưới căn theo icon. */
   sectionHeading: 'min-w-0',
   sectionMeta: 'min-w-0',

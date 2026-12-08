@@ -98,7 +98,7 @@ describe('official result appeal controls', () => {
   it('does not permit appeal from an acknowledged grade even with stale permission', () => {
     render(<OfficialExamScorecardView {...initial} grade={{ ...initial.grade, studentAcknowledgementStatus: 'ACKNOWLEDGED' }} />)
     expect(screen.queryByRole('button', { name: 'Xác nhận đồng ý điểm thi' })).toBeNull()
-    expect((screen.getByRole('button', { name: 'Gửi đơn phúc khảo' }) as HTMLButtonElement).disabled).toBe(true)
+    expect(screen.queryByRole('button', { name: 'Gửi đơn phúc khảo' })).not.toBeInTheDocument()
   })
 
   it('M4-8: displays decisionNotes from Examination Officer on student appeal card', () => {

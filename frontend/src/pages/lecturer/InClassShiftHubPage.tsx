@@ -1501,7 +1501,7 @@ export function InClassShiftHubPage({
     <div lang="vi" className={embedded ? 'space-y-3' : cn(ds.page, 'pb-8')}>
 
       <section className={cn(ds.section, 'overflow-hidden')}>
-        <div className={cn(ds.sectionHeader, 'flex flex-col gap-3 p-5 sm:p-5 lg:flex-row lg:items-center lg:justify-between')}>
+        <div className={cn(ds.sectionHeader, 'flex flex-col gap-3  lg:flex-row lg:items-center lg:justify-between')}>
             <div className={ds.sectionHeading}>
               <div className={ds.sectionTitleRow}>
                 <span className={ds.sectionIconWrap}>

@@ -43,7 +43,8 @@ export function resolveStudentNotificationRoute(notification: StudentNotificatio
       type === 'APPEAL_DECIDED') &&
     ticketId
   ) {
-    return `/results?type=official&id=${encodeURIComponent(ticketId)}`
+    const section = type.startsWith('APPEAL_') ? '&section=appeal' : ''
+    return `/exam?tab=results&id=${encodeURIComponent(ticketId)}${section}`
   }
 
   if (type === 'IN_CLASS_SHIFT_FINALIZED') {
@@ -55,8 +56,8 @@ export function resolveStudentNotificationRoute(notification: StudentNotificatio
       'in_class_exam_shifts',
     ])
     return shiftId
-      ? `/results?type=in_class&id=${encodeURIComponent(shiftId)}`
-      : '/results?type=in_class'
+      ? `/in-class-exam?result=${encodeURIComponent(shiftId)}`
+      : '/classes'
   }
 
   return null
