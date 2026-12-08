@@ -96,6 +96,7 @@ public sealed class GetAppealEvidenceQueryHandler : IRequestHandler<GetAppealEvi
                 .ThenInclude(s => s.AiEvaluations)
                     .ThenInclude(e => e.Details)
                         .ThenInclude(d => d.Criterion)
+            .Include(t => t.AntiCheatLogs)
             .FirstOrDefaultAsync(t => t.Id == appeal.TicketId, cancellationToken);
 
         if (ticket is null)

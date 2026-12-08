@@ -1148,16 +1148,18 @@ describe('ExaminationOfficerExamManagementPage', () => {
     await waitFor(() => expect(autoFill).toBeEnabled())
     fireEvent.click(autoFill)
 
-    const proctorSelects = screen.getAllByLabelText(/Giám thị/) as HTMLSelectElement[]
-    const examinerSelects = screen.getAllByLabelText(/Giám khảo/) as HTMLSelectElement[]
+    await waitFor(() => {
+      const proctorSelects = screen.getAllByLabelText(/Giám thị/) as HTMLSelectElement[]
+      const examinerSelects = screen.getAllByLabelText(/Giám khảo/) as HTMLSelectElement[]
 
-    expect(proctorSelects).toHaveLength(2)
-    expect(proctorSelects[0].value).toBe('proctor-1')
-    expect(proctorSelects[1].value).toBe('proctor-2')
-    expect(examinerSelects[0].value).toBe('examiner-1')
-    expect(examinerSelects[1].value).toBe('examiner-2')
-    expect(proctorSelects[0].textContent).not.toContain('Trưởng BM SE')
-    expect(examinerSelects[0].textContent).not.toContain('Trưởng BM SE')
+      expect(proctorSelects).toHaveLength(2)
+      expect(proctorSelects[0].value).toBe('proctor-1')
+      expect(proctorSelects[1].value).toBe('proctor-2')
+      expect(examinerSelects[0].value).toBe('examiner-1')
+      expect(examinerSelects[1].value).toBe('examiner-2')
+      expect(proctorSelects[0].textContent).not.toContain('Trưởng BM SE')
+      expect(examinerSelects[0].textContent).not.toContain('Trưởng BM SE')
+    })
   })
 
   it('ignores stale candidate preview results when the user removes the file or switches courses mid-request', async () => {

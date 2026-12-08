@@ -66,6 +66,8 @@ import type {
   EligibleCourseSessionSummary,
   ExamAntiCheatLog,
   ExamAttemptType,
+  EvidenceTimelineMarker,
+  EvidenceTimelineMarkerKind,
   ExamSet,
   ExamSetQuestion,
   CreateExamShiftRequest,
@@ -147,6 +149,42 @@ function buildOfficialKioskHeaders(
   return result
 }
 
+const TIMELINE_MARKER_KINDS = new Set<EvidenceTimelineMarkerKind>([
+  'RUBRIC_MATCH',
+  'SILENCE_GAP',
+  'SUSPICIOUS',
+  'ANTI_CHEAT',
+])
+
+function normalizeEvidenceTimelineMarkers(raw: unknown): EvidenceTimelineMarker[] {
+  if (!Array.isArray(raw)) return []
+  const markers: EvidenceTimelineMarker[] = []
+  for (const item of raw) {
+    if (!isRecord(item)) continue
+    const rawKind = readString(item, 'kind')?.trim().toUpperCase()
+    if (!rawKind || !TIMELINE_MARKER_KINDS.has(rawKind as EvidenceTimelineMarkerKind)) continue
+    const rawStart = readNumber(item, 'startSec')
+    if (rawStart === null || !Number.isFinite(rawStart) || rawStart < 0) continue
+    const rawEnd = readNumber(item, 'endSec')
+    const startSec = rawStart
+    const endSec =
+      rawEnd !== null && Number.isFinite(rawEnd) && rawEnd >= startSec ? rawEnd : startSec
+    const label = readString(item, 'label') ?? rawKind
+    markers.push({
+      startSec,
+      endSec,
+      kind: rawKind as EvidenceTimelineMarkerKind,
+      label,
+      criterionId: readNullableString(item, 'criterionId'),
+      criterionName: readNullableString(item, 'criterionName'),
+      severity: readNullableString(item, 'severity'),
+      quote: readNullableString(item, 'quote'),
+      eventType: readNullableString(item, 'eventType'),
+    })
+  }
+  return markers
+}
+
 function normalizeAuditCriterionEvidence(value: unknown): AuditCriterionEvidenceItem {
   const record = requireRecord(value, 'Chi tiết tiêu chí hậu kiểm không hợp lệ.')
   return {
@@ -209,6 +247,7 @@ function normalizeAuditMainSubmission(value: unknown): AuditMainSubmissionItem {
     criterionDetails: Array.isArray(rawCriteria)
       ? rawCriteria.map(normalizeAuditCriterionEvidence)
       : undefined,
+    timelineMarkers: normalizeEvidenceTimelineMarkers(field(record, 'timelineMarkers')),
   }
 }
 
@@ -221,11 +260,13 @@ function normalizeAuditFollowUpEvidence(value: unknown): AuditFollowUpEvidenceIt
     followUpIndex: readNumber(record, 'followUpIndex') ?? 1,
     followUpPrompt: readNullableString(record, 'followUpPrompt', 'generatedFollowUpPrompt'),
     transcriptWhisper: readNullableString(record, 'transcriptWhisper', 'transcript'),
+    timestampsWhisper: readNullableString(record, 'timestampsWhisper'),
     audioR2Url: readNullableString(record, 'audioR2Url', 'audioUrl'),
     audioHashSha256: readNullableString(record, 'audioHashSha256', 'audioHash'),
     aiScore: readNullableNumber(record, 'aiScore'),
     finalScore: readNullableNumber(record, 'finalScore'),
     cotTrace: readNullableString(record, 'cotTrace', 'aiChainOfThought'),
+    timelineMarkers: normalizeEvidenceTimelineMarkers(field(record, 'timelineMarkers')),
   }
 }
 
@@ -262,6 +303,7 @@ export function normalizeAuditEvidence(value: unknown): AuditEvidenceItem {
   const criterionDetails = Array.isArray(rawCriteria)
     ? rawCriteria.map(normalizeAuditCriterionEvidence)
     : undefined
+  const timelineMarkers = normalizeEvidenceTimelineMarkers(field(record, 'timelineMarkers'))
 
   let mainSubmissions: AuditMainSubmissionItem[]
   if (Array.isArray(rawMainSubmissions)) {
@@ -318,6 +360,7 @@ export function normalizeAuditEvidence(value: unknown): AuditEvidenceItem {
         questionItemScoringNotes: readNullableString(record, 'questionItemScoringNotes'),
         writtenAnswerText: readNullableString(record, 'writtenAnswerText'),
         criterionDetails,
+        timelineMarkers,
       },
     ]
   } else {
@@ -370,6 +413,7 @@ export function normalizeAuditEvidence(value: unknown): AuditEvidenceItem {
     followUpItems: Array.isArray(rawFollowUps)
       ? rawFollowUps.map(normalizeAuditFollowUpEvidence)
       : undefined,
+    timelineMarkers,
   }
 }
 

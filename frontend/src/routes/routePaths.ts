@@ -13,6 +13,7 @@ export const ROUTE_PATHS = {
     questionReview: '/department-head/question-review',
     questionBank: '/department-head/question-bank',
     appeals: '/department-head/appeals',
+    aiCalibration: '/department-head/ai-calibration',
   },
   examinationOfficer: {
     dashboard: '/examination-officer/dashboard',
@@ -22,6 +23,7 @@ export const ROUTE_PATHS = {
     grades: '/examination-officer/grades',
     appeals: '/examination-officer/appeals',
     dlq: '/examination-officer/dlq',
+    aiCalibration: '/examination-officer/ai-calibration',
   },
   admin: {
     dashboard: '/admin/dashboard',
@@ -32,6 +34,7 @@ export const ROUTE_PATHS = {
     notifications: '/admin/notifications',
     auditLogs: '/admin/audit-logs',
     dlq: '/admin/dlq',
+    aiCalibration: '/admin/ai-calibration',
   },
   proctor: {
     shifts: '/proctor',

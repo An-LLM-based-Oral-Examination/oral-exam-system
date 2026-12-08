@@ -2,6 +2,7 @@ import { PortalSidebar, PortalSidebarBrand, PortalSidebarFooter } from '@/compon
 import { useEffect, useState } from 'react'
 import { NavLink, useLocation } from 'react-router-dom'
 import {
+  Activity,
   AlertTriangle,
   Bell,
   Mic2,
@@ -87,6 +88,7 @@ const PORTAL_NAVIGATION: Record<CanonicalRole, InstructorNavigationItem[]> = {
     { label: 'Phân công GV', path: '/department-head/lecturer-assignments', icon: UsersRound },
     { label: 'Quản lý câu hỏi', path: ROUTE_PATHS.departmentHead.questionReview, icon: BookOpenCheck },
     { label: 'Chuẩn bị đề thi', path: '/department-head/exam-structures', icon: ClipboardList },
+    { label: 'Hiệu chuẩn điểm AI', path: ROUTE_PATHS.departmentHead.aiCalibration, icon: Activity },
   ],
   ExaminationOfficer: [],
   Proctor: [
@@ -94,6 +96,7 @@ const PORTAL_NAVIGATION: Record<CanonicalRole, InstructorNavigationItem[]> = {
   ],
   Admin: [
     { label: 'Tổng quan', path: ROUTE_PATHS.admin.dashboard, icon: LayoutDashboard, end: true },
+    { label: 'Hiệu chuẩn điểm AI', path: ROUTE_PATHS.admin.aiCalibration, icon: Activity },
     { label: 'Người dùng', path: ROUTE_PATHS.admin.users, icon: UsersRound },
     { label: 'Học kỳ', path: ROUTE_PATHS.admin.semesters, icon: CalendarDays },
     { label: 'Môn học & CLO', path: ROUTE_PATHS.admin.courses, icon: BookOpen },
@@ -114,7 +117,7 @@ const ADMIN_NAV_GROUPS: readonly AdminNavGroup[] = [
   {
     id: 'monitoring-accounts',
     label: 'Giám sát & Tài khoản',
-    paths: [ROUTE_PATHS.admin.dashboard, ROUTE_PATHS.admin.users],
+    paths: [ROUTE_PATHS.admin.dashboard, ROUTE_PATHS.admin.aiCalibration, ROUTE_PATHS.admin.users],
   },
   {
     id: 'academic',

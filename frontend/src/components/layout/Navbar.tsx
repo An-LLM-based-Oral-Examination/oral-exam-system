@@ -8,6 +8,7 @@ import { PortalHeader } from '@/components/layout/PortalChrome'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { canonicalRole } from '@/routes/routeAccess'
 import {
+  Activity,
   AlertTriangle,
   BarChart3,
   Bell,
@@ -63,6 +64,7 @@ const PAGE_META: Record<string, { label: string; icon: LucideIcon }> = {
   [ROUTE_PATHS.departmentHead.questionBank]: { label: 'Quản lý câu hỏi', icon: BookOpenCheck },
   [ROUTE_PATHS.departmentHead.appeals]: { label: 'Quản lý phúc khảo', icon: ClipboardCheck },
   [ROUTE_PATHS.departmentHead.courses]: { label: 'Quản lý môn học', icon: BookOpen },
+  [ROUTE_PATHS.departmentHead.aiCalibration]: { label: 'Hiệu chuẩn điểm AI', icon: Activity },
   '/department-head/lecturer-assignments': { label: 'Phân công giảng viên', icon: UsersRound },
   '/department-head/clos': { label: 'Chuẩn đầu ra (CLO)', icon: BookOpenCheck },
   '/lecturer/exam-authoring': { label: 'Soạn đề thi', icon: FilePenLine },
@@ -81,6 +83,7 @@ const PAGE_META: Record<string, { label: string; icon: LucideIcon }> = {
   [ROUTE_PATHS.admin.notifications]: { label: 'Thông báo hệ thống', icon: Bell },
   [ROUTE_PATHS.admin.auditLogs]: { label: 'Nhật ký kiểm toán', icon: FileText },
   [ROUTE_PATHS.admin.dlq]: { label: 'Bài chấm cần xử lý', icon: AlertTriangle },
+  [ROUTE_PATHS.admin.aiCalibration]: { label: 'Hiệu chuẩn điểm AI', icon: Activity },
   '/profile': { label: 'Hồ sơ & Đổi mật khẩu', icon: UserRound },
 }
 

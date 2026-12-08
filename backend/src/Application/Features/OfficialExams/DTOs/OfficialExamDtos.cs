@@ -53,6 +53,20 @@ public sealed class AuditEvidenceItemDto
     public List<AuditCriterionEvidenceItemDto>? CriterionDetails { get; set; }
     public List<AuditMainSubmissionEvidenceItemDto>? MainSubmissions { get; set; }
     public List<AuditFollowUpEvidenceItemDto>? FollowUpItems { get; set; }
+    public List<EvidenceTimelineMarkerDto> TimelineMarkers { get; set; } = new();
+}
+
+public sealed class EvidenceTimelineMarkerDto
+{
+    public double StartSec { get; set; }
+    public double EndSec { get; set; }
+    public string Kind { get; set; } = string.Empty;
+    public string Label { get; set; } = string.Empty;
+    public Guid? CriterionId { get; set; }
+    public string? CriterionName { get; set; }
+    public string? Severity { get; set; }
+    public string? Quote { get; set; }
+    public string? EventType { get; set; }
 }
 
 public sealed class AuditCriterionEvidenceItemDto
@@ -102,6 +116,7 @@ public sealed class AuditMainSubmissionEvidenceItemDto
     public string? QuestionItemExpectedAnswer { get; set; }
     public string? QuestionItemScoringNotes { get; set; }
     public List<AuditCriterionEvidenceItemDto>? CriterionDetails { get; set; }
+    public List<EvidenceTimelineMarkerDto> TimelineMarkers { get; set; } = new();
 }
 
 public sealed record OfficialExamAudioPlaybackUrlResponse(
@@ -137,11 +152,13 @@ public sealed class AuditFollowUpEvidenceItemDto
     public int FollowUpIndex { get; set; }
     public string? FollowUpPrompt { get; set; }
     public string? TranscriptWhisper { get; set; }
+    public string? TimestampsWhisper { get; set; }
     public string? AudioR2Url { get; set; }
     public string? AudioHashSha256 { get; set; }
     public decimal? AiScore { get; set; }
     public decimal? FinalScore { get; set; }
     public string? CotTrace { get; set; }
+    public List<EvidenceTimelineMarkerDto> TimelineMarkers { get; set; } = new();
 }
 
 /// <summary>

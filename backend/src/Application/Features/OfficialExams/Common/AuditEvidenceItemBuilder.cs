@@ -260,7 +260,131 @@ internal static class AuditEvidenceItemBuilder
             return string.Equals(gradingMode, SlotGradingMode.TextRubric, StringComparison.OrdinalIgnoreCase);
         }
 
-        var mainOralSubmissionCount = mainSubmissions.Count(m => !IsMainTextWithoutAudio(m));
+        static DateTime AsUtc(DateTime value) =>
+            value.Kind switch
+            {
+                DateTimeKind.Utc => value,
+                DateTimeKind.Local => value.ToUniversalTime(),
+                _ => DateTime.SpecifyKind(value, DateTimeKind.Utc)
+            };
+
+        var mainOralSubmissions = mainSubmissions.Where(m => !IsMainTextWithoutAudio(m)).ToList();
+        var mainOralSubmissionCount = mainOralSubmissions.Count;
+        var ticketKey = (ticket.AudioObjectKey ?? ticket.AudioR2Url)?.Trim();
+        var hasDistinctPerQuestionMainAudioKey = !string.IsNullOrWhiteSpace(ticketKey)
+            && mainOralSubmissions.Any(m =>
+            {
+                var mKey = (m.AudioObjectKey ?? m.AudioR2Url)?.Trim();
+                return !string.IsNullOrWhiteSpace(mKey)
+                    && !string.Equals(mKey, ticketKey, StringComparison.OrdinalIgnoreCase);
+            });
+
+        var antiCheatLogs = ticket.AntiCheatLogs?
+            .OrderBy(l => l.OccurredAt)
+            .ToList() ?? [];
+
+        bool CanFallbackToMasterAudioFor(ExamQuestionSubmission sub, bool isTextWithoutAudio)
+        {
+            if (isTextWithoutAudio || string.IsNullOrWhiteSpace(ticketKey))
+            {
+                return false;
+            }
+
+            if (!string.IsNullOrWhiteSpace(sub.AudioObjectKey) || !string.IsNullOrWhiteSpace(sub.AudioR2Url))
+            {
+                return false;
+            }
+
+            if (mainOralSubmissionCount == 1)
+            {
+                return true;
+            }
+
+            if (hasDistinctPerQuestionMainAudioKey)
+            {
+                return false;
+            }
+
+            return !string.IsNullOrWhiteSpace(sub.TranscriptWhisper)
+                || !string.IsNullOrWhiteSpace(sub.TimestampsWhisper)
+                || sub.TimeSpentSeconds > 0;
+        }
+
+        bool IsSharedMasterAudioFor(ExamQuestionSubmission sub, bool isTextWithoutAudio)
+        {
+            if (isTextWithoutAudio || string.IsNullOrWhiteSpace(ticketKey))
+            {
+                return false;
+            }
+
+            var subKey = sub.AudioObjectKey ?? sub.AudioR2Url;
+            if (string.IsNullOrWhiteSpace(subKey))
+            {
+                return CanFallbackToMasterAudioFor(sub, isTextWithoutAudio);
+            }
+
+            return string.Equals(subKey.Trim(), ticketKey, StringComparison.OrdinalIgnoreCase);
+        }
+
+        bool HasActiveSubmissionContent(ExamQuestionSubmission sub)
+        {
+            if (!string.IsNullOrWhiteSpace(sub.AudioObjectKey)
+                || !string.IsNullOrWhiteSpace(sub.AudioR2Url)
+                || !string.IsNullOrWhiteSpace(sub.WrittenAnswerText)
+                || !string.IsNullOrWhiteSpace(sub.TranscriptWhisper)
+                || !string.IsNullOrWhiteSpace(sub.TimestampsWhisper)
+                || sub.TimeSpentSeconds > 0)
+            {
+                return true;
+            }
+
+            return !sub.IsFollowUp && CanFallbackToMasterAudioFor(sub, IsMainTextWithoutAudio(sub));
+        }
+
+        var timelineBySubmissionId = new Dictionary<Guid, List<EvidenceTimelineMarkerDto>>();
+        var submissionBoundaryById = new Dictionary<Guid, (DateTime? PrevUtc, DateTime? NextUtc)>(orderedSubmissions.Count);
+        for (var pos = 0; pos < orderedSubmissions.Count; pos++)
+        {
+            var currentSub = orderedSubmissions[pos];
+            var currentUtc = AsUtc(currentSub.SubmittedAt);
+
+            DateTime? prevUtc = null;
+            for (var prevIdx = pos - 1; prevIdx >= 0; prevIdx--)
+            {
+                var prevCandidate = orderedSubmissions[prevIdx];
+                if (AsUtc(prevCandidate.SubmittedAt) < currentUtc && HasActiveSubmissionContent(prevCandidate))
+                {
+                    prevUtc = prevCandidate.SubmittedAt;
+                    break;
+                }
+            }
+
+            DateTime? nextUtc = null;
+            for (var nextIdx = pos + 1; nextIdx < orderedSubmissions.Count; nextIdx++)
+            {
+                var nextCandidate = orderedSubmissions[nextIdx];
+                if (AsUtc(nextCandidate.SubmittedAt) > currentUtc && HasActiveSubmissionContent(nextCandidate))
+                {
+                    nextUtc = nextCandidate.SubmittedAt;
+                    break;
+                }
+            }
+
+            submissionBoundaryById[currentSub.Id] = (prevUtc, nextUtc);
+        }
+
+        var lastActiveOralMainIndex = -1;
+        for (var i = mainSubmissions.Count - 1; i >= 0; i--)
+        {
+            var candidate = mainSubmissions[i];
+            if (!IsMainTextWithoutAudio(candidate) && HasActiveSubmissionContent(candidate))
+            {
+                lastActiveOralMainIndex = i;
+                break;
+            }
+        }
+
+        var seenOralSubmission = false;
 
         var mainSubmissionItems = new List<AuditMainSubmissionEvidenceItemDto>(mainSubmissions.Count);
         for (var idx = 0; idx < mainSubmissions.Count; idx++)
@@ -278,16 +402,47 @@ internal static class AuditEvidenceItemBuilder
                     : null);
 
             var isTextWithoutAudio = IsMainTextWithoutAudio(main);
+            var allowMasterFallback = CanFallbackToMasterAudioFor(main, isTextWithoutAudio);
+            var isSharedMasterAudio = IsSharedMasterAudioFor(main, isTextWithoutAudio);
 
             var mainAudio = isTextWithoutAudio
                 ? null
                 : await ResolveAudioUrlAsync(
                     main.AudioObjectKey
                     ?? main.AudioR2Url
-                    ?? (mainOralSubmissionCount == 1 ? ticket.AudioObjectKey ?? ticket.AudioR2Url : null));
+                    ?? (allowMasterFallback ? ticketKey : null));
             var mainAudioHash = isTextWithoutAudio
                 ? null
-                : main.AudioHashSha256 ?? (mainOralSubmissionCount == 1 ? ticket.AudioHashSha256 : null);
+                : main.AudioHashSha256 ?? (isSharedMasterAudio ? ticket.AudioHashSha256 : null);
+
+            var mainHasAudio = !isTextWithoutAudio
+                && (!string.IsNullOrWhiteSpace(mainAudio)
+                    || !string.IsNullOrWhiteSpace(main.AudioObjectKey)
+                    || !string.IsNullOrWhiteSpace(main.AudioR2Url)
+                    || allowMasterFallback);
+
+            var isFirstOral = !isTextWithoutAudio && !seenOralSubmission;
+            var hasSubsequentActiveOral = !isTextWithoutAudio && lastActiveOralMainIndex > idx;
+            submissionBoundaryById.TryGetValue(main.Id, out var mainBounds);
+            var mainTimelineMarkers = AuditEvidenceTimelineBuilder.BuildForSubmission(
+                new AuditEvidenceTimelineBuilder.SubmissionTimelineInput(
+                    Submission: main,
+                    LatestEvaluation: mainEval,
+                    Ticket: ticket,
+                    AntiCheatLogs: antiCheatLogs,
+                    HasAudio: mainHasAudio,
+                    IsTextWithoutAudio: isTextWithoutAudio,
+                    IsSharedMasterAudio: isSharedMasterAudio,
+                    IsFirstOralSubmission: isFirstOral,
+                    PreviousSubmissionSubmittedAtUtc: mainBounds.PrevUtc,
+                    NextSubmissionSubmittedAtUtc: mainBounds.NextUtc,
+                    HasSubsequentActiveOralSubmission: hasSubsequentActiveOral));
+            timelineBySubmissionId[main.Id] = mainTimelineMarkers;
+
+            if (!isTextWithoutAudio)
+            {
+                seenOralSubmission = true;
+            }
 
             var rawMainAi = main.AiScore ?? mainEval?.TotalScore;
             var rawMainFinal = main.FinalScore ?? main.AiScore ?? mainEval?.TotalScore;
@@ -360,7 +515,8 @@ internal static class AuditEvidenceItemBuilder
                 WrittenAnswerText = main.WrittenAnswerText,
                 QuestionItemExpectedAnswer = resolvedItem?.ExpectedAnswer,
                 QuestionItemScoringNotes = resolvedItem?.ScoringNotes,
-                CriterionDetails = BuildCriterionDetails(main, mainEval)
+                CriterionDetails = BuildCriterionDetails(main, mainEval),
+                TimelineMarkers = mainTimelineMarkers
             });
         }
 
@@ -369,6 +525,23 @@ internal static class AuditEvidenceItemBuilder
         {
             var fuEval = fu.AiEvaluations.OrderByDescending(e => e.EvaluatedAt).FirstOrDefault();
             var fuAudio = await ResolveAudioUrlAsync(fu.AudioObjectKey ?? fu.AudioR2Url);
+            var fuHasAudio = !string.IsNullOrWhiteSpace(fuAudio)
+                || !string.IsNullOrWhiteSpace(fu.AudioObjectKey)
+                || !string.IsNullOrWhiteSpace(fu.AudioR2Url);
+            submissionBoundaryById.TryGetValue(fu.Id, out var fuBounds);
+            var fuTimelineMarkers = AuditEvidenceTimelineBuilder.BuildForSubmission(
+                new AuditEvidenceTimelineBuilder.SubmissionTimelineInput(
+                    Submission: fu,
+                    LatestEvaluation: fuEval,
+                    Ticket: ticket,
+                    AntiCheatLogs: antiCheatLogs,
+                    HasAudio: fuHasAudio,
+                    IsTextWithoutAudio: false,
+                    IsSharedMasterAudio: false,
+                    IsFirstOralSubmission: false,
+                    PreviousSubmissionSubmittedAtUtc: fuBounds.PrevUtc,
+                    NextSubmissionSubmittedAtUtc: fuBounds.NextUtc));
+            timelineBySubmissionId[fu.Id] = fuTimelineMarkers;
             followUpItems.Add(new AuditFollowUpEvidenceItemDto
             {
                 SubmissionId = fu.Id,
@@ -378,11 +551,13 @@ internal static class AuditEvidenceItemBuilder
                 FollowUpIndex = fu.FollowUpIndex,
                 FollowUpPrompt = fu.FollowUpPrompt,
                 TranscriptWhisper = fu.TranscriptWhisper,
+                TimestampsWhisper = fu.TimestampsWhisper,
                 AudioR2Url = fuAudio,
                 AudioHashSha256 = fu.AudioHashSha256,
                 AiScore = fu.AiScore ?? fuEval?.TotalScore,
                 FinalScore = fu.FinalScore ?? fu.AiScore ?? fuEval?.TotalScore,
-                CotTrace = fuEval?.CotTrace
+                CotTrace = fuEval?.CotTrace,
+                TimelineMarkers = fuTimelineMarkers
             });
         }
 
@@ -516,7 +691,11 @@ internal static class AuditEvidenceItemBuilder
             CheckInPhotoCapturedAtUtc = ticket.CheckInPhotoCapturedAt,
             CriterionDetails = BuildCriterionDetails(latestSubmission, latestSubmissionEval),
             MainSubmissions = mainSubmissionItems.Count > 0 ? mainSubmissionItems : null,
-            FollowUpItems = followUpItems.Count > 0 ? followUpItems : null
+            FollowUpItems = followUpItems.Count > 0 ? followUpItems : null,
+            TimelineMarkers = latestSubmission is not null
+                && timelineBySubmissionId.TryGetValue(latestSubmission.Id, out var latestMarkers)
+                ? latestMarkers
+                : []
         };
     }
 }

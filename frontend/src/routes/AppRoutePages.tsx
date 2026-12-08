@@ -388,3 +388,10 @@ export const ExamAuthoringDetailPage = lazy(
     })),
   ),
 )
+export const AiCalibrationDashboardPage = lazy(
+  withChunkRetry(() =>
+    import('@/pages/analytics/AiCalibrationDashboardPage').then((module) => ({
+      default: module.AiCalibrationDashboardPage,
+    })),
+  ),
+)

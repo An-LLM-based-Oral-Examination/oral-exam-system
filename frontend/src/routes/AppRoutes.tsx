@@ -15,6 +15,7 @@ import {
   AdminNotificationsPage,
   AdminSemestersPage,
   AdminUsersPage,
+  AiCalibrationDashboardPage,
   DepartmentHeadDashboardPage,
   DepartmentLecturerAssignmentPage,
   DepartmentCourseClosPage,
@@ -196,6 +197,10 @@ export const appRoutes = createRoutesFromElements(
               element={<AppealManagementPage />}
             />
             <Route path="/examination-officer/dlq" element={<ExaminationOfficerDlqPage />} />
+            <Route
+              path={ROUTE_PATHS.examinationOfficer.aiCalibration}
+              element={<AiCalibrationDashboardPage />}
+            />
           </Route>
         </Route>
       </Route>
@@ -345,6 +350,10 @@ export const appRoutes = createRoutesFromElements(
             <Route path={ROUTE_PATHS.departmentHead.questionBank} element={<QuestionStudioPage />} />
             <Route path={`${ROUTE_PATHS.departmentHead.questionReview}/bank`} element={<Navigate to={ROUTE_PATHS.departmentHead.questionBank} replace />} />
             <Route path={`${ROUTE_PATHS.departmentHead.questionReview}/:requestId`} element={<QuestionReviewRequestsPage />} />
+            <Route
+              path={ROUTE_PATHS.departmentHead.aiCalibration}
+              element={<AiCalibrationDashboardPage />}
+            />
           </Route>
         </Route>
       </Route>
@@ -388,6 +397,7 @@ export const appRoutes = createRoutesFromElements(
             <Route path={ROUTE_PATHS.admin.semesters} element={<AdminSemestersPage />} />
             <Route path={ROUTE_PATHS.admin.courses} element={<AdminCoursesPage />} />
             <Route path={ROUTE_PATHS.admin.configs} element={<AdminConfigsPage />} />
+            <Route path={ROUTE_PATHS.admin.aiCalibration} element={<AiCalibrationDashboardPage />} />
           </Route>
         </Route>
       </Route>

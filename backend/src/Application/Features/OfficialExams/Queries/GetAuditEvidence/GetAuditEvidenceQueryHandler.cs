@@ -92,6 +92,7 @@ public sealed class GetAuditEvidenceQueryHandler : IRequestHandler<GetAuditEvide
                 .ThenInclude(s => s.AiEvaluations)
                     .ThenInclude(e => e.Details)
                         .ThenInclude(d => d.Criterion)
+            .Include(t => t.AntiCheatLogs)
             .Where(t => t.ShiftId == request.ShiftId)
             .OrderBy(t => t.SeatNumber)
             .ToListAsync(cancellationToken);

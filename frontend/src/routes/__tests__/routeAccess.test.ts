@@ -19,8 +19,11 @@ describe('role route matrix', () => {
   const allowed: Array<[UserRole, string]> = [
     ['Instructor', '/lecturer/classes'],
     ['DepartmentHead', '/department-head/question-review'],
+    ['DepartmentHead', '/department-head/ai-calibration'],
     ['ExaminationOfficer', '/examination-officer/exams/123'],
+    ['ExaminationOfficer', '/examination-officer/ai-calibration'],
     ['Admin', '/admin/dashboard'],
+    ['Admin', '/admin/ai-calibration'],
     ['Admin', '/admin/users'],
     ['Admin', '/admin/semesters'],
     ['Admin', '/admin/courses'],
@@ -73,6 +76,21 @@ describe('role route matrix', () => {
     ['Student', '/examination-officer/dashboard'],
     ['Student', '/proctor/attendance'],
     ['Student', '/admin/dashboard'],
+    ['Student', '/admin/ai-calibration'],
+    ['Student', '/department-head/ai-calibration'],
+    ['Student', '/examination-officer/ai-calibration'],
+    ['Instructor', '/admin/ai-calibration'],
+    ['Instructor', '/department-head/ai-calibration'],
+    ['Instructor', '/examination-officer/ai-calibration'],
+    ['Proctor', '/admin/ai-calibration'],
+    ['Proctor', '/department-head/ai-calibration'],
+    ['Proctor', '/examination-officer/ai-calibration'],
+    ['DepartmentHead', '/admin/ai-calibration'],
+    ['DepartmentHead', '/examination-officer/ai-calibration'],
+    ['ExaminationOfficer', '/department-head/ai-calibration'],
+    ['ExaminationOfficer', '/admin/ai-calibration'],
+    ['Admin', '/department-head/ai-calibration'],
+    ['Admin', '/examination-officer/ai-calibration'],
   ]
 
   it.each(forbidden)('denies %s from %s', (role, pathname) => {
