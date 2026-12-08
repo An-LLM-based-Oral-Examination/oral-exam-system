@@ -12,6 +12,8 @@ import type {
 import { clearMockExamSession } from '@/utils/mockExamSessionStorage'
 import { clearPracticeRuntimes } from '@/utils/practiceSessionStorage'
 import { clearInClassExamSession } from '@/utils/inClassExamSessionStorage'
+import { clearDraftsForOtherUsers } from '@/lib/writingDraftStore'
+import { clearWebKioskSessionState } from '@/lib/kioskNativeBridge'
 import { safeJsonParse } from '@/utils/json.utils'
 import { browserAuthSession } from '@/services/browserAuthSession'
 import {
@@ -170,6 +172,12 @@ function readFailureStatus(error: unknown): number | undefined {
 export interface RestoredAuthSession {
   accessToken: string
   user: User
+}
+
+export interface ClearSessionOptions {
+  preserveDeviceId?: boolean
+  preserveWritingDraftsForUserId?: string | null
+  skipWritingDraftWipe?: boolean
 }
 
 export const authService = {
@@ -427,11 +435,21 @@ export const authService = {
     }
   },
 
-  clearSession(): void {
+  clearSession(options?: ClearSessionOptions): void {
     rotateSessionEpoch()
     clearPracticeRuntimes()
     clearMockExamSession()
     clearInClassExamSession(undefined, { includeDrafts: true })
+    clearWebKioskSessionState({ preserveDeviceId: options?.preserveDeviceId })
+    if (!options?.skipWritingDraftWipe) {
+      try {
+        void clearDraftsForOtherUsers(options?.preserveWritingDraftsForUserId ?? null).catch(
+          () => undefined,
+        )
+      } catch {
+        // Bỏ qua khi môi trường không hỗ trợ IndexedDB/storage.
+      }
+    }
     safeSessionRemove('access_token')
     safeSessionRemove('refresh_token')
     safeSessionRemove('user_profile')

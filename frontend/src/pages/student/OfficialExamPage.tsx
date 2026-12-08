@@ -1245,6 +1245,7 @@ function OfficialExamLivePage() {
   const isTicketLocked = isDisciplinaryLocked
   const hasCheckInPhoto = Boolean(ticket?.hasCheckInPhoto)
   const requireCheckInPhoto = Boolean(ticket?.requireCheckInPhoto)
+  const hasExamStarted = Boolean(ticket?.examStartedAt)
   const cameraUnavailableConfirmed = Boolean(ticketId && cameraFallbackTicketId === ticketId)
   const cameraApiAvailable = isCameraApiAvailable()
   const canProceedCheckInPhoto =
@@ -5297,10 +5298,10 @@ function OfficialExamLivePage() {
                   disabled={
                     busy ||
                     isDisciplinaryLocked ||
-                    (requireCheckInPhoto && !isInProgress && !hasCheckInPhoto)
+                    (requireCheckInPhoto && !hasExamStarted && !hasCheckInPhoto)
                   }
                   title={
-                    requireCheckInPhoto && !isInProgress && !hasCheckInPhoto
+                    requireCheckInPhoto && !hasExamStarted && !hasCheckInPhoto
                       ? 'Bắt buộc chụp ảnh xác thực khuôn mặt trước khi xác nhận nhận máy.'
                       : undefined
                   }
@@ -5481,7 +5482,7 @@ function OfficialExamLivePage() {
                 {!isDisciplinaryLocked &&
                   !examTerminatedByServer &&
                   !duplicateTabDetected &&
-                  (!requiresByodCheckIn || !isInProgress) && (
+                  (!requiresByodCheckIn || !hasExamStarted) && (
                     <CheckInPhotoPreCheckCard
                       key={`checkin-photo-${ticket.id}`}
                       ticketId={ticket.id}
@@ -5490,7 +5491,7 @@ function OfficialExamLivePage() {
                       requireCheckInPhoto={requireCheckInPhoto}
                       autoStartCamera={Boolean(
                         (isInProgress && !requiresByodCheckIn) ||
-                          (requireCheckInPhoto && !isInProgress && !hasCheckInPhoto),
+                          (requireCheckInPhoto && !hasExamStarted && !hasCheckInPhoto),
                       )}
                       disabled={busy || isDisciplinaryLocked}
                       fallbackConfirmed={cameraUnavailableConfirmed}

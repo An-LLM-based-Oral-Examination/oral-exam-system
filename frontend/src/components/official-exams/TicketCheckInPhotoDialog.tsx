@@ -49,8 +49,8 @@ export function TicketCheckInPhotoDialog({
 }: TicketCheckInPhotoDialogProps) {
   const [photo, setPhoto] = useState<CheckInPhotoUrlResponse | null>(null)
   const [loading, setLoading] = useState(false)
-  const [error, setError] = useState('')
-  const [imageLoadFailed, setImageLoadFailed] = useState(false)
+  const [errorState, setErrorState] = useState<{ ticketId: string; message: string } | null>(null)
+  const [failedPhotoUrl, setFailedPhotoUrl] = useState<string | null>(null)
   const [reloadNonce, setReloadNonce] = useState(0)
 
   const ticketId = target?.ticketId ?? ''
@@ -66,8 +66,8 @@ export function TicketCheckInPhotoDialog({
 
     const loadPhoto = async () => {
       setLoading(true)
-      setError('')
-      setImageLoadFailed(false)
+      setErrorState(null)
+      setFailedPhotoUrl(null)
       setPhoto(null)
       try {
         const result = await loader(ticketId, controller.signal)
@@ -75,7 +75,7 @@ export function TicketCheckInPhotoDialog({
         setPhoto(result)
       } catch (fetchError) {
         if (!active || controller.signal.aborted) return
-        setError(resolvePhotoFetchError(fetchError))
+        setErrorState({ ticketId, message: resolvePhotoFetchError(fetchError) })
       } finally {
         if (active && !controller.signal.aborted) {
           setLoading(false)
@@ -96,12 +96,19 @@ export function TicketCheckInPhotoDialog({
 
   if (!open || !target) return null
 
+  const activePhoto = photo && photo.ticketId === ticketId ? photo : null
+  const error = errorState && errorState.ticketId === ticketId ? errorState.message : ''
+  const imageLoadFailed = Boolean(
+    activePhoto?.previewUrl && failedPhotoUrl === activePhoto.previewUrl,
+  )
+  const isWaitingForPhoto = loading || (!activePhoto && !error)
+
   const seatLabel =
     typeof target.seatNumber === 'number' && target.seatNumber > 0
       ? `Ghế #${String(target.seatNumber).padStart(2, '0')}`
       : null
   const displayName = target.fullName?.trim() || target.studentCode?.trim() || 'Thí sinh'
-  const capturedAt = photo?.capturedAtUtc || target.capturedAtUtc || null
+  const capturedAt = activePhoto?.capturedAtUtc || target.capturedAtUtc || null
 
   return (
     <FormDialog
@@ -154,7 +161,7 @@ export function TicketCheckInPhotoDialog({
           ) : null}
         </div>
 
-        {loading ? (
+        {isWaitingForPhoto ? (
           <div className="flex aspect-[4/3] w-full flex-col items-center justify-center gap-2.5 rounded-xl border border-[#CBD8E6] bg-[#F8FBFD] p-6 text-center">
             <LoaderCircle className="size-7 animate-spin text-[#1C4D8D] motion-reduce:animate-none" />
             <p className="text-xs font-semibold text-[#1E3A5F]">
@@ -176,7 +183,7 @@ export function TicketCheckInPhotoDialog({
               <RefreshCw className="size-4" /> Thử lại
             </button>
           </div>
-        ) : photo?.previewUrl ? (
+        ) : activePhoto?.previewUrl ? (
           <div className="space-y-2.5">
             {imageLoadFailed ? (
               <div
@@ -199,9 +206,9 @@ export function TicketCheckInPhotoDialog({
             ) : (
               <div className="overflow-hidden rounded-xl border border-[#9EB7D2] bg-[#0F2854]/5">
                 <img
-                  src={photo.previewUrl}
+                  src={activePhoto.previewUrl}
                   alt={`Ảnh xác thực khuôn mặt của ${displayName}`}
-                  onError={() => setImageLoadFailed(true)}
+                  onError={() => setFailedPhotoUrl(activePhoto.previewUrl)}
                   className="aspect-[4/3] max-h-[380px] w-full object-contain"
                 />
               </div>
@@ -210,10 +217,10 @@ export function TicketCheckInPhotoDialog({
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#CBD8E6] bg-white px-3.5 py-2 text-[11px] text-[#1E3A5F]">
               <span
                 className="inline-flex items-center gap-1.5 font-mono"
-                title={photo.sha256 || undefined}
+                title={activePhoto.sha256 || undefined}
               >
                 <ShieldCheck className="size-3.5 text-[#14765e]" aria-hidden="true" />
-                SHA-256: {formatShortSha256(photo.sha256)}
+                SHA-256: {formatShortSha256(activePhoto.sha256)}
               </span>
               <span>Liên kết bảo mật tạm thời (hết hạn sau 5 phút)</span>
             </div>

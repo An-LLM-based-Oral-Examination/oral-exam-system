@@ -308,12 +308,47 @@ describe('Soạn bộ đề với các tab cố định', () => {
     const score = screen.getAllByLabelText('Điểm')[0]
     fireEvent.change(score, { target: { value: '11' } })
     fireEvent.blur(score)
-    expect(screen.getByText('Điểm phải từ 0.1 đến 10.')).toBeTruthy()
+    expect(screen.getByText('Điểm phải từ 0.01 đến 10.')).toBeTruthy()
     expect(screen.getByText('Tổng điểm các tiêu chí phải bằng chính xác 10.0.')).toBeTruthy()
     expect(score).toHaveAttribute('aria-invalid', 'true')
     const draft = initialSlots(blueprint, clos)[0].question
     const errors = questionErrors(draft, clos)
     expect(errors['criterion-0-name']).toBe('Nhập tên tiêu chí.')
+  })
+  it('accepts rubric criterion score down to 0.01 when total equals 10.0 and rejects 0', () => {
+    const draft = initialSlots(blueprint, clos)[0].question
+    draft.title = 'Câu hỏi Rubric 0.01'
+    draft.content = 'Trình bày chi tiết nguyên lý thiết kế sạch.'
+    draft.sampleAnswer = answer
+    draft.rubric = {
+      name: 'Rubric chuẩn',
+      totalMaxScore: 10,
+      criteria: [
+        {
+          criterionName: 'Ý nhỏ',
+          description: 'Đạt ngưỡng 0.01',
+          bloomLevel: 'Apply',
+          maxScore: 0.01,
+          weight: 0.001,
+        },
+        {
+          criterionName: 'Ý chính',
+          description: 'Phần còn lại',
+          bloomLevel: 'Apply',
+          maxScore: 9.99,
+          weight: 0.999,
+        },
+      ],
+    }
+
+    const validErrors = questionErrors(draft, clos)
+    expect(validErrors['criterion-0-score']).toBeUndefined()
+    expect(validErrors['criterion-1-score']).toBeUndefined()
+    expect(validErrors.rubricTotal).toBeUndefined()
+
+    draft.rubric.criteria[0].maxScore = 0
+    const zeroErrors = questionErrors(draft, clos)
+    expect(zeroErrors['criterion-0-score']).toBe('Điểm phải từ 0.01 đến 10.')
   })
   it('preserves typed content when switching tabs and keeps two-step rubric state', () => {
     mount()

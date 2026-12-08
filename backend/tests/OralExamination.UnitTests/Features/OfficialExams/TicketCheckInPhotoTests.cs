@@ -26,6 +26,7 @@ using OralExamination.Application.Features.OfficialExams.Queries.GetMyWorkstatio
 using OralExamination.Application.Features.OfficialExams.Queries.GetOfficialExamTicketState;
 using OralExamination.Application.Features.OfficialExams.Queries.GetShiftOverview;
 using OralExamination.Application.Features.OfficialExams.Queries.GetTicketCheckInPhotoUrl;
+using OralExamination.Application.Features.Proctor.Commands.UpdateTicketAttendance;
 using OralExamination.Application.Features.Proctor.Queries.GetShiftAttendance;
 using OralExamination.Domain.Entities;
 using OralExamination.Domain.Enums;
@@ -874,6 +875,247 @@ public sealed class TicketCheckInPhotoTests
         eoRes.IsSuccess.Should().BeTrue(eoRes.Error);
         eoRes.Value.Students.Should().ContainSingle(s => s.TicketId == ticket.Id)
             .Which.ViolationCount.Should().Be(0);
+    }
+
+    [Fact(DisplayName = "PHOTO-16: Proctor điểm danh sớm (InProgress, ExamStartedAt=null) + RequireCheckInPhoto=true chặn CHECK_IN_PHOTO_REQUIRED khi thiếu ảnh, cho qua khi RequireCheckInPhoto=false hoặc sau khi chụp ảnh")]
+    public async Task CheckIn_AfterProctorEarlyAttendance_ShouldEnforceRequireCheckInPhotoGate()
+    {
+        await using var context = CreateDbContext();
+        var (student, proctor, _, officer, shift, ticket) = await SeedOfficialScenarioAsync(context, ticketStatus: ExamTicketStatus.Scheduled);
+
+        var structure = new ExamStructure
+        {
+            Id = Guid.NewGuid(),
+            CourseId = shift.Session.CourseId,
+            Name = "Official Struct Proctor Gate",
+            StructureKind = ExamStructureKind.Official,
+            TotalQuestions = 1,
+            DurationMinutes = 30,
+            IsActive = true
+        };
+        var examSet = new ExamSet
+        {
+            Id = Guid.NewGuid(),
+            CourseId = shift.Session.CourseId,
+            StructureId = structure.Id,
+            SetCode = "SET-PHOTO-PROCTOR-01",
+            Status = ExamSetStatus.Official,
+            IsActive = true
+        };
+        var sessionSet = new OfficialExamSessionSet
+        {
+            Id = Guid.NewGuid(),
+            SessionId = shift.SessionId,
+            SemesterId = shift.Session.SemesterId,
+            CourseId = shift.Session.CourseId,
+            ExamSetId = examSet.Id,
+            StructureId = structure.Id,
+            SourceType = SessionSetSourceType.FromBank,
+            HandedOverBy = officer.Id,
+            HandedOverAt = DateTime.UtcNow
+        };
+        shift.Session.ExamStructureId = structure.Id;
+        ticket.SessionSetId = sessionSet.Id;
+        context.ExamStructures.Add(structure);
+        context.ExamSets.Add(examSet);
+        context.OfficialExamSessionSets.Add(sessionSet);
+        await context.SaveChangesAsync();
+
+        // 1. Giám thị điểm danh trước -> vé chuyển InProgress nhưng DeviceId = null, ExamStartedAt = null
+        var proctorHandler = new UpdateTicketAttendanceCommandHandler(context);
+        var attendanceRes = await proctorHandler.Handle(
+            new UpdateTicketAttendanceCommand(proctor.Id, ticket.Id, IsPresent: true, ExpectedShiftId: shift.Id),
+            CancellationToken.None);
+        attendanceRes.IsSuccess.Should().BeTrue(attendanceRes.Error);
+
+        var afterProctorTicket = await context.StudentExamTickets.AsNoTracking().SingleAsync(t => t.Id == ticket.Id);
+        afterProctorTicket.Status.Should().Be(ExamTicketStatus.InProgress);
+        afterProctorTicket.DeviceId.Should().BeNull();
+        afterProctorTicket.ExamStartedAt.Should().BeNull();
+
+        // 2. Khi RequireCheckInPhoto = true và chưa có ảnh -> CheckIn nhánh InProgress PHẢI chặn CHECK_IN_PHOTO_REQUIRED
+        const string deviceId = "BYOD-PROCTOR-EARLY-0001";
+        var strictCheckInHandler = new CheckInExamTicketCommandHandler(
+            context,
+            new CheckInExamTicketCommandValidator(),
+            kioskSecurityOptions: new KioskSecurityOptions { RequireCheckInPhoto = true });
+        var blocked = await strictCheckInHandler.Handle(
+            new CheckInExamTicketCommand(student.Id, ticket.Id, "127.0.0.1", DateTime.UtcNow, deviceId, "1.0.0"),
+            CancellationToken.None);
+        blocked.IsSuccess.Should().BeFalse();
+        blocked.Error.Should().StartWith("CONFLICT: CHECK_IN_PHOTO_REQUIRED");
+
+        var stillUnbound = await context.StudentExamTickets.AsNoTracking().SingleAsync(t => t.Id == ticket.Id);
+        stillUnbound.DeviceId.Should().BeNull();
+        stillUnbound.ExamStartedAt.Should().BeNull();
+
+        // 3. Khi RequireCheckInPhoto = false (mặc định) -> SV thiếu/lỗi camera vẫn bỏ qua và check-in vào thi bình thường
+        await using var permissiveContext = CreateDbContext();
+        var (student2, proctor2, _, officer2, shift2, ticket2) = await SeedOfficialScenarioAsync(permissiveContext, ticketStatus: ExamTicketStatus.Scheduled);
+        var structure2 = new ExamStructure { Id = Guid.NewGuid(), CourseId = shift2.Session.CourseId, Name = "Permissive Struct", StructureKind = ExamStructureKind.Official, TotalQuestions = 1, DurationMinutes = 30, IsActive = true };
+        var examSet2 = new ExamSet { Id = Guid.NewGuid(), CourseId = shift2.Session.CourseId, StructureId = structure2.Id, SetCode = "SET-PHOTO-PROCTOR-02", Status = ExamSetStatus.Official, IsActive = true };
+        var sessionSet2 = new OfficialExamSessionSet { Id = Guid.NewGuid(), SessionId = shift2.SessionId, SemesterId = shift2.Session.SemesterId, CourseId = shift2.Session.CourseId, ExamSetId = examSet2.Id, StructureId = structure2.Id, SourceType = SessionSetSourceType.FromBank, HandedOverBy = officer2.Id, HandedOverAt = DateTime.UtcNow };
+        shift2.Session.ExamStructureId = structure2.Id;
+        ticket2.SessionSetId = sessionSet2.Id;
+        permissiveContext.ExamStructures.Add(structure2);
+        permissiveContext.ExamSets.Add(examSet2);
+        permissiveContext.OfficialExamSessionSets.Add(sessionSet2);
+        await permissiveContext.SaveChangesAsync();
+
+        var attendanceRes2 = await new UpdateTicketAttendanceCommandHandler(permissiveContext).Handle(
+            new UpdateTicketAttendanceCommand(proctor2.Id, ticket2.Id, IsPresent: true, ExpectedShiftId: shift2.Id),
+            CancellationToken.None);
+        attendanceRes2.IsSuccess.Should().BeTrue(attendanceRes2.Error);
+
+        var permissiveCheckInHandler = new CheckInExamTicketCommandHandler(
+            permissiveContext,
+            new CheckInExamTicketCommandValidator(),
+            kioskSecurityOptions: new KioskSecurityOptions { RequireCheckInPhoto = false });
+        var allowedWithoutPhoto = await permissiveCheckInHandler.Handle(
+            new CheckInExamTicketCommand(student2.Id, ticket2.Id, "127.0.0.1", DateTime.UtcNow, "BYOD-PROCTOR-NO-CAM-0002", "1.0.0"),
+            CancellationToken.None);
+        allowedWithoutPhoto.IsSuccess.Should().BeTrue(allowedWithoutPhoto.Error);
+        allowedWithoutPhoto.Value.DeviceId.Should().Be("BYOD-PROCTOR-NO-CAM-0002");
+
+        // 4. Sau khi SV chụp ảnh trên vé đã được Proctor điểm danh sớm (ExamStartedAt vẫn null) -> CheckIn strict thành công
+        var storage = new Mock<IStorageService>();
+        storage.Setup(s => s.UploadFileAsync(It.IsAny<Stream>(), It.IsAny<string>(), "image/jpeg"))
+            .ReturnsAsync((Stream _, string k, string _) => k);
+        storage.Setup(s => s.CreatePresignedDownloadUrlAsync(It.IsAny<string>(), TimeSpan.FromMinutes(5), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string k, TimeSpan _, CancellationToken _) =>
+                new StoragePresignedDownloadResult("https://r2.private.test/ok", k, DateTime.UtcNow.AddMinutes(5)));
+
+        using var photoStream = new MemoryStream(ValidJpegBytes);
+        var uploadRes = await new UploadTicketCheckInPhotoCommandHandler(context, storage.Object).Handle(
+            new UploadTicketCheckInPhotoCommand(student.Id, ticket.Id, photoStream, ValidJpegBytes.Length, deviceId, null, "1.0.0"),
+            CancellationToken.None);
+        uploadRes.IsSuccess.Should().BeTrue(uploadRes.Error);
+
+        var allowedAfterPhoto = await strictCheckInHandler.Handle(
+            new CheckInExamTicketCommand(student.Id, ticket.Id, "127.0.0.1", DateTime.UtcNow, deviceId, "1.0.0"),
+            CancellationToken.None);
+        allowedAfterPhoto.IsSuccess.Should().BeTrue(allowedAfterPhoto.Error);
+        allowedAfterPhoto.Value.HasCheckInPhoto.Should().BeTrue();
+        allowedAfterPhoto.Value.DeviceId.Should().Be(deviceId);
+    }
+
+    [Theory(DisplayName = "PHOTO-17: Trước khi bài thi bắt đầu (ExamStartedAt=null), SV được chụp mới và chụp lại nhiều lần ở cả Scheduled & InProgress (Proctor điểm danh sớm)")]
+    [InlineData(ExamTicketStatus.Scheduled)]
+    [InlineData(ExamTicketStatus.InProgress)]
+    public async Task UploadCheckInPhoto_BeforeExamStarted_ShouldAllowMultipleRecaptures(string initialTicketStatus)
+    {
+        await using var context = CreateDbContext();
+        var (student, _, _, _, _, ticket) = await SeedOfficialScenarioAsync(
+            context,
+            ticketStatus: initialTicketStatus,
+            deviceId: null,
+            sessionToken: null,
+            studentCode: "SE180017");
+        ticket.ExamStartedAt.Should().BeNull();
+
+        var uploadedKeys = new List<string>();
+        var deletedKeys = new List<string>();
+        var storage = new Mock<IStorageService>(MockBehavior.Strict);
+        storage.Setup(s => s.UploadFileAsync(It.IsAny<Stream>(), It.IsAny<string>(), It.IsAny<string>()))
+            .Callback<Stream, string, string>((_, k, _) => uploadedKeys.Add(k))
+            .ReturnsAsync((Stream _, string k, string _) => k);
+        storage.Setup(s => s.CreatePresignedDownloadUrlAsync(It.IsAny<string>(), TimeSpan.FromMinutes(5), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string k, TimeSpan _, CancellationToken _) =>
+                new StoragePresignedDownloadResult($"https://r2.private.test/{k}", k, DateTime.UtcNow.AddMinutes(5)));
+        storage.Setup(s => s.DeleteObjectAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Callback<string, CancellationToken>((k, _) => deletedKeys.Add(k))
+            .ReturnsAsync(true);
+
+        var handler = new UploadTicketCheckInPhotoCommandHandler(context, storage.Object);
+        const string deviceId = "BYOD-RECAPTURE-TEST-0017";
+
+        using (var firstStream = new MemoryStream(ValidJpegBytes))
+        {
+            var first = await handler.Handle(
+                new UploadTicketCheckInPhotoCommand(student.Id, ticket.Id, firstStream, ValidJpegBytes.Length, deviceId, null, "1.0.0"),
+                CancellationToken.None);
+            first.IsSuccess.Should().BeTrue(first.Error);
+            first.Value.ContentType.Should().Be("image/jpeg");
+        }
+
+        using (var secondStream = new MemoryStream(ValidWebpBytes))
+        {
+            var second = await handler.Handle(
+                new UploadTicketCheckInPhotoCommand(student.Id, ticket.Id, secondStream, ValidWebpBytes.Length, deviceId, null, "1.0.0"),
+                CancellationToken.None);
+            second.IsSuccess.Should().BeTrue(second.Error);
+            second.Value.ContentType.Should().Be("image/webp");
+        }
+
+        using (var thirdStream = new MemoryStream(ValidJpegBytes))
+        {
+            var third = await handler.Handle(
+                new UploadTicketCheckInPhotoCommand(student.Id, ticket.Id, thirdStream, ValidJpegBytes.Length, deviceId, null, "1.0.0"),
+                CancellationToken.None);
+            third.IsSuccess.Should().BeTrue(third.Error);
+            third.Value.ContentType.Should().Be("image/jpeg");
+        }
+
+        uploadedKeys.Should().HaveCount(3);
+        deletedKeys.Should().Equal(uploadedKeys[0], uploadedKeys[1]);
+
+        var saved = await context.StudentExamTickets.AsNoTracking().SingleAsync(t => t.Id == ticket.Id);
+        saved.CheckInPhotoObjectKey.Should().Be(uploadedKeys[2]);
+        saved.CheckInPhotoSha256.Should().Be(Convert.ToHexString(SHA256.HashData(ValidJpegBytes)).ToLowerInvariant());
+    }
+
+    [Fact(DisplayName = "PHOTO-18: Sau khi bài thi đã bắt đầu (ExamStartedAt!=null) và vé đã có ảnh gốc -> khóa cứng 409 TICKET_CHECK_IN_PHOTO_LOCKED và KHÔNG xóa ảnh cũ trên R2")]
+    public async Task UploadCheckInPhoto_AfterExamStartedWithExistingPhoto_ShouldReturn409LockedAndPreserveR2Evidence()
+    {
+        await using var context = CreateDbContext();
+        const string deviceId = "BYOD-SEALED-PHOTO-0018";
+        const string sessionToken = "sealed-photo-session-token-018";
+        var (student, _, _, _, shift, ticket) = await SeedOfficialScenarioAsync(
+            context,
+            ticketStatus: ExamTicketStatus.InProgress,
+            deviceId: deviceId,
+            sessionToken: sessionToken,
+            studentCode: "SE180018");
+
+        var originalKey = $"official-exams/shifts/{shift.Id:D}/check-in/07_SE180018_{ticket.Id:N}_original.jpg";
+        var originalSha = new string('e', 64);
+        var originalCapturedAt = new DateTime(2026, 12, 7, 10, 5, 0, DateTimeKind.Utc);
+        ticket.CheckInPhotoObjectKey = originalKey;
+        ticket.CheckInPhotoSha256 = originalSha;
+        ticket.CheckInPhotoCapturedAt = originalCapturedAt;
+        ticket.ExamStartedAt = new DateTime(2026, 12, 7, 10, 6, 0, DateTimeKind.Utc);
+        await context.SaveChangesAsync();
+
+        // MockBehavior.Strict với 0 setup -> chứng minh handler KHÔNG gọi UploadFileAsync hay DeleteObjectAsync trên R2
+        var storage = new Mock<IStorageService>(MockBehavior.Strict);
+        var handler = new UploadTicketCheckInPhotoCommandHandler(context, storage.Object);
+        using var replacementStream = new MemoryStream(ValidWebpBytes);
+
+        var result = await handler.Handle(
+            new UploadTicketCheckInPhotoCommand(student.Id, ticket.Id, replacementStream, ValidWebpBytes.Length, deviceId, sessionToken, "1.0.0"),
+            CancellationToken.None);
+
+        result.IsSuccess.Should().BeFalse();
+        result.Error.Should().StartWith("CONFLICT: TICKET_CHECK_IN_PHOTO_LOCKED");
+
+        var senderMock = new Mock<ISender>();
+        senderMock.Setup(s => s.Send(It.IsAny<UploadTicketCheckInPhotoCommand>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(result);
+        var controller = BuildKioskController(senderMock.Object, student.Id);
+        var formFile = new FormFile(new MemoryStream(ValidWebpBytes), 0, ValidWebpBytes.Length, "photo", "override.webp");
+        var http409 = await controller.UploadCheckInPhoto(
+            ticket.Id,
+            new UploadTicketCheckInPhotoFormRequest { Photo = formFile },
+            CancellationToken.None);
+        var obj409 = http409.Should().BeOfType<ObjectResult>().Subject;
+        obj409.StatusCode.Should().Be(StatusCodes.Status409Conflict);
+        obj409.Value.Should().BeOfType<ProblemDetails>().Subject.Extensions["errorCode"].Should().Be("TICKET_CHECK_IN_PHOTO_LOCKED");
+
+        var preserved = await context.StudentExamTickets.AsNoTracking().SingleAsync(t => t.Id == ticket.Id);
+        preserved.CheckInPhotoObjectKey.Should().Be(originalKey);
+        preserved.CheckInPhotoSha256.Should().Be(originalSha);
+        preserved.CheckInPhotoCapturedAt.Should().Be(originalCapturedAt);
+        storage.VerifyNoOtherCalls();
     }
 
     private static OfficialExamKioskController BuildKioskController(ISender sender, Guid studentId) => new(sender)
