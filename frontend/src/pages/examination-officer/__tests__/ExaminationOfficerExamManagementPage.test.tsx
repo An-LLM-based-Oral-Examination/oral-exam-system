@@ -1139,8 +1139,17 @@ describe('ExaminationOfficerExamManagementPage', () => {
       expect(screen.getAllByRole('option', { name: /Giám thị 1/ })).not.toHaveLength(0),
     )
 
-    fireEvent.click(screen.getByRole('button', { name: /Thêm phòng/i }))
-    fireEvent.click(screen.getByRole('button', { name: /Tự điền nhanh Giám thị & Giám khảo/i }))
+    const dialog = screen.getByRole('dialog', { name: 'Tạo ca thi' })
+    const fields = within(dialog)
+    fireEvent.click(fields.getByRole('button', { name: /Thêm phòng/i }))
+    await waitFor(() => {
+      expect(fields.getAllByRole('combobox', { name: /^Giám thị/ })).toHaveLength(2)
+      expect(fields.getAllByRole('combobox', { name: /^Giám khảo/ })).toHaveLength(2)
+    })
+
+    const autoFill = fields.getByRole('button', { name: /Tự điền nhanh Giám thị & Giám khảo/i })
+    await waitFor(() => expect(autoFill).toBeEnabled())
+    fireEvent.click(autoFill)
 
     const proctorSelects = screen.getAllByLabelText(/Giám thị/) as HTMLSelectElement[]
     const examinerSelects = screen.getAllByLabelText(/Giám khảo/) as HTMLSelectElement[]
