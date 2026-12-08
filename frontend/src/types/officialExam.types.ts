@@ -12,6 +12,24 @@ export type ExamAttemptType = 'FE' | 'RE'
 export type ExamTicketStatus =
   'SCHEDULED' | 'IN_PROGRESS' | 'SUBMITTED' | 'AI_GRADED' | 'AUDITED' | 'PUBLISHED' | 'LOCKED'
 
+export type EvidenceTimelineMarkerKind =
+  | 'RUBRIC_MATCH'
+  | 'SILENCE_GAP'
+  | 'SUSPICIOUS'
+  | 'ANTI_CHEAT'
+
+export interface EvidenceTimelineMarker {
+  startSec: number
+  endSec: number
+  kind: EvidenceTimelineMarkerKind
+  label: string
+  criterionId?: string | null
+  criterionName?: string | null
+  severity?: string | null
+  quote?: string | null
+  eventType?: string | null
+}
+
 export interface AuditCriterionEvidenceItem {
   criterionId: string
   criterionName: string
@@ -57,6 +75,7 @@ export interface AuditMainSubmissionItem {
   questionItemScoringNotes?: string | null
   writtenAnswerText?: string | null
   criterionDetails?: AuditCriterionEvidenceItem[]
+  timelineMarkers?: EvidenceTimelineMarker[]
 }
 
 export interface AuditFollowUpEvidenceItem {
@@ -66,11 +85,13 @@ export interface AuditFollowUpEvidenceItem {
   followUpIndex: number
   followUpPrompt: string | null
   transcriptWhisper: string | null
+  timestampsWhisper?: string | null
   audioR2Url: string | null
   audioHashSha256: string | null
   aiScore: number | null
   finalScore: number | null
   cotTrace: string | null
+  timelineMarkers?: EvidenceTimelineMarker[]
 }
 
 export interface AuditEvidenceItem {
@@ -113,6 +134,7 @@ export interface AuditEvidenceItem {
   criterionDetails?: AuditCriterionEvidenceItem[]
   mainSubmissions?: AuditMainSubmissionItem[]
   followUpItems?: AuditFollowUpEvidenceItem[]
+  timelineMarkers?: EvidenceTimelineMarker[]
 }
 
 export interface ExamAntiCheatLog {
