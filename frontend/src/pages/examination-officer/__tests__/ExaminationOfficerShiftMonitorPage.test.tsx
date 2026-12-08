@@ -143,11 +143,31 @@ describe('ExaminationOfficerShiftMonitorPage M4-3 LOCKED ticket actions', () => 
     const unlockButtons = screen.getAllByRole('button', { name: 'Mở khóa máy' })
     const suspendButtons = screen.getAllByRole('button', { name: 'Đình chỉ thi' })
 
-    // Chỉ có đúng ghế #01 (LOCKED & !isSuspended & !isLocked) có 2 nút này; ghế #04 (isLocked=true) bị chặn
+    // Chỉ có đúng ghế #01 (LOCKED & !isSuspended & !isLocked) mở 2 nút này
+    const inspector = screen.getByRole('complementary', { name: 'Chi tiết ghế đang chọn' })
+    expect(within(inspector).getByText('SV Auto Lock')).toBeInTheDocument()
     expect(unlockButtons).toHaveLength(1)
     expect(suspendButtons).toHaveLength(1)
     expect(unlockButtons[0]).toBeEnabled()
     expect(suspendButtons[0]).toBeEnabled()
+
+    // Ghế #02 (isSuspended=true) bị chặn cả Mở khóa máy và Đình chỉ thi
+    fireEvent.click(screen.getByRole('button', { name: /SE170002/ }))
+    expect(await within(inspector).findByText('SV Đã Đình Chỉ')).toBeInTheDocument()
+    expect(within(inspector).queryByRole('button', { name: 'Mở khóa máy' })).not.toBeInTheDocument()
+    expect(within(inspector).queryByRole('button', { name: 'Đình chỉ thi' })).not.toBeInTheDocument()
+
+    // Ghế #03 (SUBMITTED) bị chặn cả Mở khóa máy và Đình chỉ thi
+    fireEvent.click(screen.getByRole('button', { name: /SE170003/ }))
+    expect(await within(inspector).findByText('SV Đã Nộp')).toBeInTheDocument()
+    expect(within(inspector).queryByRole('button', { name: 'Mở khóa máy' })).not.toBeInTheDocument()
+    expect(within(inspector).queryByRole('button', { name: 'Đình chỉ thi' })).not.toBeInTheDocument()
+
+    // Ghế #04 (isLocked=true) bị chặn cả Mở khóa máy và Đình chỉ thi
+    fireEvent.click(screen.getByRole('button', { name: /SE170004/ }))
+    expect(await within(inspector).findByText('SV Đã Khóa Điểm')).toBeInTheDocument()
+    expect(within(inspector).queryByRole('button', { name: 'Mở khóa máy' })).not.toBeInTheDocument()
+    expect(within(inspector).queryByRole('button', { name: 'Đình chỉ thi' })).not.toBeInTheDocument()
   })
 
   it('issues one-time Kiosk emergency exit challenge with reason validation, countdown, and copy button', async () => {
@@ -232,5 +252,87 @@ describe('ExaminationOfficerShiftMonitorPage M4-3 LOCKED ticket actions', () => 
     )
     expect(within(dialog).getByRole('timer')).toHaveTextContent(/Còn 0[12]:\d{2}/)
     expect(within(dialog).getByRole('button', { name: /Sao chép mã/i })).toBeEnabled()
+  })
+
+  it('switches the right-side Seat Inspector panel when clicking another seat on the 24-seat grid', async () => {
+    vi.mocked(proctorService.getShiftAttendance).mockResolvedValue({
+      shiftId: 'shift-mon-3',
+      shiftName: 'Ca Master Detail',
+      roomLab: 'LAB-303',
+      shiftStatus: 'in_progress',
+      startTime: '2026-11-20T08:00:00.000Z',
+      endTime: '2026-11-20T09:30:00.000Z',
+      totalSeats: 24,
+      assignedTicketsCount: 2,
+      checkedInCount: 2,
+      inProgressCount: 1,
+      submittedCount: 1,
+      suspendedCount: 0,
+      seats: [
+        {
+          seatNumber: 1,
+          ticketId: 'ticket-auto-1',
+          studentId: 'stu-1',
+          studentCode: 'SE170001',
+          fullName: 'SV Auto Lock',
+          isOccupied: true,
+          isCheckedIn: true,
+          status: 'LOCKED',
+          isSuspended: false,
+          suspensionReason: null,
+          ipAddress: null,
+          checkedInAt: null,
+          submittedAt: null,
+          deviceId: 'DEVICE-01',
+          deviceUnlockCount: 0,
+          violationCount: 4,
+        },
+        {
+          seatNumber: 3,
+          ticketId: 'ticket-sub-3',
+          studentId: 'stu-3',
+          studentCode: 'SE170003',
+          fullName: 'SV Đã Nộp',
+          isOccupied: true,
+          isCheckedIn: true,
+          status: 'SUBMITTED',
+          isSuspended: false,
+          suspensionReason: null,
+          ipAddress: null,
+          checkedInAt: null,
+          submittedAt: '2026-11-20T08:30:00.000Z',
+          deviceId: 'DEVICE-03',
+          deviceUnlockCount: 0,
+          violationCount: 0,
+        },
+      ],
+    })
+
+    render(
+      <MemoryRouter initialEntries={['/examination-officer/monitor/shift-mon-3']}>
+        <Routes>
+          <Route
+            path="/examination-officer/monitor/:shiftId"
+            element={<ExaminationOfficerShiftMonitorPage />}
+          />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    // Ban đầu Inspector tự chọn ghế ưu tiên #01 (Kiosk tự khóa)
+    const inspector = await screen.findByRole('complementary', { name: 'Chi tiết ghế đang chọn' })
+    await waitFor(() => expect(within(inspector).getByText('SV Auto Lock')).toBeInTheDocument())
+    expect(within(inspector).getByRole('button', { name: 'Mở khóa máy' })).toBeEnabled()
+
+    // Chọn ghế #03 (SE170003 - Đã nộp bài) trên lưới ghế
+    fireEvent.click(screen.getByRole('button', { name: /SE170003/ }))
+
+    expect(await within(inspector).findByText('SV Đã Nộp')).toBeInTheDocument()
+    expect(within(inspector).queryByRole('button', { name: 'Mở khóa máy' })).not.toBeInTheDocument()
+
+    // Khi lọc "Đang thi" cho ra 0 ghế, Inspector phải hiển thị trạng thái trống thay vì rơi về ghế ngoài bộ lọc
+    fireEvent.click(screen.getByRole('button', { name: 'Đang thi' }))
+    expect(within(inspector).queryByText('SV Đã Nộp')).not.toBeInTheDocument()
+    expect(within(inspector).queryByRole('button', { name: 'Đình chỉ thi' })).not.toBeInTheDocument()
   })
 })

@@ -1,12 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowRight, CalendarDays, FileBarChart2, LoaderCircle, RefreshCw, Users } from 'lucide-react'
+import { ArrowRight, FileBarChart2, LoaderCircle, RefreshCw, Users } from 'lucide-react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { classService } from '@/services/class.service'
 import { officialExamService } from '@/services/officialExam.service'
 import type { SemesterOption } from '@/types/class.types'
 import type { ExamShift, OfficialExamSession } from '@/types/officialExam.types'
-import { PageBanner, SectionHeader } from '@/design/ui'
-import { ds } from '@/design/system'
+import { cn } from '@/lib/utils'
 import { shouldIgnoreRowClick } from '@/lib/interactiveRow'
 import { pickCurrentSemester, sortSemestersNewestFirst } from '@/lib/semester'
 import { EmptyState } from '@/components/common/EmptyState'
@@ -15,6 +14,7 @@ import { ListPagination } from '@/components/common/ListPagination'
 import { SearchField } from '@/components/common/SearchField'
 import { StatusTabs } from '@/components/common/StatusTabs'
 import { formatEoTimeRange } from '@/components/examination-officer/eoFormatters'
+import { eoUi } from '@/components/examination-officer/eoUi'
 import { userMessage } from '@/lib/userMessage'
 
 const SELECTOR_PAGE_SIZE = 12
@@ -57,27 +57,25 @@ function getGradePriorityRank(shift: ExamShift): number {
 
 function getPublicationBadge(shift: ExamShift): { label: string; className: string } {
   if (shift.isGradesPublished) {
-    return { label: 'Đã khóa điểm', className: ds.successChip }
+    return { label: 'Đã khóa điểm', className: eoUi.pillSuccess }
   }
   const status = shift.status.trim().toLowerCase()
   if (status === 'completed') {
     return {
       label: 'Sẵn sàng công bố',
-      className:
-        'inline-flex items-center gap-1 rounded-full border border-[#edca8c] bg-[#fff8e7] px-2.5 py-1 text-xs font-bold text-[#946200]',
+      className: eoUi.pillWarning,
     }
   }
   if (status === 'in_progress') {
     return {
       label: 'Đang thi',
-      className:
-        'inline-flex items-center gap-1 rounded-full border border-[#88b2de] bg-[#e9f5fc] px-2.5 py-1 text-xs font-bold text-[#1C4D8D]',
+      className: eoUi.pillBrand,
     }
   }
   if (status === 'cancelled') {
-    return { label: 'Đã hủy', className: ds.dangerChip }
+    return { label: 'Đã hủy', className: eoUi.pillDanger }
   }
-  return { label: 'Đã lên lịch', className: ds.mutedChip }
+  return { label: 'Đã lên lịch', className: eoUi.pillNeutral }
 }
 
 export function ExaminationOfficerGradeSelectorPage() {
@@ -339,36 +337,55 @@ export function ExaminationOfficerGradeSelectorPage() {
   }
 
   return (
-    <div className={ds.page}>
-      <PageBanner
-        compact
-        icon={FileBarChart2}
-        eyebrow="CÔNG BỐ ĐIỂM"
-        title="Chọn ca thi để công bố điểm"
-        description="Kiểm tra hậu kiểm, khóa điểm chính thức và xuất biên bản."
-      />
-      <section className={ds.section}>
-        <SectionHeader
-          icon={CalendarDays}
-          title="Danh sách ca thi"
-          badge={filteredShifts.length}
-          hint="Ưu tiên ca đã kết thúc chờ công bố điểm lên đầu danh sách"
-          action={
-            <button
-              type="button"
-              onClick={() => void load()}
-              disabled={loading}
-              className={ds.outlineButton}
-            >
-              <RefreshCw className={loading ? 'size-4 animate-spin' : 'size-4'} /> Làm mới
-            </button>
-          }
-        />
+    <div className={eoUi.page}>
+      <header className={eoUi.cardPadded}>
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="flex min-w-0 items-center gap-3.5">
+            <div className="flex size-11 shrink-0 items-center justify-center rounded-2xl bg-[linear-gradient(180deg,#235BA3_0%,#1C4D8D_100%)] text-white shadow-[0_6px_16px_-4px_rgba(28,77,141,0.42)]">
+              <FileBarChart2 className="size-5" aria-hidden="true" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-[11px] font-semibold tracking-[0.12em] text-[#1C4D8D] uppercase">
+                Công bố điểm
+              </p>
+              <h2 className="mt-0.5 text-lg font-bold tracking-[-0.015em] text-[#0F2854]">
+                Chọn ca thi để công bố điểm
+              </h2>
+              <p className="mt-0.5 text-xs text-[#526D8F]">
+                Kiểm tra hậu kiểm, khóa điểm chính thức và xuất biên bản.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => void load()}
+            disabled={loading}
+            className={eoUi.btnOutline}
+          >
+            <RefreshCw className={loading ? 'size-4 animate-spin' : 'size-4'} /> Làm mới
+          </button>
+        </div>
+      </header>
 
-        <div className="space-y-3 border-b border-[#CBD8E6] px-5 pt-3 pb-3">
+      <section className={eoUi.card}>
+        <div className={cn(eoUi.cardHeader, 'flex flex-wrap items-center justify-between gap-3')}>
+          <div>
+            <div className="flex items-center gap-2">
+              <h2 className={eoUi.cardTitle}>Danh sách ca thi</h2>
+              <span className={eoUi.pillBrand}>{filteredShifts.length}</span>
+            </div>
+            <p className={eoUi.cardHint}>
+              Ưu tiên ca đã kết thúc chờ công bố điểm lên đầu danh sách
+            </p>
+          </div>
+        </div>
+
+        <div className="space-y-3 border-b border-[#4988C4]/18 bg-[#F7FBFF]/75 px-5 py-3.5">
           <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
-            <div className="min-w-0 flex-1">
+            <div className="relative min-w-0 flex-1">
               <SearchField
+                aria-label="Tìm kiếm ca thi"
+                className={eoUi.inputField}
                 value={search}
                 onChange={(event) => {
                   setSearch(event.target.value)
@@ -389,6 +406,7 @@ export function ExaminationOfficerGradeSelectorPage() {
             ) : null}
           </div>
           <StatusTabs
+            variant="pills"
             label="Lọc trạng thái công bố điểm"
             value={statusFilter}
             onChange={(nextStatus) => {
@@ -427,7 +445,7 @@ export function ExaminationOfficerGradeSelectorPage() {
         {semesterFallbackNotice ? (
           <div
             role="status"
-            className="mx-5 mt-4 rounded-xl border border-[#9EB7D2] bg-[#F4FBFD] px-4 py-2.5 text-xs font-semibold text-[#1C4D8D]"
+            className="mx-5 mt-4 rounded-xl border border-[#4988C4]/32 bg-[#F1F8FE] px-4 py-2.5 text-xs font-medium text-[#1C4D8D]"
           >
             {semesterFallbackNotice}
           </div>
@@ -436,15 +454,15 @@ export function ExaminationOfficerGradeSelectorPage() {
         {sessionsWarning ? (
           <div
             role="status"
-            className="mx-5 mt-4 rounded-xl border border-[#f2d091] bg-[#fff9eb] px-4 py-2.5 text-xs font-semibold text-[#8c5a00]"
+            className="mx-5 mt-4 rounded-xl border border-amber-500/35 bg-[#FFF9EB] px-4 py-2.5 text-xs font-medium text-[#8A5307]"
           >
             {sessionsWarning}
           </div>
         ) : null}
 
-        <div className="grid gap-3 p-5 md:grid-cols-2 xl:grid-cols-3">
+        <div className="grid gap-3.5 p-5 md:grid-cols-2 xl:grid-cols-3">
           {loading && shifts.length === 0 ? (
-            <div className="col-span-full flex items-center justify-center gap-2 py-10 text-sm font-semibold text-[#1E3A5F]">
+            <div className="col-span-full flex items-center justify-center gap-2 py-10 text-sm font-medium text-[#314C70]">
               <LoaderCircle className="size-5 animate-spin text-[#1C4D8D]" aria-hidden="true" />
               Đang tải danh sách ca thi…
             </div>
@@ -452,6 +470,7 @@ export function ExaminationOfficerGradeSelectorPage() {
           {pagedShifts.map((shift) => {
             const pubBadge = getPublicationBadge(shift)
             const sessionTitle = sessionsById.get(shift.sessionId)?.title
+            const isReady = isShiftUnpublishedCompleted(shift)
             return (
               <article
                 key={shift.id}
@@ -459,35 +478,47 @@ export function ExaminationOfficerGradeSelectorPage() {
                   if (shouldIgnoreRowClick(event)) return
                   navigate(`/examination-officer/grades/${shift.id}`)
                 }}
-                className="flex min-w-0 cursor-pointer flex-col justify-between rounded-xl border border-[#9EB7D2] bg-[#F8FBFD] p-4 transition hover:border-[#4988C4] hover:bg-[#EDF6FD]"
+                className={cn(
+                  eoUi.subCardInteractive,
+                  isReady && eoUi.focusReady,
+                  'flex min-w-0 cursor-pointer flex-col justify-between p-4',
+                )}
               >
                 <div className="min-w-0">
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <h3 className="truncate font-bold text-[#0F2854]">
+                      <h3 className="truncate text-[15px] font-semibold text-[#0F2854]">
                         {shift.shiftName || shift.id}
                       </h3>
                       {sessionTitle ? (
-                        <p className="mt-0.5 truncate text-xs font-semibold text-[#1C4D8D]">
+                        <p className="mt-0.5 truncate text-xs font-medium text-[#1C4D8D]">
                           {sessionTitle}
                         </p>
                       ) : null}
                     </div>
                     <span className={`${pubBadge.className} shrink-0`}>{pubBadge.label}</span>
                   </div>
-                  <p className="mt-2 text-xs font-medium text-[#1E3A5F]">
-                    Phòng <strong className="text-[#0F2854]">{shift.roomLab}</strong> ·{' '}
-                    {formatEoTimeRange(shift.startTime, shift.endTime)}
+                  <p className="mt-2.5 text-xs text-[#314C70]">
+                    Phòng <strong className="font-semibold text-[#0F2854]">{shift.roomLab}</strong>{' '}
+                    · {formatEoTimeRange(shift.startTime, shift.endTime)}
                   </p>
-                  <p className="mt-1 flex items-center gap-1.5 text-xs font-medium text-[#1E3A5F]">
+                  <p className="mt-1.5 flex items-center gap-1.5 text-xs text-[#314C70]">
                     <Users className="size-3.5 text-[#1C4D8D]" aria-hidden="true" />
-                    <span>
+                    <span className="tabular-nums">
                       {shift.assignedTicketsCount ?? 0}/{shift.maxSeats ?? 24} sinh viên
                     </span>
                   </p>
                 </div>
-                <Link to={`/examination-officer/grades/${shift.id}`} className={cnButton}>
-                  <span>{shift.isGradesPublished ? 'Xem bảng điểm & xuất file' : 'Mở công bố điểm'}</span>
+                <Link
+                  to={`/examination-officer/grades/${shift.id}`}
+                  className={cn(
+                    isReady ? eoUi.btnPrimary : eoUi.btnOutline,
+                    'mt-4 h-9 w-full justify-between text-xs',
+                  )}
+                >
+                  <span>
+                    {shift.isGradesPublished ? 'Xem bảng điểm & xuất file' : 'Mở công bố điểm'}
+                  </span>
                   <ArrowRight className="size-4" />
                 </Link>
               </article>
@@ -514,7 +545,7 @@ export function ExaminationOfficerGradeSelectorPage() {
                         if (semesterFilter !== 'ALL') handleSemesterChange('ALL')
                         setPageNumber(1)
                       }}
-                      className={ds.outlineButton}
+                      className={eoUi.btnOutline}
                     >
                       Xem tất cả ca thi
                     </button>
@@ -526,10 +557,10 @@ export function ExaminationOfficerGradeSelectorPage() {
           {error ? (
             <div
               role="alert"
-              className="col-span-full flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#f3c2c8] bg-[#fdecec] p-4 text-sm font-semibold text-[#a43d4b]"
+              className="col-span-full flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-rose-500/30 bg-[#FDF0F2] p-4 text-sm font-medium text-[#B8344B]"
             >
               <span>{error}</span>
-              <button type="button" onClick={() => void load()} className={ds.outlineButton}>
+              <button type="button" onClick={() => void load()} className={eoUi.btnOutline}>
                 <RefreshCw className="size-4" /> Thử lại
               </button>
             </div>
@@ -547,6 +578,3 @@ export function ExaminationOfficerGradeSelectorPage() {
     </div>
   )
 }
-
-const cnButton =
-  'mt-4 inline-flex min-h-10 w-full items-center justify-between gap-2 rounded-xl border border-[#4988C4] bg-white px-3 text-xs font-bold text-[#1C4D8D] transition hover:bg-[#E7F3FB] focus-visible:outline-2 focus-visible:outline-[#1C4D8D]'

@@ -29,9 +29,8 @@ import type {
   OfficialShiftStatusValue,
   ShiftOverview,
 } from '@/types/officialExam.types'
-import { PageBanner, SectionHeader } from '@/design/ui'
 import { ConfirmDialog } from '@/design/ConfirmDialog'
-import { ds } from '@/design/system'
+import { eoUi } from '@/components/examination-officer/eoUi'
 import { cn } from '@/lib/utils'
 import { EmptyState } from '@/components/common/EmptyState'
 import { toast } from '@/components/common/toastStore'
@@ -177,6 +176,8 @@ export function ExaminationOfficerShiftMonitorPage() {
   const [confirmMarkAbsentOpen, setConfirmMarkAbsentOpen] = useState(false)
   const [markAbsentBusy, setMarkAbsentBusy] = useState(false)
   const [seatFilter, setSeatFilter] = useState<SeatFilter>('all')
+  const [selectedSeatNumber, setSelectedSeatNumber] = useState<number | null>(null)
+  const [inspectorMode, setInspectorMode] = useState<'seat' | 'alerts'>('seat')
   const [confirmShiftAction, setConfirmShiftAction] = useState<OfficialShiftStatusValue | null>(null)
   const [statusBusy, setStatusBusy] = useState(false)
   const [loading, setLoading] = useState(true)
@@ -285,6 +286,8 @@ export function ExaminationOfficerShiftMonitorPage() {
         setConfirmMarkAbsentOpen(false)
         setConfirmShiftAction(null)
         setSeatFilter('all')
+        setSelectedSeatNumber(null)
+        setInspectorMode('seat')
         setError('')
       }
       void load()
@@ -343,7 +346,12 @@ export function ExaminationOfficerShiftMonitorPage() {
         return (seat.status ?? '').toUpperCase() === 'IN_PROGRESS'
       }
       if (seatFilter === 'flagged') {
-        return seat.isSuspended || liveViolations > 0
+        const statusUpper = (seat.status ?? '').trim().toUpperCase()
+        return (
+          seat.isSuspended ||
+          liveViolations > 0 ||
+          (statusUpper === 'LOCKED' && !isSeatHardLocked(seat))
+        )
       }
       if (seatFilter === 'byod') {
         return Boolean(seat.deviceId)
@@ -351,6 +359,36 @@ export function ExaminationOfficerShiftMonitorPage() {
       return true
     })
   }, [liveViolationCountByTicket, seatFilter, seats])
+
+  const selectedSeat = useMemo(() => {
+    const pool = filteredSeats
+    if (pool.length === 0) return null
+    if (selectedSeatNumber !== null) {
+      const explicit = pool.find((seat) => seat.seatNumber === selectedSeatNumber)
+      if (explicit) return explicit
+    }
+    const autoLockedPriority = pool.find(
+      (seat) =>
+        (seat.status ?? '').trim().toUpperCase() === 'LOCKED' &&
+        !seat.isSuspended &&
+        !isSeatHardLocked(seat),
+    )
+    if (autoLockedPriority) return autoLockedPriority
+    const flaggedPriority = pool.find((seat) => {
+      const liveViolations = Math.max(
+        seat.violationCount ?? 0,
+        seat.ticketId ? (liveViolationCountByTicket.get(seat.ticketId) ?? 0) : 0,
+      )
+      return seat.isSuspended || liveViolations > 0
+    })
+    if (flaggedPriority) return flaggedPriority
+    return pool.find((seat) => seat.isOccupied) ?? pool[0]
+  }, [filteredSeats, liveViolationCountByTicket, selectedSeatNumber])
+
+  const selectedSeatLogs = useMemo(() => {
+    if (!selectedSeat?.ticketId) return []
+    return mergedLogs.filter((item) => item.ticketId === selectedSeat.ticketId).slice(0, 5)
+  }, [mergedLogs, selectedSeat])
 
   const normalizedShiftStatus = (attendance?.shiftStatus ?? '').trim().toLowerCase()
   const shiftStatusMeta = getShiftStatusMeta(attendance?.shiftStatus)
@@ -449,92 +487,99 @@ export function ExaminationOfficerShiftMonitorPage() {
 
   return (
     <DialogScope name={attendance?.shiftName}>
-      <div className={ds.page}>
-      <PageBanner
-        compact
-        icon={ScanSearch}
-        eyebrow="GIÁM SÁT PHÒNG THI"
-        title={attendance?.shiftName || 'Giám sát phòng thi'}
-        description={
-          attendance
-            ? `${attendance.roomLab} · ${formatEoTimeRange(attendance.startTime, attendance.endTime)} · ${shiftStatusMeta.label}`
-            : 'Theo dõi điểm danh, thiết bị dự thi và cảnh báo quy chế trực tiếp.'
-        }
-      />
+      <div className={eoUi.page}>
+      <header className={cn(eoUi.card, 'px-5 py-4')}>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex min-w-0 items-center gap-3">
+            <Link
+              to="/examination-officer/monitor"
+              className="inline-flex size-10 shrink-0 items-center justify-center rounded-xl border border-[#4988C4]/35 bg-[#F6FAFE] text-[#0F2854] transition hover:border-[#1C4D8D] hover:bg-white hover:text-[#1C4D8D]"
+              aria-label="Danh sách ca"
+            >
+              <ArrowLeft className="size-4" />
+            </Link>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="truncate text-base font-semibold tracking-[-0.015em] text-[#0F2854] sm:text-lg">
+                  {attendance?.shiftName || 'Giám sát phòng thi'}
+                </h2>
+                <span className={shiftStatusMeta.chipClass}>{shiftStatusMeta.label}</span>
+                <span
+                  className={
+                    antiCheatHub.status === 'connected'
+                      ? eoUi.pillSuccess
+                      : antiCheatHub.status === 'reconnecting'
+                        ? eoUi.pillWarning
+                        : eoUi.pillBrand
+                  }
+                >
+                  <Radio className="size-3" aria-hidden="true" />
+                  {antiCheatHub.status === 'connected'
+                    ? 'Đang kết nối trực tiếp'
+                    : antiCheatHub.status === 'reconnecting'
+                      ? 'Đang kết nối lại…'
+                      : 'Đang đồng bộ định kỳ'}
+                </span>
+              </div>
+              <p className="mt-0.5 truncate text-xs text-[#526D8F] tabular-nums">
+                {attendance
+                  ? `${attendance.roomLab} · ${formatEoTimeRange(attendance.startTime, attendance.endTime)}`
+                  : 'Theo dõi điểm danh, thiết bị dự thi và cảnh báo quy chế trực tiếp.'}
+              </p>
+            </div>
+          </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-2">
-          <Link to="/examination-officer/monitor" className={ds.outlineButton}>
-            <ArrowLeft className="size-4" /> Danh sách ca
-          </Link>
-          <button
-            type="button"
-            onClick={() => void load()}
-            disabled={loading}
-            className={ds.outlineButton}
-          >
-            <RefreshCw className={loading ? 'size-4 animate-spin' : 'size-4'} /> Làm mới
-          </button>
-          <span
-            className={
-              antiCheatHub.status === 'connected'
-                ? ds.successChip
-                : antiCheatHub.status === 'reconnecting'
-                  ? 'rounded-full border border-[#ead9ae] bg-[#fff9ec] px-2.5 py-1 text-xs font-bold text-[#8a5d17]'
-                  : ds.infoChip
-            }
-          >
-            <Radio className="mr-1 inline size-3" />
-            {antiCheatHub.status === 'connected'
-              ? 'Đang kết nối trực tiếp'
-              : antiCheatHub.status === 'reconnecting'
-                ? 'Đang kết nối lại…'
-                : 'Đang đồng bộ định kỳ'}
-          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void load()}
+              disabled={loading}
+              className={cn(eoUi.btnOutline, 'h-9 px-3 text-xs')}
+            >
+              <RefreshCw className={loading ? 'size-3.5 animate-spin' : 'size-3.5'} /> Làm mới
+            </button>
+            {canUpdateShiftStatus && normalizedShiftStatus === 'scheduled' ? (
+              <button
+                type="button"
+                onClick={() => setConfirmShiftAction('in_progress')}
+                disabled={statusBusy || Boolean(startShiftDisabledReason)}
+                title={startShiftDisabledReason}
+                className={cn(eoUi.btnPrimary, 'h-9 px-3 text-xs')}
+              >
+                <Play className="size-3.5" /> Bắt đầu ca thi
+              </button>
+            ) : null}
+            {canUpdateShiftStatus && normalizedShiftStatus === 'in_progress' ? (
+              <button
+                type="button"
+                onClick={() => setConfirmShiftAction('completed')}
+                disabled={statusBusy}
+                className={cn(eoUi.btnOutline, 'h-9 px-3 text-xs')}
+              >
+                <CheckCircle2 className="size-3.5" /> Kết thúc ca thi
+              </button>
+            ) : null}
+            {canMarkAbsent ? (
+              <button
+                type="button"
+                onClick={() => setConfirmMarkAbsentOpen(true)}
+                disabled={markAbsentBusy}
+                className={cn(eoUi.btnOutline, 'h-9 px-3 text-xs')}
+              >
+                <UserX className="size-3.5" /> Chốt vắng thi (0đ) ({scheduledAbsentSeatsCount})
+              </button>
+            ) : null}
+            <Link to={`/examination-officer/grades/${shiftId}`} className={cn(eoUi.btnOutline, 'h-9 px-3 text-xs')}>
+              <FileBarChart2 className="size-3.5" /> Công bố điểm
+            </Link>
+          </div>
         </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          {canUpdateShiftStatus && normalizedShiftStatus === 'scheduled' ? (
-            <button
-              type="button"
-              onClick={() => setConfirmShiftAction('in_progress')}
-              disabled={statusBusy || Boolean(startShiftDisabledReason)}
-              title={startShiftDisabledReason}
-              className={ds.primaryButton}
-            >
-              <Play className="size-4" /> Bắt đầu ca thi
-            </button>
-          ) : null}
-          {canUpdateShiftStatus && normalizedShiftStatus === 'in_progress' ? (
-            <button
-              type="button"
-              onClick={() => setConfirmShiftAction('completed')}
-              disabled={statusBusy}
-              className={ds.outlineButton}
-            >
-              <CheckCircle2 className="size-4" /> Kết thúc ca thi
-            </button>
-          ) : null}
-          {canMarkAbsent ? (
-            <button
-              type="button"
-              onClick={() => setConfirmMarkAbsentOpen(true)}
-              disabled={markAbsentBusy}
-              className={ds.outlineButton}
-            >
-              <UserX className="size-4" /> Chốt vắng thi (0đ) ({scheduledAbsentSeatsCount})
-            </button>
-          ) : null}
-          <Link to={`/examination-officer/grades/${shiftId}`} className={ds.outlineButton}>
-            <FileBarChart2 className="size-4" /> Công bố điểm
-          </Link>
-        </div>
-      </div>
+      </header>
 
       {error ? (
         <div
           role="alert"
-          className="rounded-xl border border-[#f3c2c8] bg-[#fdecec] px-4 py-3 text-sm font-semibold text-[#a43d4b]"
+          className="rounded-2xl border border-rose-500/30 bg-[#FDF0F2] px-4 py-3 text-sm font-medium text-[#B8344B]"
         >
           {error}
         </div>
@@ -596,303 +641,550 @@ export function ExaminationOfficerShiftMonitorPage() {
       <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
         {[
           ['Tổng vé', attendance?.assignedTicketsCount ?? 0, 'text-[#0F2854]'],
-          ['Đã điểm danh', attendance?.checkedInCount ?? 0, 'text-[#146c54]'],
+          ['Đã điểm danh', attendance?.checkedInCount ?? 0, 'text-[#126E57]'],
           ['Đang thi', attendance?.inProgressCount ?? 0, 'text-[#1C4D8D]'],
           ['Đã nộp', attendance?.submittedCount ?? 0, 'text-[#0F2854]'],
-          ['Đình chỉ', attendance?.suspendedCount ?? 0, 'text-[#9f1239]'],
+          ['Đình chỉ', attendance?.suspendedCount ?? 0, 'text-[#B8344B]'],
         ].map(([label, value, colorClass]) => (
-          <article
-            key={String(label)}
-            className="rounded-2xl border border-[#9EB7D2] bg-white px-4 py-4 shadow-[0_6px_16px_rgba(15,40,84,0.06)]"
-          >
-            <p className="text-[11px] font-bold tracking-[0.06em] text-[#1E3A5F] uppercase">
-              {label}
-            </p>
-            <strong className={cn('mt-1 block text-2xl font-black', colorClass)}>{value}</strong>
+          <article key={String(label)} className={cn(eoUi.statCard, 'hover:translate-y-0')}>
+            <p className="text-xs font-medium text-[#526D8F]">{label}</p>
+            <strong className={cn('mt-1.5 block text-2xl font-semibold tabular-nums', colorClass)}>
+              {value}
+            </strong>
           </article>
         ))}
       </section>
 
-      <section className={ds.section}>
-        <SectionHeader
-          icon={ShieldAlert}
-          title={`Sơ đồ ghế (${attendance?.totalSeats ?? 24} chỗ)`}
-          badge={filteredSeats.length}
-          hint="Theo dõi điểm danh, thiết bị dự thi, mở khóa máy khi sự cố hoặc đình chỉ thi khi vi phạm quy chế."
-          action={
-            <div className="flex flex-wrap gap-1.5" role="group" aria-label="Lọc sơ đồ ghế">
-              {(
-                [
-                  ['all', 'Tất cả'],
-                  ['in_progress', 'Đang thi'],
-                  ['flagged', 'Vi phạm / Đình chỉ'],
-                  ['byod', 'Đã gắn máy'],
-                ] as Array<[SeatFilter, string]>
-              ).map(([key, label]) => (
-                <button
-                  key={key}
-                  type="button"
-                  onClick={() => setSeatFilter(key)}
-                  className={cn(
-                    'rounded-lg px-2.5 py-1.5 text-xs font-bold transition',
-                    seatFilter === key
-                      ? 'bg-[#1C4D8D] text-white'
-                      : 'border border-[#7290B0] bg-white text-[#1E3A5F] hover:bg-[#F4FBFD]',
-                  )}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-          }
-        />
-        <div className="grid gap-2.5 p-5 sm:grid-cols-2 md:grid-cols-4 lg:grid-cols-6">
-          {filteredSeats.map((seat) => {
-            const liveViolations = Math.max(
-              seat.violationCount ?? 0,
-              seat.ticketId ? (liveViolationCountByTicket.get(seat.ticketId) ?? 0) : 0,
-            )
-            const statusUpper = (seat.status || 'SCHEDULED').toUpperCase()
-            const ticketStatusMeta = getTicketStatusMeta(seat.status)
-            const isShiftActive = normalizedShiftStatus === 'in_progress'
-            const seatHardLocked = isSeatHardLocked(seat)
-            const canUnlock = Boolean(
-              isShiftActive &&
-                seat.ticketId &&
-                seat.deviceId &&
-                !seat.isSuspended &&
-                !seatHardLocked &&
-                !NON_UNLOCKABLE_TICKET_STATUSES.has(statusUpper),
-            )
-            const canSuspend = Boolean(
-              (isShiftActive ||
-                (normalizedShiftStatus === 'completed' && statusUpper === 'LOCKED')) &&
-                !overview?.isGradesPublished &&
-                canSuspendTickets &&
-                seat.ticketId &&
-                !seat.isSuspended &&
-                !seatHardLocked &&
-                !NON_SUSPENDABLE_TICKET_STATUSES.has(statusUpper),
-            )
-            const canIssueEmergencyExit = Boolean(
-              isShiftActive &&
-                seat.ticketId &&
-                seat.deviceId &&
-                !seatHardLocked &&
-                !NON_UNLOCKABLE_TICKET_STATUSES.has(statusUpper),
-            )
-            const canUnsuspendSeat = Boolean(
-              canUnsuspendTickets &&
-                seat.ticketId &&
-                seat.isSuspended &&
-                !seatHardLocked &&
-                !overview?.isGradesPublished,
-            )
-            const canViewCheckInPhoto = Boolean(seat.ticketId && seat.hasCheckInPhoto)
-            const formattedSuspensionReason = formatSuspensionReason(seat.suspensionReason)
-
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div
+          role="group"
+          aria-label="Lọc sơ đồ ghế"
+          className="inline-flex min-w-0 flex-wrap items-center gap-1 rounded-2xl border border-[#4988C4]/25 bg-[#E9F2FA] p-1"
+        >
+          {(
+            [
+              ['all', 'Tất cả'],
+              ['in_progress', 'Đang thi'],
+              ['flagged', 'Vi phạm / Đình chỉ'],
+              ['byod', 'Đã gắn máy'],
+            ] as const
+          ).map(([filterKey, filterLabel]) => {
+            const active = seatFilter === filterKey
             return (
-              <article
-                key={seat.seatNumber}
+              <button
+                key={filterKey}
+                type="button"
+                aria-pressed={active}
+                onClick={() => setSeatFilter(filterKey)}
                 className={cn(
-                  'flex flex-col justify-between rounded-xl border p-3',
-                  seat.isSuspended || liveViolations > 0
-                    ? 'border-[#f3c2c8] bg-[#fff4f5]'
-                    : seat.isCheckedIn
-                      ? 'border-[#b7e4cf] bg-[#effaf6]'
-                      : 'border-[#CBD8E6] bg-[#F8FBFD]',
+                  'inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-[13px] whitespace-nowrap transition duration-180 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] motion-reduce:transition-none',
+                  active
+                    ? 'bg-[linear-gradient(180deg,#235BA3_0%,#1C4D8D_100%)] font-semibold text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_2px_8px_rgba(28,77,141,0.28)]'
+                    : 'font-medium text-[#223E66] hover:bg-white/65 hover:text-[#0F2854]',
                 )}
               >
-                <div>
-                  <div className="flex items-center justify-between gap-1">
-                    <strong className="text-base text-[#0F2854]">
+                {filterLabel}
+              </button>
+            )
+          })}
+        </div>
+        <div className="flex flex-wrap items-center gap-4 text-xs text-[#526D8F]">
+          <span className="inline-flex items-center gap-1.5">
+            <span className="size-2 rounded-full bg-[#149674]" aria-hidden="true" />
+            Đang thi
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="size-2 rounded-full bg-[#1C4D8D]" aria-hidden="true" />
+            Đã nộp
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="size-2 rounded-full bg-[#B8344B]" aria-hidden="true" />
+            Cảnh báo / Đình chỉ
+          </span>
+        </div>
+      </div>
+
+      <section className="grid items-start gap-4 xl:grid-cols-[1.68fr_1fr]">
+        <div className={eoUi.card}>
+          <div className={cn(eoUi.cardHeader, 'flex items-center justify-between gap-2')}>
+            <div>
+              <h2 className={eoUi.cardTitle}>Sơ đồ ghế ({attendance?.totalSeats ?? 24} chỗ)</h2>
+              <p className={eoUi.cardHint}>
+                Chọn một ghế để xem ảnh đối chiếu, hỗ trợ thiết bị BYOD hoặc xử lý kỷ luật.
+              </p>
+            </div>
+            <span className={eoUi.pillNeutral}>{filteredSeats.length} ghế</span>
+          </div>
+          <div className="grid gap-2.5 bg-[#F3F8FD] p-4 sm:grid-cols-2 md:grid-cols-4 lg:grid-cols-6">
+            {filteredSeats.map((seat) => {
+              const liveViolations = Math.max(
+                seat.violationCount ?? 0,
+                seat.ticketId ? (liveViolationCountByTicket.get(seat.ticketId) ?? 0) : 0,
+              )
+              const statusUpper = (seat.status || 'SCHEDULED').toUpperCase()
+              const ticketStatusMeta = getTicketStatusMeta(seat.status)
+              const isFlagged = seat.isSuspended || liveViolations > 0 || statusUpper === 'LOCKED'
+              const isSelected = selectedSeat?.seatNumber === seat.seatNumber
+              const isAbsent = !seat.isOccupied || statusUpper === 'SCHEDULED'
+              const dotClass = isFlagged
+                ? 'bg-[#B8344B]'
+                : statusUpper === 'IN_PROGRESS'
+                  ? 'bg-[#149674]'
+                  : statusUpper === 'SUBMITTED' || statusUpper === 'AI_GRADED' || statusUpper === 'AUDITED' || statusUpper === 'PUBLISHED'
+                    ? 'bg-[#1C4D8D]'
+                    : 'bg-[#94A3B8]'
+
+              return (
+                <button
+                  key={seat.seatNumber}
+                  type="button"
+                  aria-pressed={isSelected}
+                  onClick={() => {
+                    setSelectedSeatNumber(seat.seatNumber)
+                    setInspectorMode('seat')
+                  }}
+                  className={cn(
+                    'flex min-w-0 flex-col justify-between gap-1 rounded-xl border p-2.5 text-left transition duration-160 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] motion-reduce:transform-none',
+                    isFlagged
+                      ? 'border-rose-500/38 bg-[linear-gradient(180deg,#FFF7F8_0%,#FDECEF_100%)]'
+                      : isAbsent
+                        ? 'border-dashed border-[#4988C4]/32 bg-[#F7FAFD] opacity-85'
+                        : 'border-[#4988C4]/25 bg-white shadow-[0_1px_2px_rgba(15,40,84,0.04)] hover:-translate-y-0.5 hover:border-[#1C4D8D]/48 hover:shadow-[0_4px_10px_-2px_rgba(28,77,141,0.12)]',
+                    isSelected &&
+                      (isFlagged
+                        ? 'border-[#1C4D8D] bg-[#FDECEF] ring-3 ring-[#1C4D8D]/16 shadow-[0_4px_12px_-2px_rgba(184,52,75,0.18)]'
+                        : 'border-[#1C4D8D] bg-[#EFF6FE] ring-3 ring-[#1C4D8D]/16 shadow-[0_4px_12px_-2px_rgba(28,77,141,0.18)]'),
+                  )}
+                >
+                  <div className="flex w-full items-center justify-between gap-1">
+                    <span className="text-xs font-semibold text-[#0F2854] tabular-nums">
                       #{String(seat.seatNumber).padStart(2, '0')}
-                    </strong>
-                    <div className="flex items-center gap-1">
-                      {liveViolations > 0 ? (
-                        <span className="rounded-full bg-[#fdecec] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#a43d4b]">
-                          VP: {liveViolations}
+                    </span>
+                    {liveViolations > 0 ? (
+                      <span className="rounded-full bg-[#B8344B] px-1.5 py-0.5 font-mono text-[10px] leading-none font-semibold text-white">
+                        VP:{liveViolations}
+                      </span>
+                    ) : (
+                      <span className={cn('size-2 rounded-full', dotClass)} aria-hidden="true" />
+                    )}
+                  </div>
+                  <p className="truncate font-mono text-[11.5px] font-medium text-[#0F2854]">
+                    {seat.studentCode || seat.studentId || 'Trống'}
+                  </p>
+                  <p className="truncate text-[11px] text-[#526D8F]">{seat.fullName || '—'}</p>
+                  <div className="mt-1 flex w-full min-w-0 items-center justify-between gap-1.5 border-t border-[#4988C4]/14 pt-1.5 text-[10.5px]">
+                    <span
+                      title={ticketStatusMeta.label}
+                      className={cn(
+                        'min-w-0 truncate',
+                        isFlagged ? 'font-semibold text-[#B8344B]' : 'text-[#526D8F]',
+                      )}
+                    >
+                      {ticketStatusMeta.label}
+                    </span>
+                    <span className="inline-flex shrink-0 items-center gap-1.5 text-[#526D8F]">
+                      {seat.isOccupied ? (
+                        <span
+                          title={
+                            seat.hasCheckInPhoto
+                              ? 'Đã chụp ảnh đối chiếu'
+                              : 'Chưa có ảnh đối chiếu'
+                          }
+                          aria-label={
+                            seat.hasCheckInPhoto
+                              ? 'Đã chụp ảnh đối chiếu'
+                              : 'Chưa có ảnh đối chiếu'
+                          }
+                          className={cn(
+                            'inline-flex items-center gap-0.5 text-[10px] font-medium',
+                            seat.hasCheckInPhoto ? 'text-[#126E57]' : 'text-[#7290B0]',
+                          )}
+                        >
+                          <Camera className="size-3 shrink-0" aria-hidden="true" />
+                          <span className="sr-only">
+                            {seat.hasCheckInPhoto ? 'Đã chụp ảnh' : 'Chưa có ảnh'}
+                          </span>
                         </span>
                       ) : null}
-                      <span className="text-[11px] font-bold text-[#1E3A5F]">
-                        {ticketStatusMeta.label}
-                      </span>
-                    </div>
-                  </div>
-                  <p className="mt-2 truncate text-xs font-semibold text-[#0F2854]">
-                    {seat.studentCode || seat.studentId || 'Chưa cấp vé'}
-                  </p>
-                  <p className="mt-0.5 truncate text-xs font-medium text-[#1E3A5F]">
-                    {seat.fullName || '—'}
-                  </p>
-                  <p
-                    className="mt-1 truncate text-[11px] font-semibold text-[#1C4D8D]"
-                    title={seat.examCode ?? undefined}
-                  >
-                    Mã đề: {seat.examCode || '—'}
-                  </p>
-                  <p
-                    className="mt-1 flex items-center gap-1 truncate font-mono text-[11px] font-medium text-[#1E3A5F]"
-                    title={seat.deviceId ?? undefined}
-                  >
-                    <Laptop className="size-3 shrink-0" />
-                    {formatDeviceShort(seat.deviceId)}
-                  </p>
-                  {seat.isOccupied && seat.ticketId ? (
-                    <div className="mt-1.5">
                       <span
-                        className={cn(
-                          'inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold',
-                          seat.hasCheckInPhoto
-                            ? 'border border-[#a9dfc7] bg-[#eaf8f1] text-[#14765e]'
-                            : 'border border-[#CBD8E6] bg-white text-[#536B87]',
-                        )}
+                        title={seat.deviceId ? 'Thiết bị BYOD đã gắn' : 'Chưa gắn thiết bị'}
+                        className="inline-flex items-center"
                       >
-                        <Camera className="size-2.5 shrink-0" aria-hidden="true" />
-                        {seat.hasCheckInPhoto ? 'Đã chụp ảnh' : 'Chưa có ảnh'}
+                        <Laptop
+                          className={cn(
+                            'size-3',
+                            seat.deviceId ? 'text-[#1C4D8D]' : 'text-[#CBD8E6]',
+                          )}
+                          aria-hidden="true"
+                        />
+                        <span className="sr-only">
+                          {seat.deviceId ? 'Đã gắn thiết bị' : 'Chưa gắn thiết bị'}
+                        </span>
                       </span>
-                    </div>
-                  ) : null}
-                  {seat.isSuspended && formattedSuspensionReason ? (
-                    <p
-                      className="mt-1.5 line-clamp-2 rounded-lg bg-[#fdecec] px-2 py-1 text-[11px] font-medium text-[#a43d4b]"
-                      title={formattedSuspensionReason}
-                    >
-                      {formattedSuspensionReason}
-                    </p>
-                  ) : null}
-                </div>
+                    </span>
+                  </div>
+                </button>
+              )
+            })}
+            {loading && filteredSeats.length === 0 ? (
+              <div className="col-span-full flex items-center justify-center gap-2 py-8 text-sm font-medium text-[#526D8F]">
+                <LoaderCircle className="size-4 animate-spin text-[#1C4D8D]" aria-hidden="true" />
+                Đang tải sơ đồ ghế phòng thi…
+              </div>
+            ) : !loading && filteredSeats.length === 0 ? (
+              <div className="col-span-full">
+                <EmptyState
+                  compact
+                  icon={ScanSearch}
+                  title={seats.length === 0 ? 'Chưa có dữ liệu ghế' : 'Không có ghế phù hợp bộ lọc'}
+                  description={
+                    seats.length === 0
+                      ? 'Ca thi chưa có dữ liệu điểm danh.'
+                      : 'Thử chuyển về bộ lọc "Tất cả" để xem toàn bộ sơ đồ ghế.'
+                  }
+                />
+              </div>
+            ) : null}
+          </div>
+        </div>
 
-                {canViewCheckInPhoto ||
-                canUnlock ||
-                canIssueEmergencyExit ||
-                canSuspend ||
-                canUnsuspendSeat ? (
-                  <div className="mt-2.5 flex flex-col gap-1.5">
+        <aside aria-label="Chi tiết ghế đang chọn" className={eoUi.card}>
+          <div className={cn(eoUi.cardHeader, 'flex items-center justify-between gap-2 px-4 py-3')}>
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
+              <h3 className="truncate text-sm font-semibold text-[#0F2854]">
+                {inspectorMode === 'alerts'
+                  ? 'Cảnh báo toàn phòng'
+                  : selectedSeat
+                    ? `Ghế #${String(selectedSeat.seatNumber).padStart(2, '0')} · ${selectedSeat.studentCode || selectedSeat.studentId || 'Chưa cấp vé'}`
+                    : 'Chi tiết ghế'}
+              </h3>
+              {inspectorMode === 'seat' && selectedSeat ? (
+                <span className={getTicketStatusMeta(selectedSeat.status).chipClass}>
+                  {getTicketStatusMeta(selectedSeat.status).label}
+                </span>
+              ) : inspectorMode === 'alerts' ? (
+                <span className={mergedLogs.length > 0 ? eoUi.pillDanger : eoUi.pillNeutral}>
+                  {mergedLogs.length} sự kiện
+                </span>
+              ) : null}
+            </div>
+            <button
+              type="button"
+              onClick={() => setInspectorMode((mode) => (mode === 'seat' ? 'alerts' : 'seat'))}
+              className={cn(eoUi.btnOutline, 'h-8 shrink-0 px-2.5 text-xs')}
+            >
+              {inspectorMode === 'seat'
+                ? `Cảnh báo phòng (${mergedLogs.length})`
+                : 'Về chi tiết ghế'}
+            </button>
+          </div>
+
+          {inspectorMode === 'alerts' ? (
+            <div className="divide-y divide-[#4988C4]/14 p-1">
+              {mergedLogs.length === 0 ? (
+                <div className="p-5">
+                  <EmptyState
+                    compact
+                    icon={ShieldAlert}
+                    title="Chưa có cảnh báo"
+                    description="Phòng thi chưa ghi nhận vi phạm nào."
+                  />
+                </div>
+              ) : (
+                mergedLogs.slice(0, 8).map((log) => (
+                  <div
+                    key={log.clientEventId || log.id}
+                    className="flex items-center justify-between gap-2 px-3.5 py-2.5"
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate text-xs font-semibold text-[#0F2854]">
+                        {log.studentCode} · {formatAntiCheatEventLabel(log.eventType)}
+                      </p>
+                      <p className="mt-0.5 text-[11px] text-[#526D8F] tabular-nums">
+                        Lần {log.violationCount} · {new Date(log.occurredAt).toLocaleTimeString('vi-VN')}
+                      </p>
+                    </div>
+                    <span
+                      className={
+                        log.severity.toUpperCase() === 'HIGH' || log.severity.toUpperCase() === 'CRITICAL'
+                          ? eoUi.pillDanger
+                          : eoUi.pillWarning
+                      }
+                    >
+                      {formatSeverityLabel(log.severity)}
+                    </span>
+                  </div>
+                ))
+              )}
+            </div>
+          ) : selectedSeat ? (
+            (() => {
+              const liveViolations = Math.max(
+                selectedSeat.violationCount ?? 0,
+                selectedSeat.ticketId
+                  ? (liveViolationCountByTicket.get(selectedSeat.ticketId) ?? 0)
+                  : 0,
+              )
+              const statusUpper = (selectedSeat.status || 'SCHEDULED').toUpperCase()
+              const isShiftActive = normalizedShiftStatus === 'in_progress'
+              const seatHardLocked = isSeatHardLocked(selectedSeat)
+              const canUnlock = Boolean(
+                isShiftActive &&
+                  selectedSeat.ticketId &&
+                  selectedSeat.deviceId &&
+                  !selectedSeat.isSuspended &&
+                  !seatHardLocked &&
+                  !NON_UNLOCKABLE_TICKET_STATUSES.has(statusUpper),
+              )
+              const canSuspend = Boolean(
+                (isShiftActive ||
+                  (normalizedShiftStatus === 'completed' && statusUpper === 'LOCKED')) &&
+                  !overview?.isGradesPublished &&
+                  canSuspendTickets &&
+                  selectedSeat.ticketId &&
+                  !selectedSeat.isSuspended &&
+                  !seatHardLocked &&
+                  !NON_SUSPENDABLE_TICKET_STATUSES.has(statusUpper),
+              )
+              const canIssueEmergencyExit = Boolean(
+                isShiftActive &&
+                  selectedSeat.ticketId &&
+                  selectedSeat.deviceId &&
+                  !seatHardLocked &&
+                  !NON_UNLOCKABLE_TICKET_STATUSES.has(statusUpper),
+              )
+              const canUnsuspendSeat = Boolean(
+                canUnsuspendTickets &&
+                  selectedSeat.ticketId &&
+                  selectedSeat.isSuspended &&
+                  !seatHardLocked &&
+                  !overview?.isGradesPublished,
+              )
+              const canViewCheckInPhoto = Boolean(
+                selectedSeat.ticketId && selectedSeat.hasCheckInPhoto,
+              )
+              const formattedSuspensionReason = formatSuspensionReason(selectedSeat.suspensionReason)
+
+              return (
+                <div className="space-y-4 p-4">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex min-w-0 items-center gap-3">
+                      <div className="flex size-11 shrink-0 items-center justify-center rounded-xl border border-[#4988C4]/25 bg-[#F5F9FE] text-[#526D8F]">
+                        <Camera
+                          className={cn(
+                            'size-5',
+                            selectedSeat.hasCheckInPhoto ? 'text-[#126E57]' : 'text-[#94A3B8]',
+                          )}
+                          aria-hidden="true"
+                        />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <p className="truncate text-sm font-semibold text-[#0F2854]">
+                            {selectedSeat.fullName || 'Chưa gán thí sinh'}
+                          </p>
+                          <span
+                            className={
+                              selectedSeat.hasCheckInPhoto ? eoUi.pillSuccess : eoUi.pillNeutral
+                            }
+                          >
+                            {selectedSeat.hasCheckInPhoto ? 'Đã xác thực ảnh' : 'Chưa chụp ảnh đối chiếu'}
+                          </span>
+                        </div>
+                        <p className="mt-0.5 truncate text-xs text-[#526D8F]">
+                          Mã đề:{' '}
+                          <span className="font-mono font-medium text-[#0F2854]">
+                            {selectedSeat.examCode || '—'}
+                          </span>
+                        </p>
+                        <p
+                          className="mt-0.5 flex items-center gap-1 truncate font-mono text-[11px] text-[#526D8F]"
+                          title={selectedSeat.deviceId ?? undefined}
+                        >
+                          <Laptop className="size-3 shrink-0 text-[#1C4D8D]" />
+                          {formatDeviceShort(selectedSeat.deviceId)}
+                        </p>
+                      </div>
+                    </div>
                     {canViewCheckInPhoto ? (
                       <button
                         type="button"
                         onClick={() =>
                           setPhotoTarget({
-                            ticketId: seat.ticketId!,
-                            studentCode: seat.studentCode || seat.studentId,
-                            fullName: seat.fullName,
-                            seatNumber: seat.seatNumber,
-                            capturedAtUtc: seat.checkInPhotoCapturedAtUtc ?? null,
+                            ticketId: selectedSeat.ticketId!,
+                            studentCode: selectedSeat.studentCode || selectedSeat.studentId,
+                            fullName: selectedSeat.fullName,
+                            seatNumber: selectedSeat.seatNumber,
+                            capturedAtUtc: selectedSeat.checkInPhotoCapturedAtUtc ?? null,
                           })
                         }
-                        className="inline-flex w-full items-center justify-center gap-1 rounded-lg border border-[#a9dfc7] bg-white px-2 py-1 text-[11px] font-bold text-[#14765e] transition hover:border-[#14765e] hover:bg-[#eaf8f1]"
+                        className={cn(eoUi.btnOutline, 'h-8 shrink-0 px-2.5 text-xs')}
                       >
-                        <Camera className="size-3" /> Xem ảnh
-                      </button>
-                    ) : null}
-                    {canUnlock ? (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setUnlockTarget({
-                            ticketId: seat.ticketId!,
-                            studentCode: seat.studentCode || seat.studentId || 'Thí sinh',
-                            fullName: seat.fullName,
-                            seatNumber: seat.seatNumber,
-                            deviceId: seat.deviceId,
-                            deviceUnlockCount: seat.deviceUnlockCount,
-                          })
-                        }
-                        className="inline-flex w-full items-center justify-center gap-1 rounded-lg border border-[#7290B0] bg-white px-2 py-1 text-[11px] font-bold text-[#1C4D8D] transition hover:border-[#1C4D8D] hover:bg-[#e9f4fc]"
-                      >
-                        <KeyRound className="size-3" /> Mở khóa máy
-                      </button>
-                    ) : null}
-                    {canIssueEmergencyExit ? (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setEmergencyExitTarget({
-                            ticketId: seat.ticketId!,
-                            studentCode: seat.studentCode || seat.studentId || 'Thí sinh',
-                            fullName: seat.fullName,
-                            seatNumber: seat.seatNumber,
-                            deviceId: seat.deviceId,
-                          })
-                        }
-                        className="inline-flex w-full items-center justify-center gap-1 rounded-lg border border-[#d69e2e] bg-white px-2 py-1 text-[11px] font-bold text-[#946200] transition hover:border-[#b7791f] hover:bg-[#fff8e7]"
-                      >
-                        <LogOut className="size-3" /> Cấp mã thoát khẩn cấp
-                      </button>
-                    ) : null}
-                    {canSuspend ? (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setSuspendTarget({
-                            ticketId: seat.ticketId!,
-                            studentCode: seat.studentCode || seat.studentId || 'Thí sinh',
-                            fullName: seat.fullName,
-                            seatNumber: seat.seatNumber,
-                            violationCount: liveViolations,
-                          })
-                        }
-                        className="inline-flex w-full items-center justify-center gap-1 rounded-lg border border-rose-600 bg-white px-2 py-1 text-[11px] font-bold text-[#9f1239] transition hover:border-rose-700 hover:bg-[#fdecec]"
-                      >
-                        <Ban className="size-3" /> Đình chỉ thi
-                      </button>
-                    ) : null}
-                    {canUnsuspendSeat ? (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setUnsuspendTarget({
-                            ticketId: seat.ticketId!,
-                            studentCode: seat.studentCode || seat.studentId || 'Thí sinh',
-                            fullName: seat.fullName,
-                            seatNumber: seat.seatNumber,
-                            suspensionReason: seat.suspensionReason,
-                            canReopenForExam: isShiftActive,
-                          })
-                        }
-                        className="inline-flex w-full items-center justify-center gap-1 rounded-lg border border-[#1C4D8D] bg-white px-2 py-1 text-[11px] font-bold text-[#1C4D8D] transition hover:bg-[#e9f4fc]"
-                      >
-                        <RotateCcw className="size-3" /> Gỡ đình chỉ
+                        <Camera className="size-3.5" /> Xem ảnh
                       </button>
                     ) : null}
                   </div>
-                ) : null}
-              </article>
-            )
-          })}
-          {loading && filteredSeats.length === 0 ? (
-            <div className="col-span-full flex items-center justify-center gap-2 py-8 text-sm font-semibold text-[#1E3A5F]">
-              <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />
-              Đang tải sơ đồ ghế phòng thi…
-            </div>
-          ) : !loading && filteredSeats.length === 0 ? (
-            <div className="col-span-full">
+
+                  {selectedSeat.isSuspended && formattedSuspensionReason ? (
+                    <div className="rounded-xl border border-rose-500/30 bg-[#FDF0F2] px-3 py-2.5 text-xs font-medium text-[#B8344B]">
+                      {formattedSuspensionReason}
+                    </div>
+                  ) : null}
+
+                  <div className="rounded-xl border border-[#4988C4]/22 bg-[#F7FAFE] p-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-[#0F2854]">
+                        Cảnh báo của ghế này
+                      </span>
+                      <span className={liveViolations > 0 ? eoUi.pillDanger : eoUi.pillNeutral}>
+                        VP: {liveViolations}
+                      </span>
+                    </div>
+                    {selectedSeatLogs.length > 0 ? (
+                      <ul className="mt-2 space-y-1.5">
+                        {selectedSeatLogs.map((log) => (
+                          <li
+                            key={log.clientEventId || log.id}
+                            className="flex items-center justify-between gap-2 text-xs"
+                          >
+                            <span className="truncate text-[#223E66]">
+                              <span className="font-mono font-semibold text-[#B8344B]">
+                                {new Date(log.occurredAt).toLocaleTimeString('vi-VN', {
+                                  hour: '2-digit',
+                                  minute: '2-digit',
+                                })}
+                              </span>{' '}
+                              · {formatAntiCheatEventLabel(log.eventType)}
+                            </span>
+                            <span className="shrink-0 text-[11px] font-medium text-[#526D8F]">
+                              {formatSeverityLabel(log.severity)}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    ) : (
+                      <p className="mt-1.5 text-xs text-[#526D8F]">
+                        Chưa ghi nhận cảnh báo vi phạm trên ghế này.
+                      </p>
+                    )}
+                  </div>
+
+                  {canUnlock || canIssueEmergencyExit ? (
+                    <div className="space-y-2">
+                      <p className="text-xs font-medium text-[#526D8F]">Hỗ trợ thiết bị BYOD</p>
+                      {canUnlock ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setUnlockTarget({
+                              ticketId: selectedSeat.ticketId!,
+                              studentCode:
+                                selectedSeat.studentCode || selectedSeat.studentId || 'Thí sinh',
+                              fullName: selectedSeat.fullName,
+                              seatNumber: selectedSeat.seatNumber,
+                              deviceId: selectedSeat.deviceId,
+                              deviceUnlockCount: selectedSeat.deviceUnlockCount,
+                            })
+                          }
+                          className={cn(eoUi.btnOutline, 'w-full justify-start text-xs')}
+                        >
+                          <KeyRound className="size-3.5 text-[#1C4D8D]" /> Mở khóa máy
+                        </button>
+                      ) : null}
+                      {canIssueEmergencyExit ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setEmergencyExitTarget({
+                              ticketId: selectedSeat.ticketId!,
+                              studentCode:
+                                selectedSeat.studentCode || selectedSeat.studentId || 'Thí sinh',
+                              fullName: selectedSeat.fullName,
+                              seatNumber: selectedSeat.seatNumber,
+                              deviceId: selectedSeat.deviceId,
+                            })
+                          }
+                          className={cn(eoUi.btnOutline, 'w-full justify-start text-xs')}
+                        >
+                          <LogOut className="size-3.5 text-[#8A5307]" /> Cấp mã thoát khẩn cấp
+                        </button>
+                      ) : null}
+                    </div>
+                  ) : null}
+
+                  {canSuspend || canUnsuspendSeat ? (
+                    <div className="space-y-2 border-t border-[#4988C4]/16 pt-3">
+                      <p className="text-xs font-medium text-[#B8344B]">Kỷ luật phòng thi</p>
+                      {canSuspend ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setSuspendTarget({
+                              ticketId: selectedSeat.ticketId!,
+                              studentCode:
+                                selectedSeat.studentCode || selectedSeat.studentId || 'Thí sinh',
+                              fullName: selectedSeat.fullName,
+                              seatNumber: selectedSeat.seatNumber,
+                              violationCount: liveViolations,
+                            })
+                          }
+                          className={cn(eoUi.btnDangerSoft, 'w-full text-xs')}
+                        >
+                          <Ban className="size-3.5" /> Đình chỉ thi
+                        </button>
+                      ) : null}
+                      {canUnsuspendSeat ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setUnsuspendTarget({
+                              ticketId: selectedSeat.ticketId!,
+                              studentCode:
+                                selectedSeat.studentCode || selectedSeat.studentId || 'Thí sinh',
+                              fullName: selectedSeat.fullName,
+                              seatNumber: selectedSeat.seatNumber,
+                              suspensionReason: selectedSeat.suspensionReason,
+                              canReopenForExam: isShiftActive,
+                            })
+                          }
+                          className={cn(eoUi.btnOutline, 'w-full text-xs')}
+                        >
+                          <RotateCcw className="size-3.5" /> Gỡ đình chỉ
+                        </button>
+                      ) : null}
+                    </div>
+                  ) : null}
+                </div>
+              )
+            })()
+          ) : (
+            <div className="p-5">
               <EmptyState
                 compact
                 icon={ScanSearch}
-                title={seats.length === 0 ? 'Chưa có dữ liệu ghế' : 'Không có ghế phù hợp bộ lọc'}
-                description={
-                  seats.length === 0
-                    ? 'Ca thi chưa có dữ liệu điểm danh.'
-                    : 'Thử chuyển về bộ lọc "Tất cả" để xem toàn bộ sơ đồ ghế.'
-                }
+                title="Chưa chọn ghế"
+                description="Chọn một ghế trên sơ đồ bên trái để xem chi tiết."
               />
             </div>
-          ) : null}
-        </div>
+          )}
+        </aside>
       </section>
 
-      <section className={ds.section}>
-        <SectionHeader
-          icon={ShieldAlert}
-          title="Nhật ký cảnh báo quy chế"
-          badge={mergedLogs.length}
-          hint="Tự động cập nhật trực tiếp mọi cảnh báo vi phạm phát sinh trong ca thi."
-        />
+      <section className={eoUi.card}>
+        <div className={cn(eoUi.cardHeader, 'flex items-center justify-between gap-2')}>
+          <div>
+            <h2 className={eoUi.cardTitle}>Nhật ký cảnh báo quy chế</h2>
+            <p className={eoUi.cardHint}>
+              Tự động cập nhật trực tiếp mọi cảnh báo vi phạm phát sinh trong ca thi.
+            </p>
+          </div>
+          <span className={mergedLogs.length > 0 ? eoUi.pillDanger : eoUi.pillNeutral}>
+            {mergedLogs.length} sự kiện
+          </span>
+        </div>
         <div className="overflow-x-auto">
           <table className="w-full min-w-[760px] text-left text-sm">
-            <thead className="bg-[#F4FBFD] text-xs font-bold text-[#1E3A5F] uppercase">
+            <thead className={eoUi.tableHead}>
               <tr>
                 <th className="px-5 py-3">Sinh viên</th>
                 <th className="px-5 py-3">Sự kiện</th>
@@ -902,36 +1194,36 @@ export function ExaminationOfficerShiftMonitorPage() {
                 <th className="px-5 py-3">Thời điểm</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-[#CBD8E6]">
+            <tbody className={eoUi.tableBody}>
               {mergedLogs.map((log) => {
                 const severityUpper = log.severity.toUpperCase()
                 const isSevere = severityUpper === 'HIGH' || severityUpper === 'CRITICAL'
                 return (
                   <tr
                     key={log.clientEventId || log.id}
-                    className={isSevere ? 'bg-[#fff8f8]' : undefined}
+                    className={cn(eoUi.tableRow, isSevere && 'bg-[#FFF5F6]')}
                   >
                     <td className="px-5 py-3 font-semibold text-[#0F2854]">
                       {log.studentCode} · {log.studentName}
                     </td>
-                    <td className="px-5 py-3 text-xs font-semibold text-[#1E3A5F]">
+                    <td className="px-5 py-3 text-xs font-medium text-[#314C70]">
                       {formatAntiCheatEventLabel(log.eventType)}
                     </td>
                     <td className="px-5 py-3">
-                      <span className={isSevere ? ds.dangerChip : ds.infoChip}>
+                      <span className={isSevere ? eoUi.pillDanger : eoUi.pillBrand}>
                         {formatSeverityLabel(log.severity)}
                       </span>
                     </td>
-                    <td className="px-5 py-3 font-mono text-xs font-bold text-[#0F2854]">
+                    <td className="px-5 py-3 font-mono text-xs font-semibold text-[#0F2854] tabular-nums">
                       {log.violationCount}
                     </td>
                     <td
-                      className="max-w-[320px] truncate px-5 py-3 font-medium text-[#1E3A5F]"
+                      className="max-w-[320px] truncate px-5 py-3 text-xs text-[#314C70]"
                       title={log.details ?? ''}
                     >
                       {log.details || '—'}
                     </td>
-                    <td className="px-5 py-3 whitespace-nowrap font-medium text-[#1E3A5F]">
+                    <td className="px-5 py-3 whitespace-nowrap text-xs text-[#526D8F] tabular-nums">
                       {new Date(log.occurredAt).toLocaleString('vi-VN')}
                     </td>
                   </tr>
@@ -941,8 +1233,8 @@ export function ExaminationOfficerShiftMonitorPage() {
           </table>
         </div>
         {loading && mergedLogs.length === 0 ? (
-          <div className="flex items-center justify-center gap-2 p-6 text-sm font-semibold text-[#1E3A5F]">
-            <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />
+          <div className="flex items-center justify-center gap-2 p-6 text-sm font-medium text-[#314C70]">
+            <LoaderCircle className="size-4 animate-spin text-[#1C4D8D]" aria-hidden="true" />
             Đang tải nhật ký cảnh báo quy chế…
           </div>
         ) : !loading && mergedLogs.length === 0 ? (
@@ -957,16 +1249,17 @@ export function ExaminationOfficerShiftMonitorPage() {
         ) : null}
       </section>
 
-      <section className={ds.section}>
-        <SectionHeader
-          icon={FileBarChart2}
-          title="Kết quả chấm & hậu kiểm"
-          badge={evidence.length}
-          hint="Chế độ chỉ đọc dành cho Cán bộ Khảo thí."
-        />
+      <section className={eoUi.card}>
+        <div className={cn(eoUi.cardHeader, 'flex items-center justify-between gap-2')}>
+          <div>
+            <h2 className={eoUi.cardTitle}>Kết quả chấm &amp; hậu kiểm</h2>
+            <p className={eoUi.cardHint}>Chế độ chỉ đọc dành cho Cán bộ Khảo thí.</p>
+          </div>
+          <span className={eoUi.pillNeutral}>{evidence.length} bài</span>
+        </div>
         <div className="overflow-x-auto">
           <table className="w-full min-w-[760px] text-left text-sm">
-            <thead className="bg-[#F4FBFD] text-xs font-bold text-[#1E3A5F] uppercase">
+            <thead className={eoUi.tableHead}>
               <tr>
                 <th className="px-5 py-3">Sinh viên</th>
                 <th className="px-5 py-3">Ghế</th>
@@ -975,26 +1268,28 @@ export function ExaminationOfficerShiftMonitorPage() {
                 <th className="px-5 py-3">Trạng thái</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-[#CBD8E6]">
+            <tbody className={eoUi.tableBody}>
               {evidence.map((item) => {
                 const displayedAiScore = item.ticketTotalAiScore ?? item.aiScore
                 return (
-                  <tr key={`${item.ticketId}-${item.questionId ?? 'summary'}`}>
+                  <tr key={`${item.ticketId}-${item.questionId ?? 'summary'}`} className={eoUi.tableRow}>
                     <td className="px-5 py-3 font-semibold text-[#0F2854]">
                       {item.studentCode} · {item.fullName}
                     </td>
-                    <td className="px-5 py-3 font-medium text-[#1E3A5F]">#{item.seatNumber}</td>
-                    <td className="px-5 py-3 font-mono font-medium text-[#1E3A5F] tabular-nums">
+                    <td className="px-5 py-3 font-medium text-[#314C70] tabular-nums">
+                      #{item.seatNumber}
+                    </td>
+                    <td className="px-5 py-3 font-mono font-medium text-[#314C70] tabular-nums">
                       {formatScoreDisplay(displayedAiScore)}
                     </td>
-                    <td className="px-5 py-3 font-mono font-medium text-[#1E3A5F] tabular-nums">
+                    <td className="px-5 py-3 font-mono font-medium text-[#314C70] tabular-nums">
                       {formatConfidencePercent(item.confidenceScore)}
                     </td>
                     <td className="px-5 py-3">
                       {item.isSuspicious ? (
-                        <span className={ds.dangerChip}>Nghi ngờ</span>
+                        <span className={eoUi.pillDanger}>Nghi ngờ</span>
                       ) : (
-                        <span className={ds.successChip}>Bình thường</span>
+                        <span className={eoUi.pillSuccess}>Bình thường</span>
                       )}
                     </td>
                   </tr>
@@ -1004,8 +1299,8 @@ export function ExaminationOfficerShiftMonitorPage() {
           </table>
         </div>
         {loading && evidence.length === 0 ? (
-          <div className="flex items-center justify-center gap-2 p-6 text-sm font-semibold text-[#1E3A5F]">
-            <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />
+          <div className="flex items-center justify-center gap-2 p-6 text-sm font-medium text-[#314C70]">
+            <LoaderCircle className="size-4 animate-spin text-[#1C4D8D]" aria-hidden="true" />
             Đang tải kết quả chấm &amp; hậu kiểm…
           </div>
         ) : !loading && evidence.length === 0 ? (

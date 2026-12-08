@@ -1027,4 +1027,159 @@ describe('AppealManagementPage (Unified 5-step MF-04 Appeals)', () => {
       globalThis.fetch = originalFetch
     }
   })
+
+  it('filters appeals by course / exam session via FilterDropMenu and updates selected detail', async () => {
+    const appealPrn: Appeal = {
+      ...submittedAppeal,
+      id: 'appeal-prn-1',
+      sessionId: 'session-prn',
+      sessionTitle: 'PRN231 · FE',
+      studentCode: 'SE170301',
+      studentName: 'Nguyen PRN',
+    }
+    const appealSwp: Appeal = {
+      ...submittedAppeal,
+      id: 'appeal-swp-1',
+      sessionId: 'session-swp',
+      sessionTitle: 'SWP391 · FE',
+      studentCode: 'SE170302',
+      studentName: 'Tran SWP',
+    }
+    mocks.role = 'ExaminationOfficer'
+    mocks.userId = 'eo-1'
+    mocks.list.mockResolvedValue([appealPrn, appealSwp])
+
+    render(
+      <MemoryRouter initialEntries={['/examination-officer/appeals']}>
+        <Routes>
+          <Route path="/examination-officer/appeals" element={<AppealManagementPage />} />
+          <Route path="/examination-officer/appeals/:appealId" element={<AppealManagementPage />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    expect(await screen.findByText('SE170301')).toBeInTheDocument()
+    expect(screen.getByText('SE170302')).toBeInTheDocument()
+
+    // Chọn đơn A để cập nhật URL /:appealId, sau đó lọc sang môn SWP391
+    fireEvent.click(screen.getByRole('button', { name: /SE170301/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Lọc theo môn / kỳ thi' }))
+    fireEvent.click(await screen.findByRole('option', { name: /SWP391 · FE \(1\)/ }))
+
+    expect(screen.getByText('SE170302')).toBeInTheDocument()
+    expect(screen.queryByText('SE170301')).not.toBeInTheDocument()
+    expect(screen.getByText(/Chi tiết đơn #al-swp-1 · SE170302/)).toBeInTheDocument()
+
+    // Bấm Làm mới phải giữ nguyên bộ lọc môn SWP391 & đơn SE170302, không nhảy ngược về SE170301
+    const callsBeforeRefresh = mocks.list.mock.calls.length
+    fireEvent.click(screen.getByRole('button', { name: /Làm mới/i }))
+    await waitFor(() => expect(mocks.list.mock.calls.length).toBeGreaterThan(callsBeforeRefresh))
+    expect(screen.getByText('SE170302')).toBeInTheDocument()
+    expect(screen.queryByText('SE170301')).not.toBeInTheDocument()
+    expect(screen.getByText(/Chi tiết đơn #al-swp-1 · SE170302/)).toBeInTheDocument()
+  })
+
+  it('resets stale sessionFilter to ALL after refresh when previously selected session disappears from mergedList', async () => {
+    const appealPrn: Appeal = {
+      ...submittedAppeal,
+      id: 'appeal-stale-prn',
+      sessionId: 'session-prn',
+      sessionTitle: 'PRN231 · FE',
+      studentCode: 'SE170401',
+      studentName: 'Nguyen PRN',
+    }
+    const appealSwp: Appeal = {
+      ...submittedAppeal,
+      id: 'appeal-stale-swp',
+      sessionId: 'session-swp',
+      sessionTitle: 'SWP391 · FE',
+      studentCode: 'SE170402',
+      studentName: 'Tran SWP',
+    }
+    mocks.role = 'ExaminationOfficer'
+    mocks.userId = 'eo-1'
+    mocks.list
+      .mockResolvedValueOnce([appealPrn, appealSwp])
+      .mockResolvedValueOnce([appealSwp])
+
+    render(
+      <MemoryRouter initialEntries={['/examination-officer/appeals']}>
+        <Routes>
+          <Route path="/examination-officer/appeals" element={<AppealManagementPage />} />
+          <Route path="/examination-officer/appeals/:appealId" element={<AppealManagementPage />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    expect(await screen.findByText('SE170401')).toBeInTheDocument()
+    expect(screen.getByText('SE170402')).toBeInTheDocument()
+
+    // Select PRN231 · FE so only SE170401 is visible
+    fireEvent.click(screen.getByRole('button', { name: 'Lọc theo môn / kỳ thi' }))
+    fireEvent.click(await screen.findByRole('option', { name: /PRN231 · FE \(1\)/ }))
+    expect(screen.getByText('SE170401')).toBeInTheDocument()
+    expect(screen.queryByText('SE170402')).not.toBeInTheDocument()
+
+    // Refresh returns only SWP391 -> stale sessionFilter resets to ALL so SWP391 is shown instead of stuck empty
+    fireEvent.click(screen.getByRole('button', { name: /Làm mới/i }))
+    expect(await screen.findByText('SE170402')).toBeInTheDocument()
+    expect(screen.queryByText('SE170401')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Lọc theo môn / kỳ thi' })).toHaveTextContent(
+      'Tất cả môn / kỳ thi',
+    )
+  })
+
+  it('resets search, session, and status filters atomically when clicking Xóa bộ lọc in EmptyState', async () => {
+    const appealPrn: Appeal = {
+      ...submittedAppeal,
+      id: 'appeal-clear-prn',
+      sessionId: 'session-prn',
+      sessionTitle: 'PRN231 · FE',
+      studentCode: 'SE170501',
+      studentName: 'Nguyen Clear A',
+    }
+    const appealSwp: Appeal = {
+      ...submittedAppeal,
+      id: 'appeal-clear-swp',
+      sessionId: 'session-swp',
+      sessionTitle: 'SWP391 · FE',
+      studentCode: 'SE170502',
+      studentName: 'Tran Clear B',
+    }
+    mocks.role = 'ExaminationOfficer'
+    mocks.userId = 'eo-1'
+    mocks.list.mockResolvedValue([appealPrn, appealSwp])
+
+    render(
+      <MemoryRouter initialEntries={['/examination-officer/appeals']}>
+        <Routes>
+          <Route path="/examination-officer/appeals" element={<AppealManagementPage />} />
+          <Route path="/examination-officer/appeals/:appealId" element={<AppealManagementPage />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    expect(await screen.findByText('SE170501')).toBeInTheDocument()
+    expect(screen.getByText('SE170502')).toBeInTheDocument()
+
+    // Apply session, status, and search filters simultaneously to reach 0 matches
+    fireEvent.click(screen.getByRole('button', { name: 'Lọc theo môn / kỳ thi' }))
+    fireEvent.click(await screen.findByRole('option', { name: /PRN231 · FE \(1\)/ }))
+    const statusSelect = screen.getByLabelText('Lọc trạng thái đơn phúc khảo') as HTMLSelectElement
+    fireEvent.change(statusSelect, { target: { value: 'APPROVED' } })
+    const searchInput = screen.getByPlaceholderText(/Tìm MSSV/i) as HTMLInputElement
+    fireEvent.change(searchInput, { target: { value: 'KHONG_TON_TAI' } })
+
+    expect(await screen.findByText('Chưa có đơn phúc khảo')).toBeInTheDocument()
+    const clearButton = screen.getByRole('button', { name: 'Xóa bộ lọc' })
+    fireEvent.click(clearButton)
+
+    expect(searchInput.value).toBe('')
+    expect(statusSelect.value).toBe('')
+    expect(screen.getByRole('button', { name: 'Lọc theo môn / kỳ thi' })).toHaveTextContent(
+      'Tất cả môn / kỳ thi',
+    )
+    expect(await screen.findByText('SE170501')).toBeInTheDocument()
+    expect(screen.getByText('SE170502')).toBeInTheDocument()
+  })
 })

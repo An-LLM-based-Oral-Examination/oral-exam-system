@@ -255,4 +255,33 @@ describe('EO GradeSelector, MonitorSelector & DLQ UX upgrades', () => {
     fireEvent.click(screen.getByRole('tab', { name: /Tất cả/i }))
     await waitFor(() => expect(mockListDlq).toHaveBeenCalledWith(undefined))
   })
+
+  it('wraps SearchField with relative parent and applies rounded-xl eoUi.inputField in GradeSelector and MonitorSelector', async () => {
+    mockGetShifts.mockResolvedValue([makeShift({ id: 's-wrap-1', shiftName: 'Ca Kiểm Tra' })])
+
+    const { container: gradeContainer, unmount: unmountGrade } = render(
+      <MemoryRouter>
+        <ExaminationOfficerGradeSelectorPage />
+      </MemoryRouter>,
+    )
+
+    expect(await screen.findByText('Ca Kiểm Tra')).toBeInTheDocument()
+    const gradeSearch = gradeContainer.querySelector('input[type="search"]')
+    expect(gradeSearch).not.toBeNull()
+    expect(gradeSearch).toHaveClass('rounded-xl')
+    expect(gradeSearch?.parentElement).toHaveClass('relative')
+    unmountGrade()
+
+    const { container: monitorContainer } = render(
+      <MemoryRouter>
+        <ExaminationOfficerMonitorSelectorPage />
+      </MemoryRouter>,
+    )
+
+    expect(await screen.findByText('Ca Kiểm Tra')).toBeInTheDocument()
+    const monitorSearch = monitorContainer.querySelector('input[type="search"]')
+    expect(monitorSearch).not.toBeNull()
+    expect(monitorSearch).toHaveClass('rounded-xl')
+    expect(monitorSearch?.parentElement).toHaveClass('relative')
+  })
 })

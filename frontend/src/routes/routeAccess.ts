@@ -27,7 +27,11 @@ const PORTAL_PREFIXES: Record<string, UserRole[]> = {
   '/classes': ['Student'],
 }
 
-const DISABLED_ROLE_SUBROUTES = ['/lecturer/dlq', '/department-head/appeals'] as const
+const DISABLED_ROLE_SUBROUTES = [
+  '/lecturer/dlq',
+  '/department-head/appeals',
+  '/examination-officer/ai-calibration',
+] as const
 
 const LEGACY_PREFIXES: Record<string, UserRole[]> = {
   '/question-bank/create': ['Instructor'],

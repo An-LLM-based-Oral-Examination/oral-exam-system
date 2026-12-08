@@ -21,7 +21,6 @@ describe('role route matrix', () => {
     ['DepartmentHead', '/department-head/question-review'],
     ['DepartmentHead', '/department-head/ai-calibration'],
     ['ExaminationOfficer', '/examination-officer/exams/123'],
-    ['ExaminationOfficer', '/examination-officer/ai-calibration'],
     ['Admin', '/admin/dashboard'],
     ['Admin', '/admin/ai-calibration'],
     ['Admin', '/admin/users'],
@@ -89,6 +88,7 @@ describe('role route matrix', () => {
     ['DepartmentHead', '/examination-officer/ai-calibration'],
     ['ExaminationOfficer', '/department-head/ai-calibration'],
     ['ExaminationOfficer', '/admin/ai-calibration'],
+    ['ExaminationOfficer', '/examination-officer/ai-calibration'],
     ['Admin', '/department-head/ai-calibration'],
     ['Admin', '/examination-officer/ai-calibration'],
   ]
