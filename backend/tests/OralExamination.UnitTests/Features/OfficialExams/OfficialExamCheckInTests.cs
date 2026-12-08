@@ -362,6 +362,8 @@ public class OfficialExamCheckInTests
         result.Value.SeatNumber.Should().Be(1);
         result.Value.RoomLab.Should().Be("Lab 7.1");
         result.Value.SessionTitle.Should().Be("Kỳ thi mẫu");
+        result.Value.CourseCode.Should().Be("PRN231");
+        result.Value.CourseName.Should().Be("Building Cross-Platform Back-End Applications with .NET");
     }
 
     [Fact]

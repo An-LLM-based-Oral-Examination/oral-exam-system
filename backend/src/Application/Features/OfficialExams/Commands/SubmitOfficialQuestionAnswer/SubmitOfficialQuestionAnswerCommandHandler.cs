@@ -644,8 +644,11 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
                 {
                     // Idempotent replay cho bài viết đã nộp chính thức — kiểm tra TRƯỚC đồng hồ khóa 2 tầng (khớp nhánh Oral)
                     var existingText = existing.WrittenAnswerText ?? string.Empty;
-                    if ((request.WrittenAnswerText is null || string.Equals(existingText, request.WrittenAnswerText, StringComparison.Ordinal))
-                        && (!request.DraftVersion.HasValue || request.DraftVersion.Value == existing.DraftVersion))
+                    // Sau khi đã chốt, nội dung là khóa idempotency có ý nghĩa. Một client có thể mất
+                    // response thành công rồi tăng draftVersion cục bộ trước khi retry; nếu text vẫn
+                    // giống hệt thì trả lại submission cũ thay vì biến retry an toàn thành 409.
+                    if (request.WrittenAnswerText is null
+                        || string.Equals(existingText, request.WrittenAnswerText, StringComparison.Ordinal))
                     {
                         return Result<SubmitOfficialQuestionAnswerResponse>.Success(new SubmitOfficialQuestionAnswerResponse(
                             existing.Id,

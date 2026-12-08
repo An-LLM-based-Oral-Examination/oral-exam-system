@@ -1408,6 +1408,34 @@ public sealed class Mf04V4KioskClockAudioAndWritingTests
         lateHigherVersion.Error.Should().Be(OfficialExamErrors.SubmissionAlreadyExists);
     }
 
+    [Fact(DisplayName = "V4K-11B: Retry chốt Writing cùng nội dung trả submission cũ dù draftVersion cục bộ đã tăng")]
+    public async Task SubmitWriting_IdempotentReplay_AcceptsSameTextWithNewerLocalDraftVersion()
+    {
+        var fx = await SeedV4FixtureAsync(sec1StrictTimers: false, sec1AllowSlotCarryOver: false, sec2StrictTimers: false, sec2AllowSlotCarryOver: false);
+        await using var _ = fx.Db;
+
+        var clock = new MutableTimeProvider(new DateTimeOffset(fx.StartUtc.AddSeconds(10), TimeSpan.Zero));
+        var storage = new StubStorageService(clock);
+        var deviceId = "BYOD-V4-WRITE-RETRY-11B";
+        var checkIn = await new CheckInExamTicketCommandHandler(fx.Db, new CheckInExamTicketCommandValidator(), storage)
+            .Handle(new CheckInExamTicketCommand(fx.Student.Id, fx.Ticket.Id, "127.0.0.1", fx.StartUtc, deviceId, "4.1.0"), default);
+        var token = checkIn.Value.ActiveSessionToken!;
+        var handler = new SubmitOfficialQuestionAnswerCommandHandler(fx.Db, storage, clock);
+
+        var first = await handler.Handle(new SubmitOfficialQuestionAnswerCommand(
+            fx.Student.Id, fx.Ticket.Id, fx.Q2Writing.Id, 0, null,
+            null, null, null, null, null, 25, false, deviceId, token,
+            QuestionItemId: null, WrittenAnswerText: "Same final essay", DraftVersion: 1), default);
+        var replay = await handler.Handle(new SubmitOfficialQuestionAnswerCommand(
+            fx.Student.Id, fx.Ticket.Id, fx.Q2Writing.Id, 0, null,
+            null, null, null, null, null, 30, false, deviceId, token,
+            QuestionItemId: null, WrittenAnswerText: "Same final essay", DraftVersion: 2), default);
+
+        first.IsSuccess.Should().BeTrue(first.Error);
+        replay.IsSuccess.Should().BeTrue(replay.Error);
+        replay.Value.SubmissionId.Should().Be(first.Value.SubmissionId);
+    }
+
     [Fact(DisplayName = "V4K-12: TicketMediaPreCacheHelper Defense-in-Depth chặn ký key official-exams/, general/, khác môn và non-32-hex")]
     public async Task TicketMediaPreCacheHelper_RefusesToSignNonCourseScopedKeys()
     {

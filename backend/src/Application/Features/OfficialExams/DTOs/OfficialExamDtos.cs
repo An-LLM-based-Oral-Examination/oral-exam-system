@@ -790,7 +790,9 @@ public sealed record StudentWorkstationTicketResponse(
     IReadOnlyList<KioskSlotStateDto>? SlotStates = null,
     IReadOnlyList<KioskMediaPreCacheItemDto>? MediaPreCache = null,
     IReadOnlyList<Guid>? SubmittedQuestionItemIds = null,
-    string? ExamCode = null);
+    string? ExamCode = null,
+    string? CourseCode = null,
+    string? CourseName = null);
 
 public sealed record OfficialExamTicketStateResponse(
     Guid TicketId,

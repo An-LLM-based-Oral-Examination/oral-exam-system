@@ -18,8 +18,8 @@ public static class OfficialExamRules
     public const decimal MaxTranscriptEditRatio = 0.35m;
     public const int MinUnlockDeviceReasonLength = 10;
     public const int MaxUnlockDeviceReasonLength = 500;
-    public const int MaxAllowedWindowBlurs = 3;
-    public const int WindowBlurLockThreshold = 4;
+    public const int MaxAllowedWindowBlurs = 1;
+    public const int WindowBlurLockThreshold = 2;
     public const int FollowUpGradingDeferralSeconds = 60;
     public const int FollowUpInFlightLeaseExtensionSeconds = 90;
     public const int SectionSubmissionGraceSeconds = 5;

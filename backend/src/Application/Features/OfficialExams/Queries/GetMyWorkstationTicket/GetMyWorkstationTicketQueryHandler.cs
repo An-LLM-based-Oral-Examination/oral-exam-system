@@ -54,6 +54,7 @@ public sealed class GetMyWorkstationTicketQueryHandler : IRequestHandler<GetMyWo
             .AsNoTracking()
             .Include(item => item.Shift)
                 .ThenInclude(shift => shift.Session)
+                    .ThenInclude(session => session!.Course)
             .Include(item => item.SessionSet)
                 .ThenInclude(ss => ss!.ExamSet)
             .Include(item => item.SessionSet)
@@ -410,6 +411,8 @@ public sealed class GetMyWorkstationTicketQueryHandler : IRequestHandler<GetMyWo
             SlotStates: slotStates,
             MediaPreCache: mediaPreCache,
             SubmittedQuestionItemIds: submittedQuestionItemIds,
-            ExamCode: ticket.ExamCode));
+            ExamCode: ticket.ExamCode,
+            CourseCode: ticket.Shift.Session?.Course?.Code,
+            CourseName: ticket.Shift.Session?.Course?.Name));
     }
 }
