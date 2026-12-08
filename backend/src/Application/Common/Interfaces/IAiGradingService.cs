@@ -34,6 +34,11 @@ public class AiGradingRequest
     public List<string> PreviousFollowUpPrompts { get; set; } = new();
     public List<AiGradingCriterion> Criteria { get; set; } = new();
     public bool ThrowOnTransientFailure { get; set; } = true;
+    public bool StrictSingleModel { get; set; } = false;
+    public bool EnableBorderlineDualPass { get; set; } = false;
+    public bool EnableCrossFamilyCouncil { get; set; } = false;
+    public decimal? SttConfidenceScore { get; set; }
+    public decimal? TranscriptEditRatio { get; set; }
 }
 
 public class AiGradingResult
@@ -51,6 +56,9 @@ public class AiGradingResult
 public class GradingDetailDto
 {
     public string CriterionId { get; set; } = string.Empty;
+    public string? EvidenceQuote { get; set; }
+    public string? MissingOrWrongPoints { get; set; }
+    public int? BandPercent { get; set; }
     public decimal Score { get; set; }
     public string Comment { get; set; } = string.Empty;
 }

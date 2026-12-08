@@ -63,6 +63,7 @@ describe('portal navigation boundaries', () => {
         '/department-head/lecturer-assignments',
         '/department-head/question-review',
         '/department-head/exam-structures',
+        '/department-head/ai-calibration',
       ],
     ],
     ['Proctor', ['/proctor/attendance']],
@@ -70,6 +71,7 @@ describe('portal navigation boundaries', () => {
       'Admin',
       [
         '/admin/dashboard',
+        '/admin/ai-calibration',
         '/admin/users',
         '/admin/semesters',
         '/admin/courses',
@@ -112,6 +114,7 @@ describe('portal navigation boundaries', () => {
         '/examination-officer/monitor',
         '/examination-officer/grades',
         '/examination-officer/appeals',
+        '/examination-officer/ai-calibration',
         '/examination-officer/dlq',
       ]),
     )
@@ -131,7 +134,7 @@ describe('portal navigation boundaries', () => {
     expect(closeButton).toHaveClass('shrink-0', 'size-11')
 
     const navLinks = screen.getAllByRole('link')
-    expect(navLinks.length).toBe(8)
+    expect(navLinks.length).toBe(9)
     for (const link of navLinks) {
       expect(link).toHaveClass('min-h-11')
     }
@@ -146,11 +149,12 @@ describe('portal navigation boundaries', () => {
     expect(screen.getByText('Giám sát & Tài khoản')).toBeInTheDocument()
     expect(screen.getByText('Học thuật')).toBeInTheDocument()
     expect(screen.getByText('Hệ thống & Sự cố')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Hiệu chuẩn điểm AI' })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Cấu hình luyện tập' })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Thông báo hệ thống' })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Bài chấm cần xử lý' })).toBeInTheDocument()
     expect(screen.queryByText(/MF-01|3NF/)).not.toBeInTheDocument()
-    expect(screen.getAllByRole('link')).toHaveLength(8)
+    expect(screen.getAllByRole('link')).toHaveLength(9)
   })
 
   it('uses end-user Vietnamese labels and fallback identity in ExaminationOfficerLayout', () => {

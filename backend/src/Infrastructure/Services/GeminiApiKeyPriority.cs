@@ -1,6 +1,16 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
 using Microsoft.Extensions.Configuration;
 
 namespace OralExamination.Infrastructure.Services;
+
+internal sealed record GeminiKeyPool(
+    IReadOnlyList<string> PrimaryKeys,
+    string? FallbackKey,
+    IReadOnlyList<string> AllKeys,
+    IReadOnlyList<string> UnrotatedPrimaryKeys);
 
 /// <summary>
 /// Rotates the primary Gemini keys while keeping the explicitly configured fallback last.
@@ -9,45 +19,94 @@ internal static class GeminiApiKeyPriority
 {
     private static int _roundRobinCounter;
 
-    public static IReadOnlyList<string> GetCandidates(IConfiguration configuration)
+    public static IReadOnlyList<string> GetCandidates(IConfiguration configuration) =>
+        GetKeyPool(configuration).AllKeys;
+
+    public static GeminiKeyPool GetKeyPool(IConfiguration configuration)
     {
         var primary = FirstNonWhiteSpace(
             configuration["Gemini:ApiKey"],
             configuration["Gemini__ApiKey"],
             Environment.GetEnvironmentVariable("GEMINI_API_KEY"));
-        var pool = FirstNonWhiteSpace(
-            configuration["Gemini:ApiKeys"],
-            configuration["Gemini__ApiKeys"],
-            Environment.GetEnvironmentVariable("GEMINI_API_KEYS"))
-            ?? string.Empty;
+        var poolTokens = ReadPoolTokens(configuration, "Gemini:ApiKeys", "Gemini__ApiKeys", "GEMINI_API_KEYS");
         var fallback = FirstNonWhiteSpace(
             configuration["Gemini:FallbackApiKey"],
             configuration["Gemini__FallbackApiKey"],
             Environment.GetEnvironmentVariable("GEMINI_FALLBACK_API_KEY"));
 
         var primaryKeys = new[] { primary }
-            .Concat(pool.Split([',', ';', '\n', '\r'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            .Concat(poolTokens)
             .Where(IsUsable)
             .Select(key => key!.Trim())
             .Distinct(StringComparer.Ordinal)
             .ToArray();
 
-        var result = new List<string>(primaryKeys.Length + 1);
+        var rotatedPrimary = new List<string>(primaryKeys.Length);
         if (primaryKeys.Length > 0)
         {
             var start = (int)(unchecked((uint)Interlocked.Increment(ref _roundRobinCounter)) % (uint)primaryKeys.Length);
             for (var index = 0; index < primaryKeys.Length; index++)
             {
-                result.Add(primaryKeys[(start + index) % primaryKeys.Length]);
+                rotatedPrimary.Add(primaryKeys[(start + index) % primaryKeys.Length]);
             }
         }
 
-        if (IsUsable(fallback) && !result.Contains(fallback!.Trim(), StringComparer.Ordinal))
+        string? usableFallback = null;
+        if (IsUsable(fallback))
         {
-            result.Add(fallback.Trim());
+            var trimmedFallback = fallback!.Trim();
+            if (!rotatedPrimary.Contains(trimmedFallback, StringComparer.Ordinal))
+            {
+                usableFallback = trimmedFallback;
+            }
         }
 
-        return result;
+        var allKeys = new List<string>(rotatedPrimary.Count + (usableFallback is not null ? 1 : 0));
+        allKeys.AddRange(rotatedPrimary);
+        if (usableFallback is not null)
+        {
+            allKeys.Add(usableFallback);
+        }
+
+        return new GeminiKeyPool(rotatedPrimary, usableFallback, allKeys, primaryKeys);
+    }
+
+    private static IEnumerable<string> ReadPoolTokens(
+        IConfiguration configuration,
+        string colonKey,
+        string underscoreKey,
+        string envVarName)
+    {
+        var tokens = new List<string>();
+
+        void AddDelimited(string? raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw))
+            {
+                return;
+            }
+
+            tokens.AddRange(raw.Split(
+                [',', ';', '\n', '\r'],
+                StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+        }
+
+        void ReadSection(string key)
+        {
+            var section = configuration.GetSection(key);
+            foreach (var child in section.GetChildren())
+            {
+                AddDelimited(child.Value);
+            }
+
+            AddDelimited(section.Value);
+        }
+
+        ReadSection(colonKey);
+        ReadSection(underscoreKey);
+        AddDelimited(Environment.GetEnvironmentVariable(envVarName));
+
+        return tokens;
     }
 
     private static string? FirstNonWhiteSpace(params string?[] candidates)
@@ -63,32 +122,5 @@ internal static class GeminiApiKeyPriority
         return null;
     }
 
-    internal static bool IsUsable(string? key)
-    {
-        if (string.IsNullOrWhiteSpace(key))
-        {
-            return false;
-        }
-
-        var trimmed = key.Trim();
-        if (trimmed.Length < 8)
-        {
-            return false;
-        }
-
-        if ((trimmed.StartsWith('<') && trimmed.EndsWith('>')) ||
-            (trimmed.StartsWith("${", StringComparison.Ordinal) && trimmed.EndsWith('}')))
-        {
-            return false;
-        }
-
-        return !trimmed.Contains("placeholder", StringComparison.OrdinalIgnoreCase) &&
-               !trimmed.Contains("YourActual", StringComparison.OrdinalIgnoreCase) &&
-               !trimmed.StartsWith("YOUR_", StringComparison.OrdinalIgnoreCase) &&
-               !trimmed.Contains("YOUR_GEMINI", StringComparison.OrdinalIgnoreCase) &&
-               !trimmed.Contains("YOUR_API_KEY", StringComparison.OrdinalIgnoreCase) &&
-               !trimmed.Contains("changeme", StringComparison.OrdinalIgnoreCase) &&
-               !trimmed.Contains("replace_me", StringComparison.OrdinalIgnoreCase) &&
-               !trimmed.Contains("replace-me", StringComparison.OrdinalIgnoreCase);
-    }
+    internal static bool IsUsable(string? key) => !ProviderKeyHealthTracker.IsPlaceholderKey(key);
 }

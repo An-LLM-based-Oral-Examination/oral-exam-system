@@ -87,12 +87,77 @@ public static class DependencyInjection
             sp.GetRequiredService<OralExamDbContext>());
 
         services.AddSingleton<ExternalDependencyResilience>();
+        services.AddSingleton<OralExamination.Infrastructure.Services.ProviderKeyHealthTracker>();
+        services.Configure<OralExamination.Infrastructure.Services.DualModelGradingOptions>(
+            configuration.GetSection("AiGrading:DualModel"));
+        services.PostConfigure<OralExamination.Infrastructure.Services.DualModelGradingOptions>(options =>
+        {
+            var geminiModel = configuration["AiGrading:DualModel:GeminiModel"]
+                ?? configuration["AiGrading__DualModel__GeminiModel"];
+            if (!string.IsNullOrWhiteSpace(geminiModel))
+            {
+                options.GeminiPrimaryModel = geminiModel.Trim();
+            }
+
+            var thinkingLevel = configuration["AiGrading:DualModel:GeminiThinkingLevel"]
+                ?? configuration["AiGrading__DualModel__GeminiThinkingLevel"];
+            if (!string.IsNullOrWhiteSpace(thinkingLevel))
+            {
+                options.GeminiThinkingLevel = thinkingLevel.Trim();
+            }
+
+            var maxOutputTokensRaw = configuration["AiGrading:DualModel:GeminiMaxOutputTokens"]
+                ?? configuration["AiGrading__DualModel__GeminiMaxOutputTokens"];
+            if (int.TryParse(maxOutputTokensRaw, out var parsedMaxOutputTokens))
+            {
+                options.GeminiMaxOutputTokens = parsedMaxOutputTokens;
+            }
+
+            var scalarFallbacks = configuration["AiGrading:DualModel:GeminiFallbackModels"]
+                ?? configuration["AiGrading__DualModel__GeminiFallbackModels"];
+            if (!string.IsNullOrWhiteSpace(scalarFallbacks))
+            {
+                options.GeminiFallbackModels = scalarFallbacks
+                    .Split([',', ';', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                    .Where(model => !string.IsNullOrWhiteSpace(model))
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToArray();
+            }
+
+            var feedbackModel = configuration["AiGrading:DualModel:FeedbackModel"]
+                ?? configuration["AiGrading__DualModel__FeedbackModel"];
+            if (!string.IsNullOrWhiteSpace(feedbackModel))
+            {
+                var trimmedFeedbackModel = feedbackModel.Trim();
+                var isOpenAiFeedbackModel = trimmedFeedbackModel.StartsWith("gpt-", StringComparison.OrdinalIgnoreCase)
+                    || trimmedFeedbackModel.StartsWith("o1", StringComparison.OrdinalIgnoreCase)
+                    || trimmedFeedbackModel.StartsWith("o3", StringComparison.OrdinalIgnoreCase)
+                    || trimmedFeedbackModel.StartsWith("o4", StringComparison.OrdinalIgnoreCase);
+
+                if (isOpenAiFeedbackModel)
+                {
+                    options.SynthesizerOpenAiModel = trimmedFeedbackModel;
+                    options.PreferOpenAiSynthesizer = true;
+                }
+                else
+                {
+                    options.SynthesizerGeminiModel = trimmedFeedbackModel;
+                    options.PreferOpenAiSynthesizer = false;
+                }
+            }
+        });
         services.AddHttpClient<IAiQuestionGenerationService, OralExamination.Infrastructure.Services.GeminiQuestionGenerationService>(
                 client => client.Timeout = System.Threading.Timeout.InfiniteTimeSpan)
             .AddHttpMessageHandler(sp => new ExternalDependencyHttpHandler(sp.GetRequiredService<ExternalDependencyResilience>(), ExternalDependency.Gemini));
-        services.AddHttpClient<IAiGradingService, OralExamination.Infrastructure.Services.GeminiAiGradingService>(
+        services.AddHttpClient<OralExamination.Infrastructure.Services.GeminiAiGradingService>(
+                nameof(IAiGradingService),
                 client => client.Timeout = System.Threading.Timeout.InfiniteTimeSpan)
             .AddHttpMessageHandler(sp => new ExternalDependencyHttpHandler(sp.GetRequiredService<ExternalDependencyResilience>(), ExternalDependency.Gemini));
+        services.AddHttpClient<OralExamination.Infrastructure.Services.ICrossFamilyJudgeClient,
+                OralExamination.Infrastructure.Services.OpenAiGradingJudgeClient>(
+                client => client.Timeout = System.Threading.Timeout.InfiniteTimeSpan)
+            .AddHttpMessageHandler(sp => new ExternalDependencyHttpHandler(sp.GetRequiredService<ExternalDependencyResilience>(), ExternalDependency.OpenAi));
+        services.AddTransient<IAiGradingService, OralExamination.Infrastructure.Services.DualModelGradingOrchestrator>();
         services.AddHttpClient<OralExamination.Infrastructure.Services.CloudflareWhisperService>(
                 client => client.Timeout = System.Threading.Timeout.InfiniteTimeSpan)
             .AddHttpMessageHandler(sp => new ExternalDependencyHttpHandler(sp.GetRequiredService<ExternalDependencyResilience>(), ExternalDependency.Whisper));
