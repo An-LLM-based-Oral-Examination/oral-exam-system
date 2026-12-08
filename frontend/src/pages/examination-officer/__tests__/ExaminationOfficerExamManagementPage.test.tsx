@@ -143,7 +143,9 @@ describe('ExaminationOfficerExamManagementPage', () => {
 
   const goToStep3AndSubmit = async () => {
     const dialog = screen.getByRole('dialog', { name: 'Tạo ca thi' })
-    fireEvent.click(within(dialog).getByRole('button', { name: /Tiếp tục: Xem lại/i }))
+    const reviewButton = within(dialog).getByRole('button', { name: /Tiếp tục: Xem lại/i })
+    await waitFor(() => expect(reviewButton).toBeEnabled())
+    fireEvent.click(reviewButton)
     const submitButton = await within(dialog).findByRole('button', { name: 'Tạo ca thi' })
     fireEvent.click(submitButton)
   }
@@ -597,6 +599,12 @@ describe('ExaminationOfficerExamManagementPage', () => {
     const examinerSelects = screen.getAllByLabelText(/Giám khảo/)
 
     expect(labInputs).toHaveLength(2)
+    await waitFor(() => {
+      expect(proctorSelects[1]).toBeEnabled()
+      expect(examinerSelects[1]).toBeEnabled()
+      expect(within(proctorSelects[1]).getByRole('option', { name: /Trần Giám thị 2/ })).toBeEnabled()
+      expect(within(examinerSelects[1]).getByRole('option', { name: /Trần Giám khảo 2/ })).toBeEnabled()
+    })
 
     fireEvent.change(labInputs[0], { target: { value: 'Phòng 201' } })
     fireEvent.change(seatInputs[0], { target: { value: '24' } })
@@ -607,6 +615,11 @@ describe('ExaminationOfficerExamManagementPage', () => {
     fireEvent.change(seatInputs[1], { target: { value: '24' } })
     fireEvent.change(proctorSelects[1], { target: { value: 'proctor-2' } })
     fireEvent.change(examinerSelects[1], { target: { value: 'examiner-2' } })
+
+    expect(proctorSelects[0]).toHaveValue('proctor-1')
+    expect(proctorSelects[1]).toHaveValue('proctor-2')
+    expect(examinerSelects[0]).toHaveValue('examiner-1')
+    expect(examinerSelects[1]).toHaveValue('examiner-2')
 
     await goToStep3AndSubmit()
 
