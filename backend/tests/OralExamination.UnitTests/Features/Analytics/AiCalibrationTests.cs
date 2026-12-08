@@ -5,7 +5,9 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using FluentAssertions;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.EntityFrameworkCore;
+using API.Controllers.v1;
 using OralExamination.Application.Features.Analytics.AiCalibration;
 using OralExamination.Domain.Entities;
 using OralExamination.Domain.Enums;
@@ -190,7 +192,7 @@ public sealed class AiCalibrationTests
     // 2. HANDLER RBAC, REAL EF CORE QUERIES & GOLDEN EXPORT PII SAFETY TESTS
     // =========================================================================
 
-    [Fact(DisplayName = "1B-RBAC: Admin sees all; DeptHead sees own courses only (403 on other); EO forced to official (403 on in_class); Student/Lecturer 403")]
+    [Fact(DisplayName = "1B-RBAC: Admin sees all; DeptHead sees own courses only (403 on other); ExaminationOfficer/Student/Lecturer/Proctor 403")]
     public async Task GetAiCalibrationQueryHandler_EnforcesStrictRbacAndDataIsolation()
     {
         await using var context = CreateInMemoryContext();
@@ -225,19 +227,26 @@ public sealed class AiCalibrationTests
             CancellationToken.None);
         await deptHeadForbidden.Should().ThrowAsync<UnauthorizedAccessException>();
 
-        // 4. Examination Officer: default/all scope is forced to "official" (6 official, 0 in_class)
-        var eoResult = await handler.Handle(
+        // 4. Examination Officer is denied across all scopes (AI Calibration belongs to Admin and DepartmentHead only)
+        var eoDefaultForbidden = () => handler.Handle(
+            new GetAiCalibrationQuery(fixture.ExamOfficerId, UserRole.ExaminationOfficer),
+            CancellationToken.None);
+        await eoDefaultForbidden.Should().ThrowAsync<UnauthorizedAccessException>();
+
+        var eoAllForbidden = () => handler.Handle(
             new GetAiCalibrationQuery(fixture.ExamOfficerId, UserRole.ExaminationOfficer, Scope: "all"),
             CancellationToken.None);
-        eoResult.EffectiveScope.Should().Be("official");
-        eoResult.Summary.OfficialSampleCount.Should().Be(6);
-        eoResult.Summary.InClassSampleCount.Should().Be(0);
+        await eoAllForbidden.Should().ThrowAsync<UnauthorizedAccessException>();
 
-        // 5. Examination Officer requesting scope=in_class (including padded/uppercase) -> 403 UnauthorizedAccessException
-        var eoForbidden = () => handler.Handle(
+        var eoOfficialForbidden = () => handler.Handle(
+            new GetAiCalibrationQuery(fixture.ExamOfficerId, UserRole.ExaminationOfficer, Scope: "official"),
+            CancellationToken.None);
+        await eoOfficialForbidden.Should().ThrowAsync<UnauthorizedAccessException>();
+
+        var eoInClassForbidden = () => handler.Handle(
             new GetAiCalibrationQuery(fixture.ExamOfficerId, UserRole.ExaminationOfficer, Scope: "in_class"),
             CancellationToken.None);
-        await eoForbidden.Should().ThrowAsync<UnauthorizedAccessException>();
+        await eoInClassForbidden.Should().ThrowAsync<UnauthorizedAccessException>();
 
         var eoPaddedForbidden = () => handler.Handle(
             new GetAiCalibrationQuery(fixture.ExamOfficerId, UserRole.ExaminationOfficer, Scope: " IN_CLASS "),
@@ -310,10 +319,31 @@ public sealed class AiCalibrationTests
         serialized.Should().NotContain("EXAM-CODE-SECRET");
 
         // Verify RBAC enforcement on Golden Export as well
+        var eoOfficialExport = () => handler.Handle(
+            new ExportGoldenCalibrationSetQuery(fixture.ExamOfficerId, UserRole.ExaminationOfficer, Scope: "official"),
+            CancellationToken.None);
+        await eoOfficialExport.Should().ThrowAsync<UnauthorizedAccessException>();
+
         var eoInClassExport = () => handler.Handle(
             new ExportGoldenCalibrationSetQuery(fixture.ExamOfficerId, UserRole.ExaminationOfficer, Scope: "in_class"),
             CancellationToken.None);
         await eoInClassExport.Should().ThrowAsync<UnauthorizedAccessException>();
+    }
+
+    [Fact(DisplayName = "1B-RBAC-CONTROLLER: AnalyticsController restricts AI Calibration endpoints to admin and department_head only")]
+    public void AnalyticsController_AuthorizeAttribute_RestrictsCalibrationToAdminAndDepartmentHead()
+    {
+        var authorizeAttributes = typeof(AnalyticsController)
+            .GetCustomAttributes(typeof(AuthorizeAttribute), inherit: true)
+            .Cast<AuthorizeAttribute>()
+            .ToList();
+
+        authorizeAttributes.Should().ContainSingle();
+        var roles = authorizeAttributes[0].Roles!
+            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
+        roles.Should().BeEquivalentTo(["admin", "department_head"]);
+        roles.Should().NotContain(UserRole.ExaminationOfficer);
     }
 
     private sealed record SeededFixture(
