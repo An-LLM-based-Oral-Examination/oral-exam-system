@@ -52,6 +52,31 @@ $runId = '{0}-{1}' -f [DateTime]::UtcNow.ToString('yyyyMMddTHHmmssZ'), [Guid]::N
 $runDirectory = [System.IO.Path]::GetFullPath((Join-Path $ResultsDirectory $runId))
 [void] (New-Item -ItemType Directory -Path $runDirectory)
 $previousLogDirectory = [Environment]::GetEnvironmentVariable('OES_INTEGRATION_LOG_DIRECTORY', 'Process')
+$previousNoProxy = [Environment]::GetEnvironmentVariable('NO_PROXY', 'Process')
+$previousNoProxyLower = [Environment]::GetEnvironmentVariable('no_proxy', 'Process')
+
+function Merge-LoopbackNoProxy {
+    param([string] $Existing)
+    $entries = [System.Collections.Generic.List[string]]::new()
+    if (-not [string]::IsNullOrWhiteSpace($Existing)) {
+        foreach ($part in ($Existing -split ',')) {
+            $trimmed = $part.Trim()
+            if (-not [string]::IsNullOrWhiteSpace($trimmed) -and -not $entries.Contains($trimmed)) {
+                [void] $entries.Add($trimmed)
+            }
+        }
+    }
+    foreach ($loopback in @('localhost', '127.0.0.1', '::1')) {
+        if (-not $entries.Contains($loopback)) {
+            [void] $entries.Add($loopback)
+        }
+    }
+    return ($entries -join ',')
+}
+
+$mergedNoProxy = Merge-LoopbackNoProxy -Existing $previousNoProxy
+[Environment]::SetEnvironmentVariable('NO_PROXY', $mergedNoProxy, 'Process')
+[Environment]::SetEnvironmentVariable('no_proxy', (Merge-LoopbackNoProxy -Existing $previousNoProxyLower), 'Process')
 
 function Assert-TrxAllPassed {
     param(
@@ -141,4 +166,6 @@ try {
 }
 finally {
     [Environment]::SetEnvironmentVariable('OES_INTEGRATION_LOG_DIRECTORY', $previousLogDirectory, 'Process')
+    [Environment]::SetEnvironmentVariable('NO_PROXY', $previousNoProxy, 'Process')
+    [Environment]::SetEnvironmentVariable('no_proxy', $previousNoProxyLower, 'Process')
 }
