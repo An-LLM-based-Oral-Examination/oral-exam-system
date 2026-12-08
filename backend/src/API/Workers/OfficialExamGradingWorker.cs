@@ -376,7 +376,7 @@ public sealed class OfficialExamGradingWorker : BackgroundService
                                 audioKey!,
                                 Path.GetFileName(audioKey!),
                                 SpeechCourseLanguage.UsesEnglishStt(submission.ExamQuestion?.Course?.AcademicProgram?.Code)
-                                    ? SpeechCourseLanguage.EnglishHint : null,
+                                    ? SpeechCourseLanguage.EnglishHint : submission.ExamQuestion?.Course?.Code,
                                 cancellationToken);
 
                             if (_masterAudioTranscriptCache.Count >= MaxMasterTranscriptCacheEntries)
@@ -430,7 +430,7 @@ public sealed class OfficialExamGradingWorker : BackgroundService
                         audioKey!,
                         Path.GetFileName(audioKey!),
                         SpeechCourseLanguage.UsesEnglishStt(submission.ExamQuestion?.Course?.AcademicProgram?.Code)
-                                    ? SpeechCourseLanguage.EnglishHint : null,
+                                    ? SpeechCourseLanguage.EnglishHint : submission.ExamQuestion?.Course?.Code,
                         cancellationToken);
 
                     var whisperText = sttResult.Text?.Trim() ?? string.Empty;

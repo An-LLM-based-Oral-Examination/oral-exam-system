@@ -1,5 +1,5 @@
 import { StatusTabs } from '@/components/common/StatusTabs'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import {
   AlertCircle,
@@ -1179,53 +1179,51 @@ export function StudentOfficialExamsPage() {
 
     if (dashboardRes.status === 'rejected') setError(extractErrorMessage(dashboardRes.reason))
     setLoading(false)
-  }, [userId])
+  }, [])
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
       void loadAllHistories()
     }, 0)
     return () => window.clearTimeout(timer)
-  }, [loadAllHistories])
+  }, [loadAllHistories, userId])
 
-  const openDetailModal = useCallback(
-    async (id: string) => {
-      const requestEpoch = ++modalEpochRef.current
-      setActiveModal({ id })
-      setModalLoading(false)
-      setModalLoadFailed(false)
-      setAppealReason('')
-      setAppealReasonError('')
-      setAppealScope('whole')
+  const openDetailModal = async (id: string) => {
+    const requestEpoch = ++modalEpochRef.current
+    setActiveModal({ id })
+    setModalLoading(false)
+    setModalLoadFailed(false)
+    setAppealReason('')
+    setAppealReasonError('')
+    setAppealScope('whole')
 
-      if (officialGrades[id]) return
-      setModalLoading(true)
-      try {
-        const grade = await officialExamService.getStudentGrade(id, userId)
-        if (modalEpochRef.current !== requestEpoch) return
-        setOfficialGrades((prev) => ({ ...prev, [id]: grade }))
-      } catch (err) {
-        if (modalEpochRef.current !== requestEpoch) return
-        setModalLoadFailed(true)
-        toast.error(
-          extractErrorMessage(
-            err,
-            'Điểm ca thi chính thức chưa được công bố hoặc chưa có dữ liệu hậu kiểm.',
-          ),
-        )
-      } finally {
-        if (modalEpochRef.current === requestEpoch) setModalLoading(false)
-      }
-    },
-    [officialGrades, userId],
-  )
+    if (officialGrades[id]) return
+    setModalLoading(true)
+    try {
+      const grade = await officialExamService.getStudentGrade(id, userId)
+      if (modalEpochRef.current !== requestEpoch) return
+      setOfficialGrades((prev) => ({ ...prev, [id]: grade }))
+    } catch (err) {
+      if (modalEpochRef.current !== requestEpoch) return
+      setModalLoadFailed(true)
+      toast.error(
+        extractErrorMessage(
+          err,
+          'Điểm ca thi chính thức chưa được công bố hoặc chưa có dữ liệu hậu kiểm.',
+        ),
+      )
+    } finally {
+      if (modalEpochRef.current === requestEpoch) setModalLoading(false)
+    }
+  }
+  const openDetailFromSearch = useEffectEvent(openDetailModal)
 
   useEffect(() => {
     const id = searchParams.get('id')
     if (!id) return
-    const timer = window.setTimeout(() => void openDetailModal(id), 0)
+    const timer = window.setTimeout(() => void openDetailFromSearch(id), 0)
     return () => window.clearTimeout(timer)
-  }, [openDetailModal, searchParams])
+  }, [searchParams])
 
   const closeDetailModal = () => {
     modalEpochRef.current += 1

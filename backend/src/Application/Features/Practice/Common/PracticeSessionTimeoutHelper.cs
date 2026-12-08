@@ -35,7 +35,10 @@ public static class PracticeSessionTimeoutHelper
         // Older per-question sessions may have stored a score that excluded blanks.
         if (IsFinished(session) && string.Equals(session.PracticeMode, "per_question", StringComparison.OrdinalIgnoreCase))
         {
-            return ComputeSessionTotalScore(session, answers);
+            // Legacy records without a question list or answers cannot be recalculated.
+            return session.SelectedQuestionIds.Count == 0 && answers.Count == 0
+                ? session.TotalScore
+                : ComputeSessionTotalScore(session, answers);
         }
 
         return session.TotalScore ?? ComputeSessionTotalScore(session, answers);

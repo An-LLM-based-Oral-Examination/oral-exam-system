@@ -177,7 +177,7 @@ public class GeminiSpeechToTextService
         var mimeType = ResolveMimeType(fileName);
         var base64Audio = Convert.ToBase64String(audioBytes.AsSpan());
         var sanitizedHint = SpeechVocabularyHintSanitizer.Sanitize(vocabularyHint);
-        var safeContextHint = sanitizedHint ?? SpeechVocabularyHintSanitizer.SanitizeTechnicalContext(vocabularyHint);
+        var safeContextHint = SpeechVocabularyHintSanitizer.SanitizeForAsr(vocabularyHint);
         var isEnglishCourse = SpeechCourseLanguage.IsEnglishHint(safeContextHint);
         var explicitHint = !isEnglishCourse ? sanitizedHint : null;
         var languageCodes = isEnglishCourse ? new[] { "en-US" } : new[] { "vi-VN", "en-US" };
