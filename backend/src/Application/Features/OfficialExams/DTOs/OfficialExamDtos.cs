@@ -661,7 +661,8 @@ public sealed record WorkstationExamQuestionDto(
     DateTime? AudioPresignedExpiresAt = null,
     string? AuthoringConfigJson = null,
     IReadOnlyList<KioskQuestionItemDto>? Items = null,
-    KioskWritingDraftStateDto? SavedWritingDraft = null);
+    KioskWritingDraftStateDto? SavedWritingDraft = null,
+    bool EnglishStt = false);
 
 public sealed record ExamTicketResponse(
     Guid Id,

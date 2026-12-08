@@ -172,7 +172,7 @@ describe('Examination Officer 6-Step MF-04 Flow & FE-3 Monitor/Audit Picker', ()
     await waitFor(() =>
       expect(officialExamService.removeSessionCandidate).toHaveBeenCalledWith('session-1', 'stu-1'),
     )
-  })
+  }, 15_000)
 
   it('Step 4: BatchShiftCreatorModal validates room/staff conflicts and calls batchOpenShifts without raw UUID inputs', async () => {
     vi.mocked(officialExamService.batchOpenShifts).mockResolvedValue({

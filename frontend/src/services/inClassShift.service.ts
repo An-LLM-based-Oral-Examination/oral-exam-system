@@ -202,6 +202,7 @@ function normalizeShift(raw: unknown, fallbackClass?: LecturerClassOption): InCl
     className:
       readString(raw, 'className', 'classCode') || fallbackClass?.name || 'Lớp học phần',
     courseCode: readString(raw, 'courseCode', 'classCode') || fallbackClass?.courseCode || '',
+    englishStt: raw.englishStt === true,
     courseName: readString(raw, 'courseName', 'CourseName') || fallbackClass?.courseName || '',
     title: readString(raw, 'shiftName', 'title') || 'Ca thi trên lớp',
     description: readString(raw, 'description'),

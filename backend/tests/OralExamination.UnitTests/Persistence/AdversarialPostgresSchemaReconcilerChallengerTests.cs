@@ -18,10 +18,13 @@ namespace OralExamination.UnitTests.Persistence;
 /// </summary>
 public class AdversarialPostgresSchemaReconcilerChallengerTests
 {
+    private const string AssignEntCoursesMigrationId = "20261201123810_AssignEntCourses";
     private const string BaselineMigrationId = "20261201144056_InitialCleanBaseline";
+    private const string AssignSeededEnglishCoursesMigrationId = "20261201145000_AssignSeededEnglishCoursesToAcademicProgram";
     private const string Mf04V4MigrationId = "20261202060757_AddMf04V4MultiArchetypeAndSlotTimers";
     private const string KioskEmergencyExitMigrationId = "20261204173942_AddKioskEmergencyExitChallenge";
     private const string AssignedExamCodeMigrationId = "20261205135105_AddAssignedExamCode";
+    private const string ReloadDbMigrationId = "20261207034558_ReloadDB";
     private const string TicketCheckInPhotoMigrationId = "20261207094247_AddTicketCheckInPhoto";
 
     private static readonly string[] RequiredCompositeForeignKeys =
@@ -159,10 +162,13 @@ public class AdversarialPostgresSchemaReconcilerChallengerTests
 
         var migrations = db.Database.GetMigrations().ToList();
         migrations.Should().Equal(
+            AssignEntCoursesMigrationId,
             BaselineMigrationId,
+            AssignSeededEnglishCoursesMigrationId,
             Mf04V4MigrationId,
             KioskEmergencyExitMigrationId,
             AssignedExamCodeMigrationId,
+            ReloadDbMigrationId,
             TicketCheckInPhotoMigrationId);
 
         var migrator = db.GetService<IMigrator>();

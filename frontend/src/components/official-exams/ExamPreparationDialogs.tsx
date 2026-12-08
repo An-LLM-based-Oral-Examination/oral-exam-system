@@ -307,15 +307,6 @@ export function ExamBlueprintDialog({
             )
           ) : (
             <DialogFooter key="blueprint-view-footer">
-              <button
-                key="blueprint-close"
-                type="button"
-                className={ds.outlineButton}
-                disabled={busy}
-                onClick={onClose}
-              >
-                Đóng
-              </button>
               {!locked && (
                 <button
                   key="blueprint-start-edit"
@@ -426,7 +417,7 @@ export function ExamBlueprintDialog({
                   <span className="text-sm font-semibold text-[#1E3A5F]">Câu hỏi phụ</span>
                   <span
                     className={cn(
-                      'rounded-full px-3 py-1 text-xs font-bold',
+                      'rounded-full border border-current/25 px-3 py-1 text-xs font-bold',
                       session.hasFollowUp
                         ? 'bg-[#E8F8F3] text-[#14765e]'
                         : 'bg-[#eef2f6] text-[#1E3A5F]',

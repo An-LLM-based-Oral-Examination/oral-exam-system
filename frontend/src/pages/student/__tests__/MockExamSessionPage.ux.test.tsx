@@ -541,7 +541,7 @@ describe('MockExamSessionPage UX hardening (M3)', () => {
 
     // Trong lúc chờ STT: chỉ hiện ĐÚNG 1 dòng "Đang nhận diện giọng nói…", không có "(Việt / Anh)"
     await waitFor(() => {
-      expect(screen.getAllByText(/Đang nhận diện giọng nói/i)).toHaveLength(1)
+      expect(screen.getByRole('button', { name: 'Đang nhận diện giọng nói' })).toHaveTextContent('Đang xử lý…')
     })
     expect(screen.queryByText(/Việt \/ Anh/i)).not.toBeInTheDocument()
 

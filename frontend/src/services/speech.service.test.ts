@@ -4,6 +4,7 @@ import apiClient from './api.client'
 import {
   DEFAULT_ENGLISH_TTS_VOICE,
   DEFAULT_TTS_VOICE,
+  getSpeechRecognitionLangForCourse,
   MAX_TTS_STYLE_PROMPT_LENGTH,
   getTtsVoiceForCourse,
   hasExpressiveTtsMarkup,
@@ -109,6 +110,14 @@ describe('getTtsVoiceForCourse', () => {
     expect(getTtsVoiceForCourse('ENT101', 'Academic English', '(Y1)')).toBe(
       DEFAULT_ENGLISH_TTS_VOICE,
     )
+  })
+})
+
+describe('getSpeechRecognitionLangForCourse', () => {
+  it('uses the English STT setting from the academic program', () => {
+    expect(getSpeechRecognitionLangForCourse(true)).toBe('en-US')
+    expect(getSpeechRecognitionLangForCourse(false)).toBe('vi-VN')
+    expect(getSpeechRecognitionLangForCourse()).toBe('vi-VN')
   })
 })
 

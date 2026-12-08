@@ -9,7 +9,7 @@ describe('role route matrix', () => {
     ['DepartmentHead', '/department-head/dashboard'],
     ['ExaminationOfficer', '/examination-officer/dashboard'],
     ['Admin', '/admin/dashboard'],
-    ['Proctor', '/proctor/attendance'],
+    ['Proctor', '/proctor'],
   ]
 
   it.each(homes)('redirects %s to its own portal', (role, expectedPath) => {

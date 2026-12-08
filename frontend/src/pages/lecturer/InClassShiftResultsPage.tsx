@@ -9,14 +9,14 @@ import {
   AlertCircle,
   ArrowLeft,
   ArrowRight,
+  CalendarClock,
   CheckCircle2,
   CircleDashed,
   CircleStop,
   ClipboardList,
-  Clock3,
   Download,
   Eye,
-  Layers3,
+  GraduationCap,
   LoaderCircle,
   Lock,
   Pencil,
@@ -47,7 +47,6 @@ import { ensureFreshAccessToken } from '@/services/api.client'
 import { createInClassShiftHubConnection } from '@/services/signalr.service'
 import type { ClassStudent } from '@/types/class.types'
 import type { InClassQuestionAnswer, InClassShift, InClassSubmission } from '@/types/inClassShift.types'
-import { formatDifficultyListLabel, formatPoolModeLabel } from '@/utils/inClassShiftPool'
 
 type SubmissionFilter = 'ALL' | 'PENDING' | 'GRADING' | 'AI' | 'OVERRIDE' | 'LOCKED' | 'ABSENT'
 
@@ -84,14 +83,8 @@ const SUBMISSION_TABS: Array<{
   {
     value: 'OVERRIDE',
     label: 'Đã hậu kiểm',
-    countIdleClass: 'bg-[#eef1f5] text-[#1E3A5F]',
+    countIdleClass: 'bg-[#eef1f5] text-[#52647d]',
     dotClass: 'bg-[#7a8aa0]',
-  },
-  {
-    value: 'LOCKED',
-    label: 'Đã khóa',
-    countIdleClass: 'bg-[#fceef4] text-[#963b66]',
-    dotClass: 'bg-[#b04a78]',
   },
   {
     value: 'ABSENT',
@@ -180,24 +173,24 @@ function submissionStatusBadge(item: InClassSubmission): { label: string; classN
   if (bucket === 'GRADING') {
     return {
       label: 'Đang chấm AI',
-      className: 'border-[#9EB7D2] bg-[#F4FBFD] text-[#1C4D8D]',
+      className: 'border-[#82aedb]/60 bg-[#F4FBFD] text-[#1C4D8D]',
     }
   }
   if (bucket === 'OVERRIDE') {
     return {
       label: 'Đã hậu kiểm',
-      className: 'border-[#b7e4cf] bg-[#e8f8f1] text-[#14765e]',
+      className: 'border-[#b7e4cf] bg-[#e8f8f1] text-[#16836a]',
     }
   }
   if (bucket === 'LOCKED') {
     return {
       label: 'Đã khóa · Chốt điểm',
-      className: 'border-[#c5d0e0] bg-[#eef3f8] text-[#1E3A5F]',
+      className: 'border-[#c5d0e0] bg-[#eef3f8] text-[#42556f]',
     }
   }
   return {
     label: 'Đã chấm AI',
-    className: 'border-[#b7e4cf] bg-[#e8f8f1] text-[#14765e]',
+    className: 'border-[#b7e4cf] bg-[#e8f8f1] text-[#16836a]',
   }
 }
 
@@ -253,8 +246,6 @@ function formatExamDuration(minutes: number) {
   return `${hours} giờ ${rest} phút`
 }
 
-const shiftFactClass =
-  'inline-flex items-center gap-1.5 rounded-lg bg-[#D1EFF8] px-2.5 py-1.5 text-xs font-semibold text-[#1C4D8D]'
 
 export function InClassShiftResultsPage() {
   const { classId = '', shiftId = '' } = useParams()
@@ -561,6 +552,8 @@ export function InClassShiftResultsPage() {
       }
       const target = event.target
       if (
+        event.defaultPrevented ||
+        (target instanceof HTMLElement && target.closest('[role="tablist"]')) ||
         target instanceof HTMLInputElement ||
         target instanceof HTMLTextAreaElement ||
         target instanceof HTMLSelectElement
@@ -837,6 +830,7 @@ export function InClassShiftResultsPage() {
     }
   }
 
+
   return (
     <DialogScope name={shift?.title}>
       <div lang="vi" className={cn(ds.page, 'pb-28')}>
@@ -844,85 +838,52 @@ export function InClassShiftResultsPage() {
         <BackLink
           to={classId ? `/lecturer/classes/${classId}?tab=shifts` : shift?.classId ? `/lecturer/classes/${shift.classId}?tab=shifts` : '/lecturer/classes'}>Về lớp</BackLink>
 
-        <section className={cn(ds.section, 'overflow-hidden')}>
-        <div className={ds.sectionHeader}>
+        <section className={cn(ds.section, 'overflow-hidden')} aria-labelledby="shift-results-title">
+        <div className={cn(ds.sectionHeader, 'flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between')}>
           <div className={ds.sectionHeading}>
             <div className={ds.sectionTitleRow}>
-              <span className={ds.sectionIconWrap}>
-                <ClipboardList className={ds.sectionIcon} />
-              </span>
-              <h3 className={ds.sectionTitle}>
-                {shift?.title ?? 'Đang tải thông tin ca...'}
-              </h3>
-              <span className={shift?.status === 'ACTIVE' && !locked ? ds.successChip : ds.infoChip}>
-                {shift ? shiftStatusLabel(shift.status) : 'Đang tải'}
-              </span>
-              {shift?.className ? (
-                <span className={ds.sectionBadge}>{shift.className}</span>
-              ) : null}
+              <span className={ds.sectionIconWrap}><ClipboardList className={ds.sectionIcon} aria-hidden="true" /></span>
+              <h1 id="shift-results-title" className={ds.sectionTitle}>{shift?.title ?? 'Đang tải thông tin ca...'}</h1>
+              {shift && (
+                <span className={shift.status === 'ACTIVE' && !locked ? ds.successChip : ds.infoChip}>{shiftStatusLabel(shift.status)}</span>
+              )}
             </div>
+            {shift && (
+              <ul className="mt-2 flex flex-wrap items-center gap-x-5 gap-y-1.5 text-sm text-[#1E3A5F] tabular-nums">
+                {(shift.className || shift.courseCode) && (
+                  <li className="inline-flex items-start gap-1.5">
+                    <GraduationCap className="mt-0.5 size-4 shrink-0 text-[#1C4D8D]" aria-hidden="true" />
+                    <span className="font-semibold">{[shift.className, shift.courseCode].filter(Boolean).join(' · ')}</span>
+                  </li>
+                )}
+                <li className="inline-flex items-start gap-1.5">
+                  <CalendarClock className="mt-0.5 size-4 shrink-0 text-[#1C4D8D]" aria-hidden="true" />
+                  <span>{shiftWindow(shift)}</span>
+                </li>
+                {shift.examDurationMinutes != null && (
+                  <li className="inline-flex items-start gap-1.5">
+                    <Timer className="mt-0.5 size-4 shrink-0 text-[#1C4D8D]" aria-hidden="true" />
+                    <span>Làm bài <strong className="font-semibold">{formatExamDuration(shift.examDurationMinutes)}</strong></span>
+                  </li>
+                )}
+                <li className="inline-flex items-start gap-1.5">
+                  <UsersRound className="mt-0.5 size-4 shrink-0 text-[#1C4D8D]" aria-hidden="true" />
+                  <span><strong className="font-semibold">{shift.joinedCount}</strong> vào ca · <strong className="font-semibold">{shift.submittedCount}</strong> đã nộp</span>
+                </li>
+                {locked && shift.finalizedAt && (
+                  <li className="inline-flex items-start gap-1.5">
+                    <Lock className="mt-0.5 size-4 shrink-0 text-[#1C4D8D]" aria-hidden="true" />
+                    <span>Chốt lúc {formatStamp(shift.finalizedAt)}</span>
+                  </li>
+                )}
+              </ul>
+            )}
             {shift?.description ? (
               <p className={cn(ds.sectionHint, 'line-clamp-1')}>{shift.description}</p>
             ) : null}
-            {shift ? (
-              <div className={ds.sectionMeta}>
-                <div className="mt-3 flex flex-wrap items-center gap-1.5">
-                    <span className={shiftFactClass}>
-                      <Clock3 className="size-3.5 shrink-0 text-[#1C4D8D]" />
-                      <span className="font-bold text-[#0F2854]">{shiftWindow(shift)}</span>
-                    </span>
-                    {shift.examDurationMinutes != null && (
-                      <span className={shiftFactClass}>
-                        <Timer className="size-3.5 shrink-0 text-[#1C4D8D]" />
-                        Làm bài{' '}
-                        <span className="font-bold text-[#0F2854]">
-                          {formatExamDuration(shift.examDurationMinutes)}
-                        </span>
-                      </span>
-                    )}
-                    <span className={shiftFactClass}>
-                      <ClipboardList className="size-3.5 shrink-0 text-[#1C4D8D]" />
-                      <span>
-                        <span className="font-bold text-[#0F2854] tabular-nums">{shift.questionCount}</span> câu/SV
-                        {shift.hasFollowUp ? (
-                          <>
-                            {' · phụ '}
-                            <span className="font-bold text-[#0F2854] tabular-nums">
-                              {shift.maxFollowUpQuestions || 1}
-                            </span>
-                          </>
-                        ) : null}
-                      </span>
-                    </span>
-                    <span className={shiftFactClass}>
-                      <Layers3 className="size-3.5 shrink-0 text-[#1C4D8D]" />
-                      <span>
-                        {formatPoolModeLabel(
-                          shift.questionPoolMode,
-                          shift.selectedCloCodes,
-                          shift.selectedCloIds.length,
-                        )}
-                        {' · '}
-                        {formatDifficultyListLabel(shift.selectedDifficulties)}
-                      </span>
-                    </span>
-                    <span className={shiftFactClass}>
-                      <UsersRound className="size-3.5 shrink-0 text-[#1C4D8D]" />
-                      <span className="tabular-nums">
-                        <span className="font-bold text-[#0F2854]">{shift.joinedCount}</span>
-                        {' vào ca · '}
-                        <span className="font-bold text-[#0F2854]">{shift.submittedCount}</span>
-                        {' đã nộp'}
-                      </span>
-                    </span>
-                    <span className={shiftFactClass}>
-                      {locked
-                        ? formatStamp(shift.finalizedAt)
-                          ? `Đã khóa ${formatStamp(shift.finalizedAt)}`
-                          : 'Đã khóa'
-                        : 'Chưa chốt'}
-                    </span>
-                    {shift.status === 'SCHEDULED' && !locked && (
+          </div>
+          <div className="flex flex-wrap items-center gap-2 sm:max-w-[48%] sm:justify-end">
+                    {shift?.status === 'SCHEDULED' && !locked && (
                       <button
                         type="button"
                         disabled={busy}
@@ -933,7 +894,7 @@ export function InClassShiftResultsPage() {
                         Kích hoạt ca
                       </button>
                     )}
-                    {shift.status === 'ACTIVE' && !locked && (
+                    {shift?.status === 'ACTIVE' && !locked && (
                       <>
                         <button
                           type="button"
@@ -978,13 +939,9 @@ export function InClassShiftResultsPage() {
                       )}
                       {exporting ? 'Đang xuất Excel...' : 'Xuất Excel'}
                     </button>
-                </div>
-              </div>
-            ) : null}
           </div>
         </div>
-
-        <div className="bg-white px-4 pt-3 sm:px-6">
+        <div className="space-y-5 bg-white p-5 pt-3">
           <div className="relative">
             <StatusTabs label="Lọc trạng thái bài làm" value={filter} options={SUBMISSION_TABS.map(tab => ({ ...tab, count: filterCounts[tab.value] }))} onChange={setFilter} className="lg:pr-64" />
             <div className={cn(ds.searchControl, 'relative mt-3 lg:absolute lg:right-0 lg:bottom-2 lg:mt-0')}>
@@ -994,11 +951,10 @@ export function InClassShiftResultsPage() {
                 onKeyDown={searchInput.onKeyDown}
                 placeholder="MSSV hoặc họ tên..."
                 aria-label="Tìm sinh viên"
-                className="h-10 w-full rounded-full border border-[#4988C4] bg-white pr-3 pl-9 text-sm font-semibold text-[#0F2854] placeholder:text-[#27476E] outline-none focus:ring-2 focus:ring-[#4988C4]/30"
+                className="h-10 w-full rounded-full border border-[#4988C4] bg-white pr-3 pl-9 text-sm font-semibold outline-none focus:ring-2 focus:ring-[#4988C4]/30"
               />
             </div>
           </div>
-        </div>
 
         {loadError && (
           <div
@@ -1022,9 +978,9 @@ export function InClassShiftResultsPage() {
         )}
 
         {loading ? (
-          <div className="flex min-h-72 flex-col items-center justify-center px-5 text-center">
+          <div className="flex min-h-72 flex-col items-center justify-center text-center">
             <LoaderCircle className="size-7 animate-spin text-[#1C4D8D] motion-reduce:animate-none" />
-            <p className="mt-3 text-sm font-semibold text-[#1E3A5F]">Đang tải bài nộp...</p>
+            <p className="mt-3 text-sm font-semibold text-[#5b6b84]">Đang tải bài nộp...</p>
           </div>
         ) : loadError && submissions.length === 0 ? null : filtered.length === 0 ? (
           <div className="p-4 sm:p-5">
@@ -1035,7 +991,7 @@ export function InClassShiftResultsPage() {
             />
           </div>
         ) : (
-          <div className="divide-y divide-[#CBD8E6]">
+          <div className="divide-y divide-[#4988C4]/30">
             {filtered.map((item) => {
               const viewing = reviewOpen && item.id === selectedId
               const inProgress = isInProgress(item.status)
@@ -1062,14 +1018,14 @@ export function InClassShiftResultsPage() {
                     }
                   }}
                   className={cn(
-                    'relative grid cursor-pointer gap-3 px-4 py-4 transition sm:px-6 lg:grid-cols-[minmax(0,1fr)_8.5rem_minmax(11rem,16rem)_140px_140px_auto] lg:items-center',
+                    'relative grid cursor-pointer gap-3 px-4 py-4 transition lg:grid-cols-[minmax(0,1fr)_7rem_minmax(11rem,20rem)_110px_110px_auto] lg:items-center',
                     viewing
                       ? 'bg-[#D7F1F8] shadow-[inset_4px_0_0_0_#1C4D8D] ring-1 ring-inset ring-[#4988C4]/55'
                       : 'hover:bg-[#F4FBFD]',
                   )}
                 >
                   {viewing && (
-                    <span className="pointer-events-none absolute top-3 right-3 rounded-full bg-[#1C4D8D] px-2 py-0.5 text-[10px] font-bold tracking-wide text-white uppercase">
+                    <span className="pointer-events-none absolute top-3 right-3 rounded-full border border-[#0F2854] bg-[#1C4D8D] px-2 py-0.5 text-[10px] font-bold tracking-wide text-white uppercase">
                       Đang xem
                     </span>
                   )}
@@ -1087,7 +1043,7 @@ export function InClassShiftResultsPage() {
                         {badge.label}
                       </span>
                     </div>
-                    <p className="mt-1 text-sm text-[#1E3A5F]">
+                    <p className="mt-1 text-sm text-[#8794a6]">
                       {absent
                         ? 'Vắng mặt · Không dự thi'
                         : inProgress
@@ -1099,28 +1055,28 @@ export function InClassShiftResultsPage() {
                   </div>
 
                   <div className="flex items-center gap-2 lg:block">
-                    <span className="text-sm font-semibold text-[#1E3A5F] lg:block">MSSV</span>
+                    <span className="text-sm font-semibold text-[#8995a6] lg:block">MSSV</span>
                     <p className="mt-0.5 font-mono text-sm font-bold text-[#1C4D8D]">
                       {item.studentCode !== '—' ? item.studentCode : 'Chưa có'}
                     </p>
                   </div>
 
                   <div className="flex min-w-0 items-center gap-2 lg:block">
-                    <span className="text-sm font-semibold text-[#1E3A5F] lg:block">Email</span>
+                    <span className="text-sm font-semibold text-[#8995a6] lg:block">Email</span>
                     <p className="mt-0.5 truncate text-sm font-semibold text-[#1C4D8D]">
                       {item.studentEmail || '—'}
                     </p>
                   </div>
 
                   <div className="flex items-center gap-2 lg:block">
-                    <span className="text-sm font-semibold text-[#1E3A5F] lg:block">AI cả bài</span>
+                    <span className="text-sm font-semibold text-[#8995a6] lg:block">AI cả bài</span>
                     <span className="mt-0.5 inline-flex rounded-lg bg-[#4988C4]/16 px-2.5 py-1 text-sm font-bold text-[#1C4D8D]">
                       {aiLabel}
                     </span>
                   </div>
 
                   <div className="flex items-center gap-2 lg:block">
-                    <span className="text-sm font-semibold text-[#1E3A5F] lg:block">Điểm cuối</span>
+                    <span className="text-sm font-semibold text-[#8995a6] lg:block">Điểm cuối</span>
                     <span className="mt-0.5 text-base font-black text-[#0F2854]">{finalLabel}</span>
                   </div>
 
@@ -1165,6 +1121,7 @@ export function InClassShiftResultsPage() {
             })}
           </div>
         )}
+        </div>
       </section>
       </div>
 
@@ -1226,15 +1183,15 @@ export function InClassShiftResultsPage() {
                     </div>
                   </div>
                   <div className="mt-3 flex flex-wrap gap-2">
-                    <span className="rounded-full bg-[#D7F1F8] px-2.5 py-1 text-xs font-bold text-[#1C4D8D]">
+                    <span className="rounded-full border border-[#9EB7D2] bg-[#D7F1F8] px-2.5 py-1 text-xs font-bold text-[#1C4D8D]">
                       MSSV {selected.studentCode !== '—' ? selected.studentCode : 'chưa có'}
                     </span>
                     {selected.studentEmail ? (
-                      <span className="max-w-full truncate rounded-full bg-[#D7F1F8] px-2.5 py-1 text-xs font-semibold text-[#1C4D8D]">
+                      <span className="max-w-full truncate rounded-full border border-[#9EB7D2] bg-[#D7F1F8] px-2.5 py-1 text-xs font-semibold text-[#1C4D8D]">
                         {selected.studentEmail}
                       </span>
                     ) : null}
-                    <span className="rounded-full bg-[#eef3f8] px-2.5 py-1 text-xs font-semibold text-[#1E3A5F]">
+                    <span className="rounded-full border border-[#CBD8E6] bg-[#eef3f8] px-2.5 py-1 text-xs font-semibold text-[#5b6b84]">
                       {viewingAbsent
                         ? 'Vắng mặt'
                         : viewingInProgress
@@ -1273,29 +1230,22 @@ export function InClassShiftResultsPage() {
                 </div>
 
                 {!viewingInProgress && !viewingAbsent && answers.length > 0 && (
-                  <div className="flex shrink-0 gap-2 overflow-x-auto border-b border-[#9EB7D2] bg-white px-5 py-3">
-                    {answers.map((answer, index) => {
-                      const active = index === answerIndex
-                      const mainNo = answer.mainOrderIndex ?? index + 1
-                      const label = answer.isFollowUp
-                        ? `Câu ${mainNo} · Phụ #${answer.followUpIndex || 1}`
-                        : `Câu ${mainNo}`
-                      return (
-                        <button
-                          key={answer.answerId}
-                          type="button"
-                          onClick={() => setAnswerCursor(index)}
-                          className={cn(
-                            'inline-flex min-h-9 shrink-0 items-center rounded-full px-3.5 text-sm font-bold transition',
-                            active
-                              ? 'bg-[#1C4D8D] text-white'
-                              : 'bg-[#F4FBFD] text-[#1C4D8D] hover:bg-[#D7F1F8]',
-                          )}
-                        >
-                          {label}
-                        </button>
-                      )
-                    })}
+                  <div className="shrink-0 overflow-x-auto border-b border-[#82aedb]/55 bg-white px-5 pt-3">
+                    <StatusTabs
+                      label="Các câu trong bài làm"
+                      className="min-w-max flex-nowrap [&>button]:flex-1 [&>button]:justify-center [&>button]:gap-1 [&>button]:px-2 [&>button]:text-xs sm:[&>button]:text-sm"
+                      value={String(answerIndex)}
+                      options={answers.map((answer, index) => {
+                        const mainNo = answer.mainOrderIndex ?? index + 1
+                        return {
+                          value: String(index),
+                          label: answer.isFollowUp
+                            ? `Câu ${mainNo} · Phụ #${answer.followUpIndex || 1}`
+                            : `Câu ${mainNo}`,
+                        }
+                      })}
+                      onChange={(value) => setAnswerCursor(Number(value))}
+                    />
                   </div>
                 )}
 
@@ -1408,7 +1358,7 @@ export function InClassShiftResultsPage() {
                           <h3 className="mt-2 text-base leading-snug font-bold text-[#0F2854]">
                             {activeAnswer.title}
                           </h3>
-                          <p className="mt-3 text-[15px] leading-relaxed whitespace-pre-wrap text-[#0F2854]">
+                          <p className="mt-3 text-[15px] leading-relaxed whitespace-pre-wrap text-[#24364f]">
                             {activeAnswer.isFollowUp
                               ? activeAnswer.followUpPrompt?.trim() ||
                                 activeAnswer.content?.trim() ||
@@ -1416,8 +1366,8 @@ export function InClassShiftResultsPage() {
                               : activeAnswer.content?.trim() || 'Không có nội dung đề bài.'}
                           </p>
                         </section>
-                        <section className={cn('rounded-2xl border border-[#9EB7D2] bg-white p-4', ds.panelShadow)}>
-                          <p className="text-xs font-bold tracking-[0.07em] text-[#1E3A5F] uppercase">
+                        <section className={cn('rounded-2xl border border-[#82aedb]/55 bg-white p-4', ds.panelShadow)}>
+                          <p className="text-xs font-bold tracking-[0.07em] text-[#5b6b84] uppercase">
                             Câu trả lời
                           </p>
                           <p className="mt-2 text-[15px] leading-relaxed whitespace-pre-wrap text-[#0F2854]">
@@ -1466,7 +1416,7 @@ export function InClassShiftResultsPage() {
                         </button>
                       </div>
                     ) : (
-                      <p className="w-full rounded-xl border border-[#9EB7D2] bg-[#f3f6fa] px-3 py-2.5 text-center text-xs text-[#1E3A5F]">
+                      <p className="w-full rounded-xl border border-[#82aedb]/55 bg-[#f3f6fa] px-3 py-2.5 text-center text-xs text-[#5b6b84]">
                         Ca đã chốt. Không thể chỉnh điểm.
                       </p>
                     )}
@@ -1632,7 +1582,7 @@ export function InClassShiftResultsPage() {
                 rows={3}
                 placeholder="Nhập lý do điều chỉnh điểm hoặc nhận xét hậu kiểm..."
                 className={cn(
-                  'mt-1 min-h-20 w-full resize-y rounded-xl border border-[#4988C4] bg-white px-3 py-2.5 text-sm text-[#0F2854] placeholder:text-[#27476E] outline-none focus:ring-2 focus:ring-[#4988C4]/30',
+                  'mt-1 min-h-20 w-full resize-y rounded-xl border border-[#4988C4] bg-white px-3 py-2.5 text-sm outline-none focus:ring-2 focus:ring-[#4988C4]/30',
                   examCommentError && fieldInvalidClass,
                 )}
               />
@@ -1653,18 +1603,6 @@ export function InClassShiftResultsPage() {
           onClose={() => {
             if (!busy) setAbsentPickerOpen(false)
           }}
-          footer={(
-            <DialogFooter>
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => setAbsentPickerOpen(false)}
-                className={ds.outlineButton}
-              >
-                Đóng
-              </button>
-            </DialogFooter>
-          )}
         >
           <p className="text-xs leading-relaxed text-[#1E3A5F]">
             Chọn sinh viên thuộc lớp chưa vào ca hoặc chưa nộp câu trả lời nào để đánh dấu{' '}
@@ -1769,7 +1707,7 @@ export function InClassShiftResultsPage() {
         <ConfirmDialog
           tone="warning"
           icon={Lock}
-          title="Chốt bảng điểm chính thức?"
+          title="Chốt One-Way Lock?"
           message="Sau khi chốt, bảng điểm thành phần của ca này không thể chỉnh sửa. Hành động không hoàn tác."
           confirmLabel="Xác nhận chốt"
           cancelLabel="Hủy"

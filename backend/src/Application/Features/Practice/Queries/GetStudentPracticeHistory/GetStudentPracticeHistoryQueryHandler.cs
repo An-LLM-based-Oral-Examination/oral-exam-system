@@ -55,21 +55,17 @@ public sealed class GetStudentPracticeHistoryQueryHandler : IRequestHandler<GetS
         var result = sessions.Select(s =>
         {
             var answers = s.Answers ?? new List<PracticeAnswer>();
-            var plannedQuestionCount = s.SelectedQuestionIds.Count;
-            var distinctMainQuestionIds = answers
-                .Where(a => !a.IsFollowUp)
-                .Select(a => a.QuestionId)
-                .Distinct()
-                .ToList();
-            var answeredMainCount = distinctMainQuestionIds.Count;
             var actualAnsweredMainCount = answers
                 .Where(a => !a.IsFollowUp && !string.IsNullOrWhiteSpace(a.AnswerText))
                 .Select(a => a.QuestionId)
                 .Distinct()
                 .Count();
-            var totalQuestions = Math.Max(plannedQuestionCount, answeredMainCount);
+            var totalQuestions = s.SelectedQuestionIds
+                .Concat(answers.Where(a => !a.IsFollowUp).Select(a => a.QuestionId))
+                .Distinct()
+                .Count();
 
-            var avgScore = s.TotalScore ?? PracticeSessionTimeoutHelper.ComputeSessionTotalScore(s, answers);
+            var avgScore = PracticeSessionTimeoutHelper.ResolveSessionTotalScore(s, answers);
 
             return new PracticeHistoryItemDto
             {

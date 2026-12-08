@@ -92,7 +92,7 @@ public sealed class GetStudentDashboardQueryHandler(
         foreach (var session in practiceSessions)
         {
             var answers = session.Answers ?? new List<PracticeAnswer>();
-            var resolvedScore = session.TotalScore ?? PracticeSessionTimeoutHelper.ComputeSessionTotalScore(session, answers);
+            var resolvedScore = PracticeSessionTimeoutHelper.ResolveSessionTotalScore(session, answers);
             if (resolvedScore.HasValue)
             {
                 practiceSessionScores.Add(resolvedScore.Value);

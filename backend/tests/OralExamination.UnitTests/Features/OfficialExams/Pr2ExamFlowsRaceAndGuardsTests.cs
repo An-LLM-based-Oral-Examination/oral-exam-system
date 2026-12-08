@@ -68,8 +68,8 @@ public sealed class Pr2ExamFlowsRaceAndGuardsTests
         return bytes;
     }
 
-    [Fact(DisplayName = "PR2-2.1: MF-05 chặn SELECTED_CLOS có số CLO > số câu/SV (422) và AllocateBalancedQuestions không tự fallback sang kho chung")]
-    public async Task Pr2_2_1_InClassShift_RejectsSelectedClosGreaterThanTotalQuestions_AndPoolAllocatorReturnsEmpty()
+    [Fact(DisplayName = "PR2-2.1: MF-05 chọn đủ số câu từ tập CLO khi số CLO lớn hơn số câu/SV")]
+    public async Task Pr2_2_1_InClassShift_AllocatesOnlyFromSelectedClosWhenThereAreFewerQuestions()
     {
         await using var db = CreateDbContext();
         var lecturer = new User { Id = Guid.NewGuid(), Email = "gv.pr2@fpt.edu.vn", FullName = "GV PR2", Role = UserRole.Lecturer, IsActive = true };
@@ -94,7 +94,7 @@ public sealed class Pr2ExamFlowsRaceAndGuardsTests
         var createResult = await handler.Handle(new CreateInClassShiftCommand(
             lecturer.Id,
             cls.Id,
-            "Ca lỗi 3 CLO / 2 câu",
+            "Ca 3 CLO / 2 câu",
             DateTime.UtcNow.AddMinutes(5),
             DateTime.UtcNow.AddMinutes(50),
             QuestionPoolMode: InClassShiftPoolConfig.SelectedClos,
@@ -102,12 +102,13 @@ public sealed class Pr2ExamFlowsRaceAndGuardsTests
             SelectedDifficulties: ["easy"],
             SelectedCloIds: [clo1.Id, clo2.Id, clo3.Id]), CancellationToken.None);
 
-        createResult.IsSuccess.Should().BeFalse();
-        InClassShiftErrors.IsUnprocessablePoolError(createResult.Error).Should().BeTrue();
-        createResult.Error.Should().Contain("Số CLO đã chọn (3) không được lớn hơn số câu hỏi mỗi sinh viên (2)");
+        createResult.IsSuccess.Should().BeTrue();
+        createResult.Value.SelectedCloIds.Should().Equal(clo1.Id, clo2.Id, clo3.Id);
 
+        var outsideQuestion = new PoolCandidateQuestion(Guid.NewGuid(), Guid.NewGuid(), "easy");
         var candidates = new List<PoolCandidateQuestion>
         {
+            outsideQuestion,
             new(Guid.NewGuid(), clo1.Id, "easy"),
             new(Guid.NewGuid(), clo2.Id, "easy"),
             new(Guid.NewGuid(), clo3.Id, "easy")
@@ -120,7 +121,7 @@ public sealed class Pr2ExamFlowsRaceAndGuardsTests
             targetCount: 2,
             usageCounts: new Dictionary<Guid, int>());
 
-        allocated.Should().BeEmpty("SELECTED_CLOS phải trả rỗng khi số CLO vượt số câu/SV thay vì lặng lẽ bỏ lọc CLO");
+        allocated.Should().HaveCount(2).And.OnlyHaveUniqueItems().And.NotContain(outsideQuestion.Id);
     }
 
     [Fact(DisplayName = "PR2-2.2A: OfficialExamGradingWorker thăng hạng vé SUBMITTED -> AI_GRADED dưới khóa ticket khi câu còn lại đã audited và tự phục hồi khi replay")]

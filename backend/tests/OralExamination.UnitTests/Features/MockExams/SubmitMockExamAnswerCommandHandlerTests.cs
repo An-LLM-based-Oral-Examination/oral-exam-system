@@ -834,18 +834,24 @@ public class SubmitMockExamAnswerCommandHandlerTests
         result.Error.Should().Contain("Không nhận diện được giọng nói rõ ràng");
     }
 
-    [Fact(DisplayName = "15. Môn Tiếng Anh ENTxxx truyền mã môn + tên môn làm vocabularyHint (không lộ đề bài)")]
-    public async Task Handle_ForEntCourse_PassesCourseCodeAndNameAsVocabularyHintWithoutQuestionLeak()
+    [Theory]
+    [InlineData("ENT", "SPK101", "lang:en")]
+    [InlineData("SE", "ENT104", "ENT104 - English 1")]
+    public async Task Handle_UsesAcademicProgramToSetEnglishTranscriptionHint(
+        string programCode, string courseCode, string? expectedHint)
     {
         using var context = CreateDbContext();
         var studentId = Guid.NewGuid();
         var courseId = Guid.NewGuid();
         var questionId = Guid.NewGuid();
 
+        var program = new AcademicProgram { Code = programCode, Name = programCode };
+        context.AcademicPrograms.Add(program);
         context.Courses.Add(new Course
         {
             Id = courseId,
-            Code = "ent104",
+            Code = courseCode,
+            AcademicProgramId = program.Id,
             Name = "English 1",
             IsActive = true
         });
@@ -912,9 +918,7 @@ public class SubmitMockExamAnswerCommandHandlerTests
         var result = await handler.Handle(command, CancellationToken.None);
 
         result.IsSuccess.Should().BeTrue();
-        capturedHint.Should().Be("ENT104 - English 1");
-        capturedHint.Should().NotContain("Daily Routine");
-        capturedHint.Should().NotContain("weekday");
+        capturedHint.Should().Be(expectedHint);
     }
 
     [Fact(DisplayName = "16. Ghép transcript nhiều đoạn 20s bị cắt giữa câu vẫn vượt xác thực server, không bóc băng đè mất phần đầu")]

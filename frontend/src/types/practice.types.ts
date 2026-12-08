@@ -167,6 +167,7 @@ export interface PracticeSessionDetail {
   studentName: string
   practiceMode: ApiPracticeMode
   status: PracticeSessionStatus
+  totalScore?: number | null
   transcriptBufferSeconds: number
   startedAt: string
   endedAt: string | null

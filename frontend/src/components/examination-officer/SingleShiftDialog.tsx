@@ -1619,7 +1619,7 @@ function CreateShiftWizardContent({
                         {selectedCourse.courseCode} · {selectedCourse.courseName}
                       </strong>
                       {selectedCourseSessions.length > 0 ? (
-                        <span className="rounded-full bg-[#eef7fd] px-2.5 py-0.5 text-[11px] font-bold text-[#1C4D8D]">
+                        <span className="rounded-full border border-[#9EB7D2] bg-[#eef7fd] px-2.5 py-0.5 text-[11px] font-bold text-[#1C4D8D]">
                           {selectedCourseSessions.length} đợt thi đã mở
                         </span>
                       ) : null}

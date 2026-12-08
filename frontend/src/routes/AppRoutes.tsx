@@ -36,6 +36,7 @@ import {
   LecturerClassDetailPage,
   LecturerClassManagementPage,
   LecturerDashboardPage,
+  ProctorShiftsPage,
   ProctorAttendancePage,
   QuestionStudioPage,
   ExaminationOfficerDashboardPage,
@@ -57,8 +58,7 @@ import {
   PracticeSessionPage,
   MockExamPage,
   MockExamSessionPage,
-  OfficialExamPage,
-  ExamHistoryPage,
+  StudentOfficialExamsPage,
 } from '@/routes/AppRoutePages'
 import { ROUTE_PATHS } from '@/routes/routePaths'
 
@@ -137,9 +137,8 @@ export const appRoutes = createRoutesFromElements(
             <Route path="/practice" element={<PracticePage />} />
             <Route path="/practice/session" element={<PracticeSessionPage />} />
             <Route path="/mock-exam" element={<MockExamPage />} />
-            <Route path="/exam" element={<OfficialExamPage />} />
+            <Route path="/exam" element={<StudentOfficialExamsPage />} />
             <Route path="/student/official-exam" element={<Navigate to="/exam" replace />} />
-            <Route path="/results" element={<ExamHistoryPage />} />
           </Route>
         </Route>
       </Route>
@@ -361,7 +360,7 @@ export const appRoutes = createRoutesFromElements(
 
       {/* Proctor portal: attendance, seat monitor and anti-cheat violation logging */}
       <Route element={<ProtectedRoute allowedRoles={['Proctor']} />}>
-        <Route element={<AppLayout />}>
+        <Route element={<AppLayout showSidebar={false} />}>
           <Route
             element={
               <RoleRouteErrorBoundary portalLabel="Cổng Giám thị">
@@ -371,6 +370,7 @@ export const appRoutes = createRoutesFromElements(
               </RoleRouteErrorBoundary>
             }
           >
+            <Route path="/proctor" element={<ProctorShiftsPage />} />
             <Route path="/proctor/attendance" element={<ProctorAttendancePage />} />
           </Route>
         </Route>
