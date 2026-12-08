@@ -49,6 +49,7 @@ import {
   formatEoDate,
   formatPreparationStatusLabel,
   getSessionStatusMeta,
+  resolveDefaultExamDate,
 } from '@/components/examination-officer/eoFormatters'
 import {
   createInitialShiftForm,
@@ -125,6 +126,7 @@ export function ExaminationOfficerExamManagementPage() {
   const [candidateSessionId, setCandidateSessionId] = useState<string | null>(null)
   const lecturerRequestVersion = useRef(0)
   const offeringsEpochRef = useRef(0)
+  const loadingOfferingsSemesterIdRef = useRef<string | null>(null)
   const pageEpochRef = useRef(0)
   const initialSemesterParamRef = useRef(searchParams.get('semester')?.trim() ?? '')
   const hasInitializedSemesterFilterRef = useRef(false)
@@ -299,11 +301,13 @@ export function ExaminationOfficerExamManagementPage() {
   const loadOfferings = useCallback(async (semesterId: string) => {
     const epoch = ++offeringsEpochRef.current
     if (!semesterId) {
+      loadingOfferingsSemesterIdRef.current = null
       setOfferings([])
       setEligibleCourses([])
       setIsLoadingOfferings(false)
       return
     }
+    loadingOfferingsSemesterIdRef.current = semesterId
     setIsLoadingOfferings(true)
     setOfferingsError('')
     try {
@@ -345,6 +349,7 @@ export function ExaminationOfficerExamManagementPage() {
       )
     } finally {
       if (epoch === offeringsEpochRef.current) {
+        loadingOfferingsSemesterIdRef.current = null
         setIsLoadingOfferings(false)
       }
     }
@@ -508,6 +513,7 @@ export function ExaminationOfficerExamManagementPage() {
       window.clearTimeout(timer)
       pageEpochRef.current += 1
       offeringsEpochRef.current += 1
+      loadingOfferingsSemesterIdRef.current = null
       candidatePreviewEpochRef.current += 1
     }
   }, [loadPage])
@@ -594,7 +600,11 @@ export function ExaminationOfficerExamManagementPage() {
       semesterFilter !== 'ALL'
         ? semesterFilter
         : (pickCurrentSemester(semesters)?.id ?? semesters[0]?.id ?? '')
-    if (preferredSemesterId && preferredSemesterId !== shiftForm.semesterId) {
+    if (
+      preferredSemesterId &&
+      preferredSemesterId !== shiftForm.semesterId &&
+      loadingOfferingsSemesterIdRef.current !== preferredSemesterId
+    ) {
       void handleSemesterChange(preferredSemesterId)
     }
     setIsCreateShiftOpen(true)
@@ -733,12 +743,10 @@ export function ExaminationOfficerExamManagementPage() {
     if (!selectedSemester || !selectedCourse) {
       throw new Error('Vui lòng chọn học kỳ và môn thi trước khi gửi yêu cầu chuẩn bị đề.')
     }
-    if (!selectedAttemptSession || selectedAttemptActiveShiftCount <= 0) {
-      throw new Error(
-        'Hãy tạo ít nhất 1 ca thi trước, sau đó gửi yêu cầu chuẩn bị đề tại Bước 3 của trang Chi tiết kỳ thi.',
-      )
-    }
-    const session = selectedAttemptSession
+    const refStart =
+      shiftForm.shifts[0]?.startTime ||
+      resolveDefaultExamDate(input.deadline, selectedSemester, 2)
+    const session = selectedAttemptSession ?? (await resolveSession(refStart))
     const created = await examPreparationService.request(session.id, input)
     let refreshedFromServer = false
     if (typeof examPreparationService.list === 'function') {
@@ -1105,9 +1113,22 @@ export function ExaminationOfficerExamManagementPage() {
         candidatePreview?.canCommit &&
         typeof officialExamService.autoAllocateStudents === 'function'
       ) {
+        const maxPlannedRoomSeats = validatedShifts.reduce(
+          (maxVal, shiftItem) =>
+            shiftItem.rooms.reduce((roomMax, room) => Math.max(roomMax, room.maxSeats), maxVal),
+          0,
+        )
+        const requiredSetsForAutoAllocate = Math.max(
+          1,
+          Math.min(50, maxPlannedRoomSeats || DEFAULT_SHIFT_CAPACITY),
+        )
+        const effectiveAssignSets =
+          shiftForm.assignHandedOverExamSets &&
+          (!selectedEligibleCourse ||
+            selectedEligibleCourse.handedOverExamSetCount >= requiredSetsForAutoAllocate)
         const allocation = await officialExamService.autoAllocateStudents(session.id, {
           shiftIds: createdShiftIds.length > 0 ? createdShiftIds : null,
-          assignHandedOverExamSets: shiftForm.assignHandedOverExamSets,
+          assignHandedOverExamSets: effectiveAssignSets,
           dryRun: false,
         })
         allocatedCount = allocation.newlyAllocatedCount

@@ -71,7 +71,11 @@ function OfficerNavbar({ onOpenSidebar }: { onOpenSidebar: () => void }) {
   const location = useLocation()
   const [isNotificationOpen, setIsNotificationOpen] = useState(false)
   const hasNotifications = Boolean(user)
-  const notifications = useStudentNotifications(hasNotifications && isNotificationOpen, hasNotifications)
+  const notifications = useStudentNotifications(
+    hasNotifications && isNotificationOpen,
+    hasNotifications,
+    user?.id ?? null,
+  )
   const page = resolveOfficerPage(location.pathname)
   const Icon = page.icon
   const initials = (user?.fullName ?? 'Khảo thí')

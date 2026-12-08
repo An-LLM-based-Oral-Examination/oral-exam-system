@@ -13,7 +13,9 @@ namespace OralExamination.Application.Features.Speech.Queries.SynthesizeSpeech;
 public sealed record SynthesizeSpeechQuery(
     string Text,
     string? VoiceName = null,
-    double SpeakingRate = 1.0
+    double SpeakingRate = 1.0,
+    string? StylePrompt = null,
+    bool PreferExpressive = false
 ) : IRequest<Result<SpeechSynthesisResult>>;
 
 public sealed class SynthesizeSpeechQueryValidator : AbstractValidator<SynthesizeSpeechQuery>
@@ -27,6 +29,11 @@ public sealed class SynthesizeSpeechQueryValidator : AbstractValidator<Synthesiz
         RuleFor(x => x.SpeakingRate)
             .InclusiveBetween(0.5, 2.0)
             .WithMessage("Tốc độ đọc phải nằm trong khoảng từ 0.5x đến 2.0x.");
+
+        RuleFor(x => x.StylePrompt)
+            .MaximumLength(200)
+            .When(x => x.StylePrompt is not null)
+            .WithMessage("Chỉ dẫn sắc thái giọng đọc (stylePrompt) không được vượt quá 200 ký tự.");
     }
 }
 
@@ -46,11 +53,19 @@ public sealed class SynthesizeSpeechQueryHandler(ITextToSpeechService textToSpee
 
         try
         {
-            var synthesisResult = await textToSpeechService.SynthesizeSpeechAsync(
-                request.Text.Trim(),
-                request.VoiceName,
-                clampedRate,
-                cancellationToken);
+            var synthesisResult = !string.IsNullOrWhiteSpace(request.StylePrompt) || request.PreferExpressive
+                ? await textToSpeechService.SynthesizeSpeechAsync(
+                    request.Text.Trim(),
+                    request.VoiceName,
+                    clampedRate,
+                    request.StylePrompt,
+                    request.PreferExpressive,
+                    cancellationToken)
+                : await textToSpeechService.SynthesizeSpeechAsync(
+                    request.Text.Trim(),
+                    request.VoiceName,
+                    clampedRate,
+                    cancellationToken);
 
             return Result<SpeechSynthesisResult>.Success(synthesisResult);
         }

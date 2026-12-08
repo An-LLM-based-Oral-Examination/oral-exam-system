@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertTriangle,
   Armchair,
+  Camera,
   CheckCircle2,
   Laptop,
   LoaderCircle,
@@ -26,6 +27,10 @@ import { cn } from '@/lib/utils'
 import { EmptyState } from '@/components/common/EmptyState'
 import { FieldError } from '@/components/common/formField'
 import { fieldInvalidClass, fieldLabelClass } from '@/components/common/formFieldClasses'
+import {
+  TicketCheckInPhotoDialog,
+  type TicketCheckInPhotoTarget,
+} from '@/components/official-exams/TicketCheckInPhotoDialog'
 import { BannerFact, LecturerPageBanner, SectionHeader } from '@/design/ui'
 import { ds } from '@/design/system'
 import { attendanceRoles } from '@/lib/task09Permissions'
@@ -53,6 +58,7 @@ const ANTI_CHEAT_EVENT_LABELS: Record<string, string> = {
   TAB_SWITCH_OR_BLUR: 'Chuyển cửa sổ / rời màn hình',
   UNAUTHORIZED_DEVICE: 'Thiết bị / tài liệu cấm',
   IDENTITY_MISMATCH: 'Sai lệch giấy tờ',
+  CAMERA_UNAVAILABLE_AT_CHECKIN: 'Thiếu camera khi vào thi (cần đối chiếu thẻ SV)',
 }
 
 function isLockTriggeringAlert(alert: ExamAntiCheatLog): boolean {
@@ -168,6 +174,7 @@ export function ProctorAttendancePage() {
   const [monitor, setMonitor] = useState<ShiftAttendanceMonitor | null>(null)
   const [historicalLogs, setHistoricalLogs] = useState<ExamAntiCheatLog[]>([])
   const [selectedSeatNumber, setSelectedSeatNumber] = useState<number | null>(null)
+  const [photoTarget, setPhotoTarget] = useState<TicketCheckInPhotoTarget | null>(null)
   const [violationEventType, setViolationEventType] = useState('PROCTOR_REPORTED_VIOLATION')
   const [violationSeverity, setViolationSeverity] = useState('HIGH')
   const [violationDetails, setViolationDetails] = useState('')
@@ -335,6 +342,7 @@ export function ProctorAttendancePage() {
     const map = new Map<string, number>()
     for (const alert of mergedAlerts) {
       if (!alert.ticketId) continue
+      if (alert.eventType?.toUpperCase() === 'CAMERA_UNAVAILABLE_AT_CHECKIN') continue
       const prev = map.get(alert.ticketId) ?? 0
       map.set(alert.ticketId, Math.max(prev, alert.violationCount))
     }
@@ -511,6 +519,7 @@ export function ProctorAttendancePage() {
       monitorShiftIdRef.current = null
       setHistoricalLogs([])
       setSelectedSeatNumber(null)
+      setPhotoTarget(null)
       setShowAllAlerts(false)
       setError('')
       setNotice('')
@@ -540,6 +549,7 @@ export function ProctorAttendancePage() {
   return (
     <div className={ds.page}>
       <LecturerPageBanner
+        compact
         icon={MonitorCheck}
         eyebrow={
           seatCapacity ? `Giám thị phòng thi · ${seatCapacity} ghế` : 'Giám thị phòng thi'
@@ -547,8 +557,8 @@ export function ProctorAttendancePage() {
         title="Điểm danh & Báo cáo vi phạm phòng thi"
         description={
           seatCapacity
-            ? `Giám thị đối chiếu thẻ sinh viên/CCCD để điểm danh theo số ghế (1–${seatCapacity}), giám sát máy tính dự thi và ghi nhận vi phạm trong phòng thi.`
-            : 'Chọn ca thi được phân công để đối chiếu thẻ sinh viên/CCCD, theo dõi sơ đồ ghế phòng thi và nhận cảnh báo giám sát trực tiếp.'
+            ? `Đối chiếu thẻ SV/CCCD điểm danh theo ghế (1–${seatCapacity}) và ghi nhận vi phạm.`
+            : 'Chọn ca thi để điểm danh theo sơ đồ ghế và theo dõi cảnh báo trực tiếp.'
         }
         extras={
           <>
@@ -754,17 +764,10 @@ export function ProctorAttendancePage() {
                 )
                 const hasAlert = liveViolations > 0
                 return (
-                  <button
+                  <article
                     key={seat.seatNumber}
-                    type="button"
-                    onClick={() => {
-                      setSelectedSeatNumber(seat.seatNumber)
-                      setTargetSeatInput(String(seat.seatNumber))
-                      setSeatChangeError('')
-                      setViolationDetailsError('')
-                    }}
                     className={cn(
-                      'min-h-32 rounded-2xl border p-3 text-left transition hover:-translate-y-0.5',
+                      'flex min-h-32 flex-col justify-between rounded-2xl border p-3 text-left transition hover:-translate-y-0.5',
                       seat.isSuspended
                         ? 'border-rose-500 bg-[#fff5f6]'
                         : hasAlert
@@ -776,49 +779,94 @@ export function ProctorAttendancePage() {
                               : 'border-[#7290B0] bg-white',
                     )}
                   >
-                    <div className="flex items-center justify-between gap-1">
-                      <span className="font-mono text-sm font-black text-[#1C4D8D]">
-                        #{String(seat.seatNumber).padStart(2, '0')}
-                      </span>
-                      <div className="flex items-center gap-1">
-                        {liveViolations > 0 ? (
-                          <span className="rounded-full bg-[#fdecec] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#a43d4b]">
-                            VP: {liveViolations}
-                          </span>
-                        ) : null}
-                        {seat.isSuspended ? (
-                          <AlertTriangle className="size-4 text-[#b8404b]" />
-                        ) : seat.isCheckedIn ? (
-                          <CheckCircle2 className="size-4 text-[#0f765b]" />
-                        ) : (
-                          <UserX className="size-4 text-[#1E3A5F]" />
-                        )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedSeatNumber(seat.seatNumber)
+                        setTargetSeatInput(String(seat.seatNumber))
+                        setSeatChangeError('')
+                        setViolationDetailsError('')
+                      }}
+                      className="w-full text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D]"
+                    >
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="font-mono text-sm font-black text-[#1C4D8D]">
+                          #{String(seat.seatNumber).padStart(2, '0')}
+                        </span>
+                        <div className="flex items-center gap-1">
+                          {liveViolations > 0 ? (
+                            <span className="rounded-full bg-[#fdecec] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#a43d4b]">
+                              VP: {liveViolations}
+                            </span>
+                          ) : null}
+                          {seat.isSuspended ? (
+                            <AlertTriangle className="size-4 text-[#b8404b]" />
+                          ) : seat.isCheckedIn ? (
+                            <CheckCircle2 className="size-4 text-[#0f765b]" />
+                          ) : (
+                            <UserX className="size-4 text-[#1E3A5F]" />
+                          )}
+                        </div>
                       </div>
-                    </div>
-                    <p className="mt-2.5 truncate text-xs font-bold text-[#0F2854]">
-                      {seat.fullName || 'Ghế trống'}
-                    </p>
-                    <p className="mt-1 truncate font-mono text-[10px] text-[#1E3A5F]">
-                      {seat.studentCode || 'Chưa cấp vé'}
-                    </p>
-                    {seat.isOccupied ? (
-                      <>
-                        <p
-                          className="mt-1 truncate text-[10px] font-semibold text-[#245997]"
-                          title={seat.examCode ?? undefined}
+                      <p className="mt-2.5 truncate text-xs font-bold text-[#0F2854]">
+                        {seat.fullName || 'Ghế trống'}
+                      </p>
+                      <p className="mt-1 truncate font-mono text-[10px] text-[#1E3A5F]">
+                        {seat.studentCode || 'Chưa cấp vé'}
+                      </p>
+                      {seat.isOccupied ? (
+                        <>
+                          <p
+                            className="mt-1 truncate text-[10px] font-semibold text-[#245997]"
+                            title={seat.examCode ?? undefined}
+                          >
+                            Mã đề: {seat.examCode || '—'} · {formatTicketStatusLabel(seat.status)}
+                          </p>
+                          <p
+                            className="mt-1 flex items-center gap-1 truncate font-mono text-[10px] text-[#1E3A5F]"
+                            title={seat.deviceId ?? undefined}
+                          >
+                            <Laptop className="size-3 shrink-0" />
+                            {formatDeviceShort(seat.deviceId)}
+                          </p>
+                        </>
+                      ) : null}
+                    </button>
+
+                    {seat.isOccupied && seat.ticketId ? (
+                      <div className="mt-2 flex flex-wrap items-center justify-between gap-1.5 border-t border-[#CBD8E6]/70 pt-2">
+                        <span
+                          className={cn(
+                            'inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] font-bold',
+                            seat.hasCheckInPhoto
+                              ? 'border border-[#a9dfc7] bg-[#eaf8f1] text-[#14765e]'
+                              : 'border border-[#CBD8E6] bg-white text-[#536B87]',
+                          )}
                         >
-                          Mã đề: {seat.examCode || '—'} · {formatTicketStatusLabel(seat.status)}
-                        </p>
-                        <p
-                          className="mt-1 flex items-center gap-1 truncate font-mono text-[10px] text-[#1E3A5F]"
-                          title={seat.deviceId ?? undefined}
-                        >
-                          <Laptop className="size-3 shrink-0" />
-                          {formatDeviceShort(seat.deviceId)}
-                        </p>
-                      </>
+                          <Camera className="size-2.5 shrink-0" aria-hidden="true" />
+                          {seat.hasCheckInPhoto ? 'Đã chụp ảnh' : 'Chưa có ảnh'}
+                        </span>
+                        {seat.hasCheckInPhoto ? (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setPhotoTarget({
+                                ticketId: seat.ticketId!,
+                                studentCode: seat.studentCode,
+                                fullName: seat.fullName,
+                                seatNumber: seat.seatNumber,
+                                capturedAtUtc: seat.checkInPhotoCapturedAtUtc ?? null,
+                              })
+                            }
+                            aria-label={`Xem ảnh ghế #${String(seat.seatNumber).padStart(2, '0')}`}
+                            className="inline-flex items-center gap-1 rounded-lg border border-[#7290B0] bg-white px-2 py-0.5 text-[10px] font-bold text-[#1C4D8D] transition hover:border-[#1C4D8D] hover:bg-[#e9f4fc]"
+                          >
+                            Xem ảnh
+                          </button>
+                        ) : null}
+                      </div>
                     ) : null}
-                  </button>
+                  </article>
                 )
               })}
             </div>
@@ -921,38 +969,59 @@ export function ProctorAttendancePage() {
                     · Mã đề: {selectedSeat.examCode || '—'}
                   </p>
                 </div>
-                {canRecordAttendance && (
-                  <div className="flex flex-wrap gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  {selectedSeat.hasCheckInPhoto ? (
                     <button
                       type="button"
-                      disabled={!canMarkPresent}
-                      title={
-                        isSeatAttendanceLocked
-                          ? 'Vé thi đã nộp bài hoặc bị khóa, không thể điểm danh.'
-                          : undefined
+                      onClick={() =>
+                        setPhotoTarget({
+                          ticketId: selectedSeat.ticketId!,
+                          studentCode: selectedSeat.studentCode,
+                          fullName: selectedSeat.fullName,
+                          seatNumber: selectedSeat.seatNumber,
+                          capturedAtUtc: selectedSeat.checkInPhotoCapturedAtUtc ?? null,
+                        })
                       }
-                      onClick={() => void updateSeat(selectedSeat, true)}
-                      className={ds.primaryButton}
-                    >
-                      <UserCheck className="size-4" /> Điểm danh có mặt
-                    </button>
-                    <button
-                      type="button"
-                      disabled={!canMarkAbsent}
-                      title={
-                        isSeatAttendanceLocked
-                          ? 'Vé thi đã nộp bài hoặc bị khóa, không thể ghi vắng.'
-                          : hasBoundDevice
-                            ? 'Vé đã gắn thiết bị BYOD, không thể hoàn tác về vắng mặt.'
-                            : undefined
-                      }
-                      onClick={() => void updateSeat(selectedSeat, false)}
                       className={ds.outlineButton}
                     >
-                      <UserX className="size-4" /> Ghi vắng
+                      <Camera className="size-4" /> Xem ảnh xác thực
                     </button>
-                  </div>
-                )}
+                  ) : (
+                    <span className={ds.mutedChip}>Chưa có ảnh xác thực</span>
+                  )}
+                  {canRecordAttendance && (
+                    <>
+                      <button
+                        type="button"
+                        disabled={!canMarkPresent}
+                        title={
+                          isSeatAttendanceLocked
+                            ? 'Vé thi đã nộp bài hoặc bị khóa, không thể điểm danh.'
+                            : undefined
+                        }
+                        onClick={() => void updateSeat(selectedSeat, true)}
+                        className={ds.primaryButton}
+                      >
+                        <UserCheck className="size-4" /> Điểm danh có mặt
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!canMarkAbsent}
+                        title={
+                          isSeatAttendanceLocked
+                            ? 'Vé thi đã nộp bài hoặc bị khóa, không thể ghi vắng.'
+                            : hasBoundDevice
+                              ? 'Vé đã gắn thiết bị BYOD, không thể hoàn tác về vắng mặt.'
+                              : undefined
+                        }
+                        onClick={() => void updateSeat(selectedSeat, false)}
+                        className={ds.outlineButton}
+                      >
+                        <UserX className="size-4" /> Ghi vắng
+                      </button>
+                    </>
+                  )}
+                </div>
               </div>
 
               {canRecordAttendance && (isSeatAttendanceLocked || selectedSeat.isCheckedIn) ? (
@@ -1085,6 +1154,12 @@ export function ProctorAttendancePage() {
           description="Chọn ca thi được phân công ở thanh phía trên để xem sơ đồ ghế phòng thi và điểm danh."
         />
       )}
+      <TicketCheckInPhotoDialog
+        key={photoTarget?.ticketId ?? 'proctor-photo-closed'}
+        open={Boolean(photoTarget)}
+        target={photoTarget}
+        onClose={() => setPhotoTarget(null)}
+      />
     </div>
   )
 }

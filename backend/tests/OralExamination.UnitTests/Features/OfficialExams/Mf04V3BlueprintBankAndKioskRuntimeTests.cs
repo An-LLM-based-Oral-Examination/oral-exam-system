@@ -321,11 +321,24 @@ public sealed class Mf04V3BlueprintBankAndKioskRuntimeTests
 
         var workflow = new ExamPreparationCommandHandler(db);
 
-        // Strict Gate Q7: 0 ca thi -> Request bị chặn 422 SHIFTS_REQUIRED_BEFORE_PREPARATION
-        var blockedRequest = await workflow.Handle(new(sessionFeSem1.Id, officer.Id, officer.Role, PreparationAction.Request,
+        // Cho phép đặt đề sớm trước khi tạo ca thi (0 ca thi -> Request thành công, không còn chặn 422 SHIFTS_REQUIRED_BEFORE_PREPARATION)
+        var overLimitRequest = await workflow.Handle(new(sessionFeSem1.Id, officer.Id, officer.Role, PreparationAction.Request,
+            Request: new(51, DateTime.UtcNow.AddDays(10))), default);
+        overLimitRequest.IsSuccess.Should().BeFalse();
+        overLimitRequest.Error.Should().StartWith("VALIDATION:");
+
+        var earlyRequest = await workflow.Handle(new(sessionFeSem1.Id, officer.Id, officer.Role, PreparationAction.Request,
             Request: new(1, DateTime.UtcNow.AddDays(10))), default);
-        blockedRequest.IsSuccess.Should().BeFalse();
-        blockedRequest.Error.Should().Contain("SHIFTS_REQUIRED_BEFORE_PREPARATION");
+        earlyRequest.IsSuccess.Should().BeTrue(earlyRequest.Error);
+        var persistedFe1 = await db.OfficialExamSessions.AsNoTracking().SingleAsync(s => s.Id == sessionFeSem1.Id);
+        persistedFe1.PreparationRequestedAt.Should().NotBeNull();
+        persistedFe1.RequiredSetCount.Should().Be(1);
+
+        // Gửi lặp lại cho cùng đợt thi vẫn bị chặn CONFLICT
+        var duplicateRequest = await workflow.Handle(new(sessionFeSem1.Id, officer.Id, officer.Role, PreparationAction.Request,
+            Request: new(1, DateTime.UtcNow.AddDays(10))), default);
+        duplicateRequest.IsSuccess.Should().BeFalse();
+        duplicateRequest.Error.Should().StartWith("CONFLICT:");
 
         // Tạo ca thi cho 3 đợt thi
         var shiftFe1 = new RealExamSessionShift { Id = Guid.NewGuid(), SessionId = sessionFeSem1.Id, ShiftName = "Ca 1", RoomLab = "L1", StartTime = DateTime.UtcNow.AddDays(15), EndTime = DateTime.UtcNow.AddDays(15).AddHours(1), MaxSeats = 24, Status = "scheduled" };
@@ -334,8 +347,8 @@ public sealed class Mf04V3BlueprintBankAndKioskRuntimeTests
         db.RealExamSessionShifts.AddRange(shiftFe1, shiftRe1, shiftFe2);
         await db.SaveChangesAsync();
 
-        // Request thành công cho cả 3 đợt
-        foreach (var sid in new[] { sessionFeSem1.Id, sessionReSem1.Id, sessionFeSem2.Id })
+        // Request thành công cho 2 đợt còn lại sau khi đã tạo ca
+        foreach (var sid in new[] { sessionReSem1.Id, sessionFeSem2.Id })
         {
             (await workflow.Handle(new(sid, officer.Id, officer.Role, PreparationAction.Request,
                 Request: new(1, DateTime.UtcNow.AddDays(10))), default)).IsSuccess.Should().BeTrue();

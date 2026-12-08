@@ -22,6 +22,7 @@ import {
   X,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { renderTtsFormattedPrompt } from '@/lib/ttsPromptFormat'
 import { userMessage } from '@/lib/userMessage'
 import { shouldIgnoreSpaceShortcut } from '@/lib/keyboardShortcuts'
 import {
@@ -2969,7 +2970,7 @@ export const PracticeSessionPage: React.FC = () => {
                       'font-semibold whitespace-pre-line text-[#0F2854]',
                     )}
                   >
-                    {formatPracticePrompt(activePrompt)}
+                    {renderTtsFormattedPrompt(formatPracticePrompt(activePrompt))}
                   </h2>
                 </div>
 

@@ -521,7 +521,7 @@ describe('MF-04 v4.1 — Department Head (Trưởng Bộ Môn) Multi-Discipline 
       previousStructureId: null,
     })
 
-    render(<OfficialBlueprintEditorPanel courseId="course-1" courseCode="PEN401" />)
+    render(<OfficialBlueprintEditorPanel courseId="course-1" courseCode="ENT303" />)
     expect(await screen.findByText(/Tổng trọng số: 10\.00 \/ 10\.00 đ/)).toBeInTheDocument()
 
     // TEXT_WRITING locks TEXT_RUBRIC & hides voice/follow-up controls (only 2 slots have Chế độ trả lời, not 3)
@@ -861,7 +861,7 @@ describe('MF-04 v4.1 — Department Head (Trưởng Bộ Môn) Multi-Discipline 
       previousStructureId: null,
     })
 
-    render(<OfficialBlueprintEditorPanel courseId="course-1" courseCode="PEN401" />)
+    render(<OfficialBlueprintEditorPanel courseId="course-1" courseCode="ENT303" />)
     expect(await screen.findByText(/Tổng trọng số: 10\.00 \/ 10\.00 đ/)).toBeInTheDocument()
 
     // Slot 1 initially has prepSeconds = 45

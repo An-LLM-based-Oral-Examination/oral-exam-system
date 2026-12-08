@@ -816,21 +816,21 @@ describe('EO Shift Staff & Time UX Helpers', () => {
       <CreateSingleShiftDialog {...commonProps} selectedCourseSessions={[]} />,
     )
 
+    // Allows early inline request even when no session/shift has been created yet
     const requestBtnNoSession = screen.getByRole('button', { name: /Yêu cầu TBM/i })
-    expect(requestBtnNoSession).toBeDisabled()
-    expect(screen.getByText(/Hãy tạo ít nhất 1 ca thi trước/i)).toBeInTheDocument()
+    expect(requestBtnNoSession).toBeEnabled()
     fireEvent.click(requestBtnNoSession)
     expect(
-      screen.queryByRole('dialog', { name: 'Yêu cầu Trưởng Bộ môn làm đề' }),
-    ).not.toBeInTheDocument()
-    expect(onRequestPreparation).not.toHaveBeenCalled()
+      screen.getByRole('dialog', { name: 'Yêu cầu Trưởng Bộ môn làm đề' }),
+    ).toBeInTheDocument()
 
+    // Still blocks inline request if matching attempt session is already completed/cancelled
     rerender(
       <CreateSingleShiftDialog
         {...commonProps}
         selectedCourseSessions={[
           {
-            id: 'session-zero-shifts',
+            id: 'session-completed',
             courseId: 'course-1',
             semesterId: 'sem-1',
             examAttemptType: 'FE',
@@ -840,7 +840,7 @@ describe('EO Shift Staff & Time UX Helpers', () => {
             maxFollowUpQuestions: 2,
             examInputMode: 'VoiceOnly',
             transcriptBufferSeconds: 60,
-            status: 'scheduled',
+            status: 'completed',
             activeShiftCount: 0,
           },
         ]}
@@ -848,12 +848,8 @@ describe('EO Shift Staff & Time UX Helpers', () => {
       />,
     )
 
-    const requestBtnZeroShifts = screen.getByRole('button', { name: /Yêu cầu TBM/i })
-    expect(requestBtnZeroShifts).toBeDisabled()
-    fireEvent.click(requestBtnZeroShifts)
-    expect(
-      screen.queryByRole('dialog', { name: 'Yêu cầu Trưởng Bộ môn làm đề' }),
-    ).not.toBeInTheDocument()
+    const requestBtnCompleted = screen.getByRole('button', { name: /Yêu cầu TBM/i })
+    expect(requestBtnCompleted).toBeDisabled()
     expect(onRequestPreparation).not.toHaveBeenCalled()
   })
 
@@ -1092,5 +1088,165 @@ describe('EO Shift Staff & Time UX Helpers', () => {
     expect(
       screen.getByText(/Đang bận ca khác cùng giờ \(Ca trùng giờ \(Phòng 101\)\)/i),
     ).toBeInTheDocument()
+  })
+
+  it('Step 3 hides assignHandedOverExamSets checkbox and shows deferred exam-set text when sets are insufficient, and shows checked checkbox when sufficient', () => {
+    const baseForm = createInitialShiftForm({ startDate: '2026-09-01', endDate: '2026-12-31' })
+    baseForm.semesterId = 'sem-1'
+    baseForm.courseId = 'course-1'
+    baseForm.assignHandedOverExamSets = true
+    baseForm.shifts[0].shiftName = 'Ca 1'
+    baseForm.shifts[0].startTime = '2026-11-29T08:00'
+    baseForm.shifts[0].endTime = '2026-11-29T09:00'
+    baseForm.shifts[0].rooms = [
+      createShiftRoomRow({
+        roomLab: 'Phòng 101',
+        maxSeats: '3',
+        proctorUserId: 'p1',
+        examinerUserId: 'e1',
+      }),
+    ]
+    const csvFile = new File(['student_code\nSE1\nSE2\nSE3'], 'dssv_test_3_sv.csv', {
+      type: 'text/csv',
+    })
+    const preview = {
+      sessionId: 'sess-1',
+      examAttemptType: 'FE' as const,
+      mode: 'REPLACE' as const,
+      totalRows: 3,
+      validCount: 3,
+      invalidCount: 0,
+      duplicateCount: 0,
+      canCommit: true,
+      existingCandidateCount: 0,
+      projectedTotalCandidates: 3,
+      maxStudentsPerRoom: 24,
+      recommendedTotalRooms: 1,
+      issues: [],
+      rows: [],
+    }
+    const baseEligible = {
+      courseId: 'course-1',
+      courseCode: 'PRN231',
+      courseName: 'Web API',
+      semesterId: 'sem-1',
+      semesterCode: 'FA26',
+      activeClassCount: 1,
+      eligibleStudentCount: 3,
+      maxStudentsPerRoom: 24,
+      recommendedRoomCount: 1,
+      activeExamStructureId: 'struct-1',
+      activeExamStructureName: 'Official',
+      handedOverExamSetCount: 0,
+      hasFollowUp: false,
+      maxFollowUpQuestions: 0,
+      existingSessionId: null,
+      existingSessionTitle: null,
+      existingSessionStatus: null,
+      feSession: null,
+      reSession: null,
+    }
+    const sharedProps = {
+      open: true,
+      busy: false,
+      isLoading: false,
+      isLoadingOfferings: false,
+      isLoadingLecturers: false,
+      semesters: [
+        {
+          id: 'sem-1',
+          code: 'FA26',
+          name: 'Fall 2026',
+          startDate: '2026-09-01',
+          endDate: '2026-12-31',
+          isActive: true,
+        },
+      ],
+      offerings: [
+        {
+          courseOfferingId: 'off-1',
+          courseId: 'course-1',
+          courseCode: 'PRN231',
+          courseName: 'Web API',
+          description: null,
+          credits: 3,
+          academicProgramId: null,
+          academicProgramCode: null,
+          isCourseActive: true,
+          isSelected: true,
+        },
+      ],
+      selectedSemester: {
+        id: 'sem-1',
+        code: 'FA26',
+        name: 'Fall 2026',
+        startDate: '2026-09-01',
+        endDate: '2026-12-31',
+        isActive: true,
+      },
+      selectedCourse: {
+        courseOfferingId: 'off-1',
+        courseId: 'course-1',
+        courseCode: 'PRN231',
+        courseName: 'Web API',
+        description: null,
+        credits: 3,
+        academicProgramId: null,
+        academicProgramCode: null,
+        isCourseActive: true,
+        isSelected: true,
+      },
+      selectedCourseSessions: [],
+      proctorOptions: [{ userId: 'p1', fullName: 'Giám thị 1' }],
+      examinerOptions: [{ userId: 'e1', fullName: 'Giám khảo 1' }],
+      shiftForm: baseForm,
+      candidateFile: csvFile,
+      candidatePreview: preview,
+      error: '',
+      offeringsError: '',
+      lecturersError: '',
+      onRequestPreparation: vi.fn().mockResolvedValue(undefined),
+      onClose: vi.fn(),
+      onSubmit: vi.fn(),
+      onSemesterChange: vi.fn(),
+      onCourseChange: vi.fn(),
+      onChangeField: vi.fn(),
+    }
+
+    const { rerender } = render(
+      <CreateSingleShiftDialog {...sharedProps} selectedEligibleCourse={baseEligible} />,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: /Tiếp tục: Cấu hình ca & phòng/i }))
+    fireEvent.click(screen.getByRole('button', { name: /Tiếp tục: Xem lại/i }))
+
+    expect(
+      screen.getByText(/Hiện có 0\/3 bộ đề đã bàn giao \(tối đa 3 SV\/phòng\)\./),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Yêu cầu TBM làm đề/i })).toBeInTheDocument()
+    expect(
+      screen.queryByRole('checkbox', {
+        name: /Phát bộ đề đã bàn giao không trùng ngay khi chia phòng/i,
+      }),
+    ).not.toBeInTheDocument()
+    expect(
+      screen.getByText(/Tự chia phòng ngẫu nhiên \(phát đề sau khi TBM bàn giao\)/),
+    ).toBeInTheDocument()
+
+    // Once TBM hands over >= 3 sets, the checkbox reappears enabled & checked by default
+    rerender(
+      <CreateSingleShiftDialog
+        {...sharedProps}
+        selectedEligibleCourse={{ ...baseEligible, handedOverExamSetCount: 3 }}
+      />,
+    )
+
+    const checkbox = screen.getByRole('checkbox', {
+      name: /Phát bộ đề đã bàn giao không trùng ngay khi chia phòng/i,
+    })
+    expect(checkbox).toBeEnabled()
+    expect(checkbox).toBeChecked()
+    expect(screen.getByText(/Tự chia phòng ngẫu nhiên & phát bộ đề đã bàn giao/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Yêu cầu TBM làm đề/i })).not.toBeInTheDocument()
   })
 })

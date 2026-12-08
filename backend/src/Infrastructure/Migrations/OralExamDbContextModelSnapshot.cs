@@ -4266,6 +4266,20 @@ namespace OralExamination.Infrastructure.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("candidate_id");
 
+                    b.Property<DateTime?>("CheckInPhotoCapturedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("check_in_photo_captured_at");
+
+                    b.Property<string>("CheckInPhotoObjectKey")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("check_in_photo_object_key");
+
+                    b.Property<string>("CheckInPhotoSha256")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("check_in_photo_sha256");
+
                     b.Property<DateTime>("CheckedInAt")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("timestamp with time zone")

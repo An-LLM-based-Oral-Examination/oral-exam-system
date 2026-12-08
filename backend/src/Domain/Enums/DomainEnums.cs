@@ -234,6 +234,7 @@ public static class AntiCheatEventType
     public const string RemoteControl = "REMOTE_CONTROL";
     public const string AudioTamper = "AUDIO_TAMPER";
     public const string HeartbeatTimeout = "HEARTBEAT_TIMEOUT";
+    public const string CameraUnavailableAtCheckIn = "CAMERA_UNAVAILABLE_AT_CHECKIN";
     public const string ProctorReportedViolation = "PROCTOR_REPORTED_VIOLATION";
     public const string TabSwitchOrBlur = "TAB_SWITCH_OR_BLUR";
     public const string UnauthorizedDevice = "UNAUTHORIZED_DEVICE";
@@ -252,7 +253,8 @@ public static class AntiCheatEventType
         VmDetected,
         RemoteControl,
         AudioTamper,
-        HeartbeatTimeout
+        HeartbeatTimeout,
+        CameraUnavailableAtCheckIn
     };
 
     public static readonly string[] ProctorAllowed =

@@ -1,5 +1,5 @@
 import { QuestionDifficultyBadge } from './QuestionDifficultyBadge'
-import { useRef, useState, type ClipboardEvent } from 'react'
+import { useEffect, useRef, useState, type ClipboardEvent } from 'react'
 import {
   AlertCircle,
   ArrowLeft,
@@ -11,13 +11,16 @@ import {
   ImagePlus,
   Lock,
   Plus,
+  Square,
   Trash2,
+  Volume2,
 } from 'lucide-react'
 import { TwoStepProgress } from '@/design/TwoStepProgress'
 import { ds } from '@/design/system'
 import { cn } from '@/lib/utils'
 import { FieldError } from '@/components/common/formField'
 import { fieldInvalidClass, fieldLabelClass } from '@/components/common/formFieldClasses'
+import { toast } from '@/components/common/toastStore'
 import { TextareaField } from '@/components/common/TextareaField'
 import { FilterDropMenu } from '@/components/common/FilterDropMenu'
 import { QuestionImage } from '@/components/question/QuestionImage'
@@ -32,6 +35,9 @@ import {
   parseAuthoringConfig,
 } from '@/lib/mf04V4Archetypes'
 import { questionService } from '@/services/question.service'
+import { isSpeechPlaybackCancellation, speechService } from '@/services/speech.service'
+import { isLanguageCourse } from '@/lib/courseLanguage'
+import { userMessage } from '@/lib/userMessage'
 import { preparationError } from '@/lib/examPreparation'
 import {
   bloomOptions,
@@ -60,6 +66,7 @@ function buildWritingConfigJson(minRaw: string, maxRaw: string): string | null {
 
 export function PaperQuestionFields({
   courseId,
+  courseCode,
   slot,
   index,
   clos,
@@ -72,6 +79,7 @@ export function PaperQuestionFields({
   onClear,
 }: {
   courseId?: string
+  courseCode?: string
   slot: QuestionSlot
   index: number
   clos: CourseClo[]
@@ -89,11 +97,13 @@ export function PaperQuestionFields({
   const slotConstraints = slotToConstraints(slot)
   const resolvedArchetype = normalizeQuestionArchetype(slot.archetypeCode ?? q.archetypeCode)
   const archetypeMeta = getArchetypeMeta(resolvedArchetype)
-  const requiresAudio = slotRequiresAudio(slot)
+  const hasSlotMaxAudioPlays = slotRequiresAudio(slot)
+  const requiresAudio = hasSlotMaxAudioPlays || resolvedArchetype === 'AUDIO_PROMPT_ORAL'
   const showAudioField =
     requiresAudio ||
-    resolvedArchetype === 'STIMULUS_MULTI_ORAL' ||
-    Boolean(q.audioObjectKey || q.hasAudio)
+    (isLanguageCourse(courseCode) &&
+      (resolvedArchetype === 'STIMULUS_MULTI_ORAL' || resolvedArchetype === 'ORAL_STANDARD')) ||
+    Boolean(q.audioObjectKey?.trim() || q.hasAudio)
   const slotMinItems =
     slot.minSubItems ??
     (resolvedArchetype === 'STIMULUS_MULTI_ORAL' || resolvedArchetype === 'AUDIO_PROMPT_ORAL'
@@ -113,7 +123,14 @@ export function PaperQuestionFields({
   const maxWordsValue =
     parsedWritingConfig.maxWords != null ? String(parsedWritingConfig.maxWords) : ''
   const [touchedFields, setTouchedFields] = useState<Record<string, boolean>>({})
-  const validation = questionErrors(q, clos, slot.targetCloId, slot.bloomLevel, slotConstraints)
+  const rawValidation = questionErrors(q, clos, slot.targetCloId, slot.bloomLevel, slotConstraints)
+  const validation =
+    requiresAudio && !q.audioObjectKey?.trim() && !q.hasAudio && !rawValidation.audioObjectKey
+      ? {
+          ...rawValidation,
+          audioObjectKey: 'Vị trí này yêu cầu đính kèm tệp âm thanh bài nghe (Audio R2).',
+        }
+      : rawValidation
   const errors = {
     ...Object.fromEntries(Object.entries(validation).filter(([key]) => touchedFields[key])),
     ...submittedErrors,
@@ -123,7 +140,44 @@ export function PaperQuestionFields({
   const fileRef = useRef<HTMLInputElement>(null)
   const pasteScopeRef = useRef<HTMLElement>(null)
   const isUploadingRef = useRef(false)
+  const isTestingTtsRef = useRef(false)
   const [imageError, setImageError] = useState('')
+  const [isTestingTts, setIsTestingTts] = useState(false)
+
+  useEffect(() => {
+    return () => {
+      if (isTestingTtsRef.current) {
+        isTestingTtsRef.current = false
+        speechService.stopSpeechPlayback()
+      }
+    }
+  }, [])
+
+  const handlePreviewTts = async () => {
+    if (isTestingTtsRef.current) {
+      isTestingTtsRef.current = false
+      setIsTestingTts(false)
+      speechService.stopSpeechPlayback()
+      return
+    }
+    const text = q.content.trim()
+    if (!text) return
+    isTestingTtsRef.current = true
+    setIsTestingTts(true)
+    try {
+      await speechService.speak(text, {
+        preferExpressive: true,
+        stylePrompt: isLanguageCourse(courseCode) ? 'ent_natural_stress' : 'examiner_clear',
+      })
+    } catch (ttsError) {
+      if (!isSpeechPlaybackCancellation(ttsError)) {
+        toast.error(userMessage(ttsError, 'Không thể phát thử giọng đọc AI. Vui lòng thử lại.'))
+      }
+    } finally {
+      isTestingTtsRef.current = false
+      setIsTestingTts(false)
+    }
+  }
   const update = (patch: Partial<PaperQuestionDraft>) => {
     if (readOnly) return
     onChange({ ...q, ...patch, persisted: false })
@@ -131,11 +185,12 @@ export function PaperQuestionFields({
   const pinnedClo = slot.targetCloId ? clos.find((c) => c.id === slot.targetCloId) : undefined
   const requiredCloLabel = slot.targetCloCode ?? pinnedClo?.cloCode ?? null
   const cloOptions = pinnedClo ? [pinnedClo] : clos
-  const cloLocked =
-    readOnly || busy || Boolean(slot.targetCloId && pinnedClo && q.cloId === slot.targetCloId)
+  const cloFixed = readOnly || Boolean(slot.targetCloId && pinnedClo && q.cloId === slot.targetCloId)
+  const cloLocked = cloFixed || busy
   const pinnedBloom = slot.bloomLevel ?? null
   const availableBloomOptions = pinnedBloom ? [pinnedBloom] : bloomOptions
-  const bloomLocked = readOnly || busy || Boolean(pinnedBloom && q.bloomLevel === pinnedBloom)
+  const bloomFixed = readOnly || Boolean(pinnedBloom && q.bloomLevel === pinnedBloom)
+  const bloomLocked = bloomFixed || busy
   const clo = clos.find((c) => c.id === q.cloId)
   async function upload(file?: File) {
     if (!file || !canEditImage || busy || isUploadingRef.current) return
@@ -228,7 +283,7 @@ export function PaperQuestionFields({
         {typeof slot.durationSeconds === 'number' && slot.durationSeconds > 0 && (
           <span className={ds.mutedChip}>Thời lượng {slot.durationSeconds}s</span>
         )}
-        {requiresAudio && (
+        {hasSlotMaxAudioPlays && (
           <span className={ds.infoChip}>Audio tối đa {slot.maxAudioPlays} lượt</span>
         )}
         {slot.allowNotepad && <span className={ds.mutedChip}>Bảng nháp</span>}
@@ -326,7 +381,7 @@ export function PaperQuestionFields({
               <div className="min-w-0">
                 <p className={fieldLabelClass(Boolean(errors.cloId))}>
                   Chuẩn đầu ra (CLO)
-                  {slot.targetCloId && requiredCloLabel ? ` · Bắt buộc ${requiredCloLabel}` : ''}
+                  {slot.targetCloId && requiredCloLabel ? ` · Khóa ${requiredCloLabel}` : ''}
                 </p>
                 <FilterDropMenu
                   label="CLO của câu hỏi"
@@ -343,40 +398,39 @@ export function PaperQuestionFields({
                   menuMinWidth={0}
                 />
                 <FieldError message={errors.cloId} />
-                {slot.targetCloId && pinnedClo && (
-                  <p className="mt-1.5 text-xs font-semibold text-[#1C4D8D]">
-                    Vị trí này được Khung đề khóa cố định theo {pinnedClo.cloCode}.
-                  </p>
-                )}
                 {clo && (
                   <p className="mt-1.5 text-xs text-[#1E3A5F]">
-                    Bloom mục tiêu của CLO:{' '}
-                    <span className="font-semibold text-[#1C4D8D]">{clo.bloomLevel}</span> · Thông
-                    tin tham khảo
+                    Bloom mục tiêu CLO:{' '}
+                    <span className="font-semibold text-[#1C4D8D]">{clo.bloomLevel}</span>
                   </p>
                 )}
               </div>
               <div className="min-w-0">
                 <p className={fieldLabelClass(Boolean(errors.bloomLevel))}>
                   Bloom của câu hỏi
-                  {pinnedBloom ? ` · Bắt buộc ${pinnedBloom}` : ''}
                 </p>
-                <FilterDropMenu
-                  invalid={Boolean(errors.bloomLevel)}
-                  label="Bloom câu hỏi"
-                  value={q.bloomLevel}
-                  options={availableBloomOptions.map((value) => ({ value, label: value }))}
-                  onChange={(value) => update({ bloomLevel: value as BloomLevel })}
-                  disabled={bloomLocked}
-                  className="mt-1.5 w-full"
-                  menuMinWidth={0}
-                />
-                <FieldError message={errors.bloomLevel} />
-                {pinnedBloom && (
-                  <p className="mt-1.5 text-xs font-semibold text-[#1C4D8D]">
-                    Vị trí này được Khung đề khóa cố định bậc Bloom {pinnedBloom}.
-                  </p>
+                {bloomFixed ? (
+                  <div
+                    role="note"
+                    aria-label={`Bloom câu hỏi: ${q.bloomLevel || '—'} (cố định)`}
+                    className="mt-1.5 inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-[#CBD8E6] bg-[#F4F8FC] px-3.5 text-sm font-bold text-[#1C4D8D]"
+                  >
+                    <Lock className="size-3.5 shrink-0 text-[#4A6788]" aria-hidden="true" />
+                    <span>{q.bloomLevel || '—'}</span>
+                  </div>
+                ) : (
+                  <FilterDropMenu
+                    invalid={Boolean(errors.bloomLevel)}
+                    label="Bloom câu hỏi"
+                    value={q.bloomLevel}
+                    options={availableBloomOptions.map((value) => ({ value, label: value }))}
+                    onChange={(value) => update({ bloomLevel: value as BloomLevel })}
+                    disabled={bloomLocked}
+                    className="mt-1.5 w-full"
+                    menuMinWidth={0}
+                  />
                 )}
+                <FieldError message={errors.bloomLevel} />
               </div>
             </div>
             <section
@@ -415,6 +469,32 @@ export function PaperQuestionFields({
                 onChange={(e) => update({ content: e.target.value })}
                 error={errors.content}
               />
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs text-[#1E3A5F]">
+                  Mẹo đọc TTS: bọc{' '}
+                  <code className="rounded bg-[#E7F3FB] px-1 font-mono text-[11px] text-[#0F2854]">
+                    **từ khóa**
+                  </code>{' '}
+                  để AI nhấn giọng, dùng{' '}
+                  <code className="rounded bg-[#E7F3FB] px-1 font-mono text-[11px] text-[#0F2854]">
+                    ||
+                  </code>{' '}
+                  để ngắt nhịp ngắn
+                </p>
+                <button
+                  type="button"
+                  onClick={() => void handlePreviewTts()}
+                  disabled={!isTestingTts && (!q.content.trim() || busy)}
+                  className="inline-flex min-h-8 shrink-0 items-center gap-1.5 rounded-lg border border-[#4988C4] bg-[#F4FBFD] px-2.5 text-xs font-bold text-[#1C4D8D] transition hover:border-[#1C4D8D] hover:bg-[#E7F3FB] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] disabled:cursor-not-allowed disabled:opacity-45"
+                >
+                  {isTestingTts ? (
+                    <Square className="size-3.5 fill-current" aria-hidden="true" />
+                  ) : (
+                    <Volume2 className="size-3.5" aria-hidden="true" />
+                  )}
+                  {isTestingTts ? 'Dừng nghe thử' : 'Nghe thử TTS'}
+                </button>
+              </div>
               {q.imageUrl && (
                 <QuestionImage
                   imageUrl={q.imageUrl}

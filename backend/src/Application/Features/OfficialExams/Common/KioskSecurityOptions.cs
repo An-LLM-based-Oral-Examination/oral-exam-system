@@ -8,6 +8,7 @@ public sealed class KioskSecurityOptions
     public string MinimumSupportedVersion { get; init; } = DefaultMinimumSupportedVersion;
     public bool EnforceMinimumVersion { get; init; }
     public int EmergencyExitLifetimeSeconds { get; init; } = DefaultEmergencyExitLifetimeSeconds;
+    public bool RequireCheckInPhoto { get; init; }
 }
 
 public static class KioskVersionPolicy

@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef } from 'react'
+import { renderTtsFormattedPrompt } from '@/lib/ttsPromptFormat'
 import { cn } from '@/lib/utils'
 
 interface AutoFitQuestionTextProps {
@@ -85,7 +86,7 @@ export function AutoFitQuestionText({
         style={{ fontSize: maxPx }}
       >
         <span className="font-semibold">Câu {orderIndex}. </span>
-        {content}
+        {renderTtsFormattedPrompt(content)}
       </h2>
     </div>
   )

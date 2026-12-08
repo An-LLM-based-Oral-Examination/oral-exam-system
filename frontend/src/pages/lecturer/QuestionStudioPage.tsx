@@ -1892,9 +1892,16 @@ export function QuestionStudioPage() {
         onClose={() => setIsCreateOpen(false)}
         onCreated={() => {
           userSwitchedWorkspaceRef.current = true
-          setWorkspace('mine')
-          setStatusTab('DRAFT')
-          toast.success('Đã lưu bản nháp câu hỏi. Chọn câu hỏi rồi gửi Trưởng Bộ môn duyệt.')
+          if (canReviewQuestions) {
+            setWorkspace('bank')
+            setFilters((current) => ({ ...current, usageScope: 'practice', pageNumber: 1 }))
+            setPageNumber(1)
+            toast.success('Đã lưu và duyệt thẳng câu hỏi vào ngân hàng luyện tập.')
+          } else {
+            setWorkspace('mine')
+            setStatusTab('DRAFT')
+            toast.success('Đã lưu bản nháp câu hỏi. Chọn câu hỏi rồi gửi Trưởng Bộ môn duyệt.')
+          }
           setReloadKey((key) => key + 1)
         }}
       />

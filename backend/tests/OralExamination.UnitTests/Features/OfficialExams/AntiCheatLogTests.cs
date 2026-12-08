@@ -294,10 +294,19 @@ public class AntiCheatLogTests
 
         var officer = new User { Id = Guid.NewGuid(), Email = "eo@fe.edu.vn", FullName = "Cán bộ Khảo thí", Role = UserRole.ExaminationOfficer, IsActive = true };
         var student = new User { Id = Guid.NewGuid(), Email = "sv.unlock@fe.edu.vn", FullName = "SV Mở Khóa", StudentCode = "SE180099", Role = UserRole.Student, IsActive = true };
+        var course = new Course
+        {
+            Id = Guid.NewGuid(),
+            Code = "CSD201",
+            Name = "Data Structures and Algorithms",
+            SemesterId = Guid.NewGuid(),
+            IsActive = true
+        };
         var session = new OfficialExamSession
         {
             Id = Guid.NewGuid(),
-            CourseId = Guid.NewGuid(),
+            CourseId = course.Id,
+            Course = course,
             SemesterId = Guid.NewGuid(),
             Title = "CSD201 Final Exam",
             ExamDate = DateOnly.FromDateTime(DateTime.UtcNow),
@@ -378,6 +387,7 @@ public class AntiCheatLogTests
         };
 
         context.Users.AddRange(officer, student);
+        context.Courses.Add(course);
         context.ExamStructures.Add(structure);
         context.OfficialExamSessions.Add(session);
         context.RealExamSessionShifts.Add(shift);
@@ -413,7 +423,7 @@ public class AntiCheatLogTests
         var currentAfterUnlock = await currentTicketHandler.Handle(
             new GetMyWorkstationTicketQuery(student.Id, "127.0.0.1", DateTime.UtcNow, deviceB, null),
             CancellationToken.None);
-        currentAfterUnlock.IsSuccess.Should().BeTrue();
+        currentAfterUnlock.IsSuccess.Should().BeTrue(currentAfterUnlock.Error);
         currentAfterUnlock.Value.ViolationCount.Should().Be(0);
         currentAfterUnlock.Value.RemainingStrikes.Should().Be(2);
         currentAfterUnlock.Value.IsKioskLocked.Should().BeFalse();

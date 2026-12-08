@@ -14,7 +14,9 @@ public sealed class LogAntiCheatEventCommandValidator : AbstractValidator<LogAnt
             .NotEmpty().WithMessage("TicketId không được để trống.");
 
         RuleFor(x => x.ShiftId)
-            .NotEmpty().WithMessage("ShiftId không được để trống.");
+            .NotEmpty()
+            .When(x => !string.Equals(x.EventType?.Trim(), AntiCheatEventType.CameraUnavailableAtCheckIn, System.StringComparison.Ordinal))
+            .WithMessage("ShiftId không được để trống.");
 
         RuleFor(x => x.StudentId)
             .NotEmpty().WithMessage("StudentId không được để trống.");

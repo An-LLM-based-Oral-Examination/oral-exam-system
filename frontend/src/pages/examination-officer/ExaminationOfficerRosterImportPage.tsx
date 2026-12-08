@@ -114,6 +114,7 @@ export function ExaminationOfficerRosterImportPage() {
   return (
     <div className={ds.page}>
       <PageBanner
+        compact
         icon={UploadCloud}
         eyebrow="PHÁT VÉ HÀNG LOẠT"
         title="Nhập danh sách và phát vé hàng loạt"

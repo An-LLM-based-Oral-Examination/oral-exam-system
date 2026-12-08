@@ -16,15 +16,18 @@ public sealed class GetMyWorkstationTicketQueryHandler : IRequestHandler<GetMyWo
     private readonly IApplicationDbContext _context;
     private readonly IValidator<GetMyWorkstationTicketQuery> _validator;
     private readonly IStorageService? _storageService;
+    private readonly KioskSecurityOptions _kioskSecurityOptions;
 
     public GetMyWorkstationTicketQueryHandler(
         IApplicationDbContext context,
         IValidator<GetMyWorkstationTicketQuery> validator,
-        IStorageService? storageService = null)
+        IStorageService? storageService = null,
+        KioskSecurityOptions? kioskSecurityOptions = null)
     {
         _context = context;
         _validator = validator;
         _storageService = storageService;
+        _kioskSecurityOptions = kioskSecurityOptions ?? new KioskSecurityOptions();
     }
 
     public async Task<Result<StudentWorkstationTicketResponse>> Handle(
@@ -413,6 +416,9 @@ public sealed class GetMyWorkstationTicketQueryHandler : IRequestHandler<GetMyWo
             SubmittedQuestionItemIds: submittedQuestionItemIds,
             ExamCode: ticket.ExamCode,
             CourseCode: ticket.Shift.Session?.Course?.Code,
-            CourseName: ticket.Shift.Session?.Course?.Name));
+            CourseName: ticket.Shift.Session?.Course?.Name,
+            HasCheckInPhoto: !string.IsNullOrWhiteSpace(ticket.CheckInPhotoObjectKey),
+            CheckInPhotoCapturedAtUtc: ticket.CheckInPhotoCapturedAt,
+            RequireCheckInPhoto: _kioskSecurityOptions.RequireCheckInPhoto));
     }
 }

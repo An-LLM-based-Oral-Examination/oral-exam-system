@@ -907,13 +907,14 @@ function AppealManagementPageContent({
   return (
     <div className={ds.page}>
       <PageBanner
+        compact
         icon={ClipboardCheck}
         eyebrow={canManageAppeals ? 'CỔNG KHẢO THÍ · PHÚC KHẢO 5 BƯỚC' : 'GIẢNG VIÊN · CHẤM PHÚC KHẢO'}
         title={canManageAppeals ? 'Điều phối & Phê duyệt Phúc khảo' : 'Chấm lại đơn Phúc khảo được phân công'}
         description={
           canManageAppeals
-            ? 'Tiếp nhận đơn phúc khảo, cân bằng tải phân công giảng viên độc lập (tối đa 24 bài/GV, loại trừ Giám khảo đầu) và phê duyệt cập nhật bảng điểm đã khóa.'
-            : 'Nghe lại bản ghi âm, đối chiếu nội dung lời nói & nhận xét chấm điểm AI và gửi biên bản chấm lại cho đơn được Cán bộ Khảo thí phân công.'
+            ? 'Phân công giảng viên độc lập (≤ 24 bài/GV, loại trừ Giám khảo đầu) và phê duyệt bảng điểm.'
+            : 'Đối chiếu bản ghi âm, nhận xét AI và gửi biên bản chấm lại phúc khảo.'
         }
       />
 

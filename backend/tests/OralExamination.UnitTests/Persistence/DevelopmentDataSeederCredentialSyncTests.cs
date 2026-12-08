@@ -177,4 +177,80 @@ public class DevelopmentDataSeederCredentialSyncTests
 
         enrollments.Should().BeEmpty("Cả 4 sinh viên kiểm thử phải chưa ghi danh vào 3 lớp để có thể test tính năng classes/join");
     }
+
+    [Fact(DisplayName = "Seeder phải khởi tạo và đồng bộ đủ 12 tài khoản Giám thị & Giám khảo FE/RE cho SWT301, SWR302, SWD392")]
+    public async Task SeedAsync_Should_Seed_And_Sync_All_12_Fe_And_Re_Proctor_And_Examiner_Accounts()
+    {
+        await using var context = CreateInMemoryContext();
+        var hasher = new Pbkdf2PasswordHasher();
+
+        // Giả lập một tài khoản đã tồn tại sẵn bằng SQL thủ công với GUID khác và mật khẩu cũ
+        var preExistingExaminerId = Guid.NewGuid();
+        context.Users.Add(new User
+        {
+            Id = preExistingExaminerId,
+            Email = "giamkhaoswt@fe.edu.vn",
+            FullName = "Old Examiner",
+            Username = "giamkhaoswt",
+            Role = UserRole.Student,
+            PasswordHash = hasher.Hash("OldWrongPassword123!"),
+            MustChangePassword = true,
+            IsActive = false
+        });
+        await context.SaveChangesAsync();
+
+        await DevelopmentDataSeeder.SeedAsync(context);
+        // Chạy lần 2 để đảm bảo idempotent
+        await DevelopmentDataSeeder.SeedAsync(context);
+
+        var expectedStaff = new (string Username, string Email, string Role, string Password, string? CourseCode)[]
+        {
+            ("giamthiswt", "giamthiswt@fe.edu.vn", UserRole.Proctor, "Giamthi@123", null),
+            ("giamthiswr", "giamthiswr@fe.edu.vn", UserRole.Proctor, "Giamthi@123", null),
+            ("giamthiswd", "giamthiswd@fe.edu.vn", UserRole.Proctor, "Giamthi@123", null),
+            ("giamthiswtre", "giamthiswtre@fe.edu.vn", UserRole.Proctor, "Giamthi@123", null),
+            ("giamthiswrre", "giamthiswrre@fe.edu.vn", UserRole.Proctor, "Giamthi@123", null),
+            ("giamthiswdre", "giamthiswdre@fe.edu.vn", UserRole.Proctor, "Giamthi@123", null),
+            ("giamkhaoswt", "giamkhaoswt@fe.edu.vn", UserRole.Lecturer, "Giamkhao@123", "SWT301"),
+            ("giamkhaoswr", "giamkhaoswr@fe.edu.vn", UserRole.Lecturer, "Giamkhao@123", "SWR302"),
+            ("giamkhaoswd", "giamkhaoswd@fe.edu.vn", UserRole.Lecturer, "Giamkhao@123", "SWD392"),
+            ("giamkhaoswtre", "giamkhaoswtre@fe.edu.vn", UserRole.Lecturer, "Giamkhao@123", "SWT301"),
+            ("giamkhaoswrre", "giamkhaoswrre@fe.edu.vn", UserRole.Lecturer, "Giamkhao@123", "SWR302"),
+            ("giamkhaoswdre", "giamkhaoswdre@fe.edu.vn", UserRole.Lecturer, "Giamkhao@123", "SWD392")
+        };
+
+        foreach (var (username, email, role, password, courseCode) in expectedStaff)
+        {
+            var matchedUsers = await context.Users
+                .Where(u => u.Username == username)
+                .ToListAsync();
+
+            matchedUsers.Should().HaveCount(1, $"Tài khoản {username} phải duy nhất sau khi seed lặp lại");
+            var user = matchedUsers[0];
+            user.Email.Should().Be(email);
+            user.Role.Should().Be(role);
+            user.IsActive.Should().BeTrue();
+            user.MustChangePassword.Should().BeFalse();
+            hasher.Verify(password, user.PasswordHash!).Should().BeTrue($"Mật khẩu của {username} phải khớp");
+
+            if (courseCode is not null)
+            {
+                var course = await context.Courses.FirstAsync(c => c.Code == courseCode);
+                var assignments = await context.CourseLecturers
+                    .Where(cl =>
+                        cl.CourseId == course.Id &&
+                        cl.LecturerUserId == user.Id &&
+                        cl.SemesterId == DevelopmentDataSeeder.SemesterFa26Id &&
+                        cl.IsActive)
+                    .ToListAsync();
+
+                assignments.Should().HaveCount(1, $"Giám khảo {username} phải được phân công đúng 1 bản ghi active cho môn {courseCode}");
+                assignments[0].CourseOfferingId.Should().NotBeNull($"CourseOfferingId của {username} ({courseCode}) không được rỗng");
+            }
+        }
+
+        // Xác nhận bản ghi pre-existing vẫn giữ nguyên ID gốc (không tạo bản sao) và được phân công đúng ID đó
+        var syncedExaminer = await context.Users.FirstAsync(u => u.Username == "giamkhaoswt");
+        syncedExaminer.Id.Should().Be(preExistingExaminerId);
+    }
 }

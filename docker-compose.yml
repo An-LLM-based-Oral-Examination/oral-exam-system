@@ -88,6 +88,7 @@ services:
       Gemini__SttApiUrl: ${Gemini__SttApiUrl:-}
       Gemini__Model: ${GEMINI_MODEL:-gemini-3.8-flash}
       Gemini__FastModel: ${GEMINI_FAST_MODEL:-gemini-3.5-flash-lite}
+      Gemini__TtsModel: ${GEMINI_TTS_MODEL:-}
       Resilience__Gemini__RetryCount: ${RESILIENCE_GEMINI_RETRY_COUNT:-3}
       Resilience__Gemini__RetryDelayMilliseconds: ${RESILIENCE_GEMINI_RETRY_DELAY_MS:-2000}
       Resilience__Gemini__AttemptTimeoutSeconds: ${RESILIENCE_GEMINI_ATTEMPT_TIMEOUT_SECONDS:-25}
@@ -123,13 +124,18 @@ services:
       PdfSigning__VerificationBaseUrl: ${PDF_SIGNING_VERIFICATION_BASE_URL:-https://oralexam.io.vn}
       KioskSecurity__MinimumSupportedVersion: ${KIOSK_MINIMUM_SUPPORTED_VERSION:-0.1.0}
       KioskSecurity__EmergencyExitLifetimeSeconds: ${KIOSK_EMERGENCY_EXIT_LIFETIME_SECONDS:-120}
+      OfficialExam__RequireCheckInPhoto: ${OFFICIAL_EXAM_REQUIRE_CHECK_IN_PHOTO:-false}
       Admin__AllowDataReset: ${ADMIN_ALLOW_DATA_RESET:-false}
     ports:
       - "127.0.0.1:5000:5000"
     volumes:
       - oralexam_uploads:/app/wwwroot/uploads
     healthcheck:
-      test: ["CMD-SHELL", "wget --no-verbose --tries=1 --spider http://localhost:5000/health || exit 1"]
+      test:
+        [
+          "CMD-SHELL",
+          "wget --no-verbose --tries=1 --spider http://localhost:5000/health || exit 1",
+        ]
       interval: 10s
       timeout: 5s
       retries: 12
@@ -162,7 +168,11 @@ services:
     ports:
       - "${FRONTEND_HTTP_PORT:-80}:8080"
     healthcheck:
-      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/healthz || exit 1"]
+      test:
+        [
+          "CMD-SHELL",
+          "wget -q -O /dev/null http://127.0.0.1:8080/healthz || exit 1",
+        ]
       interval: 15s
       timeout: 5s
       retries: 3

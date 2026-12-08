@@ -15,6 +15,9 @@ namespace OralExamination.Application.Features.OfficialExams.Commands.CheckInExa
 
 public sealed class CheckInExamTicketCommandHandler : IRequestHandler<CheckInExamTicketCommand, Result<ExamTicketResponse>>
 {
+    private const string CheckInPhotoRequiredError =
+        "CONFLICT: CHECK_IN_PHOTO_REQUIRED — Bạn phải chụp ảnh xác thực khuôn mặt trước khi bắt đầu làm bài thi.";
+
     private readonly IApplicationDbContext _context;
     private readonly IValidator<CheckInExamTicketCommand> _validator;
     private readonly IStorageService? _storageService;
@@ -150,6 +153,11 @@ public sealed class CheckInExamTicketCommandHandler : IRequestHandler<CheckInExa
                                 return Result<ExamTicketResponse>.Failure(OfficialExamErrors.DeviceMismatch);
                             }
 
+                            if (IsMissingRequiredCheckInPhotoBeforeStart(ticket))
+                            {
+                                return Result<ExamTicketResponse>.Failure(CheckInPhotoRequiredError);
+                            }
+
                             if (!ticket.SessionSetId.HasValue)
                             {
                                 var resolvedSet = await AssignExamTicketCommandHandler.TryResolveHandedOverSessionSetAsync(
@@ -199,6 +207,11 @@ public sealed class CheckInExamTicketCommandHandler : IRequestHandler<CheckInExa
                             var resumed = AssignExamTicketCommandHandler.ToResponse(ticket, resolvedExamSetId, resolvedExamSetCode);
                             return Result<ExamTicketResponse>.Success(
                                 EnrichClockResponse(resumed, rawSessionToken, resumedSync, nowUtc));
+                        }
+
+                        if (IsMissingRequiredCheckInPhotoBeforeStart(ticket))
+                        {
+                            return Result<ExamTicketResponse>.Failure(CheckInPhotoRequiredError);
                         }
 
                         var deviceTaken = await _context.StudentExamTickets
@@ -269,6 +282,12 @@ public sealed class CheckInExamTicketCommandHandler : IRequestHandler<CheckInExa
                     if (!string.Equals(ticket.Status, ExamTicketStatus.Scheduled, StringComparison.OrdinalIgnoreCase))
                     {
                         return Result<ExamTicketResponse>.Failure(OfficialExamErrors.TicketNotScheduled);
+                    }
+
+                    if (_kioskSecurityOptions.RequireCheckInPhoto
+                        && string.IsNullOrWhiteSpace(ticket.CheckInPhotoObjectKey))
+                    {
+                        return Result<ExamTicketResponse>.Failure(CheckInPhotoRequiredError);
                     }
 
                     if (!string.IsNullOrWhiteSpace(ticket.DeviceId)
@@ -372,6 +391,11 @@ public sealed class CheckInExamTicketCommandHandler : IRequestHandler<CheckInExa
         return outcome;
     }
 
+    private bool IsMissingRequiredCheckInPhotoBeforeStart(StudentExamTicket ticket) =>
+        _kioskSecurityOptions.RequireCheckInPhoto
+        && !ticket.ExamStartedAt.HasValue
+        && string.IsNullOrWhiteSpace(ticket.CheckInPhotoObjectKey);
+
     private static bool CanExposeMediaForShift(StudentExamTicket ticket, TicketSectionClockOutcome sync) =>
         ticket.Shift.IsExamPublished
         && string.Equals(ticket.Shift.Status, ExamShiftWindow.InProgress, StringComparison.OrdinalIgnoreCase)
@@ -412,7 +436,7 @@ public sealed class CheckInExamTicketCommandHandler : IRequestHandler<CheckInExa
         await ExamTicketCodeAllocator.SaveWithCollisionRetryAsync(_context, allocations, cancellationToken);
     }
 
-    private static ExamTicketResponse EnrichClockResponse(
+    private ExamTicketResponse EnrichClockResponse(
         ExamTicketResponse baseResponse,
         string rawSessionToken,
         TicketSectionClockOutcome sync,
@@ -432,7 +456,8 @@ public sealed class CheckInExamTicketCommandHandler : IRequestHandler<CheckInExa
             ActiveSlotDeadlineUtc = activeSlot?.DeadlineUtc,
             ActiveSlotRemainingSeconds = activeSlotRemaining,
             SlotStates = TicketSlotClockHelper.ToDtos(slotStates, sync.States, nowUtc),
-            MediaPreCache = []
+            MediaPreCache = [],
+            RequireCheckInPhoto = _kioskSecurityOptions.RequireCheckInPhoto
         };
     }
 

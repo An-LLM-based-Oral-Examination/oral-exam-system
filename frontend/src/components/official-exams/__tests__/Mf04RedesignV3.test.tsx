@@ -596,12 +596,11 @@ describe('MF-04 Redesign v3 — 4-Role Web SPA Contract Verification', () => {
     expect(screen.queryByText(/Câu hỏi phụ:/i)).toBeNull()
     expect(screen.getByText(/Cảnh báo lệch thời lượng ca thi/i)).toBeInTheDocument()
 
-    // Strict Gate Q7: disable Yêu cầu chuẩn bị đề early when activeShifts.length === 0
+    // Early exam preparation request: Step 3 request button stays enabled even with 0 shifts
     const requestPrepBtn = screen.getByRole('button', { name: /Yêu cầu chuẩn bị đề/i })
-    expect(requestPrepBtn).toBeDisabled()
-    expect(requestPrepBtn).toHaveAttribute('title', expect.stringMatching(/tạo ít nhất 1 ca thi/i))
+    expect(requestPrepBtn).toBeEnabled()
     expect(screen.getByText(/Đợt thi chưa có ca thi hoạt động nào/i)).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /Về Bước 2 · Tạo Ca/i })).toBeEnabled()
+    expect(screen.getByRole('button', { name: /Sang Bước 2 · Tạo Ca/i })).toBeEnabled()
   })
 
   it('OfficialExamPage renders Multi-Section Stepper, 2 timers, per-question VoiceOnly, and early-next 0đ confirmation modal', async () => {
@@ -1491,13 +1490,15 @@ describe('MF-04 Redesign v3 — 4-Role Web SPA Contract Verification', () => {
 
     render(<OfficialExamPage />)
 
-    // First auto-timeout fails transiently -> retry button appears so student is never stuck
-    const retryBtn = await screen.findByRole('button', { name: /Đồng bộ & Chuyển Phần/i })
-    expect(kioskExamService.completeSection).toHaveBeenCalledTimes(1)
+    // First auto-timeout fails transiently -> wait for failure banner & retry button to settle
+    await screen.findByText(/Kết nối mạng tạm gián đoạn khi tự động chuyển Phần/i)
+    await waitFor(() => expect(kioskExamService.completeSection).toHaveBeenCalledTimes(1))
+    const retryBtn = screen.getByRole('button', { name: /Đồng bộ & Chuyển Phần/i })
+    expect(retryBtn).toBeEnabled()
 
     fireEvent.click(retryBtn)
     expect(await screen.findByText('Nội dung câu Phần 2')).toBeInTheDocument()
-    expect(kioskExamService.completeSection).toHaveBeenCalledTimes(2)
+    await waitFor(() => expect(kioskExamService.completeSection).toHaveBeenCalledTimes(2))
   })
 
   it('placementPlan places AI-generated drafts onto v3 Blueprint slots with questionTypeId and prioritizes pinned targetCloId before wildcard slots', () => {
