@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { AppealManagementPage } from '../AppealManagementPage'
 import type { Appeal, AppealAllocationProposal } from '@/types/appeal.types'
@@ -795,5 +795,236 @@ describe('AppealManagementPage (Unified 5-step MF-04 Appeals)', () => {
 
     expect(await screen.findByText('SE170999')).toBeInTheDocument()
     expect(screen.getByRole('tab', { name: /Tất cả/i })).toHaveAttribute('aria-selected', 'true')
+  })
+
+  it('Phase 2: wires inline AppealManagementPage timelineMarkers + HighlightedTranscript, click-to-seek, and disables inline keyboard shortcuts when drawer/dialogs are open', async () => {
+    const originalFetch = globalThis.fetch
+    globalThis.fetch = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(new Response(new ArrayBuffer(8), { status: 200 }))
+
+    const timelineEvidence: AuditEvidenceItem = {
+      ...sampleEvidence,
+      audioR2Url: 'https://r2.example.com/inline-appeal.webm',
+      transcriptWhisper:
+        'Thí sinh giải thích rõ ràng vòng đời Scoped và Transient trong DI container.',
+      timelineMarkers: [
+        {
+          startSec: 7,
+          endSec: 16,
+          kind: 'RUBRIC_MATCH',
+          label: 'Khớp tiêu chí: Dependency Injection',
+          criterionId: 'crit-di',
+          criterionName: 'Dependency Injection',
+          severity: 'info',
+          quote: 'vòng đời Scoped và Transient',
+        },
+      ],
+      followUpItems: [
+        {
+          submissionId: 'fu-inline-1',
+          followUpIndex: 1,
+          followUpPrompt: 'Nêu sự khác biệt với Singleton?',
+          transcriptWhisper: 'Singleton sống suốt vòng đời ứng dụng.',
+          audioR2Url: 'https://r2.example.com/inline-appeal-fu1.webm',
+          audioHashSha256: 'd'.repeat(64),
+          aiScore: 8.0,
+          finalScore: 8.0,
+          cotTrace: 'Đúng.',
+          timelineMarkers: [
+            {
+              startSec: 3,
+              endSec: 8,
+              kind: 'SILENCE_GAP',
+              label: 'Khoảng lặng (8.5s)',
+              severity: 'medium',
+            },
+          ],
+        },
+      ],
+    }
+
+    mocks.role = 'Instructor'
+    mocks.userId = 'lecturer-2'
+    mocks.list.mockResolvedValue([assignedAppeal])
+    mocks.getEvidence.mockResolvedValue(timelineEvidence)
+
+    try {
+      const { container } = render(
+        <MemoryRouter initialEntries={['/lecturer/appeals']}>
+          <Routes>
+            <Route path="/lecturer/appeals" element={<AppealManagementPage />} />
+          </Routes>
+        </MemoryRouter>,
+      )
+
+      expect(await screen.findByText('Khớp Rubric (1)')).toBeInTheDocument()
+      expect(screen.getByText('Khoảng lặng / AI nghi ngờ (1)')).toBeInTheDocument()
+
+      const audios = container.querySelectorAll('audio')
+      expect(audios.length).toBe(2)
+      const primaryAudio = audios[0] as HTMLAudioElement
+      Object.defineProperty(primaryAudio, 'duration', { configurable: true, value: 45 })
+      let primaryPaused = true
+      Object.defineProperty(primaryAudio, 'paused', {
+        configurable: true,
+        get: () => primaryPaused,
+      })
+      const primaryPlaySpy = vi.spyOn(primaryAudio, 'play').mockImplementation(async () => {
+        primaryPaused = false
+      })
+      const followUpAudio = audios[1] as HTMLAudioElement
+      const followUpPlaySpy = vi.spyOn(followUpAudio, 'play').mockResolvedValue(undefined)
+      fireEvent.loadedMetadata(primaryAudio)
+
+      // Click marker chip on primary inline Waveform -> highlights transcript & seeks to 7s
+      const markerLists = screen.getAllByRole('list', {
+        name: 'Danh sách mốc bằng chứng thông minh',
+      })
+      fireEvent.click(
+        within(markerLists[0]).getByRole('button', {
+          name: /00:07.*Khớp tiêu chí: Dependency Injection/i,
+        }),
+      )
+      await waitFor(() => expect(primaryAudio.currentTime).toBe(7))
+      const highlightMark = screen.getByTestId('transcript-highlight')
+      expect(highlightMark).toHaveTextContent('vòng đời Scoped và Transient')
+
+      // Click highlighted transcript button -> re-seeks & plays primary Waveform
+      primaryAudio.currentTime = 0
+      primaryPlaySpy.mockClear()
+      fireEvent.click(within(highlightMark).getByRole('button'))
+      await waitFor(() => expect(primaryAudio.currentTime).toBe(7))
+      expect(primaryPlaySpy).toHaveBeenCalled()
+
+      // Primary keyboard shortcut works when drawer/dialogs are closed, and follow-up player does NOT listen
+      primaryPaused = true
+      primaryPlaySpy.mockClear()
+      fireEvent.keyDown(window, { key: ' ', code: 'Space' })
+      expect(primaryPlaySpy).toHaveBeenCalledTimes(1)
+      expect(followUpPlaySpy).not.toHaveBeenCalled()
+
+      // Open drawer -> inline primary Waveform shortcuts must be disabled so it doesn't collide with drawer player
+      fireEvent.click(screen.getByRole('button', { name: /Mở ngăn bằng chứng đầy đủ/i }))
+      expect(await screen.findByRole('dialog', { name: 'Hồ sơ bằng chứng phúc khảo' })).toBeInTheDocument()
+
+      primaryPaused = true
+      primaryPlaySpy.mockClear()
+      fireEvent.keyDown(window, { key: 'ArrowRight' })
+      expect(primaryAudio.currentTime).toBe(7)
+    } finally {
+      globalThis.fetch = originalFetch
+    }
+  })
+
+  it('clears stale inline timelineSelection and transcript highlight when switching Q1 -> Q2 -> Q1', async () => {
+    const originalFetch = globalThis.fetch
+    globalThis.fetch = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(new Response(new ArrayBuffer(8), { status: 200 }))
+
+    const multiQuestionTimelineEvidence: AuditEvidenceItem = {
+      ...sampleEvidence,
+      mainSubmissions: [
+        {
+          submissionId: 'sub-inline-q1',
+          examQuestionId: 'eq-1',
+          orderIndex: 1,
+          questionTitle: 'Câu 1',
+          questionContent: 'Nội dung câu 1',
+          questionImageUrl: null,
+          questionImageDescription: null,
+          audioR2Url: 'https://r2.example.com/inline-q1.webm',
+          audioHashSha256: 'a'.repeat(64),
+          transcriptWhisper: 'Nội dung trả lời câu 1 về SOLID.',
+          timestampsWhisper: null,
+          aiScore: 7.0,
+          confidenceScore: 0.88,
+          isSuspicious: false,
+          suspiciousReason: null,
+          finalScore: 7.0,
+          cotTrace: 'Đạt.',
+          sectionId: 'sec-1',
+          sectionOrderIndex: 1,
+          sectionTitle: 'Phần 1',
+          questionTypeName: 'Vấn đáp chuẩn',
+          maxPoints: 5,
+          weightedAiScore: 3.5,
+          weightedFinalScore: 3.5,
+          timelineMarkers: [
+            {
+              startSec: 5,
+              endSec: 12,
+              kind: 'RUBRIC_MATCH',
+              label: 'Khớp tiêu chí: SOLID',
+              criterionId: 'crit-solid',
+              criterionName: 'SOLID',
+              severity: 'info',
+              quote: 'câu 1 về SOLID.',
+            },
+          ],
+        },
+        {
+          submissionId: 'sub-inline-q2',
+          examQuestionId: 'eq-2',
+          orderIndex: 2,
+          questionTitle: 'Câu 2',
+          questionContent: 'Nội dung câu 2',
+          questionImageUrl: null,
+          questionImageDescription: null,
+          audioR2Url: 'https://r2.example.com/inline-q2.webm',
+          audioHashSha256: 'b'.repeat(64),
+          transcriptWhisper: 'Nội dung trả lời câu 2.',
+          timestampsWhisper: null,
+          aiScore: 7.0,
+          confidenceScore: 0.88,
+          isSuspicious: false,
+          suspiciousReason: null,
+          finalScore: 7.0,
+          cotTrace: 'Ổn.',
+          sectionId: 'sec-2',
+          sectionOrderIndex: 2,
+          sectionTitle: 'Phần 2',
+          questionTypeName: 'Vấn đáp chuẩn',
+          maxPoints: 5,
+          weightedAiScore: 3.5,
+          weightedFinalScore: 3.5,
+          timelineMarkers: [],
+        },
+      ],
+    }
+
+    mocks.role = 'Instructor'
+    mocks.userId = 'lecturer-2'
+    mocks.list.mockResolvedValue([assignedAppeal])
+    mocks.getEvidence.mockResolvedValue(multiQuestionTimelineEvidence)
+
+    try {
+      render(
+        <MemoryRouter initialEntries={['/lecturer/appeals']}>
+          <Routes>
+            <Route path="/lecturer/appeals" element={<AppealManagementPage />} />
+          </Routes>
+        </MemoryRouter>,
+      )
+
+      const markerList = await screen.findByRole('list', {
+        name: 'Danh sách mốc bằng chứng thông minh',
+      })
+      fireEvent.click(
+        within(markerList).getByRole('button', { name: /00:05.*Khớp tiêu chí: SOLID/i }),
+      )
+      expect(screen.getByTestId('active-timeline-marker-detail')).toBeInTheDocument()
+      expect(screen.getByTestId('transcript-highlight')).toHaveTextContent('câu 1 về SOLID.')
+
+      fireEvent.click(screen.getByRole('tab', { name: /Câu 2/i }))
+      expect(screen.getByText('Nội dung trả lời câu 2.')).toBeInTheDocument()
+      fireEvent.click(screen.getByRole('tab', { name: /Câu 1/i }))
+
+      expect(screen.queryByTestId('active-timeline-marker-detail')).not.toBeInTheDocument()
+      expect(screen.queryByTestId('transcript-highlight')).not.toBeInTheDocument()
+    } finally {
+      globalThis.fetch = originalFetch
+    }
   })
 })

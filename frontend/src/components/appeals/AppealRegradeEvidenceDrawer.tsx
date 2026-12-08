@@ -4,6 +4,7 @@ import {
   FileText,
   LoaderCircle,
   MessageSquareQuote,
+  Play,
   RefreshCw,
   ShieldCheck,
   Sparkles,
@@ -15,7 +16,15 @@ import type {
   AuditFollowUpEvidenceItem,
   AuditMainSubmissionItem,
 } from '@/types/officialExam.types'
-import { WaveformPlayer } from '@/components/audio/WaveformPlayer'
+import { WaveformPlayer, type WaveformSeekRequest } from '@/components/audio/WaveformPlayer'
+import { HighlightedTranscript } from '@/components/audio/HighlightedTranscript'
+import {
+  buildRubricMarkerLookup,
+  formatTimelineTime,
+  normalizeCriterionId,
+  resolveTranscriptHighlightTone,
+  scrollElementIntoViewNearest,
+} from '@/lib/evidenceTimeline'
 import { QuestionImage } from '@/components/question/QuestionImage'
 import { ds } from '@/design/system'
 import { formatSectionHeading } from '@/lib/examPaperAuthoring'
@@ -104,7 +113,19 @@ export function AppealRegradeEvidenceDrawer({
   }>({ appealId: '', submissionId: '' })
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
+  const [timelineSelection, setTimelineSelection] = useState<{
+    scopeKey: string
+    markerIndex: number | null
+    nonce?: number
+  }>({ scopeKey: '', markerIndex: null })
+  const [waveformSeekState, setWaveformSeekState] = useState<
+    (WaveformSeekRequest & { scopeKey: string }) | null
+  >(null)
   const loadEpochRef = useRef(0)
+  const waveformContainerRef = useRef<HTMLDivElement>(null)
+  const rubricTableRef = useRef<HTMLDivElement>(null)
+  const pendingScrollTargetRef = useRef<'waveform' | 'criterion' | null>(null)
+  const seekNonceRef = useRef(0)
 
   const evidence =
     loadedState.appealId === appealId ? loadedState.item : initialEvidence
@@ -157,11 +178,29 @@ export function AppealRegradeEvidenceDrawer({
   useEffect(() => {
     if (!open) return
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose()
+      if (event.key === 'Escape') {
+        setWaveformSeekState(null)
+        setTimelineSelection({ scopeKey: '', markerIndex: null })
+        onClose()
+      }
     }
     document.addEventListener('keydown', onKeyDown)
     return () => document.removeEventListener('keydown', onKeyDown)
   }, [onClose, open])
+
+  useEffect(() => {
+    const target = pendingScrollTargetRef.current
+    if (!target) return
+    pendingScrollTargetRef.current = null
+    if (target === 'waveform') {
+      scrollElementIntoViewNearest(waveformContainerRef.current)
+      return
+    }
+    if (target === 'criterion') {
+      const activeRow = rubricTableRef.current?.querySelector('tr[data-active-criterion="true"]')
+      scrollElementIntoViewNearest(activeRow)
+    }
+  }, [appealId, timelineSelection.scopeKey, timelineSelection.markerIndex, timelineSelection.nonce, waveformSeekState?.nonce])
 
   if (!open) return null
 
@@ -232,6 +271,51 @@ export function AppealRegradeEvidenceDrawer({
   const activeCriterionDetails = activeSub
     ? (activeSub.criterionDetails ?? [])
     : (evidence?.criterionDetails ?? [])
+  const activeTimelineMarkers = activeSub
+    ? (activeSub.timelineMarkers ?? [])
+    : (evidence?.timelineMarkers ?? [])
+  const activeTimelineScopeKey = `${appealId}:${activeSubmissionId ?? ''}:${activeSub?.questionItemId ?? ''}`
+  const selectedMarkerIndex =
+    timelineSelection.scopeKey === activeTimelineScopeKey ? timelineSelection.markerIndex : null
+  const selectedTimelineMarker =
+    selectedMarkerIndex !== null ? (activeTimelineMarkers[selectedMarkerIndex] ?? null) : null
+  const activeWaveformSeekRequest: WaveformSeekRequest | null =
+    waveformSeekState?.scopeKey === activeTimelineScopeKey
+      ? {
+          timeSec: waveformSeekState.timeSec,
+          nonce: waveformSeekState.nonce,
+          autoPlay: waveformSeekState.autoPlay,
+        }
+      : null
+  const activeTranscriptHighlightTone = resolveTranscriptHighlightTone(selectedTimelineMarker)
+  const rubricMarkerIndexByCriterion = buildRubricMarkerLookup(activeTimelineMarkers)
+
+  const jumpToTimelineMarker = (markerIndex: number) => {
+    const marker = activeTimelineMarkers[markerIndex]
+    if (!marker) return
+    pendingScrollTargetRef.current = 'waveform'
+    setTimelineSelection((prev) => ({
+      scopeKey: activeTimelineScopeKey,
+      markerIndex,
+      nonce: (prev.nonce ?? 0) + 1,
+    }))
+    setWaveformSeekState({
+      scopeKey: activeTimelineScopeKey,
+      timeSec: marker.startSec,
+      nonce: ++seekNonceRef.current,
+      autoPlay: true,
+    })
+  }
+
+  const handleWaveformSeekHandled = (handledNonce: number) => {
+    setWaveformSeekState((prev) => (prev?.nonce === handledNonce ? null : prev))
+  }
+
+  const handleCloseDrawer = () => {
+    setWaveformSeekState(null)
+    setTimelineSelection({ scopeKey: '', markerIndex: null })
+    onClose()
+  }
 
   const ticketTotalAi = evidence ? (evidence.ticketTotalAiScore ?? evidence.aiScore) : null
   const ticketTotalFinal = evidence ? (evidence.ticketTotalFinalScore ?? evidence.finalScore) : null
@@ -244,7 +328,7 @@ export function AppealRegradeEvidenceDrawer({
       className="fixed inset-0 z-50 flex justify-end bg-[#0F2854]/35 backdrop-blur-[1px]"
       role="presentation"
       onClick={(event) => {
-        if (event.target === event.currentTarget) onClose()
+        if (event.target === event.currentTarget) handleCloseDrawer()
       }}
     >
       <aside
@@ -299,7 +383,7 @@ export function AppealRegradeEvidenceDrawer({
             </button>
             <button
               type="button"
-              onClick={onClose}
+              onClick={handleCloseDrawer}
               className={ds.outlineButton}
               aria-label="Đóng ngăn bằng chứng"
             >
@@ -379,9 +463,11 @@ export function AppealRegradeEvidenceDrawer({
                           type="button"
                           role="tab"
                           aria-selected={isSelected}
-                          onClick={() =>
+                          onClick={() => {
                             setSelectedSubState({ appealId, submissionId: sub.submissionId })
-                          }
+                            setWaveformSeekState(null)
+                            setTimelineSelection({ scopeKey: '', markerIndex: null })
+                          }}
                           className={cn(
                             'inline-flex items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-bold transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D]',
                             isSelected
@@ -475,15 +561,30 @@ export function AppealRegradeEvidenceDrawer({
 
               {!activeIsTextWriting && (
                 <>
-                  <WaveformPlayer
-                    key={`drawer-waveform-${evidence.ticketId}:${activeSubmissionId ?? ''}:${activeSub?.questionItemId ?? ''}`}
-                    audioUrl={activeAudioUrl}
-                    hashSha256={activeAudioHash}
-                    studentCode={evidence.studentCode}
-                    seatNumber={evidence.seatNumber}
-                    ticketId={evidence.ticketId}
-                    submissionId={activeSubmissionId}
-                  />
+                  <div ref={waveformContainerRef}>
+                    <WaveformPlayer
+                      key={`drawer-waveform-${evidence.ticketId}:${activeSubmissionId ?? ''}:${activeSub?.questionItemId ?? ''}`}
+                      audioUrl={activeAudioUrl}
+                      hashSha256={activeAudioHash}
+                      studentCode={evidence.studentCode}
+                      seatNumber={evidence.seatNumber}
+                      ticketId={evidence.ticketId}
+                      submissionId={activeSubmissionId}
+                      timelineMarkers={activeTimelineMarkers}
+                      selectedMarkerIndex={selectedMarkerIndex}
+                      seekRequest={activeWaveformSeekRequest}
+                      enableKeyboardShortcuts={open}
+                      onMarkerSelect={(_, idx) => {
+                        pendingScrollTargetRef.current = 'criterion'
+                        setTimelineSelection((prev) => ({
+                          scopeKey: activeTimelineScopeKey,
+                          markerIndex: idx,
+                          nonce: (prev.nonce ?? 0) + 1,
+                        }))
+                      }}
+                      onSeekHandled={handleWaveformSeekHandled}
+                    />
+                  </div>
 
                   <div className="rounded-xl border border-[#CBD8E6] bg-[#F8FBFD] p-3 text-xs text-[#1E3A5F]">
                     <p className="flex items-center gap-1.5 font-bold text-[#0F2854]">
@@ -579,9 +680,21 @@ export function AppealRegradeEvidenceDrawer({
                 ) : (
                   <section className="rounded-xl border border-[#CBD8E6] bg-[#F8FBFD] p-4 text-xs text-[#1E3A5F]">
                     <p className="font-bold text-[#0F2854]">Nội dung chuyển giọng nói (Bài làm gốc)</p>
-                    <p className="mt-2 whitespace-pre-wrap leading-relaxed">
-                      {activeTranscript || 'Chưa có nội dung chuyển giọng nói.'}
-                    </p>
+                    <div className="mt-2">
+                      <HighlightedTranscript
+                        transcript={activeTranscript}
+                        emptyMessage="Chưa có nội dung chuyển giọng nói."
+                        highlightQuote={selectedTimelineMarker?.quote ?? null}
+                        highlightLabel={selectedTimelineMarker?.label ?? null}
+                        highlightTone={activeTranscriptHighlightTone}
+                        onHighlightClick={
+                          selectedMarkerIndex !== null
+                            ? () => jumpToTimelineMarker(selectedMarkerIndex)
+                            : undefined
+                        }
+                        className="leading-relaxed"
+                      />
+                    </div>
                   </section>
                 )}
 
@@ -597,7 +710,10 @@ export function AppealRegradeEvidenceDrawer({
               </div>
 
               {activeCriterionDetails.length > 0 ? (
-                <div className="overflow-x-auto rounded-xl border border-[#CBD8E6]">
+                <div
+                  ref={rubricTableRef}
+                  className="overflow-x-auto rounded-xl border border-[#CBD8E6]"
+                >
                   <table className="w-full text-left text-xs">
                     <thead className="bg-[#F4FBFD] text-[#1E3A5F]">
                       <tr>
@@ -607,26 +723,68 @@ export function AppealRegradeEvidenceDrawer({
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[#E2ECF5]">
-                      {activeCriterionDetails.map((criterion) => (
-                        <tr key={criterion.criterionId} className="bg-white">
-                          <td className="px-3 py-2 text-[#0F2854]">
-                            <span className="font-semibold">{criterion.criterionName}</span>
-                            {criterion.comment ? (
-                              <p className="mt-0.5 text-[11px] text-[#1E3A5F]">{criterion.comment}</p>
-                            ) : null}
-                          </td>
-                          <td className="px-2 py-2 text-right font-mono font-bold text-[#1C4D8D] tabular-nums">
-                            {criterion.auditedScore !== null
-                              ? criterion.auditedScore.toFixed(2)
-                              : criterion.aiScore !== null
-                                ? criterion.aiScore.toFixed(2)
-                                : '—'}
-                          </td>
-                          <td className="px-2 py-2 text-right font-mono text-[#1E3A5F] tabular-nums">
-                            {criterion.maxScore.toFixed(2)}
-                          </td>
-                        </tr>
-                      ))}
+                      {activeCriterionDetails.map((criterion) => {
+                        const matchedIdx =
+                          rubricMarkerIndexByCriterion.byId.get(
+                            normalizeCriterionId(criterion.criterionId),
+                          ) ??
+                          rubricMarkerIndexByCriterion.byName.get(
+                            criterion.criterionName.trim().toLowerCase(),
+                          )
+                        const matchedMarker =
+                          matchedIdx !== undefined ? activeTimelineMarkers[matchedIdx] : undefined
+                        const isSelectedCriterion =
+                          matchedIdx !== undefined && selectedMarkerIndex === matchedIdx
+                        return (
+                          <tr
+                            key={criterion.criterionId}
+                            data-active-criterion={isSelectedCriterion ? 'true' : undefined}
+                            className={cn(
+                              'transition-colors motion-reduce:transition-none',
+                              isSelectedCriterion ? 'bg-[#eefaf5]' : 'bg-white',
+                            )}
+                          >
+                            <td className="px-3 py-2 text-[#0F2854]">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <span className="font-semibold">{criterion.criterionName}</span>
+                                {matchedMarker && matchedIdx !== undefined && !activeIsTextWriting ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => jumpToTimelineMarker(matchedIdx)}
+                                    aria-pressed={isSelectedCriterion}
+                                    className={cn(
+                                      'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-bold transition focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#14765e] motion-reduce:transition-none',
+                                      isSelectedCriterion
+                                        ? 'border-[#14765e] bg-[#14765e] text-white'
+                                        : 'border-[#a9dfc7] bg-[#eefaf5] text-[#11644e] hover:border-[#14765e]',
+                                    )}
+                                  >
+                                    <Play className="size-2.5 fill-current" aria-hidden="true" />
+                                    <span className="font-mono tabular-nums">
+                                      {formatTimelineTime(matchedMarker.startSec)}
+                                    </span>
+                                  </button>
+                                ) : null}
+                              </div>
+                              {criterion.comment ? (
+                                <p className="mt-0.5 text-[11px] text-[#1E3A5F]">
+                                  {criterion.comment}
+                                </p>
+                              ) : null}
+                            </td>
+                            <td className="px-2 py-2 text-right font-mono font-bold text-[#1C4D8D] tabular-nums">
+                              {criterion.auditedScore !== null
+                                ? criterion.auditedScore.toFixed(2)
+                                : criterion.aiScore !== null
+                                  ? criterion.aiScore.toFixed(2)
+                                  : '—'}
+                            </td>
+                            <td className="px-2 py-2 text-right font-mono text-[#1E3A5F] tabular-nums">
+                              {criterion.maxScore.toFixed(2)}
+                            </td>
+                          </tr>
+                        )
+                      })}
                     </tbody>
                   </table>
                 </div>
@@ -684,6 +842,7 @@ export function AppealRegradeEvidenceDrawer({
                             seatNumber={evidence.seatNumber}
                             ticketId={evidence.ticketId}
                             submissionId={item.submissionId}
+                            timelineMarkers={item.timelineMarkers}
                           />
                         ) : null}
                       </article>

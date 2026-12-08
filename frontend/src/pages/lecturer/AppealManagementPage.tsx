@@ -31,7 +31,12 @@ import { EmptyState } from '@/components/common/EmptyState'
 import { FieldError } from '@/components/common/formField'
 import { fieldInvalidClass, fieldLabelClass } from '@/components/common/formFieldClasses'
 import { StatusTabs } from '@/components/common/StatusTabs'
-import { WaveformPlayer } from '@/components/audio/WaveformPlayer'
+import { WaveformPlayer, type WaveformSeekRequest } from '@/components/audio/WaveformPlayer'
+import { HighlightedTranscript } from '@/components/audio/HighlightedTranscript'
+import {
+  resolveTranscriptHighlightTone,
+  scrollElementIntoViewNearest,
+} from '@/lib/evidenceTimeline'
 import { QuestionImage } from '@/components/question/QuestionImage'
 import { AppealRegradeEvidenceDrawer } from '@/components/appeals/AppealRegradeEvidenceDrawer'
 import { toast } from '@/components/common/toastStore'
@@ -294,6 +299,17 @@ function AppealManagementPageContent({
   const [selectedSubmissionId, setSelectedSubmissionId] = useState('')
   const [evidenceLoading, setEvidenceLoading] = useState(false)
   const [evidenceError, setEvidenceError] = useState('')
+  const [timelineSelection, setTimelineSelection] = useState<{
+    scopeKey: string
+    markerIndex: number | null
+    nonce?: number
+  }>({ scopeKey: '', markerIndex: null })
+  const [waveformSeekState, setWaveformSeekState] = useState<
+    (WaveformSeekRequest & { scopeKey: string }) | null
+  >(null)
+  const inlineWaveformContainerRef = useRef<HTMLDivElement>(null)
+  const pendingInlineScrollRef = useRef(false)
+  const inlineSeekNonceRef = useRef(0)
 
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
@@ -329,6 +345,8 @@ function AppealManagementPageContent({
       setEvidence(null)
       setEvidenceError('')
       setSelectedSubmissionId(appeal?.submissionId ?? '')
+      setWaveformSeekState(null)
+      setTimelineSelection({ scopeKey: '', markerIndex: null })
       setLecturerId('')
       setScore(
         canManageAppeals
@@ -869,6 +887,12 @@ function AppealManagementPageContent({
     )
   }
 
+  useEffect(() => {
+    if (!pendingInlineScrollRef.current) return
+    pendingInlineScrollRef.current = false
+    scrollElementIntoViewNearest(inlineWaveformContainerRef.current)
+  }, [timelineSelection.scopeKey, timelineSelection.markerIndex, timelineSelection.nonce, waveformSeekState?.nonce])
+
   if (!canView) {
     return (
       <div
@@ -1397,6 +1421,47 @@ function AppealManagementPageContent({
                       const activeQuestionImageDesc = activeSub
                         ? activeSub.questionImageDescription
                         : (evidence.questionImageDescription ?? null)
+                      const activeTimelineMarkers = activeSub
+                        ? (activeSub.timelineMarkers ?? [])
+                        : (evidence.timelineMarkers ?? [])
+                      const activeTimelineScopeKey = `${selected.id}:${activeSubId ?? ''}:${activeSub?.questionItemId ?? ''}`
+                      const selectedMarkerIndex =
+                        timelineSelection.scopeKey === activeTimelineScopeKey
+                          ? timelineSelection.markerIndex
+                          : null
+                      const selectedTimelineMarker =
+                        selectedMarkerIndex !== null
+                          ? (activeTimelineMarkers[selectedMarkerIndex] ?? null)
+                          : null
+                      const activeWaveformSeekRequest: WaveformSeekRequest | null =
+                        waveformSeekState?.scopeKey === activeTimelineScopeKey
+                          ? {
+                              timeSec: waveformSeekState.timeSec,
+                              nonce: waveformSeekState.nonce,
+                              autoPlay: waveformSeekState.autoPlay,
+                            }
+                          : null
+                      const activeTranscriptHighlightTone =
+                        resolveTranscriptHighlightTone(selectedTimelineMarker)
+                      const jumpToInlineTimelineMarker = (markerIndex: number) => {
+                        const marker = activeTimelineMarkers[markerIndex]
+                        if (!marker) return
+                        pendingInlineScrollRef.current = true
+                        setTimelineSelection((prev) => ({
+                          scopeKey: activeTimelineScopeKey,
+                          markerIndex,
+                          nonce: (prev.nonce ?? 0) + 1,
+                        }))
+                        setWaveformSeekState({
+                          scopeKey: activeTimelineScopeKey,
+                          timeSec: marker.startSec,
+                          nonce: ++inlineSeekNonceRef.current,
+                          autoPlay: true,
+                        })
+                      }
+                      const handleInlineSeekHandled = (handledNonce: number) => {
+                        setWaveformSeekState((prev) => (prev?.nonce === handledNonce ? null : prev))
+                      }
                       return (
                         <div className="space-y-3">
                           {mainSubs.length > 1 ? (
@@ -1418,7 +1483,11 @@ function AppealManagementPageContent({
                                     type="button"
                                     role="tab"
                                     aria-selected={isActiveTab}
-                                    onClick={() => setSelectedSubmissionId(sub.submissionId)}
+                                    onClick={() => {
+                                      setSelectedSubmissionId(sub.submissionId)
+                                      setWaveformSeekState(null)
+                                      setTimelineSelection({ scopeKey: '', markerIndex: null })
+                                    }}
                                     className={cn(
                                       'inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-bold transition',
                                       isActiveTab
@@ -1545,15 +1614,33 @@ function AppealManagementPageContent({
                           ) : null}
 
                           {!activeIsTextWriting && (
-                            <WaveformPlayer
-                              key={`appeal-waveform-${selected.id}:${activeSubId ?? ''}:${activeSub?.questionItemId ?? ''}`}
-                              audioUrl={activeAudioUrl}
-                              hashSha256={activeAudioHash}
-                              studentCode={evidence.studentCode}
-                              seatNumber={evidence.seatNumber}
-                              ticketId={evidence.ticketId}
-                              submissionId={activeSubId}
-                            />
+                            <div ref={inlineWaveformContainerRef}>
+                              <WaveformPlayer
+                                key={`appeal-waveform-${selected.id}:${activeSubId ?? ''}:${activeSub?.questionItemId ?? ''}`}
+                                audioUrl={activeAudioUrl}
+                                hashSha256={activeAudioHash}
+                                studentCode={evidence.studentCode}
+                                seatNumber={evidence.seatNumber}
+                                ticketId={evidence.ticketId}
+                                submissionId={activeSubId}
+                                timelineMarkers={activeTimelineMarkers}
+                                selectedMarkerIndex={selectedMarkerIndex}
+                                seekRequest={activeWaveformSeekRequest}
+                                enableKeyboardShortcuts={
+                                  !evidenceDrawerOpen &&
+                                  !confirmDecisionOpen &&
+                                  !confirmBatchAssignOpen
+                                }
+                                onMarkerSelect={(_, idx) =>
+                                  setTimelineSelection((prev) => ({
+                                    scopeKey: activeTimelineScopeKey,
+                                    markerIndex: idx,
+                                    nonce: (prev.nonce ?? 0) + 1,
+                                  }))
+                                }
+                                onSeekHandled={handleInlineSeekHandled}
+                              />
+                            </div>
                           )}
                           <div className="grid gap-3 text-xs text-[#1E3A5F] sm:grid-cols-2">
                             {activeIsTextWriting ? (
@@ -1575,9 +1662,21 @@ function AppealManagementPageContent({
                             ) : (
                               <div className="rounded-xl border border-[#CBD8E6] bg-[#f8fbfd] p-3">
                                 <p className="font-bold text-[#0F2854]">Nội dung chuyển từ giọng nói</p>
-                                <p className="mt-1 whitespace-pre-wrap leading-relaxed">
-                                  {activeTranscript || 'Chưa có nội dung chuyển từ giọng nói.'}
-                                </p>
+                                <div className="mt-1">
+                                  <HighlightedTranscript
+                                    transcript={activeTranscript}
+                                    emptyMessage="Chưa có nội dung chuyển từ giọng nói."
+                                    highlightQuote={selectedTimelineMarker?.quote ?? null}
+                                    highlightLabel={selectedTimelineMarker?.label ?? null}
+                                    highlightTone={activeTranscriptHighlightTone}
+                                    onHighlightClick={
+                                      selectedMarkerIndex !== null
+                                        ? () => jumpToInlineTimelineMarker(selectedMarkerIndex)
+                                        : undefined
+                                    }
+                                    className="leading-relaxed"
+                                  />
+                                </div>
                               </div>
                             )}
                             <div className="rounded-xl border border-[#CBD8E6] bg-[#f8fbfd] p-3">
@@ -1634,6 +1733,8 @@ function AppealManagementPageContent({
                                         seatNumber={evidence.seatNumber}
                                         ticketId={evidence.ticketId}
                                         submissionId={fu.submissionId}
+                                        timelineMarkers={fu.timelineMarkers}
+                                        enableKeyboardShortcuts={false}
                                       />
                                     ) : null}
                                   </article>

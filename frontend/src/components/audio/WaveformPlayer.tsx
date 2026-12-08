@@ -1,9 +1,29 @@
-import { useCallback, useEffect, useId, useRef, useState } from 'react'
-import { FileAudio2, LoaderCircle, RefreshCw, ShieldCheck, Volume2, VolumeX } from 'lucide-react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type MouseEvent } from 'react'
+import {
+  AlertTriangle,
+  FileAudio2,
+  LoaderCircle,
+  RefreshCw,
+  ShieldAlert,
+  ShieldCheck,
+  SkipForward,
+  Sparkles,
+  Volume2,
+  VolumeX,
+} from 'lucide-react'
 import { EmptyState } from '@/components/common/EmptyState'
 import { officialExamService } from '@/services/officialExam.service'
+import type { EvidenceTimelineMarker, EvidenceTimelineMarkerKind } from '@/types/officialExam.types'
+import { formatTimelineTime, isEditableKeyboardTarget } from '@/lib/evidenceTimeline'
 import { userMessage } from '@/lib/userMessage'
 import { resolvePublicAssetUrl } from '@/utils/mediaUrl'
+import { cn } from '@/lib/utils'
+
+export interface WaveformSeekRequest {
+  timeSec: number
+  nonce: number
+  autoPlay?: boolean
+}
 
 interface WaveformPlayerProps {
   audioUrl?: string | null
@@ -13,15 +33,83 @@ interface WaveformPlayerProps {
   ticketId?: string | null
   submissionId?: string | null
   onRefreshAudioUrl?: () => Promise<string | null>
+  timelineMarkers?: EvidenceTimelineMarker[]
+  selectedMarkerIndex?: number | null
+  seekRequest?: WaveformSeekRequest | null
+  enableKeyboardShortcuts?: boolean
+  onMarkerSelect?: (marker: EvidenceTimelineMarker, index: number) => void
+  onSeekHandled?: (nonce: number) => void
 }
 
 type WaveformState = 'idle' | 'loading' | 'ready' | 'unavailable'
 
 const BAR_COUNT = 96
+const SEEK_STEP_SECONDS = 5
 const WAVEFORM_PLAY_EVENT = 'oralexam:waveform-play'
 const FAILED_AUDIO_URL_TTL_MS = 30_000
 const MAX_FAILED_AUDIO_URL_ENTRIES = 200
 const failedAudioUrls = new Map<string, number>()
+
+interface MarkerStyleMeta {
+  shortLabel: string
+  fill: string
+  activeFill: string
+  stroke: string
+  dotClass: string
+  chipClass: string
+  activeChipClass: string
+  detailClass: string
+}
+
+const MARKER_STYLES: Record<EvidenceTimelineMarkerKind, MarkerStyleMeta> = {
+  RUBRIC_MATCH: {
+    shortLabel: 'Khớp Rubric',
+    fill: 'rgba(20, 118, 94, 0.20)',
+    activeFill: 'rgba(20, 118, 94, 0.36)',
+    stroke: '#14765e',
+    dotClass: 'bg-[#14765e]',
+    chipClass: 'border-[#a9dfc7] bg-[#eefaf5] text-[#11644e] hover:border-[#14765e]',
+    activeChipClass: 'border-[#14765e] bg-[#14765e] text-white shadow-xs',
+    detailClass: 'border-[#a9dfc7] bg-[#eefaf5] text-[#0e5744]',
+  },
+  SILENCE_GAP: {
+    shortLabel: 'Khoảng lặng',
+    fill: 'rgba(212, 160, 23, 0.24)',
+    activeFill: 'rgba(212, 160, 23, 0.42)',
+    stroke: '#b47812',
+    dotClass: 'bg-[#d4a017]',
+    chipClass: 'border-[#edd398] bg-[#fff9ea] text-[#845610] hover:border-[#b47812]',
+    activeChipClass: 'border-[#b47812] bg-[#b47812] text-white shadow-xs',
+    detailClass: 'border-[#edd398] bg-[#fff9ea] text-[#7d500d]',
+  },
+  SUSPICIOUS: {
+    shortLabel: 'AI nghi ngờ',
+    fill: 'rgba(212, 160, 23, 0.28)',
+    activeFill: 'rgba(212, 160, 23, 0.46)',
+    stroke: '#b47812',
+    dotClass: 'bg-[#c98412]',
+    chipClass: 'border-[#edd398] bg-[#fff7e0] text-[#845610] hover:border-[#b47812]',
+    activeChipClass: 'border-[#b47812] bg-[#b47812] text-white shadow-xs',
+    detailClass: 'border-[#edd398] bg-[#fff7e0] text-[#7d500d]',
+  },
+  ANTI_CHEAT: {
+    shortLabel: 'Chống gian lận',
+    fill: 'rgba(184, 64, 75, 0.26)',
+    activeFill: 'rgba(184, 64, 75, 0.44)',
+    stroke: '#b8404b',
+    dotClass: 'bg-[#b8404b]',
+    chipClass: 'border-[#f3c2c8] bg-[#fff3f4] text-[#a43c47] hover:border-[#b8404b]',
+    activeChipClass: 'border-[#b8404b] bg-[#b8404b] text-white shadow-xs',
+    detailClass: 'border-[#f3c2c8] bg-[#fff3f4] text-[#962d39]',
+  },
+}
+
+const ANOMALY_PRIORITY: Record<EvidenceTimelineMarkerKind, number> = {
+  ANTI_CHEAT: 0,
+  SUSPICIOUS: 1,
+  SILENCE_GAP: 2,
+  RUBRIC_MATCH: 99,
+}
 
 function isRecentlyFailedAudioUrl(url: string): boolean {
   const failedAt = failedAudioUrls.get(url)
@@ -86,6 +174,9 @@ function drawWaveform(
   canvas: HTMLCanvasElement,
   amplitudes: number[] | null,
   progress: number,
+  markers: EvidenceTimelineMarker[],
+  timelineDuration: number,
+  selectedMarkerIndex: number | null,
 ) {
   const bounds = canvas.getBoundingClientRect()
   const pixelRatio = window.devicePixelRatio || 1
@@ -101,6 +192,28 @@ function drawWaveform(
   if (!context) return
 
   context.clearRect(0, 0, width, height)
+
+  // 1. Vẽ vùng phủ màu cho các mốc sự kiện trước khi vẽ cột sóng âm
+  if (timelineDuration > 0 && markers.length > 0) {
+    markers.forEach((marker, idx) => {
+      const style = MARKER_STYLES[marker.kind]
+      const startRatio = Math.max(0, Math.min(1, marker.startSec / timelineDuration))
+      const endRatio = Math.max(startRatio, Math.min(1, marker.endSec / timelineDuration))
+      const x = startRatio * width
+      const minMarkerWidth = Math.max(4 * pixelRatio, width * 0.012)
+      const markerWidth = Math.max(minMarkerWidth, (endRatio - startRatio) * width)
+      const isSelected = selectedMarkerIndex === idx
+
+      context.fillStyle = isSelected ? style.activeFill : style.fill
+      context.fillRect(x, 0, markerWidth, height)
+
+      // Thanh viền màu sắc nét trên cùng để phân biệt nhanh loại mốc
+      context.fillStyle = style.stroke
+      context.fillRect(x, 0, markerWidth, (isSelected ? 4 : 3) * pixelRatio)
+    })
+  }
+
+  // 2. Vẽ các thanh sóng âm (hoặc đường cơ sở khi đang tải)
   if (!amplitudes) {
     context.strokeStyle = '#b9cbe8'
     context.lineWidth = Math.max(1, pixelRatio)
@@ -110,24 +223,34 @@ function drawWaveform(
     context.lineTo(width, height / 2)
     context.stroke()
     context.setLineDash([])
-    return
+  } else {
+    const bars = amplitudes
+    const gap = Math.max(1, pixelRatio * 2)
+    const barWidth = Math.max(1, (width - gap * (bars.length - 1)) / bars.length)
+    const center = height / 2
+    const playedBars = Math.floor(progress * bars.length)
+
+    bars.forEach((amplitude, index) => {
+      const barHeight = Math.max(pixelRatio * 3, amplitude * height * 0.78)
+      const x = index * (barWidth + gap)
+      const y = center - barHeight / 2
+      context.fillStyle = index <= playedBars ? '#4988C4' : '#b9cbe8'
+      context.beginPath()
+      context.roundRect(x, y, barWidth, barHeight, barWidth / 2)
+      context.fill()
+    })
   }
 
-  const bars = amplitudes
-  const gap = Math.max(1, pixelRatio * 2)
-  const barWidth = Math.max(1, (width - gap * (bars.length - 1)) / bars.length)
-  const center = height / 2
-  const playedBars = Math.floor(progress * bars.length)
-
-  bars.forEach((amplitude, index) => {
-    const barHeight = Math.max(pixelRatio * 3, amplitude * height * 0.82)
-    const x = index * (barWidth + gap)
-    const y = center - barHeight / 2
-    context.fillStyle = index <= playedBars ? '#4988C4' : '#b9cbe8'
+  // 3. Vẽ đường con trỏ phát hiện tại (playhead)
+  if (progress > 0 && progress <= 1) {
+    const playheadX = Math.max(pixelRatio, Math.min(width - pixelRatio, progress * width))
+    context.strokeStyle = '#0F2854'
+    context.lineWidth = Math.max(1.5, pixelRatio * 1.5)
     context.beginPath()
-    context.roundRect(x, y, barWidth, barHeight, barWidth / 2)
-    context.fill()
-  })
+    context.moveTo(playheadX, 0)
+    context.lineTo(playheadX, height)
+    context.stroke()
+  }
 }
 
 export function WaveformPlayer({
@@ -138,6 +261,12 @@ export function WaveformPlayer({
   ticketId,
   submissionId,
   onRefreshAudioUrl,
+  timelineMarkers = [],
+  selectedMarkerIndex,
+  seekRequest = null,
+  enableKeyboardShortcuts = false,
+  onMarkerSelect,
+  onSeekHandled,
 }: WaveformPlayerProps) {
   const titleId = useId()
   const playerId = useId()
@@ -147,12 +276,16 @@ export function WaveformPlayer({
   const autoRefreshAttemptedKeyRef = useRef<string | null>(null)
   const refreshInFlightRef = useRef<Promise<string | null> | null>(null)
   const pendingResumeTimeRef = useRef<number | null>(null)
+  const lastHandledSeekNonceRef = useRef<number | null>(null)
+  const anomalyCursorRef = useRef(-1)
   const [waveform, setWaveform] = useState<number[] | null>(null)
   const [waveformState, setWaveformState] = useState<WaveformState>('idle')
   const [progress, setProgress] = useState(0)
+  const [currentTimeSec, setCurrentTimeSec] = useState(0)
   const [duration, setDuration] = useState(0)
   const [decodedDuration, setDecodedDuration] = useState(0)
   const [playbackRate, setPlaybackRate] = useState(1)
+  const [internalSelectedMarkerIdx, setInternalSelectedMarkerIdx] = useState<number | null>(null)
   const [refreshed, setRefreshed] = useState<{
     sourceKey: string
     url: string
@@ -178,9 +311,90 @@ export function WaveformPlayer({
   const hasPlaybackError = playbackErrorKey === sourceKey
   const isAudioUnreachable = audioUnreachableKey === sourceKey
   const effectiveDuration = duration > 0 ? duration : decodedDuration
+
+  const maxMarkerEnd = useMemo(
+    () =>
+      timelineMarkers.reduce(
+        (maxVal, marker) => Math.max(maxVal, marker.endSec, marker.startSec),
+        0,
+      ),
+    [timelineMarkers],
+  )
+  const timelineDuration = Math.max(effectiveDuration, maxMarkerEnd)
+
+  const resolvedSelectedMarkerIndex =
+    selectedMarkerIndex !== undefined ? selectedMarkerIndex : internalSelectedMarkerIdx
+  const activeMarker =
+    resolvedSelectedMarkerIndex !== null &&
+    resolvedSelectedMarkerIndex >= 0 &&
+    resolvedSelectedMarkerIndex < timelineMarkers.length
+      ? timelineMarkers[resolvedSelectedMarkerIndex]
+      : null
+
+  const anomalyIndices = useMemo(() => {
+    return timelineMarkers
+      .map((marker, index) => ({ marker, index }))
+      .filter(({ marker }) => marker.kind !== 'RUBRIC_MATCH')
+      .sort(
+        (left, right) =>
+          ANOMALY_PRIORITY[left.marker.kind] - ANOMALY_PRIORITY[right.marker.kind] ||
+          left.marker.startSec - right.marker.startSec ||
+          left.index - right.index,
+      )
+      .map(({ index }) => index)
+  }, [timelineMarkers])
+
+  const markerCounts = useMemo(() => {
+    let rubric = 0
+    let warning = 0
+    let antiCheat = 0
+    for (const marker of timelineMarkers) {
+      if (marker.kind === 'RUBRIC_MATCH') rubric += 1
+      else if (marker.kind === 'ANTI_CHEAT') antiCheat += 1
+      else warning += 1
+    }
+    return { rubric, warning, antiCheat }
+  }, [timelineMarkers])
+
   const canRefresh = Boolean(
     onRefreshAudioUrl ||
       (ticketId && typeof officialExamService.getAudioPlaybackUrl === 'function'),
+  )
+
+  const seekTo = useCallback(
+    (rawTargetSec: number, autoPlay = false) => {
+      const safeTarget = Number.isFinite(rawTargetSec) ? Math.max(0, rawTargetSec) : 0
+      const clamped = timelineDuration > 0 ? Math.min(safeTarget, timelineDuration) : safeTarget
+      const audio = audioRef.current
+
+      if (audio && !isAudioUnreachable && !hasPlaybackError) {
+        const audioDur =
+          Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : 0
+        if (audioDur > 0) {
+          audio.currentTime = Math.min(clamped, audioDur)
+          pendingResumeTimeRef.current = null
+        } else {
+          pendingResumeTimeRef.current = clamped
+          try {
+            audio.currentTime = clamped
+            if (audio.readyState >= 1) {
+              pendingResumeTimeRef.current = null
+            }
+          } catch {
+            // Trình duyệt có thể chưa tải metadata, sẽ tự seek trong onLoadedMetadata
+          }
+        }
+        if (autoPlay) {
+          void Promise.resolve(audio.play()).catch(() => undefined)
+        }
+      } else {
+        pendingResumeTimeRef.current = clamped
+      }
+
+      setCurrentTimeSec(clamped)
+      setProgress(timelineDuration > 0 ? Math.min(1, clamped / timelineDuration) : 0)
+    },
+    [hasPlaybackError, isAudioUnreachable, timelineDuration],
   )
 
   useEffect(() => {
@@ -204,6 +418,88 @@ export function WaveformPlayer({
       window.removeEventListener(WAVEFORM_PLAY_EVENT, handleOtherPlay)
     }
   }, [playerId])
+
+  const seekNonce = seekRequest?.nonce ?? null
+  const seekTimeSec = seekRequest?.timeSec ?? 0
+  const seekAutoPlay = Boolean(seekRequest?.autoPlay)
+
+  useEffect(() => {
+    if (seekNonce === null) {
+      lastHandledSeekNonceRef.current = null
+      return
+    }
+    if (lastHandledSeekNonceRef.current === seekNonce) return
+    const timer = window.setTimeout(() => {
+      if (lastHandledSeekNonceRef.current === seekNonce) return
+      lastHandledSeekNonceRef.current = seekNonce
+      seekTo(seekTimeSec, seekAutoPlay)
+      onSeekHandled?.(seekNonce)
+    }, 0)
+    return () => window.clearTimeout(timer)
+  }, [onSeekHandled, seekAutoPlay, seekNonce, seekTimeSec, seekTo])
+
+  useEffect(() => {
+    if (!enableKeyboardShortcuts || !activeAudioUrl || isAudioUnreachable || hasPlaybackError) {
+      return
+    }
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (
+        event.defaultPrevented ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.altKey ||
+        event.shiftKey ||
+        event.isComposing ||
+        event.keyCode === 229
+      ) {
+        return
+      }
+      const isSpace = event.code === 'Space' || event.key === ' '
+      const isLeft = event.key === 'ArrowLeft'
+      const isRight = event.key === 'ArrowRight'
+      if (!isSpace && !isLeft && !isRight) return
+      if (isSpace && event.repeat) return
+
+      if (
+        isEditableKeyboardTarget(event.target, isSpace) ||
+        isEditableKeyboardTarget(document.activeElement, isSpace)
+      ) {
+        return
+      }
+
+      const audio = audioRef.current
+      if (!audio) return
+
+      if (isSpace) {
+        event.preventDefault()
+        if (audio.paused) {
+          void Promise.resolve(audio.play()).catch(() => undefined)
+        } else {
+          audio.pause()
+        }
+        return
+      }
+
+      event.preventDefault()
+      const baseTime =
+        Number.isFinite(audio.currentTime) && audio.currentTime >= 0
+          ? audio.currentTime
+          : currentTimeSec
+      const delta = isRight ? SEEK_STEP_SECONDS : -SEEK_STEP_SECONDS
+      seekTo(baseTime + delta, false)
+    }
+
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [
+    activeAudioUrl,
+    currentTimeSec,
+    enableKeyboardShortcuts,
+    hasPlaybackError,
+    isAudioUnreachable,
+    seekTo,
+  ])
 
   const refreshAudioUrl = useCallback(
     async (options?: {
@@ -382,13 +678,25 @@ export function WaveformPlayer({
     const canvas = canvasRef.current
     if (!canvas) return
 
-    const render = () => drawWaveform(canvas, waveform, progress)
+    const render = () =>
+      drawWaveform(
+        canvas,
+        waveform,
+        progress,
+        timelineMarkers,
+        timelineDuration,
+        resolvedSelectedMarkerIndex,
+      )
     render()
     if (typeof ResizeObserver === 'undefined') return
     const observer = new ResizeObserver(render)
     observer.observe(canvas)
     return () => observer.disconnect()
-  }, [progress, waveform])
+  }, [progress, resolvedSelectedMarkerIndex, timelineDuration, timelineMarkers, waveform])
+
+  useEffect(() => {
+    anomalyCursorRef.current = -1
+  }, [sourceKey, timelineMarkers])
 
   useEffect(() => {
     if (audioRef.current) audioRef.current.playbackRate = playbackRate
@@ -402,13 +710,14 @@ export function WaveformPlayer({
     audio.playbackRate = playbackRate
     const finiteAudioDuration =
       Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : 0
-    const denom = finiteAudioDuration > 0 ? finiteAudioDuration : decodedDuration
+    const denom = Math.max(finiteAudioDuration, decodedDuration, maxMarkerEnd)
     if (pendingResumeTimeRef.current !== null) {
       const targetTime = pendingResumeTimeRef.current
       pendingResumeTimeRef.current = null
-      audio.currentTime = denom > 0 ? Math.min(targetTime, denom) : targetTime
+      audio.currentTime = finiteAudioDuration > 0 ? Math.min(targetTime, finiteAudioDuration) : targetTime
     }
     setDuration(finiteAudioDuration)
+    setCurrentTimeSec(audio.currentTime)
     setProgress(denom > 0 ? Math.min(1, audio.currentTime / denom) : 0)
   }
 
@@ -418,7 +727,8 @@ export function WaveformPlayer({
     const finiteAudioDuration =
       Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : 0
     if (finiteAudioDuration > 0) setDuration(finiteAudioDuration)
-    const denom = finiteAudioDuration > 0 ? finiteAudioDuration : decodedDuration
+    const denom = Math.max(finiteAudioDuration, decodedDuration, maxMarkerEnd)
+    setCurrentTimeSec(audio.currentTime)
     setProgress(denom > 0 ? Math.min(1, audio.currentTime / denom) : 0)
   }
 
@@ -435,6 +745,65 @@ export function WaveformPlayer({
       return
     }
     setPlaybackErrorKey(sourceKey)
+  }
+
+  const handleSelectMarker = (marker: EvidenceTimelineMarker, index: number, autoPlay = true) => {
+    if (selectedMarkerIndex === undefined) {
+      setInternalSelectedMarkerIdx(index)
+    }
+    seekTo(marker.startSec, autoPlay)
+    onMarkerSelect?.(marker, index)
+  }
+
+  const handleJumpNextAnomaly = () => {
+    if (anomalyIndices.length === 0) return
+    const currentPos =
+      resolvedSelectedMarkerIndex !== null
+        ? anomalyIndices.indexOf(resolvedSelectedMarkerIndex)
+        : anomalyCursorRef.current
+    const nextPos = currentPos >= 0 ? (currentPos + 1) % anomalyIndices.length : 0
+    anomalyCursorRef.current = nextPos
+    const targetIdx = anomalyIndices[nextPos]
+    const marker = timelineMarkers[targetIdx]
+    if (!marker) return
+    handleSelectMarker(marker, targetIdx, true)
+  }
+
+  const handleCanvasClick = (event: MouseEvent<HTMLCanvasElement>) => {
+    if (timelineDuration <= 0 || isAudioUnreachable || hasPlaybackError) return
+    const bounds = event.currentTarget.getBoundingClientRect()
+    if (bounds.width <= 0) return
+    const ratio = Math.max(0, Math.min(1, (event.clientX - bounds.left) / bounds.width))
+    const clickSec = ratio * timelineDuration
+
+    const hitCandidates = timelineMarkers
+      .map((marker, index) => ({ marker, index }))
+      .filter(({ marker }) => {
+        const effectiveEndSec = Math.max(
+          marker.endSec,
+          marker.startSec + timelineDuration * 0.012,
+        )
+        return clickSec >= marker.startSec && clickSec <= effectiveEndSec
+      })
+      .sort((left, right) => {
+        const priorityDiff =
+          ANOMALY_PRIORITY[left.marker.kind] - ANOMALY_PRIORITY[right.marker.kind]
+        if (priorityDiff !== 0) return priorityDiff
+        const leftSpan = Math.max(0, left.marker.endSec - left.marker.startSec)
+        const rightSpan = Math.max(0, right.marker.endSec - right.marker.startSec)
+        if (leftSpan !== rightSpan) return leftSpan - rightSpan
+        if (left.marker.startSec !== right.marker.startSec) {
+          return left.marker.startSec - right.marker.startSec
+        }
+        return left.index - right.index
+      })
+
+    const hit = hitCandidates[0]
+    if (hit) {
+      handleSelectMarker(hit.marker, hit.index, false)
+      return
+    }
+    seekTo(clickSec, false)
   }
 
   return (
@@ -478,6 +847,16 @@ export function WaveformPlayer({
                 Nghe lại bản ghi âm
               </span>
               <div className="flex flex-wrap items-center gap-2">
+                {anomalyIndices.length > 0 ? (
+                  <button
+                    type="button"
+                    onClick={handleJumpNextAnomaly}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#b8404b]/40 bg-white px-2.5 py-1 text-xs font-bold text-[#a43c47] transition hover:border-[#b8404b] hover:bg-[#fff3f4] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] motion-reduce:transition-none"
+                  >
+                    <SkipForward className="size-3.5" aria-hidden="true" />
+                    Mốc bất thường tiếp theo ({anomalyIndices.length})
+                  </button>
+                ) : null}
                 {canRefresh &&
                 (waveformState === 'unavailable' ||
                   isAudioUnreachable ||
@@ -489,7 +868,11 @@ export function WaveformPlayer({
                     onClick={() => void refreshAudioUrl({ preservePlaybackTime: true, manual: true })}
                     className="inline-flex items-center gap-1.5 rounded-lg border border-[#4988C4] bg-white px-2.5 py-1 text-xs font-bold text-[#1C4D8D] transition hover:bg-[#eef7fd] disabled:opacity-50"
                   >
-                    <RefreshCw className={refreshingUrl ? 'size-3.5 animate-spin' : 'size-3.5'} />
+                    <RefreshCw
+                      className={
+                        refreshingUrl ? 'size-3.5 animate-spin motion-reduce:animate-none' : 'size-3.5'
+                      }
+                    />
                     {refreshingUrl ? 'Đang làm mới…' : 'Làm mới liên kết âm thanh'}
                   </button>
                 ) : !canRefresh && (isAudioUnreachable || hasPlaybackError) ? (
@@ -518,6 +901,7 @@ export function WaveformPlayer({
                     <option value={1}>1.0x</option>
                     <option value={1.25}>1.25x</option>
                     <option value={1.5}>1.5x</option>
+                    <option value={2}>2.0x</option>
                   </select>
                 </label>
               </div>
@@ -533,6 +917,7 @@ export function WaveformPlayer({
                 onLoadedMetadata={handleLoadedMetadata}
                 onPlay={handleAudioPlay}
                 onTimeUpdate={updateProgress}
+                onSeeked={updateProgress}
                 onEnded={() => setProgress(1)}
                 onError={handleAudioError}
               >
@@ -543,26 +928,182 @@ export function WaveformPlayer({
             <div className="rounded-xl border border-[#9EB7D2] bg-white px-3 py-2">
               <canvas
                 ref={canvasRef}
-                className={waveformState === 'unavailable' ? 'hidden' : 'h-16 w-full'}
+                onClick={handleCanvasClick}
+                className={cn(
+                  waveformState === 'unavailable' && timelineMarkers.length === 0
+                    ? 'hidden'
+                    : 'h-16 w-full',
+                  timelineDuration > 0 && !isAudioUnreachable && !hasPlaybackError
+                    ? 'cursor-pointer'
+                    : '',
+                )}
                 aria-label="Dạng sóng của bản ghi âm"
                 role="img"
               />
-              <div className="mt-1 flex items-center gap-2 text-xs text-[#1E3A5F]" aria-live="polite">
-                {(waveformState === 'loading' || refreshingUrl) && (
-                  <LoaderCircle className="size-3 animate-spin" />
-                )}
-                {refreshingUrl
-                  ? 'Liên kết bản ghi âm hết hạn, đang tải lại…'
-                  : waveformState === 'loading'
-                    ? 'Đang phân tích dạng sóng…'
-                    : isAudioUnreachable || hasPlaybackError
-                      ? 'Tệp ghi âm hiện không khả dụng trên môi trường này — vẫn có thể xem bản gỡ băng và chấm hậu kiểm.'
-                      : waveformState === 'unavailable'
-                        ? 'Không thể hiển thị dạng sóng lúc này; bạn vẫn có thể nghe lại bản ghi âm hoặc làm mới liên kết.'
-                        : waveformState === 'ready'
-                          ? `${effectiveDuration > 0 ? `${effectiveDuration.toFixed(1)} giây` : 'Đã sẵn sàng'} · ${Math.round(progress * 100)}%`
-                          : null}
+
+              {timelineMarkers.length > 0 && timelineDuration > 0 ? (
+                <div
+                  className="relative mt-1.5 h-5 w-full rounded-md bg-[#F2F6FA]"
+                  role="group"
+                  aria-label="Thanh mốc bằng chứng trên sóng âm"
+                >
+                  {timelineMarkers.map((marker, idx) => {
+                    const style = MARKER_STYLES[marker.kind]
+                    const leftPct = Math.max(0, Math.min(98, (marker.startSec / timelineDuration) * 100))
+                    const spanPct = Math.max(
+                      1.8,
+                      Math.min(
+                        100 - leftPct,
+                        ((Math.max(marker.endSec, marker.startSec) - marker.startSec) /
+                          timelineDuration) *
+                          100,
+                      ),
+                    )
+                    const isSelected = resolvedSelectedMarkerIndex === idx
+                    return (
+                      <button
+                        key={`pin-${marker.kind}-${marker.startSec}-${idx}`}
+                        type="button"
+                        onClick={() => handleSelectMarker(marker, idx, true)}
+                        style={{ left: `${leftPct}%`, width: `${spanPct}%` }}
+                        title={`${style.shortLabel} (${formatTimelineTime(marker.startSec)} – ${formatTimelineTime(marker.endSec)}): ${marker.label}`}
+                        aria-label={`${style.shortLabel} tại ${formatTimelineTime(marker.startSec)}: ${marker.label}`}
+                        aria-pressed={isSelected}
+                        className={cn(
+                          'absolute top-0.5 bottom-0.5 min-w-[10px] rounded-sm border transition focus-visible:z-20 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#0F2854] motion-reduce:transition-none',
+                          marker.kind === 'RUBRIC_MATCH'
+                            ? isSelected
+                              ? 'z-10 border-[#0e5744] bg-[#14765e]'
+                              : 'border-[#14765e]/50 bg-[#14765e]/45 hover:bg-[#14765e]/75'
+                            : marker.kind === 'ANTI_CHEAT'
+                              ? isSelected
+                                ? 'z-10 border-[#7d1f29] bg-[#b8404b]'
+                                : 'border-[#b8404b]/60 bg-[#b8404b]/55 hover:bg-[#b8404b]/85'
+                              : isSelected
+                                ? 'z-10 border-[#7d500d] bg-[#c98412]'
+                                : 'border-[#b47812]/60 bg-[#d4a017]/55 hover:bg-[#c98412]/85',
+                        )}
+                      />
+                    )
+                  })}
+                </div>
+              ) : null}
+
+              <div
+                className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-xs text-[#1E3A5F]"
+                aria-live="polite"
+              >
+                <div className="flex items-center gap-2">
+                  {(waveformState === 'loading' || refreshingUrl) && (
+                    <LoaderCircle className="size-3 animate-spin motion-reduce:animate-none" />
+                  )}
+                  {refreshingUrl
+                    ? 'Liên kết bản ghi âm hết hạn, đang tải lại…'
+                    : waveformState === 'loading'
+                      ? 'Đang phân tích dạng sóng…'
+                      : isAudioUnreachable || hasPlaybackError
+                        ? 'Tệp ghi âm hiện không khả dụng trên môi trường này — vẫn có thể xem bản gỡ băng và chấm hậu kiểm.'
+                        : waveformState === 'unavailable'
+                          ? 'Không thể hiển thị dạng sóng lúc này; bạn vẫn có thể nghe lại bản ghi âm hoặc làm mới liên kết.'
+                          : waveformState === 'ready'
+                            ? `${effectiveDuration > 0 ? `${effectiveDuration.toFixed(1)} giây` : 'Đã sẵn sàng'} · ${Math.round(progress * 100)}%`
+                            : null}
+                </div>
+                {enableKeyboardShortcuts && !isAudioUnreachable && !hasPlaybackError ? (
+                  <span className="text-[11px] font-medium text-[#4a6688]">
+                    Phím tắt: Space phát/dừng · ←/→ tua 5s
+                  </span>
+                ) : null}
               </div>
+
+              {timelineMarkers.length > 0 ? (
+                <div className="mt-3 space-y-2.5 border-t border-[#E2ECF5] pt-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-semibold text-[#1E3A5F]">
+                    <div className="flex flex-wrap items-center gap-3">
+                      <span className="inline-flex items-center gap-1.5">
+                        <span className="size-2.5 rounded-full bg-[#14765e]" aria-hidden="true" />
+                        Khớp Rubric ({markerCounts.rubric})
+                      </span>
+                      <span className="inline-flex items-center gap-1.5">
+                        <span className="size-2.5 rounded-full bg-[#d4a017]" aria-hidden="true" />
+                        Khoảng lặng / AI nghi ngờ ({markerCounts.warning})
+                      </span>
+                      <span className="inline-flex items-center gap-1.5">
+                        <span className="size-2.5 rounded-full bg-[#b8404b]" aria-hidden="true" />
+                        Chống gian lận ({markerCounts.antiCheat})
+                      </span>
+                    </div>
+                  </div>
+
+                  <ul
+                    aria-label="Danh sách mốc bằng chứng thông minh"
+                    className="flex flex-wrap gap-1.5"
+                  >
+                    {timelineMarkers.map((marker, idx) => {
+                      const style = MARKER_STYLES[marker.kind]
+                      const isSelected = resolvedSelectedMarkerIndex === idx
+                      return (
+                        <li key={`chip-${marker.kind}-${marker.startSec}-${idx}`} className="max-w-full">
+                          <button
+                            type="button"
+                            onClick={() => handleSelectMarker(marker, idx, true)}
+                            aria-pressed={isSelected}
+                            className={cn(
+                              'inline-flex max-w-full items-center gap-1.5 rounded-lg border px-2 py-1 text-left text-[11px] font-bold transition focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#1C4D8D] motion-reduce:transition-none',
+                              isSelected ? style.activeChipClass : style.chipClass,
+                            )}
+                          >
+                            <span
+                              className={cn(
+                                'size-2 shrink-0 rounded-full',
+                                isSelected ? 'bg-white' : style.dotClass,
+                              )}
+                              aria-hidden="true"
+                            />
+                            <span className="shrink-0 font-mono tabular-nums">
+                              {formatTimelineTime(marker.startSec)}
+                            </span>
+                            <span className="truncate">{marker.label}</span>
+                          </button>
+                        </li>
+                      )
+                    })}
+                  </ul>
+
+                  {activeMarker ? (
+                    <div
+                      data-testid="active-timeline-marker-detail"
+                      className={cn(
+                        'flex items-start gap-2 rounded-xl border px-3 py-2 text-xs leading-relaxed',
+                        MARKER_STYLES[activeMarker.kind].detailClass,
+                      )}
+                    >
+                      {activeMarker.kind === 'ANTI_CHEAT' ? (
+                        <ShieldAlert className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+                      ) : activeMarker.kind === 'RUBRIC_MATCH' ? (
+                        <Sparkles className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+                      ) : (
+                        <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+                      )}
+                      <div className="min-w-0">
+                        <p className="font-bold">
+                          {MARKER_STYLES[activeMarker.kind].shortLabel} ·{' '}
+                          <span className="font-mono tabular-nums">
+                            {formatTimelineTime(activeMarker.startSec)}
+                            {activeMarker.endSec > activeMarker.startSec
+                              ? ` – ${formatTimelineTime(activeMarker.endSec)}`
+                              : ''}
+                          </span>
+                        </p>
+                        <p className="mt-0.5 font-semibold">{activeMarker.label}</p>
+                        {activeMarker.quote ? (
+                          <p className="mt-1 italic opacity-90">“{activeMarker.quote}”</p>
+                        ) : null}
+                      </div>
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
             </div>
 
             {isAudioUnreachable || hasPlaybackError || refreshError ? (
@@ -578,7 +1119,6 @@ export function WaveformPlayer({
                     : 'Tệp ghi âm hiện không khả dụng hoặc liên kết nghe lại đã hết hạn — bạn vẫn có thể xem bản gỡ băng (transcript) và chấm hậu kiểm. Nhấn “Làm mới liên kết âm thanh” để thử lại.')}
               </p>
             ) : null}
-
           </div>
         ) : (
           <EmptyState
@@ -594,7 +1134,11 @@ export function WaveformPlayer({
                   onClick={() => void refreshAudioUrl({ manual: true })}
                   className="inline-flex items-center gap-1.5 rounded-xl border border-[#4988C4] bg-white px-3 py-1.5 text-xs font-bold text-[#1C4D8D] transition hover:bg-[#eef7fd] disabled:opacity-50"
                 >
-                  <RefreshCw className={refreshingUrl ? 'size-3.5 animate-spin' : 'size-3.5'} />
+                  <RefreshCw
+                    className={
+                      refreshingUrl ? 'size-3.5 animate-spin motion-reduce:animate-none' : 'size-3.5'
+                    }
+                  />
                   {refreshingUrl ? 'Đang lấy liên kết…' : 'Tải liên kết âm thanh'}
                 </button>
               ) : undefined
