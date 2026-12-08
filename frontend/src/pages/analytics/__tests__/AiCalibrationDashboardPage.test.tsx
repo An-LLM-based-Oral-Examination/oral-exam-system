@@ -278,7 +278,9 @@ describe('AiCalibrationDashboardPage', () => {
     renderDashboard('Admin')
 
     const exportButton = await screen.findByRole('button', { name: /Xuất Golden Set \(JSON\)/i })
-    expect(exportButton).not.toBeDisabled()
+    await waitFor(() => {
+      expect(exportButton).not.toBeDisabled()
+    })
     fireEvent.click(exportButton)
 
     await waitFor(() => {
