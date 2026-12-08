@@ -33,7 +33,6 @@ import {
   type PracticeHistoryItem,
 } from '@/services/studentOverview.service'
 import { EmptyState } from '@/components/common/EmptyState'
-import { toast } from '@/components/common/toastStore'
 import { inClassShiftService } from '@/services/inClassShift.service'
 import type { InClassShift } from '@/types/inClassShift.types'
 import { BannerFact, PageBanner, SectionHeader } from '@/design/ui'
@@ -541,56 +540,48 @@ export function StudentDashboardPage() {
         'Không tải được dữ liệu tổng quan. Vui lòng thử lại.',
       )
       setLoadError(message)
-      toast.error(message)
     } else if (coursesResult.status === 'rejected') {
       const message = userMessage(
         coursesResult.reason,
         'Không tải được dữ liệu tổng quan. Vui lòng thử lại.',
       )
       setLoadError(message)
-      toast.error(message)
     } else if (classesResult.status === 'rejected') {
       const message = userMessage(
         classesResult.reason,
         'Không tải được danh sách lớp học. Vui lòng thử lại.',
       )
       setLoadError(message)
-      toast.error(message)
     } else if (dashboardResult.status === 'rejected') {
       const message = userMessage(
         dashboardResult.reason,
         'Không tải được lịch thi chính thức và hạn ngạch thi thử. Vui lòng thử lại.',
       )
       setLoadError(message)
-      toast.error(message)
     } else if (historyResult.status === 'rejected') {
       const message = userMessage(
         historyResult.reason,
         'Không tải được lịch sử luyện tập. Vui lòng thử lại.',
       )
       setLoadError(message)
-      toast.error(message)
     } else if (mockHistoryResult.status === 'rejected') {
       const message = userMessage(
         mockHistoryResult.reason,
         'Không tải được lịch sử thi thử. Vui lòng thử lại.',
       )
       setLoadError(message)
-      toast.error(message)
     } else if (shiftsResult.status === 'rejected') {
       const message = userMessage(
         shiftsResult.reason,
         'Không tải được danh sách ca kiểm tra trên lớp. Vui lòng thử lại.',
       )
       setLoadError(message)
-      toast.error(message)
     } else if (semestersResult.status === 'rejected') {
       const message = userMessage(
         semestersResult.reason,
         'Không tải được thông tin học kỳ hiện tại. Vui lòng thử lại.',
       )
       setLoadError(message)
-      toast.error(message)
     }
 
     setIsLoading(false)

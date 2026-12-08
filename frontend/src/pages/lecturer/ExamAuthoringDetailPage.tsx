@@ -236,7 +236,20 @@ export function ExamAuthoringDetailPage() {
   const ready = papers.filter(
     (p) => p.status === 'DRAFT' && paperReady(p, blueprint, clos, officialBlueprint),
   )
+  const expectedTotalQuestions =
+    officialBlueprint?.sections && officialBlueprint.sections.length > 0
+      ? officialBlueprint.sections.reduce((sum, sec) => sum + sec.slots.length, 0)
+      : blueprint.totalQuestions
+  const readyIdSet = new Set(ready.map((p) => p.id))
+  const neededCount = Math.max(0, assignment.setCount - committed)
+  const hasExtraReadyDrafts = neededCount > 0 && ready.length > neededCount
   const checkedReady = ready.filter((p) => checkedIds.includes(p.id))
+  const defaultSubmitBatch =
+    status === 'DRAFT'
+      ? checkedReady
+      : hasExtraReadyDrafts
+        ? ready.slice(0, neededCount)
+        : ready
   const sendable = status === 'DRAFT' ? checkedReady : ready
   const canSubmit =
     !locked &&
@@ -244,6 +257,13 @@ export function ExamAuthoringDetailPage() {
     !metaLoading &&
     sendable.length > 0 &&
     committed + sendable.length >= assignment.setCount
+  function getDraftIncompleteLabel(paper: ExamPaper): string | null {
+    if (paper.status !== 'DRAFT' || readyIdSet.has(paper.id)) return null
+    if (expectedTotalQuestions > 0 && paper.questions.length < expectedTotalQuestions) {
+      return `Thiếu ${expectedTotalQuestions - paper.questions.length}/${expectedTotalQuestions} câu`
+    }
+    return 'Chưa đủ điều kiện gửi'
+  }
   const matchesStatusTab = (p: ExamPaper, tabValue: string) =>
     !tabValue
       ? true
@@ -418,16 +438,20 @@ export function ExamAuthoringDetailPage() {
                     aria-describedby="authoring-submit-progress-note"
                     title={
                       !canSubmit
-                        ? `Cần ít nhất ${assignment.setCount} bộ đề hợp lệ; hiện có ${committed + ready.length}`
+                        ? status === 'DRAFT' &&
+                          checkedReady.length === 0 &&
+                          committed + ready.length >= assignment.setCount
+                          ? 'Tích chọn các bản nháp hoàn chỉnh trước khi gửi duyệt'
+                          : `Cần ít nhất ${assignment.setCount} bộ đề hợp lệ; hiện có ${committed + ready.length}`
                         : undefined
                     }
                     onClick={() => {
-                      setSubmitIds(sendable.map((p) => p.id))
+                      setSubmitIds(defaultSubmitBatch.map((p) => p.id))
                       setSubmitError('')
                     }}
                   >
                     <Send className="size-4" />
-                    Gửi duyệt ({sendable.length})
+                    Gửi duyệt ({defaultSubmitBatch.length})
                   </button>
                   <button
                     type="button"
@@ -475,6 +499,18 @@ export function ExamAuthoringDetailPage() {
         {!locked && status === 'DRAFT' && ready.length > 0 && (
           <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-y border-[#9EB7D2] bg-[#F4FBFD] px-5 py-3">
             <div className="flex flex-wrap items-center gap-2">
+              {hasExtraReadyDrafts && (
+                <button
+                  type="button"
+                  disabled={loading}
+                  title={`Chọn đúng ${neededCount} bản nháp hoàn chỉnh theo chỉ tiêu còn thiếu`}
+                  onClick={() => setCheckedIds(ready.slice(0, neededCount).map((p) => p.id))}
+                  className="inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-[#4988C4] bg-white px-3 text-xs font-bold text-[#1C4D8D] transition duration-200 hover:-translate-y-0.5 hover:bg-[#E7F3FB] disabled:opacity-45 motion-reduce:transform-none"
+                >
+                  <Check className="size-3.5" aria-hidden="true" />
+                  Chọn đủ {neededCount} đề
+                </button>
+              )}
               {checkedReady.length < ready.length && (
                 <button
                   type="button"
@@ -526,8 +562,10 @@ export function ExamAuthoringDetailPage() {
         )}
         {!locked && (
           <p id="authoring-submit-progress-note" className="px-5 pt-3 text-xs text-[#1E3A5F]">
-            Đã có {committed + ready.length}/{assignment.setCount} bộ đề hợp lệ. Có thể soạn thêm;
-            chỉ gửi các bản nháp hoàn chỉnh.
+            Đã có {committed + ready.length}/{assignment.setCount} bộ đề hợp lệ
+            {hasExtraReadyDrafts
+              ? ` (có ${ready.length - neededCount} bản nháp dự phòng). Bấm "Gửi duyệt" để chọn đúng các bộ đề muốn nộp.`
+              : '. Có thể soạn thêm; chỉ gửi các bản nháp hoàn chỉnh.'}
           </p>
         )}
         {!locked && exceedingDraftPapers.length > 0 && (
@@ -584,6 +622,7 @@ export function ExamAuthoringDetailPage() {
               selectedId={selectedId}
               onSelect={setSelectedId}
               onEdit={locked ? undefined : setEditing}
+              incompleteReason={locked ? undefined : getDraftIncompleteLabel}
               onDelete={
                 locked
                   ? undefined
@@ -630,115 +669,137 @@ export function ExamAuthoringDetailPage() {
             title={`Khung đề v${officialBlueprint.version}: ${officialBlueprint.name}`}
             eyebrow={prep.courseCode}
             icon={Layers}
-            size="lg"
+            size="3xl"
+            maxHeight="max-h-[min(92dvh,840px)]"
             onClose={() => setShowBlueprint(false)}
           >
-            <div className="space-y-4">
-              <div className="flex flex-wrap gap-2">
+            <div className="space-y-3.5">
+              <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[#CBD8E6] bg-white px-3.5 py-2 text-xs font-semibold text-[#1E3A5F]">
                 <span className={ds.infoChip}>Phiên bản v{officialBlueprint.version}</span>
-                <span className={ds.infoChip}>
-                  <Clock3 className="size-3.5" aria-hidden="true" />
+                <span className="inline-flex items-center gap-1 font-bold text-[#0F2854]">
+                  <Clock3 className="size-3.5 text-[#1C4D8D]" aria-hidden="true" />
                   {officialBlueprint.durationMinutes} phút
                 </span>
-                <span className={ds.infoChip}>{officialBlueprint.totalQuestions} câu hỏi</span>
-                <span className={ds.infoChip}>
+                <span className="text-[#9EB7D2]">·</span>
+                <span className="font-bold text-[#0F2854]">
+                  {officialBlueprint.sections.length} Phần · {officialBlueprint.totalQuestions} câu
+                  hỏi
+                </span>
+                <span className="text-[#9EB7D2]">·</span>
+                <span>
                   Dễ {officialBlueprint.easyCount} / TB {officialBlueprint.mediumCount} / Khó{' '}
                   {officialBlueprint.hardCount}
                 </span>
-                <span className={ds.infoChip}>
-                  Mục tiêu {officialBlueprint.requiredSetCount} bộ đề
-                </span>
+                <span className="text-[#9EB7D2]">·</span>
+                <span>Mục tiêu {officialBlueprint.requiredSetCount} bộ đề</span>
               </div>
-              {officialBlueprint.sections.map((sec) => (
-                <div
-                  key={sec.id}
-                  className="rounded-xl border border-[#CBD8E6] bg-[#F8FBFD] p-3.5"
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <h4 className="font-bold text-[#0F2854]">
-                      {formatSectionHeading(sec.orderIndex, sec.title)}
-                    </h4>
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className={ds.infoChip}>{sec.durationMinutes} phút</span>
-                      {sec.hasStrictSlotTimers && (
-                        <span className={ds.infoChip}>Đồng hồ cứng theo vị trí</span>
-                      )}
-                      {sec.allowSlotCarryOver && (
-                        <span className={ds.mutedChip}>Chuyển giờ dư trong phần</span>
-                      )}
+              <div
+                className={cn(
+                  'grid gap-3.5',
+                  officialBlueprint.sections.length >= 2 && 'lg:grid-cols-2',
+                )}
+              >
+                {officialBlueprint.sections.map((sec) => (
+                  <div
+                    key={sec.id}
+                    className="flex flex-col rounded-xl border border-[#CBD8E6] bg-white p-3.5"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E2ECF5] pb-2">
+                      <h4 className="text-sm font-bold text-[#0F2854]">
+                        {formatSectionHeading(sec.orderIndex, sec.title)}
+                      </h4>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className={ds.infoChip}>{sec.durationMinutes} phút</span>
+                        {sec.hasStrictSlotTimers && (
+                          <span className={ds.infoChip}>Đồng hồ cứng theo vị trí</span>
+                        )}
+                        {sec.allowSlotCarryOver && (
+                          <span className={ds.mutedChip}>Chuyển giờ dư trong phần</span>
+                        )}
+                      </div>
                     </div>
-                  </div>
-                  {sec.description && (
-                    <p className="mt-1 text-xs text-[#1E3A5F]">{sec.description}</p>
-                  )}
-                  <div className="mt-2.5 divide-y divide-[#E2ECF5]">
-                    {sec.slots.map((slot) => {
-                      const slotArchetype = normalizeQuestionArchetype(slot.archetypeCode)
-                      const slotMeta = getArchetypeMeta(slotArchetype)
-                      return (
-                        <div
-                          key={slot.id}
-                          className="flex flex-wrap items-center justify-between gap-2 py-2 text-xs text-[#1E3A5F]"
-                        >
-                          <div>
-                            <strong className="text-[#0F2854]">Câu {slot.globalOrderIndex}:</strong>{' '}
-                            {slot.questionTypeName} ·{' '}
-                            {DIFFICULTY_LABELS[slot.difficulty] ?? slot.difficulty} ·{' '}
-                            {slot.bloomLevel ?? 'Mức Bloom linh hoạt'} ·{' '}
-                            {slot.cloCode ?? 'Bất kỳ CLO'}
-                          </div>
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className={ds.successChip}>{slot.maxPoints.toFixed(2)} đ</span>
-                            {!slotMeta.isSimpleStandard && (
-                              <span className={ds.infoChip}>{slotMeta.shortLabel}</span>
-                            )}
-                            {slot.gradingMode && slot.gradingMode !== 'TRANSCRIPT_RUBRIC' && (
-                              <span className={ds.mutedChip}>
-                                {getGradingModeMeta(slot.gradingMode).shortLabel}
+                    {sec.description && (
+                      <p className="mt-1.5 text-xs text-[#1E3A5F]">{sec.description}</p>
+                    )}
+                    <div className="mt-2 divide-y divide-[#EEF3F8]">
+                      {sec.slots.map((slot) => {
+                        const slotArchetype = normalizeQuestionArchetype(slot.archetypeCode)
+                        const slotMeta = getArchetypeMeta(slotArchetype)
+                        return (
+                          <div
+                            key={slot.id}
+                            className="space-y-1.5 py-2 text-xs text-[#1E3A5F]"
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="min-w-0">
+                                <strong className="text-[#0F2854]">
+                                  Câu {slot.globalOrderIndex}:
+                                </strong>{' '}
+                                {slot.questionTypeName} ·{' '}
+                                {DIFFICULTY_LABELS[slot.difficulty] ?? slot.difficulty} ·{' '}
+                                {slot.bloomLevel ?? 'Mức Bloom linh hoạt'} ·{' '}
+                                {slot.cloCode ?? 'Bất kỳ CLO'}
+                              </div>
+                              <span className={cn(ds.successChip, 'shrink-0 tabular-nums')}>
+                                {slot.maxPoints.toFixed(2)} đ
                               </span>
-                            )}
-                            {typeof slot.prepSeconds === 'number' && slot.prepSeconds > 0 && (
-                              <span className={ds.mutedChip}>Chuẩn bị {slot.prepSeconds}s</span>
-                            )}
-                            {typeof slot.durationSeconds === 'number' &&
-                              slot.durationSeconds > 0 && (
-                                <span className={ds.mutedChip}>
-                                  Thời lượng {slot.durationSeconds}s
+                            </div>
+                            <div className="flex flex-wrap items-center gap-1">
+                              {!slotMeta.isSimpleStandard && (
+                                <span className={ds.infoChip}>{slotMeta.shortLabel}</span>
+                              )}
+                              {slot.gradingMode &&
+                                (!slotMeta.isSimpleStandard ||
+                                  slot.gradingMode !== 'TRANSCRIPT_RUBRIC') && (
+                                  <span className={ds.mutedChip}>
+                                    {getGradingModeMeta(slot.gradingMode).shortLabel}
+                                  </span>
+                                )}
+                              {typeof slot.prepSeconds === 'number' && slot.prepSeconds > 0 && (
+                                <span className={ds.mutedChip}>Chuẩn bị {slot.prepSeconds}s</span>
+                              )}
+                              {typeof slot.durationSeconds === 'number' &&
+                                slot.durationSeconds > 0 && (
+                                  <span className={ds.mutedChip}>
+                                    Thời lượng {slot.durationSeconds}s
+                                  </span>
+                                )}
+                              {(slot.maxSubItems ?? 0) > 0 && (
+                                <span className={ds.infoChip}>
+                                  {slot.minSubItems ?? 0}–{slot.maxSubItems} câu con
                                 </span>
                               )}
-                            {(slot.maxSubItems ?? 0) > 0 && (
-                              <span className={ds.infoChip}>
-                                {slot.minSubItems ?? 0}–{slot.maxSubItems} câu con
-                              </span>
-                            )}
-                            {typeof slot.maxAudioPlays === 'number' && slot.maxAudioPlays > 0 && (
-                              <span className={ds.infoChip}>
-                                Audio tối đa {slot.maxAudioPlays} lượt
-                              </span>
-                            )}
-                            {slot.allowNotepad && <span className={ds.mutedChip}>Bảng nháp</span>}
-                            {slot.contextSourceGlobalOrderIndex != null && (
-                              <span className={ds.infoChip}>
-                                Đối chiếu Câu {slot.contextSourceGlobalOrderIndex}
-                              </span>
-                            )}
-                            <span className={ds.mutedChip}>
-                              {slot.inputMode === 'VoiceOnly'
-                                ? 'Chỉ ghi âm'
-                                : `Sửa nhận diện ${slot.transcriptBufferSeconds ?? 60}s`}
-                            </span>
-                            <span className={ds.mutedChip}>
-                              {slot.hasFollowUp
-                                ? `Hỏi phụ tối đa ${slot.maxFollowUpQuestions} câu`
-                                : 'Không hỏi phụ'}
-                            </span>
+                              {typeof slot.maxAudioPlays === 'number' && slot.maxAudioPlays > 0 && (
+                                <span className={ds.infoChip}>
+                                  Audio tối đa {slot.maxAudioPlays} lượt
+                                </span>
+                              )}
+                              {slot.allowNotepad && <span className={ds.mutedChip}>Bảng nháp</span>}
+                              {slot.contextSourceGlobalOrderIndex != null && (
+                                <span className={ds.infoChip}>
+                                  Đối chiếu Câu {slot.contextSourceGlobalOrderIndex}
+                                </span>
+                              )}
+                              {slotArchetype !== 'TEXT_WRITING' && (
+                                <span className={ds.mutedChip}>
+                                  {slot.inputMode === 'VoiceOnly'
+                                    ? 'Chỉ ghi âm'
+                                    : `Sửa nhận diện ${slot.transcriptBufferSeconds ?? 60}s`}
+                                </span>
+                              )}
+                              {slotArchetype !== 'TEXT_WRITING' && slot.hasFollowUp && (
+                                <span className={ds.infoChip}>
+                                  Hỏi phụ tối đa {slot.maxFollowUpQuestions} câu
+                                </span>
+                              )}
+                            </div>
                           </div>
-                        </div>
-                      )
-                    })}
+                        )
+                      })}
+                    </div>
                   </div>
-                </div>
-              ))}
+                ))}
+              </div>
             </div>
           </FormDialog>
         ) : (
@@ -856,11 +917,47 @@ export function ExamAuthoringDetailPage() {
               </div>
             ))}
           </div>
-          <div className="mb-2 flex items-center justify-between gap-2">
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-sm font-bold text-[#0F2854]">Bản nháp hoàn chỉnh</h3>
-            <span className={ds.infoChip}>{ready.length} bộ đề</span>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {hasExtraReadyDrafts && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => setSubmitIds(ready.slice(0, neededCount).map((p) => p.id))}
+                  className="inline-flex h-7 items-center rounded-lg border border-[#4988C4] bg-white px-2.5 text-xs font-bold text-[#1C4D8D] transition-colors hover:bg-[#E7F3FB] disabled:opacity-45"
+                >
+                  Chọn đúng {neededCount} đề
+                </button>
+              )}
+              {ready.length > 1 && submitIds.length < ready.length && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => setSubmitIds(ready.map((p) => p.id))}
+                  className="inline-flex h-7 items-center rounded-lg border border-[#9EB7D2] bg-white px-2.5 text-xs font-semibold text-[#1E3A5F] transition-colors hover:border-[#4988C4] disabled:opacity-45"
+                >
+                  Chọn tất cả
+                </button>
+              )}
+              {submitIds.length > 0 && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => setSubmitIds([])}
+                  className="inline-flex h-7 items-center rounded-lg border border-[#9EB7D2] bg-white px-2.5 text-xs font-semibold text-[#1E3A5F] transition-colors hover:border-[#4988C4] disabled:opacity-45"
+                >
+                  Bỏ chọn
+                </button>
+              )}
+              <span className={ds.infoChip}>{ready.length} bộ đề</span>
+            </div>
           </div>
-          <p className="mb-3 text-sm text-[#1E3A5F]">Chọn bộ đề để gửi trưởng bộ môn duyệt.</p>
+          <p className="mb-3 text-sm text-[#1E3A5F]">
+            {hasExtraReadyDrafts
+              ? `Bạn có ${ready.length} bản nháp hoàn chỉnh (chỉ tiêu còn thiếu ${neededCount} bộ đề). Chọn đúng các bộ đề muốn gửi; các bản nháp còn lại vẫn được giữ ở trạng thái nháp.`
+              : 'Chọn bộ đề để gửi trưởng bộ môn duyệt.'}
+          </p>
           <div className="divide-y divide-[#CBD8E6] overflow-hidden rounded-xl border border-[#9EB7D2] bg-white">
             {ready.map((p) => (
               <label

@@ -309,10 +309,11 @@ export function ExaminationOfficerMonitorSelectorPage() {
   return (
     <div className={ds.page}>
       <PageBanner
+        compact
         icon={ScanSearch}
         eyebrow="GIÁM SÁT PHÒNG THI"
         title="Chọn ca thi để giám sát"
-        description="Mở màn hình theo dõi điểm danh, thiết bị dự thi, cảnh báo quy chế và xử lý sự cố phòng thi."
+        description="Theo dõi điểm danh, thiết bị dự thi và cảnh báo quy chế."
       />
       <section className={ds.section}>
         <SectionHeader

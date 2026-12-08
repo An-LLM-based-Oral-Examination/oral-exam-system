@@ -81,20 +81,17 @@ public sealed class ExamPreparationCommandHandler(IApplicationDbContext db) : IR
         if (c.Action == PreparationAction.Request)
         {
             var b = c.Request;
-            if (b is null || b.RequiredSetCount < 1 || b.Deadline.Kind == DateTimeKind.Unspecified || b.Deadline.ToUniversalTime() <= DateTime.UtcNow || b.Notes?.Length > 2000)
-                return Fail("VALIDATION: Số đề phải lớn hơn 0, hạn bàn giao ở tương lai có múi giờ và ghi chú tối đa 2000 ký tự.");
+            if (b is null || b.RequiredSetCount is < 1 or > 50 || b.Deadline.Kind == DateTimeKind.Unspecified || b.Deadline.ToUniversalTime() <= DateTime.UtcNow || b.Notes?.Length > 2000)
+                return Fail("VALIDATION: Số đề phải từ 1 đến 50, hạn bàn giao ở tương lai có múi giờ và ghi chú tối đa 2000 ký tự.");
             if (session.PreparationRequestedAt.HasValue)
                 return Fail("CONFLICT: Kỳ thi đã có yêu cầu chuẩn bị đề.");
 
-            // Strict Gate Q7: Phải có ít nhất 1 ca thi active trước khi gửi yêu cầu chuẩn bị bộ đề
+            // Cho phép Khảo thí gửi yêu cầu chuẩn bị đề sớm (trước hoặc sau khi tạo ca thi);
+            // nếu đã có ca thi active thì vẫn dùng để tính số bộ đề gợi ý chính xác theo số phòng/sĩ số.
             var activeShifts = await db.RealExamSessionShifts.AsNoTracking()
                 .Where(s => s.SessionId == session.Id && s.Status != "cancelled")
                 .Select(s => new { s.Id, s.MaxSeats, s.StartTime, s.EndTime })
                 .ToListAsync(ct);
-            if (activeShifts.Count == 0)
-            {
-                return Fail("UNPROCESSABLE: SHIFTS_REQUIRED_BEFORE_PREPARATION: Khảo thí phải tạo ít nhất 1 ca thi trước khi gửi yêu cầu chuẩn bị bộ đề.");
-            }
 
             var candidateCount = await db.OfficialExamCandidates.AsNoTracking()
                 .CountAsync(x => x.SessionId == session.Id, ct);
@@ -989,11 +986,6 @@ public sealed class ExamPreparationCommandHandler(IApplicationDbContext db) : IR
                 (session?.PreparationDeadline is not null && b.Deadline.ToUniversalTime() > session.PreparationDeadline.Value) ||
                 b.Notes?.Length > 2000)
                 return Fail($"VALIDATION: Số đề phải từ 1 đến {MaxAssignmentSetCount}, hạn nộp ở tương lai có múi giờ và không sau hạn bàn giao.");
-
-            var activePaperCount = await db.ExamSets.AsNoTracking()
-                .CountAsync(x => x.AssignmentId == assignment.Id && x.IsActive && !x.IsSampleSet && x.Status != ExamSetStatus.Rejected, ct);
-            if (b.SetCount < activePaperCount)
-                return Fail($"CONFLICT: Số bộ đề giao ({b.SetCount}) không được nhỏ hơn số bộ đề giảng viên đã tạo ({activePaperCount}).");
 
             var newDeadlineUtc = b.Deadline.ToUniversalTime();
             var newNotes = b.Notes?.Trim();

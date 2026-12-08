@@ -10,7 +10,7 @@ using Microsoft.EntityFrameworkCore;
 namespace OralExamination.Infrastructure.Persistence;
 
 /// <summary>
-/// Bộ đối soát và kiểm định fail-closed lược đồ PostgreSQL 16 cho 52 bảng 3NF (MF-04 v4.1).
+/// Bộ đối soát và kiểm định fail-closed lược đồ PostgreSQL 16 cho 53 bảng 3NF (MF-04 v4.1 + Kiosk Security).
 /// Giữ phần SQL bổ sung cho các extension/functional index đặc thù PostgreSQL (pgcrypto, pg_trgm, lower(btrim))
 /// và các probe fail-closed khi khởi động API.
 /// </summary>
@@ -547,7 +547,7 @@ $reconcile_post$;
         {
             using var cmd = conn.CreateCommand();
 
-            // 1. Kiểm tra đủ các bảng 3NF v3 + v4.1 bắt buộc
+            // 1. Kiểm tra đủ các bảng 3NF v3 + v4.1 + Kiosk Security bắt buộc
             var requiredTables = new[]
             {
                 "course_question_types",
@@ -559,7 +559,8 @@ $reconcile_post$;
                 "ticket_section_states",
                 "ticket_slot_states",
                 "official_exam_candidates",
-                "student_exam_tickets"
+                "student_exam_tickets",
+                "kiosk_emergency_exit_challenges"
             };
             var tableNamesSql = string.Join(", ", requiredTables.Select(t => $"'{t}'"));
             cmd.CommandText = $"""
@@ -738,7 +739,9 @@ $reconcile_post$;
                 ("exam_question_submissions", "uq_exam_submissions_ticket_question_item_followup", true),
                 ("exam_question_submissions", "uq_exam_submissions_ticket_parent", true),
                 ("exam_sets", "uq_exam_sets_active_course_set_code", true),
-                ("exam_sets", "uq_exam_sets_active_sample_structure", true)
+                ("exam_sets", "uq_exam_sets_active_sample_structure", true),
+                ("kiosk_emergency_exit_challenges", "ux_kiosk_exit_challenges_hash", true),
+                ("kiosk_emergency_exit_challenges", "ix_kiosk_exit_challenges_ticket_expires", false)
             };
 
             var indexNamesSql = string.Join(", ", requiredIndexes.Select(i => $"'{i.Index}'"));
@@ -810,6 +813,39 @@ $reconcile_post$;
                 {
                     throw new InvalidOperationException(
                         $"[FAIL CLOSED] Startup Verification Probe: Bảng '{table}' bắt buộc phải cấu hình WITH (fillfactor = 80) để giảm WAL/HOT-update bloat!");
+                }
+            }
+
+            // 5. Kiểm tra 3 cột 3NF ảnh xác thực check-in trên bảng student_exam_tickets
+            var requiredTicketCheckInPhotoColumns = new[]
+            {
+                "check_in_photo_object_key",
+                "check_in_photo_sha256",
+                "check_in_photo_captured_at"
+            };
+            var ticketPhotoColsSql = string.Join(", ", requiredTicketCheckInPhotoColumns.Select(c => $"'{c}'"));
+            cmd.CommandText = $"""
+                SELECT column_name
+                FROM information_schema.columns
+                WHERE table_schema = 'public'
+                  AND table_name = 'student_exam_tickets'
+                  AND column_name IN ({ticketPhotoColsSql});
+                """;
+            var foundTicketPhotoColumns = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            using (var reader = await cmd.ExecuteReaderAsync(cancellationToken))
+            {
+                while (await reader.ReadAsync(cancellationToken))
+                {
+                    foundTicketPhotoColumns.Add(reader.GetString(0));
+                }
+            }
+
+            foreach (var col in requiredTicketCheckInPhotoColumns)
+            {
+                if (!foundTicketPhotoColumns.Contains(col))
+                {
+                    throw new InvalidOperationException(
+                        $"[FAIL CLOSED] Startup Verification Probe: Thiếu cột 3NF bắt buộc '{col}' trên bảng 'student_exam_tickets'!");
                 }
             }
         }

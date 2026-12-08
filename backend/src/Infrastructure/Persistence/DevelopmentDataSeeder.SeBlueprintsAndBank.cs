@@ -114,10 +114,22 @@ public static partial class DevelopmentDataSeeder
                     context.CourseQuestionTypes.Add(qt);
                     existingQuestionTypes.Add(qt);
                 }
-                else if (!qt.IsActive)
+                else
                 {
-                    qt.IsActive = true;
-                    qt.UpdatedAt = SeedTimestampUtc;
+                    if (!qt.IsActive)
+                    {
+                        qt.IsActive = true;
+                        qt.UpdatedAt = SeedTimestampUtc;
+                    }
+
+                    if (string.Equals(spec.CourseCode, "PRN231", StringComparison.OrdinalIgnoreCase)
+                        && string.Equals(qt.Code, "CASE_MULTI_ORAL", StringComparison.OrdinalIgnoreCase)
+                        && string.Equals(qt.Name.Trim(), "Ngữ liệu Audio & Đa câu hỏi vấn đáp", StringComparison.OrdinalIgnoreCase))
+                    {
+                        qt.Name = qtSeed.Name;
+                        qt.Description = qtSeed.Description;
+                        qt.UpdatedAt = SeedTimestampUtc;
+                    }
                 }
 
                 qtByCode[qtSeed.Code] = qt;
@@ -442,7 +454,7 @@ public static partial class DevelopmentDataSeeder
                 new("STANDARD", "Vấn đáp chuẩn", "Câu hỏi vấn đáp chuẩn mặc định của môn học.", 1, QuestionArchetype.OralStandard),
                 new("THEORY", "Lý thuyết kiến trúc .NET", "Kiểm tra kiến thức ASP.NET Core, DI, EF Core, RESTful API và bảo mật.", 2, QuestionArchetype.OralStandard),
                 new("SCENARIO", "Phân tích tình huống hệ thống", "Xử lý sự cố hiệu năng, concurrency, deadlock và kiến trúc backend thực tế.", 3, QuestionArchetype.OralStandard),
-                new("CASE_MULTI_ORAL", "Ngữ liệu Audio & Đa câu hỏi vấn đáp", "Đọc/nghe mô tả hệ thống thực tế và trả lời chuỗi câu hỏi vấn đáp.", 4, QuestionArchetype.StimulusMultiOral),
+                new("CASE_MULTI_ORAL", "Tình huống hệ thống & Đa câu hỏi vấn đáp", "Đọc mô tả tình huống hệ thống thực tế và trả lời chuỗi câu hỏi vấn đáp.", 4, QuestionArchetype.StimulusMultiOral),
                 new("TEXT_WRITING", "Bài luận kỹ thuật tự luận", "Viết phân tích kiến trúc, so sánh giải pháp hoặc đề xuất thiết kế API.", 5, QuestionArchetype.TextWriting)
             ],
             Questions:

@@ -22,7 +22,6 @@ import { ListPagination } from '@/components/common/ListPagination'
 import { LoadingState } from '@/components/common/LoadingState'
 import { SearchField } from '@/components/common/SearchField'
 import { SubmitDialogFooter } from '@/components/common/SubmitDialogFooter'
-import { toast } from '@/components/common/toastStore'
 import { ConfirmDialog } from '@/design/ConfirmDialog'
 import { FormDialog } from '@/design/overlays'
 import { ds } from '@/design/system'
@@ -299,7 +298,6 @@ export function AdminUsersPage() {
       }
       await adminService.createUser(payload)
       const successMsg = `Đã tạo tài khoản ${normalizedEmail} (buộc đổi mật khẩu lần đầu).`
-      toast.success(successMsg)
       setStatusMessage(successMsg)
       setShowCreateDialog(false)
       if (page !== 1) {
@@ -320,7 +318,6 @@ export function AdminUsersPage() {
         }),
       )
       setCreateDialogProblem(parsed)
-      toast.error(parsed.detail)
     } finally {
       mutationPendingRef.current = false
       setIsCreatingUser(false)
@@ -405,7 +402,6 @@ export function AdminUsersPage() {
           ? ' (đã thu hồi các phiên đăng nhập cũ)'
           : ''
       const successMsg = `Đã cập nhật hồ sơ cho ${updated.email}${authNotice}.`
-      toast.success(successMsg)
       setStatusMessage(successMsg)
       setEditProfileUser(null)
       await loadUsers({ silent: true })
@@ -420,7 +416,6 @@ export function AdminUsersPage() {
         }),
       )
       setEditProfileProblem(parsed)
-      toast.error(parsed.detail)
     } finally {
       mutationPendingRef.current = false
       setIsUpdatingProfile(false)
@@ -471,7 +466,6 @@ export function AdminUsersPage() {
           : { role: nextRole },
       )
       const successMsg = `Đã đổi vai trò cho ${editRoleUser.fullName} thành ${getAdminRoleShortLabel(nextRole)} và thu hồi phiên đăng nhập cũ.`
-      toast.success(successMsg)
       setStatusMessage(successMsg)
       setEditRoleUser(null)
       setNextRoleStudentCode('')
@@ -486,7 +480,6 @@ export function AdminUsersPage() {
         setNextRoleStudentCodeError(mapped.studentCode)
       }
       setRoleDialogProblem(parsed)
-      toast.error(parsed.detail)
     } finally {
       mutationPendingRef.current = false
       setIsUpdatingRole(false)
@@ -508,7 +501,6 @@ export function AdminUsersPage() {
       const successMsg = targetActive
         ? `Đã mở khóa tài khoản ${statusUser.email}.`
         : `Đã khóa tài khoản ${statusUser.email} và thu hồi các phiên đăng nhập hiện tại.`
-      toast.success(successMsg)
       setStatusMessage(successMsg)
       setStatusUser(null)
       setStatusReason('')
@@ -516,7 +508,6 @@ export function AdminUsersPage() {
     } catch (err: unknown) {
       const parsed = extractProblemDetails(err, 'Không thể cập nhật trạng thái tài khoản.')
       setStatusDialogProblem(parsed)
-      toast.error(parsed.detail)
     } finally {
       mutationPendingRef.current = false
       setIsUpdatingStatus(false)
@@ -550,7 +541,6 @@ export function AdminUsersPage() {
         reason: resetReason.trim() || undefined,
       })
       const successMsg = `Đã cấp lại mật khẩu tạm thời cho ${resetPwdUser.email} (buộc đổi mật khẩu khi đăng nhập).`
-      toast.success(successMsg)
       setStatusMessage(successMsg)
       setResetPwdUser(null)
       setTempPassword('')
@@ -561,7 +551,6 @@ export function AdminUsersPage() {
       const parsed = extractProblemDetails(err, 'Không thể cấp lại mật khẩu tạm thời.')
       setResetFieldErrors(mapProblemFieldErrors(err, RESET_FIELDS))
       setResetDialogProblem(parsed)
-      toast.error(parsed.detail)
     } finally {
       mutationPendingRef.current = false
       setIsResettingPwd(false)

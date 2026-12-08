@@ -28,6 +28,9 @@ public partial class StudentExamTicket : ILockableEntity
     public string? AudioR2Url { get; set; }
     public string? AudioHashSha256 { get; set; }
     public DateTime? AudioVerifiedAt { get; set; }
+    public string? CheckInPhotoObjectKey { get; set; }
+    public string? CheckInPhotoSha256 { get; set; }
+    public DateTime? CheckInPhotoCapturedAt { get; set; }
     public string Status { get; set; } = ExamTicketStatus.Scheduled;
     public string StudentAcknowledgementStatus { get; set; } = OralExamination.Domain.Enums.StudentAcknowledgementStatus.Pending;
     public bool IsLocked { get; set; } = false;

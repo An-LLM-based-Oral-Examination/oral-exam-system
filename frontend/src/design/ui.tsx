@@ -55,6 +55,7 @@ type PageBannerProps = {
   className?: string
   children?: ReactNode
   variant?: 'default' | 'calm'
+  compact?: boolean
 }
 
 /** Banner trang chuẩn (cùng shell với cổng giảng viên). Không đặt nút trên banner. */
@@ -69,9 +70,67 @@ export function PageBanner({
   className,
   children,
   variant = 'default',
+  compact = false,
 }: PageBannerProps) {
-  const hasScene = Boolean(scene || children)
+  const hasScene = Boolean(!compact && (scene || children))
   const isCalm = variant === 'calm'
+
+  if (compact) {
+    return (
+      <section
+        className={cn(
+          isCalm
+            ? 'relative overflow-hidden rounded-2xl border border-[#9EB7D2] bg-white'
+            : 'relative isolate overflow-hidden rounded-2xl border border-[#0F2854] bg-[linear-gradient(118deg,#0F2854_0%,#163E74_58%,#1C4D8D_100%)] shadow-[0_6px_18px_rgba(15,40,84,0.14)]',
+          className,
+        )}
+      >
+        <div className="relative z-10 flex flex-col gap-2.5 px-5 py-3.5 sm:px-6 sm:py-4 lg:flex-row lg:items-center lg:justify-between lg:gap-4">
+          <div className="min-w-0 flex-1 space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              {eyebrow != null && eyebrow !== false ? (
+                <span
+                  className={
+                    isCalm
+                      ? 'inline-flex w-fit shrink-0 items-center gap-1.5 rounded-md border border-[#9EB7D2] bg-[#F4FBFD] px-2 py-0.5 text-[11px] font-semibold tracking-[0.04em] text-[#1C4D8D]'
+                      : 'inline-flex w-fit shrink-0 items-center gap-1.5 rounded-full border border-white/35 bg-white/12 px-2.5 py-0.5 text-[11px] font-semibold tracking-[0.04em] text-[#EAF6FF]'
+                  }
+                >
+                  {Icon ? <Icon className="size-3.5 shrink-0" strokeWidth={1.9} aria-hidden="true" /> : null}
+                  {eyebrow}
+                </span>
+              ) : null}
+              <h1
+                className={
+                  isCalm
+                    ? 'text-lg leading-tight font-bold tracking-[-0.02em] text-[#0F2854] sm:text-xl'
+                    : 'text-lg leading-tight font-bold tracking-[-0.02em] text-white sm:text-xl'
+                }
+              >
+                {title}
+              </h1>
+            </div>
+            {description ? (
+              <p
+                className={
+                  isCalm
+                    ? 'max-w-3xl text-xs leading-snug text-[#1E3A5F] sm:text-sm'
+                    : 'max-w-3xl text-xs leading-snug text-[#D8ECF8] sm:text-sm'
+                }
+              >
+                {description}
+              </p>
+            ) : null}
+          </div>
+          {extras ? (
+            <div className="flex shrink-0 flex-wrap items-center gap-1.5 lg:justify-end">
+              {extras}
+            </div>
+          ) : null}
+        </div>
+      </section>
+    )
+  }
 
   return (
     <section
@@ -156,6 +215,7 @@ export function LecturerPageBanner({
   extras,
   scene,
   className,
+  compact = false,
 }: {
   eyebrow: ReactNode
   icon?: LucideIcon
@@ -164,6 +224,7 @@ export function LecturerPageBanner({
   extras?: ReactNode
   scene?: ReactNode
   className?: string
+  compact?: boolean
 }) {
   return (
     <PageBanner
@@ -174,6 +235,7 @@ export function LecturerPageBanner({
       extras={extras}
       scene={scene}
       className={className}
+      compact={compact}
     />
   )
 }

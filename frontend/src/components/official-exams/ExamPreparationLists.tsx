@@ -16,8 +16,10 @@ export function ExamPaperRows({
   onEdit,
   onDelete,
   selection,
+  incompleteReason,
 }: {
   selection?: { ids: string[]; eligibleIds: string[]; onToggle: (id: string) => void }
+  incompleteReason?: (paper: ExamPaper) => string | null
   onEdit?: (id: string) => void
   onDelete?: (paper: ExamPaper) => void
   papers: ExamPaper[]
@@ -28,7 +30,9 @@ export function ExamPaperRows({
 }) {
   return (
     <DividedList as="div" className="mt-2 px-4 sm:px-5">
-      {papers.map((p) => (
+      {papers.map((p) => {
+        const incompleteLabel = incompleteReason?.(p)
+        return (
         <div
           key={p.id}
           role="button"
@@ -62,6 +66,11 @@ export function ExamPaperRows({
               <div className="flex flex-wrap items-center gap-2">
                 <strong className="text-base wrap-anywhere text-[#0F2854]">{p.setCode}</strong>
                 <ExamStatusBadge status={p.status} />
+                {incompleteLabel && (
+                  <span className="inline-flex items-center gap-1 rounded-full border border-[#eed39a] bg-[#fff4df] px-2.5 py-1 text-xs font-bold text-[#855209]">
+                    {incompleteLabel}
+                  </span>
+                )}
                 {p.structureId !== structureId && (
                   <span className={ds.dangerChip}>Cấu trúc cũ</span>
                 )}
@@ -126,7 +135,8 @@ export function ExamPaperRows({
             </button>
           </div>
         </div>
-      ))}
+        )
+      })}
     </DividedList>
   )
 }

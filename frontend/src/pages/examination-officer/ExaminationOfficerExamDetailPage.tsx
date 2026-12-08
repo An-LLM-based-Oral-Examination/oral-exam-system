@@ -458,7 +458,6 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
         `Không thể mở đợt ${formatAttemptTypeLabel(attemptType)}.`,
       )
       setError(message)
-      toast.error(message)
     } finally {
       siblingAttemptPendingRef.current = false
       setCreatingAttempt(false)
@@ -481,7 +480,6 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
         ? 'Thời lượng ca thi đang ngắn hơn thời lượng tối thiểu của Khung đề thi thật. Vui lòng quay lại Bước 2 · Tạo Ca để tăng khung giờ ca thi trước khi mở đề.'
         : userMessage(publishError, 'Không thể mở đề cho ca thi.')
       setError(message)
-      toast.error(message)
       setConfirmPublishShift(null)
     } finally {
       publishPendingRef.current = false
@@ -509,7 +507,6 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
     } catch (distributeError) {
       const message = userMessage(distributeError, 'Không thể phát bộ đề cho ca thi.')
       setError(message)
-      toast.error(message)
     } finally {
       distributePendingRef.current = false
       setDistributingShiftId(null)
@@ -549,7 +546,6 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
         ? 'Thời lượng ca thi đang ngắn hơn thời lượng tối thiểu của Khung đề thi thật. Vui lòng quay lại Bước 2 · Tạo Ca để tăng khung giờ ca thi trước khi bắt đầu ca.'
         : userMessage(statusError, 'Không thể cập nhật trạng thái ca thi.')
       setStatusModalError(message)
-      toast.error(message)
     } finally {
       statusPendingRef.current = false
       setStatusBusy(false)
@@ -584,7 +580,6 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
         ? 'Thời lượng ca thi đang ngắn hơn thời lượng tối thiểu của Khung đề thi thật. Vui lòng quay lại Bước 2 · Tạo Ca để tăng khung giờ ca thi trước khi bắt đầu ca.'
         : userMessage(statusError, 'Không thể cập nhật trạng thái ca thi.')
       setError(message)
-      toast.error(message)
       setQuickStatusTarget(null)
     } finally {
       statusPendingRef.current = false
@@ -612,7 +607,6 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
     } catch (deleteError) {
       const message = userMessage(deleteError, 'Không thể xóa ca thi.')
       setError(message)
-      toast.error(message)
       setConfirmDeleteShift(null)
     } finally {
       deletePendingRef.current = false
@@ -689,14 +683,12 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
     if (!trimmedShiftName) {
       const message = 'Vui lòng nhập tên ca thi.'
       setEditError(message)
-      toast.error(message)
       return
     }
     const trimmedRoomLab = editRoomLab.trim()
     if (!trimmedRoomLab) {
       const message = 'Vui lòng nhập tên phòng thi.'
       setEditError(message)
-      toast.error(message)
       return
     }
     const capacityCheck = validateShiftCapacityInput(editMaxSeats, {
@@ -704,33 +696,28 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
     })
     if (capacityCheck.error || capacityCheck.value === null) {
       setEditError(capacityCheck.error)
-      toast.error(capacityCheck.error)
       return
     }
     const proctorId = editProctorUserId.trim()
     if (!proctorId) {
       const message = 'Vui lòng chọn Giám thị cho ca thi trước khi lưu.'
       setEditError(message)
-      toast.error(message)
       return
     }
     const examinerId = editExaminerUserId.trim()
     if (!examinerId) {
       const message = 'Vui lòng chọn Giám khảo cho ca thi trước khi lưu.'
       setEditError(message)
-      toast.error(message)
       return
     }
     if (proctorId === examinerId) {
       const message = 'Giám thị và Giám khảo trong cùng một phòng thi phải là hai người khác nhau.'
       setEditError(message)
-      toast.error(message)
       return
     }
     if (!editStartTime.trim() || !editEndTime.trim()) {
       const message = 'Vui lòng nhập đầy đủ thời gian bắt đầu và kết thúc ca thi.'
       setEditError(message)
-      toast.error(message)
       return
     }
     const startDate = new Date(editStartTime)
@@ -738,7 +725,6 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
     if (Number.isNaN(startDate.getTime()) || Number.isNaN(endDate.getTime()) || endDate <= startDate) {
       const message = 'Thời gian kết thúc phải lớn hơn thời gian bắt đầu ca thi.'
       setEditError(message)
-      toast.error(message)
       return
     }
     editSubmitPendingRef.current = true
@@ -760,7 +746,6 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
     } catch (updateError) {
       const message = userMessage(updateError, 'Không cập nhật được ca thi.')
       setEditError(message)
-      toast.error(message)
     } finally {
       editSubmitPendingRef.current = false
       setEditBusy(false)
@@ -1351,7 +1336,7 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
                     compact
                     icon={CalendarDays}
                     title="Chưa có ca thi / phòng thi nào"
-                    description="Nhấn “+ Tạo Ca / Phòng” để tạo ít nhất 1 ca thi trước khi chuyển sang Bước 3 gửi yêu cầu chuẩn bị bộ đề."
+                    description="Nhấn “+ Tạo Ca / Phòng” để xếp lịch phòng thi. Bạn cũng có thể sang Bước 3 đặt đề sớm cho Trưởng Bộ môn trước khi xếp ca."
                   />
                 </div>
               ) : null}
@@ -1365,7 +1350,7 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
               icon={TicketCheck}
               title="Bước 3 · Yêu cầu & Nhận bàn giao Bộ đề"
               badge={`${handedOverCount} bộ đề bàn giao · Gợi ý ${suggestedRequiredSetCount} bộ`}
-              hint="Gửi yêu cầu chuẩn bị đề đến Trưởng Bộ môn sau khi đã tạo ca thi (Bước 2) và theo dõi bộ đề được bàn giao."
+              hint="Gửi yêu cầu chuẩn bị đề đến Trưởng Bộ môn (có thể đặt sớm trước khi xếp ca thi) và theo dõi bộ đề được bàn giao."
               action={
                 <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
                   {session &&
@@ -1374,12 +1359,6 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
                   !preparationLoadError ? (
                     <button
                       type="button"
-                      disabled={activeShifts.length === 0}
-                      title={
-                        activeShifts.length === 0
-                          ? 'Cần tạo ít nhất 1 ca thi ở Bước 2 trước khi gửi yêu cầu chuẩn bị đề.'
-                          : undefined
-                      }
                       onClick={() => setShowRequestPrepModal(true)}
                       className={cn(ds.primaryButton, 'whitespace-nowrap')}
                     >
@@ -1415,20 +1394,20 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
             ) : null}
             {activeShifts.length === 0 ? (
               <div
-                role="alert"
-                className="mx-5 mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#efd092] bg-[#fff8eb] px-4 py-3 text-xs font-semibold text-[#855209]"
+                role="status"
+                className="mx-5 mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#bcd6ef] bg-[#F4FBFD] px-4 py-3 text-xs font-semibold text-[#1E3A5F]"
               >
                 <span className="inline-flex items-center gap-2">
-                  <AlertTriangle className="size-4 shrink-0" aria-hidden="true" />
-                  Đợt thi chưa có ca thi hoạt động nào. Theo quy định Bước 2 → Bước 3, bạn cần tạo
-                  ít nhất 1 ca thi trước khi gửi yêu cầu chuẩn bị đề cho Trưởng Bộ môn.
+                  <AlertTriangle className="size-4 shrink-0 text-[#1C4D8D]" aria-hidden="true" />
+                  Đợt thi chưa có ca thi hoạt động nào. Bạn vẫn có thể gửi yêu cầu chuẩn bị đề sớm
+                  cho Trưởng Bộ môn và tạo ca thi sau ở Bước 2 trước khi phân bổ thí sinh.
                 </span>
                 <button
                   type="button"
                   onClick={() => setActiveStep(2)}
                   className={cn(ds.outlineButton, 'h-8 px-3 text-xs')}
                 >
-                  Về Bước 2 · Tạo Ca
+                  Sang Bước 2 · Tạo Ca
                 </button>
               </div>
             ) : (
@@ -1511,9 +1490,7 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
                     description={
                       preparation
                         ? 'Yêu cầu đã được gửi và thông báo cho Trưởng Bộ môn. Bộ đề sẽ xuất hiện ngay sau khi Trưởng Bộ môn chọn bàn giao từ kho.'
-                        : activeShifts.length === 0
-                          ? 'Hãy tạo ít nhất 1 ca thi ở Bước 2 trước khi gửi yêu cầu chuẩn bị đề tới Trưởng Bộ môn.'
-                          : 'Nhấn “Yêu cầu chuẩn bị đề” để gửi yêu cầu tới Trưởng Bộ môn.'
+                        : 'Nhấn “Yêu cầu chuẩn bị đề” để gửi yêu cầu tới Trưởng Bộ môn.'
                     }
                   />
                 </div>

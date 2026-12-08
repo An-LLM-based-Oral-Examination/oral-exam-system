@@ -48,6 +48,8 @@ public sealed class AuditEvidenceItemDto
     public decimal? WeightedFinalScore { get; set; }
     public decimal? TicketTotalAiScore { get; set; }
     public decimal? TicketTotalFinalScore { get; set; }
+    public bool HasCheckInPhoto { get; set; }
+    public DateTime? CheckInPhotoCapturedAtUtc { get; set; }
     public List<AuditCriterionEvidenceItemDto>? CriterionDetails { get; set; }
     public List<AuditMainSubmissionEvidenceItemDto>? MainSubmissions { get; set; }
     public List<AuditFollowUpEvidenceItemDto>? FollowUpItems { get; set; }
@@ -108,6 +110,23 @@ public sealed record OfficialExamAudioPlaybackUrlResponse(
     string DownloadUrl,
     string? AudioHashSha256,
     DateTime ExpiresAt);
+
+public sealed record UploadTicketCheckInPhotoResponse(
+    Guid TicketId,
+    bool HasCheckInPhoto,
+    DateTime CapturedAtUtc,
+    string Sha256,
+    string PreviewUrl,
+    DateTime PreviewExpiresAtUtc,
+    string ContentType,
+    long SizeBytes);
+
+public sealed record TicketCheckInPhotoUrlResponse(
+    Guid TicketId,
+    string PreviewUrl,
+    DateTime ExpiresAtUtc,
+    DateTime? CapturedAtUtc,
+    string? Sha256);
 
 public sealed class AuditFollowUpEvidenceItemDto
 {
@@ -654,7 +673,10 @@ public sealed record ExamTicketResponse(
     int ActiveSlotRemainingSeconds = 0,
     IReadOnlyList<KioskSlotStateDto>? SlotStates = null,
     IReadOnlyList<KioskMediaPreCacheItemDto>? MediaPreCache = null,
-    string? ExamCode = null);
+    string? ExamCode = null,
+    bool HasCheckInPhoto = false,
+    DateTime? CheckInPhotoCapturedAtUtc = null,
+    bool RequireCheckInPhoto = false);
 
 public sealed class CheckInExamTicketRequest
 {
@@ -791,7 +813,10 @@ public sealed record StudentWorkstationTicketResponse(
     IReadOnlyList<KioskSlotStateDto>? SlotStates = null,
     IReadOnlyList<KioskMediaPreCacheItemDto>? MediaPreCache = null,
     IReadOnlyList<Guid>? SubmittedQuestionItemIds = null,
-    string? ExamCode = null);
+    string? ExamCode = null,
+    bool HasCheckInPhoto = false,
+    DateTime? CheckInPhotoCapturedAtUtc = null,
+    bool RequireCheckInPhoto = false);
 
 public sealed record OfficialExamTicketStateResponse(
     Guid TicketId,
@@ -819,7 +844,10 @@ public sealed record OfficialExamTicketStateResponse(
     int ActiveSlotRemainingSeconds = 0,
     IReadOnlyList<KioskSlotStateDto>? SlotStates = null,
     IReadOnlyList<Guid>? SubmittedQuestionItemIds = null,
-    string? ExamCode = null);
+    string? ExamCode = null,
+    bool HasCheckInPhoto = false,
+    DateTime? CheckInPhotoCapturedAtUtc = null,
+    bool RequireCheckInPhoto = false);
 
 public sealed record ExamStructureDto(
     Guid Id,

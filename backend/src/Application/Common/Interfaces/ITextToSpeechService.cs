@@ -21,6 +21,18 @@ public interface ITextToSpeechService
         CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Tổng hợp văn bản câu hỏi có hỗ trợ sắc thái giọng đọc biểu cảm (Gemini 3.8 TTS PA-1).
+    /// </summary>
+    Task<SpeechSynthesisResult> SynthesizeSpeechAsync(
+        string text,
+        string? voiceName,
+        double speakingRate,
+        string? stylePrompt,
+        bool preferExpressive,
+        CancellationToken cancellationToken = default)
+        => SynthesizeSpeechAsync(text, voiceName, speakingRate, cancellationToken);
+
+    /// <summary>
     /// Lấy danh sách các giọng đọc AI giám khảo khả dụng.
     /// </summary>
     IReadOnlyList<TtsVoiceOptionDto> GetAvailableVoices();

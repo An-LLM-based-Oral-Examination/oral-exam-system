@@ -86,7 +86,9 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
 
       // Không tự động khôi phục phiên từ refresh cookie khi tab chưa đăng nhập
       // (mở tab mới, đóng trang mở lại hoặc nhập trực tiếp đường dẫn): bắt buộc qua /login.
-      if (cachedToken || cachedUser) authService.clearSession()
+      if (cachedToken || cachedUser) {
+        authService.clearSession({ preserveDeviceId: true, skipWritingDraftWipe: true })
+      }
       setAuthState({ user: null, token: null })
       setIsLoading(false)
     })().catch((error: unknown) => {
@@ -98,7 +100,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       // dọn phiên và để ProtectedRoute chuyển thẳng về /login thay vì kẹt màn hình lỗi trắng.
       if (!hasCachedSession || isTerminalAuthRejection) {
         if (hasCachedSession || authService.getToken() || authService.getCurrentUser()) {
-          authService.clearSession()
+          authService.clearSession({ preserveDeviceId: true, skipWritingDraftWipe: true })
         }
         setAuthState({ user: null, token: null })
         setIsLoading(false)
@@ -118,7 +120,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     const handleSessionExpired = () => {
       ++verificationGeneration.current
       const currentUser = authService.getCurrentUser()
-      authService.clearSession()
+      authService.clearSession({ preserveDeviceId: true, skipWritingDraftWipe: true })
       if (currentUser) {
         browserAuthSession.deactivateIdentity(currentUser.id)
         toast.warning('Phiên đăng nhập đã hết hạn hoặc bị thu hồi. Vui lòng đăng nhập lại.')
@@ -173,7 +175,10 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
 
       if (activeUser?.id === event.userId) return
       ++verificationGeneration.current
-      authService.clearSession()
+      authService.clearSession({
+        preserveDeviceId: true,
+        preserveWritingDraftsForUserId: event.userId,
+      })
       setAuthState({ user: null, token: null })
       setIsLoading(false)
       setAuthError(null)

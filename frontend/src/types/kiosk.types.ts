@@ -3,6 +3,7 @@ import type {
   AuditEvidenceItem,
   AuditFollowUpEvidenceItem,
   AuditMainSubmissionItem,
+  CheckInPhotoUrlResponse,
   ExamAntiCheatLog,
   ExamAttemptType,
   ExamTicket,
@@ -12,6 +13,7 @@ import type {
   OverrideExamScoreRequest,
   OverrideExamScoreResponse,
   StudentWorkstationTicket,
+  TicketCheckInPhotoResponse,
   WorkstationExamQuestion,
 } from '@/types/officialExam.types'
 import type {
@@ -29,6 +31,7 @@ export type {
   AuditEvidenceItem,
   AuditFollowUpEvidenceItem,
   AuditMainSubmissionItem,
+  CheckInPhotoUrlResponse,
   ExamAntiCheatLog,
   ExamAttemptType,
   ExamTicket,
@@ -44,6 +47,7 @@ export type {
   ProctorSeatItem,
   SlotCompletionReason,
   StudentWorkstationTicket,
+  TicketCheckInPhotoResponse,
   TicketSlotStatus,
   WorkstationExamQuestion,
 }
@@ -160,6 +164,9 @@ export interface KioskTicketState {
   activeSlotRemainingSeconds?: number | null
   slotStates?: KioskSlotStateDto[]
   submittedQuestionItemIds?: string[] | null
+  hasCheckInPhoto?: boolean
+  checkInPhotoCapturedAtUtc?: string | null
+  requireCheckInPhoto?: boolean
 }
 
 export interface KioskCheckInRequest {

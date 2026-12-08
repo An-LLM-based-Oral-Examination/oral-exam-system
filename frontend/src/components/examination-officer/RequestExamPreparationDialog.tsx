@@ -84,9 +84,13 @@ function buildDefaultDeadlineLocal(examDate?: string): string {
 
 export function RequestExamPreparationDialog(props: RequestExamPreparationDialogProps) {
   if (!props.open) return null
+  const positiveSuggested =
+    typeof props.suggestedRequiredSetCount === 'number' && props.suggestedRequiredSetCount > 0
+      ? props.suggestedRequiredSetCount
+      : undefined
   const effectiveSuggestedCount = Math.max(
     1,
-    props.suggestedRequiredSetCount ?? props.defaultRequiredSetCount ?? 2,
+    positiveSuggested ?? props.defaultRequiredSetCount ?? 2,
   )
   return (
     <RequestExamPreparationDialogContent
@@ -191,11 +195,9 @@ function RequestExamPreparationDialogContent({
           'Chưa thể gửi yêu cầu chuẩn bị đề vì đợt thi chưa có ca thi nào. Vui lòng quay lại Bước 2 để tạo ít nhất 1 ca thi trước.'
         setShiftsRequiredError(true)
         setApiError(message)
-        toast.error(message)
       } else {
         const message = preparationError(requestError)
         setApiError(message)
-        toast.error(message)
       }
     } finally {
       pendingRef.current = false
@@ -243,22 +245,31 @@ function RequestExamPreparationDialogContent({
         className="grid gap-3.5"
       >
         <p className="rounded-xl border border-[#CBD8E6] bg-[#F8FBFD] px-3.5 py-2.5 text-xs font-medium text-[#1E3A5F]">
-          Đợt thi: <strong className="text-[#0F2854]">{sessionTitle}</strong>. Gợi ý theo cấu hình
-          ca thi hiện tại:{' '}
-          <strong className="text-[#1C4D8D]">{effectiveSuggestedCount} bộ đề</strong>
-          {typeof activeShiftCount === 'number' ? ` (${activeShiftCount} ca thi đang mở)` : ''}. Sau
-          khi gửi, yêu cầu sẽ hiển thị trên cổng Trưởng Bộ môn để chọn từ Ngân hàng Bộ Đề hoặc phân
-          công soạn bổ sung.
+          Đợt thi: <strong className="text-[#0F2854]">{sessionTitle}</strong>.{' '}
+          {activeShiftCount === 0 ? (
+            <>
+              Mức đề xuất mặc định khi chưa xếp ca:{' '}
+              <strong className="text-[#1C4D8D]">{effectiveSuggestedCount} bộ đề</strong>
+            </>
+          ) : (
+            <>
+              Gợi ý theo cấu hình ca thi hiện tại:{' '}
+              <strong className="text-[#1C4D8D]">{effectiveSuggestedCount} bộ đề</strong>
+              {typeof activeShiftCount === 'number' ? ` (${activeShiftCount} ca thi đang mở)` : ''}
+            </>
+          )}
+          . Sau khi gửi, yêu cầu sẽ hiển thị trên cổng Trưởng Bộ môn để chọn từ Ngân hàng Bộ Đề
+          hoặc phân công soạn bổ sung.
         </p>
 
         {activeShiftCount === 0 && !apiError ? (
           <div
             role="status"
-            className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#efd092] bg-[#fff8eb] px-3.5 py-2.5 text-xs font-semibold text-[#855209]"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#bcd6ef] bg-[#F4FBFD] px-3.5 py-2.5 text-xs font-semibold text-[#1E3A5F]"
           >
             <span>
-              Lưu ý: Đợt thi hiện có 0 ca hoạt động — vui lòng tạo ít nhất 1 ca thi ở Bước 2 trước
-              khi gửi yêu cầu cho Trưởng Bộ môn.
+              Đợt thi hiện chưa có ca thi — bạn vẫn có thể đặt đề sớm cho Trưởng Bộ môn và tạo ca
+              thi sau ở Bước 2 trước khi phân bổ thí sinh.
             </span>
             {onGoToCreateShifts ? (
               <button
@@ -269,7 +280,7 @@ function RequestExamPreparationDialogContent({
                   onGoToCreateShifts()
                 }}
               >
-                Về Bước 2 · Tạo Ca
+                Sang Bước 2 · Tạo Ca
               </button>
             ) : null}
           </div>

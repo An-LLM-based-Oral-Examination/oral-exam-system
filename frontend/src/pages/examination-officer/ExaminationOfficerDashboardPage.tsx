@@ -25,7 +25,6 @@ import { PageBanner, BannerFact } from '@/design/ui'
 import { ds } from '@/design/system'
 import { cn } from '@/lib/utils'
 import { EmptyState } from '@/components/common/EmptyState'
-import { toast } from '@/components/common/toastStore'
 import {
   formatDlqStatusLabel,
   formatDlqTaskTypeLabel,
@@ -104,7 +103,6 @@ export function ExaminationOfficerDashboardPage() {
     if (dlqResult.status === 'fulfilled') setDlqTasks(dlqResult.value)
     if (failed) {
       setError('Một số dữ liệu tổng quan chưa tải được. Bạn có thể thử làm mới.')
-      toast.error('Không tải đầy đủ dữ liệu tổng quan Khảo thí.')
     }
     setIsLoading(false)
     setIsRefreshing(false)
@@ -188,6 +186,7 @@ export function ExaminationOfficerDashboardPage() {
   return (
     <div className={ds.page}>
       <PageBanner
+        compact
         icon={TicketCheck}
         eyebrow="CỔNG KHẢO THÍ"
         title={
@@ -196,7 +195,7 @@ export function ExaminationOfficerDashboardPage() {
             <span className="text-[#BDE8F5]">{user?.fullName ?? 'Cán bộ Khảo thí'}</span>
           </>
         }
-        description="Quản lý đợt thi, chia phòng thi, giám sát ca thi trực tiếp, công bố điểm và điều phối phúc khảo."
+        description="Quản lý đợt thi, chia phòng, giám sát trực tiếp, công bố điểm và phúc khảo."
         extras={
           <>
             <BannerFact icon={CalendarDays}>Điều phối ca thi</BannerFact>

@@ -280,7 +280,6 @@ function RoomStudentsModalContent({
     } catch (assignError) {
       const message = userMessage(assignError, 'Không thể thêm sinh viên vào phòng thi.')
       setError(message)
-      toast.error(message)
     } finally {
       addPendingRef.current = false
       setAdding(false)
@@ -378,7 +377,6 @@ function RoomStudentsModalContent({
     } catch (updateError) {
       const message = userMessage(updateError, 'Không thể cập nhật vị trí sinh viên.')
       setError(message)
-      toast.error(message)
     } finally {
       setSavingTicketId(null)
     }
@@ -404,7 +402,6 @@ function RoomStudentsModalContent({
     } catch (removeError) {
       const message = userMessage(removeError, 'Không thể gỡ sinh viên khỏi phòng thi.')
       setError(message)
-      toast.error(message)
     } finally {
       setRemovingTicketId(null)
     }

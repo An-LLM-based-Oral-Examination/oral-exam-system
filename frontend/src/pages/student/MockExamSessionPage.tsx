@@ -21,6 +21,7 @@ import {
   type SttSegmentOutcome,
 } from '@/lib/sttSegments'
 import { cn } from '@/lib/utils'
+import { renderTtsFormattedPrompt } from '@/lib/ttsPromptFormat'
 import {
   checkTranscriptRevision,
   isLikelySilentOrInvalidTranscript,
@@ -1173,7 +1174,6 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
         if (failedChunkCount > 0) {
           const chunkWarning = `Có ${failedChunkCount} đoạn ghi âm (20 giây) gặp lỗi kết nối khi nhận diện giọng nói nên nội dung ghi nhận có thể chưa đầy đủ. Phần đã nhận diện vẫn được giữ — vui lòng kiểm tra/chỉnh sửa lại hoặc ghi âm lại.`
           setSegmentWarning(chunkWarning)
-          toast.warning(chunkWarning)
         }
       } catch (error) {
         if (getMockExamErrorStatus(error) === 410) {
@@ -2241,7 +2241,7 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
                   <div className="relative p-3.5 md:p-0">
                     <h2 className="text-[18px] leading-snug font-semibold whitespace-pre-line text-[#0F2854] md:hidden">
                       <span className="font-semibold">Câu {question.orderIndex}. </span>
-                      {question.content}
+                      {renderTtsFormattedPrompt(question.content)}
                     </h2>
                     <div className="hidden md:absolute md:inset-0 md:block md:p-3.5">
                       <AutoFitQuestionText
@@ -2269,7 +2269,7 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
                         ? `Câu hỏi phụ ${activeFollowUp.followUpIndex}. `
                         : `Câu ${question.orderIndex}. `}
                     </span>
-                    {activeFollowUp ? activeFollowUp.prompt : question.content}
+                    {renderTtsFormattedPrompt(activeFollowUp ? activeFollowUp.prompt : question.content)}
                   </h2>
                 </div>
               )}

@@ -362,7 +362,6 @@ export function MockExamPage() {
       if (coursesEpochRef.current !== epoch) return
       const message = getMockExamErrorDetail(error, 'Không thể tải danh sách môn học.')
       setCoursesError(message)
-      toast.error(message)
     } finally {
       if (coursesEpochRef.current === epoch) setIsLoadingCourses(false)
     }
@@ -520,7 +519,6 @@ export function MockExamPage() {
             : 'Không thể bắt đầu ca thi thử.'
       const detail = getMockExamErrorDetail(error, fallbackMessage)
       setStartError(detail)
-      toast.error(detail)
     } finally {
       startingRef.current = false
       setIsStarting(false)

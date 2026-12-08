@@ -91,7 +91,6 @@ export function AdminSemesterOfferingsModal({
     } catch (err: unknown) {
       const parsed = extractProblemDetails(err, 'Không đồng bộ được danh mục môn mở.')
       setProblem(parsed)
-      toast.error(parsed.detail)
     } finally {
       savePendingRef.current = false
       setSaving(false)

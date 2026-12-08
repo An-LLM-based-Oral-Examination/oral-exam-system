@@ -12,10 +12,13 @@ vi.mock('@/hooks/useAuth', () => ({
   useAuth: () => ({ user: { id: '11111111-1111-4111-8111-111111111111', role: authRole } }),
 }))
 vi.mock('@/services/course.service', () => ({ courseService: { getLecturerCourses: vi.fn() } }))
-vi.mock('@/services/courseClo.service', () => ({ courseCloService: { list: vi.fn() } }))
+vi.mock('@/services/courseClo.service', () => ({
+  courseCloService: { list: vi.fn(), getManagedCourses: vi.fn() },
+}))
 vi.mock('@/services/question.service', () => ({
   questionService: {
     createPracticeQuestion: vi.fn(),
+    batchApprove: vi.fn(),
     batchSubmitForReview: vi.fn(),
     generateFromClo: vi.fn(),
     uploadQuestionImage: vi.fn(),
@@ -66,11 +69,18 @@ describe('CreatePracticeQuestionForm CLO binding', () => {
     vi.mocked(courseService.getLecturerCourses).mockResolvedValue([
       { id: courseId, code: 'PRF192', name: 'Programming Fundamentals' },
     ])
+    vi.mocked(courseCloService.getManagedCourses).mockResolvedValue([
+      { id: courseId, code: 'PRF192', name: 'Programming Fundamentals' },
+    ])
     vi.mocked(courseCloService.list).mockResolvedValue([{
       id: cloId, courseId, cloCode: 'CLO1', description: 'Giải thích thuật toán',
       bloomLevel: 'Understand', orderIndex: 1, isActive: true, createdAt: '2026-11-17T00:00:00Z',
     }])
     vi.mocked(questionService.createPracticeQuestion).mockResolvedValue({ questionId: 'question-1' })
+    vi.mocked(questionService.batchApprove).mockResolvedValue({
+      approvedCount: 1,
+      questionIds: ['approved-q-1'],
+    })
   })
 
   afterEach(() => { cleanup(); vi.resetAllMocks() })
@@ -127,8 +137,8 @@ describe('CreatePracticeQuestionForm CLO binding', () => {
     vi.mocked(questionService.generateFromClo).mockResolvedValue({
       courseId,
       courseCode: 'PRF192',
-      generatedCount: 1,
       source: 'flm_api',
+      generatedCount: 1,
       questions: [
         {
           tempId: 'ai-temp-1',
@@ -432,8 +442,8 @@ describe('CreatePracticeQuestionForm CLO binding', () => {
     vi.mocked(questionService.generateFromClo).mockResolvedValue({
       courseId,
       courseCode: 'PRF192',
-      generatedCount: 1,
       source: 'flm_api',
+      generatedCount: 1,
       questions: [
         {
           tempId: 'ai-paste-1',
@@ -526,5 +536,203 @@ describe('CreatePracticeQuestionForm CLO binding', () => {
     expect(await screen.findByTestId('location-probe')).toHaveTextContent(
       ROUTE_PATHS.lecturer.questionBank,
     )
+  })
+
+  it('publishes manual practice questions directly via batchApprove for DepartmentHead without self-approval deadlock', async () => {
+    authRole = 'DepartmentHead'
+    const onCreated = vi.fn()
+    render(<MemoryRouter><CreatePracticeQuestionForm onCreated={onCreated} /></MemoryRouter>)
+
+    fireEvent.click(screen.getByRole('button', { name: /Soạn câu hỏi thủ công/i }))
+    await waitFor(() => expect(courseCloService.getManagedCourses).toHaveBeenCalled())
+    await waitFor(() => expect(screen.getByRole('option', { name: /CLO1/i })).toBeInTheDocument())
+
+    fireEvent.change(screen.getByPlaceholderText('Tên ngắn gọn giúp nhận diện câu hỏi'), {
+      target: { value: 'Kiến trúc phân tầng' },
+    })
+    fireEvent.change(screen.getByPlaceholderText('Viết đầy đủ yêu cầu mà sinh viên cần trình bày...'), {
+      target: { value: 'Trình bày ưu nhược điểm của Clean Architecture trong hệ thống .NET 8.' },
+    })
+    fireEvent.change(screen.getByPlaceholderText('Câu trả lời chuẩn mực dùng làm mốc chấm...'), {
+      target: {
+        value:
+          'Clean Architecture tách biệt nghiệp vụ lõi Domain khỏi hạ tầng dữ liệu và giao diện, giúp kiểm thử độc lập và bảo trì dài hạn.',
+      },
+    })
+
+    fireEvent.change(screen.getByRole('combobox', { name: 'Chọn CLO cho câu hỏi' }), {
+      target: { value: cloId },
+    })
+    fireEvent.click(screen.getByRole('button', { name: /Tiếp tục/i }))
+    fireEvent.change(await screen.findByPlaceholderText('Ví dụ: Rubric đánh giá kiến trúc'), {
+      target: { value: 'Rubric Clean Architecture' },
+    })
+    const criterionInputs = screen.getAllByPlaceholderText('Tên tiêu chí đánh giá')
+    fireEvent.change(criterionInputs[0], { target: { value: 'Đúng nguyên lý tách tầng' } })
+    fireEvent.change(criterionInputs[1], { target: { value: 'Ví dụ thực tế rõ ràng' } })
+
+    fireEvent.click(screen.getByRole('button', { name: /Lưu vào kho luyện tập/i }))
+
+    await waitFor(() =>
+      expect(questionService.batchApprove).toHaveBeenCalledWith(
+        expect.objectContaining({
+          courseId,
+          questions: [
+            expect.objectContaining({
+              title: 'Kiến trúc phân tầng',
+              usageScope: 'practice',
+              cloId,
+              source: 'manual',
+            }),
+          ],
+        }),
+      ),
+    )
+    expect(questionService.createPracticeQuestion).not.toHaveBeenCalled()
+    expect(onCreated).toHaveBeenCalledWith('approved-q-1')
+    expect(screen.queryByRole('button', { name: /Gửi Trưởng Bộ môn duyệt/i })).not.toBeInTheDocument()
+    expect(await screen.findByText(/Đã lưu và duyệt thẳng câu hỏi vào kho luyện tập/i)).toBeInTheDocument()
+  })
+
+  it('publishes AI-generated practice questions directly via batchApprove for DepartmentHead', async () => {
+    authRole = 'DepartmentHead'
+    vi.mocked(questionService.generateFromClo).mockResolvedValue({
+      courseId,
+      courseCode: 'PRF192',
+      source: 'flm_api',
+      generatedCount: 1,
+      questions: [
+        {
+          tempId: 'ai-dh-1',
+          cloCode: 'CLO1',
+          title: 'Phân tích độ phức tạp tìm kiếm nhị phân',
+          content: 'Giải thích tại sao tìm kiếm nhị phân có độ phức tạp O(log n).',
+          modelAnswer:
+            'Mỗi bước so sánh loại bỏ một nửa không gian tìm kiếm, nên số bước tối đa tỉ lệ với log2(n) khi mảng đã sắp xếp.',
+          keyPoints: ['Chia đôi', 'O(log n)'],
+          difficulty: 'medium',
+          bloomLevel: 'Understand',
+          source: 'flm_api',
+          usageScope: 'practice',
+          hasFollowUp: false,
+          followUpPrompt: null,
+          rubric: {
+            name: 'Barem tìm kiếm nhị phân',
+            totalMaxScore: 10,
+            criteria: [
+              { criterionName: 'Giải thích cơ chế chia đôi', description: '', maxScore: 5, weight: 0.5, bloomLevel: 'Understand', orderIndex: 1 },
+              { criterionName: 'Chứng minh O(log n)', description: '', maxScore: 5, weight: 0.5, bloomLevel: 'Understand', orderIndex: 2 },
+            ],
+          },
+        },
+      ],
+    })
+
+    render(<MemoryRouter><CreatePracticeQuestionForm /></MemoryRouter>)
+
+    fireEvent.click(screen.getByRole('button', { name: /Tạo bộ câu hỏi bằng AI/i }))
+    await waitFor(() => expect(screen.getByRole('option', { name: /PRF192/i })).toBeInTheDocument())
+    fireEvent.change(screen.getByLabelText('Chọn môn học'), { target: { value: courseId } })
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Tạo bộ câu hỏi bằng AI' })).toBeEnabled())
+    fireEvent.click(screen.getByRole('button', { name: 'Tạo bộ câu hỏi bằng AI' }))
+
+    expect(await screen.findByText('Phân tích độ phức tạp tìm kiếm nhị phân')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /Lưu 1 câu vào kho/i }))
+
+    await waitFor(() =>
+      expect(questionService.batchApprove).toHaveBeenCalledWith(
+        expect.objectContaining({
+          courseId,
+          questions: [
+            expect.objectContaining({
+              title: 'Phân tích độ phức tạp tìm kiếm nhị phân',
+              usageScope: 'practice',
+              cloId,
+              source: 'flm_api',
+            }),
+          ],
+        }),
+      ),
+    )
+    expect(questionService.createPracticeQuestion).not.toHaveBeenCalled()
+    expect(
+      await screen.findByText(/Đã lưu và duyệt thẳng 1\/1 câu hỏi AI vào ngân hàng luyện tập/i),
+    ).toBeInTheDocument()
+  })
+
+  it('falls back to getLecturerCourses when getManagedCourses fails and keeps AI drafts unsaved when batchApprove fails', async () => {
+    authRole = 'DepartmentHead'
+    vi.mocked(courseCloService.getManagedCourses).mockRejectedValue(new Error('Network error'))
+    vi.mocked(questionService.batchApprove).mockRejectedValue(new Error('403 FORBIDDEN'))
+    vi.mocked(questionService.generateFromClo).mockResolvedValue({
+      courseId,
+      courseCode: 'PRF192',
+      source: 'flm_api',
+      generatedCount: 2,
+      questions: [
+        {
+          tempId: 'ai-fail-1',
+          cloCode: 'CLO1',
+          title: 'Câu AI lỗi 1',
+          content: 'Nội dung câu 1 đủ chi tiết.',
+          modelAnswer:
+            'Đáp án mẫu đủ năm mươi ký tự để vượt qua kiểm tra hợp lệ trước khi gọi batchApprove.',
+          keyPoints: ['Ý 1'],
+          difficulty: 'easy',
+          bloomLevel: 'Understand',
+          source: 'flm_api',
+          usageScope: 'practice',
+          hasFollowUp: false,
+          followUpPrompt: null,
+          rubric: {
+            name: 'Barem 1',
+            totalMaxScore: 10,
+            criteria: [
+              { criterionName: 'Tiêu chí 1', description: '', maxScore: 5, weight: 0.5, bloomLevel: 'Understand', orderIndex: 1 },
+              { criterionName: 'Tiêu chí 2', description: '', maxScore: 5, weight: 0.5, bloomLevel: 'Understand', orderIndex: 2 },
+            ],
+          },
+        },
+        {
+          tempId: 'ai-fail-2',
+          cloCode: 'CLO1',
+          title: 'Câu AI lỗi 2',
+          content: 'Nội dung câu 2 đủ chi tiết.',
+          modelAnswer:
+            'Đáp án mẫu số hai đủ năm mươi ký tự để vượt qua kiểm tra hợp lệ trước khi gọi batchApprove.',
+          keyPoints: ['Ý 2'],
+          difficulty: 'medium',
+          bloomLevel: 'Understand',
+          source: 'flm_api',
+          usageScope: 'practice',
+          hasFollowUp: false,
+          followUpPrompt: null,
+          rubric: {
+            name: 'Barem 2',
+            totalMaxScore: 10,
+            criteria: [
+              { criterionName: 'Tiêu chí 1', description: '', maxScore: 5, weight: 0.5, bloomLevel: 'Understand', orderIndex: 1 },
+              { criterionName: 'Tiêu chí 2', description: '', maxScore: 5, weight: 0.5, bloomLevel: 'Understand', orderIndex: 2 },
+            ],
+          },
+        },
+      ],
+    })
+
+    render(<MemoryRouter><CreatePracticeQuestionForm /></MemoryRouter>)
+
+    fireEvent.click(screen.getByRole('button', { name: /Tạo bộ câu hỏi bằng AI/i }))
+    await waitFor(() => expect(courseService.getLecturerCourses).toHaveBeenCalled())
+    await waitFor(() => expect(screen.getByRole('option', { name: /PRF192/i })).toBeInTheDocument())
+    fireEvent.change(screen.getByLabelText('Chọn môn học'), { target: { value: courseId } })
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Tạo bộ câu hỏi bằng AI' })).toBeEnabled())
+    fireEvent.click(screen.getByRole('button', { name: 'Tạo bộ câu hỏi bằng AI' }))
+
+    expect(await screen.findByText('Câu AI lỗi 1')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /Lưu 2 câu vào kho/i }))
+
+    await waitFor(() => expect(questionService.batchApprove).toHaveBeenCalledTimes(1))
+    expect(screen.queryByText(/Đã lưu và duyệt thẳng/i)).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Lưu 2 câu vào kho/i })).toBeEnabled()
   })
 })

@@ -126,7 +126,6 @@ function EmergencyExitChallengeDialogContent({
         'Không thể cấp mã thoát khẩn cấp cho phiên thi này.',
       )
       setError(message)
-      toast.error(message)
     } finally {
       pendingRef.current = false
       setBusy(false)

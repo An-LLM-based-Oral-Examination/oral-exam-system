@@ -1185,6 +1185,9 @@ public partial class OralExamDbContext : DbContext, IApplicationDbContext
             entity.Property(e => e.AudioR2Url).HasColumnName("audio_r2_url").HasMaxLength(1024);
             entity.Property(e => e.AudioHashSha256).HasColumnName("audio_hash_sha256").HasMaxLength(64);
             entity.Property(e => e.AudioVerifiedAt).HasColumnName("audio_verified_at");
+            entity.Property(e => e.CheckInPhotoObjectKey).HasColumnName("check_in_photo_object_key").HasMaxLength(500);
+            entity.Property(e => e.CheckInPhotoSha256).HasColumnName("check_in_photo_sha256").HasMaxLength(64);
+            entity.Property(e => e.CheckInPhotoCapturedAt).HasColumnName("check_in_photo_captured_at");
             entity.Property(e => e.Status).HasColumnName("status").HasMaxLength(20).HasDefaultValue("SCHEDULED");
             entity.Property(e => e.StudentAcknowledgementStatus).HasColumnName("student_acknowledgement_status").HasMaxLength(20).HasDefaultValue("PENDING").IsRequired();
             entity.Property(e => e.GradesPublishedAt).HasColumnName("grades_published_at");

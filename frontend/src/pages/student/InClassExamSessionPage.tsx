@@ -32,6 +32,7 @@ import {
 } from '@/lib/sttSegments'
 import { isLikelySilentOrInvalidTranscript, looksLikeQuestionEcho } from '@/lib/transcriptGuards'
 import { cn } from '@/lib/utils'
+import { renderTtsFormattedPrompt } from '@/lib/ttsPromptFormat'
 import { userMessage } from '@/lib/userMessage'
 import { ensureFreshAccessToken } from '@/services/api.client'
 import { inClassShiftService } from '@/services/inClassShift.service'
@@ -648,7 +649,6 @@ export function InClassExamSessionPage() {
           if (failedChunkCount > 0) {
             const chunkWarning = `Có ${failedChunkCount} đoạn ghi âm (20 giây) gặp lỗi kết nối khi nhận diện giọng nói nên nội dung ghi nhận có thể chưa đầy đủ. Phần đã nhận diện vẫn được giữ — vui lòng kiểm tra/chỉnh sửa lại hoặc ghi âm lại.`
             setSegmentWarning(chunkWarning)
-            toast.warning(chunkWarning)
           }
         }
         saveInClassExamDrafts(targetShift.id, {
@@ -1516,9 +1516,6 @@ export function InClassExamSessionPage() {
           setAnswerError(
             `Đã lưu câu trả lời chính, nhưng tạm chưa tải được câu hỏi phụ: ${message}`,
           )
-          toast.warning(
-            'Đã lưu câu trả lời chính, nhưng tạm không tải được câu hỏi phụ do lỗi kết nối.',
-          )
         }
       }
 
@@ -1758,7 +1755,7 @@ export function InClassExamSessionPage() {
                     Câu hỏi phụ #{currentTurn.followUpIndex}/{maxFollowUps} · Phát vấn theo ngữ cảnh
                   </p>
                   <p className="mt-1.5 text-base leading-snug font-semibold text-[#0F2854]">
-                    {currentTurn.followUpPrompt}
+                    {renderTtsFormattedPrompt(currentTurn.followUpPrompt)}
                   </p>
                 </div>
               ) : (
@@ -1766,7 +1763,7 @@ export function InClassExamSessionPage() {
                   <div className="p-3.5">
                     <h2 className="text-[18px] leading-snug font-semibold whitespace-pre-line text-[#0F2854]">
                       <span className="font-semibold">Câu {questionIndex + 1}. </span>
-                      {question.content || question.title}
+                      {renderTtsFormattedPrompt(question.content || question.title)}
                     </h2>
                     {question.imageUrl?.trim() && (
                       <QuestionImage

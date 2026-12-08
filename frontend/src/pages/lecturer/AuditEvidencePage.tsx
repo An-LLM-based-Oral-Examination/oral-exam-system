@@ -6,6 +6,7 @@ import {
   Ban,
   BookOpen,
   Bot,
+  Camera,
   CheckCheck,
   FileSearch,
   FileText,
@@ -49,6 +50,10 @@ import {
 } from '@/lib/mf04V4Archetypes'
 import { userMessage } from '@/lib/userMessage'
 import { EmptyState } from '@/components/common/EmptyState'
+import {
+  TicketCheckInPhotoDialog,
+  type TicketCheckInPhotoTarget,
+} from '@/components/official-exams/TicketCheckInPhotoDialog'
 import { ConfirmDialog } from '@/design/ConfirmDialog'
 import { SectionHeader } from '@/design/ui'
 import { ds } from '@/design/system'
@@ -367,6 +372,7 @@ export function AuditEvidencePage() {
   const [isFinalizingShift, setIsFinalizingShift] = useState(false)
   const [confirmMarkAbsentOpen, setConfirmMarkAbsentOpen] = useState(false)
   const [isMarkingAbsent, setIsMarkingAbsent] = useState(false)
+  const [photoTarget, setPhotoTarget] = useState<TicketCheckInPhotoTarget | null>(null)
   const overridePendingRef = useRef(false)
   const lockPendingRef = useRef(false)
   const finalizePendingRef = useRef(false)
@@ -1447,6 +1453,34 @@ export function AuditEvidencePage() {
                             status={activeCandidate.status}
                             isLocked={activeCandidate.isLocked}
                           />
+                          {activeCandidate.hasCheckInPhoto ? (
+                            <>
+                              <span className="inline-flex items-center gap-1 rounded-full border border-[#a9dfc7] bg-[#eaf8f1] px-2.5 py-1 text-xs font-bold text-[#14765e]">
+                                <Camera className="size-3" aria-hidden="true" />
+                                Đã chụp ảnh
+                              </span>
+                              {normalizedRole !== 'DepartmentHead' ? (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setPhotoTarget({
+                                      ticketId: activeCandidate.ticketId,
+                                      studentCode: activeCandidate.studentCode,
+                                      fullName: activeCandidate.fullName,
+                                      seatNumber: activeCandidate.seatNumber,
+                                      capturedAtUtc: activeCandidate.checkInPhotoCapturedAtUtc ?? null,
+                                    })
+                                  }
+                                  className={cn(ds.outlineButton, 'h-8 px-2.5 text-xs')}
+                                >
+                                  <Camera className="size-3.5" aria-hidden="true" />
+                                  Xem ảnh xác thực
+                                </button>
+                              ) : null}
+                            </>
+                          ) : (
+                            <span className={ds.mutedChip}>Chưa có ảnh xác thực</span>
+                          )}
                           {activeCandidate.isLocked && (
                             <span className="inline-flex items-center gap-1 rounded-full border border-[#f3c2c8] bg-[#fff0f1] px-2 py-1 text-xs font-bold text-[#a93d48]">
                               <LockKeyhole className="size-3" />
@@ -2082,6 +2116,12 @@ export function AuditEvidencePage() {
           }}
         />
       )}
+      <TicketCheckInPhotoDialog
+        key={photoTarget?.ticketId ?? 'audit-photo-closed'}
+        open={Boolean(photoTarget)}
+        target={photoTarget}
+        onClose={() => setPhotoTarget(null)}
+      />
     </div>
   )
 }

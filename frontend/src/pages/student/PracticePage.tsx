@@ -297,7 +297,6 @@ export function PracticePage() {
       if (loadEpochRef.current !== epoch) return
       const message = userMessage(error, 'Không tải được dữ liệu luyện tập. Vui lòng thử lại.')
       setLoadError(message)
-      toast.error(message)
     } finally {
       if (loadEpochRef.current === epoch) setIsLoadingData(false)
     }

@@ -304,16 +304,17 @@ public sealed class ExamPreparationUpgradesAndMockSeparationTests
         (await db.Notifications.CountAsync(n => n.UserId == lecturer.Id && n.Type == WorkflowNotificationTypes.ExamAuthoringAssigned))
             .Should().Be(initialNotifCount + 1);
 
-        // 7. SetCount < số bộ đề active (non-rejected) đã tạo -> CONFLICT
+        // 7. SetCount < số bộ đề active đã tạo -> vẫn cho phép TBM hạ chỉ tiêu tự do (1..30)
         var createSet = new CreateExamSetCommandHandler(db);
         (await createSet.Handle(new(structureId, course.Id, session.Id, "SET-UPD-1", [bankQ.Id], lecturer.Id, lecturer.Role, assignmentId), default)).IsSuccess.Should().BeTrue();
         (await createSet.Handle(new(structureId, course.Id, session.Id, "SET-UPD-2", [bankQ.Id], lecturer.Id, lecturer.Role, assignmentId), default)).IsSuccess.Should().BeTrue();
 
-        var shrinkTooSmall = await workflow.Handle(new(assignmentId, head.Id, head.Role, PreparationAction.UpdateAssignment,
-            AssignmentUpdate: new(1, validDeadline, null)), default);
-        shrinkTooSmall.IsSuccess.Should().BeFalse();
-        shrinkTooSmall.Error.Should().StartWith("CONFLICT:");
-        shrinkTooSmall.Error.Should().Contain("(1)").And.Contain("(2)");
+        var shrinkBelowActive = await workflow.Handle(new(assignmentId, head.Id, head.Role, PreparationAction.UpdateAssignment,
+            AssignmentUpdate: new(1, validDeadline, "Hạ chỉ tiêu xuống 1 bộ đề")), default);
+        shrinkBelowActive.IsSuccess.Should().BeTrue(shrinkBelowActive.Error);
+        var shrunkStored = await db.ExamAuthoringAssignments.AsNoTracking().SingleAsync(a => a.Id == assignmentId);
+        shrunkStored.SetCount.Should().Be(1);
+        shrunkStored.Notes.Should().Be("Hạ chỉ tiêu xuống 1 bộ đề");
 
         // 8. Handed-over session -> CONFLICT
         session.HandedOverAt = DateTime.UtcNow;

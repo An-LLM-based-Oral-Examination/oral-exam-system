@@ -22,6 +22,7 @@ import {
   X,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { renderTtsFormattedPrompt } from '@/lib/ttsPromptFormat'
 import { userMessage } from '@/lib/userMessage'
 import { shouldIgnoreSpaceShortcut } from '@/lib/keyboardShortcuts'
 import {
@@ -1571,7 +1572,6 @@ export const PracticeSessionPage: React.FC = () => {
         const chunkWarning = `Có ${failedChunkCount} đoạn ghi âm (20 giây) gặp lỗi nhận diện giọng nói. Nội dung các đoạn còn lại vẫn được giữ; vui lòng kiểm tra hoặc bấm "Thu âm lại" trước khi nộp.`
         setBufferWarning(chunkWarning)
         setSessionNotice(chunkWarning)
-        toast.warning(chunkWarning)
       } else {
         setBufferWarning('')
         setSessionNotice('Đã bóc băng xong. Hãy rà soát thuật ngữ trước khi nộp.')
@@ -2297,7 +2297,6 @@ export const PracticeSessionPage: React.FC = () => {
       if (!response.hasMoreQuestions || !response.question) {
         const exhaustedMessage =
           response.message ?? 'Kho câu hỏi phù hợp cho phiên luyện tập này đã hết.'
-        toast.info(exhaustedMessage)
         setSessionNotice(exhaustedMessage)
         await completeAndExit()
         return
@@ -2973,7 +2972,7 @@ export const PracticeSessionPage: React.FC = () => {
                       'font-semibold whitespace-pre-line text-[#0F2854]',
                     )}
                   >
-                    {formatPracticePrompt(activePrompt)}
+                    {renderTtsFormattedPrompt(formatPracticePrompt(activePrompt))}
                   </h2>
                 </div>
 

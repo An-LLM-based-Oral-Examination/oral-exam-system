@@ -54,6 +54,7 @@ public class PostgresSchemaReconcilerTests
     private const string KioskEmergencyExitMigrationId = "20261204173942_AddKioskEmergencyExitChallenge";
     private const string AssignedExamCodeMigrationId = "20261205135105_AddAssignedExamCode";
     private const string ReloadDbMigrationId = "20261207034558_ReloadDB";
+    private const string TicketCheckInPhotoMigrationId = "20261207094247_AddTicketCheckInPhoto";
 
     private static string LoadBaselineMigrationSource()
     {
@@ -180,7 +181,8 @@ public class PostgresSchemaReconcilerTests
             Mf04V4MigrationId,
             KioskEmergencyExitMigrationId,
             AssignedExamCodeMigrationId,
-            ReloadDbMigrationId);
+            ReloadDbMigrationId,
+            TicketCheckInPhotoMigrationId);
         postSql.Should().Contain("INSERT INTO question_review_request_items");
         postSql.Should().Contain("ON CONFLICT DO NOTHING;");
         postSql.Should().NotContain("__EFMigrationsHistory");
@@ -226,5 +228,48 @@ public class PostgresSchemaReconcilerTests
 
         // Assert
         await runAll.Should().NotThrowAsync();
+    }
+
+    [Fact]
+    public void ReconcilerSource_ShouldProbeKioskEmergencyExitChallengesTableAndIndexes()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        string? reconcilerSource = null;
+        string? migrationSource = null;
+        while (dir is not null)
+        {
+            var reconcilerCandidate = Path.Combine(
+                dir.FullName,
+                "src",
+                "Infrastructure",
+                "Persistence",
+                "PostgresSchemaReconciler.cs");
+            var migrationCandidate = Path.Combine(
+                dir.FullName,
+                "src",
+                "Infrastructure",
+                "Migrations",
+                $"{KioskEmergencyExitMigrationId}.cs");
+            if (File.Exists(reconcilerCandidate) && File.Exists(migrationCandidate))
+            {
+                reconcilerSource = File.ReadAllText(reconcilerCandidate);
+                migrationSource = File.ReadAllText(migrationCandidate);
+                break;
+            }
+
+            dir = dir.Parent;
+        }
+
+        reconcilerSource.Should().NotBeNullOrWhiteSpace();
+        migrationSource.Should().NotBeNullOrWhiteSpace();
+
+        reconcilerSource.Should().Contain("53 bảng 3NF");
+        reconcilerSource.Should().Contain("\"kiosk_emergency_exit_challenges\"");
+        reconcilerSource.Should().Contain("(\"kiosk_emergency_exit_challenges\", \"ux_kiosk_exit_challenges_hash\", true)");
+        reconcilerSource.Should().Contain("(\"kiosk_emergency_exit_challenges\", \"ix_kiosk_exit_challenges_ticket_expires\", false)");
+
+        migrationSource.Should().Contain("name: \"kiosk_emergency_exit_challenges\"");
+        migrationSource.Should().Contain("name: \"ux_kiosk_exit_challenges_hash\"");
+        migrationSource.Should().Contain("name: \"ix_kiosk_exit_challenges_ticket_expires\"");
     }
 }

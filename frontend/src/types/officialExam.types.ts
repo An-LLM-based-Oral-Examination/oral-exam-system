@@ -108,6 +108,8 @@ export interface AuditEvidenceItem {
   weightedFinalScore?: number | null
   ticketTotalAiScore?: number | null
   ticketTotalFinalScore?: number | null
+  hasCheckInPhoto?: boolean
+  checkInPhotoCapturedAtUtc?: string | null
   criterionDetails?: AuditCriterionEvidenceItem[]
   mainSubmissions?: AuditMainSubmissionItem[]
   followUpItems?: AuditFollowUpEvidenceItem[]
@@ -363,6 +365,8 @@ export interface ExamTicket {
   examCode?: string | null
   examStartedAt?: string | null
   examDeadlineUtc?: string | null
+  hasCheckInPhoto?: boolean
+  checkInPhotoCapturedAtUtc?: string | null
 }
 
 export interface BulkExamTicketImportIssue {
@@ -464,6 +468,28 @@ export interface StudentWorkstationTicket {
   maxFollowUpQuestions: number
   questions: WorkstationExamQuestion[]
   submittedQuestionItemIds?: string[] | null
+  hasCheckInPhoto?: boolean
+  checkInPhotoCapturedAtUtc?: string | null
+  requireCheckInPhoto?: boolean
+}
+
+export interface TicketCheckInPhotoResponse {
+  ticketId: string
+  hasCheckInPhoto: boolean
+  capturedAtUtc: string
+  sha256: string
+  previewUrl: string
+  previewExpiresAtUtc: string
+  contentType: string
+  sizeBytes: number
+}
+
+export interface CheckInPhotoUrlResponse {
+  ticketId: string
+  previewUrl: string
+  expiresAtUtc: string
+  capturedAtUtc: string
+  sha256: string
 }
 
 export interface AudioUploadAuthorization {
@@ -974,6 +1000,8 @@ export interface ShiftOverviewStudent {
   overrideReason: string | null
   submittedAt: string | null
   gradesPublishedAt: string | null
+  hasCheckInPhoto?: boolean
+  checkInPhotoCapturedAtUtc?: string | null
 }
 
 export interface ShiftAuditLogItem {

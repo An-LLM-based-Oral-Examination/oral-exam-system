@@ -226,9 +226,10 @@ export function DepartmentHeadDashboardPage() {
   return (
     <div className={ds.page}>
       <PageBanner
+        compact
         eyebrow="TRƯỞNG BỘ MÔN"
         title="Điều hành học thuật"
-        description="Quản lý môn học, duyệt câu hỏi và chuẩn bị đề thi cho các môn phụ trách."
+        description="Quản lý môn học, duyệt câu hỏi và chuẩn bị đề thi."
       />
 
       <section aria-label="Chỉ số điều hành bộ môn" className="grid gap-4 md:grid-cols-3">

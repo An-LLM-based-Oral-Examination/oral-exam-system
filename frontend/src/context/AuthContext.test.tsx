@@ -198,21 +198,53 @@ describe('verified current profile gate', () => {
     expect(await screen.findByText('login page')).toBeTruthy()
     expect(screen.queryByText('private content')).toBeNull()
     expect(authService.restoreSession).not.toHaveBeenCalled()
-    expect(authService.clearSession).toHaveBeenCalled()
+    expect(authService.clearSession).toHaveBeenCalledWith({
+      preserveDeviceId: true,
+      preserveWritingDraftsForUserId: 'different-user',
+    })
     expect(authService.logout).not.toHaveBeenCalled()
   })
 })
 
 describe('verified session lifecycle events', () => {
-  it('clears authentication after a session-expired event', async () => {
+  it('clears authentication after a session-expired event while preserving kiosk deviceId and writing drafts', async () => {
     vi.mocked(authService.synchronizeCurrentUser).mockResolvedValue(user)
     mount()
     expect(await screen.findByText('private content')).toBeTruthy()
     act(() => window.dispatchEvent(new Event('auth:session-expired')))
     expect(await screen.findByText('login page')).toBeTruthy()
     expect(authService.clearSession).toHaveBeenCalledOnce()
+    expect(authService.clearSession).toHaveBeenCalledWith({
+      preserveDeviceId: true,
+      skipWritingDraftWipe: true,
+    })
     expect(browserAuthSession.deactivateIdentity).toHaveBeenCalledWith(user.id)
     expect(screen.queryByText('private content')).toBeNull()
+  })
+
+  it('performs full session wipe on cross-tab LOGOUT event for active user', async () => {
+    let listener!: (event: BrowserAuthEvent) => void
+    vi.spyOn(browserAuthSession, 'subscribe').mockImplementation((callback) => {
+      listener = callback
+      return () => {}
+    })
+    vi.mocked(authService.synchronizeCurrentUser).mockResolvedValue(user)
+    vi.mocked(authService.getCurrentUser).mockReturnValue(user)
+    mount()
+    expect(await screen.findByText('private content')).toBeTruthy()
+
+    act(() =>
+      listener({
+        type: 'LOGOUT',
+        userId: user.id,
+        eventId: 'evt-logout',
+        sourceTabId: 'other-tab',
+        occurredAt: Date.now(),
+      }),
+    )
+
+    expect(await screen.findByText('login page')).toBeTruthy()
+    expect(authService.clearSession).toHaveBeenCalledWith()
   })
 
   it('applies the must-change-password event to the verified profile', async () => {

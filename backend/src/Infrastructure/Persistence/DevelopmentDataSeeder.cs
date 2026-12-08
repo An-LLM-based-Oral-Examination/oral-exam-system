@@ -1604,8 +1604,8 @@ public static partial class DevelopmentDataSeeder
                 Id = QuestionTypePrnStimulusMultiOralId,
                 CourseId = prnCourse.Id,
                 Code = "CASE_MULTI_ORAL",
-                Name = "Ngữ liệu Audio & Đa câu hỏi vấn đáp",
-                Description = "Mẫu MF-04 v4.1: bài đọc/case study kèm audio ngữ liệu private R2 và nhiều câu hỏi con",
+                Name = "Tình huống hệ thống & Đa câu hỏi vấn đáp",
+                Description = "Đọc mô tả tình huống hệ thống thực tế và trả lời chuỗi câu hỏi vấn đáp.",
                 ArchetypeCode = QuestionArchetype.StimulusMultiOral,
                 DisplayOrder = 4,
                 IsActive = true,
@@ -1632,33 +1632,84 @@ public static partial class DevelopmentDataSeeder
         var existingQuestionTypes = await context.CourseQuestionTypes.ToListAsync(cancellationToken);
         foreach (var qType in prnTypes)
         {
-            if (!existingQuestionTypes.Any(t => t.Id == qType.Id ||
-                    (t.CourseId == qType.CourseId && string.Equals(t.Name.Trim(), qType.Name.Trim(), StringComparison.OrdinalIgnoreCase))))
+            var matchedPrnType = existingQuestionTypes.FirstOrDefault(t =>
+                t.Id == qType.Id ||
+                (t.CourseId == qType.CourseId && string.Equals(t.Code, qType.Code, StringComparison.OrdinalIgnoreCase)) ||
+                (t.CourseId == qType.CourseId && string.Equals(t.Name.Trim(), qType.Name.Trim(), StringComparison.OrdinalIgnoreCase)));
+            if (matchedPrnType == null)
             {
                 context.CourseQuestionTypes.Add(qType);
                 existingQuestionTypes.Add(qType);
             }
+            else if (qType.Id == QuestionTypePrnStimulusMultiOralId
+                     && string.Equals(matchedPrnType.Name.Trim(), "Ngữ liệu Audio & Đa câu hỏi vấn đáp", StringComparison.OrdinalIgnoreCase))
+            {
+                matchedPrnType.Name = qType.Name;
+                matchedPrnType.Description = qType.Description;
+                matchedPrnType.UpdatedAt = SeedTimestampUtc;
+            }
         }
 
-        foreach (var entCourse in new[] { ent001Course, ent104Course, ent203Course, ent303Course, ent403Course, ent503Course })
+        var entCourses = new (int Index, Course Course)[]
         {
-            if (!existingQuestionTypes.Any(t => t.CourseId == entCourse.Id))
+            (1, ent001Course),
+            (2, ent104Course),
+            (3, ent203Course),
+            (4, ent303Course),
+            (5, ent403Course),
+            (6, ent503Course)
+        };
+        var entQuestionTypeSeeds = new (string Code, string Name, string Description, int DisplayOrder, string ArchetypeCode)[]
+        {
+            ("STANDARD", "Speaking Standard", "Standard FPTU English speaking prompt.", 1, QuestionArchetype.OralStandard),
+            ("LISTENING_SPEAKING", "Listening & Multi-Question Speaking", "Listen to a private R2 audio passage and answer a series of spoken questions.", 2, QuestionArchetype.StimulusMultiOral),
+            ("AUDIO_QA", "Audio Prompt Q&A", "Listen to a spoken audio prompt and deliver an oral response.", 3, QuestionArchetype.AudioPromptOral),
+            ("READ_ALOUD_CLOZE", "Read Aloud & Cloze", "Read aloud a passage with blanks and complete missing words orally.", 4, QuestionArchetype.OralClozeReadAloud)
+        };
+
+        foreach (var (entIndex, entCourse) in entCourses)
+        {
+            foreach (var qtSeed in entQuestionTypeSeeds)
             {
-                var entType = new CourseQuestionType
+                var matchedEntType = existingQuestionTypes.FirstOrDefault(t =>
+                    t.CourseId == entCourse.Id &&
+                    string.Equals(t.Code, qtSeed.Code, StringComparison.OrdinalIgnoreCase));
+
+                if (matchedEntType == null)
                 {
-                    Id = Guid.NewGuid(),
-                    CourseId = entCourse.Id,
-                    Code = "STANDARD",
-                    Name = "Vấn đáp chuẩn",
-                    Description = "Câu hỏi Speaking chuẩn theo khung FPTU",
-                    DisplayOrder = 1,
-                    IsActive = true,
-                    CreatedBy = creatorId,
-                    CreatedAt = SeedTimestampUtc,
-                    UpdatedAt = SeedTimestampUtc
-                };
-                context.CourseQuestionTypes.Add(entType);
-                existingQuestionTypes.Add(entType);
+                    var entType = new CourseQuestionType
+                    {
+                        Id = Guid.Parse($"00000000-0000-0000-000e-00000000{entIndex:D2}{qtSeed.DisplayOrder:D2}"),
+                        CourseId = entCourse.Id,
+                        Code = qtSeed.Code,
+                        Name = qtSeed.Name,
+                        Description = qtSeed.Description,
+                        ArchetypeCode = qtSeed.ArchetypeCode,
+                        DisplayOrder = qtSeed.DisplayOrder,
+                        IsActive = true,
+                        CreatedBy = creatorId,
+                        CreatedAt = SeedTimestampUtc,
+                        UpdatedAt = SeedTimestampUtc
+                    };
+                    context.CourseQuestionTypes.Add(entType);
+                    existingQuestionTypes.Add(entType);
+                }
+                else
+                {
+                    if (!matchedEntType.IsActive)
+                    {
+                        matchedEntType.IsActive = true;
+                        matchedEntType.UpdatedAt = SeedTimestampUtc;
+                    }
+
+                    if (string.Equals(matchedEntType.Code, "STANDARD", StringComparison.OrdinalIgnoreCase)
+                        && string.Equals(matchedEntType.Name.Trim(), "Vấn đáp chuẩn", StringComparison.OrdinalIgnoreCase))
+                    {
+                        matchedEntType.Name = qtSeed.Name;
+                        matchedEntType.Description = qtSeed.Description;
+                        matchedEntType.UpdatedAt = SeedTimestampUtc;
+                    }
+                }
             }
         }
         await context.SaveChangesAsync(cancellationToken);
@@ -2163,24 +2214,66 @@ public static partial class DevelopmentDataSeeder
         var addedEntBlueprintSections = false;
         foreach (var (entIndex, entCourse, entStruct) in entBlueprintTargets)
         {
-            if (await context.ExamStructureSections.AnyAsync(s => s.StructureId == entStruct.Id, cancellationToken))
-            {
-                continue;
-            }
-
-            // Bảo vệ OneWayLock / ExamPaperProtection khi DB cũ đã phát hành bộ đề cho khung đề này
+            // Bảo vệ OneWayLock / ExamPaperProtection đồng nhất 100% với OralExamDbContext.IsOfficialBlueprintReferencedAsync
             var isEntStructReferenced = await context.ExamSets.AsNoTracking()
                 .AnyAsync(s => s.StructureId == entStruct.Id && !s.IsSampleSet && (s.IsActive || s.SessionSets.Any()), cancellationToken)
                 || await context.OfficialExamSessionSets.AsNoTracking()
-                    .AnyAsync(ss => ss.StructureId == entStruct.Id, cancellationToken);
+                    .AnyAsync(ss => ss.StructureId == entStruct.Id, cancellationToken)
+                || await context.ExamSetQuestions.AsNoTracking()
+                    .AnyAsync(esq => esq.StructureSlotId.HasValue && esq.StructureSlot != null && esq.StructureSlot.StructureId == entStruct.Id, cancellationToken)
+                || await context.TicketSectionStates.AsNoTracking()
+                    .AnyAsync(ts => ts.Section != null && ts.Section.StructureId == entStruct.Id, cancellationToken)
+                || await context.TicketSlotStates.AsNoTracking()
+                    .AnyAsync(ts => ts.Slot != null && ts.Slot.StructureId == entStruct.Id, cancellationToken);
             if (isEntStructReferenced)
             {
                 continue;
             }
 
-            var entQuestionTypeId = existingQuestionTypes
-                .First(t => t.CourseId == entCourse.Id)
+            var entStandardTypeId = existingQuestionTypes
+                .First(t => t.CourseId == entCourse.Id && string.Equals(t.Code, "STANDARD", StringComparison.OrdinalIgnoreCase))
                 .Id;
+            var entListeningSpeakingTypeId = existingQuestionTypes
+                .FirstOrDefault(t => t.CourseId == entCourse.Id && string.Equals(t.Code, "LISTENING_SPEAKING", StringComparison.OrdinalIgnoreCase))
+                ?.Id ?? entStandardTypeId;
+
+            if (await context.ExamStructureSections.AnyAsync(s => s.StructureId == entStruct.Id, cancellationToken))
+            {
+                // Nâng cấp idempotent cho DB đã seed trước đó (chưa bị ExamSet/SessionSet tham chiếu):
+                // cập nhật Slot 4 legacy (STANDARD, MaxAudioPlays == null) sang LISTENING_SPEAKING (MaxAudioPlays = 2).
+                var legacySlot4Id = Guid.Parse($"00000000-0000-0000-0000-00000000ec{entIndex}4");
+                var legacySlot4 = await context.ExamStructureSlots
+                    .FirstOrDefaultAsync(sl => sl.Id == legacySlot4Id && sl.StructureId == entStruct.Id, cancellationToken);
+                if (legacySlot4 is not null
+                    && legacySlot4.QuestionTypeId == entStandardTypeId
+                    && legacySlot4.MaxAudioPlays is null
+                    && entListeningSpeakingTypeId != entStandardTypeId)
+                {
+                    legacySlot4.QuestionTypeId = entListeningSpeakingTypeId;
+                    legacySlot4.HasFollowUp = false;
+                    legacySlot4.MaxFollowUpQuestions = 0;
+                    legacySlot4.MinSubItems = 2;
+                    legacySlot4.MaxSubItems = 4;
+                    legacySlot4.MaxAudioPlays = 2;
+                    legacySlot4.AllowNotepad = true;
+                    legacySlot4.KeepStimulusVisible = true;
+                    legacySlot4.GradingMode = SlotGradingMode.TranscriptRubric;
+
+                    var legacySection2Id = Guid.Parse($"00000000-0000-0000-0000-00000000ed{entIndex}2");
+                    var legacySection2 = await context.ExamStructureSections
+                        .FirstOrDefaultAsync(sec => sec.Id == legacySection2Id && sec.StructureId == entStruct.Id, cancellationToken);
+                    if (legacySection2 is not null
+                        && string.Equals(legacySection2.Title, "Part 2: Extended Discussion & Follow-up", StringComparison.Ordinal))
+                    {
+                        legacySection2.Title = "Part 2: Listening & Speaking Discussion";
+                        legacySection2.Description = "Listening & multi-question speaking followed by extended topic discussion with follow-ups";
+                    }
+
+                    addedEntBlueprintSections = true;
+                }
+
+                continue;
+            }
 
             var totalDuration = entStruct.DurationMinutes > 1 ? entStruct.DurationMinutes : 20;
             var part1Duration = Math.Max(1, totalDuration * 2 / 5);
@@ -2200,8 +2293,8 @@ public static partial class DevelopmentDataSeeder
                 Id = Guid.Parse($"00000000-0000-0000-0000-00000000ed{entIndex}2"),
                 StructureId = entStruct.Id,
                 OrderIndex = 2,
-                Title = "Part 2: Topic Development & Follow-up Discussion",
-                Description = "Extended speaking and follow-up discussion (VoiceOnly + up to 2 follow-ups)",
+                Title = "Part 2: Listening & Speaking Discussion",
+                Description = "Listening & multi-question speaking followed by extended topic discussion with follow-ups",
                 DurationMinutes = part2Duration
             };
 
@@ -2214,7 +2307,7 @@ public static partial class DevelopmentDataSeeder
                     StructureId = entStruct.Id,
                     SlotOrderInSection = 1,
                     GlobalOrderIndex = 1,
-                    QuestionTypeId = entQuestionTypeId,
+                    QuestionTypeId = entStandardTypeId,
                     Difficulty = QuestionDifficulty.Easy,
                     BloomLevel = BloomLevel.Remember,
                     MaxPoints = 1.50m,
@@ -2230,7 +2323,7 @@ public static partial class DevelopmentDataSeeder
                     StructureId = entStruct.Id,
                     SlotOrderInSection = 2,
                     GlobalOrderIndex = 2,
-                    QuestionTypeId = entQuestionTypeId,
+                    QuestionTypeId = entStandardTypeId,
                     Difficulty = QuestionDifficulty.Easy,
                     BloomLevel = BloomLevel.Understand,
                     MaxPoints = 1.50m,
@@ -2246,7 +2339,7 @@ public static partial class DevelopmentDataSeeder
                     StructureId = entStruct.Id,
                     SlotOrderInSection = 3,
                     GlobalOrderIndex = 3,
-                    QuestionTypeId = entQuestionTypeId,
+                    QuestionTypeId = entStandardTypeId,
                     Difficulty = QuestionDifficulty.Medium,
                     BloomLevel = BloomLevel.Apply,
                     MaxPoints = 2.00m,
@@ -2262,14 +2355,20 @@ public static partial class DevelopmentDataSeeder
                     StructureId = entStruct.Id,
                     SlotOrderInSection = 1,
                     GlobalOrderIndex = 4,
-                    QuestionTypeId = entQuestionTypeId,
+                    QuestionTypeId = entListeningSpeakingTypeId,
                     Difficulty = QuestionDifficulty.Medium,
                     BloomLevel = BloomLevel.Apply,
                     MaxPoints = 2.00m,
                     InputMode = ExamInputMode.VoiceOnly,
                     TranscriptBufferSeconds = null,
-                    HasFollowUp = true,
-                    MaxFollowUpQuestions = 1
+                    HasFollowUp = false,
+                    MaxFollowUpQuestions = 0,
+                    MinSubItems = 2,
+                    MaxSubItems = 4,
+                    MaxAudioPlays = 2,
+                    AllowNotepad = true,
+                    KeepStimulusVisible = true,
+                    GradingMode = SlotGradingMode.TranscriptRubric
                 },
                 new ExamStructureSlot
                 {
@@ -2278,7 +2377,7 @@ public static partial class DevelopmentDataSeeder
                     StructureId = entStruct.Id,
                     SlotOrderInSection = 2,
                     GlobalOrderIndex = 5,
-                    QuestionTypeId = entQuestionTypeId,
+                    QuestionTypeId = entStandardTypeId,
                     Difficulty = QuestionDifficulty.Hard,
                     BloomLevel = BloomLevel.Analyze,
                     MaxPoints = 3.00m,

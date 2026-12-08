@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   Armchair,
   CalendarClock,
+  Camera,
   CheckCircle2,
   Clock3,
   DoorOpen,
@@ -36,6 +37,10 @@ import { LoadingState } from '@/components/common/LoadingState'
 import { TextareaField } from '@/components/common/TextareaField'
 import { toast } from '@/components/common/toastStore'
 import { DialogFooter, FormDialog } from '@/design/overlays'
+import {
+  TicketCheckInPhotoDialog,
+  type TicketCheckInPhotoTarget,
+} from '@/components/official-exams/TicketCheckInPhotoDialog'
 import { ds } from '@/design/system'
 import { attendanceRoles } from '@/lib/task09Permissions'
 import { userMessage } from '@/lib/userMessage'
@@ -87,6 +92,7 @@ const ANTI_CHEAT_EVENT_LABELS: Record<string, string> = {
   TAB_SWITCH_OR_BLUR: 'Chuyển cửa sổ / rời màn hình',
   UNAUTHORIZED_DEVICE: 'Thiết bị / tài liệu cấm',
   IDENTITY_MISMATCH: 'Sai lệch giấy tờ',
+  CAMERA_UNAVAILABLE_AT_CHECKIN: 'Thiếu camera khi vào thi (cần đối chiếu thẻ SV)',
 }
 
 const WIDE_ROOM_QUERY = '(min-width: 64rem)'
@@ -335,6 +341,7 @@ export function ProctorAttendancePage() {
   const [acknowledgedAlertByTicket, setAcknowledgedAlertByTicket] = useState<
     Record<string, string>
   >({})
+  const [photoTarget, setPhotoTarget] = useState<TicketCheckInPhotoTarget | null>(null)
   const [violationEventType, setViolationEventType] = useState('PROCTOR_REPORTED_VIOLATION')
   const [violationSeverity, setViolationSeverity] = useState('HIGH')
   const [violationDetails, setViolationDetails] = useState('')
@@ -378,6 +385,7 @@ export function ProctorAttendancePage() {
             setAcknowledgedAlertByTicket({})
             setSelectedSeatNumber(null)
             setSeatSheetOpen(false)
+            setPhotoTarget(null)
             setViolationDialogOpen(false)
             setViolationDetails('')
             setViolationDetailsError('')
@@ -500,6 +508,7 @@ export function ProctorAttendancePage() {
     const map = new Map<string, number>()
     for (const alert of mergedAlerts) {
       if (!alert.ticketId) continue
+      if (alert.eventType?.toUpperCase() === 'CAMERA_UNAVAILABLE_AT_CHECKIN') continue
       const prev = map.get(alert.ticketId) ?? 0
       map.set(alert.ticketId, Math.max(prev, alert.violationCount))
     }
@@ -710,6 +719,25 @@ export function ProctorAttendancePage() {
               </div>
 
               <div className="flex flex-col gap-3 p-3.5 lg:min-h-80 lg:flex-1">
+                {selectedSeat.hasCheckInPhoto && selectedSeat.ticketId && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => {
+                      if (!selectedSeat.ticketId) return
+                      setPhotoTarget({
+                        ticketId: selectedSeat.ticketId,
+                        studentCode: selectedSeat.studentCode,
+                        fullName: selectedSeat.fullName,
+                        seatNumber: selectedSeat.seatNumber,
+                        capturedAtUtc: selectedSeat.checkInPhotoCapturedAtUtc ?? null,
+                      })
+                    }}
+                  >
+                    <Camera className="size-4" aria-hidden="true" />
+                    Xem ảnh điểm danh
+                  </Button>
+                )}
                 <dl className="grid shrink-0 grid-cols-2 gap-3 rounded-xl border border-[#CBD8E6] bg-[#F8FBFD] p-3">
                   <div className="min-w-0">
                     <dt className="text-xs font-medium text-[#1E3A5F]">Mã đề</dt>
@@ -1299,6 +1327,12 @@ export function ProctorAttendancePage() {
           />
         </form>
       </FormDialog>
+      <TicketCheckInPhotoDialog
+        key={photoTarget?.ticketId ?? 'proctor-photo-closed'}
+        open={Boolean(photoTarget)}
+        target={photoTarget}
+        onClose={() => setPhotoTarget(null)}
+      />
     </div>
   )
 }

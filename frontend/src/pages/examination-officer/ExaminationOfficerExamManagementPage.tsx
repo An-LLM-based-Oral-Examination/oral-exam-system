@@ -49,6 +49,7 @@ import {
   formatEoDate,
   formatPreparationStatusLabel,
   getSessionStatusMeta,
+  resolveDefaultExamDate,
 } from '@/components/examination-officer/eoFormatters'
 import {
   createInitialShiftForm,
@@ -125,6 +126,7 @@ export function ExaminationOfficerExamManagementPage() {
   const [candidateSessionId, setCandidateSessionId] = useState<string | null>(null)
   const lecturerRequestVersion = useRef(0)
   const offeringsEpochRef = useRef(0)
+  const loadingOfferingsSemesterIdRef = useRef<string | null>(null)
   const pageEpochRef = useRef(0)
   const initialSemesterParamRef = useRef(searchParams.get('semester')?.trim() ?? '')
   const hasInitializedSemesterFilterRef = useRef(false)
@@ -299,11 +301,13 @@ export function ExaminationOfficerExamManagementPage() {
   const loadOfferings = useCallback(async (semesterId: string) => {
     const epoch = ++offeringsEpochRef.current
     if (!semesterId) {
+      loadingOfferingsSemesterIdRef.current = null
       setOfferings([])
       setEligibleCourses([])
       setIsLoadingOfferings(false)
       return
     }
+    loadingOfferingsSemesterIdRef.current = semesterId
     setIsLoadingOfferings(true)
     setOfferingsError('')
     try {
@@ -345,6 +349,7 @@ export function ExaminationOfficerExamManagementPage() {
       )
     } finally {
       if (epoch === offeringsEpochRef.current) {
+        loadingOfferingsSemesterIdRef.current = null
         setIsLoadingOfferings(false)
       }
     }
@@ -492,7 +497,6 @@ export function ExaminationOfficerExamManagementPage() {
       if (epoch !== pageEpochRef.current) return
       const message = userMessage(loadError, 'Không tải được dữ liệu học kỳ và ca thi.')
       setError(message)
-      toast.error(message)
     } finally {
       if (epoch === pageEpochRef.current) {
         setIsLoading(false)
@@ -508,6 +512,7 @@ export function ExaminationOfficerExamManagementPage() {
       window.clearTimeout(timer)
       pageEpochRef.current += 1
       offeringsEpochRef.current += 1
+      loadingOfferingsSemesterIdRef.current = null
       candidatePreviewEpochRef.current += 1
     }
   }, [loadPage])
@@ -594,7 +599,11 @@ export function ExaminationOfficerExamManagementPage() {
       semesterFilter !== 'ALL'
         ? semesterFilter
         : (pickCurrentSemester(semesters)?.id ?? semesters[0]?.id ?? '')
-    if (preferredSemesterId && preferredSemesterId !== shiftForm.semesterId) {
+    if (
+      preferredSemesterId &&
+      preferredSemesterId !== shiftForm.semesterId &&
+      loadingOfferingsSemesterIdRef.current !== preferredSemesterId
+    ) {
       void handleSemesterChange(preferredSemesterId)
     }
     setIsCreateShiftOpen(true)
@@ -717,7 +726,6 @@ export function ExaminationOfficerExamManagementPage() {
         'Không đọc được tệp danh sách thí sinh. Vui lòng kiểm tra định dạng .xlsx / .csv.',
       )
       setCandidateImportError(message)
-      toast.error(message)
     } finally {
       if (epoch === candidatePreviewEpochRef.current) {
         setCandidateImportBusy(false)
@@ -733,12 +741,10 @@ export function ExaminationOfficerExamManagementPage() {
     if (!selectedSemester || !selectedCourse) {
       throw new Error('Vui lòng chọn học kỳ và môn thi trước khi gửi yêu cầu chuẩn bị đề.')
     }
-    if (!selectedAttemptSession || selectedAttemptActiveShiftCount <= 0) {
-      throw new Error(
-        'Hãy tạo ít nhất 1 ca thi trước, sau đó gửi yêu cầu chuẩn bị đề tại Bước 3 của trang Chi tiết kỳ thi.',
-      )
-    }
-    const session = selectedAttemptSession
+    const refStart =
+      shiftForm.shifts[0]?.startTime ||
+      resolveDefaultExamDate(input.deadline, selectedSemester, 2)
+    const session = selectedAttemptSession ?? (await resolveSession(refStart))
     const created = await examPreparationService.request(session.id, input)
     let refreshedFromServer = false
     if (typeof examPreparationService.list === 'function') {
@@ -785,7 +791,6 @@ export function ExaminationOfficerExamManagementPage() {
     if (!selectedSemester || !selectedCourse) {
       const selectionError = 'Vui lòng chọn học kỳ và môn thi trước khi tạo ca.'
       setError(selectionError)
-      toast.error(selectionError)
       return
     }
 
@@ -793,7 +798,6 @@ export function ExaminationOfficerExamManagementPage() {
     if (shiftGroups.length === 0) {
       const emptyShiftError = 'Cần ít nhất 1 ca thi.'
       setError(emptyShiftError)
-      toast.error(emptyShiftError)
       return
     }
 
@@ -816,7 +820,6 @@ export function ExaminationOfficerExamManagementPage() {
     const failAtShift = (shiftId: string, message: string) => {
       setShiftForm((current) => ({ ...current, activeShiftId: shiftId }))
       setError(message)
-      toast.error(message)
     }
 
     for (let sIdx = 0; sIdx < shiftGroups.length; sIdx += 1) {
@@ -950,7 +953,6 @@ export function ExaminationOfficerExamManagementPage() {
       if (candidateImportBusy) {
         const waitMessage = 'Đang kiểm tra tệp danh sách thí sinh, vui lòng đợi trong giây lát.'
         setError(waitMessage)
-        toast.error(waitMessage)
         return
       }
       if (!candidatePreview || !candidatePreview.canCommit || candidatePreview.validCount <= 0) {
@@ -958,7 +960,6 @@ export function ExaminationOfficerExamManagementPage() {
           candidateImportError ||
           'Tệp danh sách thí sinh có dòng lỗi hoặc chưa hợp lệ. Hãy kiểm tra lại hoặc gỡ tệp trước khi tạo ca.'
         setError(fileError)
-        toast.error(fileError)
         return
       }
       const totalEffectiveSeats = validatedShifts.reduce(
@@ -973,7 +974,6 @@ export function ExaminationOfficerExamManagementPage() {
       if (totalEffectiveSeats < candidatePreview.validCount) {
         const seatError = `Tổng sức chứa (${totalEffectiveSeats} ghế) chưa đủ để chia ngẫu nhiên ${candidatePreview.validCount} thí sinh trong tệp Excel. Hãy bấm "Áp dụng đề xuất" hoặc thêm phòng (tối đa 40 ghế/phòng).`
         setError(seatError)
-        toast.error(seatError)
         return
       }
     }
@@ -1105,9 +1105,22 @@ export function ExaminationOfficerExamManagementPage() {
         candidatePreview?.canCommit &&
         typeof officialExamService.autoAllocateStudents === 'function'
       ) {
+        const maxPlannedRoomSeats = validatedShifts.reduce(
+          (maxVal, shiftItem) =>
+            shiftItem.rooms.reduce((roomMax, room) => Math.max(roomMax, room.maxSeats), maxVal),
+          0,
+        )
+        const requiredSetsForAutoAllocate = Math.max(
+          1,
+          Math.min(50, maxPlannedRoomSeats || DEFAULT_SHIFT_CAPACITY),
+        )
+        const effectiveAssignSets =
+          shiftForm.assignHandedOverExamSets &&
+          (!selectedEligibleCourse ||
+            selectedEligibleCourse.handedOverExamSetCount >= requiredSetsForAutoAllocate)
         const allocation = await officialExamService.autoAllocateStudents(session.id, {
           shiftIds: createdShiftIds.length > 0 ? createdShiftIds : null,
-          assignHandedOverExamSets: shiftForm.assignHandedOverExamSets,
+          assignHandedOverExamSets: effectiveAssignSets,
           dryRun: false,
         })
         allocatedCount = allocation.newlyAllocatedCount
@@ -1153,15 +1166,6 @@ export function ExaminationOfficerExamManagementPage() {
         sessionId: session.id,
       })
       setIsCreateShiftOpen(false)
-      toast.success(
-        allocatedCount > 0
-          ? `Đã tạo ${validatedShifts.length} ca (${totalRooms} phòng) và chia ngẫu nhiên ${allocatedCount} thí sinh cho ${selectedCourse.courseCode}.`
-          : validatedShifts.length > 1
-            ? `Đã tạo ${validatedShifts.length} ca (${totalRooms} phòng · ${totalSeats} ghế) cho ${selectedCourse.courseCode}.`
-            : totalRooms > 1
-              ? `Đã tạo ${totalRooms} phòng (${totalSeats} ghế) cho ${selectedCourse.courseCode}.`
-              : `Đã tạo ca thi cho ${selectedCourse.courseCode}.`,
-      )
       const [sessionResult, shiftResult] = await Promise.all([
         officialExamService.getSessions(),
         officialExamService.getShifts(),
@@ -1184,7 +1188,6 @@ export function ExaminationOfficerExamManagementPage() {
       }
       const message = userMessage(submitError, 'Không tạo được ca thi.')
       setError(message)
-      toast.error(message)
     } finally {
       submitShiftPendingRef.current = false
       setBusy(false)

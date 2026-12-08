@@ -21,7 +21,9 @@ import { useAuth } from '@/hooks/useAuth'
 import { useKioskLockdown, type KioskViolationEvent } from '@/hooks/useKioskLockdown'
 import { useAudioRecorder } from '@/hooks/useAudioRecorder'
 import { MicrophoneRecoveryBanner } from '@/components/audio/MicrophoneRecoveryBanner'
+import { CheckInPhotoPreCheckCard } from '@/components/kiosk/CheckInPhotoPreCheckCard'
 import { KioskClockStepperBar } from '@/components/kiosk/KioskClockStepperBar'
+import { TicketCheckInPhotoDialog } from '@/components/official-exams/TicketCheckInPhotoDialog'
 import {
   StimulusMultiOralCard,
   type StimulusTurnRuntimeState,
@@ -30,6 +32,7 @@ import {
   TextWritingCard,
   type WritingAutoSaveStatus,
 } from '@/components/kiosk/TextWritingCard'
+import { isCameraApiAvailable } from '@/lib/checkInPhotoCapture'
 import {
   KioskMediaCache,
   collectTicketMediaDescriptors,
@@ -50,6 +53,7 @@ import {
 } from '@/lib/writingDraftStore'
 import { extractMf04ErrorCode, mapMf04ErrorMessage } from '@/lib/examPreparation'
 import { cn } from '@/lib/utils'
+import { renderTtsFormattedPrompt } from '@/lib/ttsPromptFormat'
 import { userMessage } from '@/lib/userMessage'
 import { EmptyState } from '@/components/common/EmptyState'
 import { ConfirmDialog } from '@/design/ConfirmDialog'
@@ -63,6 +67,7 @@ import type {
   KioskSlotStateDto,
   KioskWorkstationTicket,
   KioskWritingDraftStateDto,
+  TicketCheckInPhotoResponse,
   WorkstationExamQuestion,
   WorkstationFollowUpItem,
 } from '@/types/kiosk.types'
@@ -230,6 +235,18 @@ function extractErrorHttpStatus(error: unknown): number | null {
   return typeof candidate === 'number' && Number.isFinite(candidate) ? candidate : null
 }
 
+function extractServerDetail(error: unknown): string | null {
+  if (typeof error !== 'object' || error === null) return null
+  const rec = error as {
+    detail?: unknown
+    response?: { data?: { detail?: unknown } }
+  }
+  const candidate = rec.response?.data?.detail ?? rec.detail
+  if (typeof candidate !== 'string') return null
+  const trimmed = candidate.trim()
+  return trimmed.length > 0 ? trimmed : null
+}
+
 function mf04ErrorMessage(error: unknown, context: 'api' | 'audio_upload' = 'api') {
   const code = extractErrorCode(error)
   if (code === 'SLOT_LOCKED') {
@@ -275,6 +292,25 @@ function mf04ErrorMessage(error: unknown, context: 'api' | 'audio_upload' = 'api
   }
   if (code === 'TRANSCRIPT_EDIT_LIMIT_EXCEEDED') {
     return 'Tỷ lệ chỉnh sửa nội dung vượt quá ngưỡng tối đa 35%. Vui lòng giữ nguyên hoặc chỉnh sửa nhỏ thuật ngữ.'
+  }
+  if (code === 'CHECK_IN_PHOTO_REQUIRED') {
+    const serverDetail = extractServerDetail(error)
+    return (
+      serverDetail ||
+      'Vé thi chưa có ảnh xác thực khuôn mặt. Vui lòng chụp ảnh ở bước Pre-Check trước khi tiếp tục.'
+    )
+  }
+  if (code === 'TICKET_CHECK_IN_PHOTO_LOCKED') {
+    return 'Vé thi đã nộp bài hoặc đã bị khóa nên không thể cập nhật ảnh xác thực.'
+  }
+  if (code === 'PAYLOAD_TOO_LARGE') {
+    return 'Ảnh xác thực vượt quá dung lượng tối đa 1 MB. Vui lòng chụp lại.'
+  }
+  if (code === 'UNSUPPORTED_IMAGE_MEDIA_TYPE') {
+    return 'Định dạng ảnh không hợp lệ (chỉ chấp nhận JPEG hoặc WebP). Vui lòng chụp lại.'
+  }
+  if (code === 'KIOSK_UPGRADE_REQUIRED') {
+    return 'Phiên bản ứng dụng Kiosk đã cũ. Vui lòng cập nhật phiên bản mới nhất.'
   }
   if (context === 'audio_upload') {
     const rawMessage =
@@ -649,6 +685,8 @@ function OfficialExamLivePage() {
   const [micTested, setMicTested] = useState(false)
   const [micPeakDb, setMicPeakDb] = useState(0)
   const [isTestingMic, setIsTestingMic] = useState(false)
+  const [cameraFallbackTicketId, setCameraFallbackTicketId] = useState<string | null>(null)
+  const [checkInPhotoDialogOpen, setCheckInPhotoDialogOpen] = useState(false)
   const [serverClockAnchor, setServerClockAnchor] = useState<ServerClockAnchor | null>(null)
   const [monotonicNowMs, setMonotonicNowMs] = useState<number>(() => getMonotonicNowMs())
   const [completingSection, setCompletingSection] = useState(false)
@@ -1206,6 +1244,14 @@ function OfficialExamLivePage() {
 
   const isDisciplinaryLocked = isDisciplinaryLockedServer || kiosk.isLocked
   const isTicketLocked = isDisciplinaryLocked
+  const hasCheckInPhoto = Boolean(ticket?.hasCheckInPhoto)
+  const requireCheckInPhoto = Boolean(ticket?.requireCheckInPhoto)
+  const hasExamStarted = Boolean(ticket?.examStartedAt)
+  const cameraUnavailableConfirmed = Boolean(ticketId && cameraFallbackTicketId === ticketId)
+  const cameraApiAvailable = isCameraApiAvailable()
+  const canProceedCheckInPhoto =
+    hasCheckInPhoto ||
+    (!requireCheckInPhoto && (cameraUnavailableConfirmed || !cameraApiAvailable))
   const requiresByodCheckIn = Boolean(
     ticket &&
       !isSubmitted &&
@@ -1353,6 +1399,12 @@ function OfficialExamLivePage() {
               state.submittedQuestionItemIds && state.submittedQuestionItemIds.length > 0
                 ? state.submittedQuestionItemIds
                 : baseTicket.submittedQuestionItemIds,
+            hasCheckInPhoto: state.hasCheckInPhoto ?? baseTicket.hasCheckInPhoto,
+            checkInPhotoCapturedAtUtc:
+              state.checkInPhotoCapturedAtUtc !== undefined
+                ? state.checkInPhotoCapturedAtUtc
+                : baseTicket.checkInPhotoCapturedAtUtc,
+            requireCheckInPhoto: state.requireCheckInPhoto ?? baseTicket.requireCheckInPhoto,
           }
         } catch {
           // Giữ dữ liệu đã có từ getCurrentTicket nếu endpoint state chưa sẵn sàng.
@@ -3779,8 +3831,67 @@ function OfficialExamLivePage() {
     }
   }
 
+  const handleCheckInPhotoUploaded = useCallback((response: TicketCheckInPhotoResponse) => {
+    setError(null)
+    setTicket((prev) => {
+      if (!prev) return prev
+      const next = {
+        ...prev,
+        hasCheckInPhoto: response.hasCheckInPhoto,
+        checkInPhotoCapturedAtUtc: response.capturedAtUtc,
+      }
+      ticketRef.current = next
+      return next
+    })
+    setNotice('Đã chụp và lưu ảnh xác thực khuôn mặt thành công.')
+  }, [])
+
+  const handleConfirmCameraUnavailable = useCallback(
+    async (details: string) => {
+      const current = ticketRef.current
+      if (!current || current.requireCheckInPhoto) return
+      try {
+        if (typeof kioskExamService.logAntiCheat === 'function') {
+          await kioskExamService.logAntiCheat(
+            {
+              ticketId: current.id,
+              shiftId: current.shiftId,
+              studentId: current.studentId,
+              eventType: 'CAMERA_UNAVAILABLE_AT_CHECKIN',
+              severity: 'low',
+              details,
+            },
+            bridge.getKioskHeaders(current.id),
+          )
+        }
+      } catch {
+        // Ghi log thiếu camera là best-effort (severity=low), không chặn thí sinh khi requireCheckInPhoto=false.
+      }
+      if (!mountedRef.current) return
+      setCameraFallbackTicketId(current.id)
+      setError(null)
+      setNotice(
+        'Đã ghi nhận thiếu camera cho Giám thị đối chiếu thẻ SV trực tiếp. Bạn có thể tiếp tục bắt đầu làm bài.',
+      )
+    },
+    [bridge],
+  )
+
   const handleStartRecording = async () => {
     if (!ticket || !isInProgress || isSubmitted || busy || kiosk.isLocked) return
+    if (!canProceedCheckInPhoto) {
+      setError(
+        requireCheckInPhoto
+          ? 'Kỳ thi này bắt buộc chụp ảnh xác thực khuôn mặt trước khi vào làm bài. Vui lòng cấp quyền camera hoặc báo Giám thị.'
+          : 'Vui lòng hoàn tất bước "Chụp ảnh xác thực khuôn mặt" (hoặc xác nhận thiếu camera để Giám thị kiểm tra trực tiếp) trước khi bắt đầu làm bài.',
+      )
+      return
+    }
+    if (!hasCheckInPhoto && !requireCheckInPhoto && !cameraApiAvailable && !cameraUnavailableConfirmed) {
+      void handleConfirmCameraUnavailable(
+        'CameraUnavailable: Trình duyệt không hỗ trợ API camera tại bước Pre-Check Web Fallback.',
+      )
+    }
     if (hasAnyOralQuestion) {
       if (isWebmUnsupportedBrowser) {
         setError(
@@ -5187,7 +5298,16 @@ function OfficialExamLivePage() {
               {requiresByodCheckIn ? (
                 <button
                   type="button"
-                  disabled={busy || isDisciplinaryLocked}
+                  disabled={
+                    busy ||
+                    isDisciplinaryLocked ||
+                    (requireCheckInPhoto && !hasExamStarted && !hasCheckInPhoto)
+                  }
+                  title={
+                    requireCheckInPhoto && !hasExamStarted && !hasCheckInPhoto
+                      ? 'Bắt buộc chụp ảnh xác thực khuôn mặt trước khi xác nhận nhận máy.'
+                      : undefined
+                  }
                   onClick={() => void handleCheckIn()}
                   className="inline-flex h-10 items-center gap-2 rounded-xl bg-[#1C4D8D] px-4 text-sm font-bold text-white transition duration-200 hover:-translate-y-0.5 hover:bg-[#0F2854] hover:shadow-[0_12px_22px_rgba(15,40,84,0.28)] disabled:opacity-50 motion-reduce:transform-none"
                 >
@@ -5254,7 +5374,19 @@ function OfficialExamLivePage() {
                   )}
                   <button
                     type="button"
-                    disabled={busy || isDisciplinaryLocked || (hasAnyOralQuestion && isWebmUnsupportedBrowser)}
+                    disabled={
+                      busy ||
+                      isDisciplinaryLocked ||
+                      !canProceedCheckInPhoto ||
+                      (hasAnyOralQuestion && isWebmUnsupportedBrowser)
+                    }
+                    title={
+                      !canProceedCheckInPhoto
+                        ? requireCheckInPhoto
+                          ? 'Bắt buộc chụp ảnh xác thực khuôn mặt trước khi vào làm bài.'
+                          : 'Hoàn tất chụp ảnh xác thực khuôn mặt hoặc xác nhận thiếu camera trước khi vào làm bài.'
+                        : undefined
+                    }
                     onClick={() => void handleStartRecording()}
                     className="inline-flex h-10 items-center gap-2 rounded-xl bg-[#1C4D8D] px-4 text-sm font-bold text-white transition duration-200 hover:-translate-y-0.5 hover:bg-[#0F2854] hover:shadow-[0_12px_22px_rgba(15,40,84,0.28)] disabled:opacity-50 motion-reduce:transform-none"
                   >
@@ -5349,6 +5481,28 @@ function OfficialExamLivePage() {
                         ? `Đạt chuẩn (${micPeakDb}dB ≥ 60dB)`
                         : `Chưa kiểm tra hoặc chưa đạt 60dB (cực đại: ${micPeakDb}dB)`}
                     </div>
+                  )}
+                {!isDisciplinaryLocked &&
+                  !examTerminatedByServer &&
+                  !duplicateTabDetected &&
+                  (!requiresByodCheckIn || !hasExamStarted) && (
+                    <CheckInPhotoPreCheckCard
+                      key={`checkin-photo-${ticket.id}`}
+                      ticketId={ticket.id}
+                      hasCheckInPhoto={hasCheckInPhoto}
+                      capturedAtUtc={ticket.checkInPhotoCapturedAtUtc}
+                      requireCheckInPhoto={requireCheckInPhoto}
+                      autoStartCamera={Boolean(
+                        (isInProgress && !requiresByodCheckIn) ||
+                          (requireCheckInPhoto && !hasExamStarted && !hasCheckInPhoto),
+                      )}
+                      disabled={busy || isDisciplinaryLocked}
+                      fallbackConfirmed={cameraUnavailableConfirmed}
+                      headers={bridge.getKioskHeaders(ticket.id)}
+                      onPhotoUploaded={handleCheckInPhotoUploaded}
+                      onConfirmCameraUnavailable={handleConfirmCameraUnavailable}
+                      onOpenSavedPhoto={() => setCheckInPhotoDialogOpen(true)}
+                    />
                   )}
               </div>
             )
@@ -5972,7 +6126,7 @@ function OfficialExamLivePage() {
                               </p>
                             )}
                             <h3 className="mt-1 select-none text-sm font-bold leading-relaxed text-[#0F2854]">
-                              {question.content}
+                              {renderTtsFormattedPrompt(question.content)}
                             </h3>
                             {getExamQuestionImageUrl(question.imageUrl) && (
                               <img
@@ -6391,6 +6545,25 @@ function OfficialExamLivePage() {
           onCancel={() => !busy && setConfirmSubmitOpen(false)}
         />
       )}
+
+      <TicketCheckInPhotoDialog
+        open={checkInPhotoDialogOpen}
+        target={
+          checkInPhotoDialogOpen && ticket
+            ? {
+                ticketId: ticket.id,
+                studentCode: user?.studentCode ?? null,
+                fullName: studentName,
+                seatNumber: ticket.seatNumber,
+                capturedAtUtc: ticket.checkInPhotoCapturedAtUtc ?? null,
+              }
+            : null
+        }
+        onClose={() => setCheckInPhotoDialogOpen(false)}
+        fetchPhotoUrl={(id, signal) =>
+          kioskExamService.getCheckInPhotoUrl(id, bridge.getKioskHeaders(id), signal)
+        }
+      />
 
       <p className="flex items-start gap-2 text-xs leading-relaxed text-[#1E3A5F]">
         <ShieldAlert className="mt-0.5 size-4 shrink-0 text-[#1C4D8D]" />

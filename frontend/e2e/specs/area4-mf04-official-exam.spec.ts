@@ -458,6 +458,9 @@ test.describe('Area 4 — MF-04 Official Exam End-to-End Flows', () => {
           lockThreshold: 4,
           remainingStrikes: 4,
           serverNowUtc: '2026-11-20T08:05:00.000Z',
+          hasCheckInPhoto: true,
+          checkInPhotoCapturedAtUtc: '2026-11-20T08:00:30.000Z',
+          requireCheckInPhoto: false,
           followUps: [],
           questions: checkedIn
             ? [
@@ -496,6 +499,9 @@ test.describe('Area 4 — MF-04 Official Exam End-to-End Flows', () => {
           deviceId: checkedIn ? 'WEB-KIOSK-E2E-DEVICE-0001' : null,
           deviceLockedAt: checkedIn ? '2026-11-20T08:01:00.000Z' : null,
           deviceUnlockCount: 0,
+          hasCheckInPhoto: true,
+          checkInPhotoCapturedAtUtc: '2026-11-20T08:00:30.000Z',
+          requireCheckInPhoto: false,
           followUps: [],
         }),
       })
@@ -521,6 +527,9 @@ test.describe('Area 4 — MF-04 Official Exam End-to-End Flows', () => {
           deviceLockedAt: '2026-11-20T08:01:00.000Z',
           deviceUnlockCount: 0,
           activeSessionToken: 'kiosk-session-token-e2e-1',
+          hasCheckInPhoto: true,
+          checkInPhotoCapturedAtUtc: '2026-11-20T08:00:30.000Z',
+          requireCheckInPhoto: false,
         }),
       })
     })
@@ -662,6 +671,9 @@ test.describe('Area 4 — MF-04 Official Exam End-to-End Flows', () => {
       lockThreshold: 4,
       remainingStrikes: 4,
       serverNowUtc: '2026-11-20T08:05:00.000Z',
+      hasCheckInPhoto: true,
+      checkInPhotoCapturedAtUtc: '2026-11-20T08:00:30.000Z',
+      requireCheckInPhoto: false,
       followUps: [],
       questions: [
         {
@@ -690,6 +702,9 @@ test.describe('Area 4 — MF-04 Official Exam End-to-End Flows', () => {
       deviceId: 'WEB-KIOSK-E2E-DEVICE-0001',
       deviceLockedAt: '2026-11-20T08:01:00.000Z',
       deviceUnlockCount: 0,
+      hasCheckInPhoto: true,
+      checkInPhotoCapturedAtUtc: '2026-11-20T08:00:30.000Z',
+      requireCheckInPhoto: false,
       followUps: [
         {
           submissionId: mainSubmissionId,

@@ -296,7 +296,6 @@ export function InClassShiftResultsPage() {
     if (!shiftId) {
       const missingMsg = 'Thiếu mã ca thi. Hãy mở lại từ danh sách ca.'
       setLoadError(missingMsg)
-      toast.error(missingMsg)
       setLoading(false)
       return
     }
@@ -323,7 +322,6 @@ export function InClassShiftResultsPage() {
       if (showLoading) {
         const message = getErrorMessage(err)
         setLoadError(message)
-        toast.error(message)
       }
     } finally {
       if (showLoading) setLoading(false)

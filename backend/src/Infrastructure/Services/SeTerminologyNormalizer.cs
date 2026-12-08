@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using System.Text.RegularExpressions;
 using OralExamination.Application.Common.Models;
 
@@ -264,6 +265,28 @@ public static class SeTerminologyNormalizer
         @"\s+",
         RegexOptions.Compiled,
         TimeSpan.FromMilliseconds(500));
+    private static readonly CultureInfo VietnameseCulture = CultureInfo.GetCultureInfo("vi-VN");
+    private const string ShortPausePlaceholder = "\uE001SHORTPAUSE\uE001";
+    private static readonly Regex ExpressiveBoldRegex = new(
+        @"(?<!\*)\*\*([^\s*](?:[^*]{0,200}?[^\s*])?)\*\*(?!\*)",
+        RegexOptions.Compiled,
+        TimeSpan.FromMilliseconds(200));
+    private static readonly Regex ExpressivePauseTagRegex = new(
+        @"<\s*short\s+pause\s*>",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled | RegexOptions.CultureInvariant,
+        TimeSpan.FromMilliseconds(200));
+    private static readonly Regex ExpressiveDoublePipeRegex = new(
+        @"\|\|",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant,
+        TimeSpan.FromMilliseconds(200));
+    private static readonly Regex HtmlXmlTagRegex = new(
+        @"</?[a-zA-Z][^>]{0,120}>",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant,
+        TimeSpan.FromMilliseconds(200));
+    private static readonly Regex ConsecutiveShortPauseRegex = new(
+        @"(?:<short pause>\s*){2,}",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled | RegexOptions.CultureInvariant,
+        TimeSpan.FromMilliseconds(200));
     private static readonly Regex MarkdownSymbolsRegex = new(
         @"[*_`#~]+",
         RegexOptions.Compiled,
@@ -576,9 +599,39 @@ public static class SeTerminologyNormalizer
     }
 
     /// <summary>
+    /// Kiểm tra xem văn bản có chứa đánh dấu nhấn giọng hoặc ngắt nghỉ biểu cảm (`**từ khóa**`, `||`, `&lt;short pause&gt;`).
+    /// </summary>
+    public static bool ContainsExpressiveTtsMarkup(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return false;
+        }
+
+        try
+        {
+            return ExpressiveBoldRegex.IsMatch(text)
+                || ExpressivePauseTagRegex.IsMatch(text)
+                || ExpressiveDoublePipeRegex.IsMatch(text);
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
     /// Làm sạch ký hiệu Markdown và chuyển đổi các ký hiệu kỹ thuật sang dạng phát âm tự nhiên cho bộ đọc TTS.
     /// </summary>
-    public static string PrepareTextForTts(string? text)
+    public static string PrepareTextForTts(string? text) =>
+        PrepareTextForTts(text, preserveEmphasisForGemini: false);
+
+    /// <summary>
+    /// Tiền xử lý văn bản cho TTS; khi <paramref name="preserveEmphasisForGemini"/> = true sẽ chuyển `**từ khóa**`
+    /// sang chữ HOA nhấn mạnh và `||` sang `&lt;short pause&gt;` cho Gemini 3.8 TTS, đồng thời lọc bỏ thẻ HTML/XML khác.
+    /// Khi false sẽ loại bỏ hoàn toàn `||`, `&lt;short pause&gt;` và ký hiệu Markdown để fallback (Edge/Google) không đọc thành chữ.
+    /// </summary>
+    public static string PrepareTextForTts(string? text, bool preserveEmphasisForGemini)
     {
         if (string.IsNullOrWhiteSpace(text))
         {
@@ -586,6 +639,39 @@ public static class SeTerminologyNormalizer
         }
 
         var cleaned = text.Trim();
+
+        if (preserveEmphasisForGemini)
+        {
+            // 1. Bảo toàn <short pause> và chuyển || sang placeholder trước khi lọc thẻ HTML/XML và Markdown
+            cleaned = ExpressivePauseTagRegex.Replace(cleaned, $" {ShortPausePlaceholder} ");
+            cleaned = ExpressiveDoublePipeRegex.Replace(cleaned, $" {ShortPausePlaceholder} ");
+
+            // 2. Chuyển **từ khóa** sang CHỮ HOA nhấn trọng âm (hỗ trợ đầy đủ dấu tiếng Việt)
+            try
+            {
+                cleaned = ExpressiveBoldRegex.Replace(
+                    cleaned,
+                    match => match.Groups[1].Value.ToUpper(VietnameseCulture));
+            }
+            catch (RegexMatchTimeoutException)
+            {
+                // Bỏ qua bước nhấn mạnh nếu chuỗi vượt giới hạn timeout regex
+            }
+        }
+        else
+        {
+            // Fallback (Edge Neural / Google Translate / SAPI): xóa sạch <short pause>, || và bóc **keyword** gọn không tạo khoảng trắng thừa trước dấu câu
+            cleaned = ExpressivePauseTagRegex.Replace(cleaned, " ");
+            cleaned = ExpressiveDoublePipeRegex.Replace(cleaned, " ");
+            try
+            {
+                cleaned = ExpressiveBoldRegex.Replace(cleaned, "$1");
+            }
+            catch (RegexMatchTimeoutException)
+            {
+                // Bỏ qua nếu chuỗi vượt giới hạn timeout regex; MarkdownSymbolsRegex phía dưới vẫn dọn sạch ký tự '*'
+            }
+        }
 
         // Chuyển đổi C# và .NET trước khi xóa ký hiệu '#' của Markdown
         cleaned = Regex.Replace(cleaned, @"(?i)(?<![\p{L}\p{N}_#])C#(?!#)", " C sharp ");
@@ -595,12 +681,12 @@ public static class SeTerminologyNormalizer
         var hasVietnameseDiacritics = ContainsVietnameseDiacritics(cleaned);
         cleaned = (hasVietnameseDiacritics
             ? Regex.Replace(Regex.Replace(cleaned, @"(?<![<=-])>=(?![>=-])", " lớn hơn hoặc bằng "), @"(?<![<=-])<=(?![>=-])", " nhỏ hơn hoặc bằng ")
-
             : Regex.Replace(Regex.Replace(cleaned, @"(?<![<=-])>=(?![>=-])", " greater than or equal to "), @"(?<![<=-])<=(?![>=-])", " less than or equal to "))
+            .Replace("10.0đ", "10 điểm", StringComparison.OrdinalIgnoreCase)
+            .Replace("10đ", "10 điểm", StringComparison.OrdinalIgnoreCase);
 
-                         // Đã xử lý '<=' theo ngôn ngữ ở trên
-                         .Replace("10.0đ", "10 điểm", StringComparison.OrdinalIgnoreCase)
-                         .Replace("10đ", "10 điểm", StringComparison.OrdinalIgnoreCase);
+        // Loại bỏ mọi thẻ HTML/XML/SSML (như <b>, <script>) ở cả hai nhánh sau khi đã chuyển >= / <= và bảo toàn <short pause> qua placeholder
+        cleaned = HtmlXmlTagRegex.Replace(cleaned, " ");
 
         // Loại bỏ các ký hiệu định dạng Markdown (**, *, `, #, ~)
         cleaned = MarkdownSymbolsRegex.Replace(cleaned, " ");
@@ -609,6 +695,14 @@ public static class SeTerminologyNormalizer
         cleaned = RequirementMarkerRegex.Replace(cleaned, " ");
 
         cleaned = MultiWhitespaceRegex.Replace(cleaned, " ").Trim();
+
+        if (preserveEmphasisForGemini)
+        {
+            cleaned = cleaned.Replace(ShortPausePlaceholder, "<short pause>", StringComparison.Ordinal);
+            cleaned = ConsecutiveShortPauseRegex.Replace(cleaned, "<short pause> ");
+            cleaned = MultiWhitespaceRegex.Replace(cleaned, " ").Trim();
+        }
+
         return cleaned;
     }
 

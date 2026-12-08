@@ -16,6 +16,7 @@ using OralExamination.Application.Features.OfficialExams.Commands.KioskHeartbeat
 using OralExamination.Application.Features.OfficialExams.Commands.KioskEmergencyExit;
 using OralExamination.Application.Features.OfficialExams.Commands.RefreshTicketMediaUrls;
 using OralExamination.Application.Features.OfficialExams.Commands.SaveWritingDraft;
+using OralExamination.Application.Features.OfficialExams.Commands.UploadTicketCheckInPhoto;
 using OralExamination.Application.Features.OfficialExams.Common;
 using OralExamination.Application.Features.OfficialExams.DTOs;
 using OralExamination.Domain.Enums;
@@ -34,6 +35,11 @@ public sealed class KioskHeartbeatRequest
 public sealed class ConsumeKioskEmergencyExitChallengeRequest
 {
     public string? Challenge { get; set; }
+}
+
+public sealed class UploadTicketCheckInPhotoFormRequest
+{
+    public IFormFile? Photo { get; set; }
 }
 
 /// <summary>
@@ -298,6 +304,70 @@ public sealed class OfficialExamKioskController(ISender sender) : ControllerBase
         return result.IsSuccess ? Ok(result.Value) : KioskProblem(result.Error);
     }
 
+    /// <summary>
+    /// Thí sinh tải ảnh xác thực khuôn mặt trước khi vào thi (3NF + R2 Private, Presigned GET 5 phút).
+    /// </summary>
+    [HttpPost("tickets/{ticketId:guid}/check-in-photo")]
+    [RequestSizeLimit(2 * 1024 * 1024)]
+    [Consumes("multipart/form-data")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    [ProducesResponseType(typeof(UploadTicketCheckInPhotoResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status413PayloadTooLarge)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status415UnsupportedMediaType)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status503ServiceUnavailable)]
+    public async Task<IActionResult> UploadCheckInPhoto(
+        Guid ticketId,
+        [FromForm] UploadTicketCheckInPhotoFormRequest? form = null,
+        CancellationToken cancellationToken = default)
+    {
+        var actorId = GetActorId();
+        if (actorId is null)
+        {
+            return Unauthorized();
+        }
+
+        if (form?.Photo is null && HttpContext is not null && Request is not null
+            && !string.IsNullOrWhiteSpace(Request.ContentType) && !Request.HasFormContentType)
+        {
+            return KioskProblem("UNSUPPORTED_MEDIA_TYPE: UNSUPPORTED_IMAGE_MEDIA_TYPE — Yêu cầu định dạng multipart/form-data khi tải lên ảnh xác thực điểm danh.");
+        }
+
+        IFormFile? targetFile = form?.Photo;
+        if (targetFile is null && HttpContext is not null && Request is not null && Request.HasFormContentType && Request.Form.Files.Count > 0)
+        {
+            targetFile = Request.Form.Files[0];
+        }
+
+        if (targetFile is null || targetFile.Length == 0)
+        {
+            return KioskProblem("BAD_REQUEST: CHECK_IN_PHOTO_REQUIRED — Không tìm thấy tệp ảnh xác thực hoặc tệp rỗng.");
+        }
+
+        if (targetFile.Length > UploadTicketCheckInPhotoCommandHandler.MaxPhotoBytes)
+        {
+            return KioskProblem("PAYLOAD_TOO_LARGE: PAYLOAD_TOO_LARGE — Ảnh xác thực vượt quá dung lượng tối đa 1 MB.");
+        }
+
+        await using var stream = targetFile.OpenReadStream();
+        var result = await sender.Send(
+            new UploadTicketCheckInPhotoCommand(
+                actorId.Value,
+                ticketId,
+                stream,
+                targetFile.Length,
+                ResolveHeader(OfficialExamDeviceGuard.DeviceIdHeaderName),
+                ResolveHeader(OfficialExamDeviceGuard.SessionTokenHeaderName),
+                ResolveHeader(OfficialExamDeviceGuard.KioskVersionHeaderName)),
+            cancellationToken);
+
+        return result.IsSuccess ? Ok(result.Value) : KioskProblem(result.Error);
+    }
+
     private string? ResolveRemoteIpAddress()
     {
         return HttpContext?.Connection?.RemoteIpAddress?.ToString();
@@ -367,6 +437,12 @@ public sealed class OfficialExamKioskController(ISender sender) : ControllerBase
                 (StatusCodes.Status409Conflict, error),
             _ when error.StartsWith("UNPROCESSABLE:", StringComparison.OrdinalIgnoreCase) =>
                 (StatusCodes.Status422UnprocessableEntity, error["UNPROCESSABLE:".Length..].Trim()),
+            _ when error.StartsWith("PAYLOAD_TOO_LARGE:", StringComparison.OrdinalIgnoreCase) =>
+                (StatusCodes.Status413PayloadTooLarge, error["PAYLOAD_TOO_LARGE:".Length..].Trim()),
+            _ when error.StartsWith("UNSUPPORTED_MEDIA_TYPE:", StringComparison.OrdinalIgnoreCase) =>
+                (StatusCodes.Status415UnsupportedMediaType, error["UNSUPPORTED_MEDIA_TYPE:".Length..].Trim()),
+            _ when error.StartsWith("STORAGE_UNAVAILABLE:", StringComparison.OrdinalIgnoreCase) =>
+                (StatusCodes.Status503ServiceUnavailable, error["STORAGE_UNAVAILABLE:".Length..].Trim()),
             OfficialExamErrors.SlotAudioNotConfigured
                 or OfficialExamErrors.WritingNotAllowedForSlot
                 or OfficialExamErrors.QuestionItemRequired
@@ -394,7 +470,10 @@ public sealed class OfficialExamKioskController(ISender sender) : ControllerBase
                 StatusCodes.Status403Forbidden => "Không được phép.",
                 StatusCodes.Status404NotFound => "Không tìm thấy.",
                 StatusCodes.Status409Conflict => "Xung đột trạng thái phiên thi Kiosk.",
+                StatusCodes.Status413PayloadTooLarge => "Tệp vượt quá dung lượng cho phép.",
+                StatusCodes.Status415UnsupportedMediaType => "Định dạng tệp không được hỗ trợ.",
                 StatusCodes.Status422UnprocessableEntity => "Không thể xử lý yêu cầu nghiệp vụ Kiosk.",
+                StatusCodes.Status503ServiceUnavailable => "Dịch vụ lưu trữ tạm thời không khả dụng.",
                 _ => "Dữ liệu đầu vào không hợp lệ."
             },
             Detail = string.IsNullOrWhiteSpace(cleanDetail) ? error : cleanDetail,

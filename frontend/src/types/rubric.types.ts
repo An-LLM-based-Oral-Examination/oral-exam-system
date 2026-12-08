@@ -277,6 +277,7 @@ export interface ReviewQuestionDecisionRequest {
 
 export interface BatchApproveQuestionsResult {
   approvedCount: number
+  questionIds?: string[]
 }
 
 export interface ApprovedQuestionItemRequest {
