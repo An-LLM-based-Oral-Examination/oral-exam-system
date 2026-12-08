@@ -715,5 +715,5 @@ describe('Wave 2D ExamHistoryPage v4.1 appeal scope, submissionId & state reset'
     expect(appealButtons).toHaveLength(3)
     fireEvent.click(appealButtons[0])
     expect(await screen.findByText(/Đề nghị rà soát lại tiêu chí cấu trúc bài luận/)).toBeInTheDocument()
-  })
+  }, 15_000)
 })

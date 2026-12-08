@@ -133,6 +133,14 @@ describe('ExaminationOfficerExamManagementPage', () => {
     await waitFor(() => expect(screen.getByRole('dialog', { name: 'Tạo ca thi' })).toBeInTheDocument())
   }
 
+  const selectCourse = async () => {
+    const dialog = within(screen.getByRole('dialog', { name: 'Tạo ca thi' }))
+    const courseSelect = dialog.getByLabelText(/Môn thi trong học kỳ/)
+    await waitFor(() => expect(courseSelect).toBeEnabled())
+    fireEvent.change(courseSelect, { target: { value: 'course-1' } })
+    expect(courseSelect).toHaveValue('course-1')
+  }
+
   const goToStep2 = () => {
     fireEvent.click(
       within(screen.getByRole('dialog', { name: 'Tạo ca thi' })).getByRole('button', {
@@ -264,10 +272,7 @@ describe('ExaminationOfficerExamManagementPage', () => {
     )
 
     await openCreateDialog()
-    await waitFor(() => expect(screen.getByLabelText(/Môn thi trong học kỳ/)).toBeEnabled())
-    fireEvent.change(screen.getByLabelText(/Môn thi trong học kỳ/), {
-      target: { value: 'course-1' },
-    })
+    await selectCourse()
 
     await waitFor(() => expect(getCourseLecturers).toHaveBeenCalledWith('course-1'))
     goToStep2()
@@ -329,10 +334,7 @@ describe('ExaminationOfficerExamManagementPage', () => {
 
     await waitFor(() => expect(screen.getByRole('button', { name: 'Tạo ca thi' })).toBeInTheDocument())
     await openCreateDialog()
-    await waitFor(() => expect(screen.getByLabelText(/Môn thi trong học kỳ/)).toBeEnabled())
-    fireEvent.change(screen.getByLabelText(/Môn thi trong học kỳ/), {
-      target: { value: 'course-1' },
-    })
+    await selectCourse()
 
     await waitFor(() =>
       expect(getShiftStaffCandidates).toHaveBeenCalledWith({
@@ -578,10 +580,7 @@ describe('ExaminationOfficerExamManagementPage', () => {
     )
 
     await openCreateDialog()
-    await waitFor(() => expect(screen.getByLabelText(/Môn thi trong học kỳ/)).toBeEnabled())
-    fireEvent.change(screen.getByLabelText(/Môn thi trong học kỳ/), {
-      target: { value: 'course-1' },
-    })
+    await selectCourse()
     goToStep2()
     await waitFor(() =>
       expect(screen.getAllByRole('option', { name: /Nguyễn Giám thị/ })).not.toHaveLength(0),
@@ -655,10 +654,7 @@ describe('ExaminationOfficerExamManagementPage', () => {
     )
 
     await openCreateDialog()
-    await waitFor(() => expect(screen.getByLabelText(/Môn thi trong học kỳ/)).toBeEnabled())
-    fireEvent.change(screen.getByLabelText(/Môn thi trong học kỳ/), {
-      target: { value: 'course-1' },
-    })
+    await selectCourse()
     goToStep2()
     await waitFor(() =>
       expect(screen.getAllByRole('option', { name: /Nguyễn Giám thị/ })).not.toHaveLength(0),
@@ -763,10 +759,7 @@ describe('ExaminationOfficerExamManagementPage', () => {
     )
 
     await openCreateDialog()
-    await waitFor(() => expect(screen.getByLabelText(/Môn thi trong học kỳ/)).toBeEnabled())
-    fireEvent.change(screen.getByLabelText(/Môn thi trong học kỳ/), {
-      target: { value: 'course-1' },
-    })
+    await selectCourse()
 
     const excelFile = new File(['student_code\nSE190001'], 'candidates.xlsx', {
       type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
@@ -853,10 +846,7 @@ describe('ExaminationOfficerExamManagementPage', () => {
     expect(screen.queryByRole('button', { name: /Khởi tạo đợt thi/i })).not.toBeInTheDocument()
 
     await openCreateDialog()
-    await waitFor(() => expect(screen.getByLabelText(/Môn thi trong học kỳ/)).toBeEnabled())
-    fireEvent.change(screen.getByLabelText(/Môn thi trong học kỳ/), {
-      target: { value: 'course-1' },
-    })
+    await selectCourse()
 
     const excelFile = new File(['student_code\nSE190001'], 'candidates.xlsx', {
       type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
@@ -1077,10 +1067,7 @@ describe('ExaminationOfficerExamManagementPage', () => {
     )
 
     await openCreateDialog()
-    await waitFor(() => expect(screen.getByLabelText(/Môn thi trong học kỳ/)).toBeEnabled())
-    fireEvent.change(screen.getByLabelText(/Môn thi trong học kỳ/), {
-      target: { value: 'course-1' },
-    })
+    await selectCourse()
     goToStep2()
     await waitFor(() =>
       expect(screen.getAllByRole('option', { name: /Nguyễn Giám thị/ })).not.toHaveLength(0),
@@ -1142,10 +1129,7 @@ describe('ExaminationOfficerExamManagementPage', () => {
     )
 
     await openCreateDialog()
-    await waitFor(() => expect(screen.getByLabelText(/Môn thi trong học kỳ/)).toBeEnabled())
-    fireEvent.change(screen.getByLabelText(/Môn thi trong học kỳ/), {
-      target: { value: 'course-1' },
-    })
+    await selectCourse()
 
     goToStep2()
     await waitFor(() =>
@@ -1191,10 +1175,7 @@ describe('ExaminationOfficerExamManagementPage', () => {
     )
 
     await openCreateDialog()
-    await waitFor(() => expect(screen.getByLabelText(/Môn thi trong học kỳ/)).toBeEnabled())
-    fireEvent.change(screen.getByLabelText(/Môn thi trong học kỳ/), {
-      target: { value: 'course-1' },
-    })
+    await selectCourse()
 
     const excelFile = new File(['student_code\nSE190001'], 'slow-candidates.xlsx', {
       type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
