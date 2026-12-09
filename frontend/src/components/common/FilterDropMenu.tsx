@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Check, ChevronDown } from 'lucide-react'
 import { scheduleUi } from '@/lib/scheduleUi'
@@ -61,6 +61,7 @@ export function FilterDropMenu({
   const rootRef = useRef<HTMLDivElement>(null)
   const buttonRef = useRef<HTMLButtonElement>(null)
   const panelRef = useRef<HTMLUListElement>(null)
+  const valueId = useId()
   const isEmpty = options.length === 0
   const unavailable = disabled || isEmpty
   const multiple = typeof value !== 'string'
@@ -127,6 +128,11 @@ export function FilterDropMenu({
       setOpen(false)
     }
     const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Tab') {
+        if (panelRef.current?.contains(document.activeElement)) buttonRef.current?.focus()
+        setOpen(false)
+        return
+      }
       if (event.key === 'Escape') {
         event.preventDefault()
         event.stopPropagation()
@@ -172,6 +178,7 @@ export function FilterDropMenu({
         ref={buttonRef}
         type="button"
         aria-label={label}
+        aria-describedby={selected ? valueId : undefined}
         aria-expanded={open}
         aria-haspopup="listbox"
         aria-disabled={unavailable || undefined}
@@ -200,7 +207,7 @@ export function FilterDropMenu({
           buttonClassName,
         )}
       >
-        <span className="min-w-0 flex-1 truncate">{triggerLabel}</span>
+        <span id={valueId} className="min-w-0 flex-1 truncate">{triggerLabel}</span>
         <ChevronDown
           className={cn(
             'pointer-events-none absolute size-4 text-[#1C4D8D] transition-transform duration-200 ease-out motion-reduce:transition-none',
@@ -241,7 +248,10 @@ export function FilterDropMenu({
                     onClick={() => {
                       if (isOptionDisabled) return
                       onChange(option.value)
-                      if (!multiple) setOpen(false)
+                      if (!multiple) {
+                        setOpen(false)
+                        buttonRef.current?.focus()
+                      }
                     }}
                     className={cn(
                       'flex min-h-11 w-full items-center gap-3 rounded-xl px-3 py-2 text-left text-sm transition-colors duration-150 focus-visible:bg-[#EDF6FE] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#1C4D8D]/45 motion-reduce:transition-none',

@@ -34,6 +34,8 @@ interface SpeechRecognitionLike {
   continuous: boolean
   interimResults: boolean
   onstart: (() => void) | null
+  onspeechstart: (() => void) | null
+  onspeechend: (() => void) | null
   onresult: ((event: SpeechRecognitionEventLike) => void) | null
   onerror: ((event: SpeechRecognitionErrorEventLike) => void) | null
   onend: (() => void) | null
@@ -80,6 +82,7 @@ export function formatSpeechRecognitionError(code?: string | null): string {
  */
 export function useSpeechRecognition() {
   const [isListening, setIsListening] = useState(false)
+  const [isSpeechDetected, setIsSpeechDetected] = useState(false)
   const [transcript, setTranscript] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [micIssue, setMicIssue] = useState<MicrophoneIssueKind | null>(null)
@@ -122,6 +125,8 @@ export function useSpeechRecognition() {
   const detachAndStop = useCallback((recognition: SpeechRecognitionLike | null) => {
     if (!recognition) return
     recognition.onstart = null
+    recognition.onspeechstart = null
+    recognition.onspeechend = null
     recognition.onresult = null
     recognition.onerror = null
     recognition.onend = null
@@ -173,6 +178,14 @@ export function useSpeechRecognition() {
         }
 
         recognitionRef.current = currentRecognition
+        setIsSpeechDetected(false)
+
+        currentRecognition.onspeechstart = () => {
+          if (recognitionRef.current === currentRecognition) setIsSpeechDetected(true)
+        }
+        currentRecognition.onspeechend = () => {
+          if (recognitionRef.current === currentRecognition) setIsSpeechDetected(false)
+        }
 
         currentRecognition.onstart = () => {
           if (recognitionRef.current !== currentRecognition) return
@@ -251,6 +264,8 @@ export function useSpeechRecognition() {
       } catch (err: unknown) {
         if (recognition) {
           recognition.onstart = null
+          recognition.onspeechstart = null
+          recognition.onspeechend = null
           recognition.onresult = null
           recognition.onerror = null
           recognition.onend = null
@@ -344,6 +359,7 @@ export function useSpeechRecognition() {
   return {
     isSupported,
     isListening,
+    isSpeechDetected: isListening && isSpeechDetected,
     transcript,
     error,
     micIssue,

@@ -56,7 +56,8 @@ public record StartMockExamResponse(
     int TranscriptBufferSeconds = 60,
     int MaxFollowUps = 0,
     DateTime ServerNowUtc = default,
-    int RemainingSeconds = 0
+    int RemainingSeconds = 0,
+    bool EnglishStt = false
 );
 
 /// <summary>
@@ -107,5 +108,6 @@ public record ResumeMockExamResponse(
     int TranscriptBufferSeconds = 60,
     int MaxFollowUps = 0,
     DateTime ServerNowUtc = default,
-    int RemainingSeconds = 0
+    int RemainingSeconds = 0,
+    bool EnglishStt = false
 );

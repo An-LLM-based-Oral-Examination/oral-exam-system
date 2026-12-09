@@ -762,7 +762,7 @@ export function ExaminationOfficerShiftMonitorPage() {
                     </span>
                     {liveViolations > 0 ? (
                       <span className="rounded-full bg-[#B8344B] px-1.5 py-0.5 font-mono text-[10px] leading-none font-semibold text-white">
-                        VP:{liveViolations}
+                        VP: {liveViolations}
                       </span>
                     ) : (
                       <span className={cn('size-2 rounded-full', dotClass)} aria-hidden="true" />

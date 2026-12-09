@@ -36,6 +36,7 @@ export interface StartMockExamRequest {
 }
 
 export interface StartMockExamResponse {
+  englishStt?: boolean
   sessionId: string
   courseId: string
   courseCode: string

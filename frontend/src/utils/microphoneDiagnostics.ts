@@ -1,3 +1,16 @@
+export function readMicrophoneLevel(samples: Uint8Array) {
+  let squareSum = 0
+  for (const sample of samples) {
+    const normalized = (sample - 128) / 128
+    squareSum += normalized * normalized
+  }
+  return Math.sqrt(squareSum / samples.length)
+}
+
+export function normalizeMicrophoneLevel(rms: number) {
+  return Math.min(1, rms / 0.08)
+}
+
 export type BrowserFamily = 'chrome' | 'coccoc' | 'edge' | 'firefox' | 'safari' | 'other'
 
 export type MicrophoneIssueKind =

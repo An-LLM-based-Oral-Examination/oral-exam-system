@@ -4,7 +4,7 @@ import { EmptyState } from '@/components/common/EmptyState'
 import { FilterDropMenu, type FilterDropMenuOption } from '@/components/common/FilterDropMenu'
 import { ListPagination } from '@/components/common/ListPagination'
 import { LoadingState } from '@/components/common/LoadingState'
-import { FormDialog, DialogFooter } from '@/design/overlays'
+import { FormDialog } from '@/design/overlays'
 import { ds } from '@/design/system'
 import { useUrlQueryState } from '@/hooks/useUrlQueryState'
 import { extractProblemDetails, type NormalizedProblem } from '@/lib/problemDetails'
@@ -587,17 +587,6 @@ export function AdminAuditLogsPage() {
             : 'Chi tiết thay đổi'
         }
         size="lg"
-        footer={
-          <DialogFooter variant="calm">
-            <button
-              type="button"
-              onClick={() => setSelectedLog(null)}
-              className={adminUi.btnSecondary}
-            >
-              Đóng
-            </button>
-          </DialogFooter>
-        }
       >
         {selectedLog && activeDiff ? (
           <div className="space-y-3">

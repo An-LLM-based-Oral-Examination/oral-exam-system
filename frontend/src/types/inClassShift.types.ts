@@ -52,6 +52,7 @@ export interface LecturerClassOption {
 }
 
 export interface InClassShift {
+  englishStt?: boolean
   id: string
   classId: string
   className: string

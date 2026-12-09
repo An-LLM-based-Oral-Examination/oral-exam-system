@@ -486,6 +486,7 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
         var question = await context.ExamQuestions
             .AsNoTracking()
             .Include(q => q.Course)
+                .ThenInclude(c => c.AcademicProgram)
             .Include(q => q.Rubric)
                 .ThenInclude(r => r.Criteria)
             .FirstOrDefaultAsync(q => q.Id == submission.ExamQuestionId, cancellationToken);
@@ -529,7 +530,9 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
                         var stt = await speechToTextService.TranscribeDetailedAsync(
                             stream,
                             Path.GetFileName(audioKey),
-                            question?.Course?.Code,
+                            SpeechCourseLanguage.UsesEnglishStt(question?.Course?.AcademicProgram?.Code)
+                                ? SpeechCourseLanguage.EnglishHint
+                                : question?.Course?.Code,
                             cancellationToken);
                         transcript = (stt.Text ?? string.Empty).Trim();
                         sttTimestampsJson = stt.TimestampsJson;

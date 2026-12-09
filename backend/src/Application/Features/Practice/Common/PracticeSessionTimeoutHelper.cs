@@ -26,6 +26,24 @@ public static class PracticeSessionTimeoutHelper
             : 5;
     }
 
+    private static bool IsFinished(PracticeSession session) =>
+        string.Equals(session.Status, "completed", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(session.Status, "timed_out", StringComparison.OrdinalIgnoreCase);
+
+    public static decimal? ResolveSessionTotalScore(PracticeSession session, ICollection<PracticeAnswer> answers)
+    {
+        // Older per-question sessions may have stored a score that excluded blanks.
+        if (IsFinished(session) && string.Equals(session.PracticeMode, "per_question", StringComparison.OrdinalIgnoreCase))
+        {
+            // Legacy records without a question list or answers cannot be recalculated.
+            return session.SelectedQuestionIds.Count == 0 && answers.Count == 0
+                ? session.TotalScore
+                : ComputeSessionTotalScore(session, answers);
+        }
+
+        return session.TotalScore ?? ComputeSessionTotalScore(session, answers);
+    }
+
     public static decimal? ComputeSessionTotalScore(
         PracticeSession session,
         ICollection<PracticeAnswer>? answersOverride = null)
@@ -40,15 +58,10 @@ public static class PracticeSessionTimeoutHelper
             return null;
         }
 
-        var isFullSession = string.Equals(session.PracticeMode, "full_session", StringComparison.OrdinalIgnoreCase);
-        var isCompleted = string.Equals(session.Status, "completed", StringComparison.OrdinalIgnoreCase) ||
-                          string.Equals(session.Status, "timed_out", StringComparison.OrdinalIgnoreCase);
-        var distinctMainCount = answers
-            .Where(a => !a.IsFollowUp)
-            .Select(a => a.QuestionId)
+        var totalQuestions = session.SelectedQuestionIds
+            .Concat(answers.Where(a => !a.IsFollowUp).Select(a => a.QuestionId))
             .Distinct()
             .Count();
-        var totalQuestions = Math.Max(session.SelectedQuestionIds.Count, distinctMainCount);
 
         var mainScores = answers
             .Where(a => a.AiEvaluations != null && a.AiEvaluations.Any())
@@ -71,17 +84,12 @@ public static class PracticeSessionTimeoutHelper
             })
             .ToList();
 
-        if (isFullSession && isCompleted && totalQuestions > 0)
+        if (IsFinished(session) && totalQuestions > 0)
         {
-            if (mainScores.Count > 0)
-            {
-                return Math.Clamp(
-                    Math.Round(mainScores.Sum() / totalQuestions, 2, MidpointRounding.AwayFromZero),
-                    0.0m,
-                    10.0m);
-            }
-
-            return session.SelectedQuestionIds.Count > 0 ? 0.0m : null;
+            return Math.Clamp(
+                Math.Round(mainScores.Sum() / totalQuestions, 2, MidpointRounding.AwayFromZero),
+                0.0m,
+                10.0m);
         }
 
         var fallbackScores = mainScores.Count > 0

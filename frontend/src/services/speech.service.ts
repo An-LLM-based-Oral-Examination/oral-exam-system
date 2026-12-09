@@ -101,15 +101,9 @@ export function getTtsVoiceForCourse(
 }
 
 export function getSpeechRecognitionLangForCourse(
-  courseCode?: string | null,
-  courseName?: string | null,
-  promptText?: string | null,
+  englishStt?: boolean,
 ): string {
-  // Hỗ trợ nhận diện song ngữ Việt - Anh (Code-Switching) cho tất cả các môn học (kể cả ENT và SE)
-  void courseCode
-  void courseName
-  void promptText
-  return 'vi-VN'
+  return englishStt ? 'en-US' : 'vi-VN'
 }
 
 export interface SpeechTranscriptionResponse {

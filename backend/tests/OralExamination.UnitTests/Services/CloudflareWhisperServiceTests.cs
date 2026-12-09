@@ -308,7 +308,7 @@ public class CloudflareWhisperServiceTests
     }
 
     [Fact(DisplayName = "11. Môn Tiếng Anh ENTxxx gửi language = en và initial_prompt tiếng Anh sạch không lẫn thuật ngữ SE tiếng Việt")]
-    public async Task TranscribeDetailedAsync_WithEntCourseHint_UsesCleanEnglishPromptWithoutVietnameseSeJargon()
+    public async Task TranscribeDetailedAsync_WithEnglishLanguageHint_UsesCleanEnglishPrompt()
     {
         var audioBytes = Encoding.UTF8.GetBytes("english-speaking-audio");
         using var stream = new MemoryStream(audioBytes);
@@ -327,7 +327,7 @@ public class CloudflareWhisperServiceTests
         var result = await service.TranscribeDetailedAsync(
             stream,
             "ent.webm",
-            "ENT104 - English 1 - Describe your daily routine",
+            "lang:en",
             CancellationToken.None);
 
         result.Text.Should().Be("I usually wake up at six in the morning.");
@@ -335,13 +335,13 @@ public class CloudflareWhisperServiceTests
         using var document = System.Text.Json.JsonDocument.Parse(capturedBody!);
         document.RootElement.GetProperty("language").GetString().Should().Be("en");
         var prompt = document.RootElement.GetProperty("initial_prompt").GetString()!;
-        prompt.Should().Contain("ENT104");
+        prompt.Should().StartWith("English vocabulary:");
         prompt.Should().NotContain("Thuật ngữ Kỹ thuật phần mềm");
         prompt.Should().NotContain("Clean Architecture");
         prompt.Should().NotContain("Câu hỏi hiện tại");
     }
 
-    [Fact(DisplayName = "12. Môn ENTxxx không kéo bộ từ vựng SE sang Gemini Fallback STT và vẫn giữ prompt Tiếng Anh kể cả khi ENTxxx nằm trong mệnh đề có dấu hỏi")]
+    [Fact(DisplayName = "12. Gemini STT nhận lang:en và không chèn bộ từ vựng SE")]
     public async Task EntCourseHint_NeverInjectsSeVocabularyIntoGeminiFallback_OrStrippedWhisperPrompt()
     {
         SeTerminologyNormalizer.BuildCustomVocabularyList("ENT104").Should().BeEmpty();
@@ -356,7 +356,8 @@ public class CloudflareWhisperServiceTests
         var geminiConfig = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
             {
-                ["Gemini:ApiKey"] = "test-gemini-key"
+                ["Gemini:ApiKey"] = "test-gemini-key",
+                ["Gemini:SttApiUrl"] = "https://generativelanguage.googleapis.com/v1beta/interactions"
             })
             .Build();
 
@@ -375,19 +376,23 @@ public class CloudflareWhisperServiceTests
 
         var geminiStt = new GeminiSpeechToTextService(new HttpClient(geminiHandler), geminiConfig);
         using var audioStream = new MemoryStream(Encoding.UTF8.GetBytes("english-audio-bytes"));
-        var sttResult = await geminiStt.TranscribeDetailedAsync(audioStream, "ent104.webm", "ENT104", CancellationToken.None);
+        var sttResult = await geminiStt.TranscribeDetailedAsync(audioStream, "ent104.webm", "lang:en", CancellationToken.None);
 
         sttResult.Text.Should().Be("I enjoy jogging every morning.");
         capturedGeminiBody.Should().NotBeNull();
         capturedGeminiBody.Should().NotContain("Clean Architecture");
         capturedGeminiBody.Should().NotContain("OneWayLockInterceptor");
+        using var payload = System.Text.Json.JsonDocument.Parse(capturedGeminiBody!);
+        var languages = payload.RootElement.GetProperty("generation_config")
+            .GetProperty("transcription_config").GetProperty("language_codes");
+        languages.EnumerateArray().Select(language => language.GetString()).Should().Equal("en-US");
     }
 
-    [Theory(DisplayName = "13. Môn ENTxxx có tên tiếng Việt, dấu ngoặc hoặc dài > 80 ký tự vẫn nhận diện language = en và không bị nhồi prompt SE tiếng Việt")]
+    [Theory(DisplayName = "13. Mã và tên môn không tự chuyển Whisper sang tiếng Anh khi thiếu lang:en")]
     [InlineData("ENT104 - Tiếng Anh 1")]
     [InlineData("ENT104 - English 1 (Elementary & Listening)")]
     [InlineData("ENT201 - Academic English Communication and Practical Presentation Skills for Software Engineering Students")]
-    public async Task TranscribeDetailedAsync_WithUnicodeOrLongEntCourseHint_StillDetectsEnglishWithoutSePrompt(string courseHint)
+    public async Task TranscribeDetailedAsync_WithEntCourseHintWithoutLanguageMarker_KeepsDefaultLanguage(string courseHint)
     {
         var audioBytes = Encoding.UTF8.GetBytes("english-speaking-audio");
         using var stream = new MemoryStream(audioBytes);
@@ -408,10 +413,9 @@ public class CloudflareWhisperServiceTests
         result.Text.Should().Be("I practice speaking English every day.");
         capturedBody.Should().NotBeNull();
         using var document = System.Text.Json.JsonDocument.Parse(capturedBody!);
-        document.RootElement.GetProperty("language").GetString().Should().Be("en");
+        document.RootElement.GetProperty("language").GetString().Should().Be("vi");
         var prompt = document.RootElement.GetProperty("initial_prompt").GetString()!;
-        prompt.Should().NotContain("Thuật ngữ Kỹ thuật phần mềm");
-        prompt.Should().NotContain("Clean Architecture");
+        prompt.Should().Be(SeTerminologyNormalizer.DefaultSeWhisperPrompt);
     }
 }
 

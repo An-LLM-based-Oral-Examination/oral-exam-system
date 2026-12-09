@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { dismissToast, getToasts } from '@/components/common/toastStore'
 import { AuditEvidencePage } from '@/pages/lecturer/AuditEvidencePage'
 import { ExamAuthoringPage } from '@/pages/lecturer/ExamAuthoringPage'
 import { ExamAuthoringDetailPage } from '@/pages/lecturer/ExamAuthoringDetailPage'
@@ -390,6 +391,10 @@ function buildOfficialBlueprintV3(overrides: Partial<OfficialBlueprintDto> = {})
     ...overrides,
   }
 }
+
+afterEach(() => {
+  for (const { id } of getToasts()) dismissToast(id)
+})
 
 beforeEach(() => {
   vi.clearAllMocks()

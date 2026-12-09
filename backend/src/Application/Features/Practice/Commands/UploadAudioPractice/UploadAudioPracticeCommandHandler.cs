@@ -76,6 +76,25 @@ public sealed class UploadAudioPracticeCommandHandler : IRequestHandler<UploadAu
             SpeechTranscriptionResult? detailed = null;
 
             var sanitizedVocabularyHint = SpeechVocabularyHintSanitizer.Sanitize(request.VocabularyHint);
+            if (_context is not null && request.SessionId is { } sessionId && request.ActorUserId is { } studentId)
+            {
+                var programCode = await _context.PracticeSessions
+                    .AsNoTracking()
+                    .Where(session => session.Id == sessionId && session.StudentId == studentId)
+                    .Select(session => session.Course == null || session.Course.AcademicProgram == null
+                        ? null
+                        : session.Course.AcademicProgram.Code)
+                    .FirstOrDefaultAsync(cancellationToken);
+
+                if (SpeechCourseLanguage.UsesEnglishStt(programCode))
+                {
+                    sanitizedVocabularyHint = SpeechCourseLanguage.EnglishHint;
+                }
+                else if (SpeechCourseLanguage.IsEnglishHint(sanitizedVocabularyHint))
+                {
+                    sanitizedVocabularyHint = null;
+                }
+            }
 
             try
             {

@@ -371,7 +371,7 @@ export function LecturerDashboardPage() {
               description={`Chưa có môn trong kỳ ${semesterCode || 'hiện tại'}. Liên hệ Trưởng Bộ môn nếu thiếu phân công.`}
             />
           ) : (
-            <div className="space-y-4">
+            <div className="space-y-5">
             <ul className="grid grid-cols-1 gap-3 lg:grid-cols-3">
               {visibleCourses.map((course) => {
                 const courseClasses = classes.filter((item) => item.courseCode === course.courseCode)

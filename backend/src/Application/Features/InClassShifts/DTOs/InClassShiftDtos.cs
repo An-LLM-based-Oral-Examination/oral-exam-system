@@ -67,7 +67,8 @@ public sealed record InClassShiftDetailResponse(
     IReadOnlyList<Guid>? SelectedCloIds = null,
     IReadOnlyList<string>? SelectedCloCodes = null,
     string? CourseCode = null,
-    string? CourseName = null
+    string? CourseName = null,
+    bool EnglishStt = false
 );
 
 public sealed record InClassDifficultyCountsDto(

@@ -8,6 +8,7 @@ import {
   getTtsVoiceForCourse,
   isSpeechPlaybackCancellation,
   playNaturalSpeech,
+  transcribeSpeech,
 } from '@/services/speech.service'
 import {
   clearInClassExamDrafts,
@@ -523,8 +524,8 @@ describe('InClassExamSessionPage M3 UX hardening', () => {
     expect(
       await screen.findByText('Hãy cho một ví dụ áp dụng phân vùng tương đương cho tuổi từ 18–60?'),
     ).toBeInTheDocument()
-    const fuTextarea = screen.getByLabelText(/Nội dung câu trả lời phụ #1/i) as HTMLTextAreaElement
-    expect(fuTextarea.disabled).toBe(false)
+    expect(screen.queryByLabelText(/Nội dung câu trả lời phụ #1/i)).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Bắt đầu ghi âm' })).toBeEnabled()
   })
 
   it('reads question with courseName (not className), speed 0.96, warns via toast on TTS error, and stays silent on user cancellation', async () => {
@@ -583,6 +584,7 @@ describe('InClassExamSessionPage M3 UX hardening', () => {
   })
 
   it('renders readable 4-to-9-line transcript textarea synced with MF-02 sizing', async () => {
+    saveInClassExamDrafts('shift-m3-1', { drafts: { 'iq-1': 'Bản chép lời' }, questionIndex: 0 })
     renderInClassExam()
     await screen.findByText(/Phân vùng tương đương là gì/i)
 
@@ -614,6 +616,7 @@ describe('InClassExamSessionPage M3 UX hardening', () => {
   })
 
   it('prioritizes Câu tiếp / Gửi & Câu phụ as primary CTA and promotes Nộp bài only on last question or when all main questions are answered without pending follow-up', async () => {
+    saveInClassExamDrafts('shift-m3-1', { drafts: { 'iq-1': 'Bản chép lời' }, questionIndex: 0 })
     renderInClassExam({ hasFollowUp: true, maxFollowUpQuestions: 1 })
     await screen.findByText(/Phân vùng tương đương là gì/i)
 
@@ -638,11 +641,18 @@ describe('InClassExamSessionPage M3 UX hardening', () => {
     await screen.findByText(/Khi nào cần thực hiện kiểm thử hồi quy/i)
     expect(screen.getByRole('button', { name: /^Nộp bài$/i }).className).toContain('bg-[#1C4D8D]')
 
-    // Nhập đáp án Câu 2/2 có câu phụ chờ xử lý -> Gửi & Câu phụ nổi chính, Nộp bài lùi về phụ
-    const q2Textarea = screen.getByLabelText(
-      /Nội dung trả lời để kiểm tra và chỉnh sửa/i,
-    ) as HTMLTextAreaElement
-    fireEvent.change(q2Textarea, { target: { value: 'Đáp án câu 2' } })
+    // Transcript từ STT của câu 2 mở thao tác Gửi & Câu phụ.
+    mockRecorderState.stopRecording.mockResolvedValueOnce(new Blob([new Uint8Array(4096)], { type: 'audio/webm' }))
+    vi.mocked(transcribeSpeech).mockResolvedValueOnce({
+      transcript: 'Đáp án câu 2. Dùng khi phần mềm có thay đổi.',
+      rawText: 'Đáp án câu 2. Dùng khi phần mềm có thay đổi.',
+      confidenceScore: 0.9,
+      provider: 'CloudflareWhisper',
+      usedFallback: false,
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Bắt đầu ghi âm' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Dừng ghi âm' }))
+    await screen.findByLabelText(/Nội dung trả lời để kiểm tra và chỉnh sửa/i)
     const lastFollowUpBtn = screen.getByRole('button', { name: /^Gửi & Câu phụ$/i })
     expect(lastFollowUpBtn.className).toContain('bg-[#1C4D8D]')
     expect(lastFollowUpBtn.className).toContain('text-white')

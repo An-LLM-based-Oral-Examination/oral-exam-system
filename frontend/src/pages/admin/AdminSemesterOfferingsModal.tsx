@@ -162,7 +162,7 @@ export function AdminSemesterOfferingsModal({
           {loading ? (
             <LoadingState label="Đang tải danh mục môn học…" className="min-h-48" />
           ) : problem && items.length === 0 ? null : items.length === 0 ? (
-            <div className="p-4">
+            <div className="px-4 py-5">
               <EmptyState
                 compact
                 icon={BookOpen}

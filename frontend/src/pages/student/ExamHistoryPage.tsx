@@ -1,37 +1,26 @@
-import { SearchField } from '@/components/common/SearchField'
-import { useSearchInput } from '@/hooks/useSearchInput'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Link, useNavigate, useSearchParams } from 'react-router-dom'
+import { StatusTabs } from '@/components/common/StatusTabs'
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import {
   AlertCircle,
   ArrowRight,
   Award,
-  BarChart3,
-  BookOpenCheck,
   CalendarDays,
   CheckCircle2,
   ChevronDown,
-  ClipboardCheck,
-  Clock3,
   FileCheck2,
   FileText,
-  Filter,
-  History,
   LoaderCircle,
-  Lock,
+  Eye,
+  Clock3,
+  MapPin,
   MessageSquareText,
-  Mic2,
-  RefreshCw,
 
-  ShieldCheck,
-  Trophy,
 } from 'lucide-react'
 import { FieldError } from '@/components/common/formField'
 import { fieldInvalidClass, fieldLabelClass } from '@/components/common/formFieldClasses'
-import { StatusToast } from '@/components/common/toast'
 import { toast } from '@/components/common/toastStore'
 import { useAuth } from '@/hooks/useAuth'
-import { shouldIgnoreRowClick } from '@/lib/interactiveRow'
 import { cn } from '@/lib/utils'
 import { userMessage } from '@/lib/userMessage'
 import { isPublishedOfficialTicket } from '@/lib/officialExamStatus'
@@ -41,47 +30,19 @@ import {
   resolveSubItemMaxPointsFromGroup,
 } from '@/lib/mf04V4Archetypes'
 import { DialogFooter, FormDialog } from '@/design/overlays'
-import { BannerFact, PageBanner } from '@/design/ui'
+import { CompactPagination } from '@/components/common/CompactPagination'
+import { BannerFact, PageBanner, SectionHeader } from '@/design/ui'
 import { ds } from '@/design/system'
 import apiClient from '@/services/api.client'
 import { appealsService } from '@/services/appeals.service'
-import { inClassShiftService } from '@/services/inClassShift.service'
-import { mockExamService } from '@/services/mockExam.service'
 import { officialExamService } from '@/services/officialExam.service'
-import { practiceService } from '@/services/practice.service'
 import { EmptyState } from '@/components/common/EmptyState'
-import { MockExamScorecard } from '@/components/mock-exam/MockExamScorecard'
-import { PracticeSessionScorecard } from '@/components/practice/PracticeSessionScorecard'
 import { QuestionImage } from '@/components/question/QuestionImage'
 import type { Appeal } from '@/types/appeal.types'
-import type { InClassShift, StudentExamResult } from '@/types/inClassShift.types'
-import type {
-  MockExamHistoryItem,
-  MockExamScorecard as MockExamScorecardData,
-} from '@/types/mockExam.types'
 import type {
   StudentOfficialExamGrade,
   StudentOfficialExamQuestionScorecard,
 } from '@/types/officialExam.types'
-import type { PracticeHistoryItem, PracticeSessionDetail } from '@/types/practice.types'
-
-type HistoryCategory = 'all' | 'practice' | 'mock' | 'in_class' | 'official'
-
-const COURSE_CODE_TONES = [
-  'border border-[#7CB0E0] bg-[#4988C4]/16 text-[#1C4D8D]',
-  'border border-[#14765e]/30 bg-[#e8f8f3] text-[#14765e]',
-  'border border-[#9a530d]/30 bg-[#fff4e8] text-[#9a530d]',
-  'border border-[#6d4cc4]/30 bg-[#f3eefe] text-[#6d4cc4]',
-  'border border-[#0e7490]/30 bg-[#e7f6fb] text-[#0e7490]',
-  'border border-[#b8344b]/30 bg-[#fdecef] text-[#b8344b]',
-  'border border-[#3d7a2a]/30 bg-[#eef8e8] text-[#3d7a2a]',
-]
-
-function courseCodeTone(code?: string) {
-  if (!code) return COURSE_CODE_TONES[0]
-  const hash = Array.from(code).reduce((sum, char) => sum + char.charCodeAt(0), 0)
-  return COURSE_CODE_TONES[hash % COURSE_CODE_TONES.length]
-}
 
 interface LiveOfficialExamSummary {
   ticketId: string
@@ -101,24 +62,6 @@ interface LiveOfficialExamSummary {
   isGradesPublished?: boolean
   gradesPublishedAt?: string | null
   studentAcknowledgementStatus: string
-}
-
-interface UnifiedHistoryRow {
-  uid: string
-  rawId: string
-  category: 'practice' | 'mock' | 'in_class' | 'official'
-  badgeLabel: string
-  courseCode: string
-  courseName: string
-  title: string
-  subtitle: string
-  timestamp: string
-  statusRaw: string
-  statusLabel: string
-  statusTone: 'emerald' | 'blue' | 'amber' | 'slate'
-  score: number | null
-  canContinue: boolean
-  continueUrl: string | null
 }
 
 /**
@@ -150,12 +93,6 @@ function formatDateTime(value: string | null) {
     hour12: false,
     timeZone: 'Asia/Ho_Chi_Minh',
   }).format(date)
-}
-
-function averageScore(values: number[]): number | null {
-  if (values.length === 0) return null
-  const sum = values.reduce((acc, v) => acc + v, 0)
-  return Math.round((sum / values.length) * 100) / 100
 }
 
 function formatRoomLabel(roomLab?: string | null) {
@@ -217,6 +154,16 @@ function formatSubItemWeight(weight: number): string {
   return Number.isInteger(weight) ? String(weight) : weight.toFixed(2)
 }
 
+const officialWarningChip = cn(ds.infoChip, 'border-[#ead39a] bg-[#fff7e2] text-[#80540c]')
+const officialAppealRepliedChip = cn(ds.infoChip, 'border-[#d4c4f5] bg-[#f3edff] text-[#5d3ba6]')
+
+function officialAppealStatusChip(status: string) {
+  const normalized = status.trim().toUpperCase()
+  if (normalized === 'APPROVED' || normalized === 'REJECTED') return officialAppealRepliedChip
+  if (['SUBMITTED_TO_EXAM_OFFICE', 'SUBMITTED', 'PENDING'].includes(normalized)) return ds.infoChip
+  return isPendingAppealStatus(normalized) ? officialWarningChip : ds.mutedChip
+}
+
 function isPendingAppealStatus(status?: string | null) {
   const normalized = (status ?? '').trim().toUpperCase()
   return (
@@ -251,6 +198,8 @@ export function OfficialExamScorecardView({
   grade,
   appeal,
   appeals,
+  focusAppeal = false,
+  focusedAppealId,
   appealScope = 'whole',
   onChangeAppealScope,
   appealReason,
@@ -264,6 +213,8 @@ export function OfficialExamScorecardView({
   grade: StudentOfficialExamGrade
   appeal?: Appeal | undefined
   appeals?: Appeal[]
+  focusAppeal?: boolean
+  focusedAppealId?: string | null
   appealScope?: string
   onChangeAppealScope?: (next: string) => void
   appealReason: string
@@ -276,6 +227,9 @@ export function OfficialExamScorecardView({
   const [openQuestionKey, setOpenQuestionKey] = useState<string | null>(() =>
     grade.detailedScorecard[0] ? buildScorecardRowKey(grade.detailedScorecard[0], 0) : null,
   )
+  const focusAppealSection = useCallback((node: HTMLElement | null) => {
+    if (focusAppeal && node) node.scrollIntoView?.({ block: 'start' })
+  }, [focusAppeal])
   const [mountedAtMs] = useState<number>(() => Date.now())
   const [now, setNow] = useState(Date.now)
   useEffect(() => {
@@ -430,78 +384,73 @@ export function OfficialExamScorecardView({
     })
   }, [grade.detailedScorecard, hasSectionMetadata, resolvedScorecardWeights])
 
-  const showCreateAppealForm =
-    ticketAppeals.length === 0 || (canAppeal && ticketAppeals.every((a) => a.status !== 'APPROVED'))
+  const isAcknowledged = grade.studentAcknowledgementStatus === 'ACKNOWLEDGED'
+  const showCreateAppealForm = !isAcknowledged &&
+    (ticketAppeals.length === 0 || (canAppeal && ticketAppeals.every((a) => a.status !== 'APPROVED')))
 
   return (
     <div className="space-y-3">
-      <section className="overflow-hidden rounded-2xl border border-[#9EB7D2] bg-white shadow-[0_10px_28px_rgba(23,48,96,0.06)]">
-        <div className="bg-[linear-gradient(118deg,#0F2854_0%,#163E74_58%,#1C4D8D_100%)] px-5 py-5 text-white">
-          <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-            <div className="min-w-0">
-              <p className="flex items-center gap-1.5 text-xs font-bold tracking-[0.08em] text-[#BDE8F5] uppercase">
-                <Trophy className="size-3.5" />
-                Bảng điểm kỳ thi chính thức · Phòng thi
-              </p>
-              <div className="mt-3 flex flex-wrap items-center gap-2">
-                <span className="inline-flex rounded-full bg-white/15 px-2.5 py-1 text-xs font-bold">
-                  {grade.courseCode || ticket.courseCode}
-                </span>
-                <span className="inline-flex rounded-full bg-[#BDE8F5]/20 px-2.5 py-1 text-xs font-semibold text-white">
-                  {ticket.shiftName} · {formatRoomLabel(ticket.roomLab)} · Số ghế {ticket.seatNumber}
-                </span>
-              </div>
-              <h2 className="mt-2 text-xl leading-snug font-bold">
-                {ticket.courseName || ticket.sessionTitle}
-              </h2>
-              <p className="mt-2 text-sm text-[#d5e2f7]">
-                Công bố lúc {formatDateTime(grade.publishedAt)} · Người công bố:{' '}
-                {grade.publishedBy?.trim() || 'Phòng Khảo thí'}
-              </p>
-            </div>
-
-            <div className="flex flex-col items-end gap-2 self-start">
-              <div className="flex items-center gap-3 rounded-2xl bg-white/10 px-4 py-3">
-                <div>
-                  <p className="text-xs font-semibold text-[#BDE8F5]">Điểm chính thức</p>
-                  <p className="text-4xl leading-none font-black tracking-[-0.04em] tabular-nums">
-                    {grade.totalScore === null ? '—' : grade.totalScore.toFixed(2)}
-                    <span className="ml-1 text-sm font-semibold text-[#BDE8F5]">/10</span>
-                  </p>
-                </div>
-                <span
-                  className={cn(
-                    'rounded-full px-3 py-1 text-xs font-bold',
-                    grade.studentAcknowledgementStatus === 'ACKNOWLEDGED'
-                      ? 'bg-[#edfbf6] text-[#0f765b]'
-                      : 'bg-[#fff8eb] text-[#8a5511]',
-                  )}
-                >
-                  {grade.studentAcknowledgementStatus === 'ACKNOWLEDGED'
-                    ? 'Đã xác nhận'
-                    : 'Chờ xác nhận'}
-                </span>
-              </div>
-
-              {grade.studentAcknowledgementStatus !== 'ACKNOWLEDGED' && (
-                <button
-                  type="button"
-                  disabled={busy || !grade.internalAppeal.canAcknowledge}
-                  onClick={onAcknowledge}
-                  className="inline-flex min-h-9 items-center gap-1.5 rounded-xl bg-white px-3.5 py-2 text-xs font-bold text-[#0F2854] shadow-sm transition duration-200 hover:-translate-y-0.5 hover:border-[#1C4D8D] hover:bg-[#E7F3FB] hover:shadow-[0_8px_16px_rgba(15,40,84,0.14)] disabled:opacity-60 motion-reduce:transform-none"
-                >
-                  <CheckCircle2 className="size-3.5 text-[#0f765b]" />
-                  Xác nhận đồng ý điểm thi
-                </button>
-              )}
-            </div>
+      <section aria-label="Tổng quan kết quả" className="grid gap-4 rounded-2xl border border-[#9EB7D2] bg-gradient-to-br from-[#EDF7FC] to-white p-4 shadow-[0_5px_14px_-7px_rgba(15,40,84,0.26)] sm:p-5 md:grid-cols-[minmax(0,1fr)_minmax(220px,auto)]">
+        <div className="min-w-0 self-center space-y-2">
+          {(grade.courseCode || ticket.courseCode) && (
+            <span className={ds.infoChip}>{grade.courseCode || ticket.courseCode}</span>
+          )}
+          <h3 className="break-words text-xl font-bold text-[#0F2854]">
+            {ticket.courseName || ticket.sessionTitle}
+          </h3>
+          {ticket.shiftName && <p className="text-sm font-medium text-[#1E3A5F]">{ticket.shiftName}</p>}
+          <div className="flex flex-wrap gap-2 text-xs text-[#1E3A5F]">
+            <span className="inline-flex items-center gap-1.5 rounded-lg border border-[#CBD8E6] bg-white px-2.5 py-1.5 font-semibold">
+              <MapPin className="size-3.5 shrink-0 text-[#4988C4]" aria-hidden="true" />
+              {formatRoomLabel(ticket.roomLab)} · Số ghế {ticket.seatNumber}
+            </span>
+            {grade.publishedAt && (
+              <span className="inline-flex items-center gap-1.5 rounded-lg border border-[#CBD8E6] bg-white px-2.5 py-1.5 font-semibold tabular-nums">
+                <CalendarDays className="size-3.5 shrink-0 text-[#4988C4]" aria-hidden="true" />
+                Công bố lúc {formatDateTime(grade.publishedAt)}
+              </span>
+            )}
           </div>
+          <p className="break-words text-xs text-[#1E3A5F]">
+            <strong>Người công bố:</strong> {grade.publishedBy?.trim() || 'Phòng Khảo thí'}
+          </p>
+        </div>
+
+        <div className="self-center space-y-3 rounded-xl bg-gradient-to-br from-[#0F2854] to-[#1C4D8D] p-4 shadow-[0_8px_18px_-7px_rgba(15,40,84,0.5)]">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs font-bold text-[#DCEEFE]">Điểm chính thức</p>
+            {isAcknowledged ? (
+              <span className={ds.successChip}>Đã xác nhận</span>
+            ) : hasOpenAppeal ? (
+              <span className={officialWarningChip}>Đang phúc khảo</span>
+            ) : grade.internalAppeal.canAcknowledge ? (
+              <span className={officialWarningChip}>Chờ xác nhận</span>
+            ) : null}
+          </div>
+          <p className="text-4xl leading-none font-black tracking-tight tabular-nums text-white">
+            {grade.totalScore === null ? '—' : grade.totalScore.toFixed(2)}
+            {grade.totalScore !== null && <span className="ml-1 text-sm font-semibold text-[#DCEEFE]">/10</span>}
+          </p>
+          {grade.studentAcknowledgementStatus !== 'ACKNOWLEDGED' && (
+            <button
+              type="button"
+              disabled={busy || !grade.internalAppeal.canAcknowledge}
+              onClick={onAcknowledge}
+              className={cn(ds.outlineButton, 'h-auto min-h-9 w-full px-3 py-1.5 text-xs')}
+            >
+              <CheckCircle2 className="size-3.5 shrink-0" aria-hidden="true" />
+              Xác nhận đồng ý điểm thi
+            </button>
+          )}
         </div>
       </section>
 
       <div className="space-y-3">
         {grade.detailedScorecard.length === 0 ? (
-          <EmptyState compact icon={FileCheck2} title="Chưa có chi tiết từng câu hỏi cho ca thi này." />
+          <p role="status" className="flex items-center gap-2 rounded-xl border border-dashed border-[#9EB7D2] bg-white px-3.5 py-2.5 text-sm text-[#1E3A5F]">
+            <FileCheck2 className="size-4 shrink-0 text-[#4988C4]" aria-hidden="true" />
+            Chưa có chi tiết từng câu hỏi cho ca thi này.
+          </p>
         ) : (
           <>
             {weightedSummary && (
@@ -780,44 +729,84 @@ export function OfficialExamScorecardView({
         )}
       </div>
 
-      <section className="rounded-2xl border border-[#9EB7D2] bg-[#F4FBFD] p-4">
-        <p className="text-sm font-bold text-[#0F2854]">
-          Phúc khảo nội bộ · Thời hạn {grade.internalAppeal.appealDeadlineDays} ngày
-        </p>
-        <p className="mt-1 text-xs text-[#1E3A5F]">{grade.internalAppeal.instruction}</p>
-        <p className="mt-1 text-xs text-[#1E3A5F]">
-          Hạn gửi phúc khảo: {formatDateTime(grade.internalAppeal.appealDeadlineAtUtc)} (giờ Việt Nam)
-        </p>
-        {deadlineExpired && (
-          <p role="status" className="mt-2 text-sm">
-            Đã hết hạn gửi phúc khảo.
-          </p>
+      <section
+        ref={focusedAppealId ? undefined : focusAppealSection}
+        aria-label={ticketAppeals.length > 0 ? 'Đơn phúc khảo' : undefined}
+        className={ticketAppeals.length === 0 && !isAcknowledged ? 'rounded-2xl border border-[#9EB7D2] bg-white p-4 shadow-[0_5px_14px_-7px_rgba(15,40,84,0.26)]' : undefined}
+      >
+        {ticketAppeals.length > 0 && (
+          <h3 className="mb-2 flex items-center gap-2 text-base font-bold text-[#0F2854]">
+            <MessageSquareText className="size-4 text-[#1C4D8D]" aria-hidden="true" />
+            Phúc khảo nội bộ
+          </h3>
+        )}
+        {ticketAppeals.length === 0 && (
+          <>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="flex items-center gap-2 text-base font-bold text-[#0F2854]">
+                <MessageSquareText className="size-4 text-[#1C4D8D]" aria-hidden="true" />
+                Phúc khảo nội bộ
+              </h3>
+              {!isAcknowledged && (
+                <span className={ds.mutedChip}>Thời hạn {grade.internalAppeal.appealDeadlineDays} ngày</span>
+              )}
+            </div>
+            <div className={cn(
+              'flex items-start gap-2 rounded-xl border px-3 py-2.5 text-sm font-medium',
+              isAcknowledged
+                ? 'mt-2 border-[#b7e4cf] bg-[#e8f8f1] text-[#14765e]'
+                : 'mt-3 border-[#CBD8E6] bg-[#F4FBFD] text-[#1E3A5F]',
+            )}>
+              {isAcknowledged && <CheckCircle2 className="mt-0.5 size-4 shrink-0" aria-hidden="true" />}
+              <p>{grade.internalAppeal.instruction}</p>
+            </div>
+            {!isAcknowledged && (
+              <p className="mt-1 text-xs text-[#1E3A5F]">
+                Hạn gửi phúc khảo: {formatDateTime(grade.internalAppeal.appealDeadlineAtUtc)} (giờ Việt Nam)
+              </p>
+            )}
+            {!isAcknowledged && deadlineExpired && (
+              <p role="status" className="mt-2 text-sm">
+                Đã hết hạn gửi phúc khảo.
+              </p>
+            )}
+          </>
         )}
 
         {ticketAppeals.length > 0 && (
-          <div className="mt-3 space-y-2">
+          <div className="space-y-2">
             {ticketAppeals.map((item) => (
               <div
                 key={item.id}
-                className="space-y-1 rounded-xl border border-[#9EB7D2] bg-white p-3 text-xs text-[#0F2854]"
+                ref={focusedAppealId === item.id ? focusAppealSection : undefined}
+                className="space-y-3 rounded-2xl border border-[#CBD8E6] bg-white p-4 text-sm text-[#0F2854] shadow-[0_5px_14px_-7px_rgba(15,40,84,0.26)]"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <p>
-                    Trạng thái đơn phúc khảo:{' '}
-                    <strong className="text-[#1C4D8D]">{formatAppealStatusLabel(item.status)}</strong>
-                  </p>
-                  <span className="rounded-full bg-[#EEF5FB] px-2 py-0.5 text-[11px] font-semibold text-[#1C4D8D]">
+                  <span className={officialAppealStatusChip(item.status)}>
+                    {formatAppealStatusLabel(item.status)}
+                  </span>
+                  <span className={ds.mutedChip}>
                     {item.submissionId ? 'Theo câu hỏi cụ thể' : 'Toàn bài'}
                   </span>
                 </div>
-                <p>Lý do: {item.reason}</p>
-                {item.proposedScore !== null && (
-                  <p className="font-semibold text-[#0f765b]">
-                    Điểm chấm lại đề xuất: {item.proposedScore.toFixed(2)}/10
+                <div className="flex flex-wrap gap-x-5 gap-y-1 text-[#1E3A5F] tabular-nums">
+                  <p><strong>Ngày gửi:</strong> {formatDateTime(item.createdAt)}</p>
+                  {item.resolvedAt && <p><strong>Ngày phản hồi:</strong> {formatDateTime(item.resolvedAt)}</p>}
+                </div>
+                <p className="break-words"><strong>Lý do:</strong> {item.reason}</p>
+                {['APPROVED', 'REJECTED'].includes(item.status.toUpperCase()) && (
+                  <p className="font-semibold tabular-nums">
+                    {item.status.toUpperCase() === 'REJECTED'
+                      ? 'Giữ nguyên điểm'
+                      : item.originalScore == null || item.proposedScore == null
+                        ? 'Đã chấp thuận phúc khảo'
+                        : item.proposedScore === item.originalScore
+                          ? 'Giữ nguyên điểm'
+                          : `Điều chỉnh điểm: ${item.originalScore.toFixed(2)} → ${item.proposedScore.toFixed(2)}/10`}
                   </p>
                 )}
                 {item.decisionNotes ? (
-                  <p className="text-[#1E3A5F]">
+                  <p className="break-words border-t border-[#E2EAF2] pt-2 leading-relaxed text-[#1E3A5F]">
                     <strong>Quyết định của Khảo thí:</strong> {item.decisionNotes}
                   </p>
                 ) : null}
@@ -896,351 +885,224 @@ export function OfficialExamScorecardView({
   )
 }
 
-export function InClassHistoryDetailView({
-  shift,
-  results,
+function formatOfficialExamWindow(start: string, end: string, examDate: string) {
+  const startDate = new Date(start)
+  if (Number.isNaN(startDate.getTime())) return formatDateTime(start || examDate)
+
+  const date = new Intl.DateTimeFormat('vi-VN', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    timeZone: 'Asia/Ho_Chi_Minh',
+  })
+  const time = new Intl.DateTimeFormat('vi-VN', {
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+    timeZone: 'Asia/Ho_Chi_Minh',
+  })
+  const day = date.format(startDate)
+  const startTime = time.format(startDate)
+  const endDate = new Date(end)
+  if (Number.isNaN(endDate.getTime())) return `${startTime} · ${day}`
+
+  const endTime = time.format(endDate)
+  const endDay = date.format(endDate)
+  return day === endDay
+    ? `${startTime}–${endTime} · ${day}`
+    : `${startTime} · ${day} – ${endTime} · ${endDay}`
+}
+
+const OFFICIAL_LIST_PAGE_SIZE = 5
+
+function OfficialExamLists({
+  tickets, appeals, onOpen,
 }: {
-  shift: InClassShift
-  results: StudentExamResult[]
+  tickets: LiveOfficialExamSummary[]
+  appeals: Appeal[]
+  onOpen: (id: string) => void
 }) {
-  const isFinalized = shift.status === 'FINALIZED' || Boolean(shift.isLocked)
-
-  const groupedQuestions = useMemo(() => {
-    const groups = new Map<
-      string,
-      {
-        questionId: string
-        mainOrderIndex: number
-        main: StudentExamResult | null
-        followUps: StudentExamResult[]
-      }
-    >()
-
-    results.forEach((item, index) => {
-      const key = item.questionId || item.submissionId || `q-${index + 1}`
-      let group = groups.get(key)
-      if (!group) {
-        group = {
-          questionId: key,
-          mainOrderIndex: item.mainOrderIndex ?? groups.size + 1,
-          main: null,
-          followUps: [],
-        }
-        groups.set(key, group)
-      }
-      if (item.isFollowUp) {
-        group.followUps.push(item)
-      } else if (!group.main) {
-        group.main = item
-      } else {
-        group.followUps.push(item)
-      }
-    })
-
-    return Array.from(groups.values()).sort((a, b) => a.mainOrderIndex - b.mainOrderIndex)
-  }, [results])
-
-  const [openQuestionId, setOpenQuestionId] = useState<string | null>(
-    () => groupedQuestions[0]?.questionId ?? null,
-  )
-
-  const computedFinalScore = useMemo(() => {
-    if (!isFinalized) return null
-    if (typeof shift.myFinalScore === 'number' && Number.isFinite(shift.myFinalScore)) {
-      return shift.myFinalScore
+  const [statusFilter, setStatusFilter] = useState<'all' | 'upcoming' | 'live' | 'awaiting' | 'published'>('all')
+  const [page, setPage] = useState(1)
+  const [now, setNow] = useState(Date.now)
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 30_000)
+    return () => window.clearInterval(timer)
+  }, [])
+  const statusOf = (ticket: LiveOfficialExamSummary) => {
+    if (isPublishedOfficialTicket(ticket.status, ticket)) return 'published'
+    if (Date.parse(ticket.endTime) <= now) return 'awaiting'
+    return Date.parse(ticket.startTime) <= now ? 'live' : 'upcoming'
+  }
+  const filters = [
+    { value: 'all', label: 'Tất cả', count: tickets.length },
+    { value: 'upcoming', label: 'Sắp tới', count: tickets.filter((ticket) => statusOf(ticket) === 'upcoming').length },
+    { value: 'live', label: 'Đang diễn ra', count: tickets.filter((ticket) => statusOf(ticket) === 'live').length },
+    { value: 'awaiting', label: 'Chờ công bố điểm', count: tickets.filter((ticket) => statusOf(ticket) === 'awaiting').length },
+    { value: 'published', label: 'Đã có điểm', count: tickets.filter((ticket) => statusOf(ticket) === 'published').length },
+  ] as const
+  const latestByTicket = new Map<string, Appeal>()
+  for (const appeal of appeals) {
+    const latest = latestByTicket.get(appeal.ticketId)
+    if (!latest || Date.parse(appeal.createdAt) > Date.parse(latest.createdAt)) {
+      latestByTicket.set(appeal.ticketId, appeal)
     }
-    const effectiveScores: number[] = []
-    groupedQuestions.forEach((group) => {
-      const candidates = [
-        ...(group.main ? [group.main.finalScore ?? group.main.aiScore] : []),
-        ...group.followUps.map((fu) => fu.finalScore ?? fu.aiScore),
-      ].filter((val): val is number => typeof val === 'number' && Number.isFinite(val))
-      if (candidates.length > 0) {
-        effectiveScores.push(Math.max(...candidates))
-      }
-    })
-    if (effectiveScores.length === 0) return null
-    const denom = Math.max(effectiveScores.length, shift.questionCount || 1)
-    const sum = effectiveScores.reduce((acc, val) => acc + val, 0)
-    return Math.round((sum / denom) * 100) / 100
-  }, [groupedQuestions, isFinalized, shift.myFinalScore, shift.questionCount])
+  }
+  const rows = tickets.filter((ticket) => statusFilter === 'all' || statusOf(ticket) === statusFilter)
+  const rank = { live: 0, upcoming: 1, awaiting: 2, published: 3 }
+  rows.sort((a, b) => {
+    const first = statusOf(a)
+    const second = statusOf(b)
+    if (first !== second) return rank[first] - rank[second]
+    if (first === 'awaiting' || first === 'published') {
+      return Date.parse(b.gradesPublishedAt || b.startTime) - Date.parse(a.gradesPublishedAt || a.startTime)
+    }
+    return Date.parse(a.startTime) - Date.parse(b.startTime)
+  })
+
+  const pageCount = Math.max(1, Math.ceil(rows.length / OFFICIAL_LIST_PAGE_SIZE))
+  const currentPage = Math.min(page, pageCount)
+  const start = (currentPage - 1) * OFFICIAL_LIST_PAGE_SIZE
+  const visibleRows = rows.slice(start, start + OFFICIAL_LIST_PAGE_SIZE)
 
   return (
-    <div className="space-y-3">
-      <section className="overflow-hidden rounded-2xl border border-[#9EB7D2] bg-white shadow-[0_10px_28px_rgba(23,48,96,0.06)]">
-        <div className="bg-[linear-gradient(118deg,#0F2854_0%,#163E74_58%,#1C4D8D_100%)] px-5 py-5 text-white">
-          <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-            <div className="min-w-0">
-              <p className="flex items-center gap-1.5 text-xs font-bold tracking-[0.08em] text-[#BDE8F5] uppercase">
-                <ClipboardCheck className="size-3.5" />
-                Bài kiểm tra vấn đáp trên lớp
-              </p>
-              <div className="mt-3 flex flex-wrap items-center gap-2">
-                {shift.courseCode && (
-                  <span className="inline-flex rounded-full bg-white/15 px-2.5 py-1 text-xs font-bold">
-                    {shift.courseCode}
-                  </span>
-                )}
-                <span className="inline-flex rounded-full bg-[#BDE8F5]/20 px-2.5 py-1 text-xs font-semibold text-white">
-                  {shift.className}
-                </span>
-              </div>
-              <h2 className="mt-2 text-xl leading-snug font-bold">{shift.title}</h2>
-              <p className="mt-1.5 text-sm text-[#d5e2f7]">
-                {shift.courseName ? `${shift.courseName} · ` : ''}
-                Đã ghi nhận {groupedQuestions.length}/{shift.questionCount} câu hỏi chính
-              </p>
-            </div>
-
-            <div className="flex items-center gap-3 self-start rounded-2xl bg-white/10 px-4 py-3">
-              <div>
-                <p className="text-xs font-semibold text-[#BDE8F5]">Điểm tổng kết</p>
-                {isFinalized ? (
-                  <p className="text-4xl leading-none font-black tracking-[-0.04em]">
-                    {computedFinalScore === null ? '—' : computedFinalScore.toFixed(2)}
-                    <span className="ml-1 text-sm font-semibold text-[#BDE8F5]">/10</span>
-                  </p>
-                ) : (
-                  <p className="text-2xl leading-none font-black tracking-[-0.02em] sm:text-3xl">
-                    Chờ chốt
-                  </p>
-                )}
-              </div>
-              <span
-                className={cn(
-                  'rounded-full px-3 py-1 text-xs font-bold',
-                  isFinalized
-                    ? 'bg-[#edfbf6] text-[#0f765b]'
-                    : 'bg-[#fff8eb] text-[#8a5511]',
-                )}
-              >
-                {isFinalized ? 'Đã chốt điểm' : 'Chờ GV chốt điểm'}
-              </span>
-            </div>
-          </div>
-        </div>
-
-        <div className="grid gap-1 px-5 py-3 text-sm text-[#1E3A5F] sm:grid-cols-2">
-          <p>Bắt đầu ca: {formatDateTime(shift.startTime)}</p>
-          <p>
-            {isFinalized
-              ? `Chốt điểm lúc: ${formatDateTime(shift.finalizedAt ?? shift.endTime ?? null)}`
-              : `Tham gia lúc: ${formatDateTime(shift.myJoinedAt ?? shift.startTime)}`}
-          </p>
-        </div>
-
-        {!isFinalized && (
-          <div
-            role="status"
-            className="mx-5 mb-4 flex items-start gap-2.5 rounded-xl border border-[#f3ddb0] bg-[#fff8eb] p-3 text-sm leading-relaxed text-[#8a5511]"
-          >
-            <Lock className="mt-0.5 size-4 shrink-0 text-[#b45309]" />
-            <span>
-              Điểm số và nhận xét chi tiết sẽ được hiển thị sau khi Giảng viên chốt bảng điểm của ca kiểm tra.
-            </span>
-          </div>
-        )}
-      </section>
-
-      {groupedQuestions.length === 0 ? (
+    <div className="space-y-4">
+      <StatusTabs
+        label="Trạng thái lịch thi"
+        value={statusFilter}
+        options={filters}
+        onChange={(status) => {
+          setStatusFilter(status)
+          setPage(1)
+        }}
+      />
+      {rows.length === 0 ? (
         <EmptyState
-          compact
-          icon={FileCheck2}
-          title="Chưa ghi nhận câu trả lời nào cho ca kiểm tra này."
+          icon={CalendarDays}
+          title={tickets.length ? 'Chưa có ca phù hợp' : 'Chưa có lịch thi chính thức'}
+          description={
+            tickets.length
+              ? 'Chọn trạng thái khác để xem danh sách ca thi.'
+              : 'Lịch thi sẽ hiển thị tại đây khi bạn được xếp ca.'
+          }
         />
       ) : (
-        <div className="space-y-2">
-          {groupedQuestions.map((group, idx) => {
-            const isOpen = openQuestionId === group.questionId
-            const primary = group.main ?? group.followUps[0]
-            const mainScore = isFinalized && group.main
-              ? (group.main.finalScore ?? group.main.aiScore)
-              : null
+        <ul className="-mx-3.5 divide-y divide-[#B7CBE0] border-y border-[#B7CBE0] bg-white">
+          {visibleRows.map((ticket) => {
+            const published = isPublishedOfficialTicket(ticket.status, ticket)
+            const appeal = latestByTicket.get(ticket.ticketId)
+            const status = statusOf(ticket)
+            const ended = status === 'awaiting' || status === 'published'
+            const appealStatus = appeal?.status.trim().toUpperCase()
+            const appealLabel = appealStatus === 'APPROVED' || appealStatus === 'REJECTED'
+              ? 'Phúc khảo đã phản hồi'
+              : appealStatus === 'CANCELLED'
+                ? 'Đã hủy đơn phúc khảo'
+                : ['SUBMITTED_TO_EXAM_OFFICE', 'SUBMITTED', 'PENDING'].includes(appealStatus ?? '')
+                  ? 'Đã gửi đơn phúc khảo'
+                  : 'Phúc khảo đang xử lý'
+            const title = ticket.sessionTitle || ticket.courseName || ticket.courseCode || 'Ca thi chính thức'
 
             return (
-              <article
-                key={group.questionId}
-                className="overflow-hidden rounded-2xl border border-[#9EB7D2] bg-white"
+              <li
+                key={ticket.ticketId}
+                className="grid gap-3 px-4 py-4 sm:px-5 lg:grid-cols-[minmax(0,0.95fr)_minmax(10rem,0.55fr)_6rem_9rem] lg:items-center lg:gap-6"
               >
-                <button
-                  type="button"
-                  onClick={() => setOpenQuestionId(isOpen ? null : group.questionId)}
-                  className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition hover:bg-[#4988C4]/14"
-                  aria-expanded={isOpen}
-                >
-                  <span className="min-w-0">
-                    <span className="text-xs font-bold text-[#1C4D8D]">
-                      Câu {idx + 1} · {primary?.title || 'Câu hỏi kiểm tra trên lớp'}
-                      {group.followUps.length > 0 ? ` · ${group.followUps.length} câu phụ` : ''}
+                <div className="min-w-0 space-y-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {ticket.courseCode && <span className={cn(ds.mutedChip, 'font-mono')}>{ticket.courseCode}</span>}
+                    <span className={cn(
+                      ds.infoChip,
+                      ended
+                        ? ds.mutedChip
+                        : status === 'live'
+                          ? 'border-[#83cfc8] bg-[#d6f5ef] text-[#075e57]'
+                          : 'border-[#abc8ec] bg-[#e3efff] text-[#174786]',
+                    )}>
+                      {ended ? 'Đã kết thúc' : status === 'live' ? 'Đang diễn ra' : 'Sắp diễn ra'}
                     </span>
-                    <span
-                      className={cn(
-                        'mt-1 block text-sm leading-relaxed font-semibold whitespace-pre-line text-[#0F2854]',
-                        !isOpen && 'line-clamp-2',
-                      )}
-                    >
-                      {primary?.content || primary?.title || `Câu hỏi #${idx + 1}`}
-                    </span>
-                  </span>
-                  <span className="flex shrink-0 items-center gap-2">
-                    {isFinalized ? (
-                      <span className="rounded-full bg-[#4988C4]/16 px-2.5 py-1 text-sm font-bold text-[#1C4D8D]">
-                        {mainScore !== null && mainScore !== undefined
-                          ? `${mainScore.toFixed(1)}/10`
-                          : '—'}
-                      </span>
-                    ) : (
-                      <span className="rounded-full border border-[#9EB7D2] bg-[#F4FBFD] px-2.5 py-1 text-xs font-bold text-[#1C4D8D]">
-                        Đã lưu câu trả lời
+                    {ended && (
+                      <span className={published ? ds.successChip : officialWarningChip}>
+                        {published ? 'Đã công bố điểm' : 'Chờ công bố điểm'}
                       </span>
                     )}
-                    <ChevronDown
-                      className={cn('size-4 text-[#1E3A5F] transition', isOpen && 'rotate-180')}
-                    />
-                  </span>
-                </button>
-
-                {isOpen && (
-                  <div className="space-y-3 border-t border-[#9EB7D2] px-4 py-4">
-                    {group.main && (
-                      <>
-                        <div className="rounded-xl bg-[#4988C4]/16 p-3">
-                          <p className="text-xs font-bold text-[#1C4D8D]">
-                            Câu trả lời chính của bạn
-                          </p>
-                          <p className="mt-1.5 text-sm leading-relaxed whitespace-pre-line text-[#0F2854]">
-                            {group.main.transcript?.trim() || 'Không ghi nhận nội dung trả lời.'}
-                          </p>
-                        </div>
-
-                        {isFinalized && (
-                          <div className="rounded-xl border border-[#d9f3ea] bg-[#f4fbf8] p-3">
-                            <p className="flex items-center gap-1.5 text-xs font-bold text-[#14765e]">
-                              <MessageSquareText className="size-3.5" />
-                              Nhận xét đánh giá
-                            </p>
-                            <p className="mt-1.5 text-sm leading-relaxed whitespace-pre-line text-[#1E3A5F]">
-                              {group.main.aiFeedback?.trim() ||
-                                'Chưa có nhận xét AI chi tiết cho câu này.'}
-                            </p>
-                            {group.main.lecturerNotes?.trim() && (
-                              <p className="mt-2 rounded-lg bg-white px-2.5 py-1.5 text-xs font-semibold text-[#1C4D8D]">
-                                Ghi chú hậu kiểm của Giảng viên: {group.main.lecturerNotes}
-                              </p>
-                            )}
-                          </div>
-                        )}
-                      </>
+                    {appeal && (
+                      <span className={officialAppealStatusChip(appeal.status)}>{appealLabel}</span>
                     )}
-
-                    {group.followUps.map((followUp, fuIdx) => {
-                      const followUpScore = isFinalized
-                        ? (followUp.finalScore ?? followUp.aiScore)
-                        : null
-                      return (
-                        <div
-                          key={followUp.submissionId || `${group.questionId}-fu-${fuIdx}`}
-                          className="space-y-2.5 rounded-2xl border border-[#9EB7D2] bg-[#F4FBFD] p-3.5"
-                        >
-                          <div className="flex items-start justify-between gap-3">
-                            <div className="min-w-0">
-                              <p className="text-xs font-bold text-[#1C4D8D]">
-                                Câu hỏi phụ {followUp.followUpIndex || fuIdx + 1}
-                              </p>
-                              <p className="mt-1 text-sm leading-relaxed font-semibold whitespace-pre-line text-[#0F2854]">
-                                {followUp.followUpPrompt?.trim() ||
-                                  followUp.content?.trim() ||
-                                  'Câu hỏi phụ làm rõ nội dung trình bày.'}
-                              </p>
-                            </div>
-                            {isFinalized && (
-                              <span className="shrink-0 rounded-full border border-[#9EB7D2] bg-white px-2.5 py-1 text-sm font-bold text-[#1C4D8D]">
-                                {followUpScore !== null && followUpScore !== undefined
-                                  ? `${followUpScore.toFixed(1)}/10`
-                                  : '—'}
-                              </span>
-                            )}
-                          </div>
-
-                          <div className="rounded-xl bg-[#4988C4]/16 p-3">
-                            <p className="text-xs font-bold text-[#1C4D8D]">
-                              Câu trả lời phụ của bạn
-                            </p>
-                            <p className="mt-1.5 text-sm leading-relaxed whitespace-pre-line text-[#0F2854]">
-                              {followUp.transcript?.trim() || 'Không ghi nhận nội dung trả lời.'}
-                            </p>
-                          </div>
-
-                          {isFinalized && (
-                            <div className="rounded-xl border border-[#d9f3ea] bg-[#f4fbf8] p-3">
-                              <p className="flex items-center gap-1.5 text-xs font-bold text-[#14765e]">
-                                <MessageSquareText className="size-3.5" />
-                                Nhận xét câu hỏi phụ
-                              </p>
-                              <p className="mt-1.5 text-sm leading-relaxed whitespace-pre-line text-[#1E3A5F]">
-                                {followUp.aiFeedback?.trim() ||
-                                  'Chưa có nhận xét AI chi tiết cho câu hỏi phụ này.'}
-                              </p>
-                              {followUp.lecturerNotes?.trim() && (
-                                <p className="mt-2 rounded-lg bg-white px-2.5 py-1.5 text-xs font-semibold text-[#1C4D8D]">
-                                  Ghi chú hậu kiểm của Giảng viên: {followUp.lecturerNotes}
-                                </p>
-                              )}
-                            </div>
-                          )}
-                        </div>
-                      )
-                    })}
+                  </div>
+                  <h3 className="break-words text-lg font-bold tracking-[-0.02em] text-[#0F2854]">{title}</h3>
+                  {ticket.courseName && ticket.courseName !== title && (
+                    <p className="break-words text-sm text-[#1E3A5F]">{ticket.courseName}</p>
+                  )}
+                </div>
+                <dl className="space-y-2 text-sm">
+                  <div className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-2">
+                    <Clock3 className="row-span-2 mt-0.5 size-4 text-[#1C4D8D]" aria-hidden="true" />
+                    <dt className="text-xs font-medium text-[#1E3A5F]">Thời gian</dt>
+                    <dd className="font-bold tabular-nums text-[#0F2854]">
+                      {formatOfficialExamWindow(ticket.startTime, ticket.endTime, ticket.examDate)}
+                    </dd>
+                  </div>
+                  <div className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-2">
+                    <MapPin className="row-span-2 mt-0.5 size-4 text-[#1C4D8D]" aria-hidden="true" />
+                    <dt className="text-xs font-medium text-[#1E3A5F]">Phòng thi</dt>
+                    <dd className="break-words font-bold text-[#0F2854]">
+                      {ticket.roomLab.trim() || 'Chưa công bố phòng'}
+                    </dd>
+                  </div>
+                </dl>
+                {published && ticket.finalScore != null && (
+                  <div className="lg:col-start-3">
+                    <p className="text-sm font-semibold text-[#0F2854]">Điểm</p>
+                    <p className="text-base font-bold tabular-nums text-[#14765e]">
+                      {ticket.finalScore.toLocaleString('vi-VN', { maximumFractionDigits: 2 })} / 10
+                    </p>
                   </div>
                 )}
-              </article>
+                {published && (
+                  <button type="button" className={cn(ds.outlineButton, 'w-fit lg:col-start-4 lg:justify-self-end')} onClick={() => onOpen(ticket.ticketId)}>
+                    <Eye className="size-4 shrink-0" aria-hidden="true" />
+                    Xem chi tiết
+                  </button>
+                )}
+              </li>
             )
           })}
-        </div>
+        </ul>
+      )}
+      {rows.length > 0 && (
+        <CompactPagination label="Phân trang lịch thi chính thức" page={currentPage} pageCount={pageCount} onPageChange={setPage} />
       )}
     </div>
   )
 }
 
-function LiveExamHistoryPage() {
-  const navigate = useNavigate()
+export function StudentOfficialExamsPage() {
   const { user } = useAuth()
   const userId = user?.id
   const [searchParams, setSearchParams] = useSearchParams()
+  const [appealsDialogOpen, setAppealsDialogOpen] = useState(false)
+  const [appealsPage, setAppealsPage] = useState(1)
+  const [appealsUnavailable, setAppealsUnavailable] = useState(false)
 
-  const [practiceItems, setPracticeItems] = useState<PracticeHistoryItem[]>([])
-  const [mockItems, setMockItems] = useState<MockExamHistoryItem[]>([])
-  const [inClassShifts, setInClassShifts] = useState<InClassShift[]>([])
   const [officialItems, setOfficialItems] = useState<LiveOfficialExamSummary[]>([])
   const [appeals, setAppeals] = useState<Appeal[]>([])
-
-  const [categoryFilter, setCategoryFilter] = useState<HistoryCategory>(() => {
-    const paramType = searchParams.get('type')
-    return paramType === 'practice' ||
-      paramType === 'mock' ||
-      paramType === 'in_class' ||
-      paramType === 'official'
-      ? paramType
-      : 'all'
-  })
-  const [courseFilter, setCourseFilter] = useState<string>('ALL')
-  const searchQueryInput = useSearchInput()
-  const searchQuery = searchQueryInput.query
+  const appealsPageCount = Math.max(1, Math.ceil(appeals.length / OFFICIAL_LIST_PAGE_SIZE))
+  const currentAppealsPage = Math.min(appealsPage, appealsPageCount)
+  const appealsPageStart = (currentAppealsPage - 1) * OFFICIAL_LIST_PAGE_SIZE
+  const visibleAppeals = [...appeals]
+    .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
+    .slice(appealsPageStart, appealsPageStart + OFFICIAL_LIST_PAGE_SIZE)
 
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
-  const [notice, setNotice] = useState<string | null>(null)
 
   const [activeModal, setActiveModal] = useState<{
-    category: 'practice' | 'mock' | 'in_class' | 'official'
     id: string
   } | null>(null)
   const [modalLoading, setModalLoading] = useState(false)
   const [modalLoadFailed, setModalLoadFailed] = useState(false)
   const [appealReasonError, setAppealReasonError] = useState('')
-  const [practiceDetails, setPracticeDetails] = useState<Record<string, PracticeSessionDetail>>({})
-  const [mockDetails, setMockDetails] = useState<Record<string, MockExamScorecardData>>({})
-  const [inClassResults, setInClassResults] = useState<Record<string, StudentExamResult[]>>({})
   const [officialGrades, setOfficialGrades] = useState<Record<string, StudentOfficialExamGrade>>({})
   const [appealScope, setAppealScope] = useState<string>('whole')
   const [appealReason, setAppealReason] = useState('')
@@ -1255,34 +1117,11 @@ function LiveExamHistoryPage() {
     setError(null)
     setOfficialGrades({})
 
-    const [practiceRes, mockRes, inClassRes, dashboardRes, appealsRes] = await Promise.allSettled([
-      practiceService.getStudentHistory(userId),
-      mockExamService.getHistory({ pageIndex: 1, pageSize: 50 }),
-      inClassShiftService.listStudentShifts(),
+    const [dashboardRes, appealsRes] = await Promise.allSettled([
       apiClient.get<unknown>('/student/dashboard'),
       appealsService.list(),
     ])
     if (historyEpochRef.current !== requestEpoch) return
-
-    if (practiceRes.status === 'fulfilled') {
-      setPracticeItems(practiceRes.value)
-    } else {
-      setPracticeItems([])
-    }
-
-    if (mockRes.status === 'fulfilled') {
-      setMockItems(mockRes.value.items)
-    } else {
-      setMockItems([])
-    }
-
-    if (inClassRes.status === 'fulfilled') {
-      setInClassShifts(
-        inClassRes.value.filter((shift) => Boolean(shift.myParticipationStatus?.trim())),
-      )
-    } else {
-      setInClassShifts([])
-    }
 
     if (dashboardRes.status === 'fulfilled') {
       const dashboard = unwrapDashboardPayload<Record<string, unknown>>(dashboardRes.value.data)
@@ -1331,151 +1170,60 @@ function LiveExamHistoryPage() {
       setOfficialItems([])
     }
 
+    setAppealsUnavailable(appealsRes.status === 'rejected')
     if (appealsRes.status === 'fulfilled') {
       setAppeals(appealsRes.value)
     } else {
       setAppeals([])
     }
 
-    if (
-      practiceRes.status === 'rejected' &&
-      mockRes.status === 'rejected' &&
-      inClassRes.status === 'rejected' &&
-      dashboardRes.status === 'rejected'
-    ) {
-      setError(extractErrorMessage(practiceRes.reason))
-    }
-
+    if (dashboardRes.status === 'rejected') setError(extractErrorMessage(dashboardRes.reason))
     setLoading(false)
-  }, [userId])
+  }, [])
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
       void loadAllHistories()
     }, 0)
     return () => window.clearTimeout(timer)
-  }, [loadAllHistories])
+  }, [loadAllHistories, userId])
 
-  const openDetailModal = useCallback(
-    async (category: 'practice' | 'mock' | 'in_class' | 'official', id: string) => {
-      const requestEpoch = ++modalEpochRef.current
-      setActiveModal({ category, id })
-      setModalLoading(false)
-      setModalLoadFailed(false)
-      setAppealReason('')
-      setAppealReasonError('')
-      setAppealScope('whole')
+  const openDetailModal = async (id: string) => {
+    const requestEpoch = ++modalEpochRef.current
+    setActiveModal({ id })
+    setModalLoading(false)
+    setModalLoadFailed(false)
+    setAppealReason('')
+    setAppealReasonError('')
+    setAppealScope('whole')
 
-      if (category === 'practice') {
-        if (practiceDetails[id]) return
-        setModalLoading(true)
-        try {
-          const detail = await practiceService.getSession(id)
-          if (modalEpochRef.current !== requestEpoch) return
-          setPracticeDetails((prev) => ({ ...prev, [id]: detail }))
-        } catch (err) {
-          if (modalEpochRef.current !== requestEpoch) return
-          setModalLoadFailed(true)
-          toast.error(
-            extractErrorMessage(err, 'Không thể tải chi tiết câu hỏi và nhận xét phiên luyện tập.'),
-          )
-        } finally {
-          if (modalEpochRef.current === requestEpoch) setModalLoading(false)
-        }
-        return
-      }
-
-      if (category === 'mock') {
-        const cachedMock = mockDetails[id]
-        if (cachedMock && !cachedMock.isGradingPending) return
-        setModalLoading(true)
-        try {
-          const detail = await mockExamService.getHistoryDetail(id)
-          if (modalEpochRef.current !== requestEpoch) return
-          setMockDetails((prev) => ({ ...prev, [id]: detail }))
-          if (!detail.isGradingPending) {
-            setMockItems((current) =>
-              current.map((entry) =>
-                entry.sessionId === id
-                  ? { ...entry, status: 'graded', totalScore: detail.totalScore }
-                  : entry,
-              ),
-            )
-          }
-        } catch (err) {
-          if (modalEpochRef.current !== requestEpoch) return
-          setModalLoadFailed(true)
-          toast.error(extractErrorMessage(err, 'Không thể tải bảng điểm chi tiết ca thi thử này.'))
-        } finally {
-          if (modalEpochRef.current === requestEpoch) setModalLoading(false)
-        }
-        return
-      }
-
-      if (category === 'in_class') {
-        const targetShift = inClassShifts.find((s) => s.id === id)
-        const isFinalized =
-          targetShift?.status === 'FINALIZED' || Boolean(targetShift?.isLocked)
-        if (inClassResults[id] && isFinalized) return
-        setModalLoading(true)
-        try {
-          const results = await inClassShiftService.listStudentResults(id)
-          if (modalEpochRef.current !== requestEpoch) return
-          setInClassResults((prev) => ({ ...prev, [id]: results }))
-        } catch (err) {
-          if (modalEpochRef.current !== requestEpoch) return
-          setModalLoadFailed(true)
-          toast.error(
-            extractErrorMessage(err, 'Không thể tải chi tiết bài kiểm tra trên lớp này.'),
-          )
-        } finally {
-          if (modalEpochRef.current === requestEpoch) setModalLoading(false)
-        }
-        return
-      }
-
-      if (category === 'official') {
-        if (officialGrades[id]) return
-        setModalLoading(true)
-        try {
-          const grade = await officialExamService.getStudentGrade(id, userId)
-          if (modalEpochRef.current !== requestEpoch) return
-          setOfficialGrades((prev) => ({ ...prev, [id]: grade }))
-        } catch (err) {
-          if (modalEpochRef.current !== requestEpoch) return
-          setModalLoadFailed(true)
-          toast.error(
-            extractErrorMessage(
-              err,
-              'Điểm ca thi chính thức chưa được công bố hoặc chưa có dữ liệu hậu kiểm.',
-            ),
-          )
-        } finally {
-          if (modalEpochRef.current === requestEpoch) setModalLoading(false)
-        }
-      }
-    },
-    [inClassResults, inClassShifts, mockDetails, officialGrades, practiceDetails, userId],
-  )
+    if (officialGrades[id]) return
+    setModalLoading(true)
+    try {
+      const grade = await officialExamService.getStudentGrade(id, userId)
+      if (modalEpochRef.current !== requestEpoch) return
+      setOfficialGrades((prev) => ({ ...prev, [id]: grade }))
+    } catch (err) {
+      if (modalEpochRef.current !== requestEpoch) return
+      setModalLoadFailed(true)
+      toast.error(
+        extractErrorMessage(
+          err,
+          'Điểm ca thi chính thức chưa được công bố hoặc chưa có dữ liệu hậu kiểm.',
+        ),
+      )
+    } finally {
+      if (modalEpochRef.current === requestEpoch) setModalLoading(false)
+    }
+  }
+  const openDetailFromSearch = useEffectEvent(openDetailModal)
 
   useEffect(() => {
-    const paramType = searchParams.get('type')
-    const paramId = searchParams.get('id')
-    if (
-      paramType === 'practice' ||
-      paramType === 'mock' ||
-      paramType === 'in_class' ||
-      paramType === 'official'
-    ) {
-      const timer = window.setTimeout(() => {
-        setCategoryFilter(paramType)
-        if (paramId) {
-          void openDetailModal(paramType, paramId)
-        }
-      }, 0)
-      return () => window.clearTimeout(timer)
-    }
-  }, [openDetailModal, searchParams])
+    const id = searchParams.get('id')
+    if (!id) return
+    const timer = window.setTimeout(() => void openDetailFromSearch(id), 0)
+    return () => window.clearTimeout(timer)
+  }, [searchParams])
 
   const closeDetailModal = () => {
     modalEpochRef.current += 1
@@ -1516,7 +1264,8 @@ function LiveExamHistoryPage() {
             }
           : current,
       )
-      setNotice('Đã xác nhận đồng ý kết quả điểm thi chính thức.')
+      const message = 'Đã xác nhận đồng ý kết quả điểm thi chính thức.'
+      toast.success(message)
     } catch (requestError) {
       toast.error(extractErrorMessage(requestError))
     } finally {
@@ -1576,7 +1325,7 @@ function LiveExamHistoryPage() {
       } : current)
       setAppealReason('')
       setAppealScope('whole')
-      setNotice('Đã gửi đơn phúc khảo để tiếp nhận và xử lý.')
+      toast.success('Đã gửi đơn phúc khảo để tiếp nhận và xử lý.')
     } catch (requestError) {
       toast.error(extractErrorMessage(requestError))
     } finally {
@@ -1585,600 +1334,127 @@ function LiveExamHistoryPage() {
     }
   }
 
-  const unifiedRows = useMemo<UnifiedHistoryRow[]>(() => {
-    const rows: UnifiedHistoryRow[] = []
-
-    practiceItems.forEach((item) => {
-      const isFull = item.practiceMode === 'full_session'
-      const inProgress = item.status === 'in_progress'
-      rows.push({
-        uid: `practice-${item.sessionId}`,
-        rawId: item.sessionId,
-        category: 'practice',
-        badgeLabel: isFull ? 'Luyện trọn gói' : 'Luyện từng câu',
-        courseCode: item.courseCode,
-        courseName: item.courseName,
-        title: item.courseName,
-        subtitle: `Đã trả lời ${item.answeredQuestions}/${item.totalQuestions} câu chính`,
-        timestamp: item.endedAt ?? item.startedAt,
-        statusRaw: item.status,
-        statusLabel:
-          item.status === 'completed'
-            ? 'Hoàn tất'
-            : item.status === 'in_progress'
-              ? 'Đang diễn ra'
-              : item.status === 'timed_out'
-                ? 'Hết giờ'
-                : 'Đã kết thúc',
-        statusTone:
-          item.status === 'completed' ? 'emerald' : item.status === 'in_progress' ? 'amber' : 'slate',
-        score: item.averageScore,
-        canContinue: inProgress,
-        continueUrl: inProgress
-          ? `/practice/session?session=${encodeURIComponent(item.sessionId)}`
-          : null,
-      })
-    })
-
-    mockItems.forEach((item) => {
-      const normalizedStatus = item.status.toLowerCase()
-      const inProgress = normalizedStatus === 'in_progress'
-      const isSubmittedPending = normalizedStatus === 'submitted'
-      rows.push({
-        uid: `mock-${item.sessionId}`,
-        rawId: item.sessionId,
-        category: 'mock',
-        badgeLabel: 'Thi thử tính giờ',
-        courseCode: item.courseCode,
-        courseName: item.courseName,
-        title: item.courseName,
-        subtitle: `Đã trả lời ${item.answeredQuestions}/${item.totalQuestions} câu · Thời lượng ${item.durationMinutes} phút`,
-        timestamp: item.startedAt,
-        statusRaw: item.status,
-        statusLabel: inProgress
-          ? 'Đang làm bài'
-          : isSubmittedPending
-            ? 'Đã nộp · Chờ chấm điểm'
-            : 'Đã nộp & Chấm điểm',
-        statusTone: inProgress || isSubmittedPending ? 'amber' : 'blue',
-        score: item.totalScore,
-        canContinue: inProgress,
-        continueUrl: inProgress ? `/mock-exam/session?session=${encodeURIComponent(item.sessionId)}` : null,
-      })
-    })
-
-    inClassShifts.forEach((shift) => {
-      const isFinalized = shift.status === 'FINALIZED' || Boolean(shift.isLocked)
-      const partStatus = (shift.myParticipationStatus ?? '').trim().toUpperCase()
-      const canContinue =
-        !isFinalized &&
-        shift.status === 'ACTIVE' &&
-        (partStatus === 'JOINED' || partStatus === 'IN_PROGRESS') &&
-        (shift.myRemainingSeconds ?? 1) > 0
-      const isAbsent = !isFinalized && partStatus === 'ABSENT'
-
-      rows.push({
-        uid: `in_class-${shift.id}`,
-        rawId: shift.id,
-        category: 'in_class',
-        badgeLabel: 'Kiểm tra trên lớp',
-        courseCode: shift.courseCode,
-        courseName: shift.courseName || shift.className || shift.title,
-        title: shift.title,
-        subtitle: `${shift.className}${shift.courseName ? ` · ${shift.courseName}` : ''} · ${shift.questionCount} câu hỏi chính`,
-        timestamp: shift.finalizedAt ?? shift.myJoinedAt ?? shift.startTime ?? shift.createdAt,
-        statusRaw: shift.status,
-        statusLabel: isFinalized
-          ? 'Đã chốt điểm'
-          : canContinue
-            ? 'Đang làm bài'
-            : isAbsent
-              ? 'Vắng mặt'
-              : 'Đã nộp · Chờ GV chốt điểm',
-        statusTone: isFinalized
-          ? 'emerald'
-          : canContinue
-            ? 'amber'
-            : isAbsent
-              ? 'slate'
-              : 'blue',
-        score: isFinalized ? (shift.myFinalScore ?? null) : null,
-        canContinue,
-        continueUrl: canContinue
-          ? `/in-class-exam/session?shiftId=${encodeURIComponent(shift.id)}`
-          : null,
-      })
-    })
-
-    officialItems.forEach((item) => {
-      if (!isPublishedOfficialTicket(item.status, item)) return
-
-      const canViewGrade = true
-      rows.push({
-        uid: `official-${item.ticketId}`,
-        rawId: item.ticketId,
-        category: 'official',
-        badgeLabel: 'Thi chính thức',
-        courseCode: item.courseCode,
-        courseName: item.courseName || item.sessionTitle,
-        title: item.courseName || item.sessionTitle,
-        subtitle: `${item.shiftName} · ${formatRoomLabel(item.roomLab)} · Số ghế ${item.seatNumber}`,
-        timestamp: item.startTime || item.examDate,
-        statusRaw: item.status,
-        statusLabel: item.isLocked
-          ? 'Đã công bố & Khóa điểm'
-          : canViewGrade
-            ? 'Đã công bố điểm'
-            : item.status,
-        statusTone: canViewGrade ? 'emerald' : 'amber',
-        score: item.finalScore,
-        canContinue: false,
-        continueUrl: null,
-      })
-    })
-
-    return rows.sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime())
-  }, [inClassShifts, mockItems, officialItems, practiceItems])
-
-  const courseOptions = useMemo(() => {
-    const map = new Map<string, string>()
-    unifiedRows.forEach((row) => {
-      if (row.courseCode && !map.has(row.courseCode)) {
-        map.set(row.courseCode, row.courseName)
-      }
-    })
-    return Array.from(map.entries()).map(([code, name]) => ({ code, name }))
-  }, [unifiedRows])
-
-  const filteredRows = useMemo(() => {
-    return unifiedRows.filter((row) => {
-      if (categoryFilter !== 'all' && row.category !== categoryFilter) return false
-      if (courseFilter !== 'ALL' && row.courseCode !== courseFilter) return false
-      if (searchQuery.trim()) {
-        const q = searchQuery.trim().toLowerCase()
-        const hay = `${row.courseCode} ${row.courseName} ${row.title} ${row.subtitle} ${row.badgeLabel}`.toLowerCase()
-        if (!hay.includes(q)) return false
-      }
-      return true
-    })
-  }, [categoryFilter, courseFilter, searchQuery, unifiedRows])
-
-  const stats = useMemo(() => {
-    const practiceScored = practiceItems
-      .map((i) => i.averageScore)
-      .filter((s): s is number => s !== null && Number.isFinite(s))
-    const mockScored = mockItems
-      .map((i) => i.totalScore)
-      .filter((s): s is number => s !== null && Number.isFinite(s))
-    const finalizedInClassShifts = inClassShifts.filter(
-      (shift) => shift.status === 'FINALIZED' || Boolean(shift.isLocked),
-    )
-    const inClassScored = finalizedInClassShifts
-      .map((shift) => shift.myFinalScore)
-      .filter((s): s is number => typeof s === 'number' && Number.isFinite(s))
-    const publishedOfficialItems = officialItems.filter((item) =>
-      isPublishedOfficialTicket(item.status, item),
-    )
-    const officialScored = publishedOfficialItems
-      .map((i) => i.finalScore)
-      .filter((s): s is number => s !== null && Number.isFinite(s))
-
-    return {
-      practiceCount: practiceItems.length,
-      practiceAvg: averageScore(practiceScored),
-      mockCount: mockItems.length,
-      mockAvg: averageScore(mockScored),
-      inClassCount: finalizedInClassShifts.length,
-      inClassAvg: averageScore(inClassScored),
-      officialCount: publishedOfficialItems.length,
-      officialAvg: averageScore(officialScored),
-    }
-  }, [inClassShifts, mockItems, officialItems, practiceItems])
-
   return (
     <div lang="vi" className={ds.page}>
       <PageBanner
-        icon={BarChart3}
-        eyebrow="Hồ sơ kết quả & bảng điểm"
-        title="Lịch sử Luyện tập, Thi thử & Kết quả Kiểm tra / Thi chính thức"
-        description="Tra cứu phiên luyện tập, ca thi thử, bài kiểm tra trên lớp và kết quả thi chính thức kèm bảng điểm theo tiêu chí chi tiết."
+        icon={CalendarDays}
+        eyebrow="Kỳ thi của tôi"
+        title="Thi chính thức"
+        description="Theo dõi các ca được phân công và kết quả của từng bài thi."
         extras={
           <>
-            <BannerFact icon={Mic2}>Luyện tập</BannerFact>
-            <BannerFact icon={BookOpenCheck} tone="green">
-              Thi thử
-            </BannerFact>
-            <BannerFact icon={ClipboardCheck}>
-              Kiểm tra trên lớp
-            </BannerFact>
-            <BannerFact icon={Trophy} tone="violet">
-              Thi chính thức
-            </BannerFact>
+            <BannerFact icon={CalendarDays}>Lịch thi cá nhân</BannerFact>
+            <BannerFact icon={FileCheck2} tone="green">Bảng điểm đã công bố</BannerFact>
+            <BannerFact icon={MessageSquareText} tone="violet">Theo dõi đơn phúc khảo</BannerFact>
           </>
         }
       />
-
-      <StatusToast
-        notice={notice}
-        error={error}
-        onDismiss={() => {
-          setError(null)
-          setNotice(null)
-        }}
-      />
-
-      <section aria-label="Thống kê tổng hợp" className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
-        <article className="rounded-2xl border border-[#b7e4cf] bg-[#f3fbf7] p-4 shadow-[0_7px_24px_rgba(15,40,84,0.04)] sm:p-5">
-          <div className="flex items-start justify-between gap-3">
-            <div>
-              <span className="inline-flex rounded-full border border-[#b7e4cf] bg-white px-2.5 py-0.5 text-[11px] font-bold text-[#0f765b] shadow-2xs">
-                Luyện tập tự do
-              </span>
-              <div className="mt-2.5 flex items-baseline gap-2">
-                <strong className="text-3xl font-black text-[#0F2854]">
-                  {stats.practiceCount}
-                </strong>
-                <span className="text-xs font-bold text-[#0f765b]">phiên luyện tập</span>
-              </div>
-              <p className="mt-2 text-xs font-semibold text-[#1E3A5F]">
-                Điểm trung bình:{' '}
-                <strong className="text-[#0f765b]">
-                  {stats.practiceAvg === null ? 'Chưa chấm' : `${stats.practiceAvg.toFixed(2)}/10`}
-                </strong>
-              </p>
-            </div>
-            <div className="flex size-10 items-center justify-center rounded-xl bg-[#16836a] text-white shadow-xs">
-              <Mic2 className="size-5" />
-            </div>
-          </div>
-        </article>
-
-        <article className="rounded-2xl border border-[#9EB7D2] bg-[#f3f9fd] p-4 shadow-[0_7px_24px_rgba(15,40,84,0.04)] sm:p-5">
-          <div className="flex items-start justify-between gap-3">
-            <div>
-              <span className="inline-flex rounded-full border border-[#9EB7D2] bg-white px-2.5 py-0.5 text-[11px] font-bold text-[#1C4D8D] shadow-2xs">
-                Thi thử tính giờ
-              </span>
-              <div className="mt-2.5 flex items-baseline gap-2">
-                <strong className="text-3xl font-black text-[#0F2854]">{stats.mockCount}</strong>
-                <span className="text-xs font-bold text-[#1C4D8D]">ca thi thử</span>
-              </div>
-              <p className="mt-2 text-xs font-semibold text-[#1E3A5F]">
-                Điểm trung bình:{' '}
-                <strong className="text-[#1C4D8D]">
-                  {stats.mockAvg === null ? 'Chưa chấm' : `${stats.mockAvg.toFixed(2)}/10`}
-                </strong>
-              </p>
-            </div>
-            <div className="flex size-10 items-center justify-center rounded-xl bg-[#1C4D8D] text-white shadow-xs">
-              <Clock3 className="size-5" />
-            </div>
-          </div>
-        </article>
-
-        <article className="rounded-2xl border border-[#9dd5e6] bg-[#f2fafe] p-4 shadow-[0_7px_24px_rgba(15,40,84,0.04)] sm:p-5">
-          <div className="flex items-start justify-between gap-3">
-            <div>
-              <span className="inline-flex rounded-full border border-[#9dd5e6] bg-white px-2.5 py-0.5 text-[11px] font-bold text-[#0e7490] shadow-2xs">
-                Kiểm tra trên lớp
-              </span>
-              <div className="mt-2.5 flex items-baseline gap-2">
-                <strong className="text-3xl font-black text-[#0F2854]">
-                  {stats.inClassCount}
-                </strong>
-                <span className="text-xs font-bold text-[#0e7490]">ca kiểm tra</span>
-              </div>
-              <p className="mt-2 text-xs font-semibold text-[#1E3A5F]">
-                Điểm đã chốt TB:{' '}
-                <strong className="text-[#0e7490]">
-                  {stats.inClassAvg === null ? 'Chờ chốt điểm' : `${stats.inClassAvg.toFixed(2)}/10`}
-                </strong>
-              </p>
-            </div>
-            <div className="flex size-10 items-center justify-center rounded-xl bg-[#0e7490] text-white shadow-xs">
-              <ClipboardCheck className="size-5" />
-            </div>
-          </div>
-        </article>
-
-        <article className="rounded-2xl border border-[#d4c4f5] bg-[#f7f3fd] p-4 shadow-[0_7px_24px_rgba(15,40,84,0.04)] sm:p-5">
-          <div className="flex items-start justify-between gap-3">
-            <div>
-              <span className="inline-flex rounded-full border border-[#c4afe8] bg-white px-2.5 py-0.5 text-[11px] font-bold text-[#6d4cc4] shadow-2xs">
-                Thi chính thức
-              </span>
-              <div className="mt-2.5 flex items-baseline gap-2">
-                <strong className="text-3xl font-black text-[#0F2854]">
-                  {stats.officialCount}
-                </strong>
-                <span className="text-xs font-bold text-[#6d4cc4]">vé phòng thi</span>
-              </div>
-              <p className="mt-2 text-xs font-semibold text-[#1E3A5F]">
-                Điểm công bố TB:{' '}
-                <strong className="text-[#6d4cc4]">
-                  {stats.officialAvg === null ? 'Chưa công bố' : `${stats.officialAvg.toFixed(2)}/10`}
-                </strong>
-              </p>
-            </div>
-            <div className="flex size-10 items-center justify-center rounded-xl bg-[#6d4cc4] text-white shadow-xs">
-              <ShieldCheck className="size-5" />
-            </div>
-          </div>
-        </article>
-      </section>
-
-      <section className={cn(ds.section, 'overflow-hidden')}>
-        <div
-          className={cn(
-            ds.sectionHeader,
-            'flex flex-col gap-3',
-          )}
-        >
-          <div className={ds.sectionHeading}>
-            <div className={ds.sectionTitleRow}>
-              <span className={ds.sectionIconWrap}>
-                <History className={ds.sectionIcon} />
-              </span>
-              <h2 className={ds.sectionTitle}>Danh sách phiên làm bài</h2>
-              <span className={ds.sectionBadge}>{filteredRows.length} bản ghi</span>
-            </div>
-            <p className={ds.sectionHint}>Bấm vào bản ghi để xem bảng điểm chi tiết</p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2 lg:flex-nowrap">
-            <div className="relative">
-              <Filter className="pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2 text-[#1C4D8D]" />
-              <select
-                value={courseFilter}
-                onChange={(event) => setCourseFilter(event.target.value)}
-                aria-label="Lọc theo môn học"
-                className={cn(ds.filterCourse, 'min-h-9 rounded-xl border border-[#4988C4] bg-white py-1.5 pr-8 pl-8 text-xs font-bold text-[#0F2854] outline-none focus:border-[#1C4D8D]')}
-              >
-                <option value="ALL">Tất cả học phần</option>
-                {courseOptions.map((c) => (
-                  <option key={c.code} value={c.code}>
-                    {c.code} — {c.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="relative">
-              <SearchField
-                type="search"
-                value={searchQueryInput.draft}
-                onChange={(event) => searchQueryInput.change(event.target.value)}
-                onKeyDown={searchQueryInput.onKeyDown}
-                placeholder="Tìm môn học, ca thi..."
-                className={cn(ds.searchControl, 'min-h-9 rounded-xl border border-[#4988C4] bg-white py-1.5 pr-3 pl-8 text-xs font-medium text-[#0F2854] outline-none focus:border-[#1C4D8D]')}
-              />
-            </div>
-
-            <button
-              type="button"
-              onClick={() => void loadAllHistories()}
-              disabled={loading}
-              className={ds.outlineButton}
-            >
-              <RefreshCw className={cn('size-3.5', loading && 'animate-spin')} />
-              {loading ? 'Đang đồng bộ...' : 'Làm mới'}
+      <section className={ds.section} aria-label="Lịch thi chính thức">
+        <SectionHeader
+          icon={CalendarDays}
+          title="Lịch thi chính thức"
+          hint="Bài thi được thực hiện trên ứng dụng desktop."
+          action={
+            <button type="button" className={ds.outlineButton} onClick={() => {
+              setAppealsPage(1)
+              setAppealsDialogOpen(true)
+            }}>
+              <FileText className="size-4" aria-hidden="true" />
+              Đơn phúc khảo
+              {appeals.length > 0 && <span className={ds.infoChip}>{appeals.length}</span>}
             </button>
-          </div>
-        </div>
-
-        <div className="border-b border-[#9EB7D2] bg-[#F4FBFD] px-4 py-3 sm:px-6">
-          <div className="flex flex-wrap items-center gap-1.5">
-            {(
-              [
-                { id: 'all', label: 'Tất cả', count: unifiedRows.length },
-                { id: 'practice', label: 'Luyện tập', count: practiceItems.length },
-                { id: 'mock', label: 'Thi thử', count: mockItems.length },
-                { id: 'in_class', label: 'Kiểm tra trên lớp', count: inClassShifts.length },
-                {
-                  id: 'official',
-                  label: 'Thi chính thức',
-                  count: unifiedRows.filter((row) => row.category === 'official').length,
-                },
-              ] as const
-            ).map((tab) => {
-              const active = categoryFilter === tab.id
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => setCategoryFilter(tab.id)}
-                  className={cn(
-                    'inline-flex min-h-9 items-center gap-2 rounded-xl px-3.5 py-1.5 text-xs font-bold transition',
-                    active
-                      ? 'bg-[#1C4D8D] text-white shadow-xs'
-                      : 'bg-white text-[#0F2854] hover:bg-[#4988C4]/18',
-                  )}
-                >
-                  <span>{tab.label}</span>
-                  <span
-                    className={cn(
-                      'rounded-full px-2 py-0.5 text-[11px]',
-                      active ? 'bg-white/20 text-white' : 'bg-[#4988C4]/16 text-[#1C4D8D]',
-                    )}
-                  >
-                    {tab.count}
-                  </span>
-                </button>
-              )
-            })}
-          </div>
-        </div>
-
-        <div className="divide-y divide-[#CBD8E6]">
+          }
+        />
+        <div className={cn(ds.sectionBody, 'space-y-4 px-3.5 py-3')}>
           {loading ? (
-            <div className="flex items-center justify-center gap-2.5 py-16 text-sm font-semibold text-[#1C4D8D]">
-              <LoaderCircle className="size-5 animate-spin" />
-              Đang tải toàn bộ lịch sử luyện tập, thi thử, kiểm tra trên lớp và thi chính thức...
+            <div role="status" className="flex items-center gap-2 py-6 text-sm text-[#1C4D8D]">
+              <LoaderCircle className="size-5 animate-spin" aria-hidden="true" /> Đang tải thông tin thi…
             </div>
-          ) : filteredRows.length === 0 ? (
-            <div className="p-4 sm:p-5">
-              <EmptyState
-                icon={History}
-                title="Chưa có bản ghi nào trong danh mục đã chọn"
-                description="Bắt đầu một phiên Luyện tập hoặc Thi thử để xem kết quả và nhận xét chi tiết tại đây."
-                action={
-                  <>
-                    <Link to="/practice" className={ds.primaryButton}>
-                      <Mic2 className="size-4" />
-                      Bắt đầu Luyện tập
-                    </Link>
-                    <Link to="/mock-exam" className={ds.outlineButton}>
-                      <BookOpenCheck className="size-4" />
-                      Vào phòng Thi thử
-                    </Link>
-                  </>
-                }
-              />
+          ) : error ? (
+            <div className="space-y-3">
+              <p role="alert" className="text-sm text-rose-700">{error}</p>
+              <button type="button" className={ds.outlineButton} onClick={() => void loadAllHistories()}>Thử lại</button>
             </div>
           ) : (
-            filteredRows.map((row) => {
-              const isInProgressMock =
-                row.category === 'mock' && row.statusRaw.toLowerCase() === 'in_progress'
-              const canActivateRow = isInProgressMock ? Boolean(row.continueUrl) : true
-              return (
-              <article
-                key={row.uid}
-                onClick={(event) => {
-                  if (!canActivateRow || shouldIgnoreRowClick(event)) return
-                  if (isInProgressMock && row.continueUrl) {
-                    navigate(row.continueUrl)
-                    return
-                  }
-                  void openDetailModal(row.category, row.rawId)
-                }}
-                className={cn(
-                  'flex flex-col justify-between gap-4 p-4 transition sm:flex-row sm:items-center sm:px-6',
-                  canActivateRow && 'cursor-pointer hover:bg-[#EBF5FC]',
-                )}
-              >
-                <div className="flex min-w-0 flex-1 items-start gap-3.5">
-                  <span
-                    className={cn(
-                      'mt-0.5 inline-flex h-10 min-w-[76px] shrink-0 items-center justify-center rounded-xl px-2.5 text-xs font-black tracking-[0.02em]',
-                      courseCodeTone(row.courseCode),
-                    )}
-                  >
-                    {row.courseCode || 'MÔN'}
-                  </span>
-
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span
-                        className={cn(
-                          'inline-flex items-center gap-1 rounded-md border px-2.5 py-0.5 text-xs font-bold',
-                          row.category === 'practice' && 'border-[#b7e4cf] bg-[#e8f8f3] text-[#14765e]',
-                          row.category === 'mock' && 'border-[#0F2854] bg-[#0F2854] text-[#BDE8F5]',
-                          row.category === 'in_class' && 'border-[#9dd5e6] bg-[#e7f6fb] text-[#0e7490]',
-                          row.category === 'official' && 'border-[#c4afe8] bg-[#f3eefe] text-[#6d4cc4]',
-                        )}
-                      >
-                        {row.badgeLabel}
-                      </span>
-                      <span
-                        className={cn(
-                          'inline-flex rounded-full border px-2.5 py-0.5 text-xs font-bold',
-                          row.statusTone === 'emerald' && 'border-[#b7e4cf] bg-[#edfbf6] text-[#0f765b]',
-                          row.statusTone === 'blue' && 'border-[#9EB7D2] bg-[#4988C4]/16 text-[#1C4D8D]',
-                          row.statusTone === 'amber' && 'border-[#f3ddb0] bg-[#fff8eb] text-[#8a5511]',
-                          row.statusTone === 'slate' && 'border-[#d5dde8] bg-[#f1f5f9] text-[#1E3A5F]',
-                        )}
-                      >
-                        {row.statusLabel}
-                      </span>
-                      <span className="inline-flex items-center gap-1 text-xs font-medium text-[#1E3A5F]">
-                        <CalendarDays className="size-3.5 text-[#4988C4]" />
-                        {formatDateTime(row.timestamp)}
-                      </span>
-                    </div>
-
-                    <h3 className="mt-1.5 text-sm font-bold text-[#0F2854] sm:text-base">
-                      {row.title}
-                    </h3>
-                    <p className="mt-0.5 text-xs text-[#1E3A5F]">{row.subtitle}</p>
-                  </div>
-                </div>
-
-                <div className="flex flex-wrap items-center justify-between gap-3 sm:justify-end">
-                  <div
-                    className={cn(
-                      'rounded-xl px-3.5 py-2 text-right',
-                      row.score === null
-                        ? 'bg-[#fff8eb] text-[#8a5511]'
-                        : row.score >= 8
-                          ? 'bg-[#e8f8f3] text-[#14765e]'
-                          : row.score >= 5
-                            ? 'bg-[#4988C4]/14 text-[#0F2854]'
-                            : 'bg-[#fdecef] text-[#b8344b]',
-                    )}
-                  >
-                    <p className="text-[11px] font-bold tracking-[0.04em] uppercase">
-                      Điểm tổng kết
-                    </p>
-                    <p className="mt-0.5 text-base font-black">
-                      {row.score === null ? '—' : `${row.score.toFixed(2)} / 10`}
-                    </p>
-                  </div>
-
-                  <div data-row-click-ignore="true" className="flex items-center gap-2">
-                    {row.canContinue && row.continueUrl && (
-                      <Link
-                        to={row.continueUrl}
-                        className="inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-[#4988C4] bg-white px-3 py-2 text-xs font-bold text-[#1C4D8D] transition duration-200 hover:-translate-y-0.5 hover:bg-[#4988C4]/16 motion-reduce:transform-none"
-                      >
-                        Tiếp tục làm
-                        <ArrowRight className="size-3.5" />
-                      </Link>
-                    )}
-
-                    {!(row.category === 'mock' && row.statusRaw.toLowerCase() === 'in_progress') && (
-                      <button
-                        type="button"
-                        onClick={() => void openDetailModal(row.category, row.rawId)}
-                        className="inline-flex min-h-9 items-center gap-1.5 rounded-xl bg-[#1C4D8D] px-3.5 py-2 text-xs font-bold text-white shadow-sm transition duration-200 hover:-translate-y-0.5 hover:bg-[#0F2854] hover:shadow-[0_12px_22px_rgba(15,40,84,0.28)] motion-reduce:transform-none"
-                      >
-                        <FileCheck2 className="size-3.5" />
-                        Xem câu hỏi & nhận xét
-                      </button>
-                    )}
-                  </div>
-                </div>
-              </article>
-              )
-            })
+            <OfficialExamLists tickets={officialItems} appeals={appeals} onOpen={(id) => void openDetailModal(id)} />
           )}
         </div>
       </section>
+      {appealsDialogOpen && (
+        <FormDialog
+          titleId="student-official-appeals-title"
+          title="Đơn phúc khảo của tôi"
+          icon={FileText}
+          headerExtra={!loading && !appealsUnavailable && (
+            <span className={ds.sectionBadge}>{appeals.length} đơn</span>
+          )}
+          bodyClassName="bg-white p-0"
+          size="xl"
+          align="center"
+          maxHeight="max-h-[min(88vh,720px)]"
+          onClose={() => setAppealsDialogOpen(false)}
+          footer={!loading && !appealsUnavailable && appeals.length > 0 ? (
+            <DialogFooter className="justify-center bg-white sm:justify-center">
+              <CompactPagination
+                label="Phân trang đơn phúc khảo"
+                page={currentAppealsPage}
+                pageCount={appealsPageCount}
+                onPageChange={setAppealsPage}
+              />
+            </DialogFooter>
+          ) : undefined}
+        >
+          <div className="px-5">
+            {loading ? (
+              <p role="status" className="px-4 py-8 text-sm text-[#1E3A5F]">Đang tải đơn phúc khảo…</p>
+            ) : appealsUnavailable ? (
+              <div className="space-y-3 py-3.5">
+                <p role="alert" className="text-sm text-rose-700">Chưa tải được danh sách đơn phúc khảo.</p>
+                <button type="button" className={ds.outlineButton} onClick={() => void loadAllHistories()}>Thử lại</button>
+              </div>
+            ) : appeals.length === 0 ? (
+              <EmptyState
+                className="my-3.5"
+                icon={FileText}
+                title="Chưa có đơn phúc khảo"
+                description="Bạn có thể gửi đơn từ chi tiết bài thi đã công bố điểm nếu còn hạn và đủ điều kiện."
+              />
+            ) : (
+              <ul className="divide-y divide-[#CBD8E6] bg-white">
+                {visibleAppeals.map((appeal) => {
+                  const ticket = officialItems.find((item) => item.ticketId === appeal.ticketId)
+                  return (
+                    <li key={appeal.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
+                      <div className="min-w-0 flex-1 basis-48 space-y-1">
+                        <p className="break-words font-bold text-[#0F2854]">{ticket?.sessionTitle || appeal.sessionTitle || ticket?.courseName || ticket?.courseCode || 'Ca thi chính thức'}</p>
+                        <p className="text-xs text-[#1E3A5F]">{ticket?.courseName && `${ticket.courseName} · `}Gửi lúc {formatDateTime(appeal.createdAt)}</p>
+                        <span className={officialAppealStatusChip(appeal.status)}>{formatAppealStatusLabel(appeal.status)}</span>
+                      </div>
+                      <button type="button" className={ds.outlineButton} onClick={() => {
+                        setAppealsDialogOpen(false)
+                        setSearchParams({ id: appeal.ticketId, section: 'appeal', appealId: appeal.id })
+                      }}>
+                        Xem đơn <ArrowRight className="size-4" aria-hidden="true" />
+                      </button>
+                    </li>
+                  )
+                })}
+              </ul>
+            )}
+          </div>
+        </FormDialog>
+      )}
 
       {activeModal && (
         <FormDialog
           titleId="exam-history-detail-title"
-          eyebrow="Lịch sử & Kết quả"
-          title={
-            activeModal.category === 'practice'
-              ? 'Chi tiết phiên luyện tập'
-              : activeModal.category === 'mock'
-                ? 'Chi tiết ca thi thử'
-                : activeModal.category === 'in_class'
-                  ? 'Chi tiết kiểm tra trên lớp'
-                  : 'Chi tiết thi chính thức'
-          }
+          eyebrow="Thi chính thức"
+          title="Chi tiết thi chính thức"
           icon={Award}
           onClose={closeDetailModal}
           size="2xl"
           align="center"
           maxHeight="max-h-[min(90vh,820px)]"
-          footer={(
-            <DialogFooter className="bg-white">
-              <button type="button" onClick={closeDetailModal} className={ds.primaryButton}>
-                Đóng
-              </button>
-            </DialogFooter>
-          )}
         >
           {modalLoading ? (
             <div className="flex min-h-[260px] flex-col items-center justify-center gap-2 text-sm font-semibold text-[#1C4D8D]">
@@ -2187,45 +1463,7 @@ function LiveExamHistoryPage() {
             </div>
           ) : modalLoadFailed ? (
             <EmptyState compact icon={AlertCircle} title="Chưa thể hiển thị bảng điểm chi tiết" />
-          ) : activeModal.category === 'practice' && practiceDetails[activeModal.id] ? (
-            <PracticeSessionScorecard session={practiceDetails[activeModal.id]} />
-          ) : activeModal.category === 'mock' && mockDetails[activeModal.id] ? (
-            <MockExamScorecard scorecard={mockDetails[activeModal.id]} />
-          ) : activeModal.category === 'in_class' && inClassResults[activeModal.id] ? (
-            <InClassHistoryDetailView
-              key={activeModal.id}
-              shift={
-                inClassShifts.find((item) => item.id === activeModal.id) ?? {
-                  id: activeModal.id,
-                  classId: '',
-                  className: 'Lớp học phần',
-                  courseCode: '',
-                  courseName: '',
-                  title: 'Ca kiểm tra trên lớp',
-                  description: '',
-                  status: 'CLOSED',
-                  isLocked: false,
-                  startTime: '',
-                  durationMinutes: 20,
-                  examDurationMinutes: 20,
-                  questionCount: inClassResults[activeModal.id].filter((r) => !r.isFollowUp).length || 1,
-                  hasFollowUp: false,
-                  maxFollowUpQuestions: 0,
-                  isAutoPublishGrades: false,
-                  questionPoolMode: 'ALL_COURSE_BANK',
-                  selectedDifficulties: ['easy', 'medium', 'hard'],
-                  selectedCloIds: [],
-                  passwordRotationSeconds: 300,
-                  gracePeriodSeconds: 60,
-                  joinedCount: 1,
-                  submittedCount: 1,
-                  createdAt: '',
-                  myFinalScore: null,
-                }
-              }
-              results={inClassResults[activeModal.id]}
-            />
-          ) : activeModal.category === 'official' && officialGrades[activeModal.id] ? (
+          ) : officialGrades[activeModal.id] ? (
             <OfficialExamScorecardView
               key={activeModal.id}
               ticket={
@@ -2261,6 +1499,8 @@ function LiveExamHistoryPage() {
               onAcknowledge={() => void acknowledgeOfficialGrade(activeModal.id)}
               onCreateAppeal={() => void createOfficialAppeal(activeModal.id)}
               busy={actionBusy}
+              focusAppeal={searchParams.get('section') === 'appeal'}
+              focusedAppealId={searchParams.get('appealId')}
             />
           ) : null}
         </FormDialog>
@@ -2268,5 +1508,3 @@ function LiveExamHistoryPage() {
     </div>
   )
 }
-
-export { LiveExamHistoryPage as ExamHistoryPage, LiveExamHistoryPage as StudentResultsPage }

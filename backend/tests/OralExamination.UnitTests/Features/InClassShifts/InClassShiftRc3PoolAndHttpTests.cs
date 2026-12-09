@@ -134,7 +134,7 @@ public sealed class InClassShiftRc3PoolAndHttpTests
         result.Value.Clos[1].Counts.Should().BeEquivalentTo(new InClassDifficultyCountsDto(Easy: 0, Medium: 0, Hard: 1, Total: 1));
     }
 
-    [Fact(DisplayName = "MF-05 RC-3: Tạo ca chặn khi số CLO > số câu/SV (422) và kiểm tra câu hỏi hợp lệ")]
+    [Fact(DisplayName = "MF-05 RC-3: Tạo ca cho phép nhiều CLO và kiểm tra câu hỏi hợp lệ")]
     public async Task CreateInClassShift_EnforcesRc3ValidationAndPoolInvariants()
     {
         using var db = CreateInMemoryContext();
@@ -183,16 +183,15 @@ public sealed class InClassShiftRc3PoolAndHttpTests
         manualIdsRes.IsSuccess.Should().BeFalse();
         manualIdsRes.Error.Should().Be(InClassShiftErrors.LegacySelectedQuestionIdsForbidden);
 
-        // 3. Từ chối khi số CLO > số câu mỗi sinh viên (3 CLO > 2 câu/SV)
-        var tooManyClosRes = await handler.Handle(new CreateInClassShiftCommand(
+        // 3. Tạo ca với 3 CLO và 2 câu/SV.
+        var moreClosRes = await handler.Handle(new CreateInClassShiftCommand(
             lecturer.Id, classEntity.Id, "Ca 3 CLO nhưng 2 câu", start, end,
             QuestionPoolMode: "SELECTED_CLOS",
             TotalQuestionsPerStudent: 2,
             SelectedDifficulties: new[] { "easy", "medium" },
             SelectedCloIds: new[] { clo1.Id, clo2.Id, clo3.Id }), CancellationToken.None);
-        tooManyClosRes.IsSuccess.Should().BeFalse();
-        InClassShiftErrors.IsUnprocessablePoolError(tooManyClosRes.Error).Should().BeTrue();
-        tooManyClosRes.Error.Should().Contain("không được lớn hơn số câu hỏi mỗi sinh viên");
+        moreClosRes.IsSuccess.Should().BeTrue();
+        moreClosRes.Value.SelectedCloIds.Should().Equal(clo1.Id, clo2.Id, clo3.Id);
 
         // 4. Từ chối khi CLO2 không có câu ở mức Dễ (không tự bù bằng Medium của CLO2 hay Easy của CLO1)
         var missingCloForDiffRes = await handler.Handle(new CreateInClassShiftCommand(
@@ -225,6 +224,7 @@ public sealed class InClassShiftRc3PoolAndHttpTests
     }
 
     [Theory]
+    [InlineData(1)]
     [InlineData(2)]
     [InlineData(4)]
     public async Task EnterAndResume_SelectedClos_BalancesCloAndDifficulty_AntiCollision_AndKeepsFixedQuestionsOnResume(int questionCount)
@@ -406,7 +406,9 @@ public sealed class InClassShiftRc3PoolAndHttpTests
             db.Courses.Add(course);
             db.Classes.Add(cls);
             db.CourseClos.AddRange(clo1, clo2);
-            db.PracticeQuestions.Add(BuildApprovedQuestion(course.Id, clo1.Id, "easy", "CLO1 Easy Only"));
+            db.PracticeQuestions.AddRange(
+                BuildApprovedQuestion(course.Id, clo1.Id, "easy", "CLO1 Easy Only"),
+                BuildApprovedQuestion(course.Id, clo2.Id, "medium", "CLO2 Medium Only"));
             await db.SaveChangesAsync();
         }
 
@@ -430,27 +432,24 @@ public sealed class InClassShiftRc3PoolAndHttpTests
         ownerPoolRes.StatusCode.Should().Be(HttpStatusCode.OK);
         var statsDto = await ownerPoolRes.Content.ReadFromJsonAsync<InClassShiftPoolStatsResponse>();
         statsDto.Should().NotBeNull();
-        statsDto!.CourseBankCounts.Total.Should().Be(1);
+        statsDto!.CourseBankCounts.Total.Should().Be(2);
         statsDto.Clos.Should().HaveCount(2);
 
-        // 5. Giảng viên chủ lớp tạo ca với 2 CLO nhưng chỉ 1 câu/SV -> 422 ProblemDetails
-        var badCreatePayload = new
+        // 5. Giảng viên chủ lớp tạo ca với 2 CLO và 1 câu/SV.
+        var createPayload = new
         {
             classId,
-            shiftName = "Ca lỗi số CLO > số câu",
+            shiftName = "Ca 2 CLO và 1 câu",
             startTime = DateTime.UtcNow.AddMinutes(5),
             endTime = DateTime.UtcNow.AddMinutes(50),
             questionPoolMode = "SELECTED_CLOS",
             totalQuestionsPerStudent = 1,
-            selectedDifficulties = new[] { "easy" },
+            selectedDifficulties = new[] { "easy", "medium" },
             selectedCloIds = new[] { clo1Id, clo2Id },
             examDurationMinutes = 15
         };
-        var unprocessableRes = await client.PostAsJsonAsync("/api/v1/lecturer/in-class-shifts", badCreatePayload);
-        unprocessableRes.StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity);
-        var problem = await unprocessableRes.Content.ReadFromJsonAsync<ProblemDetails>();
-        problem.Should().NotBeNull();
-        problem!.Detail.Should().Contain("không được lớn hơn số câu hỏi mỗi sinh viên");
+        var createRes = await client.PostAsJsonAsync("/api/v1/lecturer/in-class-shifts", createPayload);
+        createRes.StatusCode.Should().Be(HttpStatusCode.Created);
 
         // 6. Giảng viên chủ lớp tạo ca với 2 CLO và 2 câu/SV nhưng CLO2 chưa có câu Easy -> 422 ProblemDetails chỉ rõ CLO2
         var missingCloQuestionPayload = new

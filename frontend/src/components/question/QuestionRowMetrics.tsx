@@ -14,7 +14,7 @@ export function QuestionRowMetrics({
     <>
       <div className={metricClass}>
         <span className="text-xs font-semibold text-[#1E3A5F] lg:block">Bloom</span>
-        <span className="mt-0.5 inline-flex rounded-lg bg-[#4988C4]/16 px-2 py-1 text-xs font-bold text-[#1C4D8D]">
+        <span className="mt-0.5 inline-flex rounded-lg border border-[#9EB7D2] bg-[#4988C4]/16 px-2 py-1 text-xs font-bold text-[#1C4D8D]">
           {bloom ?? '—'}
         </span>
       </div>

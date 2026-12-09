@@ -2941,17 +2941,6 @@ export function OfficialBlueprintEditorPanel({
           size="3xl"
           maxHeight="max-h-[min(92dvh,840px)]"
           onClose={() => setPreviewVersion(null)}
-          footer={
-            <div className="flex justify-end">
-              <button
-                type="button"
-                className={ds.outlineButton}
-                onClick={() => setPreviewVersion(null)}
-              >
-                Đóng
-              </button>
-            </div>
-          }
         >
           <div className="space-y-3.5">
             <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[#CBD8E6] bg-white px-3.5 py-2 text-xs font-semibold text-[#1E3A5F]">

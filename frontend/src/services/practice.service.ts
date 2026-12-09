@@ -446,6 +446,7 @@ function normalizeSessionDetail(payload: unknown): PracticeSessionDetail {
     studentName: requireString(candidate, 'studentName', 'Chi tiết phiên thiếu tên sinh viên.'),
     practiceMode: practiceMode as ApiPracticeMode,
     status: status as PracticeSessionStatus,
+    totalScore: nullableNumber(candidate, 'totalScore', 'Điểm phiên luyện tập không hợp lệ.'),
     transcriptBufferSeconds,
     startedAt: requireDateString(candidate, 'startedAt', 'Thời gian bắt đầu phiên không hợp lệ.'),
     endedAt: nullableDateString(candidate, 'endedAt', 'Thời gian kết thúc phiên không hợp lệ.'),

@@ -235,14 +235,6 @@ export function AutoAllocateWizardDialog({
             <button
               type="button"
               className={ds.outlineButton}
-              disabled={committing}
-              onClick={onClose}
-            >
-              Đóng
-            </button>
-            <button
-              type="button"
-              className={ds.outlineButton}
               disabled={
                 runningDryRun ||
                 committing ||

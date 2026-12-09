@@ -1242,7 +1242,7 @@ function EditQuestionDraftForm({
             <div className="flex items-center gap-2">
               <span
                 className={cn(
-                  'inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-bold tabular-nums',
+                  'inline-flex items-center gap-1 rounded-full border border-current/25 px-2.5 py-1 text-xs font-bold tabular-nums',
                   rubricIsValid ? 'bg-[#eaf9f4] text-[#14765c]' : 'bg-[#fff0f1] text-[#ae3945]',
                 )}
               >

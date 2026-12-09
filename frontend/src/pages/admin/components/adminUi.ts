@@ -8,18 +8,18 @@ export const adminUi = {
 
   /** Thanh tiêu đề phụ của section (khi trang có >= 2 nhóm nội dung) */
   sectionBar:
-    'flex flex-col gap-3 border-b border-[#CBD8E6] bg-[#f4f8fc] px-5 py-3.5 sm:flex-row sm:items-center sm:justify-between',
+    'flex flex-col gap-3 border-b border-[#9EB7D2] bg-[linear-gradient(180deg,#BDE8F5_0%,#E7F3FC_100%)] p-5 sm:flex-row sm:items-center sm:justify-between',
   sectionTitle: 'text-base font-bold tracking-[-0.01em] text-[#0F2854]',
   sectionCount:
     'inline-flex items-center rounded-full border border-[#9EB7D2] bg-white px-2.5 py-0.5 text-xs font-semibold text-[#1C4D8D] tabular-nums',
 
   /** Thanh công cụ lọc / tìm kiếm */
   toolbar:
-    'flex flex-col gap-3 border-b border-[#CBD8E6] bg-[#f8fbfe] px-4 py-3.5 sm:flex-row sm:flex-wrap sm:items-center sm:px-5',
+    'flex flex-col gap-3 border-b border-[#CBD8E6] bg-[#f8fbfe] p-5 sm:flex-row sm:flex-wrap sm:items-center',
 
   /** Bảng dữ liệu rõ nét */
   table: 'w-full text-left text-sm text-[#0F2854]',
-  thead: 'border-b border-[#9EB7D2] bg-[#eef5fc] text-xs font-semibold uppercase tracking-[0.03em] text-[#0F2854]',
+  thead: 'border-b border-[#9EB7D2] bg-[#D7EAF8] text-xs font-semibold uppercase tracking-[0.03em] text-[#0F2854]',
   tbody: 'divide-y divide-[#CBD8E6] bg-white',
   tr: 'transition-colors duration-150 hover:bg-[#f2f8fe] motion-reduce:transition-none',
 
