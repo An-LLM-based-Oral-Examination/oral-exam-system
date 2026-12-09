@@ -47,18 +47,30 @@ public sealed class UpdateCourseConfigurationCommandHandler : IRequestHandler<Up
             return Result<CourseConfigurationDto>.Failure("FORBIDDEN: Chỉ Admin hoặc Trưởng bộ môn phụ trách được cấu hình môn học.");
         }
 
-        if (request.MaxMockExamsPerDay.HasValue &&
+        var mutatesAdminQuota =
+            request.MaxMockExamsPerDay.HasValue ||
+            request.MaxLivePracticePerDay.HasValue ||
+            request.ClearMaxLivePracticePerDay;
+
+        if (mutatesAdminQuota &&
             !string.Equals(actorRole, UserRole.Admin, StringComparison.OrdinalIgnoreCase))
         {
-            return Result<CourseConfigurationDto>.Failure("FORBIDDEN: Chỉ Admin được cấu hình hạn ngạch thi thử mỗi ngày.");
+            return Result<CourseConfigurationDto>.Failure("FORBIDDEN: Chỉ Admin được cấu hình hạn ngạch thi thử hoặc luyện phỏng vấn Live mỗi ngày.");
         }
 
         if (string.Equals(actorRole, UserRole.Admin, StringComparison.OrdinalIgnoreCase))
         {
-            if (!request.MaxMockExamsPerDay.HasValue)
+            if (!mutatesAdminQuota)
             {
                 return Result<CourseConfigurationDto>.Failure(
-                    "FORBIDDEN: Quản trị viên chỉ được cập nhật hạn ngạch thi thử (MaxMockExamsPerDay) trên cấu hình môn học.");
+                    "FORBIDDEN: Quản trị viên chỉ được cập nhật hạn ngạch thi thử (MaxMockExamsPerDay) hoặc hạn ngạch luyện phỏng vấn Live (MaxLivePracticePerDay) trên cấu hình môn học.");
+            }
+
+            if (request.MaxLivePracticePerDay.HasValue &&
+                (request.MaxLivePracticePerDay.Value < 0 || request.MaxLivePracticePerDay.Value > 20))
+            {
+                return Result<CourseConfigurationDto>.Failure(
+                    "VALIDATION: Hạn ngạch luyện phỏng vấn Live mỗi ngày (MaxLivePracticePerDay) phải từ 0 đến 20 lượt.");
             }
 
             var mutatesAcademicFields =
@@ -78,7 +90,19 @@ public sealed class UpdateCourseConfigurationCommandHandler : IRequestHandler<Up
                     "FORBIDDEN: Quản trị viên không được phép thay đổi tham số học thuật (Follow-up, ExamInputMode, Buffer, Cấu trúc đề) trên cấu hình môn học.");
             }
 
-            course.MaxMockExamsPerDay = request.MaxMockExamsPerDay.Value;
+            if (request.MaxMockExamsPerDay.HasValue)
+            {
+                course.MaxMockExamsPerDay = request.MaxMockExamsPerDay.Value;
+            }
+
+            if (request.ClearMaxLivePracticePerDay)
+            {
+                course.MaxLivePracticePerDay = null;
+            }
+            else if (request.MaxLivePracticePerDay.HasValue)
+            {
+                course.MaxLivePracticePerDay = request.MaxLivePracticePerDay.Value;
+            }
         }
         else
         {
@@ -249,6 +273,7 @@ public sealed class UpdateCourseConfigurationCommandHandler : IRequestHandler<Up
             TranscriptBufferSeconds = course.TranscriptBufferSeconds,
             MaxFollowUpQuestions = course.MaxFollowUpQuestions,
             MaxMockExamsPerDay = course.MaxMockExamsPerDay,
+            MaxLivePracticePerDay = course.MaxLivePracticePerDay,
             MockExamDurationMinutes = course.MockExamDurationMinutes,
             MockExamTotalQuestions = course.MockExamTotalQuestions,
             MockExamDifficultyDistribution = course.MockExamDifficultyDistribution,

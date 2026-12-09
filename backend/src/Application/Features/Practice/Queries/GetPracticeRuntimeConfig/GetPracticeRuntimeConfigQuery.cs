@@ -6,6 +6,7 @@ using MediatR;
 using Microsoft.EntityFrameworkCore;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
+using OralExamination.Application.Features.Practice.Common;
 
 namespace OralExamination.Application.Features.Practice.Queries.GetPracticeRuntimeConfig;
 
@@ -16,14 +17,24 @@ public sealed record PracticeRuntimeConfigDto(
     int MaxPracticeFollowUpQuestions,
     int SessionInactivityTimeoutMinutes,
     int TranscriptBufferSeconds,
-    Guid? CourseId = null);
+    Guid? CourseId = null,
+    bool LiveEnabled = true,
+    int LiveMaxSessionsPerCoursePerDay = 3,
+    int? LiveRemainingSessionsTodayForCourse = null,
+    int LiveMaxDurationSeconds = 300,
+    int LiveIdleTimeoutSeconds = 45,
+    int LiveMaxOffTopicStrikes = 2);
 
-public sealed record GetPracticeRuntimeConfigQuery(Guid? CourseId = null)
+public sealed record GetPracticeRuntimeConfigQuery(Guid? CourseId = null, Guid? StudentId = null)
     : IRequest<Result<PracticeRuntimeConfigDto>>;
 
-public sealed class GetPracticeRuntimeConfigQueryHandler(IApplicationDbContext context)
+public sealed class GetPracticeRuntimeConfigQueryHandler(
+    IApplicationDbContext context,
+    TimeProvider? clock = null)
     : IRequestHandler<GetPracticeRuntimeConfigQuery, Result<PracticeRuntimeConfigDto>>
 {
+    private readonly TimeProvider _clock = clock ?? TimeProvider.System;
+
     private static readonly string[] ConfigKeys =
     [
         "MinMixedPracticeQuestions",
@@ -31,7 +42,17 @@ public sealed class GetPracticeRuntimeConfigQueryHandler(IApplicationDbContext c
         "MaxPracticeQuestionsPerSession",
         "MaxPracticeFollowUpQuestions",
         "SessionInactivityTimeoutMinutes",
-        "TranscriptBufferSeconds"
+        "TranscriptBufferSeconds",
+        "Practice:LiveEnabled",
+        "PracticeLiveEnabled",
+        "Practice:LiveMaxSessionsPerCoursePerDay",
+        "PracticeLiveMaxSessionsPerCoursePerDay",
+        "Practice:LiveMaxDurationSeconds",
+        "PracticeLiveMaxDurationSeconds",
+        "Practice:LiveIdleTimeoutSeconds",
+        "PracticeLiveIdleTimeoutSeconds",
+        "Practice:LiveMaxOffTopicStrikes",
+        "PracticeLiveMaxOffTopicStrikes"
     ];
 
     public async Task<Result<PracticeRuntimeConfigDto>> Handle(
@@ -41,7 +62,7 @@ public sealed class GetPracticeRuntimeConfigQueryHandler(IApplicationDbContext c
         var configs = await context.SystemConfigs
             .AsNoTracking()
             .Where(c => ConfigKeys.Contains(c.Key))
-            .ToDictionaryAsync(c => c.Key, c => c.Value, cancellationToken);
+            .ToDictionaryAsync(c => c.Key, c => c.Value, StringComparer.OrdinalIgnoreCase, cancellationToken);
 
         var minMixed = ReadInt(configs, "MinMixedPracticeQuestions", defaultValue: 3, min: 3, max: 50);
         var maxMixed = ReadInt(configs, "MaxMixedPracticeQuestions", defaultValue: 10, min: minMixed, max: 50);
@@ -49,24 +70,52 @@ public sealed class GetPracticeRuntimeConfigQueryHandler(IApplicationDbContext c
         var maxFollowUps = ReadInt(configs, "MaxPracticeFollowUpQuestions", defaultValue: 2, min: 1, max: 5);
         var timeoutMinutes = ReadInt(configs, "SessionInactivityTimeoutMinutes", defaultValue: 5, min: 1, max: 60);
 
+        Guid? effectiveCourseId = request.CourseId is { } cid && cid != Guid.Empty ? cid : null;
+        int? courseBuffer = null;
+        int? courseLiveMaxOverride = null;
+        var courseExists = false;
+
+        if (effectiveCourseId.HasValue)
+        {
+            var courseInfo = await context.Courses
+                .AsNoTracking()
+                .Where(c => c.Id == effectiveCourseId.Value && c.IsActive)
+                .Select(c => new { c.TranscriptBufferSeconds, c.MaxLivePracticePerDay })
+                .FirstOrDefaultAsync(cancellationToken);
+
+            if (courseInfo is not null)
+            {
+                courseExists = true;
+                courseBuffer = courseInfo.TranscriptBufferSeconds;
+                courseLiveMaxOverride = courseInfo.MaxLivePracticePerDay;
+            }
+        }
+
         int bufferSeconds;
         if (configs.TryGetValue("TranscriptBufferSeconds", out var rawBuffer) && int.TryParse(rawBuffer, out var parsedBuffer))
         {
             bufferSeconds = Math.Clamp(parsedBuffer, 10, 300);
         }
-        else if (request.CourseId.HasValue && request.CourseId.Value != Guid.Empty)
+        else if (courseBuffer is > 0)
         {
-            var courseBuffer = await context.Courses
-                .AsNoTracking()
-                .Where(c => c.Id == request.CourseId.Value && c.IsActive)
-                .Select(c => (int?)c.TranscriptBufferSeconds)
-                .FirstOrDefaultAsync(cancellationToken);
-
-            bufferSeconds = Math.Clamp(courseBuffer is > 0 ? courseBuffer.Value : 60, 10, 300);
+            bufferSeconds = Math.Clamp(courseBuffer.Value, 10, 300);
         }
         else
         {
             bufferSeconds = 60;
+        }
+
+        var liveSettings = LivePracticeConfigHelper.ParseSettings(configs, courseLiveMaxOverride);
+        int? remainingToday = null;
+        if (effectiveCourseId.HasValue && courseExists && request.StudentId.HasValue && request.StudentId.Value != Guid.Empty)
+        {
+            var usedToday = await LivePracticeConfigHelper.CountUsedLiveSessionsTodayAsync(
+                context,
+                request.StudentId.Value,
+                effectiveCourseId.Value,
+                _clock.GetUtcNow().UtcDateTime,
+                cancellationToken);
+            remainingToday = Math.Max(0, liveSettings.EffectiveMaxSessionsPerCoursePerDay - usedToday);
         }
 
         return Result<PracticeRuntimeConfigDto>.Success(new PracticeRuntimeConfigDto(
@@ -76,7 +125,13 @@ public sealed class GetPracticeRuntimeConfigQueryHandler(IApplicationDbContext c
             maxFollowUps,
             timeoutMinutes,
             bufferSeconds,
-            request.CourseId is { } cid && cid != Guid.Empty ? cid : null));
+            effectiveCourseId,
+            LiveEnabled: liveSettings.LiveEnabled,
+            LiveMaxSessionsPerCoursePerDay: liveSettings.EffectiveMaxSessionsPerCoursePerDay,
+            LiveRemainingSessionsTodayForCourse: remainingToday,
+            LiveMaxDurationSeconds: liveSettings.MaxDurationSeconds,
+            LiveIdleTimeoutSeconds: liveSettings.IdleTimeoutSeconds,
+            LiveMaxOffTopicStrikes: liveSettings.MaxOffTopicStrikes));
     }
 
     private static int ReadInt(

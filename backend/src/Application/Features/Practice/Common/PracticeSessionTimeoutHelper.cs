@@ -32,6 +32,11 @@ public static class PracticeSessionTimeoutHelper
 
     public static decimal? ResolveSessionTotalScore(PracticeSession session, ICollection<PracticeAnswer> answers)
     {
+        if (string.Equals(session.Status, "abandoned", StringComparison.OrdinalIgnoreCase))
+        {
+            return session.TotalScore;
+        }
+
         // Older per-question sessions may have stored a score that excluded blanks.
         if (IsFinished(session) && string.Equals(session.PracticeMode, "per_question", StringComparison.OrdinalIgnoreCase))
         {
@@ -206,6 +211,13 @@ public static class PracticeSessionTimeoutHelper
         return true;
     }
 
+    private static DateTime NormalizeUtc(DateTime value) => value.Kind switch
+    {
+        DateTimeKind.Utc => value,
+        DateTimeKind.Local => value.ToUniversalTime(),
+        _ => DateTime.SpecifyKind(value, DateTimeKind.Utc)
+    };
+
     public static bool IsTimedOut(PracticeSession session, int timeoutMinutes, DateTime? utcNow = null)
     {
         if (!string.Equals(session.Status, "in_progress", StringComparison.OrdinalIgnoreCase))
@@ -213,8 +225,14 @@ public static class PracticeSessionTimeoutHelper
             return false;
         }
 
-        var effectiveNow = utcNow ?? DateTime.UtcNow;
-        return effectiveNow - session.LastActivityAt > TimeSpan.FromMinutes(timeoutMinutes);
+        if (string.Equals(session.PracticeMode, LivePracticeConfigHelper.PracticeModeLiveVoice, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        var effectiveNow = NormalizeUtc(utcNow ?? DateTime.UtcNow);
+        var lastActivityUtc = NormalizeUtc(session.LastActivityAt);
+        return effectiveNow - lastActivityUtc > TimeSpan.FromMinutes(timeoutMinutes);
     }
 
     public static bool WasClosedByInactivityTimeout(PracticeSession session, int timeoutMinutes)
@@ -243,7 +261,8 @@ public static class PracticeSessionTimeoutHelper
         PracticeSession session,
         int timeoutMinutes,
         CancellationToken cancellationToken,
-        bool saveChanges = true)
+        bool saveChanges = true,
+        DateTime? utcNow = null)
     {
         // P2-05: Phiên đã hoàn tất hợp lệ từ trước (không còn in_progress) KHÔNG phải timeout mới ->
         // trả về false để NextQuestion/SubmitAnswer trả 409 Conflict nhất quán với SubmitBatch thay vì 410 Gone.
@@ -252,7 +271,31 @@ public static class PracticeSessionTimeoutHelper
             return false;
         }
 
-        if (!IsTimedOut(session, timeoutMinutes))
+        var effectiveNowUtc = NormalizeUtc(utcNow ?? DateTime.UtcNow);
+
+        if (string.Equals(session.PracticeMode, LivePracticeConfigHelper.PracticeModeLiveVoice, StringComparison.OrdinalIgnoreCase))
+        {
+            var liveMaxDuration = await LivePracticeConfigHelper.GetLiveMaxDurationSecondsAsync(context, cancellationToken);
+            if (!LivePracticeConfigHelper.IsLiveSessionExpired(session, liveMaxDuration, effectiveNowUtc))
+            {
+                return false;
+            }
+
+            if (saveChanges)
+            {
+                var reaped = await context.TryReapLiveSessionAtomicAsync(session.Id, liveMaxDuration, effectiveNowUtc, cancellationToken);
+                if (reaped)
+                {
+                    LivePracticeConfigHelper.TryReapSingleLiveSession(session, liveMaxDuration, effectiveNowUtc);
+                }
+
+                return reaped;
+            }
+
+            return LivePracticeConfigHelper.TryReapSingleLiveSession(session, liveMaxDuration, effectiveNowUtc);
+        }
+
+        if (!IsTimedOut(session, timeoutMinutes, effectiveNowUtc))
         {
             return false;
         }

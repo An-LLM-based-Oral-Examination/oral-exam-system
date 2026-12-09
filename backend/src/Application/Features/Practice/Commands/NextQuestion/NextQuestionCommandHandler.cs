@@ -47,6 +47,12 @@ public sealed class NextQuestionCommandHandler : IRequestHandler<NextQuestionCom
             return Result<NextQuestionResponse>.Failure("FORBIDDEN: Phiên luyện tập không thuộc về sinh viên này.");
         }
 
+        if (string.Equals(session.PracticeMode, LivePracticeConfigHelper.PracticeModeLiveVoice, StringComparison.OrdinalIgnoreCase))
+        {
+            return Result<NextQuestionResponse>.Failure(
+                "CONFLICT: Phiên luyện tập Voice Live không hỗ trợ thao tác của chế độ từng câu hoặc trọn gói.");
+        }
+
         // 2. Lazy Inactivity Timeout Check (đọc từ system_configs, mặc định 5 phút)
         int timeoutMinutes = await PracticeSessionTimeoutHelper.GetTimeoutMinutesAsync(_context, cancellationToken);
         if (await PracticeSessionTimeoutHelper.TryAutoCloseIfTimedOutAsync(_context, session, timeoutMinutes, cancellationToken) ||

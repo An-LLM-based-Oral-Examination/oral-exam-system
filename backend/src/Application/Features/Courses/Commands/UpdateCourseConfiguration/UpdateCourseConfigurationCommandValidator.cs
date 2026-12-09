@@ -41,8 +41,22 @@ public sealed class UpdateCourseConfigurationCommandValidator : AbstractValidato
         {
             RuleFor(v => v.MaxMockExamsPerDay!.Value)
                 .InclusiveBetween(1, 20)
+                .WithErrorCode(ValidationErrorCodes.UnprocessableEntity)
                 .WithMessage("Hạn ngạch thi thử mỗi ngày phải nằm trong khoảng từ 1 đến 20 lượt.");
         });
+
+        When(v => v.MaxLivePracticePerDay.HasValue, () =>
+        {
+            RuleFor(v => v.MaxLivePracticePerDay!.Value)
+                .InclusiveBetween(0, 20)
+                .WithErrorCode(ValidationErrorCodes.UnprocessableEntity)
+                .WithMessage("Hạn ngạch luyện phỏng vấn Live mỗi ngày phải nằm trong khoảng từ 0 đến 20 lượt.");
+        });
+
+        RuleFor(v => v)
+            .Must(v => !(v.MaxLivePracticePerDay.HasValue && v.ClearMaxLivePracticePerDay))
+            .WithErrorCode(ValidationErrorCodes.UnprocessableEntity)
+            .WithMessage("Không thể đồng thời đặt giá trị MaxLivePracticePerDay và yêu cầu xóa (ClearMaxLivePracticePerDay).");
 
         When(v => v.MockExamDurationMinutes.HasValue, () =>
         {
@@ -63,5 +77,5 @@ public sealed class UpdateCourseConfigurationCommandValidator : AbstractValidato
 
     private static bool IsAdminQuotaUpdate(UpdateCourseConfigurationCommand command) =>
         string.Equals(command.ActorRole, UserRole.Admin, StringComparison.OrdinalIgnoreCase) &&
-        command.MaxMockExamsPerDay.HasValue;
+        (command.MaxMockExamsPerDay.HasValue || command.MaxLivePracticePerDay.HasValue || command.ClearMaxLivePracticePerDay);
 }

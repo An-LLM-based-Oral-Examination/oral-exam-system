@@ -170,7 +170,7 @@ public static class AbuseProtection
     public static string Category(HttpContext context)
     {
         if (IsHubNegotiate(context)) return "hub-negotiate";
-        var path = context.Request.Path.Value?.ToLowerInvariant() ?? "";
+        var path = (context.Request.Path.Value ?? string.Empty).TrimEnd('/').ToLowerInvariant();
         var action = context.GetEndpoint()?.Metadata.GetMetadata<ControllerActionDescriptor>()?.ActionName.ToLowerInvariant() ?? "";
         if (path.StartsWith("/api/v1/auth/") && HttpMethods.IsPost(context.Request.Method))
         {
@@ -185,8 +185,8 @@ public static class AbuseProtection
         {
             return "upload";
         }
-        if (path.Contains("generate") || action.Contains("generate") || path.Contains("/grade")) return "ai";
-        if (path.Contains("/submit") || path.EndsWith("-submit") || action.Contains("submit")) return "submit";
+        if (path.Contains("generate") || action.Contains("generate") || path.Contains("/grade") || path.Contains("/live-sessions/token")) return "ai";
+        if (path.Contains("/submit") || path.EndsWith("-submit") || action.Contains("submit") || (path.Contains("/live-sessions/") && path.EndsWith("/complete"))) return "submit";
         return "general";
     }
 

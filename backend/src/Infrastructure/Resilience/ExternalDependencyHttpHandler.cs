@@ -40,6 +40,12 @@ public sealed class ExternalDependencyHttpHandler(
             return ExternalDependency.GeminiStt;
         }
 
+        if (defaultDependency == ExternalDependency.GeminiLive
+            || path.Contains("/auth_tokens", StringComparison.OrdinalIgnoreCase))
+        {
+            return ExternalDependency.GeminiLive;
+        }
+
         if (string.Equals(host, "generativelanguage.googleapis.com", StringComparison.OrdinalIgnoreCase))
         {
             return ExternalDependency.Gemini;

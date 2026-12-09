@@ -36,6 +36,7 @@ public sealed class GetCourseConfigurationQueryHandler : IRequestHandler<GetCour
             TranscriptBufferSeconds = course.TranscriptBufferSeconds,
             MaxFollowUpQuestions = course.MaxFollowUpQuestions,
             MaxMockExamsPerDay = course.MaxMockExamsPerDay,
+            MaxLivePracticePerDay = course.MaxLivePracticePerDay,
             MockExamDurationMinutes = course.MockExamDurationMinutes,
             MockExamTotalQuestions = course.MockExamTotalQuestions,
             MockExamDifficultyDistribution = course.MockExamDifficultyDistribution,

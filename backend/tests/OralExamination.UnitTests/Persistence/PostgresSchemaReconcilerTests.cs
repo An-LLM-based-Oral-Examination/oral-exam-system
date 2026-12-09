@@ -55,6 +55,7 @@ public class PostgresSchemaReconcilerTests
     private const string AssignedExamCodeMigrationId = "20261205135105_AddAssignedExamCode";
     private const string ReloadDbMigrationId = "20261207034558_ReloadDB";
     private const string TicketCheckInPhotoMigrationId = "20261207094247_AddTicketCheckInPhoto";
+    private const string PracticeLiveVoiceMigrationId = "20261209091945_AddPracticeLiveVoiceMode";
 
     private static string LoadBaselineMigrationSource()
     {
@@ -182,7 +183,8 @@ public class PostgresSchemaReconcilerTests
             KioskEmergencyExitMigrationId,
             AssignedExamCodeMigrationId,
             ReloadDbMigrationId,
-            TicketCheckInPhotoMigrationId);
+            TicketCheckInPhotoMigrationId,
+            PracticeLiveVoiceMigrationId);
         postSql.Should().Contain("INSERT INTO question_review_request_items");
         postSql.Should().Contain("ON CONFLICT DO NOTHING;");
         postSql.Should().NotContain("__EFMigrationsHistory");
@@ -224,6 +226,7 @@ public class PostgresSchemaReconcilerTests
             await PostgresSchemaReconciler.ValidatePracticeAnswersUniquePreflightAsync(db);
             await PostgresSchemaReconciler.VerifyPracticeAnswersUniqueConstraintsAsync(db);
             await PostgresSchemaReconciler.VerifyOfficialExamSchemaInvariantsAsync(db);
+            await PostgresSchemaReconciler.VerifyPracticeLiveVoiceSchemaInvariantsAsync(db);
         };
 
         // Assert
@@ -271,5 +274,12 @@ public class PostgresSchemaReconcilerTests
         migrationSource.Should().Contain("name: \"kiosk_emergency_exit_challenges\"");
         migrationSource.Should().Contain("name: \"ux_kiosk_exit_challenges_hash\"");
         migrationSource.Should().Contain("name: \"ix_kiosk_exit_challenges_ticket_expires\"");
+
+        reconcilerSource.Should().Contain("VerifyPracticeLiveVoiceSchemaInvariantsAsync");
+        reconcilerSource.Should().Contain("ix_practice_sessions_student_course_mode_started");
+        reconcilerSource.Should().Contain("col1 != \"student_id\"");
+        reconcilerSource.Should().Contain("col2 != \"course_id\"");
+        reconcilerSource.Should().Contain("col3 != \"practice_mode\"");
+        reconcilerSource.Should().Contain("col4 != \"started_at\"");
     }
 }

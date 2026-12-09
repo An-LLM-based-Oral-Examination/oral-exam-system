@@ -14,12 +14,17 @@ public sealed class PracticeSessionDetailDto
     public string CourseName { get; set; } = null!;
     public Guid StudentId { get; set; }
     public string StudentName { get; set; } = string.Empty;
-    public string PracticeMode { get; set; } = null!; // "per_question" | "full_session"
-    public string Status { get; set; } = null!; // "in_progress" | "completed"
+    public string PracticeMode { get; set; } = null!; // "per_question" | "full_session" | "live_voice"
+    public string Status { get; set; } = null!; // "in_progress" | "completed" | "abandoned" | "timed_out"
     public decimal? TotalScore { get; set; }
     public int TranscriptBufferSeconds { get; set; }
     public DateTime StartedAt { get; set; }
     public DateTime? EndedAt { get; set; }
+    public string? LivePersona { get; set; }
+    public int? LiveDurationSeconds { get; set; }
+    public int? LiveOffTopicStrikes { get; set; }
+    public string? LiveTerminationReason { get; set; }
+    public string? LiveTranscriptJson { get; set; }
     public List<PracticeQuestionDto> Questions { get; set; } = new();
     public List<PracticeAnswerDetailDto> Answers { get; set; } = new();
 }

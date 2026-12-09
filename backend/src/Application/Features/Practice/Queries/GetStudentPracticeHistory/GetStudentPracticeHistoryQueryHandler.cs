@@ -16,10 +16,12 @@ namespace OralExamination.Application.Features.Practice.Queries.GetStudentPracti
 public sealed class GetStudentPracticeHistoryQueryHandler : IRequestHandler<GetStudentPracticeHistoryQuery, Result<List<PracticeHistoryItemDto>>>
 {
     private readonly IApplicationDbContext _context;
+    private readonly TimeProvider _clock;
 
-    public GetStudentPracticeHistoryQueryHandler(IApplicationDbContext context)
+    public GetStudentPracticeHistoryQueryHandler(IApplicationDbContext context, TimeProvider? clock = null)
     {
         _context = context;
+        _clock = clock ?? TimeProvider.System;
     }
 
     public async Task<Result<List<PracticeHistoryItemDto>>> Handle(GetStudentPracticeHistoryQuery request, CancellationToken cancellationToken)
@@ -36,7 +38,8 @@ public sealed class GetStudentPracticeHistoryQueryHandler : IRequestHandler<GetS
                 _context,
                 activeSession,
                 timeoutMinutes,
-                cancellationToken);
+                cancellationToken,
+                utcNow: _clock.GetUtcNow().UtcDateTime);
         }
 
         var sessions = await _context.PracticeSessions
@@ -67,6 +70,8 @@ public sealed class GetStudentPracticeHistoryQueryHandler : IRequestHandler<GetS
 
             var avgScore = PracticeSessionTimeoutHelper.ResolveSessionTotalScore(s, answers);
 
+            var isLiveVoice = string.Equals(s.PracticeMode, LivePracticeConfigHelper.PracticeModeLiveVoice, StringComparison.OrdinalIgnoreCase);
+
             return new PracticeHistoryItemDto
             {
                 SessionId = s.Id,
@@ -79,7 +84,11 @@ public sealed class GetStudentPracticeHistoryQueryHandler : IRequestHandler<GetS
                 EndedAt = s.CompletedAt,
                 TotalQuestions = totalQuestions,
                 AnsweredQuestions = actualAnsweredMainCount,
-                AverageScore = avgScore
+                AverageScore = avgScore,
+                LivePersona = s.LivePersona,
+                LiveDurationSeconds = s.LiveDurationSeconds,
+                LiveOffTopicStrikes = isLiveVoice ? s.LiveOffTopicStrikes : null,
+                LiveTerminationReason = s.LiveTerminationReason
             };
         }).ToList();
 

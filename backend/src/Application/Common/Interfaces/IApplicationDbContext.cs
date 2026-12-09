@@ -6,7 +6,7 @@ namespace OralExamination.Application.Common.Interfaces;
 
 /// <summary>
 /// Abstraction interface cho DbContext phục vụ nguyên lý Dependency Inversion trong Clean Architecture.
-/// Định nghĩa đủ 52 DbSets và SaveChangesAsync cho tầng Application.
+/// Định nghĩa đủ 53 DbSets và SaveChangesAsync cho tầng Application.
 /// </summary>
 public interface IApplicationDbContext
 {
@@ -90,6 +90,86 @@ public interface IApplicationDbContext
     Task<T> ExecuteMockExamGradingAsync<T>(Guid sessionId, Func<CancellationToken, Task<T>> action, CancellationToken cancellationToken = default);
     /// <summary>Serialize interactive practice session question allocation/timeout mutations per session.</summary>
     Task<T> ExecutePracticeSessionMutationAsync<T>(Guid sessionId, Func<CancellationToken, Task<T>> action, CancellationToken cancellationToken = default);
+    /// <summary>Serialize live practice token reservation and single-active-session checks per student.</summary>
+    Task<T> ExecuteLivePracticeStartAsync<T>(Guid studentId, Func<CancellationToken, Task<T>> action, CancellationToken cancellationToken = default) =>
+        action(cancellationToken);
+
+    /// <summary>Atomically reap expired in-progress live_voice sessions for one student without overwriting completed/abandoned rows.</summary>
+    async Task<int> ReapExpiredLiveSessionsAtomicAsync(
+        Guid studentId,
+        int maxDurationSeconds,
+        DateTime utcNow,
+        CancellationToken cancellationToken = default)
+    {
+        var normalizedUtcNow = utcNow.Kind switch
+        {
+            DateTimeKind.Utc => utcNow,
+            DateTimeKind.Local => utcNow.ToUniversalTime(),
+            _ => DateTime.SpecifyKind(utcNow, DateTimeKind.Utc)
+        };
+        var clamped = Math.Clamp(maxDurationSeconds, 60, 600);
+        var cutoff = normalizedUtcNow.AddSeconds(-(clamped + 120));
+        var expired = await PracticeSessions
+            .Where(s => s.StudentId == studentId
+                        && s.PracticeMode == "live_voice"
+                        && s.Status == "in_progress"
+                        && s.StartedAt < cutoff)
+            .ToListAsync(cancellationToken);
+
+        if (expired.Count == 0)
+        {
+            return 0;
+        }
+
+        foreach (var session in expired)
+        {
+            session.Status = "timed_out";
+            session.CompletedAt = normalizedUtcNow;
+            session.LastActivityAt = normalizedUtcNow;
+            session.LiveTerminationReason = "time_limit_reached";
+            session.LiveDurationSeconds ??= clamped;
+        }
+
+        await SaveChangesAsync(cancellationToken);
+        return expired.Count;
+    }
+
+    /// <summary>Atomically reap one expired in-progress live_voice session without overwriting concurrent completions.</summary>
+    async Task<bool> TryReapLiveSessionAtomicAsync(
+        Guid sessionId,
+        int maxDurationSeconds,
+        DateTime utcNow,
+        CancellationToken cancellationToken = default)
+    {
+        var normalizedUtcNow = utcNow.Kind switch
+        {
+            DateTimeKind.Utc => utcNow,
+            DateTimeKind.Local => utcNow.ToUniversalTime(),
+            _ => DateTime.SpecifyKind(utcNow, DateTimeKind.Utc)
+        };
+        var clamped = Math.Clamp(maxDurationSeconds, 60, 600);
+        var cutoff = normalizedUtcNow.AddSeconds(-(clamped + 120));
+        var session = await PracticeSessions
+            .FirstOrDefaultAsync(
+                s => s.Id == sessionId
+                     && s.PracticeMode == "live_voice"
+                     && s.Status == "in_progress"
+                     && s.StartedAt < cutoff,
+                cancellationToken);
+
+        if (session is null)
+        {
+            return false;
+        }
+
+        session.Status = "timed_out";
+        session.CompletedAt = normalizedUtcNow;
+        session.LastActivityAt = normalizedUtcNow;
+        session.LiveTerminationReason = "time_limit_reached";
+        session.LiveDurationSeconds ??= clamped;
+        await SaveChangesAsync(cancellationToken);
+        return true;
+    }
     /// <summary>Serialize one appeal transition so concurrent requests cannot skip or duplicate a workflow step.</summary>
     Task<T> ExecuteAppealTransitionAsync<T>(Guid appealId, Func<CancellationToken, Task<T>> transition, CancellationToken cancellationToken = default);
     /// <summary>Serialize an appeal decision with its ticket aggregate to keep the locked audit score consistent.</summary>
