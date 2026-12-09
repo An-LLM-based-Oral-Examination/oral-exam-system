@@ -1296,4 +1296,56 @@ public sealed class AuditEvidenceTimelineBuilderTests
             && m.Severity == AntiCheatSeverity.High
             && m.Label == "Khoảng lặng cuối bài (15s)");
     }
+
+    [Fact]
+    public void ParseTimingSegments_HandlesCompactWebVtt_OpenEndedWhisperChunk_AndExtremeLogprobWithoutNaN()
+    {
+        const string compactVtt = """
+            WEBVTT
+            00:00:01.000 --> 00:00:04.000
+            First cue text
+            00:00:12.000 --> 00:00:16.000
+            Second cue text
+            """;
+
+        var (vttSegments, _) = AuditEvidenceTimelineBuilder.ParseTimestampsWhisper(compactVtt);
+        vttSegments.Should().HaveCount(2);
+        vttSegments[0].StartSec.Should().BeApproximately(1.0, 0.01);
+        vttSegments[0].EndSec.Should().BeApproximately(4.0, 0.01);
+        vttSegments[0].Text.Should().Be("First cue text");
+        vttSegments[1].StartSec.Should().BeApproximately(12.0, 0.01);
+        vttSegments[1].EndSec.Should().BeApproximately(16.0, 0.01);
+        vttSegments[1].Text.Should().Be("Second cue text");
+
+        // Compact SRT with numeric index line before the next cue timestamp
+        const string compactSrt = """
+            1
+            00:00:01,000 --> 00:00:03,000
+            Alpha line
+            2
+            00:00:09,000 --> 00:00:11,000
+            Beta line
+            """;
+        var (srtSegments, _) = AuditEvidenceTimelineBuilder.ParseTimestampsWhisper(compactSrt);
+        srtSegments.Should().HaveCount(2);
+        srtSegments[0].Text.Should().Be("Alpha line");
+        srtSegments[1].Text.Should().Be("Beta line");
+
+        // Open-ended Whisper/HF chunk [12.4, null] + extreme avg_logprob=1000 with no_speech_prob=1.0 must not drop chunk or produce NaN
+        const string hfChunksJson = """
+            [
+              {"timestamp": [0.0, 2.0], "text": "intro", "avg_logprob": 1000.0, "no_speech_prob": 1.0},
+              {"timestamp": [12.4, null], "text": "trailing answer"}
+            ]
+            """;
+
+        var (chunkSegments, _) = AuditEvidenceTimelineBuilder.ParseTimestampsWhisper(hfChunksJson);
+        chunkSegments.Should().HaveCount(2);
+        chunkSegments[0].Confidence.Should().NotBeNull();
+        double.IsFinite(chunkSegments[0].Confidence!.Value).Should().BeTrue();
+        chunkSegments[0].Confidence!.Value.Should().BeInRange(0.0, 1.0);
+        chunkSegments[1].StartSec.Should().BeApproximately(12.4, 0.01);
+        chunkSegments[1].EndSec.Should().BeApproximately(12.4, 0.01);
+        chunkSegments[1].Text.Should().Be("trailing answer");
+    }
 }

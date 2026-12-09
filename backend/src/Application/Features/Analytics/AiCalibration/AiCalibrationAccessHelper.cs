@@ -54,27 +54,13 @@ internal static class AiCalibrationAccessHelper
             throw new UnauthorizedAccessException("Vai trò yêu cầu không khớp với quyền thực tế của tài khoản.");
         }
 
-        if (actor.Role is not (UserRole.Admin or UserRole.DepartmentHead or UserRole.ExaminationOfficer))
+        if (actor.Role is not (UserRole.Admin or UserRole.DepartmentHead))
         {
-            throw new UnauthorizedAccessException("Chỉ Quản trị viên, Trưởng bộ môn hoặc Cán bộ Khảo thí mới được phép truy cập phân tích hiệu chuẩn AI.");
+            throw new UnauthorizedAccessException("Chỉ Quản trị viên hoặc Trưởng bộ môn mới được phép truy cập phân tích hiệu chuẩn AI.");
         }
 
         var normalizedScope = NormalizeRequestedScope(requestedScope);
-
-        string effectiveScope;
-        if (actor.Role == UserRole.ExaminationOfficer)
-        {
-            if (normalizedScope == ScopeInClass)
-            {
-                throw new UnauthorizedAccessException("Cán bộ Khảo thí không có quyền truy cập dữ liệu hiệu chuẩn ca thi trong lớp (MF-05).");
-            }
-
-            effectiveScope = ScopeOfficial;
-        }
-        else
-        {
-            effectiveScope = normalizedScope ?? ScopeAll;
-        }
+        var effectiveScope = normalizedScope ?? ScopeAll;
 
         HashSet<Guid>? managedCourseIds = null;
         if (actor.Role == UserRole.DepartmentHead)

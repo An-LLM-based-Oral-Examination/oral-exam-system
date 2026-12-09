@@ -91,7 +91,7 @@ services:
       Gemini__TtsModel: ${GEMINI_TTS_MODEL:-}
       Resilience__Gemini__RetryCount: ${RESILIENCE_GEMINI_RETRY_COUNT:-3}
       Resilience__Gemini__RetryDelayMilliseconds: ${RESILIENCE_GEMINI_RETRY_DELAY_MS:-2000}
-      Resilience__Gemini__AttemptTimeoutSeconds: ${RESILIENCE_GEMINI_ATTEMPT_TIMEOUT_SECONDS:-25}
+      Resilience__Gemini__AttemptTimeoutSeconds: ${RESILIENCE_GEMINI_ATTEMPT_TIMEOUT_SECONDS:-35}
       Resilience__Gemini__TotalTimeoutSeconds: ${RESILIENCE_GEMINI_TOTAL_TIMEOUT_SECONDS:-120}
       Resilience__Gemini__MinimumThroughput: ${RESILIENCE_GEMINI_MINIMUM_THROUGHPUT:-20}
       Resilience__Gemini__BreakDurationSeconds: ${RESILIENCE_GEMINI_BREAK_DURATION_SECONDS:-15}

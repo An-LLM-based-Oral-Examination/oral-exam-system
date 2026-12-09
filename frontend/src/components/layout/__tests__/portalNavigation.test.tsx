@@ -115,11 +115,14 @@ describe('portal navigation boundaries', () => {
         '/examination-officer/monitor',
         '/examination-officer/grades',
         '/examination-officer/appeals',
-        '/examination-officer/ai-calibration',
         '/examination-officer/dlq',
       ]),
     )
+    expect(links).not.toContain('/examination-officer/ai-calibration')
     expect(links).not.toContain('/examination-officer/tickets/assign')
+    expect(screen.getByText('Điều hành')).toBeInTheDocument()
+    expect(screen.getByText('Tổ chức & Coi thi')).toBeInTheDocument()
+    expect(screen.getByText('Hậu kỳ & Sự cố')).toBeInTheDocument()
     expect(links.some((path) => path?.startsWith('/lecturer/'))).toBe(false)
     expect(links.some((path) => path?.startsWith('/admin/'))).toBe(false)
     expect(links.some((path) => path?.startsWith('/department-head/'))).toBe(false)

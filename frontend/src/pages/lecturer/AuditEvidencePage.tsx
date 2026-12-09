@@ -1027,6 +1027,8 @@ export function AuditEvidencePage() {
                       aria-pressed={isActiveShift}
                       onClick={() => {
                         setDraftShiftState({ baseRouteShiftId: shift.id, value: shift.id })
+                        setWaveformSeekState(null)
+                        setTimelineSelection({ scopeKey: '', markerIndex: null })
                         setShiftInputError('')
                         setError('')
                         setSearchParams({ shiftId: shift.id })
@@ -1067,6 +1069,8 @@ export function AuditEvidencePage() {
                     setDraftShiftState({ baseRouteShiftId: routeShiftId, value: nextId })
                     if (shiftInputError) setShiftInputError('')
                     if (nextId) {
+                      setWaveformSeekState(null)
+                      setTimelineSelection({ scopeKey: '', markerIndex: null })
                       setError('')
                       setSearchParams({ shiftId: nextId })
                     }
@@ -1358,7 +1362,11 @@ export function AuditEvidencePage() {
                       <button
                         key={item.value}
                         type="button"
-                        onClick={() => setFilter(item.value)}
+                        onClick={() => {
+                          setFilter(item.value)
+                          setWaveformSeekState(null)
+                          setTimelineSelection({ scopeKey: '', markerIndex: null })
+                        }}
                         className={cn(
                           'flex min-h-9 items-center justify-between gap-2 rounded-lg px-2.5 text-xs font-bold transition focus-visible:outline-2 focus-visible:outline-[#1C4D8D]',
                           filter === item.value

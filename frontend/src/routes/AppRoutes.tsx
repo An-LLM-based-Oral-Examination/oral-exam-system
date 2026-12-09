@@ -145,6 +145,10 @@ export const appRoutes = createRoutesFromElements(
 
       {/* Cổng riêng Cán bộ Khảo thí: chỉ vận hành MF-04 */}
       <Route element={<ProtectedRoute allowedRoles={['ExaminationOfficer']} />}>
+        <Route
+          path={ROUTE_PATHS.examinationOfficer.aiCalibration}
+          element={<Navigate to="/unauthorized" replace />}
+        />
         <Route element={<ExaminationOfficerLayout />}>
           <Route
             element={
@@ -189,18 +193,10 @@ export const appRoutes = createRoutesFromElements(
               element={<ExaminationOfficerGradePublicationPage />}
             />
             <Route
-              path="/examination-officer/appeals"
-              element={<AppealManagementPage />}
-            />
-            <Route
-              path="/examination-officer/appeals/:appealId"
+              path="/examination-officer/appeals/:appealId?"
               element={<AppealManagementPage />}
             />
             <Route path="/examination-officer/dlq" element={<ExaminationOfficerDlqPage />} />
-            <Route
-              path={ROUTE_PATHS.examinationOfficer.aiCalibration}
-              element={<AiCalibrationDashboardPage />}
-            />
           </Route>
         </Route>
       </Route>
@@ -301,9 +297,8 @@ export const appRoutes = createRoutesFromElements(
             <Route path={ROUTE_PATHS.lecturer.questionBank} element={<QuestionStudioPage />} />
             <Route path={ROUTE_PATHS.lecturer.createQuestion} element={<CreateQuestionPage />} />
             <Route path={ROUTE_PATHS.lecturer.audit} element={<AuditEvidencePage />} />
-            <Route path={ROUTE_PATHS.lecturer.appeals} element={<AppealManagementPage />} />
             <Route
-              path={`${ROUTE_PATHS.lecturer.appeals}/:appealId`}
+              path={`${ROUTE_PATHS.lecturer.appeals}/:appealId?`}
               element={<AppealManagementPage />}
             />
           </Route>

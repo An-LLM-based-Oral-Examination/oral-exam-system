@@ -334,18 +334,21 @@ public sealed class AiCalibrationPostgresIntegrationTests(PostgresFixture fixtur
             CancellationToken.None);
         await headAOtherCourse.Should().ThrowAsync<UnauthorizedAccessException>();
 
-        // 3. ExaminationOfficer forced to official scope and gets 403 on in_class
-        var eoRes = await calibrationHandler.Handle(
+        // 3. ExaminationOfficer is denied access to both calibration and golden export on all scopes
+        var eoOfficial = () => calibrationHandler.Handle(
+            new GetAiCalibrationQuery(examOfficer.Id, UserRole.ExaminationOfficer, Scope: "official"),
+            CancellationToken.None);
+        await eoOfficial.Should().ThrowAsync<UnauthorizedAccessException>();
+
+        var eoAll = () => calibrationHandler.Handle(
             new GetAiCalibrationQuery(examOfficer.Id, UserRole.ExaminationOfficer, Scope: "all"),
             CancellationToken.None);
-        eoRes.EffectiveScope.Should().Be("official");
-        eoRes.Summary.OfficialSampleCount.Should().Be(1);
-        eoRes.Summary.InClassSampleCount.Should().Be(0);
+        await eoAll.Should().ThrowAsync<UnauthorizedAccessException>();
 
-        var eoInClass = () => calibrationHandler.Handle(
-            new GetAiCalibrationQuery(examOfficer.Id, UserRole.ExaminationOfficer, Scope: "in_class"),
+        var eoExport = () => exportHandler.Handle(
+            new ExportGoldenCalibrationSetQuery(examOfficer.Id, UserRole.ExaminationOfficer, Scope: "official"),
             CancellationToken.None);
-        await eoInClass.Should().ThrowAsync<UnauthorizedAccessException>();
+        await eoExport.Should().ThrowAsync<UnauthorizedAccessException>();
 
         // 4. Golden Export runs cleanly on PG16 and scrubs all PII
         var golden = await exportHandler.Handle(

@@ -580,4 +580,70 @@ describe('WaveformPlayer Smart Evidence Timeline (Phase 2)', () => {
     expect(playSpy).not.toHaveBeenCalled()
     expect(audio.currentTime).toBe(0)
   })
+
+  it('blocks Space and Arrow shortcuts when an external modal dialog or FilterDropMenu listbox option is open', () => {
+    const { container } = render(
+      <div>
+        <div role="dialog" aria-modal="true">
+          <button type="button">Thông báo mới</button>
+        </div>
+        <WaveformPlayer
+          audioUrl="https://r2.example.com/modal-block.webm"
+          studentCode="SE180014"
+          seatNumber={14}
+          timelineMarkers={sampleMarkers}
+          enableKeyboardShortcuts
+        />
+      </div>,
+    )
+
+    const audio = container.querySelector('audio') as HTMLAudioElement
+    Object.defineProperty(audio, 'duration', { configurable: true, value: 60 })
+    const paused = true
+    Object.defineProperty(audio, 'paused', {
+      configurable: true,
+      get: () => paused,
+    })
+    const playSpy = vi.spyOn(audio, 'play').mockResolvedValue(undefined)
+    fireEvent.loadedMetadata(audio)
+
+    fireEvent.keyDown(window, { key: ' ', code: 'Space' })
+    fireEvent.keyDown(window, { key: 'ArrowRight' })
+    fireEvent.keyDown(window, { key: 'ArrowLeft' })
+
+    expect(playSpy).not.toHaveBeenCalled()
+    expect(audio.currentTime).toBe(0)
+  })
+
+  it('blocks ArrowLeft/ArrowRight shortcuts when focus is inside a listbox option', () => {
+    const { container } = render(
+      <div>
+        <ul role="listbox" aria-label="Bộ lọc">
+          <li>
+            <button type="button" role="option" aria-selected="false">
+              Môn PRN231
+            </button>
+          </li>
+        </ul>
+        <WaveformPlayer
+          audioUrl="https://r2.example.com/listbox-block.webm"
+          studentCode="SE180015"
+          seatNumber={15}
+          timelineMarkers={sampleMarkers}
+          enableKeyboardShortcuts
+        />
+      </div>,
+    )
+
+    const audio = container.querySelector('audio') as HTMLAudioElement
+    Object.defineProperty(audio, 'duration', { configurable: true, value: 60 })
+    fireEvent.loadedMetadata(audio)
+
+    const optionBtn = screen.getByRole('option', { name: 'Môn PRN231' })
+    optionBtn.focus()
+    fireEvent.keyDown(optionBtn, { key: 'ArrowRight' })
+    fireEvent.keyDown(optionBtn, { key: 'ArrowLeft' })
+
+    expect(audio.currentTime).toBe(0)
+  })
 })

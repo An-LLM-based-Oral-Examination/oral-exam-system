@@ -375,12 +375,22 @@ public static partial class AuditEvidenceTimelineBuilder
             var textLines = new List<string>();
             while (i + 1 < lines.Length && !string.IsNullOrWhiteSpace(lines[i + 1]))
             {
-                i++;
-                var textLine = lines[i].Trim();
-                if (!textLine.Contains("-->", StringComparison.Ordinal))
+                var nextTrimmed = lines[i + 1].Trim();
+                if (nextTrimmed.Contains("-->", StringComparison.Ordinal))
                 {
-                    textLines.Add(textLine);
+                    break;
                 }
+
+                // Compact SRT cue without a blank line: numeric cue index immediately preceding a timestamp line.
+                if (i + 2 < lines.Length
+                    && int.TryParse(nextTrimmed, NumberStyles.None, CultureInfo.InvariantCulture, out _)
+                    && lines[i + 2].Contains("-->", StringComparison.Ordinal))
+                {
+                    break;
+                }
+
+                i++;
+                textLines.Add(nextTrimmed);
             }
 
             var cueText = string.Join(" ", textLines).Trim();
@@ -457,12 +467,15 @@ public static partial class AuditEvidenceTimelineBuilder
         {
             var e0 = tsEl[0];
             var e1 = tsEl[1];
-            if (e0.ValueKind == JsonValueKind.Number && e0.TryGetDouble(out var s0) && double.IsFinite(s0)
-                && e1.ValueKind == JsonValueKind.Number && e1.TryGetDouble(out var s1) && double.IsFinite(s1))
+            if (!hasStart && e0.ValueKind == JsonValueKind.Number && e0.TryGetDouble(out var s0) && double.IsFinite(s0))
             {
                 startSec = s0;
-                endSec = s1;
                 hasStart = true;
+            }
+
+            if (!hasEnd && e1.ValueKind == JsonValueKind.Number && e1.TryGetDouble(out var s1) && double.IsFinite(s1))
+            {
+                endSec = s1;
                 hasEnd = true;
             }
         }
@@ -511,9 +524,10 @@ public static partial class AuditEvidenceTimelineBuilder
             return null;
         }
 
-        var effLogprob = hasLogprob ? avgLogprob : -0.20;
+        var effLogprob = hasLogprob ? Math.Clamp(avgLogprob, -50.0, 0.0) : -0.20;
         var effNoSpeech = hasNoSpeech ? Math.Clamp(noSpeechProb, 0.0, 1.0) : 0.0;
-        return Math.Clamp(Math.Exp(effLogprob) * (1.0 - effNoSpeech), 0.0, 1.0);
+        var computed = Math.Exp(effLogprob) * (1.0 - effNoSpeech);
+        return double.IsFinite(computed) ? Math.Clamp(computed, 0.0, 1.0) : 0.0;
     }
 
     private static (double AudioDurationSec, double QuestionWindowSpanSec) ResolveDurations(
