@@ -11,7 +11,7 @@ using Polly.Timeout;
 
 namespace OralExamination.Infrastructure.Resilience;
 
-public enum ExternalDependency { Gemini, Whisper, CloudflareAi, R2, GoogleTts, GeminiTts, GeminiStt, OpenAi }
+public enum ExternalDependency { Gemini, Whisper, CloudflareAi, R2, GoogleTts, GeminiTts, GeminiStt, OpenAi, GeminiLive }
 
 /// <summary>One circuit per dependency for the lifetime of the application, shared by every client/scope.</summary>
 public sealed class ExternalDependencyResilience : IDisposable
@@ -183,6 +183,7 @@ public sealed record DependencyResilienceSettings
         var isGoogleTts = dependency == ExternalDependency.GoogleTts;
         var isGeminiTts = dependency == ExternalDependency.GeminiTts;
         var isGeminiStt = dependency == ExternalDependency.GeminiStt;
+        var isGeminiLive = dependency == ExternalDependency.GeminiLive;
         var isOpenAi = dependency == ExternalDependency.OpenAi;
         return new DependencyResilienceSettings
         {
@@ -191,9 +192,9 @@ public sealed record DependencyResilienceSettings
             MinimumThroughput = Integer(nameof(MinimumThroughput), isGoogleTts ? 20 : ((isGeminiTts || isGeminiStt) ? 10 : 6), 2, 10000),
             FailureRatio = failureRatio,
             SamplingDurationSeconds = Integer(nameof(SamplingDurationSeconds), 30, 1, 3600),
-            BreakDurationSeconds = Integer(nameof(BreakDurationSeconds), (isGoogleTts || isGeminiStt) ? 15 : 30, 1, 600),
+            BreakDurationSeconds = Integer(nameof(BreakDurationSeconds), (isGoogleTts || isGeminiStt) ? 15 : (isGeminiLive ? 20 : 30), 1, 600),
             AttemptTimeoutSeconds = Integer(nameof(AttemptTimeoutSeconds), isOpenAi ? 35 : ((dependency == ExternalDependency.R2 || isGeminiStt) ? 15 : 10), 1, 120),
-            TotalTimeoutSeconds = Integer(nameof(TotalTimeoutSeconds), isOpenAi ? 75 : ((dependency == ExternalDependency.R2 || isGeminiStt) ? 35 : (isGoogleTts ? 30 : 25)), 1, 300)
+            TotalTimeoutSeconds = Integer(nameof(TotalTimeoutSeconds), isOpenAi ? 75 : ((dependency == ExternalDependency.R2 || isGeminiStt) ? 35 : (isGoogleTts ? 30 : (isGeminiLive ? 20 : 25))), 1, 300)
         };
     }
 }

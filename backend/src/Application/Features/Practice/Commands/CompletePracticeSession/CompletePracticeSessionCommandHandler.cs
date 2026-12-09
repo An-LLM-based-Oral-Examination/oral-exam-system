@@ -44,6 +44,11 @@ public sealed class CompletePracticeSessionCommandHandler : IRequestHandler<Comp
             return Result.Failure("FORBIDDEN: Phiên luyện tập không tồn tại hoặc không thuộc về sinh viên này.");
         }
 
+        if (string.Equals(session.PracticeMode, LivePracticeConfigHelper.PracticeModeLiveVoice, StringComparison.OrdinalIgnoreCase))
+        {
+            return Result.Failure("CONFLICT: Vui lòng hoàn tất phiên phỏng vấn Live qua endpoint /live-sessions/{sessionId}/complete.");
+        }
+
         if (string.Equals(session.Status, "in_progress", StringComparison.OrdinalIgnoreCase))
         {
             var timeoutMinutes = await PracticeSessionTimeoutHelper.GetTimeoutMinutesAsync(_context, cancellationToken);

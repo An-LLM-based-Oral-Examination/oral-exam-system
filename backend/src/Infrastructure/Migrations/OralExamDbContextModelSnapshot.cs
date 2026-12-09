@@ -624,6 +624,10 @@ namespace OralExamination.Infrastructure.Migrations
                         .HasDefaultValue(2)
                         .HasColumnName("max_follow_up_questions");
 
+                    b.Property<int?>("MaxLivePracticePerDay")
+                        .HasColumnType("integer")
+                        .HasColumnName("max_live_practice_per_day");
+
                     b.Property<int>("MaxMockExamsPerDay")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("integer")
@@ -691,6 +695,8 @@ namespace OralExamination.Infrastructure.Migrations
                             t.HasCheckConstraint("ck_courses_input_mode", "exam_input_mode IN ('VoiceOnly', 'VoiceWithTranscriptEdit')");
 
                             t.HasCheckConstraint("ck_courses_max_follow_up", "max_follow_up_questions >= 1 AND max_follow_up_questions <= 5");
+
+                            t.HasCheckConstraint("ck_courses_max_live_practice_per_day", "max_live_practice_per_day IS NULL OR (max_live_practice_per_day >= 0 AND max_live_practice_per_day <= 20)");
 
                             t.HasCheckConstraint("ck_courses_mock_duration", "mock_exam_duration_minutes > 0");
 
@@ -3753,6 +3759,36 @@ namespace OralExamination.Infrastructure.Migrations
                         .HasColumnName("last_activity_at")
                         .HasDefaultValueSql("CURRENT_TIMESTAMP");
 
+                    b.Property<int?>("LiveDurationSeconds")
+                        .HasColumnType("integer")
+                        .HasColumnName("live_duration_seconds");
+
+                    b.Property<int>("LiveOffTopicStrikes")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0)
+                        .HasColumnName("live_off_topic_strikes");
+
+                    b.Property<string>("LivePersona")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasColumnName("live_persona");
+
+                    b.Property<bool>("LiveQuotaRefunded")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("live_quota_refunded");
+
+                    b.Property<string>("LiveTerminationReason")
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)")
+                        .HasColumnName("live_termination_reason");
+
+                    b.Property<string>("LiveTranscriptJson")
+                        .HasColumnType("jsonb")
+                        .HasColumnName("live_transcript_json");
+
                     b.Property<string>("PracticeMode")
                         .IsRequired()
                         .ValueGeneratedOnAdd()
@@ -3812,9 +3848,22 @@ namespace OralExamination.Infrastructure.Migrations
                     b.HasIndex("StudentId", "Status", "StartedAt")
                         .HasDatabaseName("ix_practice_sessions_student_status");
 
+                    b.HasIndex("StudentId", "CourseId", "PracticeMode", "StartedAt")
+                        .HasDatabaseName("ix_practice_sessions_student_course_mode_started");
+
                     b.ToTable("practice_sessions", null, t =>
                         {
-                            t.HasCheckConstraint("ck_practice_sessions_mode", "practice_mode IN ('per_question', 'full_session')");
+                            t.HasCheckConstraint("ck_practice_sessions_live_duration", "live_duration_seconds IS NULL OR live_duration_seconds >= 0");
+
+                            t.HasCheckConstraint("ck_practice_sessions_live_fields", "(practice_mode = 'live_voice') OR (live_persona IS NULL AND live_duration_seconds IS NULL AND live_termination_reason IS NULL AND live_transcript_json IS NULL AND live_off_topic_strikes = 0 AND live_quota_refunded = false)");
+
+                            t.HasCheckConstraint("ck_practice_sessions_live_persona", "live_persona IS NULL OR live_persona IN ('se_tech_lead', 'se_client', 'ent_examiner')");
+
+                            t.HasCheckConstraint("ck_practice_sessions_live_strikes", "live_off_topic_strikes >= 0");
+
+                            t.HasCheckConstraint("ck_practice_sessions_live_termination", "live_termination_reason IS NULL OR live_termination_reason IN ('completed_by_student', 'time_limit_reached', 'idle_timeout', 'off_topic_terminated', 'prompt_injection_terminated', 'aborted', 'connection_lost')");
+
+                            t.HasCheckConstraint("ck_practice_sessions_mode", "practice_mode IN ('per_question', 'full_session', 'live_voice')");
 
                             t.HasCheckConstraint("ck_practice_sessions_score", "total_score IS NULL OR (total_score >= 0 AND total_score <= 10.00)");
 
@@ -4526,6 +4575,46 @@ namespace OralExamination.Infrastructure.Migrations
                             Key = "SessionInactivityTimeoutMinutes",
                             UpdatedAt = new DateTime(2026, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc),
                             Value = "5"
+                        },
+                        new
+                        {
+                            Id = new Guid("00000000-0000-0000-0000-000000000033"),
+                            Description = "Bật/tắt chế độ luyện tập phỏng vấn phản biện trực tiếp (Gemini Live) toàn hệ thống",
+                            Key = "Practice:LiveEnabled",
+                            UpdatedAt = new DateTime(2026, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Value = "true"
+                        },
+                        new
+                        {
+                            Id = new Guid("00000000-0000-0000-0000-000000000034"),
+                            Description = "Số phiên luyện phỏng vấn Live tối đa mỗi ngày theo từng môn học (0-20)",
+                            Key = "Practice:LiveMaxSessionsPerCoursePerDay",
+                            UpdatedAt = new DateTime(2026, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Value = "3"
+                        },
+                        new
+                        {
+                            Id = new Guid("00000000-0000-0000-0000-000000000035"),
+                            Description = "Thời lượng tối đa cho mỗi phiên luyện phỏng vấn Live (60-600 giây)",
+                            Key = "Practice:LiveMaxDurationSeconds",
+                            UpdatedAt = new DateTime(2026, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Value = "300"
+                        },
+                        new
+                        {
+                            Id = new Guid("00000000-0000-0000-0000-000000000036"),
+                            Description = "Thời gian im lặng tối đa trước khi tự ngắt phiên phỏng vấn Live (15-120 giây)",
+                            Key = "Practice:LiveIdleTimeoutSeconds",
+                            UpdatedAt = new DateTime(2026, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Value = "45"
+                        },
+                        new
+                        {
+                            Id = new Guid("00000000-0000-0000-0000-000000000037"),
+                            Description = "Số lần cảnh báo lạc đề tối đa trước khi ngắt phiên phỏng vấn Live (1-5)",
+                            Key = "Practice:LiveMaxOffTopicStrikes",
+                            UpdatedAt = new DateTime(2026, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Value = "2"
                         });
                 });
 

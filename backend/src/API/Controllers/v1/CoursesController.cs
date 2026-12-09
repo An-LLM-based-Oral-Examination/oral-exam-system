@@ -109,7 +109,8 @@ public class CoursesController : ControllerBase
             request.IsActive,
             request.SemesterId,
             GetCurrentUserId(),
-            request.AcademicProgramId);
+            request.AcademicProgramId,
+            request.MaxLivePracticePerDay);
 
         var result = await _sender.Send(command, cancellationToken);
         if (!result.IsSuccess)
@@ -144,7 +145,9 @@ public class CoursesController : ControllerBase
             request.IsActive,
             request.SemesterId,
             GetCurrentUserId(),
-            request.AcademicProgramId);
+            request.AcademicProgramId,
+            request.MaxLivePracticePerDay,
+            request.ClearMaxLivePracticePerDay);
 
         var result = await _sender.Send(command, cancellationToken);
         if (!result.IsSuccess)
@@ -179,14 +182,15 @@ public class CoursesController : ControllerBase
             });
         }
 
-        // R2 Check: Hạn ngạch thi thử (MaxMockExamsPerDay) chỉ được phép cấu hình bởi Admin
-        if (request.MaxMockExamsPerDay.HasValue && (User?.IsInRole("admin") != true))
+        // R2 Check: Hạn ngạch thi thử (MaxMockExamsPerDay) và luyện Live (MaxLivePracticePerDay) chỉ được phép cấu hình bởi Admin
+        if ((request.MaxMockExamsPerDay.HasValue || request.MaxLivePracticePerDay.HasValue || request.ClearMaxLivePracticePerDay)
+            && (User?.IsInRole("admin") != true))
         {
             return StatusCode(StatusCodes.Status403Forbidden, new ProblemDetails
             {
                 Status = StatusCodes.Status403Forbidden,
                 Title = "Forbidden",
-                Detail = "Chỉ có Quản trị viên (Admin) mới có quyền cấu hình hạn ngạch thi thử (MaxMockExamsPerDay).",
+                Detail = "Chỉ có Quản trị viên (Admin) mới có quyền cấu hình hạn ngạch thi thử hoặc luyện phỏng vấn Live.",
                 Type = "https://tools.ietf.org/html/rfc7807"
             });
         }
@@ -202,6 +206,8 @@ public class CoursesController : ControllerBase
         )
         {
             MaxMockExamsPerDay = request.MaxMockExamsPerDay,
+            MaxLivePracticePerDay = request.MaxLivePracticePerDay,
+            ClearMaxLivePracticePerDay = request.ClearMaxLivePracticePerDay,
             MockExamDurationMinutes = request.MockExamDurationMinutes,
             MockExamTotalQuestions = request.MockExamTotalQuestions,
             MockExamDifficultyDistribution = request.MockExamDifficultyDistribution,

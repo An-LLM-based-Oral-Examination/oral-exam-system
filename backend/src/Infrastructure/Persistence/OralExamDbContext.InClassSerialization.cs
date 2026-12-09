@@ -352,6 +352,124 @@ public partial class OralExamDbContext
         Func<CancellationToken, Task<T>> action, CancellationToken cancellationToken = default) =>
         ExecuteTransactionLockAsync($"oes:practice:session:{sessionId:N}", action, cancellationToken);
 
+    public Task<T> ExecuteLivePracticeStartAsync<T>(Guid studentId,
+        Func<CancellationToken, Task<T>> action, CancellationToken cancellationToken = default) =>
+        ExecuteTransactionLockAsync($"oes:practice:live-start:{studentId:N}", action, cancellationToken);
+
+    public async Task<int> ReapExpiredLiveSessionsAtomicAsync(
+        Guid studentId,
+        int maxDurationSeconds,
+        DateTime utcNow,
+        CancellationToken cancellationToken = default)
+    {
+        var normalizedUtcNow = utcNow.Kind switch
+        {
+            DateTimeKind.Utc => utcNow,
+            DateTimeKind.Local => utcNow.ToUniversalTime(),
+            _ => DateTime.SpecifyKind(utcNow, DateTimeKind.Utc)
+        };
+        var clamped = Math.Clamp(maxDurationSeconds, 60, 600);
+        var graceTotal = clamped + 120;
+        var cutoff = normalizedUtcNow.AddSeconds(-graceTotal);
+
+        if (Database.IsRelational())
+        {
+            return await PracticeSessions
+                .Where(s => s.StudentId == studentId
+                            && s.PracticeMode == "live_voice"
+                            && s.Status == "in_progress"
+                            && s.StartedAt < cutoff)
+                .ExecuteUpdateAsync(
+                    setters => setters
+                        .SetProperty(s => s.Status, "timed_out")
+                        .SetProperty(s => s.CompletedAt, normalizedUtcNow)
+                        .SetProperty(s => s.LastActivityAt, normalizedUtcNow)
+                        .SetProperty(s => s.LiveTerminationReason, "time_limit_reached")
+                        .SetProperty(s => s.LiveDurationSeconds, s => s.LiveDurationSeconds ?? clamped),
+                    cancellationToken);
+        }
+
+        var expired = await PracticeSessions
+            .Where(s => s.StudentId == studentId
+                        && s.PracticeMode == "live_voice"
+                        && s.Status == "in_progress"
+                        && s.StartedAt < cutoff)
+            .ToListAsync(cancellationToken);
+
+        if (expired.Count == 0)
+        {
+            return 0;
+        }
+
+        foreach (var session in expired)
+        {
+            session.Status = "timed_out";
+            session.CompletedAt = normalizedUtcNow;
+            session.LastActivityAt = normalizedUtcNow;
+            session.LiveTerminationReason = "time_limit_reached";
+            session.LiveDurationSeconds ??= clamped;
+        }
+
+        await SaveChangesAsync(cancellationToken);
+        return expired.Count;
+    }
+
+    public async Task<bool> TryReapLiveSessionAtomicAsync(
+        Guid sessionId,
+        int maxDurationSeconds,
+        DateTime utcNow,
+        CancellationToken cancellationToken = default)
+    {
+        var normalizedUtcNow = utcNow.Kind switch
+        {
+            DateTimeKind.Utc => utcNow,
+            DateTimeKind.Local => utcNow.ToUniversalTime(),
+            _ => DateTime.SpecifyKind(utcNow, DateTimeKind.Utc)
+        };
+        var clamped = Math.Clamp(maxDurationSeconds, 60, 600);
+        var graceTotal = clamped + 120;
+        var cutoff = normalizedUtcNow.AddSeconds(-graceTotal);
+
+        if (Database.IsRelational())
+        {
+            var affected = await PracticeSessions
+                .Where(s => s.Id == sessionId
+                            && s.PracticeMode == "live_voice"
+                            && s.Status == "in_progress"
+                            && s.StartedAt < cutoff)
+                .ExecuteUpdateAsync(
+                    setters => setters
+                        .SetProperty(s => s.Status, "timed_out")
+                        .SetProperty(s => s.CompletedAt, normalizedUtcNow)
+                        .SetProperty(s => s.LastActivityAt, normalizedUtcNow)
+                        .SetProperty(s => s.LiveTerminationReason, "time_limit_reached")
+                        .SetProperty(s => s.LiveDurationSeconds, s => s.LiveDurationSeconds ?? clamped),
+                    cancellationToken);
+            return affected > 0;
+        }
+
+        var session = await PracticeSessions
+            .FirstOrDefaultAsync(
+                s => s.Id == sessionId
+                     && s.PracticeMode == "live_voice"
+                     && s.Status == "in_progress"
+                     && s.StartedAt < cutoff,
+                cancellationToken);
+
+        if (session is null)
+        {
+            return false;
+        }
+
+        session.Status = "timed_out";
+        session.CompletedAt = normalizedUtcNow;
+        session.LastActivityAt = normalizedUtcNow;
+        session.LiveTerminationReason = "time_limit_reached";
+        session.LiveDurationSeconds ??= clamped;
+        await SaveChangesAsync(cancellationToken);
+        return true;
+    }
+
     private async Task<T> ExecuteTransactionLockAsync<T>(string key, Func<CancellationToken, Task<T>> mutation,
         CancellationToken cancellationToken, Guid? joiningShiftId = null)
     {

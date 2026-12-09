@@ -17,6 +17,8 @@ public sealed record UpdateCourseConfigurationCommand(
 ) : IRequest<Result<CourseConfigurationDto>>
 {
     public int? MaxMockExamsPerDay { get; init; }
+    public int? MaxLivePracticePerDay { get; init; }
+    public bool ClearMaxLivePracticePerDay { get; init; }
     public int? MockExamDurationMinutes { get; init; }
     public int? MockExamTotalQuestions { get; init; }
     public string? MockExamDifficultyDistribution { get; init; }

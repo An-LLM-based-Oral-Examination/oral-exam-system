@@ -62,7 +62,7 @@ public sealed class UpdateCourseCommandHandler : IRequestHandler<UpdateCourseCom
 
         var wasActive = course.IsActive;
         var oldSummary =
-            $"code={course.Code};name={course.Name};credits={course.Credits};academicProgramId={course.AcademicProgramId?.ToString() ?? "null"};semesterId={course.SemesterId};departmentHeadUserId={course.DepartmentHeadUserId?.ToString() ?? "null"};maxMockExamsPerDay={course.MaxMockExamsPerDay};isActive={course.IsActive}";
+            $"code={course.Code};name={course.Name};credits={course.Credits};academicProgramId={course.AcademicProgramId?.ToString() ?? "null"};semesterId={course.SemesterId};departmentHeadUserId={course.DepartmentHeadUserId?.ToString() ?? "null"};maxMockExamsPerDay={course.MaxMockExamsPerDay};maxLivePracticePerDay={course.MaxLivePracticePerDay?.ToString() ?? "null"};isActive={course.IsActive}";
 
         Guid? targetProgramHeadId = null;
         if (request.AcademicProgramId.HasValue)
@@ -294,6 +294,14 @@ public sealed class UpdateCourseCommandHandler : IRequestHandler<UpdateCourseCom
         }
         course.Credits = request.Credits;
         course.MaxMockExamsPerDay = request.MaxMockExamsPerDay;
+        if (request.ClearMaxLivePracticePerDay)
+        {
+            course.MaxLivePracticePerDay = null;
+        }
+        else if (request.MaxLivePracticePerDay.HasValue)
+        {
+            course.MaxLivePracticePerDay = request.MaxLivePracticePerDay.Value;
+        }
         // Ranh giới phân quyền học thuật: MockExamDurationMinutes và MockExamTotalQuestions do Trưởng Bộ Môn cấu hình
         // qua UpdateCourseConfigurationCommandHandler, không ghi đè từ endpoint quản trị Admin UpdateCourse.
         course.IsActive = request.IsActive;
@@ -306,7 +314,7 @@ public sealed class UpdateCourseCommandHandler : IRequestHandler<UpdateCourseCom
             EntityName = "courses",
             EntityId = course.Id,
             OldValues = oldSummary,
-            NewValues = $"code={course.Code};name={course.Name};credits={course.Credits};academicProgramId={course.AcademicProgramId?.ToString() ?? "null"};semesterId={course.SemesterId};departmentHeadUserId={course.DepartmentHeadUserId?.ToString() ?? "null"};maxMockExamsPerDay={course.MaxMockExamsPerDay};isActive={course.IsActive}",
+            NewValues = $"code={course.Code};name={course.Name};credits={course.Credits};academicProgramId={course.AcademicProgramId?.ToString() ?? "null"};semesterId={course.SemesterId};departmentHeadUserId={course.DepartmentHeadUserId?.ToString() ?? "null"};maxMockExamsPerDay={course.MaxMockExamsPerDay};maxLivePracticePerDay={course.MaxLivePracticePerDay?.ToString() ?? "null"};isActive={course.IsActive}",
             CreatedAt = now
         });
 
@@ -353,6 +361,7 @@ public sealed class UpdateCourseCommandHandler : IRequestHandler<UpdateCourseCom
             TranscriptBufferSeconds = course.TranscriptBufferSeconds,
             MaxFollowUpQuestions = course.MaxFollowUpQuestions,
             MaxMockExamsPerDay = course.MaxMockExamsPerDay,
+            MaxLivePracticePerDay = course.MaxLivePracticePerDay,
             MockExamDurationMinutes = course.MockExamDurationMinutes,
             MockExamTotalQuestions = course.MockExamTotalQuestions,
             MockExamBloomDistribution = course.MockExamBloomDistribution,
