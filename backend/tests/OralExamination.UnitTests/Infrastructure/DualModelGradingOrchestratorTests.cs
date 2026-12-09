@@ -1151,7 +1151,7 @@ public sealed class DualModelGradingOrchestratorTests
         sampledResult.IsSuspicious.Should().BeTrue();
         sampledResult.SuspiciousReason.Should().Contain("[QA_RANDOM_SAMPLE]");
         sampledResult.ConfidenceScore.Should().BeGreaterThanOrEqualTo(0.85m);
-        sampledResult.FollowUpPrompt.Should().BeNull();
+        sampledResult.FollowUpPrompt.Should().NotBeNullOrWhiteSpace();
 
         var unsampledOrch = CreateOrchestrator(
             new StubHttpMessageHandler(BuildPerfectGemini),
@@ -1777,6 +1777,68 @@ public sealed class DualModelGradingOrchestratorTests
             .ToArray();
         calledModels.Should().Equal("gpt-5-mini", "gpt-4.1-nano");
         calledModels.Should().NotContain("gpt-4.1-mini");
+    }
+
+    [Fact]
+    public async Task RandomQaSampling_PreservesFollowUpPrompt_ForHighConfidenceAnswers()
+    {
+        var geminiHandler = new StubHttpMessageHandler((_, _, _) =>
+            GeminiOk(BuildGradingJson(
+                8.5m, 0.92m, false, "Good answer",
+                ("crit-1", 90, 4.5m, "Encapsulation hides internal state using private fields", "Giải thích sâu hơn về tính đóng gói."),
+                ("crit-2", 80, 4.0m, "Polymorphism allows a base reference to invoke overridden methods", null))));
+
+        var openAiHandler = new StubHttpMessageHandler((_, _, _) =>
+            OpenAiOk(BuildGradingJson(
+                8.5m, 0.91m, false, "Solid explanation",
+                ("crit-1", 90, 4.5m, "Encapsulation hides internal state using private fields", null),
+                ("crit-2", 80, 4.0m, "Polymorphism allows a base reference to invoke overridden methods", null))));
+
+        var orchestrator = CreateOrchestrator(
+            geminiHandler,
+            openAiHandler,
+            options: new DualModelGradingOptions
+            {
+                Enabled = true,
+                EnableFeedbackSynthesizer = false,
+                RandomQaSampleRate = 0.05m
+            },
+            randomSampleProvider: () => 0.01); // triggers 5% QA random sampling
+
+        var result = await orchestrator.GradeAnswerAsync(CreateCouncilRequest(), CancellationToken.None);
+
+        result.IsSuspicious.Should().BeTrue();
+        result.SuspiciousReason.Should().Contain("[QA_RANDOM_SAMPLE]");
+        result.ConfidenceScore.Should().BeGreaterThanOrEqualTo(0.85m);
+        result.FollowUpPrompt.Should().NotBeNullOrWhiteSpace();
+    }
+
+    [Fact]
+    public async Task Round1DualFailure_PrefersTransientJudgeBStatus_OverNonTransientJudgeAError()
+    {
+        var geminiHandler = new StubHttpMessageHandler((_, _, _) =>
+            JsonError(HttpStatusCode.BadRequest, """{"error":{"message":"malformed payload"}}"""));
+        var openAiHandler = new StubHttpMessageHandler((_, _, _) =>
+            JsonError(HttpStatusCode.ServiceUnavailable, """{"error":{"message":"upstream busy"}}"""));
+
+        var orchestrator = CreateOrchestrator(
+            geminiHandler,
+            openAiHandler,
+            extraConfig: new Dictionary<string, string?>
+            {
+                ["OpenAi:FallbackModels"] = ""
+            },
+            options: new DualModelGradingOptions
+            {
+                Enabled = true,
+                EnableFeedbackSynthesizer = false,
+                GeminiFallbackModels = Array.Empty<string>()
+            });
+
+        var act = () => orchestrator.GradeAnswerAsync(CreateCouncilRequest(), CancellationToken.None);
+        var ex = await act.Should().ThrowAsync<HttpRequestException>();
+
+        ex.Which.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
     }
 
     private sealed class OptionCapturingHandler(

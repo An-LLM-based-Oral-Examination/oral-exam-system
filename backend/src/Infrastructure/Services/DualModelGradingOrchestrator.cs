@@ -78,10 +78,10 @@ public sealed class DualModelGradingOrchestrator : IAiGradingService
 
         if (rawR1EvalA is null && rawR1EvalB is null)
         {
-            var status = ExtractHttpStatusCode(errorA) ?? ExtractHttpStatusCode(errorB) ?? HttpStatusCode.ServiceUnavailable;
+            var (preferredError, status) = SelectPreferredDualFailure(errorA, errorB);
             throw new HttpRequestException(
                 $"Both Cross-Family AI Council judges failed in Round 1. Gemini={errorA?.Message}; OpenAI={errorB?.Message}",
-                errorA ?? errorB,
+                preferredError,
                 status);
         }
 
@@ -278,20 +278,7 @@ public sealed class DualModelGradingOrchestrator : IAiGradingService
             isSuspicious = true;
         }
 
-        // 5% Random QA Sampling (preserves ConfidenceScore >= 0.85m).
-        var clampedSampleRate = _options.GetClampedRandomQaSampleRate();
-        if (!isSuspicious && finalConfidence >= 0.85m && clampedSampleRate > 0m)
-        {
-            var sampleRoll = _randomSampleProvider();
-            if (sampleRoll < (double)clampedSampleRate)
-            {
-                isSuspicious = true;
-                suspiciousReason = AppendReason(
-                    suspiciousReason,
-                    "[QA_RANDOM_SAMPLE] Bài thi được chọn ngẫu nhiên vào mẫu kiểm định chất lượng (5% QA sampling).");
-            }
-        }
-
+        // Compute Follow-Up prompt BEFORE 5% QA Random Sampling so sampled high-confidence answers still keep follow-up questions.
         string? followUpPrompt = null;
         if (!isSuspicious && finalScore > 0.0m)
         {
@@ -313,6 +300,20 @@ public sealed class DualModelGradingOrchestrator : IAiGradingService
                 request.Transcript,
                 request.OriginalAnswerTranscript,
                 request.PreviousFollowUpPrompts);
+        }
+
+        // 5% Random QA Sampling (preserves ConfidenceScore >= 0.85m and does not strip FollowUpPrompt).
+        var clampedSampleRate = _options.GetClampedRandomQaSampleRate();
+        if (!isSuspicious && finalConfidence >= 0.85m && clampedSampleRate > 0m)
+        {
+            var sampleRoll = _randomSampleProvider();
+            if (sampleRoll < (double)clampedSampleRate)
+            {
+                isSuspicious = true;
+                suspiciousReason = AppendReason(
+                    suspiciousReason,
+                    "[QA_RANDOM_SAMPLE] Bài thi được chọn ngẫu nhiên vào mẫu kiểm định chất lượng (5% QA sampling).");
+            }
         }
 
         var r2TraceSegment = r2Convergence is not null
@@ -871,4 +872,43 @@ public sealed class DualModelGradingOrchestrator : IAiGradingService
 
     private static HttpStatusCode? ExtractHttpStatusCode(Exception? ex) =>
         ex is HttpRequestException httpEx ? httpEx.StatusCode : null;
+
+    private static bool IsTransientFailure(Exception? ex, HttpStatusCode? status)
+    {
+        if (status is HttpStatusCode.TooManyRequests or HttpStatusCode.RequestTimeout)
+        {
+            return true;
+        }
+
+        if (status.HasValue && (int)status.Value >= 500)
+        {
+            return true;
+        }
+
+        return ex is TimeoutException or TaskCanceledException
+            || ex?.GetType().Name.Contains("Timeout", StringComparison.OrdinalIgnoreCase) == true
+            || (ex is HttpRequestException && status is null);
+    }
+
+    private static (Exception? PreferredError, HttpStatusCode Status) SelectPreferredDualFailure(
+        Exception? errorA,
+        Exception? errorB)
+    {
+        var statusA = ExtractHttpStatusCode(errorA);
+        var statusB = ExtractHttpStatusCode(errorB);
+        var transientA = IsTransientFailure(errorA, statusA);
+        var transientB = IsTransientFailure(errorB, statusB);
+
+        if (transientA && !transientB)
+        {
+            return (errorA, statusA ?? HttpStatusCode.ServiceUnavailable);
+        }
+
+        if (transientB && !transientA)
+        {
+            return (errorB, statusB ?? HttpStatusCode.ServiceUnavailable);
+        }
+
+        return (errorA ?? errorB, statusA ?? statusB ?? HttpStatusCode.ServiceUnavailable);
+    }
 }
