@@ -195,6 +195,12 @@ public sealed class CreateQuestionAudioUploadAuthorizationCommandHandler(
             request.FollowUpIndex,
             itemOrderIndex);
 
+        // Object key audio là bất biến theo (vé, câu hỏi, lượt) nên ghi âm lại sẽ trùng key với bản nháp cũ.
+        // Presigned PUT luôn kèm If-None-Match: * nên R2 trả 412 nếu object còn tồn tại, khiến lần nộp
+        // sau đó thất bại vì SHA-256 không khớp. Bản nháp chưa niêm phong chỉ là dữ liệu tạm nên xoá trước
+        // khi cấp URL mới; audio đã niêm phong đã bị chặn ở kiểm tra alreadyRecorded phía trên.
+        await storageService.DeleteObjectAsync(objectKey, cancellationToken);
+
         var expiresIn = TimeSpan.FromMinutes(OfficialExamRules.AudioUploadUrlLifetimeMinutes);
 
         StoragePresignedUploadResult upload;
