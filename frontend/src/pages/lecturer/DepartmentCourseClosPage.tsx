@@ -260,7 +260,7 @@ export default function DepartmentCourseClosPage({
                 <div className="min-w-0 basis-full [overflow-wrap:anywhere] lg:pr-12">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="inline-flex rounded-lg border border-[#9EB7D2] bg-[#E7F3FB] px-2.5 py-1 font-mono text-sm font-bold text-[#1C4D8D]">{clo.cloCode}</span>
-                    <span className={cn('rounded-full px-2 py-1 text-xs font-bold whitespace-nowrap', clo.isActive ? 'bg-[#eaf9f4] text-[#17745b]' : 'bg-[#EEF3F8] text-[#1E3A5F]')}>
+                    <span className={cn('rounded-full border border-[#9EB7D2] px-2 py-1 text-xs font-bold whitespace-nowrap', clo.isActive ? 'bg-[#eaf9f4] text-[#17745b]' : 'bg-[#EEF3F8] text-[#1E3A5F]')}>
                       {clo.isActive ? 'Hoạt động' : 'Ngừng sử dụng'}
                     </span>
                   </div>
@@ -273,7 +273,7 @@ export default function DepartmentCourseClosPage({
                 </div>
                 <div className="flex items-center gap-2 lg:block">
                   <span className="text-xs font-semibold text-[#1E3A5F] lg:block">Bloom mục tiêu</span>
-                  <span className="mt-0.5 inline-flex rounded-lg bg-[#4988C4]/16 px-2 py-1 text-xs font-bold text-[#1C4D8D]">{clo.bloomLevel}</span>
+                  <span className="mt-0.5 inline-flex rounded-lg border border-[#9EB7D2] bg-[#4988C4]/16 px-2 py-1 text-xs font-bold text-[#1C4D8D]">{clo.bloomLevel}</span>
                 </div>
                 <div
                   data-row-click-ignore="true"

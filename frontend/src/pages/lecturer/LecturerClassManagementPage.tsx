@@ -21,7 +21,6 @@ import { EmptyState } from '@/components/common/EmptyState'
 import { FieldError } from '@/components/common/formField'
 import { fieldInvalidClass, fieldLabelClass } from '@/components/common/formFieldClasses'
 import { StatusToast } from '@/components/common/toast'
-import { toast } from '@/components/common/toastStore'
 import { FilterDropMenu } from '@/components/common/FilterDropMenu'
 import { FormDialog } from '@/design/overlays'
 import { ds } from '@/design/system'
@@ -296,7 +295,7 @@ export function LecturerClassManagementPage() {
               )}
             />
           ) : (
-            <div className="space-y-4">
+            <div className="space-y-5">
               <ul className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
                 {pageClasses.map((item) => (
                   <li key={item.id}>
@@ -376,7 +375,7 @@ function LecturerClassCard({
           <div className="flex min-w-0 flex-wrap items-center gap-1.5">
             <span
               className={cn(
-                'inline-flex h-7 items-center rounded-lg px-2.5 text-xs font-black tracking-[0.05em]',
+                'inline-flex h-7 items-center rounded-lg border border-current/25 px-2.5 text-xs font-black tracking-[0.05em]',
                 courseCodeTone(item.courseCode),
               )}
             >
@@ -499,7 +498,6 @@ function CreateClassDialog({
     } catch (createError) {
       const message = getErrorMessage(createError)
       setSubmitError(message)
-      toast.error(message)
       submitPendingRef.current = false
       setBusy(false)
     }

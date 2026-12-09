@@ -171,7 +171,6 @@ export function CandidateRosterImportPanel({
     } catch (downloadError) {
       const message = userMessage(downloadError, 'Không thể tải file mẫu danh sách thí sinh.')
       setError(message)
-      toast.error(message)
     } finally {
       setDownloadingFormat(null)
     }
@@ -237,7 +236,6 @@ export function CandidateRosterImportPanel({
       if (fileInputRef.current) fileInputRef.current.value = ''
       const successMsg = `Đã lưu ${result.importedCount} thí sinh vào đợt ${formatAttemptTypeLabel(result.examAttemptType)} (tổng ${result.totalCandidateCount} SV · đề xuất ${result.recommendedTotalRooms} phòng).`
       setNotice(successMsg)
-      toast.success(successMsg)
       if (pageNumber !== 1) {
         setPageNumber(1)
       } else {
@@ -248,7 +246,6 @@ export function CandidateRosterImportPanel({
       setShowCommitConfirm(false)
       const message = userMessage(commitError, 'Không thể lưu danh sách thí sinh dự thi.')
       setError(message)
-      toast.error(message)
     } finally {
       commitPendingRef.current = false
       setCommitting(false)
@@ -275,7 +272,6 @@ export function CandidateRosterImportPanel({
         'Không thể gỡ thí sinh (có thể thí sinh đã được cấp vé thi).',
       )
       setError(message)
-      toast.error(message)
     } finally {
       removePendingRef.current = false
       setRemovingBusy(false)

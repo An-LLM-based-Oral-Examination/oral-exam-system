@@ -458,7 +458,7 @@ export function ExamPaperReviewDrawer({
                     {clo?.cloCode ?? (question.cloId ? 'CLO' : 'Bất kỳ CLO')}
                   </span>
                   <QuestionDifficultyBadge difficulty={question.difficulty} />
-                  <span className="inline-flex shrink-0 items-center rounded-lg bg-[#DCEAF5] px-2 py-1 text-xs font-bold text-[#1C4D8D]">
+                  <span className="inline-flex shrink-0 items-center rounded-lg border border-[#9EB7D2] bg-[#DCEAF5] px-2 py-1 text-xs font-bold text-[#1C4D8D]">
                     {question.bloomLevel}
                   </span>
                   {question.bankCurationStatus === 'PENDING_CURATION' && (

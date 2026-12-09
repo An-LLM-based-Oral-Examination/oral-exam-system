@@ -157,7 +157,6 @@ export function AutoAllocateWizardDialog({
       setShowCommitConfirm(false)
       const message = userMessage(commitError, 'Không thể xác nhận chia phòng ngẫu nhiên.')
       setError(message)
-      toast.error(message)
     } finally {
       commitPendingRef.current = false
       setCommitting(false)
@@ -233,14 +232,6 @@ export function AutoAllocateWizardDialog({
         onClose={() => !committing && onClose()}
         footer={
           <DialogFooter variant="calm">
-            <button
-              type="button"
-              className={ds.outlineButton}
-              disabled={committing}
-              onClick={onClose}
-            >
-              Đóng
-            </button>
             <button
               type="button"
               className={ds.outlineButton}

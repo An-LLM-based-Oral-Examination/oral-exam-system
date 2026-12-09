@@ -14,7 +14,6 @@ import { EmptyState } from '@/components/common/EmptyState'
 import { LoadingState } from '@/components/common/LoadingState'
 import { FilterDropMenu, type FilterDropMenuOption } from '@/components/common/FilterDropMenu'
 import { SubmitDialogFooter } from '@/components/common/SubmitDialogFooter'
-import { toast } from '@/components/common/toastStore'
 import { BannerFact, PageBanner, SectionHeader } from '@/design/ui'
 import { FormDialog } from '@/design/overlays'
 import { ds } from '@/design/system'
@@ -181,7 +180,6 @@ export function DeadLetterQueuePage() {
         'Không thể tải danh sách bài chấm cần xử lý. Vui lòng thử lại.',
       )
       setProblem(parsed)
-      toast.error(parsed.detail)
     } finally {
       if (requestId === requestIdRef.current) {
         setLoading(false)
@@ -218,7 +216,6 @@ export function DeadLetterQueuePage() {
           : await deadLetterQueueService.replay(task.id)
       const msg = userMessage(result.message, 'Đã gửi yêu cầu chấm lại bài nộp.')
       setNotice(msg)
-      toast.success(msg)
       await load()
     } catch (requestError) {
       const parsed = extractProblemDetails(
@@ -226,7 +223,6 @@ export function DeadLetterQueuePage() {
         'Không thể gửi yêu cầu chấm lại bài nộp. Vui lòng thử lại.',
       )
       setProblem(parsed)
-      toast.error(parsed.detail)
     } finally {
       actionPendingRef.current = false
       setBusyId('')
@@ -251,7 +247,6 @@ export function DeadLetterQueuePage() {
           : await deadLetterQueueService.resolve(resolvingTask.id, notes)
       const msg = userMessage(result.message, 'Đã đánh dấu hoàn tất xử lý bài chấm.')
       setNotice(msg)
-      toast.success(msg)
       setResolvingTask(null)
       setResolutionNotes('')
       setResolveProblem(null)
@@ -262,7 +257,6 @@ export function DeadLetterQueuePage() {
         'Không thể xác nhận xử lý bài chấm. Vui lòng thử lại.',
       )
       setResolveProblem(parsed)
-      toast.error(parsed.detail)
     } finally {
       actionPendingRef.current = false
       setBusyId('')

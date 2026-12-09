@@ -361,7 +361,7 @@ describe('PracticeSessionPage M3 fixes', () => {
     expect(
       screen.getAllByText(/Có 1 đoạn ghi âm \(20 giây\) gặp lỗi nhận diện giọng nói/i).length,
     ).toBeGreaterThanOrEqual(1)
-    expect(warnSpy).toHaveBeenCalledTimes(1)
+    expect(warnSpy).not.toHaveBeenCalled()
   })
 
   it('does NOT trigger a false chunk warning when the tail segment returns 422 silence', async () => {

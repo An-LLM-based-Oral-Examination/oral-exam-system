@@ -1,4 +1,4 @@
-import { type FormEvent, useEffect, useMemo, useRef, useState } from 'react'
+import { type FormEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertCircle,
   AlertTriangle,
@@ -331,7 +331,14 @@ function CreateShiftWizardContent({
   ])
 
   const candidateFileInputRef = useRef<HTMLInputElement | null>(null)
-  const shifts = shiftForm.shifts.length > 0 ? shiftForm.shifts : [FALLBACK_EMPTY_SHIFT]
+  const shifts = useMemo(
+    () => (shiftForm.shifts.length > 0 ? shiftForm.shifts : [FALLBACK_EMPTY_SHIFT]),
+    [shiftForm.shifts],
+  )
+  const shiftsRef = useRef(shifts)
+  useLayoutEffect(() => {
+    shiftsRef.current = shifts
+  }, [shifts])
   const activeShiftIndex = Math.max(
     0,
     shifts.findIndex((item) => item.id === shiftForm.activeShiftId),
@@ -349,6 +356,7 @@ function CreateShiftWizardContent({
     if (!open || isLoadingLecturers) return
     if (proctorOptions.length === 0 && examinerOptions.length === 0) return
     if (shiftForm.shifts.length === 0) return
+    if (shiftsRef.current !== shiftForm.shifts) return
 
     let anyChanged = false
     const nextShifts = shiftForm.shifts.map((shift) => {
@@ -370,6 +378,7 @@ function CreateShiftWizardContent({
     })
 
     if (anyChanged) {
+      shiftsRef.current = nextShifts
       onChangeField('shifts', nextShifts)
     }
   }, [
@@ -509,11 +518,23 @@ function CreateShiftWizardContent({
     return acc
   }, [])
 
+  const resolveLatestActiveShift = (currentShifts: CreateShiftGroupRow[]) => {
+    const idx = Math.max(
+      0,
+      currentShifts.findIndex((item) => item.id === shiftForm.activeShiftId),
+    )
+    const targetShift = currentShifts[idx] ?? currentShifts[0]
+    const targetRooms = targetShift.rooms.length > 0 ? targetShift.rooms : [FALLBACK_EMPTY_ROOM]
+    return { targetShift, targetRooms }
+  }
+
   const updateShifts = (updater: (current: CreateShiftGroupRow[]) => CreateShiftGroupRow[]) => {
+    const nextShifts = updater(shiftsRef.current)
+    shiftsRef.current = nextShifts
     setHasUserCustomizedShifts(true)
     setStepError('')
     setAutoFillNotice('')
-    onChangeField('shifts', updater(shifts))
+    onChangeField('shifts', nextShifts)
   }
 
   const updateActiveShiftTimes = (nextStartTime: string, nextEndTime: string) => {
@@ -594,33 +615,40 @@ function CreateShiftWizardContent({
   }
 
   const addRoomRow = () => {
-    const fallbackSeats = rooms[rooms.length - 1]?.maxSeats || String(DEFAULT_SHIFT_CAPACITY)
+    const currentShifts = shiftsRef.current
+    const { targetShift, targetRooms } = resolveLatestActiveShift(currentShifts)
+    const targetBusy = collectBusyScheduleForWindow(
+      existingShifts,
+      targetShift.startTime,
+      targetShift.endTime,
+    )
+    const fallbackSeats = targetRooms[targetRooms.length - 1]?.maxSeats || String(DEFAULT_SHIFT_CAPACITY)
     const suggestedName = suggestRoomName(
-      rooms.map((item) => item.roomLab),
-      rooms.length,
-      busySchedule.busyRoomKeys,
+      targetRooms.map((item) => item.roomLab),
+      targetRooms.length,
+      targetBusy.busyRoomKeys,
     )
     const usedStaffIds = new Set<string>()
-    rooms.forEach((room) => {
+    targetRooms.forEach((room) => {
       if (room.proctorUserId) usedStaffIds.add(room.proctorUserId)
       if (room.examinerUserId) usedStaffIds.add(room.examinerUserId)
     })
     const pickedProctor = pickAvailableStaff(
       proctorOptions,
       usedStaffIds,
-      busySchedule.busyStaffIds,
+      targetBusy.busyStaffIds,
       '',
     )
     if (pickedProctor) usedStaffIds.add(pickedProctor.userId)
     const pickedExaminer = pickAvailableStaff(
       examinerOptions,
       usedStaffIds,
-      busySchedule.busyStaffIds,
+      targetBusy.busyStaffIds,
       pickedProctor?.userId ?? '',
     )
     updateShifts((current) =>
       current.map((item) =>
-        item.id === activeShift.id
+        item.id === targetShift.id
           ? {
               ...item,
               rooms: [
@@ -639,10 +667,11 @@ function CreateShiftWizardContent({
   }
 
   const removeRoomRow = (roomId: string) => {
-    if (rooms.length <= 1) return
+    const { targetShift, targetRooms } = resolveLatestActiveShift(shiftsRef.current)
+    if (targetRooms.length <= 1) return
     updateShifts((current) =>
       current.map((item) =>
-        item.id === activeShift.id
+        item.id === targetShift.id
           ? { ...item, rooms: item.rooms.filter((room) => room.id !== roomId) }
           : item,
       ),
@@ -650,13 +679,20 @@ function CreateShiftWizardContent({
   }
 
   const autoFillActiveShiftStaff = () => {
-    const usedRoomLabs = rooms
+    const currentShifts = shiftsRef.current
+    const { targetShift, targetRooms } = resolveLatestActiveShift(currentShifts)
+    const targetBusy = collectBusyScheduleForWindow(
+      existingShifts,
+      targetShift.startTime,
+      targetShift.endTime,
+    )
+    const usedRoomLabs = targetRooms
       .map((item) => item.roomLab.trim())
       .filter((name) => name.length > 0)
 
-    const roomsWithLabs = rooms.map((room, idx) => {
+    const roomsWithLabs = targetRooms.map((room, idx) => {
       if (room.roomLab.trim()) return room
-      const nextLab = suggestRoomName(usedRoomLabs, idx, busySchedule.busyRoomKeys)
+      const nextLab = suggestRoomName(usedRoomLabs, idx, targetBusy.busyRoomKeys)
       usedRoomLabs.push(nextLab)
       return { ...room, roomLab: nextLab }
     })
@@ -666,15 +702,16 @@ function CreateShiftWizardContent({
         roomsWithLabs,
         proctorOptions,
         examinerOptions,
-        busySchedule.busyStaffIds,
+        targetBusy.busyStaffIds,
       )
 
+    const nextShifts = currentShifts.map((item) =>
+      item.id === targetShift.id ? { ...item, rooms: nextRooms } : item,
+    )
+    shiftsRef.current = nextShifts
     setHasUserCustomizedShifts(true)
     setStepError('')
-    onChangeField(
-      'shifts',
-      shifts.map((item) => (item.id === activeShift.id ? { ...item, rooms: nextRooms } : item)),
-    )
+    onChangeField('shifts', nextShifts)
 
     if (remainingEmptySlots > 0) {
       setAutoFillNotice(
@@ -690,10 +727,11 @@ function CreateShiftWizardContent({
   }
 
   const addShiftTab = () => {
+    const currentShifts = shiftsRef.current
     setHasUserCustomizedShifts(true)
     setStepError('')
     setAutoFillNotice('')
-    const lastShift = shifts[shifts.length - 1]
+    const lastShift = currentShifts[currentShifts.length - 1]
     const suggestedTimes = lastShift
       ? suggestNextShiftTimes(lastShift.startTime, lastShift.endTime)
       : { startTime: '', endTime: '' }
@@ -712,21 +750,25 @@ function CreateShiftWizardContent({
       tabBusy.busyStaffIds,
     )
     const newShift = createShiftGroupRow({
-      shiftName: `Ca ${shifts.length + 1}`,
+      shiftName: `Ca ${currentShifts.length + 1}`,
       startTime: suggestedTimes.startTime,
       endTime: suggestedTimes.endTime,
       rooms: filled.rooms,
     })
-    onChangeField('shifts', [...shifts, newShift])
+    const nextShifts = [...currentShifts, newShift]
+    shiftsRef.current = nextShifts
+    onChangeField('shifts', nextShifts)
     onChangeField('activeShiftId', newShift.id)
   }
 
   const removeShiftTab = (shiftId: string) => {
-    if (shifts.length <= 1) return
+    const currentShifts = shiftsRef.current
+    if (currentShifts.length <= 1) return
     setHasUserCustomizedShifts(true)
     setStepError('')
     setAutoFillNotice('')
-    const nextShifts = shifts.filter((item) => item.id !== shiftId)
+    const nextShifts = currentShifts.filter((item) => item.id !== shiftId)
+    shiftsRef.current = nextShifts
     onChangeField('shifts', nextShifts)
     if (activeShift.id === shiftId) {
       onChangeField('activeShiftId', nextShifts[0].id)
@@ -1577,7 +1619,7 @@ function CreateShiftWizardContent({
                         {selectedCourse.courseCode} · {selectedCourse.courseName}
                       </strong>
                       {selectedCourseSessions.length > 0 ? (
-                        <span className="rounded-full bg-[#eef7fd] px-2.5 py-0.5 text-[11px] font-bold text-[#1C4D8D]">
+                        <span className="rounded-full border border-[#9EB7D2] bg-[#eef7fd] px-2.5 py-0.5 text-[11px] font-bold text-[#1C4D8D]">
                           {selectedCourseSessions.length} đợt thi đã mở
                         </span>
                       ) : null}

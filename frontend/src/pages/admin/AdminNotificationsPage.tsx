@@ -327,7 +327,6 @@ export function AdminNotificationsPage() {
         message: dispatchForm.message.trim(),
       })
       const msg = `Đã phát thông báo tới ${result.createdCount.toLocaleString('vi-VN')} tài khoản.`
-      toast.success(msg)
       setStatusMessage(msg)
       setShowDispatchDialog(false)
       if (page !== 1) {
@@ -339,7 +338,6 @@ export function AdminNotificationsPage() {
       const parsed = extractProblemDetails(err, 'Không thể phát thông báo hệ thống.')
       setDispatchFieldErrors(mapProblemFieldErrors(err, DISPATCH_FIELDS))
       setDispatchProblem(parsed)
-      toast.error(parsed.detail)
     } finally {
       dispatchPendingRef.current = false
       setIsSending(false)
@@ -354,7 +352,6 @@ export function AdminNotificationsPage() {
     try {
       await adminService.deleteNotification(deletingNotif.id)
       const msg = 'Đã thu hồi thông báo.'
-      toast.success(msg)
       setStatusMessage(msg)
       setDeletingNotif(null)
       if (notifications.length === 1 && page > 1) {
@@ -371,7 +368,6 @@ export function AdminNotificationsPage() {
         return
       }
       setDeleteProblem(parsed)
-      toast.error(parsed.detail)
     } finally {
       deletePendingRef.current = false
       setIsDeleting(false)

@@ -672,17 +672,6 @@ export function ExamAuthoringDetailPage() {
             size="3xl"
             maxHeight="max-h-[min(92dvh,840px)]"
             onClose={() => setShowBlueprint(false)}
-            footer={
-              <DialogFooter>
-                <button
-                  type="button"
-                  className={ds.outlineButton}
-                  onClick={() => setShowBlueprint(false)}
-                >
-                  Đóng
-                </button>
-              </DialogFooter>
-            }
           >
             <div className="space-y-3.5">
               <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[#CBD8E6] bg-white px-3.5 py-2 text-xs font-semibold text-[#1E3A5F]">

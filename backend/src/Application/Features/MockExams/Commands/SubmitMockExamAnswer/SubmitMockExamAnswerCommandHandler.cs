@@ -52,6 +52,7 @@ public sealed class SubmitMockExamAnswerCommandHandler
         var sessionSnapshot = await _context.MockExamSessions
             .AsNoTracking()
             .Include(s => s.Course)
+                .ThenInclude(c => c.AcademicProgram)
             .Include(s => s.Answers)
                 .ThenInclude(a => a.AiEvaluations)
                     .ThenInclude(e => e.Details)
@@ -101,6 +102,7 @@ public sealed class SubmitMockExamAnswerCommandHandler
             request,
             answerSnapshot,
             wasAlreadyAnswered,
+            sessionSnapshot.Course?.AcademicProgram?.Code,
             sessionSnapshot.Course?.Code,
             sessionSnapshot.Course?.Name,
             cancellationToken);
@@ -335,6 +337,7 @@ public sealed class SubmitMockExamAnswerCommandHandler
         SubmitMockExamAnswerCommand request,
         MockExamAnswer targetAnswer,
         bool wasAlreadyAnswered,
+        string? academicProgramCode,
         string? courseCode,
         string? courseName,
         CancellationToken cancellationToken)
@@ -352,20 +355,14 @@ public sealed class SubmitMockExamAnswerCommandHandler
             var transcript = string.Empty;
             SpeechTranscriptionResult? detailed = null;
             double? serverConfidence = null;
-            // Không truyền Title/Content đề bài làm vocabularyHint — chỉ truyền mã môn + tên môn (tối đa 160 ký tự, đã lọc an toàn)
-            // để cả môn Tiếng Anh (ENTxxx) lẫn môn chuyên ngành SE đều nhận diện chuẩn thuật ngữ khi BE cần bóc băng lại.
-            var normalizedCourseCode = courseCode?.Trim().ToUpperInvariant();
-            var courseHintParts = new[] { normalizedCourseCode, courseName?.Trim() }
-                .Where(part => !string.IsNullOrWhiteSpace(part))
-                .ToArray();
-            var rawCourseHint = courseHintParts.Length > 0 ? string.Join(" - ", courseHintParts) : null;
-            if (rawCourseHint is { Length: > 160 })
-            {
-                rawCourseHint = rawCourseHint[..160].Trim();
-            }
-
-            var sttHint = SpeechVocabularyHintSanitizer.SanitizeForAsr(rawCourseHint)
-                ?? SpeechVocabularyHintSanitizer.Sanitize(normalizedCourseCode);
+            // Chỉ truyền ngữ cảnh môn học đã làm sạch, không gửi nội dung đề bài.
+            var courseHint = string.Join(" - ", new[] { courseCode?.Trim(), courseName?.Trim() }
+                .Where(part => !string.IsNullOrWhiteSpace(part)));
+            var safeCourseHint = SpeechVocabularyHintSanitizer.SanitizeForAsr(
+                courseHint.Length > 160 ? courseHint[..160].Trim() : courseHint);
+            var sttHint = SpeechCourseLanguage.UsesEnglishStt(academicProgramCode)
+                ? SpeechCourseLanguage.EnglishHint
+                : SpeechCourseLanguage.IsEnglishHint(safeCourseHint) ? null : safeCourseHint;
             var hasRealAudioHeader = false;
             System.IO.MemoryStream? bufferedStream = null;
 
@@ -408,7 +405,7 @@ public sealed class SubmitMockExamAnswerCommandHandler
                     return Result<string>.Success(normalizedClient);
                 }
 
-                // Chỉ truyền mã môn + tên môn đã làm sạch (tối đa 160 ký tự) — tuyệt đối không truyền Title/Content đề bài.
+                // Chỉ truyền gợi ý ngôn ngữ cho môn tiếng Anh.
                 detailed = await _speechToTextService.TranscribeDetailedAsync(
                     streamToTranscribe,
                     fileName,

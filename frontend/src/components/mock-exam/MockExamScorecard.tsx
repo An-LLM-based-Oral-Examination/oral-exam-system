@@ -129,7 +129,7 @@ function CriteriaBlock({ question }: { question: MockExamQuestionScore }) {
               <p className="text-sm font-bold text-[#0F2854]">
                 {criterion.criterionName}
                 {criterion.cloCode?.trim() ? (
-                  <span className="ml-1.5 inline-flex rounded-full bg-[#E7F3FB] px-2 py-0.5 text-[11px] font-semibold text-[#1C4D8D]">
+                  <span className="ml-1.5 inline-flex rounded-full border border-[#9EB7D2] bg-[#E7F3FB] px-2 py-0.5 text-[11px] font-semibold text-[#1C4D8D]">
                     {criterion.cloCode.trim()}
                   </span>
                 ) : null}
@@ -192,11 +192,11 @@ export function MockExamScorecard({ scorecard }: { scorecard: MockExamScorecardD
                 Bảng điểm thi thử
               </p>
               <div className="mt-3 flex flex-wrap items-center gap-2">
-                <p className="inline-flex rounded-full bg-white/15 px-2.5 py-1 text-xs font-bold">
+                <p className="inline-flex rounded-full border border-white/40 bg-white/15 px-2.5 py-1 text-xs font-bold">
                   {scorecard.courseCode}
                 </p>
                 {scorecard.cloCode?.trim() ? (
-                  <p className="inline-flex rounded-full bg-white/15 px-2.5 py-1 text-xs font-bold text-[#BDE8F5]">
+                  <p className="inline-flex rounded-full border border-white/40 bg-white/15 px-2.5 py-1 text-xs font-bold text-[#BDE8F5]">
                     {scorecard.cloCode.trim()}
                   </p>
                 ) : null}
@@ -223,7 +223,7 @@ export function MockExamScorecard({ scorecard }: { scorecard: MockExamScorecardD
               </div>
               <span
                 className={cn(
-                  'rounded-full px-3 py-1 text-xs font-bold',
+                  'rounded-full border border-current/25 px-3 py-1 text-xs font-bold',
                   classificationClassName,
                 )}
               >

@@ -22,7 +22,6 @@ import type { LecturerCourseOffering, ManagedClass, SemesterOption } from '@/typ
 import type { QuestionSummary } from '@/types/rubric.types'
 import { cn } from '@/lib/utils'
 import { EmptyState } from '@/components/common/EmptyState'
-import { toast } from '@/components/common/toastStore'
 import { BannerFact, PageBanner } from '@/design/ui'
 import { ds } from '@/design/system'
 import { userMessage } from '@/lib/userMessage'
@@ -192,7 +191,6 @@ export function LecturerDashboardPage() {
         if (isActive && errors.length > 0) {
           const message = errors[0]
           setLoadError(message)
-          toast.error(message)
         }
       } catch (err) {
         if (isActive) {
@@ -200,7 +198,6 @@ export function LecturerDashboardPage() {
           setQuestions([])
           setLoadError(message)
           setOfferingsFailed(true)
-          toast.error(message)
         }
       } finally {
         if (isActive) setIsLoading(false)
@@ -374,7 +371,7 @@ export function LecturerDashboardPage() {
               description={`Chưa có môn trong kỳ ${semesterCode || 'hiện tại'}. Liên hệ Trưởng Bộ môn nếu thiếu phân công.`}
             />
           ) : (
-            <div className="space-y-4">
+            <div className="space-y-5">
             <ul className="grid grid-cols-1 gap-3 lg:grid-cols-3">
               {visibleCourses.map((course) => {
                 const courseClasses = classes.filter((item) => item.courseCode === course.courseCode)

@@ -343,15 +343,6 @@ export function InClassShiftProjectorDialog({
           )}
         </div>
 
-        <footer className="flex justify-end border-t border-white/15 bg-black/15 px-5 py-3 sm:px-6">
-          <button
-            type="button"
-            onClick={onClose}
-            className="inline-flex min-h-10 items-center justify-center gap-2 rounded-xl bg-white px-4 text-sm font-bold text-[#0F2854] transition duration-200 hover:-translate-y-0.5 hover:bg-[#BDE8F5] motion-reduce:transform-none"
-          >
-            Đóng
-          </button>
-        </footer>
       </div>
     </div>
   )

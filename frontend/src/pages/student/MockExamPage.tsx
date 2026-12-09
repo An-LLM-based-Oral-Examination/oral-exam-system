@@ -46,6 +46,7 @@ import type {
 } from '@/types/mockExam.types'
 import {
   listMockExamSessions,
+  removeMockExamSession,
   saveMockExamSession,
   secondsUntilExpiry,
 } from '@/utils/mockExamSessionStorage'
@@ -150,25 +151,6 @@ function formatExamDate(value: string) {
   }).format(date)
 }
 
-function formatExamDayTime(value: string) {
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return { day: value, time: '' }
-  return {
-    day: new Intl.DateTimeFormat('vi-VN', {
-      day: '2-digit',
-      month: '2-digit',
-      year: 'numeric',
-      timeZone: 'Asia/Ho_Chi_Minh',
-    }).format(date),
-    time: new Intl.DateTimeFormat('vi-VN', {
-      hour: '2-digit',
-      minute: '2-digit',
-      hour12: false,
-      timeZone: 'Asia/Ho_Chi_Minh',
-    }).format(date),
-  }
-}
-
 function formatClock(totalSeconds: number) {
   const minutes = Math.floor(totalSeconds / 60)
   const seconds = totalSeconds % 60
@@ -234,6 +216,7 @@ export function MockExamPage() {
   const [archivePage, setArchivePage] = useState(1)
   const [archiveItems, setArchiveItems] = useState<MockExamHistoryItem[]>([])
   const [archiveTotalPages, setArchiveTotalPages] = useState(0)
+  const [archiveTotalCount, setArchiveTotalCount] = useState(0)
   const [isLoadingArchive, setIsLoadingArchive] = useState(false)
   const [archiveError, setArchiveError] = useState('')
   const [isLoadingHistory, setIsLoadingHistory] = useState(true)
@@ -379,11 +362,17 @@ export function MockExamPage() {
       if (coursesEpochRef.current !== epoch) return
       const message = getMockExamErrorDetail(error, 'Không thể tải danh sách môn học.')
       setCoursesError(message)
-      toast.error(message)
     } finally {
       if (coursesEpochRef.current === epoch) setIsLoadingCourses(false)
     }
   }, [loadQuotas, searchParams])
+
+  const reconcileLocalSessions = useCallback((items: MockExamHistoryItem[]) => {
+    const closedIds = new Set(items.filter((item) => !canResumeHistoryItem(item.status)).map((item) => item.sessionId))
+    const closedSessions = listMockExamSessions().filter((session) => closedIds.has(session.sessionId))
+    for (const session of closedSessions) removeMockExamSession(session.sessionId)
+    if (closedSessions.length > 0) setActiveSessionVersion((current) => current + 1)
+  }, [])
 
   const loadHistory = useCallback(async () => {
     const epoch = ++historyEpochRef.current
@@ -397,6 +386,8 @@ export function MockExamPage() {
       if (historyEpochRef.current !== epoch) return
       setHistoryItems(page.items)
       setHistoryTotal(page.totalCount)
+      setHistoryError('')
+      reconcileLocalSessions(page.items)
     } catch (error) {
       if (historyEpochRef.current !== epoch) return
       setHistoryItems([])
@@ -404,7 +395,7 @@ export function MockExamPage() {
     } finally {
       if (historyEpochRef.current === epoch) setIsLoadingHistory(false)
     }
-  }, [])
+  }, [reconcileLocalSessions])
 
   const loadArchive = useCallback(async () => {
     if (!archiveOpen) return
@@ -421,6 +412,9 @@ export function MockExamPage() {
       if (archiveEpochRef.current !== epoch) return
       setArchiveItems(page.items)
       setArchiveTotalPages(page.totalPages)
+      setArchiveTotalCount(page.totalCount)
+      setArchiveError('')
+      reconcileLocalSessions(page.items)
     } catch (error) {
       if (archiveEpochRef.current !== epoch) return
       setArchiveItems([])
@@ -428,7 +422,7 @@ export function MockExamPage() {
     } finally {
       if (archiveEpochRef.current === epoch) setIsLoadingArchive(false)
     }
-  }, [archiveCourseId, archiveOpen, archivePage, archiveStatus])
+  }, [archiveCourseId, archiveOpen, archivePage, archiveStatus, reconcileLocalSessions])
 
   useEffect(() => {
     const timer = window.setTimeout(() => void loadCourses(), 0)
@@ -445,8 +439,6 @@ export function MockExamPage() {
     const timer = window.setTimeout(() => void loadArchive(), 0)
     return () => window.clearTimeout(timer)
   }, [archiveOpen, loadArchive])
-
-
 
   const [startError, setStartError] = useState('')
 
@@ -527,7 +519,6 @@ export function MockExamPage() {
             : 'Không thể bắt đầu ca thi thử.'
       const detail = getMockExamErrorDetail(error, fallbackMessage)
       setStartError(detail)
-      toast.error(detail)
     } finally {
       startingRef.current = false
       setIsStarting(false)
@@ -543,6 +534,51 @@ export function MockExamPage() {
     setActiveSessionVersion((current) => current + 1)
     navigate(`/mock-exam/session?session=${encodeURIComponent(sessionId)}`)
   }
+
+  const openHistoryScorecard = useCallback(async (sessionId: string) => {
+    setExpandedHistoryId(sessionId)
+    const cachedDetail = historyDetails[sessionId]
+    if (cachedDetail && !cachedDetail.isGradingPending) return
+
+    setLoadingDetailId(sessionId)
+    try {
+      const detail = await mockExamService.getHistoryDetail(sessionId)
+      setHistoryDetails((current) => ({ ...current, [sessionId]: detail }))
+      if (!detail.isGradingPending) {
+        setHistoryItems((current) =>
+          current.map((entry) =>
+            entry.sessionId === sessionId
+              ? { ...entry, status: 'graded', totalScore: detail.totalScore }
+              : entry,
+          ),
+        )
+        setArchiveItems((current) =>
+          current.map((entry) =>
+            entry.sessionId === sessionId
+              ? { ...entry, status: 'graded', totalScore: detail.totalScore }
+              : entry,
+          ),
+        )
+      }
+    } catch (error) {
+      toast.error(getMockExamErrorDetail(error, 'Không thể mở bảng điểm của ca thi này.'))
+      setExpandedHistoryId(null)
+    } finally {
+      setLoadingDetailId(null)
+    }
+  }, [historyDetails])
+
+  useEffect(() => {
+    const id = searchParams.get('scorecard')
+    if (!id) return
+    const params = new URLSearchParams(searchParams)
+    params.delete('scorecard')
+    const timer = window.setTimeout(() => {
+      navigate({ search: params.toString() }, { replace: true })
+      void openHistoryScorecard(id)
+    }, 0)
+    return () => window.clearTimeout(timer)
+  }, [navigate, openHistoryScorecard, searchParams])
 
   const handleToggleHistory = async (item: MockExamHistoryItem) => {
     if (canResumeHistoryItem(item.status)) {
@@ -560,36 +596,7 @@ export function MockExamPage() {
       return
     }
 
-    setExpandedHistoryId(item.sessionId)
-    const cachedDetail = historyDetails[item.sessionId]
-    if (cachedDetail && !cachedDetail.isGradingPending) return
-
-    setLoadingDetailId(item.sessionId)
-    try {
-      const detail = await mockExamService.getHistoryDetail(item.sessionId)
-      setHistoryDetails((current) => ({ ...current, [item.sessionId]: detail }))
-      if (!detail.isGradingPending) {
-        setHistoryItems((current) =>
-          current.map((entry) =>
-            entry.sessionId === item.sessionId
-              ? { ...entry, status: 'graded', totalScore: detail.totalScore }
-              : entry,
-          ),
-        )
-        setArchiveItems((current) =>
-          current.map((entry) =>
-            entry.sessionId === item.sessionId
-              ? { ...entry, status: 'graded', totalScore: detail.totalScore }
-              : entry,
-          ),
-        )
-      }
-    } catch (error) {
-      toast.error(getMockExamErrorDetail(error, 'Không thể mở bảng điểm của ca thi này.'))
-      setExpandedHistoryId(null)
-    } finally {
-      setLoadingDetailId(null)
-    }
+    await openHistoryScorecard(item.sessionId)
   }
 
   const renderHistoryAction = (item: MockExamHistoryItem) => {
@@ -638,6 +645,33 @@ export function MockExamPage() {
       </span>
     )
   }
+
+  const renderHistoryRow = (item: MockExamHistoryItem) => (
+    <li key={item.sessionId} className="relative grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-start gap-x-3 gap-y-1.5 border-b border-[#9EB7D2] px-3 py-2 transition-shadow hover:z-10 hover:shadow-[0_7px_7px_-7px_rgba(15,40,84,0.55)] sm:items-center xl:grid-cols-[auto_minmax(0,1fr)_auto]">
+      <span className="grid size-9 place-items-center rounded-xl border border-[#CBD8E6] bg-[#E7F3FB] text-[#1C4D8D]">
+        <TimerReset className="size-4" aria-hidden="true" />
+      </span>
+      <div className="min-w-0 space-y-1.5">
+        <h3 className="break-words text-sm font-bold leading-snug text-[#0F2854]">{item.courseName || item.courseCode}</h3>
+        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-[#1E3A5F]">
+          {item.courseCode && item.courseName && <span className="font-mono font-semibold">{item.courseCode}</span>}
+          <time dateTime={item.startedAt}>{formatExamDate(item.startedAt)}</time>
+          <span>{item.answeredQuestions}/{item.totalQuestions} câu</span>
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className={cn('rounded-full border border-current/25 px-2 py-0.5 text-xs font-bold', statusChipClass(item.status))}>
+            {statusLabel(item.status)}
+          </span>
+          {normalizeHistoryStatus(item.status) === 'graded' && item.totalScore !== null && (
+            <span className="px-1 text-sm font-bold tabular-nums text-[#14765e]">
+              {item.totalScore.toFixed(2)}<span className="text-xs font-semibold"> / 10</span>
+            </span>
+          )}
+        </div>
+      </div>
+      <div className="col-start-2 min-w-0 xl:col-start-3">{renderHistoryAction(item)}</div>
+    </li>
+  )
 
   const selectedDetail = expandedHistoryId ? historyDetails[expandedHistoryId] : undefined
 
@@ -955,28 +989,7 @@ export function MockExamPage() {
                   recentHistoryLimit === 2 ? 'grid-rows-2' : 'grid-rows-4',
                 )}
               >
-                {visibleHistoryItems.map((item) => (
-                  <li key={item.sessionId} className="relative grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-2 rounded-b-lg border-b border-[#b7cce1] px-3 py-2 transition-shadow hover:z-10 hover:shadow-[0_5px_5px_-5px_rgba(15,40,84,0.35)] sm:grid-cols-[auto_minmax(0,1fr)_auto]">
-                    <span className="grid size-10 place-items-center rounded-lg bg-[#E7F3FB] text-[#1C4D8D]">
-                      <TimerReset className="size-5" aria-hidden="true" />
-                    </span>
-                    <div className="min-w-0">
-                      <h3 className="break-words text-sm font-bold leading-snug text-[#0F2854]">{item.courseName}</h3>
-                      <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#1E3A5F]">
-                        <span className={cn('rounded-full px-2 py-0.5 font-bold', statusChipClass(item.status))}>
-                          {normalizeHistoryStatus(item.status) === 'graded' && item.totalScore !== null
-                            ? `${item.totalScore.toFixed(2)}/10`
-                            : statusLabel(item.status)}
-                        </span>
-                        <time dateTime={item.startedAt}>{formatExamDate(item.startedAt)}</time>
-                        <span>{item.answeredQuestions}/{item.totalQuestions} câu</span>
-                      </div>
-                    </div>
-                    <div className="col-start-2 min-w-0 sm:col-start-3">
-                      {renderHistoryAction(item)}
-                    </div>
-                  </li>
-                ))}
+                {visibleHistoryItems.map(renderHistoryRow)}
               </ul>
             )}
 
@@ -1093,10 +1106,15 @@ export function MockExamPage() {
           titleId="mock-history-title"
           eyebrow="Thi thử"
           title="Lịch sử thi thử"
-              icon={History}
+          icon={History}
+          headerExtra={!isLoadingArchive && !archiveError && (
+            <span className={ds.sectionBadge}>{archiveTotalCount} phiên</span>
+          )}
+          bodyClassName="bg-white p-0"
           onClose={() => setArchiveOpen(false)}
-          size="2xl"
-          maxHeight="max-h-[min(90dvh,820px)]"
+          size="xl"
+          align="center"
+          maxHeight="max-h-[min(88vh,720px)]"
           beforeBody={(
             <div className="flex flex-wrap items-center gap-2 border-b border-[#9EB7D2] bg-white px-5 py-3">
               <FilterDropMenu
@@ -1118,7 +1136,7 @@ export function MockExamPage() {
                       ]
                 }
                 emptyText="Chưa có môn học"
-                className="min-w-64 flex-1 sm:w-96 sm:max-w-96 sm:flex-none"
+                className="w-full min-w-0 flex-1 basis-56 sm:max-w-96"
               />
               <FilterDropMenu
                 label="Lọc theo trạng thái"
@@ -1128,7 +1146,7 @@ export function MockExamPage() {
                   setArchivePage(1)
                 }}
                 options={HISTORY_STATUS_OPTIONS}
-                className="min-w-44"
+                className="w-full min-w-0 sm:w-44"
               />
             </div>
           )}
@@ -1144,7 +1162,7 @@ export function MockExamPage() {
             )
           }
         >
-            <div className="flex min-h-[362px] flex-col">
+            <div className="px-5">
               {archiveError ? (
                 <p className="rounded-xl bg-white px-4 py-8 text-sm text-[#ae3d50]">{archiveError}</p>
               ) : isLoadingArchive ? (
@@ -1155,63 +1173,39 @@ export function MockExamPage() {
               ) : archiveItems.length === 0 ? (
                 <EmptyState
                   compact
-                  className="flex-1 justify-center"
+                  className="my-3.5"
                   icon={History}
                   title="Không có phiên thi thử phù hợp"
                   description="Thử thay đổi bộ lọc để xem các phiên khác."
                 />
               ) : (
-                <div className="flex-1 overflow-x-auto rounded-2xl border border-[#9EB7D2] bg-white">
-                  <div className="min-w-[760px]">
-                    <div className="grid grid-cols-[minmax(0,2.4fr)_124px_96px_100px_144px] min-h-10 items-center gap-3 border-b border-[#4988C4] bg-white px-4 py-3 text-xs font-bold text-[#1E3A5F]">
-                      <span>Môn thi</span>
-                      <span>Thời điểm</span>
-                      <span>Trạng thái</span>
-                      <span>Điểm</span>
-                      <span>Thao tác</span>
-                    </div>
-                    <ul className="divide-y divide-[#CBD8E6]">
-                      {archiveItems.map((item) => {
-                        const when = formatExamDayTime(item.startedAt)
-                        return (
-                          <li
-                            key={item.sessionId}
-                            className="grid grid-cols-[minmax(0,2.4fr)_124px_96px_100px_144px] min-h-16 items-center gap-3 px-4 py-3 text-sm text-[#1E3A5F]"
-                          >
-                            <div className="min-w-0">
-                              <p className="truncate font-bold text-[#0F2854]">{item.courseName}</p>
-                              <p className="mt-0.5 truncate text-xs text-[#1E3A5F]">
-                                {item.courseCode} · {item.answeredQuestions}/{item.totalQuestions} câu
-                              </p>
-                            </div>
-                            <div>
-                              <p className="font-bold text-[#0F2854]">{when.day}</p>
-                              <p className="mt-0.5 text-xs text-[#1E3A5F]">{when.time}</p>
-                            </div>
-                            <span
-                              className={cn(
-                                'inline-flex w-fit whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-bold',
-                                statusChipClass(item.status),
-                              )}
-                            >
-                              {statusLabel(item.status)}
+                <ul className="divide-y divide-[#9EB7D2]">
+                  {archiveItems.map((item) => (
+                    <li key={item.sessionId} className="relative flex min-w-0 flex-col justify-between gap-2 bg-white py-3 transition-shadow hover:z-10 hover:shadow-[0_7px_7px_-7px_rgba(15,40,84,0.55)] sm:flex-row sm:items-center">
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          {item.courseCode && (
+                            <span className={cn('rounded-md px-2 py-0.5 text-xs font-black', courseCodeTone(item.courseCode))}>
+                              {item.courseCode}
                             </span>
-                            <span className="whitespace-nowrap">
-                              {item.totalScore === null ? (
-                                '—'
-                              ) : (
-                                <span className="inline-flex rounded-full border border-[#b7e4cf] bg-[#e8f8f1] px-2.5 py-1 font-bold text-[#14765e]">
-                                  {item.totalScore.toFixed(2)} / 10
-                                </span>
-                              )}
-                            </span>
-                            <span className="whitespace-nowrap">{renderHistoryAction(item)}</span>
-                          </li>
-                        )
-                      })}
-                    </ul>
-                  </div>
-                </div>
+                          )}
+                          <span className={cn('rounded-full border border-current/25 px-2 py-0.5 text-xs font-bold', statusChipClass(item.status))}>
+                            {statusLabel(item.status)}
+                          </span>
+                          <time className="text-sm text-[#1E3A5F]" dateTime={item.startedAt}>{formatExamDate(item.startedAt)}</time>
+                        </div>
+                        <h3 className="mt-1.5 break-words text-sm font-bold text-[#0F2854]">{item.courseName || item.courseCode}</h3>
+                        <p className="mt-0.5 text-xs text-[#1E3A5F]">Đã trả lời {item.answeredQuestions}/{item.totalQuestions} câu</p>
+                      </div>
+                      <div className="flex shrink-0 flex-wrap items-center gap-2.5">
+                        {normalizeHistoryStatus(item.status) === 'graded' && item.totalScore !== null && (
+                          <span className={ds.successChip}>{item.totalScore.toFixed(2)}/10</span>
+                        )}
+                        {renderHistoryAction(item)}
+                      </div>
+                    </li>
+                  ))}
+                </ul>
               )}
             </div>
         </FormDialog>

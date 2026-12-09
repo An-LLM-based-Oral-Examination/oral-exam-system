@@ -60,6 +60,7 @@ import { ConfirmDialog } from '@/design/ConfirmDialog'
 import { BannerFact, PageBanner } from '@/design/ui'
 import { ds } from '@/design/system'
 import { kioskExamService } from '@/services/kioskExam.service'
+import { ENGLISH_STT_HINT } from '@/lib/speechCourseLanguage'
 import { transcribeSpeech } from '@/services/speech.service'
 import type {
   KioskRequestHeaders,
@@ -1333,6 +1334,8 @@ function OfficialExamLivePage() {
       const targetQuestion = questionId
         ? questions.find((q) => q.questionId === questionId)
         : questions[0]
+      if (targetQuestion?.englishStt) return ENGLISH_STT_HINT
+
       const parts = [
         ticket?.sessionTitle?.trim(),
         targetQuestion?.title?.trim(),

@@ -6,7 +6,6 @@ import { fieldInvalidClass } from '@/components/common/formFieldClasses'
 import { LoadingState } from '@/components/common/LoadingState'
 import { SearchField } from '@/components/common/SearchField'
 import { SubmitDialogFooter } from '@/components/common/SubmitDialogFooter'
-import { toast } from '@/components/common/toastStore'
 import { FormDialog } from '@/design/overlays'
 import { ds } from '@/design/system'
 import { useSearchInput } from '@/hooks/useSearchInput'
@@ -70,7 +69,6 @@ export function AdminConfigsPage() {
       if (requestId !== requestIdRef.current) return
       const parsed = extractProblemDetails(err, 'Không thể tải danh sách cấu hình hệ thống.')
       setListProblem(parsed)
-      toast.error(parsed.detail)
     } finally {
       if (requestId === requestIdRef.current) {
         setLoading(false)
@@ -124,11 +122,9 @@ export function AdminConfigsPage() {
         }),
       )
       const msg = `Đã khởi tạo ${missingCanonicalKeys.length} tham số mặc định cho luồng luyện tập.`
-      toast.success(msg)
       setStatusMessage(msg)
     } catch (err: unknown) {
       initProblem = extractProblemDetails(err, 'Không thể khởi tạo các tham số mặc định cho luồng luyện tập.')
-      toast.error(initProblem.detail)
     } finally {
       await loadConfigs()
       if (initProblem) {
@@ -157,29 +153,25 @@ export function AdminConfigsPage() {
     if (rule) {
       const num = Number.parseInt(trimmedVal, 10)
       if (Number.isNaN(num) || !/^-?\d+$/.test(trimmedVal)) {
-        const msg = `Giá trị cấu hình [${editConfig.key}] phải là một số nguyên hợp lệ.`
+        const msg = 'Giá trị cấu hình phải là một số nguyên hợp lệ.'
         setFieldErrors({ value: msg })
-        toast.error(msg)
         return
       }
       if (num < rule.min || num > rule.max) {
-        const msg = `Giá trị [${editConfig.key}] phải nằm trong khoảng từ ${rule.min} đến ${rule.max}.`
+        const msg = `Giá trị phải nằm trong khoảng từ ${rule.min} đến ${rule.max}.`
         setFieldErrors({ value: msg })
-        toast.error(msg)
         return
       }
       if (rule.validate) {
         const customErr = rule.validate(num, configs)
         if (customErr) {
           setFieldErrors({ value: customErr })
-          toast.error(customErr)
           return
         }
       }
     } else if (!trimmedVal) {
-      const msg = `Vui lòng nhập giá trị cho tham số [${editConfig.key}].`
+      const msg = 'Vui lòng nhập giá trị cho tham số này.'
       setFieldErrors({ value: msg })
-      toast.error(msg)
       return
     }
 
@@ -207,7 +199,6 @@ export function AdminConfigsPage() {
         ),
       )
       const msg = `Đã cập nhật cấu hình [${targetKey}].`
-      toast.success(msg)
       setStatusMessage(msg)
       setEditConfig(null)
     } catch (err: unknown) {
@@ -219,7 +210,6 @@ export function AdminConfigsPage() {
         }),
       )
       setDialogProblem(parsed)
-      toast.error(parsed.detail)
     } finally {
       actionPendingRef.current = false
       setIsUpdating(false)

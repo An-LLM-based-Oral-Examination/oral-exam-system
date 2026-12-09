@@ -42,7 +42,8 @@ public sealed class OfficialExamGradingDispatcher : BackgroundService
         var configuredConcurrency = configuration?["OfficialExamGradingQueue:MaxDegreeOfParallelism"]
             ?? configuration?["GradingQueue:MaxDegreeOfParallelism"]
             ?? Environment.GetEnvironmentVariable("OFFICIAL_EXAM_GRADING_MAX_DEGREE_OF_PARALLELISM")
-            ?? Environment.GetEnvironmentVariable("GRADING_QUEUE_MAX_DEGREE_OF_PARALLELISM");
+            ?? Environment.GetEnvironmentVariable("GRADING_QUEUE_MAX_DEGREE_OF_PARALLELISM")
+            ?? Environment.GetEnvironmentVariable("GRADING_MAX_PARALLELISM");
         _maxInMemoryBuffer = int.TryParse(configuredConcurrency, out var parsedConcurrency)
             ? Math.Min(BatchSize, Math.Max(1, Math.Clamp(parsedConcurrency, 1, 32) * 2))
             : BatchSize;

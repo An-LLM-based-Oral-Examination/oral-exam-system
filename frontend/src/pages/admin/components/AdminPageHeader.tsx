@@ -24,7 +24,7 @@ export function AdminPageHeader({
   return (
     <header
       className={cn(
-        'flex flex-col gap-4 rounded-2xl border border-[#9EB7D2] bg-white px-5 py-4 shadow-[0_1px_3px_rgba(15,40,84,0.06)] lg:flex-row lg:items-center lg:justify-between sm:px-6',
+        'relative flex flex-col gap-4 overflow-hidden rounded-2xl border border-[#9EB7D2] bg-[linear-gradient(110deg,#BDE8F5_0%,#E7F3FC_100%)] p-5 shadow-[0_1px_3px_rgba(15,40,84,0.06)] lg:flex-row lg:items-center lg:justify-between',
         className,
       )}
     >

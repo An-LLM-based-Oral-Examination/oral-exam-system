@@ -407,7 +407,6 @@ function BatchShiftCreatorModalContent({
     } catch (submitError) {
       const message = userMessage(submitError, 'Không thể tạo thêm phòng thi.')
       setError(message)
-      toast.error(message)
     } finally {
       submitPendingRef.current = false
       setBusy(false)

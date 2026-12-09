@@ -920,13 +920,6 @@ export function ExamPreparationDetailPage() {
             onClose={() => setDialog(undefined)}
             footer={
               <div className="flex flex-wrap items-center justify-end gap-2">
-                <button
-                  type="button"
-                  className={ds.outlineButton}
-                  onClick={() => setDialog(undefined)}
-                >
-                  Đóng
-                </button>
                 <Link to={courseBlueprintPath} className={ds.primaryButton}>
                   <ExternalLink className="size-4" aria-hidden="true" />
                   Chỉnh sửa tại Khung đề thi thật

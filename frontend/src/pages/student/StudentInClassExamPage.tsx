@@ -1,18 +1,19 @@
 import { HubConnectionState } from '@microsoft/signalr'
 import { DialogScope } from '@/design/DialogContext'
+import { normalizeMicrophoneLevel, readMicrophoneLevel } from '@/utils/microphoneDiagnostics'
 import { StatusTabs } from '@/components/common/StatusTabs'
+import { CompactPagination } from '@/components/common/CompactPagination'
 import { BackLink } from '@/components/common/BackLink'
 import { classService } from '@/services/class.service'
 import type { StudentClassItem } from '@/types/class.types'
 import { useCallback, useEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent } from 'react'
 import { useLocation, useNavigate, useParams } from 'react-router-dom'
-import { Clock3, ClipboardCheck, KeyRound, Layers3, LoaderCircle, Lock, Mic2, RefreshCw, TimerReset, UserRound, Users, UsersRound } from 'lucide-react'
+import { Clock3, ClipboardCheck, KeyRound, LoaderCircle, Lock, Mic2, RefreshCw, TimerReset, UserRound, Users, UsersRound } from 'lucide-react'
 import { EmptyState } from '@/components/common/EmptyState'
 import { MicrophoneRecoveryBanner } from '@/components/audio/MicrophoneRecoveryBanner'
 import { FieldError } from '@/components/common/formField'
 import { fieldInvalidClass } from '@/components/common/formFieldClasses'
 import { StatusToast } from '@/components/common/toast'
-import { toast } from '@/components/common/toastStore'
 import { DialogFooter, FormDialog } from '@/design/overlays'
 import { BannerFact, PageBanner } from '@/design/ui'
 import { ds } from '@/design/system'
@@ -31,7 +32,6 @@ import {
   reconcileCompletedInClassShifts,
   saveInClassExamSession,
 } from '@/utils/inClassExamSessionStorage'
-import { formatDifficultyListLabel, formatPoolModeLabel } from '@/utils/inClassShiftPool'
 
 type MicState = 'idle' | 'checking' | 'testing' | 'ready' | 'error' | 'unsupported'
 type MicIssue = '' | 'permission' | 'silent'
@@ -43,15 +43,6 @@ const OTP_LENGTH = 6
 
 function sanitizeOtp(value: string) {
   return value.replace(/\D/g, '').slice(0, OTP_LENGTH)
-}
-
-function readMicrophoneLevel(samples: Uint8Array) {
-  let squareSum = 0
-  for (const sample of samples) {
-    const normalized = (sample - 128) / 128
-    squareSum += normalized * normalized
-  }
-  return Math.sqrt(squareSum / samples.length)
 }
 
 const MIC_STATUS: Record<MicState, { title: string; helper: string; color: string; dot: string }> = {
@@ -250,6 +241,7 @@ export function StudentInClassExamPage() {
 
   const [shifts, setShifts] = useState<InClassShift[]>([])
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('ALL')
+  const [shiftPage, setShiftPage] = useState(1)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
@@ -576,7 +568,7 @@ export function StudentInClassExamPage() {
         analyser.getByteTimeDomainData(samples)
         const level = readMicrophoneLevel(samples)
         peak = Math.max(peak, level)
-        setMicLevel(Math.min(1, level / 0.08))
+        setMicLevel(normalizeMicrophoneLevel(level))
         if (level >= MIC_VOICE_THRESHOLD && heardAt === 0) heardAt = performance.now()
         if (heardAt > 0 && performance.now() - heardAt >= MIC_VOICE_HOLD_MS) break
         await new Promise((resolve) => window.setTimeout(resolve, 80))
@@ -635,7 +627,6 @@ export function StudentInClassExamPage() {
     } catch (enterError) {
       const message = getErrorMessage(enterError)
       setOtpError(message)
-      toast.error(message)
       if (/hoàn thành|không thể tham gia lại|đã nộp|hết thời gian làm bài/i.test(message)) {
         markInClassShiftCompleted(joinTarget.id)
         setShifts((current) =>
@@ -877,6 +868,11 @@ export function StudentInClassExamPage() {
   const filteredShifts = statusFilter === 'ALL'
     ? orderedShifts
     : orderedShifts.filter((shift) => shift.status === statusFilter)
+  const pageSize = 5
+  const pageCount = Math.max(1, Math.ceil(filteredShifts.length / pageSize))
+  const currentPage = Math.min(shiftPage, pageCount)
+  const pageStart = (currentPage - 1) * pageSize
+  const visibleShifts = filteredShifts.slice(pageStart, pageStart + pageSize)
   const effectiveQuestionScores: number[] = []
   const resultsByQuestion = new Map<string, StudentExamResult[]>()
   results.forEach((item) => {
@@ -1004,13 +1000,11 @@ export function StudentInClassExamPage() {
           </button>
         </div>
 
-        <div className="bg-white">
-          <div className="px-4 pt-3 sm:px-6">
-            <StatusTabs label="Lọc trạng thái ca" value={statusFilter} options={STATUS_FILTERS.map(tab => ({ ...tab, count: tab.value === 'ALL' ? orderedShifts.length : orderedShifts.filter(shift => shift.status === tab.value).length }))} onChange={setStatusFilter} />
-          </div>
-        </div>
-
-        <div className={cn(ds.sectionBody, 'space-y-4 border-t-0 pt-4')}>
+        <div className={cn(ds.sectionBody, 'space-y-4 px-3.5 py-3')}>
+            <StatusTabs label="Lọc trạng thái ca" value={statusFilter} options={STATUS_FILTERS.map(tab => ({ ...tab, count: tab.value === 'ALL' ? orderedShifts.length : orderedShifts.filter(shift => shift.status === tab.value).length }))} onChange={(status) => {
+              setStatusFilter(status)
+              setShiftPage(1)
+            }} />
           {loading ? (
             <div className="flex items-center gap-2 text-sm font-semibold text-[#1E3A5F]">
               <LoaderCircle className="size-4 animate-spin text-[#1C4D8D]" />
@@ -1023,8 +1017,8 @@ export function StudentInClassExamPage() {
               description={orderedShifts.length ? "Chọn trạng thái khác để xem danh sách ca." : classId ? "Các ca do giảng viên tạo cho lớp sẽ hiển thị tại đây." : "Tham gia lớp học phần để xem các ca kiểm tra."}
             />
           ) : (
-            <ul className="divide-y divide-[#CBD8E6] overflow-hidden rounded-2xl border border-[#9EB7D2]">
-              {filteredShifts.map((shift) => {
+            <ul className="-mx-3.5 divide-y divide-[#B7CBE0] border-y border-[#B7CBE0] bg-white">
+              {visibleShifts.map((shift) => {
                 const alreadyDone = participationDone(shift.myParticipationStatus)
                 const myStatusKey = (shift.myParticipationStatus ?? '').toUpperCase()
                 const myStatus = MY_PARTICIPATION_STATUS[myStatusKey]
@@ -1037,7 +1031,7 @@ export function StudentInClassExamPage() {
                 const canOpenResults = alreadyDone && canSeeScores
                 const canOpenJoin = !alreadyDone && myStatusKey !== 'ABSENT' && shift.status === 'ACTIVE'
                 const isInteractive = canOpenResults || canOpenJoin
-                const factClass = 'inline-flex items-center gap-1.5 rounded-lg bg-[#D1EFF8] px-2.5 py-1.5 text-xs font-semibold text-[#1C4D8D]'
+                const factClass = 'inline-flex items-center gap-1.5 rounded-lg border border-[#9EB7D2] bg-[#D1EFF8] px-2.5 py-1.5 text-xs font-semibold text-[#1C4D8D]'
                 return (
                   <li
                     key={shift.id}
@@ -1050,8 +1044,8 @@ export function StudentInClassExamPage() {
                       }
                     }}
                     className={cn(
-                      'flex flex-col gap-3 bg-white px-4 py-4 transition sm:flex-row sm:items-center sm:justify-between sm:px-5',
-                      isInteractive && 'cursor-pointer hover:bg-[#EBF5FC]',
+                      'flex flex-col gap-3 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5',
+                      isInteractive && 'cursor-pointer',
                     )}
                   >
                     <div className="min-w-0">
@@ -1067,12 +1061,6 @@ export function StudentInClassExamPage() {
                         <span className={factClass}><Clock3 className="size-3.5 shrink-0" aria-hidden="true" />{formatExamWindow(shift)}</span>
                         <span className={factClass}>Làm bài {examDurationMinutesOf(shift)} phút</span>
                         <span className={factClass}>{questionLabel(shift)}</span>
-                        <span className={factClass}>
-                          <Layers3 className="size-3.5 shrink-0" aria-hidden="true" />
-                          {formatPoolModeLabel(shift.questionPoolMode, shift.selectedCloCodes, shift.selectedCloIds.length)}
-                          {' · '}
-                          {formatDifficultyListLabel(shift.selectedDifficulties)}
-                        </span>
                       </div>
                     </div>
                     <div
@@ -1122,6 +1110,14 @@ export function StudentInClassExamPage() {
                 )
               })}
             </ul>
+          )}
+          {!loading && filteredShifts.length > 0 && (
+            <CompactPagination
+              label="Phân trang ca kiểm tra"
+              page={currentPage}
+              pageCount={pageCount}
+              onPageChange={setShiftPage}
+            />
           )}
         </div>
       </section>
@@ -1368,7 +1364,7 @@ export function StudentInClassExamPage() {
                             : `Câu ${mainNo}`}
                         </p>
                         <div className="flex items-center gap-2">
-                          <span className="rounded-full bg-[#F4FBFD] px-2 py-0.5 text-[11px] font-semibold text-[#1E3A5F]">
+                          <span className="rounded-full border border-[#9EB7D2] bg-[#F4FBFD] px-2 py-0.5 text-[11px] font-semibold text-[#1E3A5F]">
                             {resultRowStatusLabel(
                               item.status,
                               resultsShift.status === 'FINALIZED' || Boolean(resultsShift.isLocked),

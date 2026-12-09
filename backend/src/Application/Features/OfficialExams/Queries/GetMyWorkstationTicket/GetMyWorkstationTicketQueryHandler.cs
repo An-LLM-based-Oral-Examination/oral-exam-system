@@ -146,6 +146,9 @@ public sealed class GetMyWorkstationTicketQueryHandler : IRequestHandler<GetMyWo
                 .AsNoTracking()
                 .Include(esq => esq.ExamQuestion)
                     .ThenInclude(q => q.Items)
+                .Include(esq => esq.ExamQuestion)
+                    .ThenInclude(q => q.Course)
+                        .ThenInclude(c => c!.AcademicProgram)
                 .Include(esq => esq.StructureSlot)
                     .ThenInclude(sl => sl!.Section)
                 .AsSplitQuery()
@@ -271,7 +274,8 @@ public sealed class GetMyWorkstationTicketQueryHandler : IRequestHandler<GetMyWo
                     AudioPresignedExpiresAt: signedAudio?.ExpiresAt,
                     AuthoringConfigJson: esq.ExamQuestion.AuthoringConfigJson,
                     Items: kioskItems,
-                    SavedWritingDraft: savedDraft));
+                    SavedWritingDraft: savedDraft,
+                    EnglishStt: SpeechCourseLanguage.UsesEnglishStt(esq.ExamQuestion.Course?.AcademicProgram?.Code)));
             }
             workstationQuestions = questionDtos;
 

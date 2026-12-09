@@ -1,3 +1,4 @@
+import { StrictMode } from 'react'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { WaveformPlayer } from '../WaveformPlayer'
@@ -161,5 +162,422 @@ describe('WaveformPlayer presigned R2 audio URL refresh', () => {
     expect(await screen.findByText(/Không thể hiển thị dạng sóng lúc này/i)).toBeInTheDocument()
     expect(view.container.querySelector('audio')).toHaveAttribute('src', audioUrl)
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+})
+
+describe('WaveformPlayer Smart Evidence Timeline (Phase 2)', () => {
+  const originalFetch = globalThis.fetch
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    globalThis.fetch = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(new Response(new ArrayBuffer(8), { status: 200 }))
+  })
+
+  afterEach(() => {
+    cleanup()
+    globalThis.fetch = originalFetch
+  })
+
+  const sampleMarkers = [
+    {
+      startSec: 5,
+      endSec: 15,
+      kind: 'RUBRIC_MATCH' as const,
+      label: 'Khớp tiêu chí: Clean Architecture',
+      criterionId: 'crit-1',
+      criterionName: 'Clean Architecture',
+      severity: 'info',
+      quote: 'Tầng Domain không phụ thuộc EF Core.',
+    },
+    {
+      startSec: 16,
+      endSec: 26,
+      kind: 'SILENCE_GAP' as const,
+      label: 'Khoảng lặng kéo dài (10s)',
+      severity: 'medium',
+    },
+    {
+      startSec: 30,
+      endSec: 32,
+      kind: 'ANTI_CHEAT' as const,
+      label: 'Rời khỏi cửa sổ thi',
+      severity: 'high',
+      eventType: 'WINDOW_BLUR',
+    },
+    {
+      startSec: 35,
+      endSec: 42,
+      kind: 'SUSPICIOUS' as const,
+      label: 'Độ tin cậy nhận dạng thấp (55%)',
+      severity: 'medium',
+      quote: 'Đoạn nói nhỏ không rõ.',
+    },
+  ]
+
+  it('renders markers, supports 2.0x speed, and prioritizes ANTI_CHEAT then SUSPICIOUS/SILENCE on next-anomaly jump', () => {
+    const onMarkerSelect = vi.fn()
+    const { container } = render(
+      <WaveformPlayer
+        audioUrl="https://r2.example.com/timeline-audio.webm"
+        studentCode="SE180001"
+        seatNumber={1}
+        timelineMarkers={sampleMarkers}
+        onMarkerSelect={onMarkerSelect}
+      />,
+    )
+
+    const audio = container.querySelector('audio') as HTMLAudioElement
+    expect(audio).not.toBeNull()
+    Object.defineProperty(audio, 'duration', { configurable: true, value: 60 })
+    const playSpy = vi.spyOn(audio, 'play').mockResolvedValue(undefined)
+    fireEvent.loadedMetadata(audio)
+
+    // 2.0x speed option
+    const speedSelect = screen.getByLabelText('Tốc độ phát bản ghi âm') as HTMLSelectElement
+    fireEvent.change(speedSelect, { target: { value: '2' } })
+    expect(audio.playbackRate).toBe(2)
+
+    // Legend counters
+    expect(screen.getByText('Khớp Rubric (1)')).toBeInTheDocument()
+    expect(screen.getByText('Khoảng lặng / AI nghi ngờ (2)')).toBeInTheDocument()
+    expect(screen.getByText('Chống gian lận (1)')).toBeInTheDocument()
+
+    // Jump anomaly #1 -> ANTI_CHEAT (30s)
+    const nextAnomalyBtn = screen.getByRole('button', { name: /Mốc bất thường tiếp theo \(3\)/i })
+    fireEvent.click(nextAnomalyBtn)
+    expect(onMarkerSelect).toHaveBeenLastCalledWith(sampleMarkers[2], 2)
+    expect(audio.currentTime).toBe(30)
+    expect(playSpy).toHaveBeenCalled()
+    expect(screen.getByTestId('active-timeline-marker-detail')).toHaveTextContent(
+      'Rời khỏi cửa sổ thi',
+    )
+
+    // Jump anomaly #2 -> SUSPICIOUS (35s)
+    fireEvent.click(nextAnomalyBtn)
+    expect(onMarkerSelect).toHaveBeenLastCalledWith(sampleMarkers[3], 3)
+    expect(audio.currentTime).toBe(35)
+
+    // Jump anomaly #3 -> SILENCE_GAP (16s)
+    fireEvent.click(nextAnomalyBtn)
+    expect(onMarkerSelect).toHaveBeenLastCalledWith(sampleMarkers[1], 1)
+    expect(audio.currentTime).toBe(16)
+  })
+
+  it('handles Space and Left/Right shortcuts while strictly ignoring focused inputs, textareas, selects, and contentEditable', () => {
+    const { container } = render(
+      <div>
+        <input aria-label="Ô điểm" />
+        <textarea aria-label="Ô lý do" />
+        <select aria-label="Ô chọn ngoài">
+          <option value="a">A</option>
+        </select>
+        <div role="textbox" contentEditable suppressContentEditableWarning aria-label="Vùng soạn thảo">
+          Editable
+        </div>
+        <WaveformPlayer
+          audioUrl="https://r2.example.com/shortcuts-audio.webm"
+          studentCode="SE180002"
+          seatNumber={2}
+          timelineMarkers={sampleMarkers}
+          enableKeyboardShortcuts
+        />
+      </div>,
+    )
+
+    const audio = container.querySelector('audio') as HTMLAudioElement
+    Object.defineProperty(audio, 'duration', { configurable: true, value: 60 })
+    let paused = true
+    Object.defineProperty(audio, 'paused', {
+      configurable: true,
+      get: () => paused,
+    })
+    const playSpy = vi.spyOn(audio, 'play').mockImplementation(async () => {
+      paused = false
+    })
+    const pauseSpy = vi.spyOn(audio, 'pause').mockImplementation(() => {
+      paused = true
+    })
+    fireEvent.loadedMetadata(audio)
+
+    // Outside editable controls -> Space plays, Space pauses, ArrowRight +5s, ArrowLeft -5s
+    fireEvent.keyDown(window, { key: ' ', code: 'Space' })
+    expect(playSpy).toHaveBeenCalledTimes(1)
+    fireEvent.keyDown(window, { key: ' ', code: 'Space' })
+    expect(pauseSpy).toHaveBeenCalledTimes(1)
+
+    audio.currentTime = 12
+    fireEvent.keyDown(window, { key: 'ArrowRight' })
+    expect(audio.currentTime).toBe(17)
+    fireEvent.keyDown(window, { key: 'ArrowLeft' })
+    expect(audio.currentTime).toBe(12)
+
+    // Inside editable targets -> shortcuts must NOT hijack
+    for (const el of [
+      screen.getByLabelText('Ô điểm'),
+      screen.getByLabelText('Ô lý do'),
+      screen.getByLabelText('Ô chọn ngoài'),
+      screen.getByLabelText('Vùng soạn thảo'),
+    ]) {
+      el.focus()
+      fireEvent.keyDown(el, { key: ' ', code: 'Space' })
+      fireEvent.keyDown(el, { key: 'ArrowRight' })
+      fireEvent.keyDown(el, { key: 'ArrowLeft' })
+    }
+
+    expect(playSpy).toHaveBeenCalledTimes(1)
+    expect(pauseSpy).toHaveBeenCalledTimes(1)
+    expect(audio.currentTime).toBe(12)
+
+    // Native <audio> focus & nested child inside <button> / bare contentEditable must also be guarded
+    audio.focus()
+    fireEvent.keyDown(audio, { key: ' ', code: 'Space' })
+    fireEvent.keyDown(audio, { key: 'ArrowRight' })
+    expect(playSpy).toHaveBeenCalledTimes(1)
+    expect(audio.currentTime).toBe(12)
+  })
+
+  it('guards Space/Arrow shortcuts on SVGElement targets inside buttons/contenteditable and ARIA interactive roles', () => {
+    const { container } = render(
+      <div>
+        <button type="button" aria-label="Nút chứa SVG">
+          <svg data-testid="btn-svg" viewBox="0 0 10 10" />
+        </button>
+        <div contentEditable suppressContentEditableWarning>
+          <svg data-testid="ce-svg" viewBox="0 0 10 10" />
+        </div>
+        <div role="checkbox" aria-checked="false" tabIndex={0}>
+          Checkbox
+        </div>
+        <div role="radio" aria-checked="false" tabIndex={0}>
+          Radio
+        </div>
+        <div role="switch" aria-checked="false" tabIndex={0}>
+          Switch
+        </div>
+        <div role="menuitem" tabIndex={0}>
+          MenuItem
+        </div>
+        <div role="option" aria-selected="false" tabIndex={0}>
+          Option
+        </div>
+        <WaveformPlayer
+          audioUrl="https://r2.example.com/svg-aria-guard.webm"
+          studentCode="SE180010"
+          seatNumber={10}
+          timelineMarkers={sampleMarkers}
+          enableKeyboardShortcuts
+        />
+      </div>,
+    )
+
+    const audio = container.querySelector('audio') as HTMLAudioElement
+    Object.defineProperty(audio, 'duration', { configurable: true, value: 60 })
+    const playSpy = vi.spyOn(audio, 'play').mockResolvedValue(undefined)
+    fireEvent.loadedMetadata(audio)
+
+    fireEvent.keyDown(screen.getByTestId('btn-svg'), { key: ' ', code: 'Space' })
+    fireEvent.keyDown(screen.getByTestId('ce-svg'), { key: ' ', code: 'Space' })
+    fireEvent.keyDown(screen.getByTestId('ce-svg'), { key: 'ArrowRight' })
+    fireEvent.keyDown(screen.getByRole('checkbox'), { key: ' ', code: 'Space' })
+    fireEvent.keyDown(screen.getByRole('radio'), { key: ' ', code: 'Space' })
+    fireEvent.keyDown(screen.getByRole('switch'), { key: ' ', code: 'Space' })
+    fireEvent.keyDown(screen.getByRole('menuitem'), { key: ' ', code: 'Space' })
+    fireEvent.keyDown(screen.getByRole('option', { name: 'Option' }), { key: ' ', code: 'Space' })
+
+    expect(playSpy).not.toHaveBeenCalled()
+    expect(audio.currentTime).toBe(0)
+  })
+
+  it('clears pendingResumeTimeRef when WebM duration is Infinity and readyState >= 1, and resets anomaly cursor on marker/source change', () => {
+    const onMarkerSelect = vi.fn()
+    const markersV1 = [sampleMarkers[2], sampleMarkers[3]]
+    const markersV2 = [sampleMarkers[1], sampleMarkers[2]]
+
+    const { container, rerender } = render(
+      <WaveformPlayer
+        audioUrl="https://r2.example.com/webm-infinity.webm"
+        studentCode="SE180011"
+        seatNumber={11}
+        timelineMarkers={markersV1}
+        onMarkerSelect={onMarkerSelect}
+      />,
+    )
+
+    const audio = container.querySelector('audio') as HTMLAudioElement
+    Object.defineProperty(audio, 'duration', { configurable: true, value: Number.POSITIVE_INFINITY })
+    Object.defineProperty(audio, 'readyState', { configurable: true, value: 1 })
+    vi.spyOn(audio, 'play').mockResolvedValue(undefined)
+
+    // Jump to anomaly #1 -> sets currentTime = 30; since readyState >= 1, pendingResumeTimeRef must be cleared
+    const nextBtn = screen.getByRole('button', { name: /Mốc bất thường tiếp theo \(2\)/i })
+    fireEvent.click(nextBtn)
+    expect(audio.currentTime).toBe(30)
+
+    // User seeks manually to 12s, then a late loadedmetadata fires -> must NOT reset currentTime back to 30
+    audio.currentTime = 12
+    fireEvent.loadedMetadata(audio)
+    expect(audio.currentTime).toBe(12)
+
+    // Changing timelineMarkers resets anomalyCursorRef to -1 so next click restarts at highest-priority anomaly (index 1 -> ANTI_CHEAT at 30s)
+    rerender(
+      <WaveformPlayer
+        audioUrl="https://r2.example.com/webm-infinity.webm"
+        studentCode="SE180011"
+        seatNumber={11}
+        timelineMarkers={markersV2}
+        selectedMarkerIndex={null}
+        onMarkerSelect={onMarkerSelect}
+      />,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: /Mốc bất thường tiếp theo \(2\)/i }))
+    expect(onMarkerSelect).toHaveBeenLastCalledWith(markersV2[1], 1)
+  })
+
+  it('hits timeline markers on canvas click with visual minimum width and deterministic priority/span tie-breaking', () => {
+    const overlapMarkers = [
+      {
+        startSec: 10,
+        endSec: 30,
+        kind: 'RUBRIC_MATCH' as const,
+        label: 'Tiêu chí rộng',
+        criterionId: 'c-wide',
+        criterionName: 'Rộng',
+        severity: 'info',
+      },
+      {
+        startSec: 14,
+        endSec: 20,
+        kind: 'SILENCE_GAP' as const,
+        label: 'Khoảng lặng hẹp',
+        severity: 'medium',
+      },
+      {
+        startSec: 15,
+        endSec: 15,
+        kind: 'ANTI_CHEAT' as const,
+        label: 'Chuyển tab tức thời',
+        severity: 'high',
+        eventType: 'TAB_SWITCH',
+      },
+    ]
+
+    const onMarkerSelect = vi.fn()
+    const { container } = render(
+      <WaveformPlayer
+        audioUrl="https://r2.example.com/canvas-hit.webm"
+        studentCode="SE180012"
+        seatNumber={12}
+        timelineMarkers={overlapMarkers}
+        onMarkerSelect={onMarkerSelect}
+      />,
+    )
+
+    const audio = container.querySelector('audio') as HTMLAudioElement
+    Object.defineProperty(audio, 'duration', { configurable: true, value: 100 })
+    const playSpy = vi.spyOn(audio, 'play').mockResolvedValue(undefined)
+    fireEvent.loadedMetadata(audio)
+
+    const canvas = screen.getByRole('img', { name: 'Dạng sóng của bản ghi âm' })
+    vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue({
+      left: 0,
+      top: 0,
+      right: 1000,
+      bottom: 64,
+      width: 1000,
+      height: 64,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    })
+
+    // Click at 15.5% (15.5s): within zero-span ANTI_CHEAT expanded by 1.2% (15..16.2) -> selects ANTI_CHEAT without autoplay
+    fireEvent.click(canvas, { clientX: 155, clientY: 20 })
+    expect(onMarkerSelect).toHaveBeenLastCalledWith(overlapMarkers[2], 2)
+    expect(audio.currentTime).toBe(15)
+    expect(playSpy).not.toHaveBeenCalled()
+
+    // Click at 18% (18s): overlaps RUBRIC_MATCH (10..30) and SILENCE_GAP (14..20) -> SILENCE_GAP wins by priority
+    fireEvent.click(canvas, { clientX: 180, clientY: 20 })
+    expect(onMarkerSelect).toHaveBeenLastCalledWith(overlapMarkers[1], 1)
+    expect(audio.currentTime).toBe(14)
+
+    // Click at 50% (50s): outside all markers -> normal seek without calling onMarkerSelect
+    onMarkerSelect.mockClear()
+    fireEvent.click(canvas, { clientX: 500, clientY: 20 })
+    expect(onMarkerSelect).not.toHaveBeenCalled()
+    expect(audio.currentTime).toBe(50)
+  })
+
+  it('executes seekRequest reliably under React 19 StrictMode without dropping the seek nonce', async () => {
+    const onSeekHandled = vi.fn()
+    const { container, rerender } = render(
+      <StrictMode>
+        <WaveformPlayer
+          audioUrl="https://r2.example.com/strict-seek.webm"
+          studentCode="SE180003"
+          seatNumber={3}
+          timelineMarkers={sampleMarkers}
+          seekRequest={null}
+          onSeekHandled={onSeekHandled}
+        />
+      </StrictMode>,
+    )
+
+    const audio = container.querySelector('audio') as HTMLAudioElement
+    Object.defineProperty(audio, 'duration', { configurable: true, value: 60 })
+    const playSpy = vi.spyOn(audio, 'play').mockResolvedValue(undefined)
+    fireEvent.loadedMetadata(audio)
+
+    rerender(
+      <StrictMode>
+        <WaveformPlayer
+          audioUrl="https://r2.example.com/strict-seek.webm"
+          studentCode="SE180003"
+          seatNumber={3}
+          timelineMarkers={sampleMarkers}
+          seekRequest={{ timeSec: 22, nonce: 1, autoPlay: true }}
+          onSeekHandled={onSeekHandled}
+        />
+      </StrictMode>,
+    )
+
+    await waitFor(() => expect(audio.currentTime).toBe(22))
+    expect(playSpy).toHaveBeenCalledTimes(1)
+    expect(onSeekHandled).toHaveBeenCalledWith(1)
+  })
+
+  it('ignores Shift+Space, IME composition (isComposing / keyCode 229), and repeated Space keydown', () => {
+    const { container } = render(
+      <WaveformPlayer
+        audioUrl="https://r2.example.com/ime-shift-repeat.webm"
+        studentCode="SE180013"
+        seatNumber={13}
+        timelineMarkers={sampleMarkers}
+        enableKeyboardShortcuts
+      />,
+    )
+
+    const audio = container.querySelector('audio') as HTMLAudioElement
+    Object.defineProperty(audio, 'duration', { configurable: true, value: 60 })
+    const paused = true
+    Object.defineProperty(audio, 'paused', {
+      configurable: true,
+      get: () => paused,
+    })
+    const playSpy = vi.spyOn(audio, 'play').mockResolvedValue(undefined)
+    fireEvent.loadedMetadata(audio)
+
+    fireEvent.keyDown(window, { key: ' ', code: 'Space', shiftKey: true })
+    fireEvent.keyDown(window, { key: ' ', code: 'Space', isComposing: true })
+    fireEvent.keyDown(window, { key: 'ArrowRight', isComposing: true })
+    fireEvent.keyDown(window, { key: ' ', code: 'Space', keyCode: 229 })
+    fireEvent.keyDown(window, { key: 'ArrowLeft', keyCode: 229 })
+    fireEvent.keyDown(window, { key: ' ', code: 'Space', repeat: true })
+
+    expect(playSpy).not.toHaveBeenCalled()
+    expect(audio.currentTime).toBe(0)
   })
 })

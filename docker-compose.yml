@@ -95,6 +95,34 @@ services:
       Resilience__Gemini__TotalTimeoutSeconds: ${RESILIENCE_GEMINI_TOTAL_TIMEOUT_SECONDS:-120}
       Resilience__Gemini__MinimumThroughput: ${RESILIENCE_GEMINI_MINIMUM_THROUGHPUT:-20}
       Resilience__Gemini__BreakDurationSeconds: ${RESILIENCE_GEMINI_BREAK_DURATION_SECONDS:-15}
+      OpenAi__BaseUrl: ${OpenAi__BaseUrl:-https://api.openai.com/v1/chat/completions}
+      OpenAi__ApiKey: ${OpenAi__ApiKey:-}
+      OpenAi__ApiKeys: ${OpenAi__ApiKeys:-}
+      OpenAi__GradingModel: ${OpenAi__GradingModel:-gpt-5-mini}
+      OpenAi__ReasoningEffort: ${OpenAi__ReasoningEffort:-medium}
+      OpenAi__MaxCompletionTokens: ${OpenAi__MaxCompletionTokens:-6144}
+      OpenAi__FallbackModels: ${OpenAi__FallbackModels:-gpt-4.1-mini}
+      OpenAi__SynthesizerModel: ${OpenAi__SynthesizerModel:-gpt-4.1-mini}
+      AiGrading__DualModel__Enabled: "${AiGrading__DualModel__Enabled:-false}"
+      AiGrading__DualModel__EnableFeedbackSynthesizer: "${AiGrading__DualModel__EnableFeedbackSynthesizer:-true}"
+      AiGrading__DualModel__GeminiModel: ${AiGrading__DualModel__GeminiModel:-}
+      AiGrading__DualModel__GeminiPrimaryModel: ${AiGrading__DualModel__GeminiPrimaryModel:-gemini-3.8-flash}
+      AiGrading__DualModel__GeminiThinkingLevel: ${AiGrading__DualModel__GeminiThinkingLevel:-medium}
+      AiGrading__DualModel__GeminiMaxOutputTokens: ${AiGrading__DualModel__GeminiMaxOutputTokens:-6144}
+      AiGrading__DualModel__GeminiFallbackModels: ${AiGrading__DualModel__GeminiFallbackModels:-gemini-3.6-flash,gemini-3.5-flash-lite,gemini-flash-lite-latest}
+      AiGrading__DualModel__FeedbackModel: ${AiGrading__DualModel__FeedbackModel:-}
+      AiGrading__DualModel__SynthesizerGeminiModel: ${AiGrading__DualModel__SynthesizerGeminiModel:-gemini-3.5-flash-lite}
+      AiGrading__DualModel__SynthesizerOpenAiModel: ${AiGrading__DualModel__SynthesizerOpenAiModel:-gpt-4.1-mini}
+      AiGrading__DualModel__SynthesizerTimeoutSeconds: ${AiGrading__DualModel__SynthesizerTimeoutSeconds:-15}
+      AiGrading__DualModel__AttemptTimeoutSeconds: ${AiGrading__DualModel__AttemptTimeoutSeconds:-35}
+      AiGrading__DualModel__TotalTimeoutSeconds: ${AiGrading__DualModel__TotalTimeoutSeconds:-75}
+      AiGrading__DualModel__RandomQaSampleRate: ${AiGrading__DualModel__RandomQaSampleRate:-0.05}
+      Resilience__OpenAi__RetryCount: ${RESILIENCE_OPENAI_RETRY_COUNT:-${Resilience__OpenAi__RetryCount:-0}}
+      Resilience__OpenAi__RetryDelayMilliseconds: ${RESILIENCE_OPENAI_RETRY_DELAY_MS:-${Resilience__OpenAi__RetryDelayMilliseconds:-400}}
+      Resilience__OpenAi__AttemptTimeoutSeconds: ${RESILIENCE_OPENAI_ATTEMPT_TIMEOUT_SECONDS:-${Resilience__OpenAi__AttemptTimeoutSeconds:-35}}
+      Resilience__OpenAi__TotalTimeoutSeconds: ${RESILIENCE_OPENAI_TOTAL_TIMEOUT_SECONDS:-${Resilience__OpenAi__TotalTimeoutSeconds:-75}}
+      Resilience__OpenAi__MinimumThroughput: ${RESILIENCE_OPENAI_MINIMUM_THROUGHPUT:-${Resilience__OpenAi__MinimumThroughput:-20}}
+      Resilience__OpenAi__BreakDurationSeconds: ${RESILIENCE_OPENAI_BREAK_DURATION_SECONDS:-${Resilience__OpenAi__BreakDurationSeconds:-15}}
       Resilience__Whisper__RetryCount: ${RESILIENCE_WHISPER_RETRY_COUNT:-3}
       Resilience__Whisper__RetryDelayMilliseconds: ${RESILIENCE_WHISPER_RETRY_DELAY_MS:-2000}
       Resilience__Whisper__AttemptTimeoutSeconds: ${RESILIENCE_WHISPER_ATTEMPT_TIMEOUT_SECONDS:-20}

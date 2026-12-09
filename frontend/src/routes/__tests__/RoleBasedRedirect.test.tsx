@@ -42,7 +42,7 @@ describe('RoleBasedRedirect', () => {
     ['Instructor', '/lecturer/dashboard'],
     ['DepartmentHead', '/department-head/dashboard'],
     ['ExaminationOfficer', '/examination-officer/dashboard'],
-    ['Proctor', '/proctor/attendance'],
+    ['Proctor', '/proctor'],
     ['Admin', '/admin/dashboard'],
   ] as const)('redirects %s to %s', async (role, expectedPath) => {
     render(

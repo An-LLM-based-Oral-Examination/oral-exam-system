@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { normalizeMicrophoneLevel, readMicrophoneLevel } from '@/utils/microphoneDiagnostics'
 
 type DeviceState = 'idle' | 'checking' | 'testing' | 'ready' | 'error' | 'unsupported'
 type DeviceIssue = '' | 'permission' | 'silent'
@@ -6,15 +7,6 @@ type DeviceIssue = '' | 'permission' | 'silent'
 const MIC_VOICE_THRESHOLD = 0.012
 const MIC_TEST_LIMIT_MS = 10000
 const MIC_VOICE_HOLD_MS = 1500
-
-function readMicrophoneLevel(samples: Uint8Array) {
-  let squareSum = 0
-  for (const sample of samples) {
-    const normalized = (sample - 128) / 128
-    squareSum += normalized * normalized
-  }
-  return Math.sqrt(squareSum / samples.length)
-}
 
 export const MICROPHONE_STATUS: Record<
   DeviceState,
@@ -142,7 +134,7 @@ export function useMicrophoneCheck() {
         analyser.getByteTimeDomainData(samples)
         const level = readMicrophoneLevel(samples)
         peak = Math.max(peak, level)
-        setMicLevel(Math.min(1, level / 0.08))
+        setMicLevel(normalizeMicrophoneLevel(level))
         if (level >= MIC_VOICE_THRESHOLD && heardAt === 0) heardAt = performance.now()
         if (heardAt > 0 && performance.now() - heardAt >= MIC_VOICE_HOLD_MS) break
         await new Promise((resolve) => window.setTimeout(resolve, 80))

@@ -1212,7 +1212,6 @@ export function OfficialBlueprintEditorPanel({
       const message = response.createdNewVersion
         ? `Đã nâng cấp Khung đề thi thật lên phiên bản v${response.blueprint.version} (bản cũ vẫn giữ nguyên cho các bộ đề trước đó).`
         : `Đã lưu Khung đề thi thật phiên bản v${response.blueprint.version}.`
-      toast.success(message)
       if (!isMountedRef.current) return
       setSaveNotice(message)
       await load()
@@ -2942,17 +2941,6 @@ export function OfficialBlueprintEditorPanel({
           size="3xl"
           maxHeight="max-h-[min(92dvh,840px)]"
           onClose={() => setPreviewVersion(null)}
-          footer={
-            <div className="flex justify-end">
-              <button
-                type="button"
-                className={ds.outlineButton}
-                onClick={() => setPreviewVersion(null)}
-              >
-                Đóng
-              </button>
-            </div>
-          }
         >
           <div className="space-y-3.5">
             <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[#CBD8E6] bg-white px-3.5 py-2 text-xs font-semibold text-[#1E3A5F]">

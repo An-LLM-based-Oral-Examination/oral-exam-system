@@ -283,9 +283,6 @@ export function ExamBankDeliverySelector({
         onClose={onClose}
         footer={
           <DialogFooter>
-            <button type="button" className={ds.outlineButton} disabled={busy} onClick={onClose}>
-              Đóng
-            </button>
             <button
               type="submit"
               form="bank-delivery-form"

@@ -21,6 +21,8 @@ import { toast } from '@/components/common/toastStore'
 import { QuestionImage } from '@/components/question/QuestionImage'
 import { useAudioRecorder } from '@/hooks/useAudioRecorder'
 import { MicrophoneRecoveryBanner } from '@/components/audio/MicrophoneRecoveryBanner'
+import { RecordingMicButton } from '@/components/audio/RecordingMicButton'
+import { ENGLISH_STT_HINT } from '@/lib/speechCourseLanguage'
 import { shouldIgnoreSpaceShortcut } from '@/lib/keyboardShortcuts'
 import { scheduleUi } from '@/lib/scheduleUi'
 import {
@@ -259,7 +261,7 @@ export function InClassExamSessionPage() {
       segmentPromisesRef.current.push(segmentPromise)
     }
   }, [])
-  const recorder = useAudioRecorder({ segmentDurationMs: 20_000, onSegment: handleRecorderSegment })
+  const recorder = useAudioRecorder({ segmentDurationMs: 20_000, onSegment: handleRecorderSegment, monitorInputLevel: true })
   const transcriptAreaRef = useRef<HTMLTextAreaElement | null>(null)
   const settingsRef = useRef<HTMLDivElement | null>(null)
   const endedRef = useRef(false)
@@ -303,13 +305,14 @@ export function InClassExamSessionPage() {
   // MF-05 đồng bộ MF-01/02/04: MediaRecorder phân đoạn 20s → POST /api/v1/speech/stt là nguồn STT duy nhất trên mọi trình duyệt.
   const isRecordingNow = recorder.isRecording
   const isInteractionLocked = isRecordingNow || isStartingRecording || isTranscribing || busy
-  const hasTranscript = Boolean(draft.trim()) || Boolean(turnKey && submitted[turnKey])
-  const showTranscript = !isRecordingNow && hasTranscript
+  const hasTranscript = Boolean(turnKey && (Object.hasOwn(drafts, turnKey) || submitted[turnKey]))
+  const showTranscript = hasTranscript && !isRecordingNow && !isTranscribing && !reRecording
   const showFirstMic =
     Boolean(question) &&
     !submitted[turnKey] &&
     !reRecording &&
     (isRecordingNow || isTranscribing || !hasTranscript)
+
 
   const leaveWithMessage = useCallback(
     (message: string, finishedShiftId?: string) => {
@@ -349,7 +352,7 @@ export function InClassExamSessionPage() {
 
   useEffect(() => {
     fitTranscriptTextarea(transcriptAreaRef.current)
-  }, [draft, turnKey])
+  }, [draft, showTranscript, turnKey])
 
   const stopReadingQuestion = useCallback(() => {
     readingGenerationRef.current += 1
@@ -541,7 +544,7 @@ export function InClassExamSessionPage() {
     [],
   )
 
-  const startRecorderFallback = useCallback(async () => {
+  const startAnswerRecording = useCallback(async () => {
     if (recordingActionInFlightRef.current) return
     const attemptId = ++recorderStartAttemptRef.current
     const generation = ++recordingGenerationRef.current
@@ -574,7 +577,7 @@ export function InClassExamSessionPage() {
     }
   }, [])
 
-  const stopAndTranscribeFallback = useCallback(() => {
+  const stopAndTranscribeRecording = useCallback(() => {
     if (stopTranscribePromiseRef.current) return stopTranscribePromiseRef.current
     if (recordingActionInFlightRef.current) return Promise.resolve(false)
     const targetShift = shiftRef.current
@@ -646,7 +649,6 @@ export function InClassExamSessionPage() {
           if (failedChunkCount > 0) {
             const chunkWarning = `Có ${failedChunkCount} đoạn ghi âm (20 giây) gặp lỗi kết nối khi nhận diện giọng nói nên nội dung ghi nhận có thể chưa đầy đủ. Phần đã nhận diện vẫn được giữ — vui lòng kiểm tra/chỉnh sửa lại hoặc ghi âm lại.`
             setSegmentWarning(chunkWarning)
-            toast.warning(chunkWarning)
           }
         }
         saveInClassExamDrafts(targetShift.id, {
@@ -699,14 +701,14 @@ export function InClassExamSessionPage() {
     }
     if (recorderRef.current.isRecording) {
       try {
-        await stopAndTranscribeFallback()
+        await stopAndTranscribeRecording()
       } catch {
         // Không chặn nộp bài khi bóc băng cuối ca gặp lỗi; bản nháp đã có vẫn được gửi.
       }
       return
     }
     cancelActiveRecorder()
-  }, [cancelActiveRecorder, stopAndTranscribeFallback])
+  }, [cancelActiveRecorder, stopAndTranscribeRecording])
 
   const submitExamForGrading = useCallback(async () => {
     const activeShift = shiftRef.current
@@ -1114,7 +1116,7 @@ export function InClassExamSessionPage() {
     endExamRef.current = endExam
     submitExamForGradingRef.current = submitExamForGrading
     persistDraftsRef.current = persistDrafts
-    vocabularyHintRef.current = buildInClassVocabularyHint(shift?.courseCode, shift?.courseName)
+    vocabularyHintRef.current = shift?.englishStt ? ENGLISH_STT_HINT : buildInClassVocabularyHint(shift?.courseCode, shift?.courseName)
   })
 
   const shiftId = shift?.id
@@ -1396,14 +1398,14 @@ export function InClassExamSessionPage() {
       event.preventDefault()
       if (busy || isStartingRecording || isTranscribing || !question || submitted[turnKey]) return
       if (isRecordingNow) {
-        void stopAndTranscribeFallback()
+        void stopAndTranscribeRecording()
         return
       }
       if (!showFirstMic && hasTranscript && !reRecording) {
         setReRecording(true)
         return
       }
-      void startRecorderFallback()
+      void startAnswerRecording()
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
@@ -1421,8 +1423,8 @@ export function InClassExamSessionPage() {
     settingsOpen,
     shift,
     showFirstMic,
-    startRecorderFallback,
-    stopAndTranscribeFallback,
+    startAnswerRecording,
+    stopAndTranscribeRecording,
     submitted,
     turnKey,
   ])
@@ -1441,9 +1443,9 @@ export function InClassExamSessionPage() {
     setAnswerError('')
     setSegmentWarning('')
     if (recorder.isRecording) {
-      void stopAndTranscribeFallback()
+      void stopAndTranscribeRecording()
     } else {
-      void startRecorderFallback()
+      void startAnswerRecording()
     }
   }
 
@@ -1513,9 +1515,6 @@ export function InClassExamSessionPage() {
           const message = getErrorMessage(followUpError)
           setAnswerError(
             `Đã lưu câu trả lời chính, nhưng tạm chưa tải được câu hỏi phụ: ${message}`,
-          )
-          toast.warning(
-            'Đã lưu câu trả lời chính, nhưng tạm không tải được câu hỏi phụ do lỗi kết nối.',
           )
         }
       }
@@ -1780,34 +1779,16 @@ export function InClassExamSessionPage() {
 
               {showFirstMic && (
                 <div className="flex flex-col items-center gap-2 py-1">
-                  <button
-                    type="button"
+                  <RecordingMicButton
+                    recording={isRecordingNow}
+                    processing={isTranscribing}
+                    elapsedLabel={formatClock(recordingSeconds)}
+                    level={recorder.inputLevel}
+                    spectrum={recorder.inputSpectrum}
                     disabled={busy || isStartingRecording || isTranscribing || (!isRecordingNow && secondsLeft <= 0)}
-                    aria-pressed={isRecordingNow}
-                    aria-label={isRecordingNow ? 'Dừng ghi âm' : 'Bắt đầu ghi âm'}
                     onClick={toggleRecording}
-                    className={cn(
-                      'flex size-[7.5rem] flex-col items-center justify-center gap-1 rounded-full border text-sm font-bold shadow-[0_12px_28px_rgba(28,77,141,0.16)] transition select-none disabled:opacity-60',
-                      isRecordingNow
-                        ? 'border-[#881337] bg-[#b4233c] text-white shadow-[0_12px_28px_rgba(180,35,60,0.24)]'
-                        : 'border-[#7290B0] bg-[#F4FBFD] text-[#0F2854] hover:border-[#1C4D8D] hover:bg-[#BDE8F5]',
-                    )}
-                  >
-                    <Mic className={cn('size-7', isRecordingNow && 'animate-pulse motion-reduce:animate-none')} />
-                    <span className="text-xs font-bold">
-                      {isRecordingNow ? formatClock(recordingSeconds) : 'Ghi âm'}
-                    </span>
-                  </button>
-                  {isTranscribing ? (
-                    <p
-                      role="status"
-                      aria-live="polite"
-                      className="flex items-center justify-center gap-2 text-center text-sm font-bold text-[#1C4D8D]"
-                    >
-                      <LoaderCircle className="size-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />
-                      <span>Đang nhận diện giọng nói...</span>
-                    </p>
-                  ) : (
+                  />
+                  {!isTranscribing && (
                     <p className="text-center text-sm font-bold text-[#0F2854]">
                       {isRecordingNow
                         ? 'Nhấn để dừng ghi âm'
@@ -1820,120 +1801,104 @@ export function InClassExamSessionPage() {
                     <p className="text-center text-xs leading-relaxed text-[#1E3A5F]">
                       Nhấn nút hoặc phím{' '}
                       <kbd className="rounded bg-[#F4FBFD] px-1.5 py-0.5 font-bold text-[#0F2854]">Space</kbd>{' '}
-                      để bật/tắt. Dừng để xem nội dung đã ghi.
+                      để bật/tắt. Dừng ghi âm để hệ thống nhận diện giọng nói.
                     </p>
                   )}
                 </div>
               )}
 
-              <div className="flex flex-col gap-2">
-                <label htmlFor="in-class-transcript" className="text-sm font-semibold text-[#0F2854]">
-                  {currentTurn.followUpIndex > 0
-                    ? `Nội dung câu trả lời phụ #${currentTurn.followUpIndex}`
-                    : 'Nội dung trả lời để kiểm tra và chỉnh sửa'}
-                </label>
-                <p className="text-xs leading-relaxed text-[#1E3A5F]">
-                  Nội dung chỉnh sửa được lưu khi chuyển câu hoặc nộp bài.
-                </p>
-                <textarea
-                  id="in-class-transcript"
-                  ref={transcriptAreaRef}
-                  data-transcript-fit
-                  data-space-ignore="true"
-                  rows={4}
-                  value={draft}
-                  disabled={
-                    isRecordingNow ||
-                    isStartingRecording ||
-                    isTranscribing ||
-                    submitted[turnKey] ||
-                    busy ||
-                    secondsLeft <= 0 ||
-                    reRecording
-                  }
-                  onChange={(event) => {
-                    fitTranscriptTextarea(event.currentTarget)
-                    const nextValue = event.target.value
-                    const nextDrafts = { ...draftsRef.current, [turnKey]: nextValue }
-                    draftsRef.current = nextDrafts
-                    setDrafts(nextDrafts)
-                  }}
-                  className="min-h-[112px] w-full resize-y rounded-2xl border border-[#4988C4] bg-white px-4 py-3 text-[15px] leading-7 font-medium text-[#0F2854] outline-none focus:ring-2 focus:ring-[#4988C4]/30 disabled:opacity-60"
-                />
+              <span role="status" className="sr-only">
+                {isTranscribing ? 'Đang nhận diện giọng nói' : ''}
+              </span>
 
-                {showTranscript &&
-                  !reRecording &&
-                  !submitted[turnKey] &&
-                  secondsLeft > 0 && (
-                    <button
-                      type="button"
+              {showTranscript && (
+                <div className="flex flex-col gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label htmlFor="in-class-transcript" className="text-sm font-semibold text-[#0F2854]">
+                      {currentTurn.followUpIndex > 0
+                        ? `Nội dung câu trả lời phụ #${currentTurn.followUpIndex}`
+                        : 'Nội dung trả lời để kiểm tra và chỉnh sửa'}
+                    </label>
+                    {!submitted[turnKey] &&
+                      secondsLeft > 0 && (
+                        <button
+                          type="button"
+                          data-space-ignore="true"
+                          onClick={beginReRecord}
+                          disabled={busy || isStartingRecording || isTranscribing}
+                          className="ml-auto inline-flex min-h-10 w-fit shrink-0 items-center gap-2 rounded-xl border border-[#4988C4] bg-white px-3.5 text-sm font-bold text-[#1C4D8D] transition hover:-translate-y-0.5 hover:border-[#1C4D8D] hover:bg-[#E7F3FB] hover:shadow-[0_8px_16px_rgba(15,40,84,0.14)] disabled:opacity-50 motion-reduce:transform-none"
+                        >
+                          <Mic className="size-4" aria-hidden="true" />
+                          Ghi âm lại
+                        </button>
+                      )}
+                  </div>
+                    <textarea
+                      id="in-class-transcript"
+                      aria-describedby="in-class-transcript-hint"
+                      ref={transcriptAreaRef}
+                      data-transcript-fit
                       data-space-ignore="true"
-                      onClick={beginReRecord}
-                      disabled={busy || isStartingRecording || isTranscribing}
-                      className="inline-flex min-h-10 w-fit items-center gap-2 rounded-xl border border-[#4988C4] bg-white px-3.5 text-sm font-bold text-[#1C4D8D] transition hover:-translate-y-0.5 hover:border-[#1C4D8D] hover:bg-[#E7F3FB] hover:shadow-[0_8px_16px_rgba(15,40,84,0.14)] disabled:opacity-50 motion-reduce:transform-none"
-                    >
-                      <Mic className="size-4" />
-                      Ghi âm lại câu trả lời
-                    </button>
-                  )}
-
-                {reRecording && (
-                  <div className="flex flex-col items-center gap-2 pt-1">
-                    <button
-                      type="button"
+                      rows={4}
+                      value={draft}
                       disabled={
-                        busy ||
+                        isRecordingNow ||
                         isStartingRecording ||
                         isTranscribing ||
-                        (!isRecordingNow && secondsLeft <= 0)
+                        submitted[turnKey] ||
+                        busy ||
+                        secondsLeft <= 0 ||
+                        reRecording
                       }
-                      aria-pressed={isRecordingNow}
-                      aria-label={isRecordingNow ? 'Dừng ghi âm' : 'Bắt đầu ghi âm'}
-                      onClick={toggleRecording}
-                      className={cn(
-                        'flex size-[7.5rem] flex-col items-center justify-center gap-1 rounded-full border text-sm font-bold shadow-[0_12px_28px_rgba(28,77,141,0.16)] transition select-none disabled:opacity-60',
-                        isRecordingNow
-                          ? 'border-[#881337] bg-[#b4233c] text-white shadow-[0_12px_28px_rgba(180,35,60,0.24)]'
-                          : 'border-[#7290B0] bg-[#F4FBFD] text-[#0F2854] hover:border-[#1C4D8D] hover:bg-[#BDE8F5]',
-                      )}
-                    >
-                      <Mic
-                        className={cn(
-                          'size-7',
-                          isRecordingNow && 'animate-pulse motion-reduce:animate-none',
-                        )}
+                      onChange={(event) => {
+                        fitTranscriptTextarea(event.currentTarget)
+                        const nextValue = event.target.value
+                        const nextDrafts = { ...draftsRef.current, [turnKey]: nextValue }
+                        draftsRef.current = nextDrafts
+                        setDrafts(nextDrafts)
+                      }}
+                      className="min-h-[112px] w-full resize-y rounded-2xl border border-[#4988C4] bg-white px-3.5 py-3 text-[15px] leading-7 text-[#0F2854] outline-none focus:ring-2 focus:ring-[#4988C4]/30 disabled:opacity-60"
+                    />
+
+                  <p id="in-class-transcript-hint" className="text-xs leading-relaxed text-[#1E3A5F]">
+                    Nội dung chỉnh sửa được lưu khi chuyển câu hoặc nộp bài.
+                  </p>
+                </div>
+              )}
+
+                  {reRecording && (
+                    <div className="flex flex-col items-center gap-2 pt-1">
+                      <RecordingMicButton
+                        recording={isRecordingNow}
+                        processing={isTranscribing}
+                        elapsedLabel={formatClock(recordingSeconds)}
+                        level={recorder.inputLevel}
+                        spectrum={recorder.inputSpectrum}
+                        disabled={
+                          busy ||
+                          isStartingRecording ||
+                          isTranscribing ||
+                          (!isRecordingNow && secondsLeft <= 0)
+                        }
+                        onClick={toggleRecording}
                       />
-                      <span className="text-xs font-bold">
-                        {isRecordingNow ? formatClock(recordingSeconds) : 'Ghi âm'}
-                      </span>
-                    </button>
-                    {isTranscribing ? (
-                      <p
-                        role="status"
-                        aria-live="polite"
-                        className="flex items-center justify-center gap-2 text-center text-sm font-bold text-[#1C4D8D]"
-                      >
-                        <LoaderCircle className="size-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />
-                        <span>Đang nhận diện giọng nói...</span>
-                      </p>
-                    ) : (
-                      <p className="text-center text-sm font-bold text-[#0F2854]">
-                        {isRecordingNow ? 'Nhấn để dừng ghi âm' : 'Ghi âm lại câu trả lời'}
-                      </p>
-                    )}
-                    {!isRecordingNow && !isTranscribing && (
-                      <button
-                        type="button"
-                        data-space-ignore="true"
-                        onClick={cancelReRecord}
-                        className="text-sm font-bold text-[#1C4D8D] hover:underline"
-                      >
-                        Hủy ghi âm lại
-                      </button>
-                    )}
-                  </div>
-                )}
-              </div>
+                      {!isTranscribing && (
+                        <p className="text-center text-sm font-bold text-[#0F2854]">
+                          {isRecordingNow ? 'Nhấn để dừng ghi âm' : 'Ghi âm lại câu trả lời'}
+                        </p>
+                      )}
+                      {!isRecordingNow && !isTranscribing && (
+                        <button
+                          type="button"
+                          data-space-ignore="true"
+                          onClick={cancelReRecord}
+                          className="text-sm font-bold text-[#1C4D8D] hover:underline"
+                        >
+                          Hủy ghi âm lại
+                        </button>
+                      )}
+                    </div>
+                  )}
 
               {segmentWarning && (
                 <div
@@ -1950,7 +1915,7 @@ export function InClassExamSessionPage() {
                 connectionState={recorder.connectionState}
                 deviceLabel={recorder.activeDeviceLabel}
                 preserveWorkNotice
-                onRetry={() => recorder.reconnectMicrophone()}
+                onRetry={recorder.reconnectMicrophone}
               />
               {(answerError || recorder.error) && (
                 <p className="text-sm leading-relaxed text-[#9f1239]">

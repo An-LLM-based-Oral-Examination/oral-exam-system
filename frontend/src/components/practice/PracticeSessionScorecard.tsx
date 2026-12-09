@@ -291,23 +291,28 @@ export function PracticeSessionScorecard({ session }: { session: PracticeSession
 
     let averageScore: number | null = null
     if (!hasPendingAnswers) {
-      const isCompletedFullSession =
-        session.practiceMode === 'full_session' && session.status === 'completed'
+      const isFinished = session.status === 'completed' || session.status === 'timed_out'
       let totalScore = 0
       let scoredCount = 0
       combinedQuestions.forEach((item) => {
-        const effectiveScore = computeEffectiveQuestionScore(item, isCompletedFullSession)
+        const effectiveScore = computeEffectiveQuestionScore(item, isFinished)
         if (effectiveScore !== null) {
           totalScore += effectiveScore
           scoredCount += 1
         }
       })
-      if (scoredCount > 0) {
+      if (session.totalScore != null) {
+        averageScore = session.totalScore
+      } else if (scoredCount > 0) {
         averageScore = Math.round((totalScore / scoredCount) * 100) / 100
       }
     }
 
-    const classification = hasPendingAnswers ? 'Đang chấm' : classifyScore(averageScore)
+    const classification = hasPendingAnswers
+      ? 'Đang chấm'
+      : session.status === 'completed' && mainAnsweredCount === 0
+        ? 'Không trả lời'
+        : classifyScore(averageScore)
     return {
       mainAnsweredCount,
       totalMainQuestions: combinedQuestions.length,
@@ -315,7 +320,7 @@ export function PracticeSessionScorecard({ session }: { session: PracticeSession
       averageScore,
       classification,
     }
-  }, [combinedQuestions, session.answers, session.practiceMode, session.status])
+  }, [combinedQuestions, session.answers, session.status, session.totalScore])
 
   const classificationClassName =
     CLASSIFICATION_STYLES[summary.classification] ?? 'bg-[#eef5fd] text-[#0F2854]'
@@ -331,10 +336,10 @@ export function PracticeSessionScorecard({ session }: { session: PracticeSession
                 Bảng điểm & nhận xét phiên luyện tập
               </p>
               <div className="mt-3 flex flex-wrap items-center gap-2">
-                <span className="inline-flex rounded-full bg-white/15 px-2.5 py-1 text-xs font-bold">
+                <span className="inline-flex rounded-full border border-white/40 bg-white/15 px-2.5 py-1 text-xs font-bold">
                   {session.courseCode}
                 </span>
-                <span className="inline-flex items-center gap-1 rounded-full bg-[#BDE8F5]/20 px-2.5 py-1 text-xs font-semibold text-white">
+                <span className="inline-flex items-center gap-1 rounded-full border border-white/40 bg-[#BDE8F5]/20 px-2.5 py-1 text-xs font-semibold text-white">
                   <Sparkles className="size-3" />
                   {session.practiceMode === 'full_session'
                     ? 'Luyện trọn gói'
@@ -358,7 +363,7 @@ export function PracticeSessionScorecard({ session }: { session: PracticeSession
               </div>
               <span
                 className={cn(
-                  'rounded-full px-3 py-1 text-xs font-bold',
+                  'rounded-full border border-current/25 px-3 py-1 text-xs font-bold',
                   classificationClassName,
                 )}
               >

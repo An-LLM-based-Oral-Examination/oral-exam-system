@@ -92,7 +92,6 @@ function UnlockDeviceDialogContent({
         'Không thể mở khóa thiết bị dự thi cho vé thi này.',
       )
       setError(message)
-      toast.error(message)
     } finally {
       pendingRef.current = false
       setBusy(false)

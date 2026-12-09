@@ -267,7 +267,7 @@ describe('MockExamSessionPage UX hardening (M3)', () => {
     expect(
       screen.getByText(/Có 1 đoạn ghi âm \(20 giây\) gặp lỗi kết nối khi nhận diện giọng nói/i),
     ).toBeInTheDocument()
-    expect(warnSpy).toHaveBeenCalledTimes(1)
+    expect(warnSpy).not.toHaveBeenCalled()
 
     // Leaving room must still pauseSession (answerError was NOT polluted)
     fireEvent.click(screen.getByRole('button', { name: /Rời phòng thi/i }))
@@ -332,7 +332,7 @@ describe('MockExamSessionPage UX hardening (M3)', () => {
     expect((screen.getByLabelText(/Câu trả lời chính/i) as HTMLTextAreaElement).value).toBe(
       'Partitioning divides input into valid and invalid classes.',
     )
-    expect(warnSpy).toHaveBeenCalledTimes(1)
+    expect(warnSpy).not.toHaveBeenCalled()
   })
 
   it('M1-4: displays cloCode, uses session.maxFollowUps fallback, and shows transcriptBufferSeconds countdown', async () => {
@@ -541,7 +541,7 @@ describe('MockExamSessionPage UX hardening (M3)', () => {
 
     // Trong lúc chờ STT: chỉ hiện ĐÚNG 1 dòng "Đang nhận diện giọng nói…", không có "(Việt / Anh)"
     await waitFor(() => {
-      expect(screen.getAllByText(/Đang nhận diện giọng nói/i)).toHaveLength(1)
+      expect(screen.getByRole('button', { name: 'Đang nhận diện giọng nói' })).toHaveTextContent('Đang xử lý…')
     })
     expect(screen.queryByText(/Việt \/ Anh/i)).not.toBeInTheDocument()
 

@@ -4,7 +4,7 @@ import { officialExamService } from '@/services/officialExam.service'
 import { proctorService } from '@/services/proctor.service'
 import type { ExamShift, SessionCandidateItem } from '@/types/officialExam.types'
 import type { ProctorSeatItem } from '@/types/proctor.types'
-import { DialogFooter, FormDialog } from '@/design/overlays'
+import { FormDialog } from '@/design/overlays'
 import { ds } from '@/design/system'
 import { EmptyState } from '@/components/common/EmptyState'
 import { toast } from '@/components/common/toastStore'
@@ -280,7 +280,6 @@ function RoomStudentsModalContent({
     } catch (assignError) {
       const message = userMessage(assignError, 'Không thể thêm sinh viên vào phòng thi.')
       setError(message)
-      toast.error(message)
     } finally {
       addPendingRef.current = false
       setAdding(false)
@@ -378,7 +377,6 @@ function RoomStudentsModalContent({
     } catch (updateError) {
       const message = userMessage(updateError, 'Không thể cập nhật vị trí sinh viên.')
       setError(message)
-      toast.error(message)
     } finally {
       setSavingTicketId(null)
     }
@@ -404,7 +402,6 @@ function RoomStudentsModalContent({
     } catch (removeError) {
       const message = userMessage(removeError, 'Không thể gỡ sinh viên khỏi phòng thi.')
       setError(message)
-      toast.error(message)
     } finally {
       setRemovingTicketId(null)
     }
@@ -424,18 +421,6 @@ function RoomStudentsModalContent({
       title={`Thí sinh trong phòng · ${shift.shiftName || shift.roomLab}`}
       busy={isBusy}
       onClose={() => !isBusy && onClose()}
-      footer={
-        <DialogFooter variant="calm" className="justify-end">
-          <button
-            type="button"
-            className={ds.outlineButton}
-            onClick={onClose}
-            disabled={isBusy}
-          >
-            Đóng
-          </button>
-        </DialogFooter>
-      }
     >
       <div className="space-y-4">
         {isShiftAssignable ? (

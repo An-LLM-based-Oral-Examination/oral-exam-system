@@ -1,8 +1,11 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Net;
+using System.Net.Http;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using OralExamination.Application.Common.Interfaces;
@@ -23,6 +26,9 @@ public sealed class OfficialExamGradingWorker : BackgroundService
     private const int MaxVerifiedAudioCacheEntries = 1024;
     private const int MaxMasterTranscriptCacheEntries = 256;
     private static readonly TimeSpan DlqReplayDelay = TimeSpan.FromMinutes(5);
+    internal static readonly TimeSpan MaxJobExecutionBudget = TimeSpan.FromSeconds(270);
+    internal static readonly TimeSpan MaxTranscribeRetryBudget = TimeSpan.FromSeconds(75);
+    internal static readonly TimeSpan MaxGradingRetryBudget = TimeSpan.FromSeconds(185);
     private static readonly TimeSpan[] RetryDelays =
     [
         TimeSpan.FromSeconds(2),
@@ -50,7 +56,8 @@ public sealed class OfficialExamGradingWorker : BackgroundService
         var configuredConcurrency = configuration?["OfficialExamGradingQueue:MaxDegreeOfParallelism"]
             ?? configuration?["GradingQueue:MaxDegreeOfParallelism"]
             ?? Environment.GetEnvironmentVariable("OFFICIAL_EXAM_GRADING_MAX_DEGREE_OF_PARALLELISM")
-            ?? Environment.GetEnvironmentVariable("GRADING_QUEUE_MAX_DEGREE_OF_PARALLELISM");
+            ?? Environment.GetEnvironmentVariable("GRADING_QUEUE_MAX_DEGREE_OF_PARALLELISM")
+            ?? Environment.GetEnvironmentVariable("GRADING_MAX_PARALLELISM");
         _maxDegreeOfParallelism = int.TryParse(configuredConcurrency, out var parsedConcurrency)
             ? Math.Clamp(parsedConcurrency, 1, 32)
             : 12;
@@ -175,6 +182,7 @@ public sealed class OfficialExamGradingWorker : BackgroundService
             .Include(item => item.QuestionItem)
             .Include(item => item.ExamQuestion)
                 .ThenInclude(question => question.Course)
+                    .ThenInclude(course => course!.AcademicProgram)
             .Include(item => item.ExamQuestion)
                 .ThenInclude(question => question.Rubric)
                     .ThenInclude(rubric => rubric.Criteria)
@@ -254,7 +262,12 @@ public sealed class OfficialExamGradingWorker : BackgroundService
         var initialVoiceTranscript = submission.InitialVoiceTranscript;
         var transcriptWhisper = submission.TranscriptWhisper;
         var transcriptEditRatio = submission.TranscriptEditRatio;
+        decimal? sttConfidenceScore = null;
         var timestampsWhisper = submission.TimestampsWhisper;
+
+        using var jobBudgetCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        jobBudgetCts.CancelAfter(MaxJobExecutionBudget);
+        var jobToken = jobBudgetCts.Token;
 
         if (!isTextRubric)
         {
@@ -272,7 +285,7 @@ public sealed class OfficialExamGradingWorker : BackgroundService
                 var textWritingQuestionIds = await ResolveTextWritingQuestionIdsAsync(
                     context,
                     submission.Ticket,
-                    cancellationToken);
+                    jobToken);
 
                 var sharedAudioSubmissionCount = await context.ExamQuestionSubmissions
                     .AsNoTracking()
@@ -285,7 +298,7 @@ public sealed class OfficialExamGradingWorker : BackgroundService
                                     && item.AudioR2Url == null
                                     && item.WrittenAnswerText == null
                                     && !textWritingQuestionIds.Contains(item.ExamQuestionId))),
-                        cancellationToken);
+                        jobToken);
                 isSharedMasterAudio = sharedAudioSubmissionCount > 1;
             }
 
@@ -310,7 +323,7 @@ public sealed class OfficialExamGradingWorker : BackgroundService
                     transcriptWhisper: null,
                     transcriptEditRatio: null,
                     timestampsWhisper: null,
-                    cancellationToken: cancellationToken);
+                    cancellationToken: jobToken);
                 if (!canTranscribe)
                 {
                     return;
@@ -325,7 +338,16 @@ public sealed class OfficialExamGradingWorker : BackgroundService
                     }
                     else
                     {
-                        var hashValid = await storageService.VerifySha256Async(audioKey!, expectedHash, cancellationToken);
+                        bool hashValid;
+                        try
+                        {
+                            hashValid = await storageService.VerifySha256Async(audioKey!, expectedHash, jobToken);
+                        }
+                        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && jobBudgetCts.IsCancellationRequested)
+                        {
+                            throw new TimeoutException($"Official grading job {task.JobId} exceeded its {MaxJobExecutionBudget.TotalSeconds:0}s execution budget during R2 SHA-256 verification.");
+                        }
+
                         if (!hashValid)
                         {
                             var flagged = await FlagAudioIntegrityMismatchUnderTicketLockAsync(
@@ -369,13 +391,21 @@ public sealed class OfficialExamGradingWorker : BackgroundService
                         var masterCacheKey = $"{submission.TicketId:N}|{audioKey}";
                         if (!_masterAudioTranscriptCache.TryGetValue(masterCacheKey, out var masterSttResult))
                         {
-                            masterSttResult = await TranscribeWithTransientRetryAsync(
-                                storageService,
-                                sttService,
-                                audioKey!,
-                                Path.GetFileName(audioKey!),
-                                submission.ExamQuestion?.Course?.Code,
-                                cancellationToken);
+                            try
+                            {
+                                masterSttResult = await TranscribeWithTransientRetryAsync(
+                                    storageService,
+                                    sttService,
+                                    audioKey!,
+                                    Path.GetFileName(audioKey!),
+                                    SpeechCourseLanguage.UsesEnglishStt(submission.ExamQuestion?.Course?.AcademicProgram?.Code)
+                                        ? SpeechCourseLanguage.EnglishHint : submission.ExamQuestion?.Course?.Code,
+                                    jobToken);
+                            }
+                            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && jobBudgetCts.IsCancellationRequested)
+                            {
+                                throw new TimeoutException($"Official grading job {task.JobId} exceeded its {MaxJobExecutionBudget.TotalSeconds:0}s execution budget during transcription.");
+                            }
 
                             if (_masterAudioTranscriptCache.Count >= MaxMasterTranscriptCacheEntries)
                             {
@@ -386,6 +416,10 @@ public sealed class OfficialExamGradingWorker : BackgroundService
                         }
 
                         var masterWhisperText = masterSttResult.Text?.Trim() ?? string.Empty;
+                        if (masterSttResult.ConfidenceScore.HasValue)
+                        {
+                            sttConfidenceScore = Math.Clamp((decimal)masterSttResult.ConfidenceScore.Value, 0m, 1m);
+                        }
                         if (!string.IsNullOrWhiteSpace(masterSttResult.TimestampsJson) && string.IsNullOrWhiteSpace(timestampsWhisper))
                         {
                             timestampsWhisper = masterSttResult.TimestampsJson;
@@ -422,15 +456,28 @@ public sealed class OfficialExamGradingWorker : BackgroundService
                 }
                 else
                 {
-                    var sttResult = await TranscribeWithTransientRetryAsync(
-                        storageService,
-                        sttService,
-                        audioKey!,
-                        Path.GetFileName(audioKey!),
-                        submission.ExamQuestion?.Course?.Code,
-                        cancellationToken);
+                    SpeechTranscriptionResult sttResult;
+                    try
+                    {
+                        sttResult = await TranscribeWithTransientRetryAsync(
+                            storageService,
+                            sttService,
+                            audioKey!,
+                            Path.GetFileName(audioKey!),
+                            SpeechCourseLanguage.UsesEnglishStt(submission.ExamQuestion?.Course?.AcademicProgram?.Code)
+                                ? SpeechCourseLanguage.EnglishHint : submission.ExamQuestion?.Course?.Code,
+                            jobToken);
+                    }
+                    catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && jobBudgetCts.IsCancellationRequested)
+                    {
+                        throw new TimeoutException($"Official grading job {task.JobId} exceeded its {MaxJobExecutionBudget.TotalSeconds:0}s execution budget during transcription.");
+                    }
 
                     var whisperText = sttResult.Text?.Trim() ?? string.Empty;
+                    if (sttResult.ConfidenceScore.HasValue)
+                    {
+                        sttConfidenceScore = Math.Clamp((decimal)sttResult.ConfidenceScore.Value, 0m, 1m);
+                    }
                     if (!string.IsNullOrWhiteSpace(sttResult.TimestampsJson) && string.IsNullOrWhiteSpace(timestampsWhisper))
                     {
                         timestampsWhisper = sttResult.TimestampsJson;
@@ -589,6 +636,11 @@ public sealed class OfficialExamGradingWorker : BackgroundService
             OriginalAnswerTranscript = originalAnswerTranscript,
             PreviousFollowUpPrompts = previousFollowUpPrompts,
             ThrowOnTransientFailure = true,
+            StrictSingleModel = true,
+            EnableBorderlineDualPass = true,
+            EnableCrossFamilyCouncil = true,
+            SttConfidenceScore = sttConfidenceScore,
+            TranscriptEditRatio = transcriptEditRatio,
             Criteria = orderedCriteria.Select(item => new AiGradingCriterion
             {
                 Id = item.Id.ToString(),
@@ -599,7 +651,15 @@ public sealed class OfficialExamGradingWorker : BackgroundService
             }).ToList()
         };
 
-        var result = await GradeWithTransientRetryAsync(gradingService, request, cancellationToken);
+        AiGradingResult result;
+        try
+        {
+            result = await GradeWithTransientRetryAsync(gradingService, request, jobToken);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && jobBudgetCts.IsCancellationRequested)
+        {
+            throw new TimeoutException($"Official grading job {task.JobId} exceeded its {MaxJobExecutionBudget.TotalSeconds:0}s execution budget during AI grading.");
+        }
         var rawDetails = result.Details ?? [];
         var clampedOverallScore = Math.Clamp(Math.Round(result.Score, 2, MidpointRounding.AwayFromZero), 0m, 10m);
         var details = BuildDetails(orderedCriteria, rawDetails, clampedOverallScore);
@@ -1346,46 +1406,96 @@ public sealed class OfficialExamGradingWorker : BackgroundService
             && !audioKey.StartsWith("https://", StringComparison.OrdinalIgnoreCase);
     }
 
-    private static async Task<SpeechTranscriptionResult> TranscribeWithTransientRetryAsync(
+    internal static async Task<SpeechTranscriptionResult> TranscribeWithTransientRetryAsync(
         IStorageService storageService,
         ISpeechToTextService sttService,
         string audioObjectKey,
         string fileName,
         string? vocabularyHint,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        TimeSpan? maxBudget = null,
+        TimeSpan[]? retryDelays = null)
     {
+        var effectiveBudget = maxBudget ?? MaxTranscribeRetryBudget;
+        var delays = retryDelays ?? RetryDelays;
+        var started = Stopwatch.GetTimestamp();
+        using var budgetCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        budgetCts.CancelAfter(effectiveBudget);
+
         for (var retry = 0; ; retry++)
         {
             try
             {
-                await using var audioStream = await storageService.OpenReadStreamAsync(audioObjectKey, cancellationToken);
+                await using var audioStream = await storageService.OpenReadStreamAsync(audioObjectKey, budgetCts.Token);
                 return await sttService.TranscribeDetailedAsync(
                     audioStream,
                     string.IsNullOrWhiteSpace(fileName) ? "official-answer.webm" : fileName,
                     vocabularyHint,
-                    cancellationToken);
+                    budgetCts.Token);
             }
-            catch (Exception exception) when (IsTransient(exception) && retry < RetryDelays.Length)
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && budgetCts.IsCancellationRequested)
             {
-                await Task.Delay(RetryDelays[retry], cancellationToken);
+                throw new TimeoutException($"Official STT transcription exceeded its {effectiveBudget.TotalSeconds:0.##}s aggregate retry budget.");
+            }
+            catch (Exception exception) when (IsTransient(exception) && retry < delays.Length)
+            {
+                var delay = delays[retry];
+                if (Stopwatch.GetElapsedTime(started) + delay >= effectiveBudget)
+                {
+                    throw;
+                }
+
+                try
+                {
+                    await Task.Delay(delay, budgetCts.Token);
+                }
+                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && budgetCts.IsCancellationRequested)
+                {
+                    throw new TimeoutException($"Official STT transcription exceeded its {effectiveBudget.TotalSeconds:0.##}s aggregate retry budget.");
+                }
             }
         }
     }
 
-    private static async Task<AiGradingResult> GradeWithTransientRetryAsync(
+    internal static async Task<AiGradingResult> GradeWithTransientRetryAsync(
         IAiGradingService service,
         AiGradingRequest request,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        TimeSpan? maxBudget = null,
+        TimeSpan[]? retryDelays = null)
     {
+        var effectiveBudget = maxBudget ?? MaxGradingRetryBudget;
+        var delays = retryDelays ?? RetryDelays;
+        var started = Stopwatch.GetTimestamp();
+        using var budgetCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        budgetCts.CancelAfter(effectiveBudget);
+
         for (var retry = 0; ; retry++)
         {
             try
             {
-                return await service.GradeAnswerAsync(request, cancellationToken);
+                return await service.GradeAnswerAsync(request, budgetCts.Token);
             }
-            catch (Exception exception) when (IsTransient(exception) && retry < RetryDelays.Length)
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && budgetCts.IsCancellationRequested)
             {
-                await Task.Delay(RetryDelays[retry], cancellationToken);
+                throw new TimeoutException($"Official AI grading exceeded its {effectiveBudget.TotalSeconds:0.##}s aggregate retry budget.");
+            }
+            catch (Exception exception) when (IsTransient(exception) && retry < delays.Length)
+            {
+                var delay = delays[retry];
+                if (Stopwatch.GetElapsedTime(started) + delay >= effectiveBudget)
+                {
+                    throw;
+                }
+
+                try
+                {
+                    await Task.Delay(delay, budgetCts.Token);
+                }
+                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && budgetCts.IsCancellationRequested)
+                {
+                    throw new TimeoutException($"Official AI grading exceeded its {effectiveBudget.TotalSeconds:0.##}s aggregate retry budget.");
+                }
             }
         }
     }
@@ -1440,7 +1550,26 @@ public sealed class OfficialExamGradingWorker : BackgroundService
         await MarkFailedCoreAsync(context, task, null, exception, cancellationToken);
     }
 
-    private static bool IsPermanentNonRetryableFailure(Exception exception)
+    internal static bool IsPermanentNonRetryableFailure(Exception exception)
+    {
+        for (Exception? current = exception; current is not null; current = current.InnerException)
+        {
+            if (current.Message.Contains("AUDIO_INTEGRITY_MISMATCH", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            if (current is HttpRequestException { StatusCode: HttpStatusCode.BadRequest } httpEx
+                && !IsGeminiApiKeyBadRequestMessage(httpEx.Message))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsAudioIntegrityMismatch(Exception exception)
     {
         for (Exception? current = exception; current is not null; current = current.InnerException)
         {
@@ -1452,6 +1581,11 @@ public sealed class OfficialExamGradingWorker : BackgroundService
 
         return false;
     }
+
+    private static bool IsGeminiApiKeyBadRequestMessage(string? message) =>
+        !string.IsNullOrWhiteSpace(message)
+        && (message.Contains("API_KEY_INVALID", StringComparison.OrdinalIgnoreCase)
+            || message.Contains("API key not valid", StringComparison.OrdinalIgnoreCase));
 
     private static async Task MarkFailedCoreAsync(
         OralExamDbContext context,
@@ -1476,7 +1610,14 @@ public sealed class OfficialExamGradingWorker : BackgroundService
             return;
         }
 
+        var isAudioIntegrityMismatch = IsAudioIntegrityMismatch(exception);
         var isPermanentFailure = IsPermanentNonRetryableFailure(exception);
+        var permanentSuspiciousReason = isAudioIntegrityMismatch
+            ? "Phát hiện sai lệch mã băm SHA-256 của tệp âm thanh trên Cloudflare R2 (nghi ngờ giả mạo bằng chứng)."
+            : "Dữ liệu bài nộp không hợp lệ khi gửi chấm AI (HTTP 400 BadRequest), cần Khảo thí/Giảng viên kiểm tra lại.";
+        var permanentResolutionNotes = isAudioIntegrityMismatch
+            ? "Lỗi vĩnh viễn sai lệch toàn vẹn âm thanh SHA-256 (AUDIO_INTEGRITY_MISMATCH); ngừng tự động thử lại, yêu cầu Khảo thí/Giám khảo hậu kiểm."
+            : "Lỗi vĩnh viễn dữ liệu yêu cầu không hợp lệ (HTTP 400 BadRequest); ngừng tự động thử lại, yêu cầu Khảo thí kiểm tra.";
         var submission = await context.ExamQuestionSubmissions
             .AsSingleQuery()
             .FirstOrDefaultAsync(item => item.Id == task.SubmissionId, cancellationToken);
@@ -1509,7 +1650,7 @@ public sealed class OfficialExamGradingWorker : BackgroundService
                 submission.IsSuspicious = true;
                 submission.SuspiciousReason = !string.IsNullOrWhiteSpace(submission.SuspiciousReason)
                     ? submission.SuspiciousReason
-                    : "Phát hiện sai lệch mã băm SHA-256 của tệp âm thanh trên Cloudflare R2 (nghi ngờ giả mạo bằng chứng).";
+                    : permanentSuspiciousReason;
             }
 
             var wasTranscribedBeforeFailure =
@@ -1546,9 +1687,7 @@ public sealed class OfficialExamGradingWorker : BackgroundService
                     ErrorMessage = exception.Message,
                     RetryCount = job.AttemptCount,
                     Status = canReplay ? "pending" : "abandoned",
-                    ResolutionNotes = isPermanentFailure
-                        ? "Lỗi vĩnh viễn sai lệch toàn vẹn âm thanh SHA-256 (AUDIO_INTEGRITY_MISMATCH); ngừng tự động thử lại, yêu cầu Khảo thí/Giám khảo hậu kiểm."
-                        : null,
+                    ResolutionNotes = isPermanentFailure ? permanentResolutionNotes : null,
                     CreatedAt = now,
                     NextRetryAt = canReplay ? now.Add(DlqReplayDelay) : null,
                     LastAttemptAt = now
@@ -1581,9 +1720,7 @@ public sealed class OfficialExamGradingWorker : BackgroundService
                 ErrorMessage = exception.Message,
                 RetryCount = job.AttemptCount,
                 Status = canReplay ? "pending" : "abandoned",
-                ResolutionNotes = isPermanentFailure
-                    ? "Lỗi vĩnh viễn sai lệch toàn vẹn âm thanh SHA-256 (AUDIO_INTEGRITY_MISMATCH); ngừng tự động thử lại."
-                    : null,
+                ResolutionNotes = isPermanentFailure ? permanentResolutionNotes : null,
                 CreatedAt = now,
                 NextRetryAt = canReplay ? now.Add(DlqReplayDelay) : null,
                 LastAttemptAt = now

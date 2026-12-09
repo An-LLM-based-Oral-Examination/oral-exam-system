@@ -698,7 +698,7 @@ describe('Package 2 — Student Check-in Photo Capture, Contract v2.2 & RBAC Vie
   })
 
   describe('3. RBAC Staff Photo Viewers & TicketCheckInPhotoDialog', () => {
-    it('shows check-in photo badges and opens lazy-loaded lightbox on ProctorAttendancePage', async () => {
+    it('opens the selected student check-in photo from the proctor details panel', async () => {
       vi.mocked(useAuth).mockReturnValue({
         user: {
           id: 'proctor-1',
@@ -791,13 +791,12 @@ describe('Package 2 — Student Check-in Photo Capture, Contract v2.2 & RBAC Vie
         sha256: '1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef',
       })
 
-      render(<ProctorAttendancePage />)
+      render(<MemoryRouter><ProctorAttendancePage /></MemoryRouter>)
 
-      expect(await screen.findByText('Đã chụp ảnh')).toBeInTheDocument()
-      expect(screen.getByText('Chưa có ảnh')).toBeInTheDocument()
+      const viewPhoto = await screen.findByRole('button', { name: 'Xem ảnh điểm danh' })
       expect(photoUrlSpy).not.toHaveBeenCalled()
 
-      fireEvent.click(screen.getByRole('button', { name: /Xem ảnh ghế #01/i }))
+      fireEvent.click(viewPhoto)
 
       await waitFor(() =>
         expect(photoUrlSpy).toHaveBeenCalledWith('ticket-p-1', expect.any(AbortSignal)),

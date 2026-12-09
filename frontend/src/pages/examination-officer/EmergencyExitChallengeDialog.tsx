@@ -126,7 +126,6 @@ function EmergencyExitChallengeDialogContent({
         'Không thể cấp mã thoát khẩn cấp cho phiên thi này.',
       )
       setError(message)
-      toast.error(message)
     } finally {
       pendingRef.current = false
       setBusy(false)
@@ -180,9 +179,6 @@ function EmergencyExitChallengeDialogContent({
               }}
             >
               Cấp mã mới
-            </button>
-            <button type="button" className={ds.primaryButton} onClick={handleClose}>
-              Đóng
             </button>
           </DialogFooter>
         ) : (

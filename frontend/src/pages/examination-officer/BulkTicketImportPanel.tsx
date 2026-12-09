@@ -246,7 +246,6 @@ export function BulkTicketImportPanel({
       setPreview(null)
       if (fileInputRef.current) fileInputRef.current.value = ''
       setSuccessMessage(`Đã phát ${result.createdTicketCount} vé thi và phân bộ đề thành công.`)
-      toast.success(`Đã phát ${result.createdTicketCount} vé thi và phân bộ đề thành công.`)
     } catch (commitError) {
       if (previousShiftIdRef.current !== targetShiftId) return
       setShowConfirm(false)
@@ -275,7 +274,6 @@ export function BulkTicketImportPanel({
     } catch (downloadError) {
       const message = userMessage(downloadError, 'Không tải được tệp mẫu danh sách.')
       setError(message)
-      toast.error(message)
     } finally {
       setDownloadingFormat(null)
     }

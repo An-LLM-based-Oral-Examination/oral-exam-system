@@ -604,7 +604,7 @@ export function SamplePaperViewerDialog({
       onClose={() => {
         if (!pending.current) onClose()
       }}
-      footer={
+      footer={confirmingDelete || (canEdit && onEdit) ? (
         <DialogFooter>
           {canDelete && !confirmingDelete && (
             <button
@@ -650,9 +650,6 @@ export function SamplePaperViewerDialog({
               </button>
             </div>
           )}
-          <button type="button" className={ds.outlineButton} disabled={busy} onClick={onClose}>
-            Đóng
-          </button>
           {canEdit && onEdit && !confirmingDelete && (
             <button type="button" className={ds.primaryButton} disabled={busy} onClick={onEdit}>
               <PenSquare className="size-4" aria-hidden="true" />
@@ -660,7 +657,7 @@ export function SamplePaperViewerDialog({
             </button>
           )}
         </DialogFooter>
-      }
+      ) : undefined}
     >
       <div className="space-y-4">
         <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-[#9EB7D2] bg-white px-4 py-3 text-sm text-[#1E3A5F]">

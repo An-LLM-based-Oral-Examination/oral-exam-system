@@ -55,8 +55,8 @@ vi.mock('@/pages/examination-officer/ExaminationOfficerDashboardPage', () => ({
     throw new Error('boom-examination-officer')
   },
 }))
-vi.mock('@/pages/proctor/ProctorAttendancePage', () => ({
-  ProctorAttendancePage: () => {
+vi.mock('@/pages/proctor/ProctorShiftsPage', () => ({
+  ProctorShiftsPage: () => {
     throw new Error('boom-proctor')
   },
 }))

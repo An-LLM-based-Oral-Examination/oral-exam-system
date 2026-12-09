@@ -17,6 +17,9 @@ public sealed class PostgresCollection : ICollectionFixture<PostgresFixture>
 /// <summary>No application connection strings/configuration are read by this fixture.</summary>
 public sealed class PostgresFixture : IAsyncLifetime
 {
+    private const string TemplateDatabaseName = "oes_it_template";
+    private readonly SemaphoreSlim _templateCloneGate = new(1, 1);
+
     private readonly PostgreSqlContainer _container = new PostgreSqlBuilder("postgres:16-alpine")
         .WithDatabase("oes_task05_control")
         .WithUsername("oes_task05")
@@ -25,7 +28,68 @@ public sealed class PostgresFixture : IAsyncLifetime
         .WithCommand("-c", "fsync=on", "-c", "full_page_writes=on", "-c", "synchronous_commit=on")
         .Build();
 
-    public Task InitializeAsync() => _container.StartAsync();
+    public async Task InitializeAsync()
+    {
+        await _container.StartAsync();
+        try
+        {
+            var control = new NpgsqlConnectionStringBuilder(_container.GetConnectionString()) { Pooling = false };
+            await using (var connection = new NpgsqlConnection(control.ConnectionString))
+            {
+                await connection.OpenAsync();
+                await using var createTemplate = new NpgsqlCommand($"CREATE DATABASE \"{TemplateDatabaseName}\"", connection);
+                await createTemplate.ExecuteNonQueryAsync();
+            }
+
+            var templateConnectionString = new NpgsqlConnectionStringBuilder(control.ConnectionString)
+            {
+                Database = TemplateDatabaseName,
+                Pooling = false,
+                CommandTimeout = 60,
+                IncludeErrorDetail = false
+            }.ConnectionString;
+
+            var templateOptions = new DbContextOptionsBuilder<OralExamDbContext>()
+                .UseNpgsql(templateConnectionString, options => options.UseQuerySplittingBehavior(QuerySplittingBehavior.SplitQuery))
+                .AddInterceptors(new OneWayLockInterceptor())
+                .Options;
+
+            await using (var templateContext = new OralExamDbContext(templateOptions))
+            {
+                await templateContext.Database.MigrateAsync();
+            }
+
+            NpgsqlConnection.ClearAllPools();
+
+            await using (var connection = new NpgsqlConnection(control.ConnectionString))
+            {
+                await connection.OpenAsync();
+                await using (var terminate = new NpgsqlCommand(
+                    $"SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '{TemplateDatabaseName}' AND pid <> pg_backend_pid();",
+                    connection))
+                {
+                    await terminate.ExecuteNonQueryAsync();
+                }
+
+                await using (var freeze = new NpgsqlCommand(
+                    $"ALTER DATABASE \"{TemplateDatabaseName}\" WITH IS_TEMPLATE = true ALLOW_CONNECTIONS = false;",
+                    connection))
+                {
+                    await freeze.ExecuteNonQueryAsync();
+                }
+
+                await using (var checkpoint = new NpgsqlCommand("CHECKPOINT;", connection))
+                {
+                    await checkpoint.ExecuteNonQueryAsync();
+                }
+            }
+        }
+        catch
+        {
+            await _container.DisposeAsync();
+            throw;
+        }
+    }
 
     public async Task DisposeAsync()
     {
@@ -42,6 +106,7 @@ public sealed class PostgresFixture : IAsyncLifetime
         finally
         {
             await _container.DisposeAsync();
+            _templateCloneGate.Dispose();
         }
     }
 
@@ -49,28 +114,33 @@ public sealed class PostgresFixture : IAsyncLifetime
     {
         var name = "oes_it_" + Guid.NewGuid().ToString("N");
         var control = new NpgsqlConnectionStringBuilder(_container.GetConnectionString()) { Pooling = false };
-        await using (var connection = new NpgsqlConnection(control.ConnectionString))
+
+        if (migrate)
         {
+            await _templateCloneGate.WaitAsync();
+            try
+            {
+                await using var connection = new NpgsqlConnection(control.ConnectionString);
+                await connection.OpenAsync();
+                await using var command = new NpgsqlCommand(
+                    $"CREATE DATABASE \"{name}\" TEMPLATE \"{TemplateDatabaseName}\" STRATEGY = FILE_COPY",
+                    connection);
+                await command.ExecuteNonQueryAsync();
+            }
+            finally
+            {
+                _templateCloneGate.Release();
+            }
+        }
+        else
+        {
+            await using var connection = new NpgsqlConnection(control.ConnectionString);
             await connection.OpenAsync();
             await using var command = new NpgsqlCommand($"CREATE DATABASE \"{name}\"", connection);
             await command.ExecuteNonQueryAsync();
         }
 
-        var database = new TestDatabase(control.ConnectionString, name);
-        try
-        {
-            if (migrate)
-            {
-                await using var context = database.CreateContext();
-                await context.Database.MigrateAsync();
-            }
-            return database;
-        }
-        catch
-        {
-            await database.DisposeAsync();
-            throw;
-        }
+        return new TestDatabase(control.ConnectionString, name);
     }
 }
 

@@ -695,7 +695,11 @@ test.describe('Area 2 — Academic Foundation, RBAC & Notifications (WAVE-01)', 
 
       if (role === 'Student') {
         await drawer.getByRole('button', { name: new RegExp(roleNotif.title) }).click()
-        await expect(page).toHaveURL(new RegExp(`/results\\?type=official&id=${E2E_IDS.ticket}`))
+        await expect(page).toHaveURL((url) =>
+          url.pathname === '/exam' &&
+          url.searchParams.get('tab') === 'results' &&
+          url.searchParams.get('id') === E2E_IDS.ticket,
+        )
         await page.goto(PORTAL_HOME_BY_ROLE[role], { waitUntil: 'domcontentloaded' })
         await bellBtn.click()
         await expect(drawer).toBeVisible()

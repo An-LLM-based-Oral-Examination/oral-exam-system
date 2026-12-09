@@ -16,7 +16,6 @@ import {
   MapPin,
   Mic2,
   RefreshCw,
-  ShieldCheck,
   TrendingUp,
   UsersRound,
   type LucideIcon,
@@ -34,7 +33,6 @@ import {
   type PracticeHistoryItem,
 } from '@/services/studentOverview.service'
 import { EmptyState } from '@/components/common/EmptyState'
-import { toast } from '@/components/common/toastStore'
 import { inClassShiftService } from '@/services/inClassShift.service'
 import type { InClassShift } from '@/types/inClassShift.types'
 import { BannerFact, PageBanner, SectionHeader } from '@/design/ui'
@@ -249,7 +247,7 @@ function buildRecentActivities(
       score: item.averageScore,
       destination: inProgress
         ? `/practice/session?session=${encodeURIComponent(item.sessionId)}`
-        : `/results?type=practice&id=${encodeURIComponent(item.sessionId)}`,
+        : `/practice?scorecard=${encodeURIComponent(item.sessionId)}`,
       sortTime: new Date(iso).getTime() || 0,
     }
   })
@@ -272,7 +270,7 @@ function buildRecentActivities(
       score: item.totalScore,
       destination: inProgress
         ? `/mock-exam/session?session=${encodeURIComponent(item.sessionId)}`
-        : `/results?type=mock&id=${encodeURIComponent(item.sessionId)}`,
+        : `/mock-exam?scorecard=${encodeURIComponent(item.sessionId)}`,
       sortTime: new Date(item.startedAt).getTime() || 0,
     }
   })
@@ -542,56 +540,48 @@ export function StudentDashboardPage() {
         'Không tải được dữ liệu tổng quan. Vui lòng thử lại.',
       )
       setLoadError(message)
-      toast.error(message)
     } else if (coursesResult.status === 'rejected') {
       const message = userMessage(
         coursesResult.reason,
         'Không tải được dữ liệu tổng quan. Vui lòng thử lại.',
       )
       setLoadError(message)
-      toast.error(message)
     } else if (classesResult.status === 'rejected') {
       const message = userMessage(
         classesResult.reason,
         'Không tải được danh sách lớp học. Vui lòng thử lại.',
       )
       setLoadError(message)
-      toast.error(message)
     } else if (dashboardResult.status === 'rejected') {
       const message = userMessage(
         dashboardResult.reason,
         'Không tải được lịch thi chính thức và hạn ngạch thi thử. Vui lòng thử lại.',
       )
       setLoadError(message)
-      toast.error(message)
     } else if (historyResult.status === 'rejected') {
       const message = userMessage(
         historyResult.reason,
         'Không tải được lịch sử luyện tập. Vui lòng thử lại.',
       )
       setLoadError(message)
-      toast.error(message)
     } else if (mockHistoryResult.status === 'rejected') {
       const message = userMessage(
         mockHistoryResult.reason,
         'Không tải được lịch sử thi thử. Vui lòng thử lại.',
       )
       setLoadError(message)
-      toast.error(message)
     } else if (shiftsResult.status === 'rejected') {
       const message = userMessage(
         shiftsResult.reason,
         'Không tải được danh sách ca kiểm tra trên lớp. Vui lòng thử lại.',
       )
       setLoadError(message)
-      toast.error(message)
     } else if (semestersResult.status === 'rejected') {
       const message = userMessage(
         semestersResult.reason,
         'Không tải được thông tin học kỳ hiện tại. Vui lòng thử lại.',
       )
       setLoadError(message)
-      toast.error(message)
     }
 
     setIsLoading(false)
@@ -619,9 +609,39 @@ export function StudentDashboardPage() {
       !activity.destination.startsWith('/mock-exam/session?') &&
       !activity.destination.startsWith('/practice/session?')),
   ).slice(0, 3)
-  const upcomingShifts = (shifts ?? [])
-    .filter((shift) => !hasSubmittedShift(shift) && (shift.status === 'ACTIVE' || shift.status === 'SCHEDULED'))
-    .sort((left, right) => Number(right.status === 'ACTIVE') - Number(left.status === 'ACTIVE') || Date.parse(left.startTime) - Date.parse(right.startTime))
+  const upcomingShifts = [
+    ...(shifts ?? [])
+      .filter((shift) => !hasSubmittedShift(shift) && (shift.status === 'ACTIVE' || shift.status === 'SCHEDULED'))
+      .map((shift) => ({
+        id: `class-${shift.id}`,
+        kind: 'Kiểm tra trên lớp',
+        title: shift.title,
+        place: shift.className,
+        startTime: shift.startTime,
+        active: shift.status === 'ACTIVE',
+        destination: `/classes/${encodeURIComponent(shift.classId)}`,
+        action: 'Vào lớp',
+      })),
+    ...officialTickets
+      .filter((ticket) => {
+        const status = ticket.status.trim().toUpperCase()
+        const end = Date.parse(ticket.endTime ?? '')
+        return (status === 'SCHEDULED' || status === 'IN_PROGRESS') &&
+          (!Number.isFinite(end) || end > now.getTime())
+      })
+      .map((ticket) => ({
+        id: `official-${ticket.ticketId}`,
+        kind: 'Thi chính thức',
+        title: ticket.shiftName || ticket.courseName || ticket.courseCode,
+        place: `${formatRoomLabel(ticket.roomLab)} · Ghế #${String(ticket.seatNumber).padStart(2, '0')}`,
+        startTime: ticket.startTime,
+        active: ticket.status.trim().toUpperCase() === 'IN_PROGRESS' ||
+          Date.parse(ticket.startTime) <= now.getTime(),
+        destination: '/exam',
+        action: 'Xem lịch thi',
+      })),
+  ].sort((left, right) => Number(right.active) - Number(left.active) ||
+    (Date.parse(left.startTime) || 0) - (Date.parse(right.startTime) || 0))
   const shiftPageCount = Math.max(1, Math.ceil(upcomingShifts.length / 2))
   const currentShiftPage = Math.min(shiftPage, shiftPageCount)
   const visibleShifts = upcomingShifts.slice((currentShiftPage - 1) * 2, currentShiftPage * 2)
@@ -631,14 +651,6 @@ export function StudentDashboardPage() {
       activity.destination.startsWith('/practice/session?')),
   ).slice(0, 2)
   const storedMockSessions = resumeActivities.length > 0 ? listMockExamSessions() : []
-  const activeOfficialTickets = useMemo(
-    () =>
-      officialTickets.filter((ticket) => {
-        const normalized = ticket.status.trim().toUpperCase()
-        return normalized === 'SCHEDULED' || normalized === 'IN_PROGRESS'
-      }),
-    [officialTickets],
-  )
   const studentName = user?.fullName ?? 'Sinh viên'
 
   return (
@@ -728,109 +740,20 @@ export function StudentDashboardPage() {
         ))}
       </section>
 
-      {activeOfficialTickets.length > 0 && (
-        <section
-          aria-label="Lịch thi chính thức"
-          className={cn(ds.section, 'border-[#4988C4]')}
-        >
-          <SectionHeader
-            icon={ShieldCheck}
-            title="Phòng thi chính thức"
-            badge={`${activeOfficialTickets.length} vé`}
-            hint="Ưu tiên dùng Ứng dụng thi chính thức trên máy tính; chỉ vào chế độ thi trên trình duyệt (dự phòng) khi có hướng dẫn của Giám thị"
-          />
-          <ul className="divide-y divide-[#CBD8E6] px-4 py-2 sm:px-5">
-            {activeOfficialTickets.map((ticket) => {
-              const isInProgress = ticket.status.trim().toUpperCase() === 'IN_PROGRESS'
-              const endTimeMs = ticket.endTime ? Date.parse(ticket.endTime) : Number.NaN
-              const isShiftExpired = Number.isFinite(endTimeMs) && endTimeMs < now.getTime()
-              return (
-                <li
-                  key={ticket.ticketId}
-                  className="flex flex-col justify-between gap-3 py-3 sm:flex-row sm:items-center"
-                >
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span
-                        className={cn(
-                          'inline-flex h-6 items-center rounded-md px-2 text-xs font-bold tracking-[0.04em]',
-                          courseCodeTone(ticket.courseCode),
-                        )}
-                      >
-                        {ticket.courseCode}
-                      </span>
-                      <span
-                        className={cn(
-                          'inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-bold',
-                          isShiftExpired
-                            ? 'border-[#CBD8E6] bg-[#F1F5F9] text-[#475569]'
-                            : isInProgress
-                              ? 'border-[#b7e4cf] bg-[#e8f8f1] text-[#14765e]'
-                              : 'border-[#9EB7D2] bg-[#E7F3FB] text-[#1C4D8D]',
-                        )}
-                      >
-                        {isShiftExpired
-                          ? 'Đã hết giờ ca thi'
-                          : isInProgress
-                            ? 'Đang thi'
-                            : 'Đã xếp lịch'}
-                      </span>
-                      <strong className="truncate text-sm font-bold text-[#0F2854]">
-                        {ticket.shiftName || ticket.courseName}
-                      </strong>
-                    </div>
-                    <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-medium text-[#1E3A5F]">
-                      <span className="inline-flex items-center gap-1">
-                        <MapPin className="size-3.5 shrink-0 text-[#1C4D8D]" aria-hidden="true" />
-                        {formatRoomLabel(ticket.roomLab)} · Ghế #{String(ticket.seatNumber).padStart(2, '0')}
-                      </span>
-                      {ticket.startTime && (
-                        <span className="inline-flex items-center gap-1">
-                          <Clock3 className="size-3.5 shrink-0 text-[#1C4D8D]" aria-hidden="true" />
-                          <time dateTime={ticket.startTime}>
-                            {new Date(ticket.startTime).toLocaleString('vi-VN', {
-                              dateStyle: 'short',
-                              timeStyle: 'short',
-                            })}
-                          </time>
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                  {isShiftExpired ? (
-                    <span className="inline-flex w-fit shrink-0 items-center gap-1.5 rounded-xl border border-[#CBD8E6] bg-[#F8FAFC] px-3 py-2 text-xs font-semibold text-[#475569]">
-                      Ca thi đã kết thúc
-                    </span>
-                  ) : (
-                    <Link
-                      to="/exam"
-                      className={cn(ds.primaryButton, 'w-fit shrink-0')}
-                    >
-                      {isInProgress ? 'Tiếp tục thi (dự phòng)' : 'Vào phòng thi (dự phòng)'}
-                      <ArrowRight className="size-4" aria-hidden="true" />
-                    </Link>
-                  )}
-                </li>
-              )
-            })}
-          </ul>
-        </section>
-      )}
-
       <div className='grid gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]'>
         <section className={cn(ds.section, 'flex flex-col')}>
           <SectionHeader
             icon={CalendarDays}
-            title="Ca kiểm tra sắp tới"
-            hint="Các ca đang mở và lịch kiểm tra gần nhất"
+            title="Lịch kiểm tra và thi sắp tới"
+            hint="Ca kiểm tra trên lớp và lịch thi chính thức đã được xếp"
             className="flex flex-wrap items-center justify-between gap-2"
           />
-          <div className={cn(ds.sectionBody, 'flex flex-1 flex-col', upcomingShifts.length > 0 && 'pt-1 pb-3 sm:pt-1 sm:pb-3')}>
+          <div className={cn(ds.sectionBody, 'flex flex-1 flex-col', upcomingShifts.length > 0 && 'pt-1 pb-3 sm:pb-3')}>
             {upcomingShifts.length ? (
               <div className="flex min-h-[180px] flex-1 flex-col gap-3">
                 <ul className="grid flex-1 grid-rows-2">
                   {visibleShifts.map((shift) => (
-                    <li key={shift.id} className="grid grid-cols-[auto_minmax(0,1fr)] content-center items-center gap-x-3 gap-y-2 rounded-b-lg border-b border-[#b7cce1] bg-white px-3 py-1.5 sm:px-4 relative transition-shadow hover:z-10 hover:shadow-[0_5px_5px_-5px_rgba(15,40,84,0.35)] hover:border-[#9EB7D2] sm:grid-cols-[auto_minmax(0,1fr)_auto]">
+                    <li key={shift.id} className="grid grid-cols-[auto_minmax(0,1fr)] content-center items-center gap-x-3 gap-y-2 border-b border-[#9EB7D2] bg-white px-1.5 py-1.5 sm:px-2 relative transition-shadow hover:z-10 hover:shadow-[0_7px_7px_-7px_rgba(15,40,84,0.55)] sm:grid-cols-[auto_minmax(0,1fr)_auto]">
                       <span className="grid size-10 place-items-center rounded-lg bg-[#E7F3FB] text-[#1C4D8D]">
                         <CalendarDays className="size-5" aria-hidden="true" />
                       </span>
@@ -839,51 +762,53 @@ export function StudentDashboardPage() {
                         <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1">
                           <span className={cn(
                             'inline-flex items-center gap-1 shrink-0 rounded-full border px-2.5 py-0.5 text-xs font-bold',
-                            shift.status === 'ACTIVE'
+                            shift.active
                               ? 'border-[#b7e4cf] bg-[#e8f8f1] text-[#14765e]'
                               : 'border-[#f3e0bf] bg-[#fff6e8] text-[#9a530d]',
                           )}>
                             <TimerReset className="size-3 shrink-0" aria-hidden="true" />
-                            {shift.status === 'ACTIVE' ? 'Đang mở' : 'Sắp mở'}
+                            {shift.active ? 'Đang diễn ra' : 'Sắp diễn ra'}
                           </span>
-                          <span className="inline-flex items-center gap-1 text-sm font-medium text-[#1E3A5F]"><UsersRound className="size-3.5 shrink-0" aria-hidden="true" />{shift.className}</span>
+                          <span className={ds.mutedChip}>{shift.kind}</span>
+                          {shift.place && <span className="inline-flex items-center gap-1 text-sm font-medium text-[#1E3A5F]">
+                            {shift.kind === 'Thi chính thức' ? <MapPin className="size-3.5 shrink-0" aria-hidden="true" /> : <UsersRound className="size-3.5 shrink-0" aria-hidden="true" />}
+                            {shift.place}
+                          </span>}
                           <span className="inline-flex items-center gap-1 text-sm font-medium text-[#1E3A5F]">
                             <Clock3 className="size-3.5 shrink-0" aria-hidden="true" />
                             <time dateTime={shift.startTime}>{new Date(shift.startTime).toLocaleString('vi-VN', { dateStyle: 'short', timeStyle: 'short' })}</time>
                           </span>
                         </div>
                       </div>
-                      {shift.status === 'ACTIVE' && (
-                        <Link
-                          to={`/classes/${encodeURIComponent(shift.classId)}?shift=${encodeURIComponent(shift.id)}`}
-                          className={cn(ds.outlineButton, 'h-8 min-h-8 col-start-2 w-fit px-2.5 text-xs sm:col-start-3')}
-                        >
-                          {shift.myJoinedAt ? 'Tiếp tục' : 'Vào ca'}
-                          <ArrowRight className="size-3.5" aria-hidden="true" />
-                        </Link>
-                      )}
+                      <Link
+                        to={shift.destination}
+                        className={cn(ds.outlineButton, 'h-8 min-h-8 col-start-2 w-fit px-2.5 text-xs sm:col-start-3')}
+                      >
+                        {shift.action}
+                        <ArrowRight className="size-3.5" aria-hidden="true" />
+                      </Link>
                     </li>
                   ))}
                 </ul>
                 <CompactPagination
-                  label="Phân trang ca kiểm tra"
+                  label="Phân trang lịch kiểm tra và thi"
                   page={currentShiftPage}
                   pageCount={shiftPageCount}
                   onPageChange={setShiftPage}
                 />
               </div>
             ) : isLoading ? (
-              <p role="status" className="text-sm text-[#1E3A5F]">Đang tải ca kiểm tra…</p>
+              <p role="status" className="text-sm text-[#1E3A5F]">Đang tải lịch kiểm tra và thi…</p>
             ) : (
-              <EmptyState compact className="min-h-[202px] w-full flex-1 justify-center" icon={CalendarDays} title={shifts ? 'Chưa có ca kiểm tra sắp tới' : 'Không tải được ca kiểm tra'}
-                description={shifts ? 'Xem danh sách ca kiểm tra để tra cứu các ca đã diễn ra.' : 'Tải lại trang để thử lấy lịch ca kiểm tra.'}
+              <EmptyState compact className="min-h-[202px] w-full flex-1 justify-center" icon={CalendarDays} title={shifts ? 'Chưa có lịch kiểm tra hoặc thi sắp tới' : 'Không tải được lịch kiểm tra'}
+                description={shifts ? 'Lịch kiểm tra và thi chính thức sẽ hiển thị khi bạn được xếp ca.' : 'Tải lại trang để thử lấy lịch ca kiểm tra.'}
               />
             )}
           </div>
         </section>
         <section className={cn(ds.section, 'flex flex-col')}>
           <SectionHeader icon={Mic2} title="Tiếp tục học" hint="Mở lại phiên đang dở" className="flex flex-wrap items-center justify-between gap-2" />
-          <div className={cn(ds.sectionBody, 'flex flex-1 flex-col', resumeActivities.length > 0 && 'pt-1 pb-3 sm:pt-1 sm:pb-3')}>
+          <div className={cn(ds.sectionBody, 'flex flex-1 flex-col', resumeActivities.length > 0 && 'pt-1 pb-3 sm:pb-3')}>
             {resumeActivities.length > 0 ? (
               <div className="flex flex-1 flex-col">
                 <div className="grid min-h-[180px] flex-1 grid-rows-2">
@@ -894,19 +819,22 @@ export function StudentDashboardPage() {
                     : null
 
                   return (
-                    <div key={resumeActivity.id} className="grid grid-cols-[auto_minmax(0,1fr)] content-center items-center gap-x-2 gap-y-2 rounded-b-lg border-b border-[#b7cce1] bg-white px-2 py-1.5 sm:px-4 relative transition-shadow hover:z-10 hover:shadow-[0_5px_5px_-5px_rgba(15,40,84,0.35)] hover:border-[#9EB7D2] sm:grid-cols-[auto_minmax(0,1fr)_auto]">
-                      <span className="grid size-9 place-items-center rounded-lg bg-[#E7F3FB] text-[#1C4D8D]">
-                        <TimerReset className="size-4" aria-hidden="true" />
+                    <div key={resumeActivity.id} className="relative grid grid-cols-[auto_minmax(0,1fr)] content-center items-center gap-x-3 gap-y-2 border-b border-[#9EB7D2] bg-white px-1.5 py-1.5 transition-shadow hover:z-10 hover:shadow-[0_7px_7px_-7px_rgba(15,40,84,0.55)] sm:grid-cols-[auto_minmax(0,1fr)_auto] sm:px-2">
+                      <span className="grid size-10 place-items-center rounded-lg bg-[#E7F3FB] text-[#1C4D8D]">
+                        <TimerReset className="size-5" aria-hidden="true" />
                       </span>
                       <div className="min-w-0">
-                        <p title={resumeActivity.title} className="truncate text-sm font-bold leading-snug text-[#0F2854]">{resumeActivity.title}</p>
-                        <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                          <span className={cn('inline-flex rounded-full px-2.5 py-0.5 text-[11px] font-bold', getActivityBadgeClass(resumeActivity.type))}>
+                        <p title={resumeActivity.title} className="truncate text-base font-bold leading-snug text-[#0F2854]">{resumeActivity.title}</p>
+                        <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1">
+                          <span className={cn('inline-flex items-center rounded-full border border-current/25 px-2.5 py-1 text-xs font-bold', getActivityBadgeClass(resumeActivity.type))}>
                             {resumeActivity.typeLabel}
                           </span>
+                          <span className="text-sm font-medium tabular-nums text-[#1E3A5F]">
+                            {resumeActivity.progressLabel}
+                          </span>
                           {resumeRemainingSeconds !== null && (
-                            <span className="inline-flex items-center gap-1 rounded-full border border-[#f0d09d] bg-[#fff7e8] px-2.5 py-0.5 text-[11px] font-bold tabular-nums text-[#855209]">
-                              <Clock3 className="size-3 shrink-0" aria-hidden="true" />
+                            <span className="inline-flex items-center gap-1 rounded-full border border-[#f0d09d] bg-[#fff7e8] px-2.5 py-0.5 text-xs font-bold tabular-nums text-[#855209]">
+                              <Clock3 className="size-3.5 shrink-0" aria-hidden="true" />
                               Còn {formatRemainingTime(resumeRemainingSeconds)}
                             </span>
                           )}
@@ -919,7 +847,7 @@ export function StudentDashboardPage() {
                   )
                 })}
                 </div>
-                <div className="mt-2 flex h-8 shrink-0 items-center justify-end">
+                <div className="mt-3 flex h-8 shrink-0 items-center justify-end">
                   <Link
                     to={resumeActivities.some((a) => a.type === 'mock') ? '/mock-exam' : '/practice'}
                     className="inline-flex items-center gap-1 rounded-md px-1 py-0.5 text-xs font-bold text-[#1C4D8D] hover:bg-[#E7F3FB] hover:underline focus-visible:outline-2 focus-visible:outline-[#1C4D8D]"
@@ -994,7 +922,7 @@ export function StudentDashboardPage() {
 
         </div>
 
-        <div className={displayedActivities.length ? "divide-y divide-[#CBD8E6] px-4 sm:px-6" : ds.sectionBody}>
+        <div className={displayedActivities.length ? "px-4 pt-1 pb-5 sm:px-5" : ds.sectionBody}>
           {!isLoading && displayedActivities.length === 0 && (
             <EmptyState
               compact
@@ -1008,7 +936,7 @@ export function StudentDashboardPage() {
           {displayedActivities.map((activity) => (
             <article
               key={activity.id}
-              className="group grid grid-cols-2 gap-y-3 gap-x-4 py-3.5 transition md:grid-cols-[minmax(0,1fr)_110px_145px_auto] md:items-center lg:grid-cols-[fit-content(560px)_110px_minmax(145px,1fr)_auto]"
+              className="group relative grid grid-cols-2 gap-y-3 gap-x-4 border-b border-[#9EB7D2] py-3.5 transition-shadow hover:z-10 hover:shadow-[0_7px_7px_-7px_rgba(15,40,84,0.55)] md:grid-cols-[minmax(0,1fr)_110px_145px_auto] md:items-center lg:grid-cols-[fit-content(560px)_110px_minmax(145px,1fr)_auto]"
             >
               <div className="col-span-2 flex min-w-0 items-center gap-3.5 md:col-span-1">
                 <span
@@ -1083,15 +1011,6 @@ export function StudentDashboardPage() {
           ))}
         </div>
 
-        <div className="flex flex-wrap items-center justify-end gap-3 border-t border-[#9EB7D2] bg-[#F4FBFD] px-4 py-3 text-xs text-[#1E3A5F] sm:px-6">
-          <Link
-            to="/results"
-            className="inline-flex items-center gap-1 font-bold text-[#1C4D8D] hover:underline"
-          >
-            Xem lịch sử
-            <ArrowRight className="size-3.5" />
-          </Link>
-        </div>
       </section>
 
 

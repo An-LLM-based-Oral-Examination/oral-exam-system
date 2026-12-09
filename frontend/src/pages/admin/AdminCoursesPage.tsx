@@ -14,7 +14,6 @@ import { fieldInvalidClass } from '@/components/common/formFieldClasses'
 import { LoadingState } from '@/components/common/LoadingState'
 import { SearchField } from '@/components/common/SearchField'
 import { SubmitDialogFooter } from '@/components/common/SubmitDialogFooter'
-import { toast } from '@/components/common/toastStore'
 import { FormDialog } from '@/design/overlays'
 import { ds } from '@/design/system'
 import { useSearchInput } from '@/hooks/useSearchInput'
@@ -366,12 +365,10 @@ export function AdminCoursesPage() {
       if (editingProgram) {
         await adminService.updateAcademicProgram(editingProgram.id, payload)
         const msg = `Đã cập nhật chương trình đào tạo [${payload.code}] thành công.`
-        toast.success(msg)
         setStatusMessage(msg)
       } else {
         await adminService.createAcademicProgram(payload)
         const msg = `Đã tạo chương trình đào tạo [${payload.code}] thành công.`
-        toast.success(msg)
         setStatusMessage(msg)
       }
       setShowProgramModal(false)
@@ -386,7 +383,6 @@ export function AdminCoursesPage() {
         }),
       )
       setProgramDialogProblem(parsed)
-      toast.error(parsed.detail)
     } finally {
       mutationPendingRef.current = false
       setIsSavingProgram(false)
@@ -496,12 +492,10 @@ export function AdminCoursesPage() {
       if (editingCourse) {
         await adminService.updateCourse(editingCourse.id, payload)
         const msg = `Đã cập nhật môn học [${payload.code}] thành công.`
-        toast.success(msg)
         setStatusMessage(msg)
       } else {
         await adminService.createCourse(payload)
         const msg = `Đã tạo môn học [${payload.code}] thành công.`
-        toast.success(msg)
         setStatusMessage(msg)
       }
       setShowCourseModal(false)
@@ -520,7 +514,6 @@ export function AdminCoursesPage() {
         }),
       )
       setCourseDialogProblem(parsed)
-      toast.error(parsed.detail)
     } finally {
       mutationPendingRef.current = false
       setIsSavingCourse(false)
@@ -549,14 +542,12 @@ export function AdminCoursesPage() {
     try {
       await adminService.assignDepartmentHead(assignHeadCourse.id, selectedHeadUserId)
       const msg = `Đã gán Trưởng bộ môn cho môn [${assignHeadCourse.code}] thành công.`
-      toast.success(msg)
       setStatusMessage(msg)
       setAssignHeadCourse(null)
       await loadData()
     } catch (err: unknown) {
       const parsed = extractProblemDetails(err, 'Gán Trưởng bộ môn thất bại.')
       setAssignHeadProblem(parsed)
-      toast.error(parsed.detail)
     } finally {
       mutationPendingRef.current = false
       setIsAssigningHead(false)
@@ -585,14 +576,12 @@ export function AdminCoursesPage() {
     try {
       await adminService.assignProgramDepartmentHead(assignProgram.id, selectedProgramHeadId)
       const msg = `Đã gán Trưởng bộ môn cho chương trình [${assignProgram.code}] thành công.`
-      toast.success(msg)
       setStatusMessage(msg)
       setAssignProgram(null)
       await loadData()
     } catch (err: unknown) {
       const parsed = extractProblemDetails(err, 'Gán Trưởng bộ môn cho chương trình thất bại.')
       setAssignProgramProblem(parsed)
-      toast.error(parsed.detail)
     } finally {
       mutationPendingRef.current = false
       setIsAssigningProgram(false)

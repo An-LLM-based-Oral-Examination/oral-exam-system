@@ -16,6 +16,7 @@ import {
   LoaderCircle,
   LockKeyhole,
   MessageSquareMore,
+  Play,
   RefreshCw,
   ShieldAlert,
   Sparkles,
@@ -24,7 +25,15 @@ import {
   UserX,
   Download,
 } from 'lucide-react'
-import { WaveformPlayer } from '@/components/audio/WaveformPlayer'
+import { WaveformPlayer, type WaveformSeekRequest } from '@/components/audio/WaveformPlayer'
+import { HighlightedTranscript } from '@/components/audio/HighlightedTranscript'
+import {
+  buildRubricMarkerLookup,
+  formatTimelineTime,
+  normalizeCriterionId,
+  resolveTranscriptHighlightTone,
+  scrollElementIntoViewNearest,
+} from '@/lib/evidenceTimeline'
 import { FieldError } from '@/components/common/formField'
 import { fieldInvalidClass } from '@/components/common/formFieldClasses'
 import { StatusToast } from '@/components/common/toast'
@@ -339,7 +348,7 @@ function StatusBadge({
           className: 'bg-[#f0f3f7] text-[#1E3A5F]',
         })
   return (
-    <span className={cn('rounded-full px-2 py-1 text-xs font-bold', meta.className)}>
+    <span className={cn('rounded-full border border-current/25 px-2 py-1 text-xs font-bold', meta.className)}>
       {meta.label}
     </span>
   )
@@ -373,6 +382,18 @@ export function AuditEvidencePage() {
   const [confirmMarkAbsentOpen, setConfirmMarkAbsentOpen] = useState(false)
   const [isMarkingAbsent, setIsMarkingAbsent] = useState(false)
   const [photoTarget, setPhotoTarget] = useState<TicketCheckInPhotoTarget | null>(null)
+  const [timelineSelection, setTimelineSelection] = useState<{
+    scopeKey: string
+    markerIndex: number | null
+    nonce?: number
+  }>({ scopeKey: '', markerIndex: null })
+  const [waveformSeekState, setWaveformSeekState] = useState<
+    (WaveformSeekRequest & { scopeKey: string }) | null
+  >(null)
+  const waveformContainerRef = useRef<HTMLDivElement>(null)
+  const rubricTableRef = useRef<HTMLDivElement>(null)
+  const pendingScrollTargetRef = useRef<'waveform' | 'criterion' | null>(null)
+  const seekNonceRef = useRef(0)
   const overridePendingRef = useRef(false)
   const lockPendingRef = useRef(false)
   const finalizePendingRef = useRef(false)
@@ -735,6 +756,60 @@ export function AuditEvidencePage() {
   const activeCriterionDetails = activeSub
     ? (activeSub.criterionDetails ?? [])
     : (activeCandidate?.criterionDetails ?? [])
+  const activeTimelineMarkers = activeSub
+    ? (activeSub.timelineMarkers ?? [])
+    : (activeCandidate?.timelineMarkers ?? [])
+  const activeTimelineScopeKey = `${activeCandidate?.ticketId ?? ''}:${activeSubmissionId ?? ''}:${activeSub?.questionItemId ?? ''}`
+  const selectedMarkerIndex =
+    timelineSelection.scopeKey === activeTimelineScopeKey ? timelineSelection.markerIndex : null
+  const selectedTimelineMarker =
+    selectedMarkerIndex !== null ? (activeTimelineMarkers[selectedMarkerIndex] ?? null) : null
+  const activeWaveformSeekRequest: WaveformSeekRequest | null =
+    waveformSeekState?.scopeKey === activeTimelineScopeKey
+      ? {
+          timeSec: waveformSeekState.timeSec,
+          nonce: waveformSeekState.nonce,
+          autoPlay: waveformSeekState.autoPlay,
+        }
+      : null
+  const activeTranscriptHighlightTone = resolveTranscriptHighlightTone(selectedTimelineMarker)
+  const rubricMarkerIndexByCriterion = buildRubricMarkerLookup(activeTimelineMarkers)
+
+  const jumpToTimelineMarker = (markerIndex: number) => {
+    const marker = activeTimelineMarkers[markerIndex]
+    if (!marker) return
+    pendingScrollTargetRef.current = 'waveform'
+    setTimelineSelection((prev) => ({
+      scopeKey: activeTimelineScopeKey,
+      markerIndex,
+      nonce: (prev.nonce ?? 0) + 1,
+    }))
+    setWaveformSeekState({
+      scopeKey: activeTimelineScopeKey,
+      timeSec: marker.startSec,
+      nonce: ++seekNonceRef.current,
+      autoPlay: true,
+    })
+  }
+
+  useEffect(() => {
+    const target = pendingScrollTargetRef.current
+    if (!target) return
+    pendingScrollTargetRef.current = null
+    if (target === 'waveform') {
+      scrollElementIntoViewNearest(waveformContainerRef.current)
+      return
+    }
+    if (target === 'criterion') {
+      const activeRow = rubricTableRef.current?.querySelector('tr[data-active-criterion="true"]')
+      scrollElementIntoViewNearest(activeRow)
+    }
+  }, [activeTimelineScopeKey, selectedMarkerIndex, timelineSelection.nonce, waveformSeekState?.nonce])
+
+  const handleWaveformSeekHandled = (handledNonce: number) => {
+    setWaveformSeekState((prev) => (prev?.nonce === handledNonce ? null : prev))
+  }
+
   const activeFollowUps = activeCandidate
     ? filterFollowUpsForSubmission(
         activeCandidate.followUpItems ?? [],
@@ -1342,6 +1417,8 @@ export function AuditEvidencePage() {
                           onClick={() => {
                             setSelectedTicketId(itemKey)
                             setSelectedSubmissionId(candidate.mainSubmissions?.[0]?.submissionId ?? '')
+                            setWaveformSeekState(null)
+                            setTimelineSelection({ scopeKey: '', markerIndex: null })
                           }}
                           className={cn(
                             'w-full rounded-xl border p-3 text-left transition focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#1C4D8D]',
@@ -1563,7 +1640,11 @@ export function AuditEvidencePage() {
                                   type="button"
                                   role="tab"
                                   aria-selected={isSelected}
-                                  onClick={() => setSelectedSubmissionId(sub.submissionId)}
+                                  onClick={() => {
+                                    setSelectedSubmissionId(sub.submissionId)
+                                    setWaveformSeekState(null)
+                                    setTimelineSelection({ scopeKey: '', markerIndex: null })
+                                  }}
                                   className={cn(
                                     'inline-flex items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-bold transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D]',
                                     isSelected
@@ -1809,15 +1890,35 @@ export function AuditEvidencePage() {
                     )}
 
                     {!activeIsTextWriting && (
-                      <WaveformPlayer
-                        key={`waveform-${activeCandidate.ticketId}:${activeSubmissionId ?? ''}:${activeSub?.questionItemId ?? ''}`}
-                        audioUrl={activeAudioUrl}
-                        hashSha256={activeAudioHash}
-                        studentCode={activeCandidate.studentCode}
-                        seatNumber={activeCandidate.seatNumber}
-                        ticketId={activeCandidate.ticketId}
-                        submissionId={activeSubmissionId}
-                      />
+                      <div ref={waveformContainerRef}>
+                        <WaveformPlayer
+                          key={`waveform-${activeCandidate.ticketId}:${activeSubmissionId ?? ''}:${activeSub?.questionItemId ?? ''}`}
+                          audioUrl={activeAudioUrl}
+                          hashSha256={activeAudioHash}
+                          studentCode={activeCandidate.studentCode}
+                          seatNumber={activeCandidate.seatNumber}
+                          ticketId={activeCandidate.ticketId}
+                          submissionId={activeSubmissionId}
+                          timelineMarkers={activeTimelineMarkers}
+                          selectedMarkerIndex={selectedMarkerIndex}
+                          seekRequest={activeWaveformSeekRequest}
+                          enableKeyboardShortcuts={
+                            !confirmLockOpen &&
+                            !confirmFinalizeOpen &&
+                            !confirmMarkAbsentOpen &&
+                            !photoTarget
+                          }
+                          onMarkerSelect={(_, idx) => {
+                            pendingScrollTargetRef.current = 'criterion'
+                            setTimelineSelection((prev) => ({
+                              scopeKey: activeTimelineScopeKey,
+                              markerIndex: idx,
+                              nonce: (prev.nonce ?? 0) + 1,
+                            }))
+                          }}
+                          onSeekHandled={handleWaveformSeekHandled}
+                        />
+                      </div>
                     )}
 
                     <div className="grid gap-4 xl:grid-cols-2">
@@ -1850,10 +1951,18 @@ export function AuditEvidencePage() {
                             </h3>
                           </div>
                           <div className="mt-3 max-h-72 overflow-y-auto rounded-xl border border-[#9EB7D2] bg-white p-3">
-                            <p className="text-xs leading-[1.7] whitespace-pre-wrap text-[#1E3A5F]">
-                              {activeTranscript ||
-                                'Chưa có nội dung chuyển từ giọng nói để giảng viên đối chiếu.'}
-                            </p>
+                            <HighlightedTranscript
+                              transcript={activeTranscript}
+                              emptyMessage="Chưa có nội dung chuyển từ giọng nói để giảng viên đối chiếu."
+                              highlightQuote={selectedTimelineMarker?.quote ?? null}
+                              highlightLabel={selectedTimelineMarker?.label ?? null}
+                              highlightTone={activeTranscriptHighlightTone}
+                              onHighlightClick={
+                                selectedMarkerIndex !== null
+                                  ? () => jumpToTimelineMarker(selectedMarkerIndex)
+                                  : undefined
+                              }
+                            />
                           </div>
                         </section>
                       )}
@@ -1871,7 +1980,10 @@ export function AuditEvidencePage() {
                           </p>
                         </div>
                         {activeCriterionDetails.length > 0 && (
-                          <div className="mt-3 overflow-x-auto rounded-xl border border-[#CBD8E6]">
+                          <div
+                            ref={rubricTableRef}
+                            className="mt-3 overflow-x-auto rounded-xl border border-[#CBD8E6]"
+                          >
                             <table className="w-full text-left text-xs">
                               <thead className="bg-[#F4FBFD] text-[#1E3A5F]">
                                 <tr>
@@ -1881,28 +1993,72 @@ export function AuditEvidencePage() {
                                 </tr>
                               </thead>
                               <tbody className="divide-y divide-[#E2ECF5]">
-                                {activeCriterionDetails.map((criterion) => (
-                                  <tr key={criterion.criterionId} className="bg-white">
-                                    <td className="px-3 py-2 text-[#0F2854]">
-                                      <span className="font-semibold">{criterion.criterionName}</span>
-                                      {criterion.comment && (
-                                        <p className="mt-0.5 text-[11px] text-[#1E3A5F]">
-                                          {criterion.comment}
-                                        </p>
+                                {activeCriterionDetails.map((criterion) => {
+                                  const matchedIdx =
+                                    rubricMarkerIndexByCriterion.byId.get(
+                                      normalizeCriterionId(criterion.criterionId),
+                                    ) ??
+                                    rubricMarkerIndexByCriterion.byName.get(
+                                      criterion.criterionName.trim().toLowerCase(),
+                                    )
+                                  const matchedMarker =
+                                    matchedIdx !== undefined
+                                      ? activeTimelineMarkers[matchedIdx]
+                                      : undefined
+                                  const isSelectedCriterion =
+                                    matchedIdx !== undefined && selectedMarkerIndex === matchedIdx
+                                  return (
+                                    <tr
+                                      key={criterion.criterionId}
+                                      data-active-criterion={isSelectedCriterion ? 'true' : undefined}
+                                      className={cn(
+                                        'transition-colors motion-reduce:transition-none',
+                                        isSelectedCriterion ? 'bg-[#eefaf5]' : 'bg-white',
                                       )}
-                                    </td>
-                                    <td className="px-2 py-2 text-right font-mono font-bold text-[#1C4D8D] tabular-nums">
-                                      {criterion.auditedScore !== null
-                                        ? criterion.auditedScore.toFixed(2)
-                                        : criterion.aiScore !== null
-                                          ? criterion.aiScore.toFixed(2)
-                                          : '—'}
-                                    </td>
-                                    <td className="px-2 py-2 text-right font-mono text-[#1E3A5F] tabular-nums">
-                                      {criterion.maxScore.toFixed(2)}
-                                    </td>
-                                  </tr>
-                                ))}
+                                    >
+                                      <td className="px-3 py-2 text-[#0F2854]">
+                                        <div className="flex flex-wrap items-center justify-between gap-2">
+                                          <span className="font-semibold">
+                                            {criterion.criterionName}
+                                          </span>
+                                          {matchedMarker && matchedIdx !== undefined && !activeIsTextWriting ? (
+                                            <button
+                                              type="button"
+                                              onClick={() => jumpToTimelineMarker(matchedIdx)}
+                                              aria-pressed={isSelectedCriterion}
+                                              className={cn(
+                                                'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-bold transition focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#14765e] motion-reduce:transition-none',
+                                                isSelectedCriterion
+                                                  ? 'border-[#14765e] bg-[#14765e] text-white'
+                                                  : 'border-[#a9dfc7] bg-[#eefaf5] text-[#11644e] hover:border-[#14765e]',
+                                              )}
+                                            >
+                                              <Play className="size-2.5 fill-current" aria-hidden="true" />
+                                              <span className="font-mono tabular-nums">
+                                                {formatTimelineTime(matchedMarker.startSec)}
+                                              </span>
+                                            </button>
+                                          ) : null}
+                                        </div>
+                                        {criterion.comment && (
+                                          <p className="mt-0.5 text-[11px] text-[#1E3A5F]">
+                                            {criterion.comment}
+                                          </p>
+                                        )}
+                                      </td>
+                                      <td className="px-2 py-2 text-right font-mono font-bold text-[#1C4D8D] tabular-nums">
+                                        {criterion.auditedScore !== null
+                                          ? criterion.auditedScore.toFixed(2)
+                                          : criterion.aiScore !== null
+                                            ? criterion.aiScore.toFixed(2)
+                                            : '—'}
+                                      </td>
+                                      <td className="px-2 py-2 text-right font-mono text-[#1E3A5F] tabular-nums">
+                                        {criterion.maxScore.toFixed(2)}
+                                      </td>
+                                    </tr>
+                                  )
+                                })}
                               </tbody>
                             </table>
                           </div>
@@ -1966,6 +2122,7 @@ export function AuditEvidencePage() {
                                     seatNumber={activeCandidate.seatNumber}
                                     ticketId={activeCandidate.ticketId}
                                     submissionId={fu.submissionId}
+                                    timelineMarkers={fu.timelineMarkers}
                                   />
                                 )}
                               </article>
