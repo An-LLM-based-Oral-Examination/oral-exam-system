@@ -1019,17 +1019,37 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
             aria-label="Thanh tác vụ đợt thi"
             className="mt-4 flex gap-2.5 overflow-x-auto border-t border-[#4988C4]/16 pt-3.5 pb-1 [scrollbar-width:thin] lg:grid lg:grid-cols-5 lg:overflow-visible lg:pb-0"
           >
-            {detailSteps.map((stepItem) => {
+            {detailSteps.map((stepItem, stepIndex) => {
               const isSelected = activeStep === stepItem.id
               return (
                 <button
                   key={stepItem.id}
                   type="button"
                   role="tab"
+                  tabIndex={isSelected ? 0 : -1}
                   aria-selected={isSelected}
                   onClick={() => setActiveStep(stepItem.id)}
+                  onKeyDown={(event) => {
+                    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
+                    event.preventDefault()
+                    const nextIdx =
+                      event.key === 'Home'
+                        ? 0
+                        : event.key === 'End'
+                          ? detailSteps.length - 1
+                          : event.key === 'ArrowRight'
+                            ? (stepIndex + 1) % detailSteps.length
+                            : (stepIndex - 1 + detailSteps.length) % detailSteps.length
+                    const targetStep = detailSteps[nextIdx]
+                    if (targetStep) {
+                      setActiveStep(targetStep.id)
+                      const tablist = event.currentTarget.closest('[role="tablist"]')
+                      const tabs = tablist?.querySelectorAll<HTMLButtonElement>('[role="tab"]')
+                      tabs?.[nextIdx]?.focus()
+                    }
+                  }}
                   className={cn(
-                    'flex min-w-[168px] shrink-0 flex-col justify-between gap-1.5 rounded-xl border px-3.5 py-2.5 text-left text-xs font-semibold transition duration-180 lg:min-w-0 lg:shrink',
+                    'flex min-w-[168px] shrink-0 flex-col justify-between gap-1.5 rounded-xl border px-3.5 py-2.5 text-left text-xs font-semibold transition duration-180 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] lg:min-w-0 lg:shrink',
                     isSelected
                       ? 'border-[#1C4D8D] bg-[linear-gradient(180deg,#F2F8FF_0%,#E6F2FC_100%)] text-[#0F2854] ring-3 ring-[#1C4D8D]/12 shadow-[0_6px_16px_-6px_rgba(28,77,141,0.20)]'
                       : stepItem.done

@@ -366,6 +366,11 @@ export function ExaminationOfficerGradePublicationPage() {
     if (shiftStatusBlockReason) {
       reasons.push(shiftStatusBlockReason)
     }
+    if (unmarkedScheduledCount > 0) {
+      reasons.push(
+        `Còn ${unmarkedScheduledCount} thí sinh vắng mặt chưa được chốt vắng thi (0đ).`,
+      )
+    }
     if (pendingAiGradingCount > 0) {
       reasons.push(`Còn ${pendingAiGradingCount} bài thi chưa hoàn tất chấm AI.`)
     }
@@ -389,6 +394,7 @@ export function ExaminationOfficerGradePublicationPage() {
     lockedCount,
     pendingAiGradingCount,
     shiftStatusBlockReason,
+    unmarkedScheduledCount,
     unlockedCount,
     unresolvedSuspiciousCount,
   ])
@@ -759,6 +765,16 @@ export function ExaminationOfficerGradePublicationPage() {
               </tr>
             </thead>
             <tbody className={eoUi.tableBody}>
+              {loading && evidence.length === 0 ? (
+                <tr>
+                  <td
+                    colSpan={showRowActionColumn ? 8 : 7}
+                    className="px-5 py-8 text-center text-sm font-medium text-[#526D8F]"
+                  >
+                    Đang tải danh sách bài chấm hậu kiểm…
+                  </td>
+                </tr>
+              ) : null}
               {evidence.map((item) => {
                 const isSuspended = isSuspendedOverrideReason(item.overrideReason)
                 const isAbsent = isAbsentOverrideReason(item.overrideReason)
@@ -889,7 +905,7 @@ export function ExaminationOfficerGradePublicationPage() {
             </tbody>
           </table>
         </div>
-        {!loading && evidence.length === 0 ? (
+        {!loading && !error && evidence.length === 0 ? (
           <div className="p-5">
             <EmptyState
               compact

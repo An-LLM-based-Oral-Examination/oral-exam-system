@@ -337,6 +337,11 @@ function AppealManagementPageContent({
   const [evidenceDrawerOpen, setEvidenceDrawerOpen] = useState(false)
   const loadEpochRef = useRef(0)
   const lastHandledRouteAppealIdRef = useRef<string | undefined>(undefined)
+  const routeAppealIdRef = useRef<string | undefined>(routeAppealId)
+  const prevRouteAppealIdRef = useRef<string | undefined>(routeAppealId)
+  useEffect(() => {
+    routeAppealIdRef.current = routeAppealId
+  }, [routeAppealId])
 
   const canAssignAppeal = canManageAppeals && selected?.status === 'SUBMITTED_TO_EXAM_OFFICE'
   const canDecideAppeal = canManageAppeals && selected?.status === 'REGRADED_BY_LECTURER'
@@ -350,6 +355,11 @@ function AppealManagementPageContent({
     setNotesError('')
     setLecturerIdError('')
   }, [])
+
+  const onNavigateToAppealRef = useRef(onNavigateToAppeal)
+  useEffect(() => {
+    onNavigateToAppealRef.current = onNavigateToAppeal
+  }, [onNavigateToAppeal])
 
   const applySelectedAppeal = useCallback(
     (appeal: Appeal | null, syncUrl: boolean) => {
@@ -372,10 +382,10 @@ function AppealManagementPageContent({
       resetFieldErrors()
       if (appeal && syncUrl) {
         lastHandledRouteAppealIdRef.current = appeal.id
-        onNavigateToAppeal?.(appeal.id)
+        onNavigateToAppealRef.current?.(appeal.id)
       }
     },
-    [canManageAppeals, onNavigateToAppeal, resetFieldErrors],
+    [canManageAppeals, resetFieldErrors],
   )
 
   const validateReviewFields = (scoreRequired: boolean) => {
@@ -415,21 +425,22 @@ function AppealManagementPageContent({
       if (epoch !== loadEpochRef.current) return
       const list = Array.isArray(result) ? result : []
 
+      const activeRouteAppealId = routeAppealIdRef.current
       const isNewRouteAppeal = Boolean(
-        routeAppealId && routeAppealId !== lastHandledRouteAppealIdRef.current,
+        activeRouteAppealId && activeRouteAppealId !== lastHandledRouteAppealIdRef.current,
       )
       let matchedRouteAppeal: Appeal | null = null
-      if (isNewRouteAppeal && routeAppealId) {
-        lastHandledRouteAppealIdRef.current = routeAppealId
-        matchedRouteAppeal = list.find((item) => item.id === routeAppealId) ?? null
+      if (isNewRouteAppeal && activeRouteAppealId) {
+        matchedRouteAppeal = list.find((item) => item.id === activeRouteAppealId) ?? null
         if (!matchedRouteAppeal && typeof appealsService.getById === 'function') {
           try {
-            matchedRouteAppeal = await appealsService.getById(routeAppealId)
+            matchedRouteAppeal = await appealsService.getById(activeRouteAppealId)
           } catch {
             matchedRouteAppeal = null
           }
           if (epoch !== loadEpochRef.current) return
         }
+        lastHandledRouteAppealIdRef.current = activeRouteAppealId
       }
 
       const mergedList =
@@ -532,7 +543,7 @@ function AppealManagementPageContent({
         setLoading(false)
       }
     }
-  }, [applySelectedAppeal, canManageAppeals, canView, currentUserId, isInstructor, routeAppealId])
+  }, [applySelectedAppeal, canManageAppeals, canView, currentUserId, isInstructor])
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -546,7 +557,21 @@ function AppealManagementPageContent({
   }, [loadAppeals, loadProposalSilently])
 
   useEffect(() => {
-    if (!selected || !canView || typeof appealsService.getEvidence !== 'function') {
+    if (prevRouteAppealIdRef.current === routeAppealId) return
+    prevRouteAppealIdRef.current = routeAppealId
+    if (!routeAppealId || routeAppealId === lastHandledRouteAppealIdRef.current) return
+    const timer = window.setTimeout(() => {
+      void loadAppeals()
+    }, 0)
+    return () => {
+      window.clearTimeout(timer)
+    }
+  }, [loadAppeals, routeAppealId])
+
+  const selectedAppealId = selected?.id ?? null
+
+  useEffect(() => {
+    if (!selectedAppealId || !canView || typeof appealsService.getEvidence !== 'function') {
       const resetTimer = window.setTimeout(() => {
         setEvidence(null)
         setEvidenceError('')
@@ -561,7 +586,7 @@ function AppealManagementPageContent({
       setEvidenceLoading(true)
       setEvidenceError('')
       void appealsService
-        .getEvidence(selected.id)
+        .getEvidence(selectedAppealId)
         .then((item) => {
           if (!cancelled) setEvidence(item)
         })
@@ -580,7 +605,7 @@ function AppealManagementPageContent({
       cancelled = true
       window.clearTimeout(timer)
     }
-  }, [canView, selected])
+  }, [canView, selectedAppealId])
 
   const lecturerPool = useMemo<LecturerAllocationSummary[]>(
     () => buildLecturerPoolFromProposal(proposal),
@@ -2192,15 +2217,19 @@ function RoutedAppealManagementPage() {
   const navigate = useNavigate()
   const location = useLocation()
 
+  const basePath = location.pathname.startsWith('/examination-officer/appeals')
+    ? '/examination-officer/appeals'
+    : location.pathname.startsWith('/lecturer/appeals')
+      ? '/lecturer/appeals'
+      : null
+
   const handleNavigateToAppeal = useCallback(
     (nextAppealId: string) => {
-      if (location.pathname.startsWith('/examination-officer/appeals')) {
-        navigate(`/examination-officer/appeals/${nextAppealId}`, { replace: true })
-      } else if (location.pathname.startsWith('/lecturer/appeals')) {
-        navigate(`/lecturer/appeals/${nextAppealId}`, { replace: true })
+      if (basePath) {
+        navigate(`${basePath}/${nextAppealId}`, { replace: true })
       }
     },
-    [location.pathname, navigate],
+    [basePath, navigate],
   )
 
   return (

@@ -460,6 +460,18 @@ export function ExaminationOfficerGradeSelectorPage() {
           </div>
         ) : null}
 
+        {error ? (
+          <div
+            role="alert"
+            className="mx-5 mt-4 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-rose-500/30 bg-[#FDF0F2] p-4 text-sm font-medium text-[#B8344B]"
+          >
+            <span>{error}</span>
+            <button type="button" onClick={() => void load()} className={eoUi.btnOutline}>
+              <RefreshCw className="size-4" /> Thử lại
+            </button>
+          </div>
+        ) : null}
+
         <div className="grid gap-3.5 p-5 md:grid-cols-2 xl:grid-cols-3">
           {loading && shifts.length === 0 ? (
             <div className="col-span-full flex items-center justify-center gap-2 py-10 text-sm font-medium text-[#314C70]">
@@ -536,12 +548,14 @@ export function ExaminationOfficerGradeSelectorPage() {
                     : 'Thử chuyển tab trạng thái, học kỳ hoặc từ khóa tìm kiếm.'
                 }
                 action={
-                  shifts.length > 0 && (statusFilter !== 'ALL' || semesterFilter !== 'ALL') ? (
+                  shifts.length > 0 &&
+                  (statusFilter !== 'ALL' || semesterFilter !== 'ALL' || Boolean(search.trim())) ? (
                     <button
                       type="button"
                       onClick={() => {
                         userPickedTabRef.current = true
                         setStatusFilter('ALL')
+                        setSearch('')
                         if (semesterFilter !== 'ALL') handleSemesterChange('ALL')
                         setPageNumber(1)
                       }}
@@ -552,17 +566,6 @@ export function ExaminationOfficerGradeSelectorPage() {
                   ) : undefined
                 }
               />
-            </div>
-          ) : null}
-          {error ? (
-            <div
-              role="alert"
-              className="col-span-full flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-rose-500/30 bg-[#FDF0F2] p-4 text-sm font-medium text-[#B8344B]"
-            >
-              <span>{error}</span>
-              <button type="button" onClick={() => void load()} className={eoUi.btnOutline}>
-                <RefreshCw className="size-4" /> Thử lại
-              </button>
             </div>
           ) : null}
         </div>

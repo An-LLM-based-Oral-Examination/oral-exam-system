@@ -151,15 +151,11 @@ function triggerJsonDownload(filename: string, payload: unknown): void {
 export function AiCalibrationDashboardPage() {
   const { user } = useAuth()
   const role = user ? canonicalRole(user.role) : null
-  const isExaminationOfficer = role === 'ExaminationOfficer'
   const isDepartmentHead = role === 'DepartmentHead'
 
   const [semesterId, setSemesterId] = useState('')
   const [courseId, setCourseId] = useState('')
-  const [selectedScope, setSelectedScope] = useState<CalibrationScope>(() =>
-    isExaminationOfficer ? 'official' : 'all',
-  )
-  const [prevIsExaminationOfficer, setPrevIsExaminationOfficer] = useState(isExaminationOfficer)
+  const [selectedScope, setSelectedScope] = useState<CalibrationScope>('all')
   const [data, setData] = useState<AiCalibrationResponse | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<NormalizedProblem | null>(null)
@@ -168,12 +164,7 @@ export function AiCalibrationDashboardPage() {
   const loadAbortRef = useRef<AbortController | null>(null)
   const exportAbortRef = useRef<AbortController | null>(null)
 
-  if (prevIsExaminationOfficer !== isExaminationOfficer) {
-    setPrevIsExaminationOfficer(isExaminationOfficer)
-    setSelectedScope(isExaminationOfficer ? 'official' : 'all')
-  }
-
-  const effectiveRequestScope: CalibrationScope = isExaminationOfficer ? 'official' : selectedScope
+  const effectiveRequestScope: CalibrationScope = selectedScope
 
   const abortInFlightExport = useCallback(() => {
     if (exportAbortRef.current) {
@@ -241,18 +232,6 @@ export function AiCalibrationDashboardPage() {
     }
   }, [])
 
-  useEffect(() => {
-    if (exportAbortRef.current) {
-      exportAbortRef.current.abort()
-      exportAbortRef.current = null
-      const timer = window.setTimeout(() => {
-        setExporting(false)
-      }, 0)
-      return () => window.clearTimeout(timer)
-    }
-    return undefined
-  }, [isExaminationOfficer])
-
   const handleRefresh = () => {
     loadAbortRef.current?.abort()
     const controller = new AbortController()
@@ -264,9 +243,7 @@ export function AiCalibrationDashboardPage() {
     abortInFlightExport()
     setSemesterId('')
     setCourseId('')
-    if (!isExaminationOfficer) {
-      setSelectedScope('all')
-    }
+    setSelectedScope('all')
   }
 
   const handleExportGoldenSet = async () => {
@@ -305,14 +282,9 @@ export function AiCalibrationDashboardPage() {
     }
   }
 
-  const eyebrowLabel = isExaminationOfficer
-    ? 'CÁN BỘ KHẢO THÍ'
-    : isDepartmentHead
-      ? 'TRƯỞNG BỘ MÔN'
-      : 'QUẢN TRỊ HỆ THỐNG'
+  const eyebrowLabel = isDepartmentHead ? 'TRƯỞNG BỘ MÔN' : 'QUẢN TRỊ HỆ THỐNG'
 
-  const hasActiveFilter =
-    Boolean(semesterId) || Boolean(courseId) || (!isExaminationOfficer && selectedScope !== 'all')
+  const hasActiveFilter = Boolean(semesterId) || Boolean(courseId) || selectedScope !== 'all'
 
   const totalSamples = data?.summary.totalAuditedSamples ?? 0
   const maxBucketMae = Math.max(
@@ -402,43 +374,26 @@ export function AiCalibrationDashboardPage() {
             </div>
 
             <div className="space-y-1">
-              {isExaminationOfficer ? (
-                <>
-                  <span className="block text-xs font-bold text-[#0F2854]">Phạm vi dữ liệu</span>
-                  <div
-                    data-testid="eo-locked-scope"
-                    className="flex min-h-10 items-center justify-between gap-2 rounded-xl border border-[#9EB7D2] bg-[#F4FBFD] px-3 text-sm font-bold text-[#1C4D8D]"
-                  >
-                    <span>Thi chính thức</span>
-                    <span className="rounded-md bg-white px-2 py-0.5 text-[11px] font-semibold text-[#1E3A5F]">
-                      Cố định
-                    </span>
-                  </div>
-                </>
-              ) : (
-                <>
-                  <label
-                    htmlFor="calibration-scope-filter"
-                    className="block text-xs font-bold text-[#0F2854]"
-                  >
-                    Phạm vi dữ liệu
-                  </label>
-                  <select
-                    id="calibration-scope-filter"
-                    value={selectedScope}
-                    onChange={(event) => {
-                      abortInFlightExport()
-                      setSelectedScope(event.target.value as CalibrationScope)
-                    }}
-                    className={ds.field}
-                    disabled={loading && !data}
-                  >
-                    <option value="all">Tất cả</option>
-                    <option value="official">Thi chính thức</option>
-                    <option value="in_class">Kiểm tra trên lớp</option>
-                  </select>
-                </>
-              )}
+              <label
+                htmlFor="calibration-scope-filter"
+                className="block text-xs font-bold text-[#0F2854]"
+              >
+                Phạm vi dữ liệu
+              </label>
+              <select
+                id="calibration-scope-filter"
+                value={selectedScope}
+                onChange={(event) => {
+                  abortInFlightExport()
+                  setSelectedScope(event.target.value as CalibrationScope)
+                }}
+                className={ds.field}
+                disabled={loading && !data}
+              >
+                <option value="all">Tất cả</option>
+                <option value="official">Thi chính thức</option>
+                <option value="in_class">Kiểm tra trên lớp</option>
+              </select>
             </div>
           </div>
 
@@ -580,7 +535,7 @@ export function AiCalibrationDashboardPage() {
               </div>
               <p className="mt-2 text-xs text-[#1E3A5F]">
                 Trên {data.summary.totalAuditedSamples} bài đã hậu kiểm
-                {!isExaminationOfficer && data.effectiveScope === 'all'
+                {data.effectiveScope === 'all'
                   ? ` (${data.summary.officialSampleCount} thi chính thức · ${data.summary.inClassSampleCount} trên lớp)`
                   : ''}
               </p>

@@ -81,6 +81,7 @@ type DlqStatusTab = 'pending' | 'resolved' | 'abandoned' | 'all'
 export function ExaminationOfficerDlqPage() {
   const [tasks, setTasks] = useState<DeadLetterQueueTask[]>([])
   const [status, setStatus] = useState<DlqStatusTab>('pending')
+  const [loadedStatus, setLoadedStatus] = useState<DlqStatusTab | null>(null)
   const [searchQuery, setSearchQuery] = useState('')
   const [pageNumber, setPageNumber] = useState(1)
   const [loading, setLoading] = useState(true)
@@ -103,8 +104,11 @@ export function ExaminationOfficerDlqPage() {
       )
       if (epoch !== loadEpochRef.current) return
       setTasks(nextTasks)
+      setLoadedStatus(status)
     } catch (requestError) {
       if (epoch !== loadEpochRef.current) return
+      setTasks([])
+      setLoadedStatus(null)
       const message = userMessage(requestError, 'Không thể tải danh sách bài chấm cần xử lý.')
       setError(message)
     } finally {
@@ -342,6 +346,10 @@ export function ExaminationOfficerDlqPage() {
             value={status}
             onChange={(nextStatus) => {
               if (isAnyTaskBusy) return
+              if (nextStatus !== status) {
+                setTasks([])
+                setLoadedStatus(null)
+              }
               setStatus(nextStatus)
               setPageNumber(1)
             }}
@@ -350,9 +358,9 @@ export function ExaminationOfficerDlqPage() {
                 value: 'pending',
                 label: 'Chờ xử lý',
                 count:
-                  status === 'pending'
+                  loadedStatus === 'pending'
                     ? tasks.length
-                    : status === 'all'
+                    : loadedStatus === 'all'
                       ? pendingCountInAll
                       : undefined,
                 dotClass: 'bg-rose-500',
@@ -361,9 +369,9 @@ export function ExaminationOfficerDlqPage() {
                 value: 'resolved',
                 label: 'Đã xử lý',
                 count:
-                  status === 'resolved'
+                  loadedStatus === 'resolved'
                     ? tasks.length
-                    : status === 'all'
+                    : loadedStatus === 'all'
                       ? resolvedCountInAll
                       : undefined,
                 dotClass: 'bg-emerald-600',
@@ -372,9 +380,9 @@ export function ExaminationOfficerDlqPage() {
                 value: 'abandoned',
                 label: 'Đã bỏ qua',
                 count:
-                  status === 'abandoned'
+                  loadedStatus === 'abandoned'
                     ? tasks.length
-                    : status === 'all'
+                    : loadedStatus === 'all'
                       ? abandonedCountInAll
                       : undefined,
                 dotClass: 'bg-slate-400',
@@ -382,7 +390,7 @@ export function ExaminationOfficerDlqPage() {
               {
                 value: 'all',
                 label: 'Tất cả',
-                count: status === 'all' ? tasks.length : undefined,
+                count: loadedStatus === 'all' ? tasks.length : undefined,
               },
             ]}
           />
@@ -391,7 +399,7 @@ export function ExaminationOfficerDlqPage() {
           <div className="p-8 text-center text-sm font-medium text-[#526D8F]">
             Đang tải danh sách bài chấm…
           </div>
-        ) : totalFilteredCount === 0 ? (
+        ) : error ? null : totalFilteredCount === 0 ? (
           <div className="p-6">
             <EmptyState
               compact

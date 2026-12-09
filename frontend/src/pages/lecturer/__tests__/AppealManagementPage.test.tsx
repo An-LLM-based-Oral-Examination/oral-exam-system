@@ -187,8 +187,7 @@ describe('AppealManagementPage (Unified 5-step MF-04 Appeals)', () => {
     render(
       <MemoryRouter initialEntries={['/examination-officer/appeals']}>
         <Routes>
-          <Route path="/examination-officer/appeals" element={<AppealManagementPage />} />
-          <Route path="/examination-officer/appeals/:appealId" element={<AppealManagementPage />} />
+          <Route path="/examination-officer/appeals/:appealId?" element={<AppealManagementPage />} />
         </Routes>
       </MemoryRouter>,
     )
@@ -304,8 +303,7 @@ describe('AppealManagementPage (Unified 5-step MF-04 Appeals)', () => {
     render(
       <MemoryRouter initialEntries={['/examination-officer/appeals']}>
         <Routes>
-          <Route path="/examination-officer/appeals" element={<AppealManagementPage />} />
-          <Route path="/examination-officer/appeals/:appealId" element={<AppealManagementPage />} />
+          <Route path="/examination-officer/appeals/:appealId?" element={<AppealManagementPage />} />
         </Routes>
       </MemoryRouter>,
     )
@@ -330,8 +328,7 @@ describe('AppealManagementPage (Unified 5-step MF-04 Appeals)', () => {
     render(
       <MemoryRouter initialEntries={['/examination-officer/appeals']}>
         <Routes>
-          <Route path="/examination-officer/appeals" element={<AppealManagementPage />} />
-          <Route path="/examination-officer/appeals/:appealId" element={<AppealManagementPage />} />
+          <Route path="/examination-officer/appeals/:appealId?" element={<AppealManagementPage />} />
         </Routes>
       </MemoryRouter>,
     )
@@ -366,8 +363,7 @@ describe('AppealManagementPage (Unified 5-step MF-04 Appeals)', () => {
     render(
       <MemoryRouter initialEntries={['/examination-officer/appeals']}>
         <Routes>
-          <Route path="/examination-officer/appeals" element={<AppealManagementPage />} />
-          <Route path="/examination-officer/appeals/:appealId" element={<AppealManagementPage />} />
+          <Route path="/examination-officer/appeals/:appealId?" element={<AppealManagementPage />} />
         </Routes>
       </MemoryRouter>,
     )
@@ -521,8 +517,7 @@ describe('AppealManagementPage (Unified 5-step MF-04 Appeals)', () => {
     render(
       <MemoryRouter initialEntries={['/examination-officer/appeals']}>
         <Routes>
-          <Route path="/examination-officer/appeals" element={<AppealManagementPage />} />
-          <Route path="/examination-officer/appeals/:appealId" element={<AppealManagementPage />} />
+          <Route path="/examination-officer/appeals/:appealId?" element={<AppealManagementPage />} />
         </Routes>
       </MemoryRouter>,
     )
@@ -705,8 +700,7 @@ describe('AppealManagementPage (Unified 5-step MF-04 Appeals)', () => {
     render(
       <MemoryRouter initialEntries={['/examination-officer/appeals']}>
         <Routes>
-          <Route path="/examination-officer/appeals" element={<AppealManagementPage />} />
-          <Route path="/examination-officer/appeals/:appealId" element={<AppealManagementPage />} />
+          <Route path="/examination-officer/appeals/:appealId?" element={<AppealManagementPage />} />
         </Routes>
       </MemoryRouter>,
     )
@@ -1052,8 +1046,7 @@ describe('AppealManagementPage (Unified 5-step MF-04 Appeals)', () => {
     render(
       <MemoryRouter initialEntries={['/examination-officer/appeals']}>
         <Routes>
-          <Route path="/examination-officer/appeals" element={<AppealManagementPage />} />
-          <Route path="/examination-officer/appeals/:appealId" element={<AppealManagementPage />} />
+          <Route path="/examination-officer/appeals/:appealId?" element={<AppealManagementPage />} />
         </Routes>
       </MemoryRouter>,
     )
@@ -1105,8 +1098,7 @@ describe('AppealManagementPage (Unified 5-step MF-04 Appeals)', () => {
     render(
       <MemoryRouter initialEntries={['/examination-officer/appeals']}>
         <Routes>
-          <Route path="/examination-officer/appeals" element={<AppealManagementPage />} />
-          <Route path="/examination-officer/appeals/:appealId" element={<AppealManagementPage />} />
+          <Route path="/examination-officer/appeals/:appealId?" element={<AppealManagementPage />} />
         </Routes>
       </MemoryRouter>,
     )
@@ -1153,8 +1145,7 @@ describe('AppealManagementPage (Unified 5-step MF-04 Appeals)', () => {
     render(
       <MemoryRouter initialEntries={['/examination-officer/appeals']}>
         <Routes>
-          <Route path="/examination-officer/appeals" element={<AppealManagementPage />} />
-          <Route path="/examination-officer/appeals/:appealId" element={<AppealManagementPage />} />
+          <Route path="/examination-officer/appeals/:appealId?" element={<AppealManagementPage />} />
         </Routes>
       </MemoryRouter>,
     )
@@ -1181,5 +1172,38 @@ describe('AppealManagementPage (Unified 5-step MF-04 Appeals)', () => {
     )
     expect(await screen.findByText('SE170501')).toBeInTheDocument()
     expect(screen.getByText('SE170502')).toBeInTheDocument()
+  })
+
+  it('does not double-fetch appeals or remount WaveformPlayer when clicking an appeal or refreshing with cloned objects', async () => {
+    mocks.role = 'ExaminationOfficer'
+    mocks.userId = 'eo-1'
+    mocks.list.mockImplementation(async () => [
+      { ...submittedAppeal, id: 'appeal-clone-1', studentCode: 'SE170601', studentName: 'Clone A' },
+      { ...submittedAppeal, id: 'appeal-clone-2', studentCode: 'SE170602', studentName: 'Clone B' },
+    ])
+    mocks.getEvidence.mockResolvedValue(sampleEvidence)
+
+    render(
+      <MemoryRouter initialEntries={['/examination-officer/appeals']}>
+        <Routes>
+          <Route path="/examination-officer/appeals/:appealId?" element={<AppealManagementPage />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    expect(await screen.findByText('SE170601')).toBeInTheDocument()
+    await waitFor(() => expect(mocks.getEvidence).toHaveBeenCalledTimes(1))
+    expect(mocks.list).toHaveBeenCalledTimes(1)
+
+    // Clicking appeal #2 navigates locally and fetches evidence once without re-calling list()
+    fireEvent.click(screen.getByRole('button', { name: /SE170602/ }))
+    await waitFor(() => expect(mocks.getEvidence).toHaveBeenCalledWith('appeal-clone-2'))
+    expect(mocks.list).toHaveBeenCalledTimes(1)
+
+    // Clicking Làm mới returns fresh cloned objects with same ID -> must NOT re-fetch evidence / remount WaveformPlayer
+    const evidenceCallsBeforeRefresh = mocks.getEvidence.mock.calls.length
+    fireEvent.click(screen.getByRole('button', { name: /Làm mới/i }))
+    await waitFor(() => expect(mocks.list).toHaveBeenCalledTimes(2))
+    expect(mocks.getEvidence).toHaveBeenCalledTimes(evidenceCallsBeforeRefresh)
   })
 })

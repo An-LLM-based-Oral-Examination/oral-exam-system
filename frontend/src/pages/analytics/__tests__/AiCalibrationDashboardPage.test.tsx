@@ -227,22 +227,6 @@ describe('AiCalibrationDashboardPage', () => {
     ).toBeInTheDocument()
   })
 
-  it('locks scope to official and hides in_class option for ExaminationOfficer', async () => {
-    vi.mocked(analyticsService.getAiCalibration).mockResolvedValue(
-      buildSampleResponse({ effectiveScope: 'official' }),
-    )
-
-    renderDashboard('ExaminationOfficer')
-
-    expect(await screen.findByTestId('eo-locked-scope')).toHaveTextContent('Thi chính thức')
-    expect(screen.queryByLabelText('Phạm vi dữ liệu')).not.toBeInTheDocument()
-    expect(screen.queryByRole('option', { name: 'Kiểm tra trên lớp' })).not.toBeInTheDocument()
-    expect(analyticsService.getAiCalibration).toHaveBeenCalledWith(
-      expect.objectContaining({ scope: 'official' }),
-      expect.any(AbortSignal),
-    )
-  })
-
   it('shows quick navigation to DepartmentHead question bank in rubric drift section', async () => {
     vi.mocked(analyticsService.getAiCalibration).mockResolvedValue(buildSampleResponse())
 
@@ -460,47 +444,6 @@ describe('AiCalibrationDashboardPage', () => {
     })
     expect(createObjectUrlSpy).not.toHaveBeenCalled()
     expect(toastSuccessSpy).not.toHaveBeenCalled()
-  })
-
-  it('syncs scope to official when user hydrates asynchronously as ExaminationOfficer', async () => {
-    vi.mocked(analyticsService.getAiCalibration).mockResolvedValue(
-      buildSampleResponse({ effectiveScope: 'official' }),
-    )
-
-    const unhydratedAuth: AuthContextType = {
-      ...createAuthValue('Admin'),
-      user: null,
-      isAuthenticated: false,
-      isAdmin: false,
-    }
-
-    const { rerender } = render(
-      <AuthContext.Provider value={unhydratedAuth}>
-        <MemoryRouter>
-          <AiCalibrationDashboardPage />
-        </MemoryRouter>
-      </AuthContext.Provider>,
-    )
-
-    await waitFor(() => {
-      expect(analyticsService.getAiCalibration).toHaveBeenCalled()
-    })
-
-    rerender(
-      <AuthContext.Provider value={createAuthValue('ExaminationOfficer')}>
-        <MemoryRouter>
-          <AiCalibrationDashboardPage />
-        </MemoryRouter>
-      </AuthContext.Provider>,
-    )
-
-    expect(await screen.findByTestId('eo-locked-scope')).toHaveTextContent('Thi chính thức')
-    await waitFor(() => {
-      expect(analyticsService.getAiCalibration).toHaveBeenLastCalledWith(
-        expect.objectContaining({ scope: 'official' }),
-        expect.any(AbortSignal),
-      )
-    })
   })
 
   it('clears stale scatter plot selection when points update and offsets overlapping points', () => {

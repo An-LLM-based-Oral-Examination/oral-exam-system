@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ExaminationOfficerShiftMonitorPage } from '../ExaminationOfficerShiftMonitorPage'
 import { proctorService } from '@/services/proctor.service'
 import { officialExamService } from '@/services/officialExam.service'
+import type { ShiftAttendanceMonitor } from '@/types/proctor.types'
 
 vi.mock('@/services/proctor.service', () => ({
   proctorService: {
@@ -334,5 +335,98 @@ describe('ExaminationOfficerShiftMonitorPage M4-3 LOCKED ticket actions', () => 
     fireEvent.click(screen.getByRole('button', { name: 'Đang thi' }))
     expect(within(inspector).queryByText('SV Đã Nộp')).not.toBeInTheDocument()
     expect(within(inspector).queryByRole('button', { name: 'Đình chỉ thi' })).not.toBeInTheDocument()
+  })
+
+  it('distinguishes hard-locked LOCKED seats (Đã chốt điểm) from Kiosk auto-locked (Kiosk tự khóa) and suspended (Đình chỉ)', async () => {
+    vi.mocked(proctorService.getShiftAttendance).mockResolvedValue({
+      shiftId: 'shift-mon-4',
+      shiftName: 'Ca Phân Nhãn',
+      roomLab: 'LAB-404',
+      shiftStatus: 'completed',
+      startTime: '2026-11-20T08:00:00.000Z',
+      endTime: '2026-11-20T09:30:00.000Z',
+      totalSeats: 24,
+      assignedTicketsCount: 2,
+      checkedInCount: 2,
+      inProgressCount: 0,
+      submittedCount: 2,
+      suspendedCount: 0,
+      seats: [
+        {
+          seatNumber: 1,
+          ticketId: 'ticket-final-1',
+          studentId: 'stu-1',
+          studentCode: 'SE171001',
+          fullName: 'SV Đã Chốt',
+          isOccupied: true,
+          isCheckedIn: true,
+          status: 'LOCKED',
+          isLocked: true,
+          isSuspended: false,
+          suspensionReason: null,
+          ipAddress: null,
+          checkedInAt: null,
+          submittedAt: '2026-11-20T09:00:00.000Z',
+          deviceId: 'DEVICE-1',
+          deviceUnlockCount: 0,
+          violationCount: 0,
+        } as ShiftAttendanceMonitor['seats'][number],
+        {
+          seatNumber: 2,
+          ticketId: 'ticket-kiosk-2',
+          studentId: 'stu-2',
+          studentCode: 'SE171002',
+          fullName: 'SV Kiosk Khóa',
+          isOccupied: true,
+          isCheckedIn: true,
+          status: 'LOCKED',
+          isLocked: false,
+          isSuspended: false,
+          suspensionReason: null,
+          ipAddress: null,
+          checkedInAt: null,
+          submittedAt: null,
+          deviceId: 'DEVICE-2',
+          deviceUnlockCount: 0,
+          violationCount: 4,
+        } as ShiftAttendanceMonitor['seats'][number],
+      ],
+    })
+
+    render(
+      <MemoryRouter initialEntries={['/examination-officer/monitor/shift-mon-4']}>
+        <Routes>
+          <Route
+            path="/examination-officer/monitor/:shiftId"
+            element={<ExaminationOfficerShiftMonitorPage />}
+          />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    const seatFinal = await screen.findByRole('button', { name: /SE171001/ })
+    expect(seatFinal).toHaveTextContent('Đã chốt điểm')
+    expect(seatFinal).not.toHaveTextContent('Đình chỉ')
+
+    const seatKiosk = screen.getByRole('button', { name: /SE171002/ })
+    expect(seatKiosk).toHaveTextContent('Kiosk tự khóa')
+    expect(seatKiosk).not.toHaveTextContent('Đình chỉ')
+  })
+
+  it('shows error alert when getShiftAttendance fails even if other calls succeed', async () => {
+    vi.mocked(proctorService.getShiftAttendance).mockRejectedValue(new Error('Attendance API down'))
+
+    render(
+      <MemoryRouter initialEntries={['/examination-officer/monitor/shift-mon-err']}>
+        <Routes>
+          <Route
+            path="/examination-officer/monitor/:shiftId"
+            element={<ExaminationOfficerShiftMonitorPage />}
+          />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    expect(await screen.findByRole('alert')).toBeInTheDocument()
   })
 })

@@ -93,6 +93,22 @@ function isSeatHardLocked(seat: ShiftAttendanceMonitor['seats'][number]): boolea
   return (seat as SeatWithLockFlag).isLocked === true
 }
 
+function getSeatDisplayStatusMeta(seat: ShiftAttendanceMonitor['seats'][number]): {
+  label: string
+  chipClass: string
+} {
+  const statusUpper = (seat.status || 'SCHEDULED').trim().toUpperCase()
+  if (seat.isSuspended) {
+    return { label: 'Đình chỉ', chipClass: eoUi.pillDanger }
+  }
+  if (statusUpper === 'LOCKED') {
+    return isSeatHardLocked(seat)
+      ? { label: 'Đã chốt điểm', chipClass: eoUi.pillBrand }
+      : { label: 'Kiosk tự khóa', chipClass: eoUi.pillWarning }
+  }
+  return getTicketStatusMeta(seat.status)
+}
+
 function isLockTriggeringAlert(alert: ExamAntiCheatLog): boolean {
   const extended = alert as ExtendedAntiCheatLog
   if (extended.isLocked === true) return true
@@ -259,12 +275,10 @@ export function ExaminationOfficerShiftMonitorPage() {
       }
     }
 
-    if (
-      attendanceResult.status === 'rejected' &&
-      antiCheatResult.status === 'rejected' &&
-      evidenceRejected
-    ) {
+    if (attendanceResult.status === 'rejected') {
       setError(userMessage(attendanceResult.reason, 'Không tải được dữ liệu giám sát.'))
+    } else if (antiCheatResult.status === 'rejected' && evidenceRejected) {
+      setError(userMessage(antiCheatResult.reason, 'Không tải được nhật ký chống gian lận.'))
     }
     setLoading(false)
   }, [shiftId])
@@ -704,7 +718,7 @@ export function ExaminationOfficerShiftMonitorPage() {
         </div>
       </div>
 
-      <section className="grid items-start gap-4 xl:grid-cols-[1.68fr_1fr]">
+      <section className="grid items-start gap-4 xl:grid-cols-[minmax(0,1.68fr)_minmax(0,1fr)]">
         <div className={eoUi.card}>
           <div className={cn(eoUi.cardHeader, 'flex items-center justify-between gap-2')}>
             <div>
@@ -715,22 +729,28 @@ export function ExaminationOfficerShiftMonitorPage() {
             </div>
             <span className={eoUi.pillNeutral}>{filteredSeats.length} ghế</span>
           </div>
-          <div className="grid gap-2.5 bg-[#F3F8FD] p-4 sm:grid-cols-2 md:grid-cols-4 lg:grid-cols-6">
+          <div className="grid gap-2.5 bg-[#F3F8FD] p-4 sm:grid-cols-2 md:grid-cols-4 xl:grid-cols-4 2xl:grid-cols-6">
             {filteredSeats.map((seat) => {
               const liveViolations = Math.max(
                 seat.violationCount ?? 0,
                 seat.ticketId ? (liveViolationCountByTicket.get(seat.ticketId) ?? 0) : 0,
               )
-              const statusUpper = (seat.status || 'SCHEDULED').toUpperCase()
-              const ticketStatusMeta = getTicketStatusMeta(seat.status)
-              const isFlagged = seat.isSuspended || liveViolations > 0 || statusUpper === 'LOCKED'
+              const statusUpper = (seat.status || 'SCHEDULED').trim().toUpperCase()
+              const hardLocked = isSeatHardLocked(seat)
+              const ticketStatusMeta = getSeatDisplayStatusMeta(seat)
+              const isFlagged =
+                seat.isSuspended || liveViolations > 0 || (statusUpper === 'LOCKED' && !hardLocked)
               const isSelected = selectedSeat?.seatNumber === seat.seatNumber
               const isAbsent = !seat.isOccupied || statusUpper === 'SCHEDULED'
               const dotClass = isFlagged
                 ? 'bg-[#B8344B]'
                 : statusUpper === 'IN_PROGRESS'
                   ? 'bg-[#149674]'
-                  : statusUpper === 'SUBMITTED' || statusUpper === 'AI_GRADED' || statusUpper === 'AUDITED' || statusUpper === 'PUBLISHED'
+                  : statusUpper === 'SUBMITTED' ||
+                      statusUpper === 'AI_GRADED' ||
+                      statusUpper === 'AUDITED' ||
+                      statusUpper === 'PUBLISHED' ||
+                      (statusUpper === 'LOCKED' && hardLocked)
                     ? 'bg-[#1C4D8D]'
                     : 'bg-[#94A3B8]'
 
@@ -762,7 +782,7 @@ export function ExaminationOfficerShiftMonitorPage() {
                     </span>
                     {liveViolations > 0 ? (
                       <span className="rounded-full bg-[#B8344B] px-1.5 py-0.5 font-mono text-[10px] leading-none font-semibold text-white">
-                        VP: {liveViolations}
+                        VP:{liveViolations}
                       </span>
                     ) : (
                       <span className={cn('size-2 rounded-full', dotClass)} aria-hidden="true" />
@@ -859,8 +879,8 @@ export function ExaminationOfficerShiftMonitorPage() {
                     : 'Chi tiết ghế'}
               </h3>
               {inspectorMode === 'seat' && selectedSeat ? (
-                <span className={getTicketStatusMeta(selectedSeat.status).chipClass}>
-                  {getTicketStatusMeta(selectedSeat.status).label}
+                <span className={getSeatDisplayStatusMeta(selectedSeat).chipClass}>
+                  {getSeatDisplayStatusMeta(selectedSeat).label}
                 </span>
               ) : inspectorMode === 'alerts' ? (
                 <span className={mergedLogs.length > 0 ? eoUi.pillDanger : eoUi.pillNeutral}>
