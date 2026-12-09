@@ -226,4 +226,37 @@ describe('PracticePage — Dynamic Runtime Config Bounds (M1-3)', () => {
     expect(countInput.value).toBe('8')
     expect(screen.getByText(/8 câu hỏi · khoảng 24 phút/i)).toBeInTheDocument()
   })
+
+  it('Phase 3: renders 3rd Live Voice card with daily remaining quota and disables CTA when liveEnabled is false', async () => {
+    vi.mocked(practiceService.getRuntimeConfig).mockResolvedValue({
+      minMixedPracticeQuestions: 3,
+      maxMixedPracticeQuestions: 10,
+      maxPracticeQuestionsPerSession: 10,
+      maxPracticeFollowUpQuestions: 2,
+      sessionInactivityTimeoutMinutes: 5,
+      transcriptBufferSeconds: 60,
+      courseId: '11111111-1111-4111-8111-111111111111',
+      liveEnabled: false,
+      liveMaxSessionsPerCoursePerDay: 3,
+      liveRemainingSessionsTodayForCourse: 2,
+      liveMaxDurationSeconds: 300,
+      liveIdleTimeoutSeconds: 45,
+      liveMaxOffTopicStrikes: 2,
+    })
+
+    render(
+      <MemoryRouter>
+        <PracticePage />
+      </MemoryRouter>,
+    )
+
+    const liveRadio = await screen.findByRole('radio', { name: /Phỏng vấn trực tiếp/i })
+    fireEvent.click(liveRadio)
+
+    expect(
+      await screen.findByText(/Tính năng Phỏng vấn trực tiếp đang tạm tắt bởi Quản trị viên/i),
+    ).toBeInTheDocument()
+    const cta = screen.getByRole('button', { name: /Vào phòng phỏng vấn trực tiếp/i })
+    expect(cta).toBeDisabled()
+  })
 })

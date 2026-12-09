@@ -61,6 +61,7 @@ type CourseField =
   | 'name'
   | 'credits'
   | 'maxMockExamsPerDay'
+  | 'maxLivePracticePerDay'
   | 'academicProgramId'
   | 'semesterId'
   | 'departmentHeadUserId'
@@ -69,6 +70,7 @@ const COURSE_FIELDS: readonly CourseField[] = [
   'name',
   'credits',
   'maxMockExamsPerDay',
+  'maxLivePracticePerDay',
   'academicProgramId',
   'semesterId',
   'departmentHeadUserId',
@@ -108,6 +110,7 @@ export function AdminCoursesPage() {
   const [courseName, setCourseName] = useState('')
   const [courseCreditsInput, setCourseCreditsInput] = useState('3')
   const [courseMaxMockInput, setCourseMaxMockInput] = useState('3')
+  const [courseMaxLiveInput, setCourseMaxLiveInput] = useState('')
   const [courseDescription, setCourseDescription] = useState('')
   const [courseProgramId, setCourseProgramId] = useState('')
   const [courseDeptHeadId, setCourseDeptHeadId] = useState('')
@@ -399,6 +402,7 @@ export function AdminCoursesPage() {
     setCourseName('')
     setCourseCreditsInput('3')
     setCourseMaxMockInput('3')
+    setCourseMaxLiveInput('')
     setCourseDescription('')
     setCourseProgramId(activeFilteredProgram)
     setCourseDeptHeadId('')
@@ -416,6 +420,11 @@ export function AdminCoursesPage() {
     setCourseName(c.name)
     setCourseCreditsInput(String(c.credits))
     setCourseMaxMockInput(String(c.maxMockExamsPerDay))
+    setCourseMaxLiveInput(
+      c.maxLivePracticePerDay !== null && c.maxLivePracticePerDay !== undefined
+        ? String(c.maxLivePracticePerDay)
+        : '',
+    )
     setCourseDescription(c.description || '')
     setCourseProgramId(c.academicProgramId || '')
     setCourseDeptHeadId(c.departmentHeadUserId || '')
@@ -436,12 +445,19 @@ export function AdminCoursesPage() {
     const trimmedName = courseName.trim()
     const creditsTrimmed = courseCreditsInput.trim()
     const maxMockTrimmed = courseMaxMockInput.trim()
+    const maxLiveTrimmed = courseMaxLiveInput.trim()
     const credits = /^-?\d+$/.test(creditsTrimmed)
       ? Number.parseInt(creditsTrimmed, 10)
       : Number.NaN
     const maxMock = /^-?\d+$/.test(maxMockTrimmed)
       ? Number.parseInt(maxMockTrimmed, 10)
       : Number.NaN
+    const maxLive =
+      maxLiveTrimmed === ''
+        ? null
+        : /^-?\d+$/.test(maxLiveTrimmed)
+          ? Number.parseInt(maxLiveTrimmed, 10)
+          : Number.NaN
 
     if (!trimmedCode) errors.code = 'Vui lòng nhập mã môn học.'
     if (!trimmedName) errors.name = 'Vui lòng nhập tên môn học.'
@@ -451,6 +467,10 @@ export function AdminCoursesPage() {
     if (Number.isNaN(maxMock) || maxMock < 1 || maxMock > 20) {
       errors.maxMockExamsPerDay =
         'Hạn ngạch thi thử mỗi ngày phải từ 1 đến 20 lượt.'
+    }
+    if (maxLive !== null && (Number.isNaN(maxLive) || maxLive < 0 || maxLive > 20)) {
+      errors.maxLivePracticePerDay =
+        'Hạn ngạch phỏng vấn trực tiếp phải là số nguyên từ 0 đến 20 (hoặc để trống dùng mặc định).'
     }
     if (!courseSemesterId.trim()) {
       errors.semesterId = 'Vui lòng chọn học kỳ áp dụng cho môn học.'
@@ -473,6 +493,12 @@ export function AdminCoursesPage() {
         !courseDeptHeadId.trim() &&
         Boolean(selectedCourseProgram?.departmentHeadUserId)
 
+      const shouldClearMaxLive =
+        Boolean(editingCourse) &&
+        maxLive === null &&
+        editingCourse?.maxLivePracticePerDay !== null &&
+        editingCourse?.maxLivePracticePerDay !== undefined
+
       const payload = {
         code: trimmedCode,
         name: trimmedName,
@@ -484,6 +510,11 @@ export function AdminCoursesPage() {
           : courseDeptHeadId.trim() || EMPTY_GUID,
         semesterId: courseSemesterId.trim(),
         maxMockExamsPerDay: maxMock,
+        ...(maxLive !== null
+          ? { maxLivePracticePerDay: maxLive }
+          : shouldClearMaxLive
+            ? { clearMaxLivePracticePerDay: true }
+            : {}),
         mockExamDurationMinutes: editingCourse?.mockExamDurationMinutes ?? 30,
         mockExamTotalQuestions: editingCourse?.mockExamTotalQuestions ?? 5,
         isActive: courseIsActive,
@@ -508,6 +539,8 @@ export function AdminCoursesPage() {
           name: 'name',
           credits: 'credits',
           maxMockExamsPerDay: 'maxMockExamsPerDay',
+          maxLivePracticePerDay: 'maxLivePracticePerDay',
+          clearMaxLivePracticePerDay: 'maxLivePracticePerDay',
           academicProgramId: 'academicProgramId',
           semesterId: 'semesterId',
           departmentHeadUserId: 'departmentHeadUserId',
@@ -936,7 +969,13 @@ export function AdminCoursesPage() {
                           )}
                         </td>
                         <td className="px-2.5 py-3 text-[13px] font-semibold whitespace-nowrap text-[#1C4D8D] tabular-nums">
-                          {c.maxMockExamsPerDay} lượt/ngày (GMT+7)
+                          <span>{c.maxMockExamsPerDay} lượt/ngày (GMT+7)</span>
+                          {c.maxLivePracticePerDay !== null &&
+                          c.maxLivePracticePerDay !== undefined ? (
+                            <span className="mt-0.5 block text-xs font-medium text-[#14765e]">
+                              Live: {c.maxLivePracticePerDay} phiên/ngày
+                            </span>
+                          ) : null}
                         </td>
                         <td className="px-2.5 py-3 whitespace-nowrap">
                           <span className={cn(c.isActive ? adminUi.badgeSuccess : adminUi.badgeNeutral, 'whitespace-nowrap')}>
@@ -1053,6 +1092,12 @@ export function AdminCoursesPage() {
                       <p className="font-mono font-semibold text-[#1C4D8D] tabular-nums">
                         Hạn ngạch thi thử: {c.maxMockExamsPerDay} lượt/ngày (GMT+7)
                       </p>
+                      {c.maxLivePracticePerDay !== null &&
+                      c.maxLivePracticePerDay !== undefined ? (
+                        <p className="font-mono text-xs font-semibold text-[#14765e] tabular-nums">
+                          Phỏng vấn Live: {c.maxLivePracticePerDay} phiên/ngày
+                        </p>
+                      ) : null}
                     </div>
 
                     <div
@@ -1324,33 +1369,65 @@ export function AdminCoursesPage() {
             />
           </div>
 
-          <div className={adminUi.infoBox}>
-            <label htmlFor="course-max-mock" className={adminUi.label}>
-              Hạn ngạch thi thử mỗi ngày (1–20 lượt, GMT+7)
-            </label>
-            <input
-              id="course-max-mock"
-              type="number"
-              min={1}
-              max={20}
-              step={1}
-              value={courseMaxMockInput}
-              onChange={(event) => {
-                setCourseMaxMockInput(event.target.value)
-                setCourseFieldErrors((prev) => ({ ...prev, maxMockExamsPerDay: undefined }))
-              }}
-              aria-invalid={Boolean(courseFieldErrors.maxMockExamsPerDay)}
-              className={cn(
-                ds.field,
-                adminUi.input,
-                'mt-2 w-44 font-mono font-semibold tabular-nums',
-                courseFieldErrors.maxMockExamsPerDay && fieldInvalidClass,
-              )}
-            />
-            <FieldError message={courseFieldErrors.maxMockExamsPerDay} />
-            <p className={adminUi.helperText}>
-              Số câu, phân bổ Bloom và thời lượng thi thử do Trưởng bộ môn cấu hình ở mục Cấu trúc đề thi.
-            </p>
+          <div className={cn(adminUi.infoBox, 'space-y-3')}>
+            <div>
+              <label htmlFor="course-max-mock" className={adminUi.label}>
+                Hạn ngạch thi thử mỗi ngày (1–20 lượt, GMT+7)
+              </label>
+              <input
+                id="course-max-mock"
+                type="number"
+                min={1}
+                max={20}
+                step={1}
+                value={courseMaxMockInput}
+                onChange={(event) => {
+                  setCourseMaxMockInput(event.target.value)
+                  setCourseFieldErrors((prev) => ({ ...prev, maxMockExamsPerDay: undefined }))
+                }}
+                aria-invalid={Boolean(courseFieldErrors.maxMockExamsPerDay)}
+                className={cn(
+                  ds.field,
+                  adminUi.input,
+                  'mt-2 w-44 font-mono font-semibold tabular-nums',
+                  courseFieldErrors.maxMockExamsPerDay && fieldInvalidClass,
+                )}
+              />
+              <FieldError message={courseFieldErrors.maxMockExamsPerDay} />
+              <p className={adminUi.helperText}>
+                Số câu, phân bổ Bloom và thời lượng thi thử do Trưởng bộ môn cấu hình ở mục Cấu trúc đề thi.
+              </p>
+            </div>
+
+            <div className="border-t border-[#CBD8E6] pt-3">
+              <label htmlFor="course-max-live" className={adminUi.label}>
+                Hạn ngạch phỏng vấn trực tiếp mỗi ngày (0–20, để trống dùng mặc định)
+              </label>
+              <input
+                id="course-max-live"
+                type="number"
+                min={0}
+                max={20}
+                step={1}
+                value={courseMaxLiveInput}
+                onChange={(event) => {
+                  setCourseMaxLiveInput(event.target.value)
+                  setCourseFieldErrors((prev) => ({ ...prev, maxLivePracticePerDay: undefined }))
+                }}
+                placeholder="Mặc định hệ thống"
+                aria-invalid={Boolean(courseFieldErrors.maxLivePracticePerDay)}
+                className={cn(
+                  ds.field,
+                  adminUi.input,
+                  'mt-2 w-56 font-mono font-semibold tabular-nums',
+                  courseFieldErrors.maxLivePracticePerDay && fieldInvalidClass,
+                )}
+              />
+              <FieldError message={courseFieldErrors.maxLivePracticePerDay} />
+              <p className={adminUi.helperText}>
+                Để trống để áp dụng mức mặc định toàn trường (3 phiên/ngày). Nhập 0 để tắt phỏng vấn trực tiếp riêng cho môn này.
+              </p>
+            </div>
           </div>
 
           <label className="inline-flex min-h-11 items-center gap-2 text-sm font-medium text-[#0F2854]">

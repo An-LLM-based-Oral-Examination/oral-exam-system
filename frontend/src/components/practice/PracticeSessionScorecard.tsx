@@ -2,6 +2,11 @@ import { useMemo, useState } from 'react'
 import { ChevronDown, MessageSquareText, Sparkles, Trophy } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { QuestionImage } from '@/components/question/QuestionImage'
+import {
+  getLivePersonaLabel,
+  getLiveTerminationReasonLabel,
+  parseLiveTranscriptJson,
+} from '@/utils/livePracticeStorage'
 import type {
   PracticeAnswerDetail,
   PracticeEvaluationDetail,
@@ -276,6 +281,11 @@ export function PracticeSessionScorecard({ session }: { session: PracticeSession
   const [openQuestionKey, setOpenQuestionKey] = useState<string | null>(() =>
     combinedQuestions[0] ? combinedQuestions[0].key : null,
   )
+  const [showLiveTranscript, setShowLiveTranscript] = useState(false)
+  const liveTranscriptTurns = useMemo(
+    () => parseLiveTranscriptJson(session.liveTranscriptJson),
+    [session.liveTranscriptJson],
+  )
 
   const summary = useMemo(() => {
     const mainAnsweredCount = combinedQuestions.filter(
@@ -341,9 +351,11 @@ export function PracticeSessionScorecard({ session }: { session: PracticeSession
                 </span>
                 <span className="inline-flex items-center gap-1 rounded-full border border-white/40 bg-[#BDE8F5]/20 px-2.5 py-1 text-xs font-semibold text-white">
                   <Sparkles className="size-3" />
-                  {session.practiceMode === 'full_session'
-                    ? 'Luyện trọn gói'
-                    : 'Luyện từng câu'}
+                  {session.practiceMode === 'live_voice'
+                    ? 'Phỏng vấn trực tiếp'
+                    : session.practiceMode === 'full_session'
+                      ? 'Luyện trọn gói'
+                      : 'Luyện từng câu'}
                 </span>
               </div>
               <h2 className="mt-2 text-xl leading-snug font-bold">{session.courseName}</h2>
@@ -351,6 +363,26 @@ export function PracticeSessionScorecard({ session }: { session: PracticeSession
                 Đã trả lời {summary.mainAnsweredCount}/{summary.totalMainQuestions} câu chính
                 {summary.totalFollowUps > 0 ? ` · ${summary.totalFollowUps} câu hỏi phụ` : ''}
               </p>
+              {session.practiceMode === 'live_voice' ? (
+                <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs text-[#E7F3FB]">
+                  {session.livePersona ? (
+                    <span className="rounded-full border border-white/25 bg-white/10 px-2.5 py-0.5">
+                      {getLivePersonaLabel(session.livePersona)}
+                    </span>
+                  ) : null}
+                  {typeof session.liveDurationSeconds === 'number' ? (
+                    <span className="rounded-full border border-white/25 bg-white/10 px-2.5 py-0.5 font-mono tabular-nums">
+                      {Math.floor(session.liveDurationSeconds / 60)}p{' '}
+                      {String(session.liveDurationSeconds % 60).padStart(2, '0')}s
+                    </span>
+                  ) : null}
+                  {session.liveTerminationReason ? (
+                    <span className="rounded-full border border-white/25 bg-white/10 px-2.5 py-0.5">
+                      {getLiveTerminationReasonLabel(session.liveTerminationReason)}
+                    </span>
+                  ) : null}
+                </div>
+              ) : null}
             </div>
 
             <div className="flex items-center gap-3 self-start rounded-2xl bg-white/10 px-4 py-3">
@@ -378,6 +410,49 @@ export function PracticeSessionScorecard({ session }: { session: PracticeSession
           <p>Kết thúc: {formatDateTime(session.endedAt)}</p>
         </div>
       </section>
+
+      {session.practiceMode === 'live_voice' && liveTranscriptTurns.length > 0 ? (
+        <section className="overflow-hidden rounded-2xl border border-[#9EB7D2] bg-white">
+          <button
+            type="button"
+            onClick={() => setShowLiveTranscript((prev) => !prev)}
+            aria-expanded={showLiveTranscript}
+            className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition hover:bg-[#4988C4]/14"
+          >
+            <span className="flex items-center gap-2 text-sm font-bold text-[#0F2854]">
+              <MessageSquareText className="size-4 text-[#1C4D8D]" aria-hidden="true" />
+              Xem hội thoại 2 chiều ({liveTranscriptTurns.length} lượt)
+            </span>
+            <ChevronDown
+              className={cn(
+                'size-4 text-[#1E3A5F] transition',
+                showLiveTranscript && 'rotate-180',
+              )}
+              aria-hidden="true"
+            />
+          </button>
+          {showLiveTranscript ? (
+            <div className="space-y-2 border-t border-[#CBD8E6] bg-[#F8FBFE] p-4">
+              {liveTranscriptTurns.map((turn, idx) => (
+                <div
+                  key={`${turn.role}-${turn.timestampMs}-${idx}`}
+                  className={cn(
+                    'rounded-xl border px-3 py-2 text-sm leading-relaxed',
+                    turn.role === 'student'
+                      ? 'border-[#7CB0E0] bg-[#E7F3FB] text-[#0F2854]'
+                      : 'border-[#CBD8E6] bg-white text-[#0F2854]',
+                  )}
+                >
+                  <span className="text-xs font-bold text-[#1C4D8D]">
+                    {turn.role === 'student' ? 'Sinh viên' : 'Giám khảo AI'}:
+                  </span>{' '}
+                  <span>{turn.text}</span>
+                </div>
+              ))}
+            </div>
+          ) : null}
+        </section>
+      ) : null}
 
       <div className="space-y-2">
         {combinedQuestions.map((item) => {

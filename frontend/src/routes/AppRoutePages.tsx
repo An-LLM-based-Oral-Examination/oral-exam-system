@@ -98,6 +98,13 @@ export const PracticeSessionPage = lazy(
     })),
   ),
 )
+export const PracticeLiveSessionPage = lazy(
+  withChunkRetry(() =>
+    import('@/pages/student/PracticeLiveSessionPage').then((module) => ({
+      default: module.PracticeLiveSessionPage,
+    })),
+  ),
+)
 export const MockExamPage = lazy(
   withChunkRetry(() =>
     import('@/pages/student/MockExamPage').then((module) => ({

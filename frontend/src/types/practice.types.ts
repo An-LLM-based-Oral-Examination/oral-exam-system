@@ -4,9 +4,93 @@
 
 export type SubmissionStatus = 'PENDING' | 'QUEUED' | 'GRADED' | 'PENDING_RETRY' | 'FAILED'
 
-export type PracticeMode = 'PER_QUESTION' | 'FULL_SESSION'
+export type PracticeMode = 'PER_QUESTION' | 'FULL_SESSION' | 'LIVE_VOICE'
 
-export type ApiPracticeMode = 'per_question' | 'full_session'
+export type ApiPracticeMode = 'per_question' | 'full_session' | 'live_voice'
+
+export type LivePracticePersona = 'se_tech_lead' | 'se_client' | 'ent_examiner'
+
+export type LivePracticeTerminationReason =
+  | 'completed_by_student'
+  | 'time_limit_reached'
+  | 'idle_timeout'
+  | 'off_topic_terminated'
+  | 'prompt_injection_terminated'
+  | 'connection_lost'
+
+export type LivePracticeStoredTerminationReason = LivePracticeTerminationReason | 'aborted'
+
+export type LivePracticeTurnRole = 'student' | 'examiner'
+
+export interface LivePracticeTurn {
+  role: LivePracticeTurnRole
+  text: string
+  timestampMs: number
+}
+
+export interface CreateLivePracticeTokenRequest {
+  courseId: string
+  difficulty?: PracticeDifficulty
+  persona?: LivePracticePersona
+}
+
+export interface CreateLivePracticeTokenResponse {
+  sessionId: string
+  questionId: string
+  questionTitle: string
+  questionContent: string
+  cloCode?: string | null
+  courseCode: string
+  persona: LivePracticePersona
+  ephemeralToken: string
+  model: string
+  expiresAtUtc: string
+  maxDurationSeconds: number
+  idleTimeoutSeconds: number
+  maxOffTopicStrikes: number
+  remainingSessionsTodayForCourse: number
+}
+
+export interface CompleteLivePracticeSessionRequest {
+  turns: LivePracticeTurn[]
+  durationSeconds: number
+  offTopicStrikes: number
+  terminationReason: LivePracticeTerminationReason
+}
+
+export interface LivePracticeScorecardDetail {
+  criterionId: string
+  criterionName: string
+  score: number
+  maxScore: number
+  comment: string | null
+}
+
+export interface CompleteLivePracticeSessionResponse {
+  sessionId: string
+  answerId: string
+  score: number
+  confidenceScore: number
+  feedback: string
+  isSuspicious: boolean
+  suspiciousReason?: string | null
+  terminationReason: LivePracticeStoredTerminationReason
+  offTopicStrikes: number
+  durationSeconds: number
+  details: LivePracticeScorecardDetail[]
+}
+
+export interface AbortLivePracticeSessionRequest {
+  reason?: string
+  hadAnyUserTurn: boolean
+}
+
+export interface AbortLivePracticeSessionResponse {
+  sessionId: string
+  status: string
+  quotaRefunded: boolean
+  remainingSessionsTodayForCourse: number
+}
 
 export type PracticeDifficulty = 'easy' | 'medium' | 'hard'
 
@@ -38,6 +122,7 @@ export interface CourseDto {
   hasFollowUp: boolean
   examInputMode: ExamInputMode
   isActive: boolean
+  maxLivePracticePerDay?: number | null
 }
 
 export interface CourseConfigurationDto {
@@ -53,11 +138,15 @@ export interface CourseConfigurationDto {
   mockExamTotalQuestions?: number
   mockExamDifficultyDistribution?: string
   mockExamBloomDistribution?: string
+  maxLivePracticePerDay?: number | null
 }
 
 export type UpdateCourseConfigurationRequest = Pick<CourseConfigurationDto,
   'transcriptBufferSeconds' | 'maxFollowUpQuestions' | 'hasFollowUp' | 'examInputMode' |
-  'mockExamDurationMinutes' | 'mockExamTotalQuestions' | 'mockExamDifficultyDistribution'>
+  'mockExamDurationMinutes' | 'mockExamTotalQuestions' | 'mockExamDifficultyDistribution'> & {
+  maxLivePracticePerDay?: number | null
+  clearMaxLivePracticePerDay?: boolean
+}
 
 export interface PracticeQuestion {
   questionId: string
@@ -173,6 +262,11 @@ export interface PracticeSessionDetail {
   endedAt: string | null
   questions: PracticeQuestion[]
   answers: PracticeAnswerDetail[]
+  livePersona?: LivePracticePersona | null
+  liveDurationSeconds?: number | null
+  liveOffTopicStrikes?: number
+  liveTerminationReason?: LivePracticeStoredTerminationReason | null
+  liveTranscriptJson?: string | null
 }
 
 export interface PracticeHistoryItem {
@@ -187,6 +281,10 @@ export interface PracticeHistoryItem {
   totalQuestions: number
   answeredQuestions: number
   averageScore: number | null
+  livePersona?: LivePracticePersona | null
+  liveDurationSeconds?: number | null
+  liveOffTopicStrikes?: number
+  liveTerminationReason?: LivePracticeStoredTerminationReason | null
 }
 
 export interface UploadAudioResponse {
@@ -227,6 +325,12 @@ export interface PracticeRuntimeConfigDto {
   sessionInactivityTimeoutMinutes: number
   transcriptBufferSeconds: number
   courseId?: string | null
+  liveEnabled?: boolean
+  liveMaxSessionsPerCoursePerDay?: number
+  liveRemainingSessionsTodayForCourse?: number | null
+  liveMaxDurationSeconds?: number
+  liveIdleTimeoutSeconds?: number
+  liveMaxOffTopicStrikes?: number
 }
 
 /** Tên tương thích cho những component cũ còn dùng PracticeSession. */

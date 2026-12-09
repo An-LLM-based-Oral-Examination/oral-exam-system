@@ -1101,4 +1101,77 @@ describe('Admin Academic Management — Semesters, Programs & Courses (M3)', () 
       vi.useRealTimers()
     }
   })
+
+  it('Phase 3: validates maxLivePracticePerDay (0..20), sets override, and clears override via clearMaxLivePracticePerDay without sending both', async () => {
+    mockGetCourses.mockResolvedValue([
+      {
+        id: 'course-1',
+        code: 'PRN231',
+        name: 'Building Cross-Platform Apps',
+        credits: 3,
+        description: 'Dotnet 8',
+        academicProgramId: 'prog-1',
+        departmentHeadUserId: 'dh-1',
+        departmentHeadName: 'Trưởng BM CNTT',
+        semesterId: 'sem-1',
+        semesterCode: 'FA26',
+        maxMockExamsPerDay: 3,
+        maxLivePracticePerDay: 5,
+        mockExamDurationMinutes: 30,
+        mockExamTotalQuestions: 5,
+        hasFollowUp: true,
+        examInputMode: 'VoiceWithTranscriptEdit',
+        isActive: true,
+      },
+    ])
+    mockUpdateCourse.mockResolvedValue({
+      id: 'course-1',
+      code: 'PRN231',
+      name: 'Building Cross-Platform Apps',
+      credits: 3,
+      academicProgramId: 'prog-1',
+      departmentHeadUserId: 'dh-1',
+      departmentHeadName: 'Trưởng BM CNTT',
+      semesterId: 'sem-1',
+      semesterCode: 'FA26',
+      maxMockExamsPerDay: 3,
+      maxLivePracticePerDay: null,
+      mockExamDurationMinutes: 30,
+      mockExamTotalQuestions: 5,
+      hasFollowUp: true,
+      examInputMode: 'VoiceWithTranscriptEdit',
+      isActive: true,
+    })
+
+    render(
+      <MemoryRouter>
+        <AdminCoursesPage />
+      </MemoryRouter>,
+    )
+
+    expect((await screen.findAllByText(/Live: 5 phiên\/ngày/i)).length).toBeGreaterThan(0)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Sửa môn học PRN231' }))
+    const liveInput = screen.getByLabelText(/Hạn ngạch phỏng vấn trực tiếp mỗi ngày/i)
+    expect(liveInput).toHaveValue(5)
+
+    // Reject out-of-range 21
+    fireEvent.change(liveInput, { target: { value: '21' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Cập nhật môn học' }))
+    expect(
+      screen.getByText(/Hạn ngạch phỏng vấn trực tiếp phải là số nguyên từ 0 đến 20/i),
+    ).toBeInTheDocument()
+    expect(mockUpdateCourse).not.toHaveBeenCalled()
+
+    // Clear override -> sends clearMaxLivePracticePerDay: true and omits maxLivePracticePerDay
+    fireEvent.change(liveInput, { target: { value: '' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Cập nhật môn học' }))
+
+    await waitFor(() => {
+      expect(mockUpdateCourse).toHaveBeenCalledTimes(1)
+    })
+    const [, sentPayload] = mockUpdateCourse.mock.calls[0]
+    expect(sentPayload.clearMaxLivePracticePerDay).toBe(true)
+    expect(sentPayload.maxLivePracticePerDay).toBeUndefined()
+  })
 })
