@@ -358,7 +358,15 @@ export const appRoutes = createRoutesFromElements(
 
       {/* Proctor portal: attendance, seat monitor and anti-cheat violation logging */}
       <Route element={<ProtectedRoute allowedRoles={['Proctor']} />}>
-        <Route element={<AppLayout showSidebar={false} />}>
+        <Route
+          element={
+            <AppLayout
+              showSidebar={false}
+              canvasClassName="bg-[#F1F5FA]"
+              headerClassName="bg-[#F1F5FA]/95 backdrop-blur-sm border-b border-[#D5E1EE]/70"
+            />
+          }
+        >
           <Route
             element={
               <RoleRouteErrorBoundary portalLabel="Cổng Giám thị">

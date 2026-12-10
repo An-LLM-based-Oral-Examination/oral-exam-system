@@ -39,6 +39,7 @@ import universityTechLogo from '@/assets/university-tech-logo.png'
 
 interface NavbarProps {
   onOpenSidebar?: () => void
+  headerClassName?: string
 }
 
 const PAGE_META: Record<string, { label: string; icon: LucideIcon }> = {
@@ -91,13 +92,15 @@ const PAGE_META: Record<string, { label: string; icon: LucideIcon }> = {
 
 function getInitials(fullName: string) {
   const words = fullName.trim().split(/\s+/).filter(Boolean)
-  return words
+  const alphaWords = words.filter((word) => !/^\d+$/.test(word))
+  const source = alphaWords.length > 0 ? alphaWords : words
+  return source
     .slice(-2)
     .map((word) => word.charAt(0).toLocaleUpperCase('vi-VN'))
     .join('')
 }
 
-export function Navbar({ onOpenSidebar }: NavbarProps) {
+export function Navbar({ onOpenSidebar, headerClassName }: NavbarProps) {
   const { user, logout } = useAuth()
   const location = useLocation()
   const navigate = useNavigate()
@@ -192,7 +195,10 @@ export function Navbar({ onOpenSidebar }: NavbarProps) {
   }
 
   return (
-    <PortalHeader alignWithContent={isStandaloneProctor} overlays={(
+    <PortalHeader
+      alignWithContent={isStandaloneProctor}
+      headerClassName={headerClassName}
+      overlays={(
       <>
         {hasNotifications && (
           <div id="student-notification-drawer">
@@ -305,14 +311,22 @@ export function Navbar({ onOpenSidebar }: NavbarProps) {
           </button>
           )}
           {normalizedRole === 'Proctor' ? (
-            <div className="hidden max-w-52 min-w-0 items-center gap-2 border-l border-[#CBD8E6] pl-3 sm:flex">
-              <span aria-hidden="true" className="grid size-9 shrink-0 place-items-center rounded-full bg-[#E7F3FC] text-xs font-bold text-[#1C4D8D]">
+            <div
+              title={`${user?.fullName ?? roleLabel} · ${roleLabel}`}
+              className="hidden max-w-52 min-w-0 items-center gap-2 rounded-full border-[1.5px] border-[#6997C6] bg-white py-1 pr-1 pl-3 sm:flex"
+            >
+              <div className="min-w-0 text-right">
+                <p className="truncate text-xs font-bold text-[#0F2854]">
+                  {user?.fullName ?? roleLabel}
+                </p>
+                <p className="truncate text-xs font-medium text-[#1C4D8D]">{roleLabel}</p>
+              </div>
+              <span
+                aria-hidden="true"
+                className="grid size-9 shrink-0 place-items-center rounded-full bg-[#0F2854] text-xs font-bold text-white"
+              >
                 {getInitials(user?.fullName ?? '') || roleInitialsFallback}
               </span>
-              <div className="min-w-0">
-                <p className="truncate text-xs font-bold text-[#0F2854]">{user?.fullName ?? roleLabel}</p>
-                <p className="text-xs text-[#1E3A5F]">{roleLabel}</p>
-              </div>
             </div>
           ) : (
             <Link

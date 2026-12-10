@@ -13,5 +13,14 @@ export function ProfileRouteLayout() {
   if (!role) return <Navigate to="/unauthorized" replace />
   if (role === 'ExaminationOfficer') return <ExaminationOfficerLayout />
   if (role === 'Admin') return <AdminLayout />
+  if (role === 'Proctor') {
+    return (
+      <AppLayout
+        showSidebar={false}
+        canvasClassName="bg-[#F1F5FA]"
+        headerClassName="bg-[#F1F5FA]/95 backdrop-blur-sm border-b border-[#D5E1EE]/70"
+      />
+    )
+  }
   return <AppLayout />
 }

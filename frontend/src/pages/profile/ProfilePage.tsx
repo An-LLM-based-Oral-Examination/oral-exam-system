@@ -1,4 +1,6 @@
+import '@/styles/eoPortal.css'
 import { useState } from 'react'
+import { BackLink } from '@/components/common/BackLink'
 import { ChangePasswordPage } from '@/pages/auth/ChangePasswordPage'
 import {
   BadgeCheck,
@@ -33,10 +35,10 @@ const ROLE_LABELS = {
 } as const
 
 function getInitials(fullName: string) {
-  return fullName
-    .trim()
-    .split(/\s+/)
-    .filter(Boolean)
+  const words = fullName.trim().split(/\s+/).filter(Boolean)
+  const alphaWords = words.filter((word) => !/^\d+$/.test(word))
+  const source = alphaWords.length > 0 ? alphaWords : words
+  return source
     .slice(-2)
     .map((word) => word.charAt(0).toLocaleUpperCase('vi-VN'))
     .join('')
@@ -140,7 +142,8 @@ export function ProfilePage() {
   const [preferences, setPreferences] = useState<DevicePreferences>(() => readDevicePreferences())
   const fullName = user?.fullName?.trim() || 'Người dùng'
   const portalRole = (user ? canonicalRole(user.role) : null) ?? 'Student'
-  const isEnhancedPortal = portalRole === 'ExaminationOfficer' || portalRole === 'Admin'
+  const isEnhancedPortal =
+    portalRole === 'ExaminationOfficer' || portalRole === 'Admin' || portalRole === 'Proctor'
   const enhancedSectionClass =
     'overflow-hidden rounded-2xl border-[1.5px] border-[#6392C4] bg-white shadow-[0_1px_0_rgba(255,255,255,0.9)_inset,0_8px_24px_-12px_rgba(15,40,84,0.16),0_2px_6px_rgba(15,40,84,0.06)]'
   const enhancedBodyWell = 'bg-[linear-gradient(180deg,#E3EFFB_0%,#EDF6FD_100%)]'
@@ -156,6 +159,7 @@ export function ProfilePage() {
 
   return (
     <div className={ds.page}>
+      {portalRole === 'Proctor' && <BackLink to="/proctor">Ca coi thi</BackLink>}
       {portalRole === 'Student' && (
       <section className={cn(ds.section, 'bg-[linear-gradient(135deg,#dff1fa_0%,#f4fbfd_48%,#ffffff_100%)]')}>
         <div className="flex flex-col gap-5 p-5">
