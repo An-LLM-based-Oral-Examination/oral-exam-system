@@ -394,6 +394,229 @@ describe('ProctorAttendancePage — Room layout, BYOD device & realtime alerts',
     expect(getShiftAttendance).toHaveBeenCalledWith('shift-scheduled-later')
   })
 
+  it('supports lowercase proctor role, seat search/filtering, and unread-alert quick jump', async () => {
+    window.history.replaceState({}, '', '/proctor/attendance?shiftId=shift-cap')
+    mockUseAuth.mockReturnValue({
+      user: {
+        id: 'proctor-1',
+        email: 'proctor@fpt.edu.vn',
+        fullName: 'Giám thị 1',
+        role: 'proctor',
+      },
+      isAuthenticated: true,
+    } as never)
+
+    const seats: ProctorSeatItem[] = createSeats(24).map((seat) =>
+      seat.seatNumber === 2
+        ? {
+            ...seat,
+            isOccupied: true,
+            ticketId: 'ticket-2',
+            studentId: 'student-2',
+            studentCode: 'SE170002',
+            fullName: 'Trần Thị B',
+            status: 'IN_PROGRESS',
+            isCheckedIn: true,
+            examCode: 'PRN231-FA26-02',
+          }
+        : seat,
+    )
+
+    getShiftAttendance.mockResolvedValue({
+      shiftId: 'shift-cap',
+      shiftName: 'Ca sáng Lab 201',
+      roomLab: 'Lab 201',
+      shiftStatus: 'IN_PROGRESS',
+      startTime: '2026-11-20T08:00:00.000Z',
+      endTime: '2026-11-20T09:30:00.000Z',
+      totalSeats: 24,
+      assignedTicketsCount: 2,
+      checkedInCount: 1,
+      inProgressCount: 1,
+      submittedCount: 0,
+      suspendedCount: 0,
+      seats,
+    })
+
+    render(<ProctorAttendancePage />, { wrapper: BrowserRouter })
+
+    expect(await screen.findByRole('button', { name: /Có mặt/i })).toBeEnabled()
+    expect(screen.getByRole('button', { name: /Báo vắng/i })).toBeEnabled()
+
+    // Filter to checked-in seats only -> hides seat #01 from grid, keeps seat #02
+    fireEvent.click(screen.getByRole('tab', { name: /Đã điểm danh/i }))
+    const seatsRegion = screen.getByRole('region', { name: 'Sơ đồ phòng thi' })
+    expect(within(seatsRegion).getByRole('button', { name: /#02/i })).toBeInTheDocument()
+    expect(within(seatsRegion).queryByRole('button', { name: /#01/i })).not.toBeInTheDocument()
+
+    // Search by student code
+    fireEvent.click(screen.getByRole('tab', { name: /Tất cả/i }))
+    const searchInput = screen.getByLabelText('Tìm ghế, MSSV hoặc họ tên')
+    fireEvent.change(searchInput, { target: { value: 'SE170002' } })
+    expect(within(seatsRegion).getByRole('button', { name: /#02/i })).toBeInTheDocument()
+    expect(within(seatsRegion).queryByRole('button', { name: /#01/i })).not.toBeInTheDocument()
+
+    // Click unread-alert quick jump for seat 1 -> resets filter & selects seat 1
+    fireEvent.click(screen.getByRole('button', { name: /Ghế 1 · SE170001/i }))
+    expect(within(seatsRegion).getByRole('button', { name: /#01/i })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Ghế 1 · SE170001/i })).not.toBeInTheDocument()
+  })
+
+  it('submits attendance with double-click lock, validates < 5 chars violation details, and resets draft across seat switches', async () => {
+    window.history.replaceState({}, '', '/proctor/attendance?shiftId=shift-cap')
+    const updateTicketAttendance = vi.mocked(proctorService.updateTicketAttendance)
+    const recordViolation = vi.mocked(proctorService.recordViolation)
+
+    const deferredAttendance: { resolve?: () => void } = {}
+    updateTicketAttendance.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          deferredAttendance.resolve = () =>
+            resolve({
+              ticketId: 'ticket-1',
+              shiftId: 'shift-cap',
+              studentId: 'student-1',
+              studentCode: 'SE170001',
+              fullName: 'Nguyễn Văn A',
+              seatNumber: 1,
+              ipAddress: null,
+              status: 'IN_PROGRESS',
+              isSuspended: false,
+              suspensionReason: null,
+              updatedAt: '2026-11-20T08:05:00.000Z',
+            })
+        }),
+    )
+
+    const baseSeats: ProctorSeatItem[] = createSeats(24).map((seat) =>
+      seat.seatNumber === 2
+        ? {
+            ...seat,
+            isOccupied: true,
+            ticketId: 'ticket-2',
+            studentId: 'student-2',
+            studentCode: 'SE170002',
+            fullName: 'Trần Thị B',
+            status: 'IN_PROGRESS',
+            isCheckedIn: true,
+            examCode: 'PRN231-FA26-02',
+          }
+        : seat,
+    )
+
+    const checkedInSeats = baseSeats.map((seat) =>
+      seat.seatNumber === 1 ? { ...seat, isCheckedIn: true, status: 'IN_PROGRESS' } : seat,
+    )
+
+    getShiftAttendance
+      .mockResolvedValueOnce({
+        shiftId: 'shift-cap',
+        shiftName: 'Ca sáng Lab 201',
+        roomLab: 'Lab 201',
+        shiftStatus: 'IN_PROGRESS',
+        startTime: '2026-11-20T08:00:00.000Z',
+        endTime: '2026-11-20T09:30:00.000Z',
+        totalSeats: 24,
+        assignedTicketsCount: 2,
+        checkedInCount: 1,
+        inProgressCount: 1,
+        submittedCount: 0,
+        suspendedCount: 0,
+        seats: baseSeats,
+      })
+      .mockResolvedValueOnce({
+        shiftId: 'shift-cap',
+        shiftName: 'Ca sáng Lab 201',
+        roomLab: 'Lab 201',
+        shiftStatus: 'IN_PROGRESS',
+        startTime: '2026-11-20T08:00:00.000Z',
+        endTime: '2026-11-20T09:30:00.000Z',
+        totalSeats: 24,
+        assignedTicketsCount: 2,
+        checkedInCount: 2,
+        inProgressCount: 2,
+        submittedCount: 0,
+        suspendedCount: 0,
+        seats: checkedInSeats,
+      })
+
+    render(<ProctorAttendancePage />, { wrapper: BrowserRouter })
+
+    const presentBtn = await screen.findByRole('button', { name: /Có mặt/i })
+    fireEvent.click(presentBtn)
+    fireEvent.click(presentBtn)
+    expect(updateTicketAttendance).toHaveBeenCalledTimes(1)
+    expect(updateTicketAttendance).toHaveBeenCalledWith('ticket-1', { isPresent: true })
+
+    deferredAttendance.resolve?.()
+    const reportBtn = await screen.findByRole('button', { name: 'Báo cáo vi phạm' })
+
+    // Open violation modal, submit < 5 chars -> validation error, no API call
+    fireEvent.click(reportBtn)
+    const textarea = screen.getByPlaceholderText('Mô tả hành vi vi phạm trong phòng thi...')
+    fireEvent.change(textarea, { target: { value: 'abc' } })
+    fireEvent.click(screen.getByRole('button', { name: /Gửi biên bản/i }))
+    expect(
+      await screen.findByText('Chi tiết biên bản vi phạm cần ít nhất 5 ký tự.'),
+    ).toBeInTheDocument()
+    expect(recordViolation).not.toHaveBeenCalled()
+
+    // Cancel modal and switch to seat #02 -> draft MUST be cleared
+    fireEvent.click(screen.getByRole('button', { name: 'Hủy' }))
+    fireEvent.click(screen.getByRole('button', { name: /#02/i }))
+    fireEvent.click(screen.getByRole('button', { name: 'Báo cáo vi phạm' }))
+    expect(
+      screen.getByPlaceholderText('Mô tả hành vi vi phạm trong phòng thi...'),
+    ).toHaveValue('')
+  })
+
+  it('blocks unauthorized roles and renders empty state for a room with 0 seats', async () => {
+    mockUseAuth.mockReturnValue({
+      user: {
+        id: 'stu-1',
+        email: 'stu@fpt.edu.vn',
+        fullName: 'Sinh viên 1',
+        role: 'Student',
+      },
+      isAuthenticated: true,
+    } as never)
+
+    const unauthorized = render(<ProctorAttendancePage />, { wrapper: BrowserRouter })
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Chỉ Giám thị được phân công và Khảo thí được truy cập ca thi.',
+    )
+    unauthorized.unmount()
+
+    window.history.replaceState({}, '', '/proctor/attendance?shiftId=shift-empty')
+    mockUseAuth.mockReturnValue({
+      user: {
+        id: 'proctor-1',
+        email: 'proctor@fpt.edu.vn',
+        fullName: 'Giám thị 1',
+        role: 'Proctor',
+      },
+      isAuthenticated: true,
+    } as never)
+    getShiftAttendance.mockResolvedValueOnce({
+      shiftId: 'shift-empty',
+      shiftName: 'Ca Trống',
+      roomLab: 'Lab 205',
+      shiftStatus: 'SCHEDULED',
+      startTime: '2026-11-20T08:00:00.000Z',
+      endTime: '2026-11-20T09:30:00.000Z',
+      totalSeats: 0,
+      assignedTicketsCount: 0,
+      checkedInCount: 0,
+      inProgressCount: 0,
+      submittedCount: 0,
+      suspendedCount: 0,
+      seats: [],
+    })
+
+    render(<ProctorAttendancePage />, { wrapper: BrowserRouter })
+    expect(await screen.findByText('Chưa có thí sinh được xếp ghế')).toBeInTheDocument()
+  })
+
   it('distinguishes a checked-in student waiting in the lobby from a student who started the exam', async () => {
     window.history.replaceState({}, '', '/proctor/attendance?shiftId=shift-cap')
     const seats: ProctorSeatItem[] = createSeats(2)
@@ -483,5 +706,107 @@ describe('ProctorAttendancePage — Room layout, BYOD device & realtime alerts',
         'Đã đối chiếu thẻ sinh viên trực tiếp.',
       )
     })
+  })
+
+  it('guards direct verification against double-click, disables it for ExaminationOfficer, and renders CONFIRMED audit note', async () => {
+    window.history.replaceState({}, '', '/proctor/attendance?shiftId=shift-cap')
+    const confirmMock = vi.mocked(proctorService.confirmDirectCheckInVerification)
+    const deferred: { resolve?: () => void } = {}
+    confirmMock.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          deferred.resolve = () => resolve({} as never)
+        }),
+    )
+
+    const pendingSeats: ProctorSeatItem[] = createSeats(1)
+    pendingSeats[0] = {
+      ...pendingSeats[0],
+      directCheckInVerificationStatus: 'PENDING',
+      directCheckInVerificationReason: 'Camera không khả dụng',
+    }
+    const confirmedSeats: ProctorSeatItem[] = createSeats(1)
+    confirmedSeats[0] = {
+      ...confirmedSeats[0],
+      directCheckInVerificationStatus: 'CONFIRMED',
+      directCheckInVerificationConfirmedAtUtc: '2026-12-09T07:05:00.000Z',
+      directCheckInVerificationNote: 'Đã kiểm tra CCCD bản gốc',
+    }
+
+    getShiftAttendance
+      .mockResolvedValueOnce({
+        shiftId: 'shift-cap',
+        shiftName: 'Ca đối chiếu trực tiếp',
+        roomLab: 'Lab 201',
+        shiftStatus: 'IN_PROGRESS',
+        startTime: '2026-12-09T07:00:00.000Z',
+        endTime: '2026-12-09T08:30:00.000Z',
+        totalSeats: 1,
+        assignedTicketsCount: 1,
+        checkedInCount: 0,
+        waitingToStartCount: 0,
+        inProgressCount: 0,
+        submittedCount: 0,
+        suspendedCount: 0,
+        seats: pendingSeats,
+      })
+      .mockResolvedValueOnce({
+        shiftId: 'shift-cap',
+        shiftName: 'Ca đối chiếu trực tiếp',
+        roomLab: 'Lab 201',
+        shiftStatus: 'IN_PROGRESS',
+        startTime: '2026-12-09T07:00:00.000Z',
+        endTime: '2026-12-09T08:30:00.000Z',
+        totalSeats: 1,
+        assignedTicketsCount: 1,
+        checkedInCount: 0,
+        waitingToStartCount: 0,
+        inProgressCount: 0,
+        submittedCount: 0,
+        suspendedCount: 0,
+        seats: confirmedSeats,
+      })
+
+    const proctorView = render(<ProctorAttendancePage />, { wrapper: BrowserRouter })
+    fireEvent.click(await screen.findByRole('button', { name: 'Xác nhận đã đối chiếu' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Xác nhận đối chiếu trực tiếp' })
+    const confirmBtn = within(dialog).getByRole('button', { name: 'Xác nhận đã đối chiếu' })
+    fireEvent.click(confirmBtn)
+    fireEvent.click(confirmBtn)
+    expect(confirmMock).toHaveBeenCalledTimes(1)
+
+    deferred.resolve?.()
+    expect(await screen.findByText(/Đã kiểm tra CCCD bản gốc/)).toBeInTheDocument()
+    proctorView.unmount()
+
+    // ExaminationOfficer sees PENDING status read-only (button disabled)
+    mockUseAuth.mockReturnValue({
+      user: {
+        id: 'eo-1',
+        email: 'eo@fpt.edu.vn',
+        fullName: 'Khảo thí',
+        role: 'ExaminationOfficer',
+      },
+      isAuthenticated: true,
+    } as never)
+    getShiftAttendance.mockResolvedValueOnce({
+      shiftId: 'shift-cap',
+      shiftName: 'Ca đối chiếu trực tiếp',
+      roomLab: 'Lab 201',
+      shiftStatus: 'IN_PROGRESS',
+      startTime: '2026-12-09T07:00:00.000Z',
+      endTime: '2026-12-09T08:30:00.000Z',
+      totalSeats: 1,
+      assignedTicketsCount: 1,
+      checkedInCount: 0,
+      waitingToStartCount: 0,
+      inProgressCount: 0,
+      submittedCount: 0,
+      suspendedCount: 0,
+      seats: pendingSeats,
+    })
+
+    render(<ProctorAttendancePage />, { wrapper: BrowserRouter })
+    expect(await screen.findByRole('button', { name: 'Xác nhận đã đối chiếu' })).toBeDisabled()
   })
 })
