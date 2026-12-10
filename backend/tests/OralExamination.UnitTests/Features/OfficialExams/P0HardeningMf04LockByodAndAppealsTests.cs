@@ -205,6 +205,7 @@ public sealed class P0HardeningMf04LockByodAndAppealsTests
             ExaminerUserId = examiner.Id,
             Status = ExamShiftWindow.InProgress,
             IsExamPublished = true,
+            CheckInPhotoPolicy = CheckInPhotoPolicy.Disabled,
             MaxSeats = 24
         };
         var ticket1 = new StudentExamTicket
@@ -376,7 +377,8 @@ public sealed class P0HardeningMf04LockByodAndAppealsTests
         revertUnlocked.Error.Should().StartWith("CONFLICT:");
 
         var savedTicket = await context.StudentExamTickets.AsNoTracking().SingleAsync(t => t.Id == ticket1.Id);
-        savedTicket.Status.Should().Be(ExamTicketStatus.InProgress);
+        savedTicket.Status.Should().Be(ExamTicketStatus.Scheduled,
+            "check-in only binds the kiosk device; the ticket starts after the explicit start-exam action");
         savedTicket.DeviceUnlockCount.Should().Be(1);
     }
 
@@ -1209,6 +1211,10 @@ public sealed class P0HardeningMf04LockByodAndAppealsTests
         checkIn.IsSuccess.Should().BeTrue();
         var sessionToken = checkIn.Value.ActiveSessionToken!;
 
+        ticket1.Status = ExamTicketStatus.InProgress;
+        ticket1.ExamStartedAt = InsideShift;
+        await context.SaveChangesAsync();
+
         var handler = new LogAntiCheatEventCommandHandler(context);
         // 1. Proctor không được phép bơm WINDOW_BLUR qua LogAntiCheatEvent -> bị từ chối FORBIDDEN và 0 bản ghi được chèn
         var proctorBlur = await handler.Handle(
@@ -1250,25 +1256,22 @@ public sealed class P0HardeningMf04LockByodAndAppealsTests
         (await context.AuditLogs.AnyAsync(a => a.Action == "TICKET_AUTO_LOCKED_BLUR_VIOLATION")).Should().BeFalse();
 
         // 3. Bộ đếm WINDOW_BLUR của sinh viên vẫn sạch (0): cần đủ 4 lần WINDOW_BLUR từ Kiosk SV mới kích hoạt khóa tự động
-        for (var i = 1; i <= 3; i++)
-        {
-            var studentEarlyBlur = await handler.Handle(
-                new LogAntiCheatEventCommand(
-                    student1.Id,
-                    ticket1.Id,
-                    shift.Id,
-                    student1.Id,
-                    AntiCheatEventType.WindowBlur,
-                    AntiCheatSeverity.Medium,
-                    $"Student kiosk blur #{i}",
-                    $"student-blur-{i}",
-                    LaptopA,
-                    sessionToken),
-                CancellationToken.None);
-            studentEarlyBlur.IsSuccess.Should().BeTrue();
-            studentEarlyBlur.Value.ViolationCount.Should().Be(i);
-            studentEarlyBlur.Value.IsLocked.Should().BeFalse();
-        }
+        var studentEarlyBlur = await handler.Handle(
+            new LogAntiCheatEventCommand(
+                student1.Id,
+                ticket1.Id,
+                shift.Id,
+                student1.Id,
+                AntiCheatEventType.WindowBlur,
+                AntiCheatSeverity.Medium,
+                "Student kiosk blur #1",
+                "student-blur-1",
+                LaptopA,
+                sessionToken),
+            CancellationToken.None);
+        studentEarlyBlur.IsSuccess.Should().BeTrue();
+        studentEarlyBlur.Value.ViolationCount.Should().Be(1);
+        studentEarlyBlur.Value.IsLocked.Should().BeFalse();
 
         var studentBlur = await handler.Handle(
             new LogAntiCheatEventCommand(
@@ -1278,8 +1281,8 @@ public sealed class P0HardeningMf04LockByodAndAppealsTests
                 student1.Id,
                 AntiCheatEventType.WindowBlur,
                 AntiCheatSeverity.High,
-                "Student kiosk blur #4",
-                "student-blur-4",
+                "Student kiosk blur #2",
+                "student-blur-2",
                 LaptopA,
                 sessionToken),
             CancellationToken.None);

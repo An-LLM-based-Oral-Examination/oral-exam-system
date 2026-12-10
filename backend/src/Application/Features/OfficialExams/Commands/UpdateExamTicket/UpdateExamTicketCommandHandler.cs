@@ -360,7 +360,9 @@ public sealed class UpdateExamTicketCommandHandler : IRequestHandler<UpdateExamT
         if (!isRoomChange && resolvedSeatNumber == ticket.SeatNumber)
         {
             return Result<ExamTicketResponse>.Success(
-                AssignExamTicketCommandHandler.ToResponse(ticket));
+                AssignExamTicketCommandHandler.ToResponse(
+                    ticket,
+                    checkInPhotoPolicy: sourceShift.CheckInPhotoPolicy));
         }
 
         var oldValues = JsonSerializer.Serialize(new
@@ -461,6 +463,10 @@ public sealed class UpdateExamTicketCommandHandler : IRequestHandler<UpdateExamT
                 onCodesReallocated: () => auditLog.NewValues = SerializeNewValues());
 
         return Result<ExamTicketResponse>.Success(
-            AssignExamTicketCommandHandler.ToResponse(ticket, resolvedExamSetId, resolvedExamSetCode));
+            AssignExamTicketCommandHandler.ToResponse(
+                ticket,
+                resolvedExamSetId,
+                resolvedExamSetCode,
+                targetShift.CheckInPhotoPolicy));
     }
 }

@@ -566,6 +566,7 @@ public sealed class TicketCheckInPhotoTests
     {
         await using var context = CreateDbContext();
         var (student, proctor, examiner, officer, shift, ticket) = await SeedOfficialScenarioAsync(context, ticketStatus: ExamTicketStatus.Scheduled);
+        shift.CheckInPhotoPolicy = CheckInPhotoPolicy.RequiredPhotoOnly;
 
         var structure = new ExamStructure
         {

@@ -279,8 +279,13 @@ public sealed class AssignExamTicketCommandHandler : IRequestHandler<AssignExamT
     internal static ExamTicketResponse ToResponse(
         StudentExamTicket ticket,
         Guid? examSetId = null,
-        string? examSetCode = null)
+        string? examSetCode = null,
+        string? checkInPhotoPolicy = null)
     {
+        var resolvedCheckInPhotoPolicy = checkInPhotoPolicy
+            ?? ticket.Shift?.CheckInPhotoPolicy
+            ?? CheckInPhotoPolicy.Disabled;
+
         return new ExamTicketResponse(
             ticket.Id,
             ticket.ShiftId,
@@ -302,8 +307,8 @@ public sealed class AssignExamTicketCommandHandler : IRequestHandler<AssignExamT
             ExamCode: ticket.ExamCode,
             HasCheckInPhoto: !string.IsNullOrWhiteSpace(ticket.CheckInPhotoObjectKey),
             CheckInPhotoCapturedAtUtc: ticket.CheckInPhotoCapturedAt,
-            RequireCheckInPhoto: !string.Equals(ticket.Shift.CheckInPhotoPolicy, CheckInPhotoPolicy.Disabled, StringComparison.Ordinal),
-            CheckInPhotoPolicy: ticket.Shift.CheckInPhotoPolicy,
+            RequireCheckInPhoto: !string.Equals(resolvedCheckInPhotoPolicy, CheckInPhotoPolicy.Disabled, StringComparison.Ordinal),
+            CheckInPhotoPolicy: resolvedCheckInPhotoPolicy,
             DirectCheckInVerificationStatus: ticket.DirectCheckInVerificationStatus,
             DirectCheckInVerificationRequestedAtUtc: ticket.DirectCheckInVerificationRequestedAt,
             DirectCheckInVerificationConfirmedAtUtc: ticket.DirectCheckInVerificationConfirmedAt);

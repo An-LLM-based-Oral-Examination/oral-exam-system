@@ -16,6 +16,7 @@ using OralExamination.Application.Common.Models;
 using OralExamination.Application.Features.OfficialExams;
 using OralExamination.Application.Features.OfficialExams.Commands;
 using OralExamination.Application.Features.OfficialExams.Commands.CheckInExamTicket;
+using OralExamination.Application.Features.OfficialExams.Commands.StartExamTicket;
 using OralExamination.Application.Features.OfficialExams.Commands.CompleteTicketSection;
 using OralExamination.Application.Features.OfficialExams.Commands.CreateExamSet;
 using OralExamination.Application.Features.OfficialExams.Commands.DeleteOfficialExamSession;
@@ -533,7 +534,7 @@ public sealed class Mf04V3BlueprintBankAndKioskRuntimeTests
         };
         var ss = new OfficialExamSessionSet { Id = Guid.NewGuid(), SessionId = session.Id, SemesterId = sem1.Id, CourseId = course.Id, ExamSetId = set.Id, StructureId = structure.Id, HandedOverBy = head.Id };
         var cand = new OfficialExamCandidate { Id = Guid.NewGuid(), SessionId = session.Id, StudentId = student.Id, ImportedBy = officer.Id };
-        var ticket = new StudentExamTicket { Id = Guid.NewGuid(), ShiftId = shift.Id, StudentId = student.Id, CandidateId = cand.Id, SessionSetId = ss.Id, SeatNumber = 1, Status = ExamTicketStatus.Scheduled };
+        var ticket = new StudentExamTicket { Id = Guid.NewGuid(), ShiftId = shift.Id, StudentId = student.Id, CandidateId = cand.Id, SessionSetId = ss.Id, SeatNumber = 1, Status = ExamTicketStatus.InProgress };
 
         db.ExamStructures.Add(structure);
         db.ExamStructureSections.AddRange(sec1, sec2, sec3);
@@ -551,17 +552,23 @@ public sealed class Mf04V3BlueprintBankAndKioskRuntimeTests
         db.StudentExamTickets.Add(ticket);
         await db.SaveChangesAsync();
 
-        // 1. CheckIn khởi tạo Phần 1 IN_PROGRESS, Phần 2 & 3 NOT_STARTED
+        // 1. Check-in binds the kiosk session; explicit StartExam initializes Section 1.
         var deviceId = "BYOD-LAPTOP-00001";
         var checkInHandler = new CheckInExamTicketCommandHandler(db, new CheckInExamTicketCommandValidator());
         var checkIn = await checkInHandler.Handle(new CheckInExamTicketCommand(
             student.Id, ticket.Id, "127.0.0.1", DateTime.UtcNow, deviceId, "1.0.0"), default);
         checkIn.IsSuccess.Should().BeTrue(checkIn.Error);
-        checkIn.Value.ActiveSectionId.Should().Be(sec1.Id);
-        checkIn.Value.SectionStates.Should().HaveCount(3);
-        checkIn.Value.SectionStates![0].Status.Should().Be(TicketSectionStatus.InProgress);
-        checkIn.Value.SectionStates[1].Status.Should().Be(TicketSectionStatus.NotStarted);
         var sessionToken = checkIn.Value.ActiveSessionToken!;
+        var start = await new StartExamTicketCommandHandler(db).Handle(
+            new StartExamTicketCommand(student.Id, ticket.Id, DateTime.UtcNow, deviceId, sessionToken), default);
+        start.IsSuccess.Should().BeTrue(start.Error);
+        start.Value.ActiveSectionId.Should().Be(sec1.Id);
+        var initializedStates = await db.TicketSectionStates.AsNoTracking()
+            .Where(s => s.TicketId == ticket.Id)
+            .ToListAsync();
+        initializedStates.Should().HaveCount(3);
+        initializedStates.Single(s => s.SectionId == sec1.Id).Status.Should().Be(TicketSectionStatus.InProgress);
+        initializedStates.Single(s => s.SectionId == sec2.Id).Status.Should().Be(TicketSectionStatus.NotStarted);
 
         // 2. Grace 5s + 409 SECTION_LOCKED check trên Phần 1
         var sec1State = await db.TicketSectionStates.AsNoTracking().SingleAsync(s => s.TicketId == ticket.Id && s.SectionId == sec1.Id);
@@ -885,7 +892,7 @@ public sealed class Mf04V3BlueprintBankAndKioskRuntimeTests
         var kSet = new ExamSet { Id = Guid.NewGuid(), CourseId = course.Id, StructureId = v2Id, SetCode = "K-GUARD-01", Status = ExamSetStatus.Official, IsActive = true };
         var kSs = new OfficialExamSessionSet { Id = Guid.NewGuid(), SessionId = kSession.Id, SemesterId = sem1.Id, CourseId = course.Id, ExamSetId = kSet.Id, StructureId = v2Id, HandedOverBy = head.Id };
         var kCand = new OfficialExamCandidate { Id = Guid.NewGuid(), SessionId = kSession.Id, StudentId = student.Id, ImportedBy = officer.Id };
-        var kTicket = new StudentExamTicket { Id = Guid.NewGuid(), ShiftId = kShift.Id, StudentId = student.Id, CandidateId = kCand.Id, SessionSetId = kSs.Id, SeatNumber = 1, Status = ExamTicketStatus.Scheduled };
+        var kTicket = new StudentExamTicket { Id = Guid.NewGuid(), ShiftId = kShift.Id, StudentId = student.Id, CandidateId = kCand.Id, SessionSetId = kSs.Id, SeatNumber = 1, Status = ExamTicketStatus.InProgress };
         db.OfficialExamSessions.Add(kSession);
         db.RealExamSessionShifts.Add(kShift);
         db.ExamSets.Add(kSet);
@@ -902,6 +909,9 @@ public sealed class Mf04V3BlueprintBankAndKioskRuntimeTests
         var kCheckIn = await checkInHandler.Handle(new CheckInExamTicketCommand(student.Id, kTicket.Id, "127.0.0.1", DateTime.UtcNow, kDevice, "1.0.0"), default);
         kCheckIn.IsSuccess.Should().BeTrue(kCheckIn.Error);
         var kToken = kCheckIn.Value.ActiveSessionToken!;
+        var kStart = await new StartExamTicketCommandHandler(db).Handle(
+            new StartExamTicketCommand(student.Id, kTicket.Id, DateTime.UtcNow, kDevice, kToken), default);
+        kStart.IsSuccess.Should().BeTrue(kStart.Error);
 
         var completeHandler = new CompleteTicketSectionCommandHandler(db);
         // confirmUnanswered = false while Q1 is unanswered -> CONFLICT UNANSWERED_QUESTIONS_IN_SECTION

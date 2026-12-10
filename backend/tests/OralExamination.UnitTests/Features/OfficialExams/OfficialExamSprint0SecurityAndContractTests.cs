@@ -507,9 +507,9 @@ public sealed class OfficialExamSprint0SecurityAndContractTests : IDisposable
             json.GetProperty("isExamPublished").GetBoolean().Should().BeTrue();
             json.GetProperty("isKioskLocked").GetBoolean().Should().BeFalse();
             json.GetProperty("violationCount").GetInt32().Should().Be(0);
-            json.GetProperty("maxViolations").GetInt32().Should().Be(3);
-            json.GetProperty("lockThreshold").GetInt32().Should().Be(4);
-            json.GetProperty("remainingStrikes").GetInt32().Should().Be(4);
+            json.GetProperty("maxViolations").GetInt32().Should().Be(1);
+            json.GetProperty("lockThreshold").GetInt32().Should().Be(2);
+            json.GetProperty("remainingStrikes").GetInt32().Should().Be(2);
             json.GetProperty("deviceId").GetString().Should().Be("dev-byod-student1-123456");
             json.GetProperty("deviceUnlockCount").GetInt32().Should().Be(1);
             json.TryGetProperty("serverNowUtc", out _).Should().BeTrue();
