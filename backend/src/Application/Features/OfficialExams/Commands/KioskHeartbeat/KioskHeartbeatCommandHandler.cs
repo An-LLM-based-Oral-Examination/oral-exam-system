@@ -131,18 +131,18 @@ public sealed class KioskHeartbeatCommandHandler(
 
         var isPublishedInProgressTicket = !currentIsLocked
             && string.Equals(currentStatus, ExamTicketStatus.InProgress, StringComparison.Ordinal)
+            && ticket.ExamStartedAt.HasValue
             && ticket.Shift.IsExamPublished
             && string.Equals(currentShiftStatus, ExamShiftWindow.InProgress, StringComparison.OrdinalIgnoreCase);
 
         var needsSectionInit = isPublishedInProgressTicket
             && currentSectionStates.Count == 0
             && ticket.SessionSetId.HasValue
-            && (!ticket.ExamStartedAt.HasValue
-                || await context.OfficialExamSessionSets
+            && await context.OfficialExamSessionSets
                     .AsNoTracking()
                     .AnyAsync(
                         ss => ss.Id == ticket.SessionSetId.Value && ss.Structure.Sections.Any(),
-                        cancellationToken));
+                        cancellationToken);
 
         if (isPublishedInProgressTicket
             && (needsSectionInit || needsSectionFastForward || needsSlotFastForward || needsExamDeadlineAutoSubmit))

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { AlertTriangle, Building2, LoaderCircle, Plus, Wand2 } from 'lucide-react'
 import { officialExamService } from '@/services/officialExam.service'
 import type { ShiftStaffCandidate } from '@/services/course.service'
-import type { ExamShift } from '@/types/officialExam.types'
+import type { CheckInPhotoPolicy, ExamShift } from '@/types/officialExam.types'
 import { DialogFooter, FormDialog } from '@/design/overlays'
 import { ds } from '@/design/system'
 import { cn } from '@/lib/utils'
@@ -133,6 +133,7 @@ function BatchShiftCreatorModalContent({
   const [shiftGroupName, setShiftGroupName] = useState('Ca 1 - Sáng')
   const [startTime, setStartTime] = useState(initialWindow.startTime)
   const [endTime, setEndTime] = useState(initialWindow.endTime)
+  const [checkInPhotoPolicy, setCheckInPhotoPolicy] = useState<CheckInPhotoPolicy>('REQUIRED_WITH_PROCTOR_FALLBACK')
   const initialRoomCount = Math.max(1, Math.min(50, recommendedRooms || 1))
   const [rooms, setRooms] = useState<RoomDraftRow[]>(() => {
     const initialBusy = collectBusyScheduleForWindow(
@@ -391,6 +392,7 @@ function BatchShiftCreatorModalContent({
         shiftGroupName: shiftGroupName.trim(),
         startTime: new Date(startTime).toISOString(),
         endTime: new Date(endTime).toISOString(),
+        checkInPhotoPolicy,
         rooms: rooms.map((room) => ({
           roomLab: room.roomLab.trim(),
           maxSeats:
@@ -483,6 +485,22 @@ function BatchShiftCreatorModalContent({
               if (error) setError('')
             }}
           />
+          <label className="grid gap-1.5 text-xs font-bold text-[#1E3A5F]">
+            Xác minh ảnh điểm danh
+            <select
+              className={ds.field}
+              value={checkInPhotoPolicy}
+              disabled={busy}
+              onChange={(event) => setCheckInPhotoPolicy(event.target.value as CheckInPhotoPolicy)}
+            >
+              <option value="REQUIRED_WITH_PROCTOR_FALLBACK">Bắt buộc ảnh, cho phép Giám thị đối chiếu khi camera lỗi</option>
+              <option value="REQUIRED_PHOTO_ONLY">Bắt buộc ảnh, không cho phép đối chiếu thay thế</option>
+              <option value="DISABLED">Không yêu cầu ảnh điểm danh</option>
+            </select>
+            <span className="font-normal text-[#58708D]">
+              Chính sách được chụp tại thời điểm mở ca và áp dụng cho mọi phòng trong nhóm ca này.
+            </span>
+          </label>
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#CBD8E6] bg-[#F8FBFD] px-4 py-3">

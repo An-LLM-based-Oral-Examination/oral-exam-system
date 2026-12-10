@@ -227,8 +227,16 @@ function attendanceStatusMeta(seat: ProctorSeatItem) {
   }
 
   if (status === 'IN_PROGRESS') {
+    if (!seat.examStartedAt) {
+      return {
+        label: 'Đang chờ bắt đầu',
+        chip: 'border-[#b3e8c8] bg-[#ecfbf3] text-[#0f7a55]',
+        card: SEAT_CARD_SURFACE,
+      }
+    }
+
     return {
-      label: 'Đang thi',
+      label: 'Đang làm bài',
       chip: 'border-[#9db8d8] bg-[#e8f2ff] text-[#1d4f91]',
       card: SEAT_CARD_SURFACE,
     }
@@ -275,6 +283,7 @@ function createEmptySeat(seatNumber: number): ProctorSeatItem {
     isSuspended: false,
     suspensionReason: null,
     checkedInAt: null,
+    examStartedAt: null,
     submittedAt: null,
   }
 }
@@ -347,6 +356,8 @@ export function ProctorAttendancePage() {
   const [violationDetails, setViolationDetails] = useState('')
   const [violationDetailsError, setViolationDetailsError] = useState('')
   const [violationDialogOpen, setViolationDialogOpen] = useState(false)
+  const [directVerificationTarget, setDirectVerificationTarget] = useState<ProctorSeatItem | null>(null)
+  const [directVerificationNote, setDirectVerificationNote] = useState('')
   const [loading, setLoading] = useState(false)
   const [busy, setBusy] = useState(false)
   const loadEpochRef = useRef(0)
@@ -423,6 +434,15 @@ export function ProctorAttendancePage() {
       attendanceRefreshInFlightRef.current = false
     }
   }, [])
+
+  useEffect(() => {
+    const activeShiftId = monitor?.shiftId
+    if (!canView || !activeShiftId) return
+    const timer = window.setInterval(() => {
+      void refreshAttendanceQuietly(activeShiftId)
+    }, 5_000)
+    return () => window.clearInterval(timer)
+  }, [canView, monitor?.shiftId, refreshAttendanceQuietly])
 
   const antiCheatHub = useAntiCheatHub(monitor?.shiftId ?? null, {
     enabled: Boolean(canView && monitor?.shiftId),
@@ -592,6 +612,37 @@ export function ProctorAttendancePage() {
     }
   }
 
+  const openDirectVerificationDialog = (seat: ProctorSeatItem) => {
+    if (!seat.ticketId || !canRecordAttendance || busy) return
+    setDirectVerificationTarget(seat)
+    setDirectVerificationNote('')
+  }
+
+  const closeDirectVerificationDialog = () => {
+    if (actionPendingRef.current || busy) return
+    setDirectVerificationTarget(null)
+    setDirectVerificationNote('')
+  }
+
+  const confirmDirectVerification = async () => {
+    const seat = directVerificationTarget
+    if (!seat?.ticketId || !canRecordAttendance || actionPendingRef.current || busy) return
+    actionPendingRef.current = true
+    setBusy(true)
+    try {
+      await proctorService.confirmDirectCheckInVerification(seat.ticketId, directVerificationNote.trim())
+      toast.success(`Đã xác nhận đối chiếu trực tiếp cho ghế ${seat.seatNumber}.`)
+      await loadAttendanceFor(monitor?.shiftId || shiftId, { force: true })
+      setDirectVerificationTarget(null)
+      setDirectVerificationNote('')
+    } catch (actionError) {
+      toast.error(getErrorMessage(actionError))
+    } finally {
+      actionPendingRef.current = false
+      setBusy(false)
+    }
+  }
+
   const reportViolation = async () => {
     if (
       !monitor?.shiftId ||
@@ -719,6 +770,27 @@ export function ProctorAttendancePage() {
               </div>
 
               <div className="flex flex-col gap-3 p-3.5 lg:min-h-80 lg:flex-1">
+                {selectedSeat.directCheckInVerificationStatus === 'PENDING' ? (
+                  <div className="rounded-xl border border-[#e8c781] bg-[#fff9eb] p-3 text-sm text-[#744900]">
+                    <strong>Cần đối chiếu trực tiếp</strong>
+                    <p className="mt-1">
+                      Lý do: {selectedSeat.directCheckInVerificationReason || 'Camera không khả dụng'}
+                    </p>
+                    <Button
+                      type="button"
+                      className="mt-3 min-h-10"
+                      disabled={!canRecordAttendance || busy}
+                      onClick={() => openDirectVerificationDialog(selectedSeat)}
+                    >
+                      Xác nhận đã đối chiếu
+                    </Button>
+                  </div>
+                ) : null}
+                {selectedSeat.directCheckInVerificationStatus === 'CONFIRMED' ? (
+                  <p className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm font-semibold text-emerald-800">
+                    Đã xác nhận đối chiếu trực tiếp lúc {formatClock(selectedSeat.directCheckInVerificationConfirmedAtUtc ?? null)}.
+                  </p>
+                ) : null}
                 {selectedSeat.hasCheckInPhoto && selectedSeat.ticketId && (
                   <Button
                     type="button"
@@ -1016,7 +1088,10 @@ export function ProctorAttendancePage() {
               </strong>
             </span>
             <span>
-              Đang thi <strong>{monitor.inProgressCount}</strong>
+              Đang chờ <strong>{monitor.waitingToStartCount ?? 0}</strong>
+            </span>
+            <span>
+              Đang làm bài <strong>{monitor.inProgressCount}</strong>
             </span>
             <span>
               Đã nộp <strong>{monitor.submittedCount}</strong>
@@ -1192,6 +1267,12 @@ export function ProctorAttendancePage() {
                             VP: {liveViolations}
                           </span>
                         ) : null}
+                        {seat.directCheckInVerificationStatus === 'PENDING' ? (
+                          <span className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-800">
+                            <UserCheck className="size-3 shrink-0" aria-hidden="true" />
+                            Cần đối chiếu
+                          </span>
+                        ) : null}
                       </div>
                     </button>
                   )
@@ -1226,6 +1307,55 @@ export function ProctorAttendancePage() {
         onClose={() => setSeatSheetOpen(false)}
       >
         {seatDetails}
+      </FormDialog>
+
+      <FormDialog
+        open={Boolean(directVerificationTarget?.ticketId)}
+        title="Xác nhận đối chiếu trực tiếp"
+        eyebrow="ĐIỂM DANH · GIÁM THỊ"
+        icon={UserCheck}
+        size="sm"
+        variant="calm"
+        nested={showSeatSheet}
+        busy={busy}
+        onClose={closeDirectVerificationDialog}
+        footer={
+          <DialogFooter variant="calm">
+            <Button type="button" variant="outline" onClick={closeDirectVerificationDialog} disabled={busy}>
+              Hủy
+            </Button>
+            <Button
+              type="button"
+              onClick={() => void confirmDirectVerification()}
+              disabled={busy || !directVerificationTarget?.ticketId}
+            >
+              {busy ? <LoaderCircle className="size-4 animate-spin" aria-hidden="true" /> : <UserCheck className="size-4" aria-hidden="true" />}
+              {busy ? 'Đang xác nhận…' : 'Xác nhận đã đối chiếu'}
+            </Button>
+          </DialogFooter>
+        }
+      >
+        <div className="space-y-4">
+          <div className="rounded-xl border border-[#d8c28b] bg-[#fff9eb] p-3.5 text-sm text-[#744900]">
+            <strong>
+              Ghế #{String(directVerificationTarget?.seatNumber ?? 0).padStart(2, '0')} ·{' '}
+              {directVerificationTarget?.studentCode}
+            </strong>
+            <p className="mt-1.5">
+              Chỉ xác nhận sau khi đã đối chiếu đúng sinh viên. Hành động này được lưu vào nhật ký kiểm toán.
+            </p>
+          </div>
+          <TextareaField
+            id="direct-verification-note"
+            label="Ghi chú đối chiếu (không bắt buộc)"
+            rows={3}
+            maxLength={500}
+            value={directVerificationNote}
+            onChange={(event) => setDirectVerificationNote(event.target.value)}
+            placeholder="Ví dụ: Đã đối chiếu thẻ sinh viên trực tiếp."
+            disabled={busy}
+          />
+        </div>
       </FormDialog>
 
       <FormDialog

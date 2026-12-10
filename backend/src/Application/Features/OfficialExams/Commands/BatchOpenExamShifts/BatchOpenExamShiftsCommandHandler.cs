@@ -55,6 +55,11 @@ public sealed class BatchOpenExamShiftsCommandHandler(IApplicationDbContext cont
             return Result<BatchOpenExamShiftsResponse>.Failure("BAD_REQUEST: Cần khai báo ít nhất 1 phòng thi cho ca thi.");
         }
 
+        if (!CheckInPhotoPolicy.IsValid(request.CheckInPhotoPolicy))
+        {
+            return Result<BatchOpenExamShiftsResponse>.Failure("BAD_REQUEST: Chính sách ảnh điểm danh không hợp lệ.");
+        }
+
         var normalizedGroupName = request.ShiftGroupName.Trim();
         var seenRooms = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var seenStaffIdsInBatch = new HashSet<Guid>();
@@ -258,6 +263,7 @@ public sealed class BatchOpenExamShiftsCommandHandler(IApplicationDbContext cont
                 ProctorUserId = room.ProctorUserId,
                 ExaminerUserId = room.ExaminerUserId,
                 Status = "scheduled",
+                CheckInPhotoPolicy = request.CheckInPhotoPolicy,
                 IsExamPublished = false,
                 CreatedAt = nowUtc
             });
@@ -307,7 +313,8 @@ public sealed class BatchOpenExamShiftsCommandHandler(IApplicationDbContext cont
                 CertificateHash: null,
                 ExamAttemptType: normalizedAttemptType,
                 AssignedTicketsCount: 0,
-                RemainingSeats: shift.MaxSeats))
+                RemainingSeats: shift.MaxSeats,
+                CheckInPhotoPolicy: shift.CheckInPhotoPolicy))
             .ToList();
 
         return Result<BatchOpenExamShiftsResponse>.Success(new BatchOpenExamShiftsResponse(

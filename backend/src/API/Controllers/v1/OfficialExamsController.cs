@@ -16,7 +16,9 @@ using OralExamination.Application.Features.OfficialExams.Commands.UpdateExamShif
 using OralExamination.Application.Features.OfficialExams.Commands.UpdateExamShiftStatus;
 using OralExamination.Application.Features.OfficialExams.Commands.DeleteExamShift;
 using OralExamination.Application.Features.OfficialExams.Commands.DistributeShiftTickets;
+using OralExamination.Application.Features.OfficialExams.Commands.DirectCheckInVerification;
 using OralExamination.Application.Features.OfficialExams;
+using OralExamination.Application.Features.OfficialExams.Common;
 using OralExamination.Application.Features.OfficialExams.Commands.AssignExamTicket;
 using OralExamination.Application.Features.OfficialExams.Commands.ConfigureOfficialExamFollowUp;
 using OralExamination.Application.Features.OfficialExams.Commands.CreateOfficialExamSession;
@@ -44,6 +46,7 @@ using OralExamination.Application.Features.OfficialExams.Commands.BatchCreateOff
 using OralExamination.Application.Features.OfficialExams.Commands.BatchOpenExamShifts;
 using OralExamination.Application.Features.OfficialExams.Commands.AutoAllocateSessionStudents;
 using OralExamination.Application.Features.OfficialExams.DTOs;
+using OralExamination.Application.Features.OfficialExams.Commands.StartExamTicket;
 using OralExamination.Application.Features.OfficialExams.Queries.ExportShiftExcel;
 using OralExamination.Application.Features.OfficialExams.Queries.ExportShiftPdf;
 using OralExamination.Application.Features.OfficialExams.Queries.GetAntiCheatLogs;
@@ -832,7 +835,8 @@ public class OfficialExamsController : ControllerBase
             request.ShiftGroupName,
             request.StartTime,
             request.EndTime,
-            request.Rooms), cancellationToken);
+            request.Rooms,
+            request.CheckInPhotoPolicy), cancellationToken);
 
         return result.IsSuccess
             ? StatusCode(StatusCodes.Status201Created, result.Value)
@@ -1124,7 +1128,8 @@ public class OfficialExamsController : ControllerBase
         if (actorId is null) return Unauthorized();
         var result = await _sender.Send(new UpdateExamShiftCommand(actorId.Value, GetActorRole(), id,
             request.ShiftName, request.RoomLab, request.StartTime, request.EndTime,
-            request.ProctorUserId, request.ExaminerUserId, request.MaxSeats), cancellationToken);
+            request.ProctorUserId, request.ExaminerUserId, request.MaxSeats,
+            request.CheckInPhotoPolicy), cancellationToken);
         return result.IsSuccess ? NoContent() : ShiftMutationProblem.Create(result.Error);
     }
 
@@ -1170,7 +1175,8 @@ public class OfficialExamsController : ControllerBase
             request.EndTime,
             request.ProctorUserId,
             request.ExaminerUserId,
-            request.MaxSeats), cancellationToken);
+            request.MaxSeats,
+            request.CheckInPhotoPolicy), cancellationToken);
 
         return result.IsSuccess ? Ok(result.Value) : OfficialExamProblem(result.Error);
     }
@@ -1347,8 +1353,9 @@ public class OfficialExamsController : ControllerBase
     }
 
     /// <summary>
-    /// Sinh viên điểm danh mở vé thi tại máy trạm/BYOD (Check-in Ticket -> IN_PROGRESS).
-    /// Khóa vé theo X-Device-Id và cấp 1-lần X-Kiosk-Session-Token; ip_address chỉ ghi nhận kiểm toán.
+    /// Sinh viên hoàn tất pre-check tại máy trạm/BYOD và vào phòng chờ.
+    /// Khóa vé theo X-Device-Id, cấp X-Kiosk-Session-Token và giữ SCHEDULED cho tới khi Giám thị điểm danh.
+    /// ip_address chỉ dùng cho kiểm toán.
     /// </summary>
     [HttpPost("tickets/{ticketId:guid}/check-in")]
     [Authorize(Roles = "student")]
@@ -1374,6 +1381,45 @@ public class OfficialExamsController : ControllerBase
             deviceId,
             kioskVersion), cancellationToken);
 
+        return result.IsSuccess ? Ok(result.Value) : OfficialExamProblem(result.Error);
+    }
+
+    /// <summary>
+    /// Khởi chạy đồng hồ bài thi sau khi Giám thị đã điểm danh và Kiosk đã gắn thiết bị.
+    /// </summary>
+    [HttpPost("tickets/{ticketId:guid}/start")]
+    [Authorize(Roles = "student")]
+    public async Task<IActionResult> StartTicket(
+        [FromRoute] Guid ticketId,
+        CancellationToken cancellationToken = default)
+    {
+        var actorId = GetActorId();
+        if (actorId is null) return Unauthorized();
+
+        var result = await _sender.Send(new StartExamTicketCommand(
+            actorId.Value,
+            ticketId,
+            DateTime.UtcNow,
+            ResolveDeviceId(),
+            ResolveKioskSessionToken()), cancellationToken);
+
+        return result.IsSuccess ? Ok(result.Value) : OfficialExamProblem(result.Error);
+    }
+
+    [HttpPost("tickets/{ticketId:guid}/direct-check-in-verification/request")]
+    [Authorize(Roles = "student")]
+    [ProducesResponseType(typeof(DirectCheckInVerificationResponse), StatusCodes.Status200OK)]
+    public async Task<IActionResult> RequestDirectCheckInVerification(
+        [FromRoute] Guid ticketId,
+        [FromBody] RequestDirectCheckInVerificationRequest? request,
+        CancellationToken cancellationToken = default)
+    {
+        var actorId = GetActorId();
+        if (actorId is null) return Unauthorized();
+        if (request is null) return OfficialExamProblem("VALIDATION: Lý do không có ảnh là bắt buộc.");
+        var result = await _sender.Send(
+            new RequestDirectCheckInVerificationCommand(actorId.Value, ticketId, request.Reason ?? string.Empty),
+            cancellationToken);
         return result.IsSuccess ? Ok(result.Value) : OfficialExamProblem(result.Error);
     }
 
@@ -2089,6 +2135,10 @@ public class OfficialExamsController : ControllerBase
         if (statusCode == StatusCodes.Status426UpgradeRequired)
         {
             problem.Extensions["errorCode"] = "KIOSK_UPGRADE_REQUIRED";
+            if (KioskVersionPolicy.TryExtractMinimumSupportedVersion(error, out var minimumSupportedVersion))
+            {
+                problem.Extensions["minimumSupportedVersion"] = minimumSupportedVersion;
+            }
         }
 
         return StatusCode(statusCode, problem);

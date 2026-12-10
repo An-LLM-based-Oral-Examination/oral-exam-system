@@ -423,6 +423,10 @@ public sealed class GetMyWorkstationTicketQueryHandler : IRequestHandler<GetMyWo
             CourseName: ticket.Shift.Session?.Course?.Name,
             HasCheckInPhoto: !string.IsNullOrWhiteSpace(ticket.CheckInPhotoObjectKey),
             CheckInPhotoCapturedAtUtc: ticket.CheckInPhotoCapturedAt,
-            RequireCheckInPhoto: _kioskSecurityOptions.RequireCheckInPhoto));
+            RequireCheckInPhoto: !string.Equals(ticket.Shift.CheckInPhotoPolicy, CheckInPhotoPolicy.Disabled, StringComparison.Ordinal),
+            CheckInPhotoPolicy: ticket.Shift.CheckInPhotoPolicy,
+            DirectCheckInVerificationStatus: ticket.DirectCheckInVerificationStatus,
+            DirectCheckInVerificationRequestedAtUtc: ticket.DirectCheckInVerificationRequestedAt,
+            DirectCheckInVerificationConfirmedAtUtc: ticket.DirectCheckInVerificationConfirmedAt));
     }
 }

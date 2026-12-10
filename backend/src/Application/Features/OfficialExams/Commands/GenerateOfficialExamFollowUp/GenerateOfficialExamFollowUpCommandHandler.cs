@@ -28,6 +28,8 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
         GenerateOfficialExamFollowUpCommand request,
         CancellationToken cancellationToken)
     {
+        var requestCancellationToken = cancellationToken;
+
         var ticket = await context.StudentExamTickets
             .AsNoTracking()
             .Include(t => t.Student)
@@ -306,6 +308,42 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
                 QuestionItemId: submission.QuestionItemId));
         }
 
+        var attemptClaim = await ClaimFollowUpAttemptAsync(
+            context,
+            request.TicketId,
+            submission.Id,
+            slotConfig.SectionId,
+            slotConfig.StructureSlotId,
+            cancellationToken);
+        if (attemptClaim.TerminalSkipped)
+        {
+            return Result<OfficialExamNextFollowUpResponse>.Success(new OfficialExamNextFollowUpResponse(
+                HasMoreFollowUp: false,
+                FollowUpIndex: submission.FollowUpIndex,
+                MaxFollowUpQuestions: maxFollowUp,
+                ParentSubmissionId: submission.Id,
+                QuestionId: submission.ExamQuestionId,
+                FollowUpPrompt: null,
+                QuestionItemId: submission.QuestionItemId));
+        }
+
+        if (!attemptClaim.IsOwner)
+        {
+            return Result<OfficialExamNextFollowUpResponse>.Success(new OfficialExamNextFollowUpResponse(
+                HasMoreFollowUp: false,
+                FollowUpIndex: submission.FollowUpIndex,
+                MaxFollowUpQuestions: maxFollowUp,
+                ParentSubmissionId: submission.Id,
+                QuestionId: submission.ExamQuestionId,
+                FollowUpPrompt: null,
+                QuestionItemId: submission.QuestionItemId,
+                IsProcessing: true));
+        }
+
+        using var followUpTimeout = CancellationTokenSource.CreateLinkedTokenSource(requestCancellationToken);
+        followUpTimeout.CancelAfter(TimeSpan.FromSeconds(OfficialExamRules.FollowUpCutoffSeconds));
+        cancellationToken = followUpTimeout.Token;
+
         var hasExistingEval = preClaim.HasExistingEval;
         var existingEvalPrompt = preClaim.ExistingEvalPrompt;
         var existingEvalSuspicious = preClaim.ExistingEvalSuspicious;
@@ -567,6 +605,15 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
                 return Result<OfficialExamNextFollowUpResponse>.Failure(releaseError);
             }
 
+            await CompleteFollowUpAttemptAsync(
+                context,
+                request.TicketId,
+                submission.Id,
+                slotConfig.SectionId,
+                slotConfig.StructureSlotId,
+                OfficialExamRules.FollowUpStatusSkippedNoFollowUp,
+                CancellationToken.None);
+
             return Result<OfficialExamNextFollowUpResponse>.Success(new OfficialExamNextFollowUpResponse(
                 HasMoreFollowUp: false,
                 FollowUpIndex: submission.FollowUpIndex,
@@ -742,6 +789,15 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
                 return Result<OfficialExamNextFollowUpResponse>.Failure(releaseError);
             }
 
+            await CompleteFollowUpAttemptAsync(
+                context,
+                request.TicketId,
+                submission.Id,
+                slotConfig.SectionId,
+                slotConfig.StructureSlotId,
+                OfficialExamRules.FollowUpStatusSkippedSystemError,
+                CancellationToken.None);
+
             return Result<OfficialExamNextFollowUpResponse>.Success(new OfficialExamNextFollowUpResponse(
                 HasMoreFollowUp: false,
                 FollowUpIndex: submission.FollowUpIndex,
@@ -841,6 +897,18 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
                     await context.SaveChangesAsync(ct);
                 }
 
+                await CompleteFollowUpAttemptInCurrentLockAsync(
+                    context,
+                    request.TicketId,
+                    tracked,
+                    slotConfig.SectionId,
+                    slotConfig.StructureSlotId,
+                    sectionStillAllowsFollowUp
+                        ? OfficialExamRules.FollowUpStatusGenerated
+                        : OfficialExamRules.FollowUpStatusSkippedSystemError,
+                    nowUtc,
+                    ct);
+
                 if (!sectionStillAllowsFollowUp)
                 {
                     return Result<OfficialExamNextFollowUpResponse>.Success(new OfficialExamNextFollowUpResponse(
@@ -864,6 +932,36 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
             },
             cancellationToken);
         }
+        catch (OperationCanceledException) when (!requestCancellationToken.IsCancellationRequested)
+        {
+            if (preClaim.ExtendedJobLease)
+            {
+                await TryReleaseOwnJobLeaseOnCancelAsync(context, request.TicketId, submission.Id, logger);
+            }
+
+            logger?.LogWarning(
+                "Follow-up generation exceeded the {TimeoutSeconds}s budget for submission {SubmissionId}; continuing without a follow-up.",
+                OfficialExamRules.FollowUpCutoffSeconds,
+                submission.Id);
+
+            await CompleteFollowUpAttemptAsync(
+                context,
+                request.TicketId,
+                submission.Id,
+                slotConfig.SectionId,
+                slotConfig.StructureSlotId,
+                OfficialExamRules.FollowUpStatusSkippedSystemError,
+                CancellationToken.None);
+
+            return Result<OfficialExamNextFollowUpResponse>.Success(new OfficialExamNextFollowUpResponse(
+                HasMoreFollowUp: false,
+                FollowUpIndex: submission.FollowUpIndex,
+                MaxFollowUpQuestions: maxFollowUp,
+                ParentSubmissionId: submission.Id,
+                QuestionId: submission.ExamQuestionId,
+                FollowUpPrompt: null,
+                QuestionItemId: submission.QuestionItemId));
+        }
         catch (OperationCanceledException)
         {
             if (preClaim.ExtendedJobLease)
@@ -873,6 +971,166 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
 
             throw;
         }
+    }
+
+    private static async Task<(bool IsOwner, bool TerminalSkipped)> ClaimFollowUpAttemptAsync(
+        IApplicationDbContext context,
+        Guid ticketId,
+        Guid submissionId,
+        Guid? sectionId,
+        Guid? slotId,
+        CancellationToken cancellationToken)
+    {
+        return await context.ExecuteTicketDecisionAsync(
+            ticketId,
+            async ct =>
+            {
+                var tracked = await context.ExamQuestionSubmissions
+                    .FirstOrDefaultAsync(s => s.Id == submissionId && s.TicketId == ticketId, ct);
+                if (tracked is null)
+                {
+                    return (false, true);
+                }
+
+                if (string.Equals(tracked.FollowUpGenerationStatus, OfficialExamRules.FollowUpStatusGenerated, StringComparison.Ordinal)
+                    || string.Equals(tracked.FollowUpGenerationStatus, OfficialExamRules.FollowUpStatusSkippedSystemError, StringComparison.Ordinal)
+                    || string.Equals(tracked.FollowUpGenerationStatus, OfficialExamRules.FollowUpStatusSkippedNoFollowUp, StringComparison.Ordinal))
+                {
+                    return (false, true);
+                }
+
+                var nowUtc = DateTime.UtcNow;
+                if (string.Equals(tracked.FollowUpGenerationStatus, OfficialExamRules.FollowUpStatusProcessing, StringComparison.Ordinal))
+                {
+                    var elapsedSeconds = tracked.FollowUpGenerationStartedAt.HasValue
+                        ? (nowUtc - tracked.FollowUpGenerationStartedAt.Value).TotalSeconds
+                        : OfficialExamRules.FollowUpCutoffSeconds;
+                    if (elapsedSeconds >= OfficialExamRules.FollowUpCutoffSeconds)
+                    {
+                        await CompleteFollowUpAttemptInCurrentLockAsync(
+                            context,
+                            ticketId,
+                            tracked,
+                            sectionId,
+                            slotId,
+                            OfficialExamRules.FollowUpStatusSkippedSystemError,
+                            nowUtc,
+                            ct);
+                        return (false, true);
+                    }
+
+                    return (false, false);
+                }
+
+                tracked.FollowUpGenerationStatus = OfficialExamRules.FollowUpStatusProcessing;
+                tracked.FollowUpCorrelationId = Guid.NewGuid();
+                tracked.FollowUpGenerationStartedAt = nowUtc;
+                tracked.FollowUpGenerationCompletedAt = null;
+                tracked.FollowUpCompensatedSeconds = 0;
+                await context.SaveChangesAsync(ct);
+                return (true, false);
+            },
+            cancellationToken);
+    }
+
+    private static async Task CompleteFollowUpAttemptAsync(
+        IApplicationDbContext context,
+        Guid ticketId,
+        Guid submissionId,
+        Guid? sectionId,
+        Guid? slotId,
+        string terminalStatus,
+        CancellationToken cancellationToken)
+    {
+        await context.ExecuteTicketDecisionAsync(
+            ticketId,
+            async ct =>
+            {
+                var tracked = await context.ExamQuestionSubmissions
+                    .FirstOrDefaultAsync(s => s.Id == submissionId && s.TicketId == ticketId, ct);
+                if (tracked is not null)
+                {
+                    await CompleteFollowUpAttemptInCurrentLockAsync(
+                        context, ticketId, tracked, sectionId, slotId, terminalStatus, DateTime.UtcNow, ct);
+                }
+
+                return true;
+            },
+            cancellationToken);
+    }
+
+    private static async Task CompleteFollowUpAttemptInCurrentLockAsync(
+        IApplicationDbContext context,
+        Guid ticketId,
+        ExamQuestionSubmission tracked,
+        Guid? sectionId,
+        Guid? slotId,
+        string terminalStatus,
+        DateTime nowUtc,
+        CancellationToken cancellationToken)
+    {
+        if (!string.Equals(tracked.FollowUpGenerationStatus, OfficialExamRules.FollowUpStatusProcessing, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        var startedAt = tracked.FollowUpGenerationStartedAt ?? nowUtc;
+        var compensatedSeconds = Math.Clamp(
+            (int)Math.Ceiling(Math.Max(0, (nowUtc - startedAt).TotalSeconds)),
+            0,
+            OfficialExamRules.FollowUpCutoffSeconds);
+
+        tracked.FollowUpGenerationStatus = terminalStatus;
+        tracked.FollowUpGenerationCompletedAt = nowUtc;
+        tracked.FollowUpCompensatedSeconds = compensatedSeconds;
+
+        if (compensatedSeconds > 0)
+        {
+            var ticket = await context.StudentExamTickets
+                .Include(t => t.Shift)
+                .FirstOrDefaultAsync(t => t.Id == ticketId, cancellationToken);
+            if (ticket is not null && ticket.ExamDeadlineUtc.HasValue)
+            {
+                var shiftEndUtc = TicketSectionClockHelper.AsUtc(ticket.Shift.EndTime);
+                ticket.ExamDeadlineUtc = TicketSectionClockHelper.MinUtc(
+                    TicketSectionClockHelper.AsUtc(ticket.ExamDeadlineUtc.Value).AddSeconds(compensatedSeconds),
+                    shiftEndUtc);
+
+                TicketSectionState? sectionState = null;
+                if (sectionId.HasValue)
+                {
+                    sectionState = await context.TicketSectionStates.FirstOrDefaultAsync(
+                        s => s.TicketId == ticketId
+                            && s.SectionId == sectionId.Value
+                            && s.Status == TicketSectionStatus.InProgress,
+                        cancellationToken);
+                    if (sectionState?.DeadlineUtc is not null)
+                    {
+                        sectionState.DeadlineUtc = TicketSectionClockHelper.MinUtc(
+                            TicketSectionClockHelper.AsUtc(sectionState.DeadlineUtc.Value).AddSeconds(compensatedSeconds),
+                            ticket.ExamDeadlineUtc.Value);
+                    }
+                }
+
+                if (slotId.HasValue)
+                {
+                    var slotState = await context.TicketSlotStates.FirstOrDefaultAsync(
+                        s => s.TicketId == ticketId
+                            && s.SlotId == slotId.Value
+                            && s.Status == TicketSlotStatus.InProgress,
+                        cancellationToken);
+                    if (slotState?.DeadlineUtc is not null)
+                    {
+                        var capUtc = sectionState?.DeadlineUtc ?? ticket.ExamDeadlineUtc;
+                        slotState.DeadlineUtc = TicketSectionClockHelper.MinUtc(
+                            TicketSectionClockHelper.AsUtc(slotState.DeadlineUtc.Value).AddSeconds(compensatedSeconds),
+                            capUtc!.Value);
+                    }
+                }
+            }
+        }
+
+        await context.SaveChangesAsync(cancellationToken);
     }
 
     private static async Task TryReleaseOwnJobLeaseOnCancelAsync(

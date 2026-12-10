@@ -139,6 +139,7 @@ public static class AuthenticationServiceCollectionExtensions
         services.AddSingleton<IAccessTokenIssuer, JwtAccessTokenIssuer>();
         services.AddSingleton<IPasswordHasher, Pbkdf2PasswordHasher>();
         services.AddSingleton<IClassJoinPasswordProtector, AesGcmClassJoinPasswordProtector>();
+        services.AddSingleton<IOfficialExamRecordingLeaseProtector, AesGcmOfficialExamRecordingLeaseProtector>();
         return services;
     }
 }

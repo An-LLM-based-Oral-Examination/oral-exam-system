@@ -323,6 +323,7 @@ public class AntiCheatLogTests
             EndTime = DateTime.UtcNow.AddMinutes(45),
             Status = "in_progress",
             IsExamPublished = true,
+            CheckInPhotoPolicy = CheckInPhotoPolicy.Disabled,
             MaxSeats = 24
         };
         var structure = new ExamStructure

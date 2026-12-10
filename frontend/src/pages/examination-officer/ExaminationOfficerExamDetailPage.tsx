@@ -292,6 +292,9 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
   const [editEndTime, setEditEndTime] = useState('')
   const [editProctorUserId, setEditProctorUserId] = useState('')
   const [editExaminerUserId, setEditExaminerUserId] = useState('')
+  const [editCheckInPhotoPolicy, setEditCheckInPhotoPolicy] = useState<
+    NonNullable<ExamShift['checkInPhotoPolicy']>
+  >('REQUIRED_WITH_PROCTOR_FALLBACK')
   const [editBusy, setEditBusy] = useState(false)
   const [editError, setEditError] = useState('')
 
@@ -622,6 +625,7 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
     setEditEndTime(toDateTimeLocalValue(shift.endTime))
     setEditProctorUserId(shift.proctorUserId ?? '')
     setEditExaminerUserId(shift.examinerUserId ?? '')
+    setEditCheckInPhotoPolicy(shift.checkInPhotoPolicy ?? 'REQUIRED_WITH_PROCTOR_FALLBACK')
     setEditMaxSeats(String(shift.maxSeats ?? DEFAULT_SHIFT_CAPACITY))
     setEditError('')
   }
@@ -739,6 +743,7 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
         proctorUserId: proctorId,
         examinerUserId: examinerId,
         maxSeats: capacityCheck.value,
+        checkInPhotoPolicy: editCheckInPhotoPolicy,
       })
       toast.success('Đã cập nhật ca thi thành công.')
       setEditingShift(null)
@@ -2440,6 +2445,30 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
                     {editCapacityValidation.error}
                   </span>
                 ) : null}
+              </label>
+              <label
+                className="grid gap-1.5 text-xs font-bold text-[#1E3A5F]"
+                htmlFor="detail-edit-check-in-photo-policy"
+              >
+                Chính sách ảnh điểm danh
+                <select
+                  id="detail-edit-check-in-photo-policy"
+                  className={ds.field}
+                  value={editCheckInPhotoPolicy}
+                  disabled={editBusy}
+                  onChange={(event) => {
+                    setEditCheckInPhotoPolicy(
+                      event.target.value as NonNullable<ExamShift['checkInPhotoPolicy']>,
+                    )
+                    if (editError) setEditError('')
+                  }}
+                >
+                  <option value="REQUIRED_WITH_PROCTOR_FALLBACK">
+                    Bắt buộc ảnh, cho phép Giám thị đối chiếu trực tiếp
+                  </option>
+                  <option value="REQUIRED_PHOTO_ONLY">Bắt buộc ảnh, không cho phép bỏ qua</option>
+                  <option value="DISABLED">Tắt kiểm tra ảnh</option>
+                </select>
               </label>
             </form>
           </FormDialog>

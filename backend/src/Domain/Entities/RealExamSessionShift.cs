@@ -14,6 +14,7 @@ public partial class RealExamSessionShift
     public DateTime EndTime { get; set; }
     public Guid? ProctorUserId { get; set; }
     public string Status { get; set; } = "scheduled";
+    public string CheckInPhotoPolicy { get; set; } = "REQUIRED_WITH_PROCTOR_FALLBACK";
     public bool IsExamPublished { get; set; } = false;
     public DateTime? PublishedAt { get; set; }
     public Guid? ExaminerUserId { get; set; }

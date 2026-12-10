@@ -15,7 +15,8 @@ namespace OralExamination.Application.Features.OfficialExams.Commands.CreateQues
 
 public sealed class CreateQuestionAudioUploadAuthorizationCommandHandler(
     IApplicationDbContext context,
-    IStorageService storageService)
+    IStorageService storageService,
+    IOfficialExamRecordingLeaseProtector? recordingLeaseProtector = null)
     : IRequestHandler<CreateQuestionAudioUploadAuthorizationCommand, Result<OfficialExamAudioUploadAuthorizationResponse>>
 {
     public async Task<Result<OfficialExamAudioUploadAuthorizationResponse>> Handle(
@@ -218,11 +219,29 @@ public sealed class CreateQuestionAudioUploadAuthorizationCommandHandler(
             return Result<OfficialExamAudioUploadAuthorizationResponse>.Failure($"UNPROCESSABLE: {ex.Message}");
         }
 
+        var sectionState = sectionStates.FirstOrDefault(s => s.SectionId == slotConfig.SectionId);
+        var slotState = slotStates.FirstOrDefault(s => s.SlotId == slotConfig.StructureSlotId);
+        var authoritativeDeadline = slotState?.DeadlineUtc ?? sectionState?.DeadlineUtc ?? effectiveExamDeadline;
+        var leaseExpiresAtUtc = (authoritativeDeadline ?? request.AtUtc)
+            .AddSeconds(OfficialExamRules.SealedAudioUploadGraceSeconds);
+        var normalizedDeviceId = request.DeviceId?.Trim() ?? string.Empty;
+        var leaseToken = recordingLeaseProtector?.Protect(new OfficialExamRecordingLease(
+            ticket.Id,
+            request.QuestionId,
+            request.QuestionItemId,
+            request.FollowUpIndex,
+            slotConfig.StructureSlotId,
+            normalizedDeviceId,
+            request.AtUtc,
+            leaseExpiresAtUtc));
+
         return Result<OfficialExamAudioUploadAuthorizationResponse>.Success(new OfficialExamAudioUploadAuthorizationResponse(
             upload.ObjectKey,
             Path.GetFileName(upload.ObjectKey),
             upload.UploadUrl,
             upload.ExpiresAt,
-            upload.RequiredHeaders));
+            upload.RequiredHeaders,
+            leaseToken,
+            leaseExpiresAtUtc));
     }
 }

@@ -301,6 +301,11 @@ public sealed class AssignExamTicketCommandHandler : IRequestHandler<AssignExamT
             ticket.ExamDeadlineUtc,
             ExamCode: ticket.ExamCode,
             HasCheckInPhoto: !string.IsNullOrWhiteSpace(ticket.CheckInPhotoObjectKey),
-            CheckInPhotoCapturedAtUtc: ticket.CheckInPhotoCapturedAt);
+            CheckInPhotoCapturedAtUtc: ticket.CheckInPhotoCapturedAt,
+            RequireCheckInPhoto: !string.Equals(ticket.Shift.CheckInPhotoPolicy, CheckInPhotoPolicy.Disabled, StringComparison.Ordinal),
+            CheckInPhotoPolicy: ticket.Shift.CheckInPhotoPolicy,
+            DirectCheckInVerificationStatus: ticket.DirectCheckInVerificationStatus,
+            DirectCheckInVerificationRequestedAtUtc: ticket.DirectCheckInVerificationRequestedAt,
+            DirectCheckInVerificationConfirmedAtUtc: ticket.DirectCheckInVerificationConfirmedAt);
     }
 }

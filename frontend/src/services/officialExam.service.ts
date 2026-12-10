@@ -624,6 +624,7 @@ function normalizeShift(value: unknown): ExamShift {
     maxSeats,
     assignedTicketsCount,
     remainingSeats,
+    checkInPhotoPolicy: (readString(record, 'checkInPhotoPolicy') ?? 'REQUIRED_WITH_PROCTOR_FALLBACK') as ExamShift['checkInPhotoPolicy'],
   }
 }
 

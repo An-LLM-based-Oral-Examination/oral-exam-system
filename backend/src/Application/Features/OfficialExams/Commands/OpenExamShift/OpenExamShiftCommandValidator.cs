@@ -45,5 +45,9 @@ public sealed class OpenExamShiftCommandValidator : AbstractValidator<OpenExamSh
         RuleFor(command => command.MaxSeats)
             .InclusiveBetween(OfficialExamRules.MinSeat, OfficialExamRules.MaxSeat)
             .WithMessage($"Sức chứa ca thi phải từ {OfficialExamRules.MinSeat} đến {OfficialExamRules.MaxSeat}.");
+
+        RuleFor(command => command.CheckInPhotoPolicy)
+            .Must(OralExamination.Domain.Enums.CheckInPhotoPolicy.IsValid)
+            .WithMessage("Chính sách ảnh điểm danh không hợp lệ.");
     }
 }

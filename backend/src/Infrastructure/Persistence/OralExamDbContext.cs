@@ -1130,6 +1130,7 @@ public partial class OralExamDbContext : DbContext, IApplicationDbContext
                 t.HasCheckConstraint("ck_shifts_time", "end_time > start_time");
                 t.HasCheckConstraint("ck_shifts_status", "status IN ('scheduled', 'in_progress', 'completed', 'cancelled')");
                 t.HasCheckConstraint("ck_shifts_max_seats", "max_seats >= 1 AND max_seats <= 40");
+                t.HasCheckConstraint("ck_shifts_check_in_photo_policy", "check_in_photo_policy IN ('REQUIRED_WITH_PROCTOR_FALLBACK', 'REQUIRED_PHOTO_ONLY', 'DISABLED')");
             });
             entity.HasKey(e => e.Id);
             entity.Property(e => e.Id).HasColumnName("id").HasDefaultValueSql("gen_random_uuid()");
@@ -1141,6 +1142,7 @@ public partial class OralExamDbContext : DbContext, IApplicationDbContext
             entity.Property(e => e.EndTime).HasColumnName("end_time").IsRequired();
             entity.Property(e => e.ProctorUserId).HasColumnName("proctor_user_id");
             entity.Property(e => e.Status).HasColumnName("status").HasMaxLength(20).HasDefaultValue("scheduled");
+            entity.Property(e => e.CheckInPhotoPolicy).HasColumnName("check_in_photo_policy").HasMaxLength(40).HasDefaultValue("REQUIRED_WITH_PROCTOR_FALLBACK").IsRequired();
             entity.Property(e => e.IsExamPublished).HasColumnName("is_exam_published").HasDefaultValue(false).IsRequired();
             entity.Property(e => e.PublishedAt).HasColumnName("published_at");
             entity.Property(e => e.ExaminerUserId).HasColumnName("examiner_user_id");
@@ -1173,6 +1175,7 @@ public partial class OralExamDbContext : DbContext, IApplicationDbContext
                 t.HasCheckConstraint("ck_tickets_seat", "seat_number >= 1 AND seat_number <= 40");
                 t.HasCheckConstraint("ck_tickets_status", "status IN ('SCHEDULED', 'IN_PROGRESS', 'SUBMITTED', 'AI_GRADED', 'AUDITED', 'PUBLISHED', 'LOCKED')");
                 t.HasCheckConstraint("ck_tickets_ack_status", "student_acknowledgement_status IN ('PENDING', 'ACKNOWLEDGED', 'APPEALED')");
+                t.HasCheckConstraint("ck_tickets_direct_check_in_verification_status", "direct_check_in_verification_status IN ('NONE', 'PENDING', 'CONFIRMED')");
             });
             entity.HasKey(e => e.Id);
             entity.Property(e => e.Id).HasColumnName("id").HasDefaultValueSql("gen_random_uuid()");
@@ -1188,6 +1191,12 @@ public partial class OralExamDbContext : DbContext, IApplicationDbContext
             entity.Property(e => e.CheckInPhotoObjectKey).HasColumnName("check_in_photo_object_key").HasMaxLength(500);
             entity.Property(e => e.CheckInPhotoSha256).HasColumnName("check_in_photo_sha256").HasMaxLength(64);
             entity.Property(e => e.CheckInPhotoCapturedAt).HasColumnName("check_in_photo_captured_at");
+            entity.Property(e => e.DirectCheckInVerificationStatus).HasColumnName("direct_check_in_verification_status").HasMaxLength(20).HasDefaultValue("NONE").IsRequired();
+            entity.Property(e => e.DirectCheckInVerificationRequestedAt).HasColumnName("direct_check_in_verification_requested_at");
+            entity.Property(e => e.DirectCheckInVerificationReason).HasColumnName("direct_check_in_verification_reason").HasMaxLength(500);
+            entity.Property(e => e.DirectCheckInVerificationConfirmedBy).HasColumnName("direct_check_in_verification_confirmed_by");
+            entity.Property(e => e.DirectCheckInVerificationConfirmedAt).HasColumnName("direct_check_in_verification_confirmed_at");
+            entity.Property(e => e.DirectCheckInVerificationNote).HasColumnName("direct_check_in_verification_note").HasMaxLength(500);
             entity.Property(e => e.Status).HasColumnName("status").HasMaxLength(20).HasDefaultValue("SCHEDULED");
             entity.Property(e => e.StudentAcknowledgementStatus).HasColumnName("student_acknowledgement_status").HasMaxLength(20).HasDefaultValue("PENDING").IsRequired();
             entity.Property(e => e.GradesPublishedAt).HasColumnName("grades_published_at");
@@ -1210,6 +1219,11 @@ public partial class OralExamDbContext : DbContext, IApplicationDbContext
                 .WithMany(p => p.ExamTickets)
                 .HasForeignKey(d => d.StudentId)
                 .OnDelete(DeleteBehavior.Cascade);
+
+            entity.HasOne(d => d.DirectCheckInVerificationConfirmedByUser)
+                .WithMany()
+                .HasForeignKey(d => d.DirectCheckInVerificationConfirmedBy)
+                .OnDelete(DeleteBehavior.Restrict);
         });
 
 

@@ -18,7 +18,8 @@ namespace OralExamination.Application.Features.OfficialExams.Commands.SubmitOffi
 public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
     IApplicationDbContext context,
     IStorageService storageService,
-    TimeProvider? clock = null)
+    TimeProvider? clock = null,
+    IOfficialExamRecordingLeaseProtector? recordingLeaseProtector = null)
     : IRequestHandler<SubmitOfficialQuestionAnswerCommand, Result<SubmitOfficialQuestionAnswerResponse>>
 {
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
@@ -183,6 +184,28 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
         var normalizedSha256 = request.AudioHashSha256.Trim().ToLowerInvariant();
         var normalizedObjectKey = request.AudioObjectKey.Trim();
 
+        var hasRecordingLease = !string.IsNullOrWhiteSpace(request.RecordingLeaseToken);
+        var recordingLeaseIsValid = false;
+        if (hasRecordingLease)
+        {
+            if (recordingLeaseProtector is null
+                || !recordingLeaseProtector.TryUnprotect(request.RecordingLeaseToken, out var lease)
+                || lease is null
+                || lease.TicketId != preTicket.Id
+                || lease.QuestionId != request.QuestionId
+                || lease.QuestionItemId != request.QuestionItemId
+                || lease.FollowUpIndex != request.FollowUpIndex
+                || lease.StructureSlotId != slotConfig.StructureSlotId
+                || !string.Equals(lease.DeviceId, request.DeviceId?.Trim(), StringComparison.Ordinal)
+                || preNowUtc < lease.IssuedAtUtc.AddSeconds(-5)
+                || preNowUtc > lease.ExpiresAtUtc)
+            {
+                return Result<SubmitOfficialQuestionAnswerResponse>.Failure(
+                    "CONFLICT: RECORDING_LEASE_INVALID_OR_EXPIRED - Quyền truyền bản ghi đã hết hạn hoặc không khớp câu hỏi/thiết bị.");
+            }
+            recordingLeaseIsValid = true;
+        }
+
         var expectedObjectKey = OfficialExamAudioObjectKey.CreateForQuestion(
             preTicket.ShiftId,
             preTicket.Id,
@@ -256,7 +279,7 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
             slotConfig.StructureSlotId,
             preNowUtc,
             cancellationToken);
-        if (preClockError is not null)
+        if (preClockError is not null && !recordingLeaseIsValid)
         {
             return Result<SubmitOfficialQuestionAnswerResponse>.Failure(preClockError);
         }
@@ -438,7 +461,7 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
                     slotConfig.StructureSlotId,
                     nowUtc,
                     ct);
-                if (lockedClockError is not null)
+                if (lockedClockError is not null && !recordingLeaseIsValid)
                 {
                     return Result<SubmitOfficialQuestionAnswerResponse>.Failure(lockedClockError);
                 }

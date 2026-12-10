@@ -37,4 +37,24 @@ public static class KioskVersionPolicy
 
     public static string UpgradeRequiredError(string minimumSupportedVersion) =>
         $"UPGRADE_REQUIRED: Phiên bản Desktop Kiosk tối thiểu được hỗ trợ là {minimumSupportedVersion}.";
+
+    public static bool TryExtractMinimumSupportedVersion(string? error, out string minimumSupportedVersion)
+    {
+        const string marker = "tối thiểu được hỗ trợ là ";
+        minimumSupportedVersion = string.Empty;
+        if (string.IsNullOrWhiteSpace(error)) return false;
+
+        var markerIndex = error.IndexOf(marker, StringComparison.OrdinalIgnoreCase);
+        if (markerIndex < 0) return false;
+
+        var valueStart = markerIndex + marker.Length;
+        var valueEnd = valueStart;
+        while (valueEnd < error.Length
+            && (char.IsAsciiLetterOrDigit(error[valueEnd]) || error[valueEnd] is '.' or '_' or '+' or '-'))
+        {
+            valueEnd++;
+        }
+        minimumSupportedVersion = error[valueStart..valueEnd].Trim().TrimEnd('.');
+        return minimumSupportedVersion.Length > 0;
+    }
 }
