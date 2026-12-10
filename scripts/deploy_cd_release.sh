@@ -143,6 +143,25 @@ if [[ "$pdf_require_cert_lower" != "false" ]]; then
 fi
 
 compose=(docker compose -f docker-compose.yml -f docker-compose.prod.yml)
+compose_demo_override="$(read_env_value "COMPOSE_DEMO_OVERRIDE")"
+compose_demo_override="${compose_demo_override:-${COMPOSE_DEMO_OVERRIDE:-auto}}"
+compose_demo_override="${compose_demo_override#"${compose_demo_override%%[![:space:]]*}"}"
+compose_demo_override="${compose_demo_override%"${compose_demo_override##*[![:space:]]}"}"
+compose_demo_override_lower="$(printf '%s' "$compose_demo_override" | tr '[:upper:]' '[:lower:]')"
+host_cpus="$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)"
+use_demo_override=false
+if [[ "$compose_demo_override_lower" == "true" || "$compose_demo_override_lower" == "1" ]]; then
+  test -f docker-compose.demo.yml || { echo "COMPOSE_DEMO_OVERRIDE=true requires docker-compose.demo.yml" >&2; exit 1; }
+  use_demo_override=true
+elif [[ "$compose_demo_override_lower" != "false" && "$compose_demo_override_lower" != "0" ]]; then
+  if [[ "$host_cpus" =~ ^[0-9]+$ ]] && (( host_cpus <= 2 )) && [[ -f docker-compose.demo.yml ]]; then
+    use_demo_override=true
+  fi
+fi
+if [[ "$use_demo_override" == "true" ]]; then
+  compose+=(-f docker-compose.demo.yml)
+  echo "Using docker-compose.demo.yml override (host CPUs: ${host_cpus}, COMPOSE_DEMO_OVERRIDE=${compose_demo_override})."
+fi
 pg_user="$(read_env_value "POSTGRES_USER")"
 pg_db="$(read_env_value "POSTGRES_DB")"
 pg_user="${pg_user:-oralexam}"
@@ -256,7 +275,7 @@ if ! curl -fsS --max-time 5 "http://127.0.0.1:${frontend_http_port}/healthz" >/d
   rollback
   exit 1
 fi
-if [[ -f /etc/letsencrypt/live/oralexam.io.vn/fullchain.pem || "${REQUIRE_HTTPS_HEALTHCHECK:-false}" == "true" ]]; then
+if [[ -f /etc/letsencrypt/live/oralexam.io.vn/fullchain.pem || -f /opt/oralexam/tls/live/oralexam.io.vn/fullchain.pem || "${REQUIRE_HTTPS_HEALTHCHECK:-false}" == "true" ]]; then
   if ! curl -fsS --max-time 10 --resolve "oralexam.io.vn:443:127.0.0.1" "https://oralexam.io.vn/healthz" >/dev/null; then
     rollback
     exit 1
