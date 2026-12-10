@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import {
-  AlertTriangle,
   CheckCircle2,
   LoaderCircle,
   RefreshCw,
@@ -24,6 +23,7 @@ import {
   formatDlqTaskTypeLabel,
 } from '@/components/examination-officer/eoFormatters'
 import { eoUi } from '@/components/examination-officer/eoUi'
+import { TableRowsSkeleton } from '@/components/examination-officer/PortalVipPrimitives'
 
 const DLQ_PAGE_SIZE = 20
 
@@ -254,35 +254,23 @@ export function ExaminationOfficerDlqPage() {
 
   return (
     <div className={eoUi.page}>
-      <header className={eoUi.cardPadded}>
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="flex min-w-0 items-center gap-3.5">
-            <div className="flex size-11 shrink-0 items-center justify-center rounded-2xl bg-[linear-gradient(180deg,#235BA3_0%,#1C4D8D_100%)] text-white shadow-[0_6px_16px_-4px_rgba(28,77,141,0.42)]">
-              <AlertTriangle className="size-5" aria-hidden="true" />
-            </div>
-            <div className="min-w-0">
-              <p className="text-[11px] font-semibold tracking-[0.12em] text-[#1C4D8D] uppercase">
-                Cổng Khảo thí
-              </p>
-              <h2 className="mt-0.5 text-lg font-bold tracking-[-0.015em] text-[#0F2854]">
-                Bài chấm cần xử lý
-              </h2>
-              <p className="mt-0.5 text-xs text-[#526D8F]">
-                Chấm lại hoặc xác nhận các bài thi chính thức gặp lỗi chấm tự động.
-              </p>
-            </div>
-          </div>
-          <span className={cn(eoUi.pillSuccess, 'px-3 py-1.5')}>
-            <ShieldCheck className="size-3.5" aria-hidden="true" />
-            Bảo toàn dữ liệu bài thi
-          </span>
+      <header className={eoUi.pageHeader}>
+        <div className="min-w-0">
+          <h2 className={eoUi.pageTitle}>Bài chấm cần xử lý</h2>
+          <p className={eoUi.pageSubtitle}>
+            Chấm lại hoặc xác nhận các bài thi chính thức gặp lỗi chấm tự động.
+          </p>
         </div>
+        <span className={cn(eoUi.pillSuccess, 'shrink-0 self-start px-3 py-1 sm:self-center')}>
+          <ShieldCheck className="size-3.5" aria-hidden="true" />
+          Bảo toàn dữ liệu bài thi
+        </span>
       </header>
 
       {error ? (
         <div
           role="alert"
-          className="flex items-center justify-between gap-3 rounded-2xl border border-rose-500/30 bg-[#FDF0F2] px-4 py-3 text-sm font-medium text-[#B8344B]"
+          className="flex items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-medium text-rose-700"
         >
           <span>{error}</span>
           <button
@@ -303,15 +291,15 @@ export function ExaminationOfficerDlqPage() {
             'flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between',
           )}
         >
-          <div>
+          <div className="min-w-0 flex-1">
             <h3 className={eoUi.cardTitle}>Danh sách bài chấm cần xử lý</h3>
             <p className={eoUi.cardHint}>
               Chỉ hiển thị các bài thuộc kỳ thi chính thức do Khảo thí phụ trách ({totalFilteredCount}
               /{tasks.length} mục).
             </p>
           </div>
-          <div className="flex w-full flex-wrap items-center gap-2 lg:w-auto">
-            <label className="relative block min-w-0 flex-1 sm:w-64 sm:flex-initial">
+          <div className="flex w-full shrink-0 flex-wrap items-center gap-2 lg:w-auto">
+            <label className="relative block min-w-0 flex-1 sm:w-72 sm:flex-initial">
               <span className="sr-only">Tìm kiếm theo MSSV, mã vé, mã bài nộp hoặc lỗi</span>
               <Search
                 className="pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2 text-[#526D8F]"
@@ -339,7 +327,7 @@ export function ExaminationOfficerDlqPage() {
             </button>
           </div>
         </div>
-        <div className="border-b border-[#4988C4]/18 bg-[#F7FBFF]/75 px-5 py-3">
+        <div className="border-b-[1.5px] border-[#7EAAD6] bg-[#F4F9FD] px-5 py-3">
           <StatusTabs
             variant="pills"
             label="Lọc trạng thái bài chấm"
@@ -385,7 +373,7 @@ export function ExaminationOfficerDlqPage() {
                     : loadedStatus === 'all'
                       ? abandonedCountInAll
                       : undefined,
-                dotClass: 'bg-slate-400',
+                dotClass: 'bg-[#8DA6C2]',
               },
               {
                 value: 'all',
@@ -396,37 +384,37 @@ export function ExaminationOfficerDlqPage() {
           />
         </div>
         {loading ? (
-          <div className="p-8 text-center text-sm font-medium text-[#526D8F]">
-            Đang tải danh sách bài chấm…
-          </div>
-        ) : error ? null : totalFilteredCount === 0 ? (
-          <div className="p-6">
-            <EmptyState
-              compact
-              icon={CheckCircle2}
-              title={
-                searchQuery.trim()
-                  ? 'Không tìm thấy bài chấm phù hợp'
-                  : 'Không có bài chấm cần xử lý'
-              }
-              description={
-                searchQuery.trim()
-                  ? 'Thử xóa bộ lọc tìm kiếm hoặc kiểm tra lại mã vé / MSSV.'
-                  : 'Không có bài thi nào phù hợp với bộ lọc hiện tại.'
-              }
-            />
-          </div>
-        ) : (
-          <>
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-sm">
+          <TableRowsSkeleton rows={5} label="Đang tải danh sách bài chấm…" />
+        ) : error ? null : (
+          <div key={`${status}-${safePageNumber}`} className="eo-panel-swap">
+            {totalFilteredCount === 0 ? (
+              <div className="bg-[#DFECF9]/60 p-6">
+                <EmptyState
+                  compact
+                  icon={CheckCircle2}
+                  title={
+                    searchQuery.trim()
+                      ? 'Không tìm thấy bài chấm phù hợp'
+                      : 'Không có bài chấm cần xử lý'
+                  }
+                  description={
+                    searchQuery.trim()
+                      ? 'Thử xóa bộ lọc tìm kiếm hoặc kiểm tra lại mã vé / MSSV.'
+                      : 'Không có bài thi nào phù hợp với bộ lọc hiện tại.'
+                  }
+                />
+              </div>
+            ) : (
+              <>
+                <div className="overflow-x-auto">
+              <table className="w-full min-w-[820px] text-left text-sm">
                 <thead className={eoUi.tableHead}>
                   <tr>
-                    <th className="px-4 py-3">Bài chấm &amp; Ngữ cảnh</th>
-                    <th className="px-4 py-3">Nội dung sự cố</th>
-                    <th className="px-4 py-3 whitespace-nowrap">Thời điểm</th>
-                    <th className="px-4 py-3 whitespace-nowrap">Trạng thái</th>
-                    <th className="px-4 py-3 text-right whitespace-nowrap">Thao tác</th>
+                    <th className="px-5 py-3">Bài chấm &amp; Ngữ cảnh</th>
+                    <th className="px-5 py-3">Nội dung sự cố</th>
+                    <th className="px-5 py-3 whitespace-nowrap">Thời điểm</th>
+                    <th className="px-5 py-3 whitespace-nowrap">Trạng thái</th>
+                    <th className="px-5 py-3 text-right whitespace-nowrap">Thao tác</th>
                   </tr>
                 </thead>
                 <tbody className={eoUi.tableBody}>
@@ -440,7 +428,7 @@ export function ExaminationOfficerDlqPage() {
                     const isResolved = task.status.toLowerCase() === 'resolved'
                     return (
                       <tr key={task.id} className={eoUi.tableRow}>
-                        <td className="max-w-[230px] px-4 py-3.5 align-top" title={task.id}>
+                        <td className="max-w-[260px] px-5 py-3.5 align-middle" title={task.id}>
                           <p className="truncate font-semibold text-[#0F2854]">
                             {formatDlqTaskTypeLabel(task.taskType)}
                           </p>
@@ -479,15 +467,15 @@ export function ExaminationOfficerDlqPage() {
                           ) : null}
                         </td>
                         <td
-                          className="max-w-[230px] truncate px-4 py-3.5 text-[#314C70]"
+                          className="max-w-[320px] truncate px-5 py-3.5 align-middle text-[#314C70] xl:max-w-[420px]"
                           title={task.errorMessage}
                         >
                           {task.errorMessage}
                         </td>
-                        <td className="px-4 py-3.5 whitespace-nowrap text-xs text-[#526D8F] tabular-nums">
+                        <td className="px-5 py-3.5 align-middle whitespace-nowrap text-xs text-[#526D8F] tabular-nums">
                           {formatDate(task.createdAt)}
                         </td>
-                        <td className="px-4 py-3.5 whitespace-nowrap">
+                        <td className="px-5 py-3.5 align-middle whitespace-nowrap">
                           <div className="flex flex-col items-start gap-1">
                             <span
                               className={
@@ -505,7 +493,7 @@ export function ExaminationOfficerDlqPage() {
                             </span>
                           </div>
                         </td>
-                        <td className="px-4 py-3.5 whitespace-nowrap">
+                        <td className="px-5 py-3.5 align-middle whitespace-nowrap">
                           <div className="flex justify-end gap-1.5">
                             <button
                               type="button"
@@ -532,8 +520,8 @@ export function ExaminationOfficerDlqPage() {
               </table>
             </div>
             {pageCount > 1 ? (
-              <div className="flex flex-col gap-2 border-t border-[#4988C4]/18 bg-[#F5F9FE] sm:flex-row sm:items-center sm:justify-between">
-                <p className="px-5 pt-3 text-xs font-medium text-[#314C70] sm:py-3">
+              <div className="flex flex-col gap-2 border-t-[1.5px] border-[#8AB4DC] bg-[#F4F9FD] sm:flex-row sm:items-center sm:justify-between">
+                <p className="px-5 pt-3 text-xs font-medium text-[#416084] sm:py-3">
                   Hiển thị {pagedTasks.length}/{totalFilteredCount} bài chấm · Trang{' '}
                   {safePageNumber}/{pageCount}
                 </p>
@@ -545,7 +533,9 @@ export function ExaminationOfficerDlqPage() {
                 />
               </div>
             ) : null}
-          </>
+              </>
+            )}
+          </div>
         )}
       </section>
 
@@ -625,8 +615,8 @@ export function ExaminationOfficerDlqPage() {
               <textarea
                 id="eo-dlq-resolve-notes"
                 className={cn(
-                  eoUi.inputField,
-                  'mt-1.5 min-h-24 py-2.5',
+                  eoUi.textareaField,
+                  'mt-1.5 min-h-24',
                   resolveNotesError && fieldInvalidClass,
                 )}
                 placeholder="Nhập nguyên nhân hoặc biện pháp khắc phục đã thực hiện (tối thiểu 5 ký tự)…"

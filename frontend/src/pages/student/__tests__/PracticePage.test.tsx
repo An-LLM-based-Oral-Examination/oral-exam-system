@@ -226,4 +226,49 @@ describe('PracticePage — Dynamic Runtime Config Bounds (M1-3)', () => {
     expect(countInput.value).toBe('8')
     expect(screen.getByText(/8 câu hỏi · khoảng 24 phút/i)).toBeInTheDocument()
   })
+
+  it('keeps only the 2 standard practice modes on /practice while still showing historical live_voice sessions safely', async () => {
+    vi.mocked(practiceService.getRuntimeConfig).mockResolvedValue({
+      minMixedPracticeQuestions: 3,
+      maxMixedPracticeQuestions: 10,
+      maxPracticeQuestionsPerSession: 10,
+      maxPracticeFollowUpQuestions: 2,
+      sessionInactivityTimeoutMinutes: 5,
+      transcriptBufferSeconds: 60,
+      courseId: '11111111-1111-4111-8111-111111111111',
+      liveEnabled: true,
+      liveMaxSessionsPerCoursePerDay: 3,
+      liveRemainingSessionsTodayForCourse: 2,
+      liveMaxDurationSeconds: 300,
+      liveIdleTimeoutSeconds: 45,
+      liveMaxOffTopicStrikes: 2,
+    })
+    vi.mocked(practiceService.getStudentHistory).mockResolvedValue([
+      {
+        sessionId: '33333333-3333-4333-8333-333333333333',
+        courseId: '11111111-1111-4111-8111-111111111111',
+        courseCode: 'PRN231',
+        courseName: 'Building Cross-Platform Back-End Application With .NET',
+        practiceMode: 'live_voice',
+        status: 'in_progress',
+        totalQuestions: 1,
+        answeredQuestions: 1,
+        averageScore: null,
+        startedAt: '2026-12-10T02:00:00Z',
+        endedAt: null,
+      },
+    ])
+
+    render(
+      <MemoryRouter>
+        <PracticePage />
+      </MemoryRouter>,
+    )
+
+    expect(await screen.findByRole('radio', { name: /Luyện từng câu/i })).toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: /Luyện trọn gói/i })).toBeInTheDocument()
+    expect(screen.queryByRole('radio', { name: /Phỏng vấn trực tiếp/i })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Xem điểm/i })).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: /Tiếp tục/i })).not.toBeInTheDocument()
+  })
 })

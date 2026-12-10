@@ -160,6 +160,7 @@ export interface AdminCourseItem {
   departmentHeadUserId?: string | null
   departmentHeadName?: string | null
   maxMockExamsPerDay: number
+  maxLivePracticePerDay?: number | null
   mockExamDurationMinutes: number
   mockExamTotalQuestions: number
   mockExamBloomDistribution?: string
@@ -178,6 +179,7 @@ export interface CreateCoursePayload {
   semesterId?: string
   semesterCode?: string | null
   maxMockExamsPerDay?: number
+  maxLivePracticePerDay?: number | null
   mockExamDurationMinutes?: number
   mockExamTotalQuestions?: number
   isActive?: boolean
@@ -193,6 +195,8 @@ export interface UpdateCoursePayload {
   semesterId?: string
   semesterCode?: string | null
   maxMockExamsPerDay?: number
+  maxLivePracticePerDay?: number | null
+  clearMaxLivePracticePerDay?: boolean
   mockExamDurationMinutes?: number
   mockExamTotalQuestions?: number
   isActive?: boolean

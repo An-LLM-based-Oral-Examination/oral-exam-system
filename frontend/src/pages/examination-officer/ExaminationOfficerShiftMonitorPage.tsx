@@ -62,6 +62,7 @@ import {
 import {
   formatAntiCheatEventLabel,
   formatEoTimeRange,
+  formatRoomLabLabel,
   formatSeverityLabel,
   formatSuspensionReason,
   getShiftStatusMeta,
@@ -194,6 +195,7 @@ export function ExaminationOfficerShiftMonitorPage() {
   const [seatFilter, setSeatFilter] = useState<SeatFilter>('all')
   const [selectedSeatNumber, setSelectedSeatNumber] = useState<number | null>(null)
   const [inspectorMode, setInspectorMode] = useState<'seat' | 'alerts'>('seat')
+  const [showOverviewPanel, setShowOverviewPanel] = useState(false)
   const [confirmShiftAction, setConfirmShiftAction] = useState<OfficialShiftStatusValue | null>(null)
   const [statusBusy, setStatusBusy] = useState(false)
   const [loading, setLoading] = useState(true)
@@ -302,6 +304,7 @@ export function ExaminationOfficerShiftMonitorPage() {
         setSeatFilter('all')
         setSelectedSeatNumber(null)
         setInspectorMode('seat')
+        setShowOverviewPanel(false)
         setError('')
       }
       void load()
@@ -501,105 +504,129 @@ export function ExaminationOfficerShiftMonitorPage() {
 
   return (
     <DialogScope name={attendance?.shiftName}>
-      <div className={eoUi.page}>
-      <header className={cn(eoUi.card, 'px-5 py-4')}>
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex min-w-0 items-center gap-3">
-            <Link
-              to="/examination-officer/monitor"
-              className="inline-flex size-10 shrink-0 items-center justify-center rounded-xl border border-[#4988C4]/35 bg-[#F6FAFE] text-[#0F2854] transition hover:border-[#1C4D8D] hover:bg-white hover:text-[#1C4D8D]"
-              aria-label="Danh sách ca"
-            >
-              <ArrowLeft className="size-4" />
-            </Link>
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
-                <h2 className="truncate text-base font-semibold tracking-[-0.015em] text-[#0F2854] sm:text-lg">
-                  {attendance?.shiftName || 'Giám sát phòng thi'}
-                </h2>
-                <span className={shiftStatusMeta.chipClass}>{shiftStatusMeta.label}</span>
-                <span
-                  className={
-                    antiCheatHub.status === 'connected'
-                      ? eoUi.pillSuccess
-                      : antiCheatHub.status === 'reconnecting'
-                        ? eoUi.pillWarning
-                        : eoUi.pillBrand
-                  }
-                >
-                  <Radio className="size-3" aria-hidden="true" />
-                  {antiCheatHub.status === 'connected'
-                    ? 'Đang kết nối trực tiếp'
+      <div className="space-y-3.5">
+      <header className={eoUi.pageHeader}>
+        <div className="flex min-w-0 items-center gap-3">
+          <Link
+            to="/examination-officer/monitor"
+            className={cn(eoUi.btnOutline, 'size-9 shrink-0 p-0')}
+            aria-label="Danh sách ca"
+          >
+            <ArrowLeft className="size-4" />
+          </Link>
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="truncate text-[15.5px] font-bold tracking-[-0.015em] text-[#0F2854] sm:text-base">
+                {attendance?.shiftName || 'Giám sát phòng thi'}
+              </h2>
+              <span className={shiftStatusMeta.chipClass}>{shiftStatusMeta.label}</span>
+              <span
+                className={cn(
+                  antiCheatHub.status === 'connected'
+                    ? eoUi.pillSuccess
                     : antiCheatHub.status === 'reconnecting'
-                      ? 'Đang kết nối lại…'
-                      : 'Đang đồng bộ định kỳ'}
-                </span>
-              </div>
-              <p className="mt-0.5 truncate text-xs text-[#526D8F] tabular-nums">
-                {attendance
-                  ? `${attendance.roomLab} · ${formatEoTimeRange(attendance.startTime, attendance.endTime)}`
-                  : 'Theo dõi điểm danh, thiết bị dự thi và cảnh báo quy chế trực tiếp.'}
-              </p>
+                      ? eoUi.pillWarning
+                      : eoUi.pillNeutral,
+                )}
+              >
+                {antiCheatHub.status === 'connected' ? (
+                  <span
+                    aria-hidden="true"
+                    className="eo-live-ring size-1.5 rounded-full bg-emerald-600 text-emerald-600"
+                  />
+                ) : null}
+                <Radio className="size-3" aria-hidden="true" />
+                {antiCheatHub.status === 'connected'
+                  ? 'Trực tiếp'
+                  : antiCheatHub.status === 'reconnecting'
+                    ? 'Đang kết nối lại…'
+                    : 'Đồng bộ định kỳ'}
+              </span>
             </div>
+            <p className="mt-0.5 truncate text-xs text-[#416084] tabular-nums">
+              {attendance
+                ? [
+                    formatRoomLabLabel(attendance.roomLab),
+                    formatEoTimeRange(attendance.startTime, attendance.endTime),
+                    overview?.proctorName ? `GT: ${overview.proctorName}` : null,
+                    overview?.examinerName ? `GK: ${overview.examinerName}` : null,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')
+                : 'Theo dõi điểm danh, thiết bị dự thi và cảnh báo quy chế trực tiếp.'}
+            </p>
           </div>
+        </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {overview ? (
             <button
               type="button"
-              onClick={() => void load()}
-              disabled={loading}
-              className={cn(eoUi.btnOutline, 'h-9 px-3 text-xs')}
+              onClick={() => setShowOverviewPanel((current) => !current)}
+              aria-expanded={showOverviewPanel}
+              className={cn(
+                eoUi.bannerBtnOutline,
+                showOverviewPanel && 'border-[#1C4D8D] bg-[#DCEEFD] text-[#0F2854]',
+              )}
             >
-              <RefreshCw className={loading ? 'size-3.5 animate-spin' : 'size-3.5'} /> Làm mới
+              {showOverviewPanel ? 'Ẩn hồ sơ ca' : 'Hồ sơ & Nhật ký ca'}
             </button>
-            {canUpdateShiftStatus && normalizedShiftStatus === 'scheduled' ? (
-              <button
-                type="button"
-                onClick={() => setConfirmShiftAction('in_progress')}
-                disabled={statusBusy || Boolean(startShiftDisabledReason)}
-                title={startShiftDisabledReason}
-                className={cn(eoUi.btnPrimary, 'h-9 px-3 text-xs')}
-              >
-                <Play className="size-3.5" /> Bắt đầu ca thi
-              </button>
-            ) : null}
-            {canUpdateShiftStatus && normalizedShiftStatus === 'in_progress' ? (
-              <button
-                type="button"
-                onClick={() => setConfirmShiftAction('completed')}
-                disabled={statusBusy}
-                className={cn(eoUi.btnOutline, 'h-9 px-3 text-xs')}
-              >
-                <CheckCircle2 className="size-3.5" /> Kết thúc ca thi
-              </button>
-            ) : null}
-            {canMarkAbsent ? (
-              <button
-                type="button"
-                onClick={() => setConfirmMarkAbsentOpen(true)}
-                disabled={markAbsentBusy}
-                className={cn(eoUi.btnOutline, 'h-9 px-3 text-xs')}
-              >
-                <UserX className="size-3.5" /> Chốt vắng thi (0đ) ({scheduledAbsentSeatsCount})
-              </button>
-            ) : null}
-            <Link to={`/examination-officer/grades/${shiftId}`} className={cn(eoUi.btnOutline, 'h-9 px-3 text-xs')}>
-              <FileBarChart2 className="size-3.5" /> Công bố điểm
-            </Link>
-          </div>
+          ) : null}
+          <button
+            type="button"
+            onClick={() => void load()}
+            disabled={loading}
+            className={cn(eoUi.bannerBtnOutline, 'h-9 px-3 text-xs')}
+          >
+            <RefreshCw className={loading ? 'size-3.5 animate-spin' : 'size-3.5'} /> Làm mới
+          </button>
+          {canUpdateShiftStatus && normalizedShiftStatus === 'scheduled' ? (
+            <button
+              type="button"
+              onClick={() => setConfirmShiftAction('in_progress')}
+              disabled={statusBusy || Boolean(startShiftDisabledReason)}
+              title={startShiftDisabledReason}
+              className={cn(eoUi.bannerBtnPrimary, 'h-9 px-3 text-xs')}
+            >
+              <Play className="size-3.5" /> Bắt đầu ca thi
+            </button>
+          ) : null}
+          {canUpdateShiftStatus && normalizedShiftStatus === 'in_progress' ? (
+            <button
+              type="button"
+              onClick={() => setConfirmShiftAction('completed')}
+              disabled={statusBusy}
+              className={cn(eoUi.bannerBtnPrimary, 'h-9 px-3 text-xs')}
+            >
+              <CheckCircle2 className="size-3.5" /> Kết thúc ca thi
+            </button>
+          ) : null}
+          {canMarkAbsent ? (
+            <button
+              type="button"
+              onClick={() => setConfirmMarkAbsentOpen(true)}
+              disabled={markAbsentBusy}
+              className={cn(eoUi.bannerBtnOutline, 'h-9 px-3 text-xs')}
+            >
+              <UserX className="size-3.5" /> Chốt vắng ({scheduledAbsentSeatsCount})
+            </button>
+          ) : null}
+          <Link to={`/examination-officer/grades/${shiftId}`} className={cn(eoUi.bannerBtnOutline, 'h-9 px-3 text-xs')}>
+            <FileBarChart2 className="size-3.5" /> Công bố điểm
+          </Link>
         </div>
       </header>
 
       {error ? (
         <div
           role="alert"
-          className="rounded-2xl border border-rose-500/30 bg-[#FDF0F2] px-4 py-3 text-sm font-medium text-[#B8344B]"
+          className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-sm font-medium text-rose-700"
         >
           {error}
         </div>
       ) : null}
 
-      {overview ? (
+      {overview && showOverviewPanel ? (
         <ShiftOverviewPanel
           overview={overview}
           defaultShowStudentTable={false}
@@ -652,84 +679,108 @@ export function ExaminationOfficerShiftMonitorPage() {
         />
       ) : null}
 
-      <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
-        {[
-          ['Tổng vé', attendance?.assignedTicketsCount ?? 0, 'text-[#0F2854]'],
-          ['Đã điểm danh', attendance?.checkedInCount ?? 0, 'text-[#126E57]'],
-          ['Đang thi', attendance?.inProgressCount ?? 0, 'text-[#1C4D8D]'],
-          ['Đã nộp', attendance?.submittedCount ?? 0, 'text-[#0F2854]'],
-          ['Đình chỉ', attendance?.suspendedCount ?? 0, 'text-[#B8344B]'],
-        ].map(([label, value, colorClass]) => (
-          <article key={String(label)} className={cn(eoUi.statCard, 'hover:translate-y-0')}>
-            <p className="text-xs font-medium text-[#526D8F]">{label}</p>
-            <strong className={cn('mt-1.5 block text-2xl font-semibold tabular-nums', colorClass)}>
-              {value}
-            </strong>
-          </article>
-        ))}
-      </section>
-
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div
-          role="group"
-          aria-label="Lọc sơ đồ ghế"
-          className="inline-flex min-w-0 flex-wrap items-center gap-1 rounded-2xl border border-[#4988C4]/25 bg-[#E9F2FA] p-1"
-        >
+      <section className={cn(eoUi.card, 'flex flex-col gap-3 px-4 py-3 lg:flex-row lg:items-center lg:justify-between')}>
+        <div className="flex flex-wrap items-center gap-2 text-xs">
           {(
             [
-              ['all', 'Tất cả'],
-              ['in_progress', 'Đang thi'],
-              ['flagged', 'Vi phạm / Đình chỉ'],
-              ['byod', 'Đã gắn máy'],
+              ['Tổng vé', attendance?.assignedTicketsCount ?? 0, 'text-[#0F2854]', 'bg-[#4988C4]'],
+              [
+                'Điểm danh',
+                attendance?.checkedInCount ?? 0,
+                (attendance?.checkedInCount ?? 0) > 0 ? 'text-emerald-700' : 'text-[#0F2854]',
+                'bg-emerald-600',
+              ],
+              [
+                'Đang thi',
+                attendance?.inProgressCount ?? 0,
+                (attendance?.inProgressCount ?? 0) > 0 ? 'text-[#1C4D8D]' : 'text-[#0F2854]',
+                'bg-[#1C4D8D]',
+              ],
+              ['Đã nộp', attendance?.submittedCount ?? 0, 'text-[#0F2854]', 'bg-sky-600'],
+              [
+                'Đình chỉ',
+                attendance?.suspendedCount ?? 0,
+                (attendance?.suspendedCount ?? 0) > 0 ? 'text-rose-700' : 'text-[#0F2854]',
+                'bg-rose-600',
+              ],
             ] as const
-          ).map(([filterKey, filterLabel]) => {
-            const active = seatFilter === filterKey
-            return (
-              <button
-                key={filterKey}
-                type="button"
-                aria-pressed={active}
-                onClick={() => setSeatFilter(filterKey)}
-                className={cn(
-                  'inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-[13px] whitespace-nowrap transition duration-180 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] motion-reduce:transition-none',
-                  active
-                    ? 'bg-[linear-gradient(180deg,#235BA3_0%,#1C4D8D_100%)] font-semibold text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_2px_8px_rgba(28,77,141,0.28)]'
-                    : 'font-medium text-[#223E66] hover:bg-white/65 hover:text-[#0F2854]',
-                )}
-              >
-                {filterLabel}
-              </button>
-            )
-          })}
+          ).map(([label, value, colorClass, dotClass]) => (
+            <span
+              key={label}
+              className="inline-flex items-center gap-1.5 rounded-xl border-[1.5px] border-[#76A3D0] bg-[#F4F9FD] px-2.5 py-1.5"
+            >
+              <span className={cn('size-2 rounded-full', dotClass)} aria-hidden="true" />
+              <span className="font-medium text-[#416084]">{label}</span>
+              <strong className={cn('text-sm font-bold tabular-nums', colorClass)}>{value}</strong>
+            </span>
+          ))}
         </div>
-        <div className="flex flex-wrap items-center gap-4 text-xs text-[#526D8F]">
-          <span className="inline-flex items-center gap-1.5">
-            <span className="size-2 rounded-full bg-[#149674]" aria-hidden="true" />
-            Đang thi
-          </span>
-          <span className="inline-flex items-center gap-1.5">
-            <span className="size-2 rounded-full bg-[#1C4D8D]" aria-hidden="true" />
-            Đã nộp
-          </span>
-          <span className="inline-flex items-center gap-1.5">
-            <span className="size-2 rounded-full bg-[#B8344B]" aria-hidden="true" />
-            Cảnh báo / Đình chỉ
-          </span>
+
+        <div className="flex flex-wrap items-center gap-2.5">
+          <div
+            role="group"
+            aria-label="Lọc sơ đồ ghế"
+            className="inline-flex min-w-0 flex-wrap items-center gap-1 rounded-xl border-[1.5px] border-[#76A3D0] bg-[#DFEEFC] p-1"
+          >
+            {(
+              [
+                ['all', 'Tất cả'],
+                ['in_progress', 'Đang thi'],
+                ['flagged', 'Vi phạm / Đình chỉ'],
+                ['byod', 'Đã gắn máy'],
+              ] as const
+            ).map(([filterKey, filterLabel]) => {
+              const active = seatFilter === filterKey
+              return (
+                <button
+                  key={filterKey}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => setSeatFilter(filterKey)}
+                  className={cn(
+                    'inline-flex items-center gap-1 rounded-lg px-3 py-1 text-xs whitespace-nowrap transition-all duration-150 active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] motion-reduce:transform-none motion-reduce:transition-none',
+                    active
+                      ? 'bg-[#1C4D8D] font-semibold text-white shadow-xs'
+                      : 'font-medium text-[#314C70] hover:bg-white hover:text-[#0F2854]',
+                  )}
+                >
+                  {filterLabel}
+                </button>
+              )
+            })}
+          </div>
+          <div className="hidden items-center gap-3 text-[11px] font-medium text-[#526D8F] 2xl:flex">
+            <span className="inline-flex items-center gap-1">
+              <span className="size-2 rounded-full bg-emerald-600" aria-hidden="true" />
+              Đang thi
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <span className="size-2 rounded-full bg-[#1C4D8D]" aria-hidden="true" />
+              Đã nộp
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <span className="size-2 rounded-full bg-rose-600" aria-hidden="true" />
+              Cảnh báo
+            </span>
+          </div>
         </div>
-      </div>
+      </section>
 
       <section className="grid items-start gap-4 xl:grid-cols-[minmax(0,1.68fr)_minmax(0,1fr)]">
         <div className={eoUi.card}>
-          <div className={cn(eoUi.cardHeader, 'flex items-center justify-between gap-2')}>
-            <div>
-              <h2 className={eoUi.cardTitle}>Sơ đồ ghế ({attendance?.totalSeats ?? 24} chỗ)</h2>
-              <p className={eoUi.cardHint}>
-                Chọn một ghế để xem ảnh đối chiếu, hỗ trợ thiết bị BYOD hoặc xử lý kỷ luật.
-              </p>
+          <div className={cn(eoUi.cardHeader, 'flex min-h-[52px] items-center justify-between gap-2 px-4 py-2.5')}>
+            <div className="flex min-w-0 items-center gap-2">
+              <h2 className="text-sm font-bold text-[#0F2854]">Sơ đồ ghế ({attendance?.totalSeats ?? 24} chỗ)</h2>
+              <span className="hidden text-xs text-[#526D8F] sm:inline">
+                · Chọn ghế để xem ảnh, mở khóa BYOD hoặc xử lý kỷ luật
+              </span>
             </div>
-            <span className={eoUi.pillNeutral}>{filteredSeats.length} ghế</span>
+            <span className={eoUi.pillBrand}>{filteredSeats.length} ghế</span>
           </div>
-          <div className="grid gap-2.5 bg-[#F3F8FD] p-4 sm:grid-cols-2 md:grid-cols-4 xl:grid-cols-4 2xl:grid-cols-6">
+          <div
+            key={seatFilter}
+            className="eo-panel-swap grid gap-2.5 bg-[#DFECF9]/80 p-3.5 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-4 2xl:grid-cols-6"
+          >
             {filteredSeats.map((seat) => {
               const liveViolations = Math.max(
                 seat.violationCount ?? 0,
@@ -743,16 +794,16 @@ export function ExaminationOfficerShiftMonitorPage() {
               const isSelected = selectedSeat?.seatNumber === seat.seatNumber
               const isAbsent = !seat.isOccupied || statusUpper === 'SCHEDULED'
               const dotClass = isFlagged
-                ? 'bg-[#B8344B]'
+                ? 'bg-rose-600'
                 : statusUpper === 'IN_PROGRESS'
-                  ? 'bg-[#149674]'
+                  ? 'eo-live-ring bg-emerald-600 text-emerald-600'
                   : statusUpper === 'SUBMITTED' ||
                       statusUpper === 'AI_GRADED' ||
                       statusUpper === 'AUDITED' ||
                       statusUpper === 'PUBLISHED' ||
                       (statusUpper === 'LOCKED' && hardLocked)
                     ? 'bg-[#1C4D8D]'
-                    : 'bg-[#94A3B8]'
+                    : 'bg-[#8DA6C2]'
 
               return (
                 <button
@@ -764,16 +815,16 @@ export function ExaminationOfficerShiftMonitorPage() {
                     setInspectorMode('seat')
                   }}
                   className={cn(
-                    'flex min-w-0 flex-col justify-between gap-1 rounded-xl border p-2.5 text-left transition duration-160 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] motion-reduce:transform-none',
+                    'flex min-w-0 flex-col justify-between gap-1 rounded-xl border-[1.5px] p-2.5 text-left transition-all duration-150 active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] motion-reduce:transform-none motion-reduce:transition-none',
                     isFlagged
-                      ? 'border-rose-500/38 bg-[linear-gradient(180deg,#FFF7F8_0%,#FDECEF_100%)]'
+                      ? 'border-rose-400 bg-rose-50/85 hover:border-rose-500'
                       : isAbsent
-                        ? 'border-dashed border-[#4988C4]/32 bg-[#F7FAFD] opacity-85'
-                        : 'border-[#4988C4]/25 bg-white shadow-[0_1px_2px_rgba(15,40,84,0.04)] hover:-translate-y-0.5 hover:border-[#1C4D8D]/48 hover:shadow-[0_4px_10px_-2px_rgba(28,77,141,0.12)]',
+                        ? 'border-dashed border-[#74A0CB] bg-[#F4F9FD]/95 opacity-90 hover:border-[#1C4D8D]'
+                        : 'border-[#6897C8] bg-white shadow-[0_2px_6px_rgba(15,40,84,0.06)] hover:border-[#1C4D8D] hover:shadow-[0_6px_14px_-4px_rgba(28,77,141,0.18)]',
                     isSelected &&
                       (isFlagged
-                        ? 'border-[#1C4D8D] bg-[#FDECEF] ring-3 ring-[#1C4D8D]/16 shadow-[0_4px_12px_-2px_rgba(184,52,75,0.18)]'
-                        : 'border-[#1C4D8D] bg-[#EFF6FE] ring-3 ring-[#1C4D8D]/16 shadow-[0_4px_12px_-2px_rgba(28,77,141,0.18)]'),
+                        ? 'border-[#1C4D8D] bg-rose-50 ring-2 ring-[#1C4D8D]/28'
+                        : 'border-[#1C4D8D] bg-[#E3F1FD] ring-2 ring-[#1C4D8D]/28'),
                   )}
                 >
                   <div className="flex w-full items-center justify-between gap-1">
@@ -781,7 +832,7 @@ export function ExaminationOfficerShiftMonitorPage() {
                       #{String(seat.seatNumber).padStart(2, '0')}
                     </span>
                     {liveViolations > 0 ? (
-                      <span className="rounded-full bg-[#B8344B] px-1.5 py-0.5 font-mono text-[10px] leading-none font-semibold text-white">
+                      <span className="rounded-md bg-rose-600 px-1.5 py-0.5 font-mono text-[10px] leading-none font-semibold text-white">
                         VP:{liveViolations}
                       </span>
                     ) : (
@@ -792,12 +843,12 @@ export function ExaminationOfficerShiftMonitorPage() {
                     {seat.studentCode || seat.studentId || 'Trống'}
                   </p>
                   <p className="truncate text-[11px] text-[#526D8F]">{seat.fullName || '—'}</p>
-                  <div className="mt-1 flex w-full min-w-0 items-center justify-between gap-1.5 border-t border-[#4988C4]/14 pt-1.5 text-[10.5px]">
+                  <div className="mt-1 flex w-full min-w-0 items-center justify-between gap-1.5 border-t border-[#8AB4DC] pt-1.5 text-[10.5px]">
                     <span
                       title={ticketStatusMeta.label}
                       className={cn(
                         'min-w-0 truncate',
-                        isFlagged ? 'font-semibold text-[#B8344B]' : 'text-[#526D8F]',
+                        isFlagged ? 'font-semibold text-rose-700' : 'text-[#526D8F]',
                       )}
                     >
                       {ticketStatusMeta.label}
@@ -868,8 +919,8 @@ export function ExaminationOfficerShiftMonitorPage() {
           </div>
         </div>
 
-        <aside aria-label="Chi tiết ghế đang chọn" className={eoUi.card}>
-          <div className={cn(eoUi.cardHeader, 'flex items-center justify-between gap-2 px-4 py-3')}>
+        <aside aria-label="Chi tiết ghế đang chọn" className={cn(eoUi.card, 'xl:sticky xl:top-20')}>
+          <div className={cn(eoUi.cardHeader, 'flex min-h-[52px] items-center justify-between gap-2 px-4 py-2.5')}>
             <div className="flex min-w-0 flex-wrap items-center gap-2">
               <h3 className="truncate text-sm font-semibold text-[#0F2854]">
                 {inspectorMode === 'alerts'
@@ -899,8 +950,12 @@ export function ExaminationOfficerShiftMonitorPage() {
             </button>
           </div>
 
-          {inspectorMode === 'alerts' ? (
-            <div className="divide-y divide-[#4988C4]/14 p-1">
+          <div
+            key={inspectorMode === 'alerts' ? 'alerts' : `seat-${selectedSeat?.seatNumber ?? 'none'}`}
+            className="eo-step-enter"
+          >
+            {inspectorMode === 'alerts' ? (
+            <div className="divide-y divide-[#E2EEF7] p-1">
               {mergedLogs.length === 0 ? (
                 <div className="p-5">
                   <EmptyState
@@ -993,7 +1048,7 @@ export function ExaminationOfficerShiftMonitorPage() {
                         <Camera
                           className={cn(
                             'size-5',
-                            selectedSeat.hasCheckInPhoto ? 'text-[#126E57]' : 'text-[#94A3B8]',
+                            selectedSeat.hasCheckInPhoto ? 'text-[#126E57]' : 'text-[#7290B0]',
                           )}
                           aria-hidden="true"
                         />
@@ -1051,7 +1106,7 @@ export function ExaminationOfficerShiftMonitorPage() {
                     </div>
                   ) : null}
 
-                  <div className="rounded-xl border border-[#4988C4]/22 bg-[#F7FAFE] p-3">
+                  <div className="rounded-xl border-[1.5px] border-[#7EAAD6] bg-[#F4F9FD] p-3">
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-xs font-semibold text-[#0F2854]">
                         Cảnh báo của ghế này
@@ -1133,8 +1188,8 @@ export function ExaminationOfficerShiftMonitorPage() {
                   ) : null}
 
                   {canSuspend || canUnsuspendSeat ? (
-                    <div className="space-y-2 border-t border-[#4988C4]/16 pt-3">
-                      <p className="text-xs font-medium text-[#B8344B]">Kỷ luật phòng thi</p>
+                    <div className="space-y-2 border-t-[1.5px] border-[#8AB4DC] pt-3">
+                      <p className="text-xs font-medium text-rose-700">Kỷ luật phòng thi</p>
                       {canSuspend ? (
                         <button
                           type="button"
@@ -1187,6 +1242,7 @@ export function ExaminationOfficerShiftMonitorPage() {
               />
             </div>
           )}
+          </div>
         </aside>
       </section>
 

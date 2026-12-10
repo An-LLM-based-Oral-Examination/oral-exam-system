@@ -248,4 +248,203 @@ describe('practiceService MF-01 contract', () => {
     expect(config.maxMixedPracticeQuestions).toBe(3)
     expect(config.maxPracticeQuestionsPerSession).toBe(50)
   })
+
+  it('Phase 3: normalizes live_voice history, session detail, and additive Live runtime config fields', async () => {
+    const transcriptJson = JSON.stringify([
+      { role: 'examiner', text: 'Hãy trình bày về SOLID.', timestampMs: 500 },
+      { role: 'student', text: 'SOLID gồm 5 nguyên lý thiết kế hướng đối tượng.', timestampMs: 4000 },
+    ])
+
+    vi.spyOn(apiClient, 'get')
+      .mockResolvedValueOnce({
+        data: {
+          minMixedPracticeQuestions: 3,
+          maxMixedPracticeQuestions: 10,
+          maxPracticeQuestionsPerSession: 10,
+          maxPracticeFollowUpQuestions: 2,
+          sessionInactivityTimeoutMinutes: 5,
+          transcriptBufferSeconds: 60,
+          courseId,
+          liveEnabled: true,
+          liveMaxSessionsPerCoursePerDay: 3,
+          liveRemainingSessionsTodayForCourse: 2,
+          liveMaxDurationSeconds: 300,
+          liveIdleTimeoutSeconds: 45,
+          liveMaxOffTopicStrikes: 2,
+        },
+      } as never)
+      .mockResolvedValueOnce({
+        data: {
+          sessionId,
+          courseId,
+          courseCode: 'PRN231',
+          courseName: 'Web API',
+          studentId,
+          studentName: 'Sinh viên A',
+          practiceMode: 'live_voice',
+          status: 'completed',
+          totalScore: 8.5,
+          transcriptBufferSeconds: 60,
+          startedAt: '2026-12-10T02:00:00Z',
+          endedAt: '2026-12-10T02:03:00Z',
+          questions: [question],
+          answers: [],
+          livePersona: 'se_tech_lead',
+          liveDurationSeconds: 180,
+          liveOffTopicStrikes: 1,
+          liveTerminationReason: 'completed_by_student',
+          liveTranscriptJson: transcriptJson,
+        },
+      } as never)
+      .mockResolvedValueOnce({
+        data: [
+          {
+            sessionId,
+            courseId,
+            courseCode: 'PRN231',
+            courseName: 'Web API',
+            practiceMode: 'live_voice',
+            status: 'completed',
+            startedAt: '2026-12-10T02:00:00Z',
+            endedAt: '2026-12-10T02:03:00Z',
+            totalQuestions: 1,
+            answeredQuestions: 1,
+            averageScore: 8.5,
+            livePersona: 'se_tech_lead',
+            liveDurationSeconds: 180,
+            liveOffTopicStrikes: 1,
+            liveTerminationReason: 'completed_by_student',
+          },
+        ],
+      } as never)
+
+    const config = await practiceService.getRuntimeConfig(courseId)
+    expect(config).toMatchObject({
+      liveEnabled: true,
+      liveMaxSessionsPerCoursePerDay: 3,
+      liveRemainingSessionsTodayForCourse: 2,
+      liveMaxDurationSeconds: 300,
+      liveIdleTimeoutSeconds: 45,
+      liveMaxOffTopicStrikes: 2,
+    })
+
+    const detail = await practiceService.getSession(sessionId)
+    expect(detail.practiceMode).toBe('live_voice')
+    expect(detail.livePersona).toBe('se_tech_lead')
+    expect(detail.liveDurationSeconds).toBe(180)
+    expect(detail.liveTranscriptJson).toBe(transcriptJson)
+
+    const history = await practiceService.getStudentHistory(studentId)
+    expect(history[0].practiceMode).toBe('live_voice')
+    expect(history[0].liveTerminationReason).toBe('completed_by_student')
+  })
+
+  it('Phase 3: uses explicit 50s/140s/15s timeouts and validates limits on Live token/complete/abort endpoints', async () => {
+    const criterionId = '00000000-0000-4000-8000-000000000009'
+    const post = vi
+      .spyOn(apiClient, 'post')
+      .mockResolvedValueOnce({
+        data: {
+          sessionId,
+          questionId,
+          questionTitle: 'SOLID Principles',
+          questionContent: 'Giải thích Dependency Inversion.',
+          cloCode: 'CLO1',
+          courseCode: 'PRN231',
+          persona: 'se_tech_lead',
+          ephemeralToken: 'auth_tokens/abc',
+          model: 'gemini-3.8-live',
+          expiresAtUtc: '2026-12-10T03:00:00Z',
+          maxDurationSeconds: 300,
+          idleTimeoutSeconds: 45,
+          maxOffTopicStrikes: 2,
+          remainingSessionsTodayForCourse: 2,
+        },
+      } as never)
+      .mockResolvedValueOnce({
+        data: {
+          sessionId,
+          answerId,
+          score: 9.0,
+          confidenceScore: 0.95,
+          feedback: 'Rất tốt',
+          isSuspicious: false,
+          suspiciousReason: null,
+          terminationReason: 'completed_by_student',
+          offTopicStrikes: 0,
+          durationSeconds: 90,
+          details: [
+            {
+              criterionId,
+              criterionName: 'Hiểu đúng khái niệm',
+              score: 9.0,
+              maxScore: 10,
+              comment: 'Ví dụ rõ ràng',
+            },
+          ],
+        },
+      } as never)
+      .mockResolvedValueOnce({
+        data: {
+          sessionId,
+          status: 'abandoned',
+          quotaRefunded: true,
+          remainingSessionsTodayForCourse: 3,
+        },
+      } as never)
+
+    const tokenRes = await practiceService.createLiveSessionToken({
+      courseId,
+      difficulty: 'medium',
+      persona: 'se_tech_lead',
+    })
+    expect(tokenRes.ephemeralToken).toBe('auth_tokens/abc')
+    expect(post).toHaveBeenNthCalledWith(
+      1,
+      '/practice/live-sessions/token',
+      { courseId, difficulty: 'medium', persona: 'se_tech_lead' },
+      { timeout: 50_000 },
+    )
+
+    const completeRes = await practiceService.completeLiveSession(sessionId, {
+      turns: [{ role: 'student', text: 'Dependency Inversion', timestampMs: 1000 }],
+      durationSeconds: 90,
+      offTopicStrikes: 0,
+      terminationReason: 'completed_by_student',
+    })
+    expect(completeRes.score).toBe(9.0)
+    expect(post).toHaveBeenNthCalledWith(
+      2,
+      `/practice/live-sessions/${sessionId}/complete`,
+      expect.objectContaining({ terminationReason: 'completed_by_student' }),
+      { timeout: 140_000 },
+    )
+
+    const abortRes = await practiceService.abortLiveSession(sessionId, {
+      reason: 'student_cancelled_early',
+      hadAnyUserTurn: false,
+    })
+    expect(abortRes.quotaRefunded).toBe(true)
+    expect(post).toHaveBeenNthCalledWith(
+      3,
+      `/practice/live-sessions/${sessionId}/abort`,
+      { reason: 'student_cancelled_early', hadAnyUserTurn: false },
+      { timeout: 15_000 },
+    )
+
+    // Client-side guard blocks > 200 turns before hitting API
+    const tooManyTurns = Array.from({ length: 201 }, (_, idx) => ({
+      role: 'student' as const,
+      text: `turn ${idx}`,
+      timestampMs: idx * 100,
+    }))
+    await expect(
+      practiceService.completeLiveSession(sessionId, {
+        turns: tooManyTurns,
+        durationSeconds: 90,
+        offTopicStrikes: 0,
+        terminationReason: 'completed_by_student',
+      }),
+    ).rejects.toMatchObject({ status: 422 })
+  })
 })

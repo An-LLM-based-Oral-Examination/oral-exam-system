@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowRight, FileBarChart2, LoaderCircle, RefreshCw, Users } from 'lucide-react'
+import { ArrowRight, FileBarChart2, RefreshCw, Users } from 'lucide-react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { classService } from '@/services/class.service'
 import { officialExamService } from '@/services/officialExam.service'
@@ -13,8 +13,10 @@ import { FilterDropMenu, type FilterDropMenuOption } from '@/components/common/F
 import { ListPagination } from '@/components/common/ListPagination'
 import { SearchField } from '@/components/common/SearchField'
 import { StatusTabs } from '@/components/common/StatusTabs'
-import { formatEoTimeRange } from '@/components/examination-officer/eoFormatters'
+import { formatEoTimeRange, formatRoomLabLabel } from '@/components/examination-officer/eoFormatters'
 import { eoUi } from '@/components/examination-officer/eoUi'
+import { eoSpotlightHandlers } from '@/components/examination-officer/eoMotion'
+import { ExamCardsSkeleton } from '@/components/examination-officer/PortalVipPrimitives'
 import { userMessage } from '@/lib/userMessage'
 
 const SELECTOR_PAGE_SIZE = 12
@@ -338,49 +340,28 @@ export function ExaminationOfficerGradeSelectorPage() {
 
   return (
     <div className={eoUi.page}>
-      <header className={eoUi.cardPadded}>
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="flex min-w-0 items-center gap-3.5">
-            <div className="flex size-11 shrink-0 items-center justify-center rounded-2xl bg-[linear-gradient(180deg,#235BA3_0%,#1C4D8D_100%)] text-white shadow-[0_6px_16px_-4px_rgba(28,77,141,0.42)]">
-              <FileBarChart2 className="size-5" aria-hidden="true" />
-            </div>
-            <div className="min-w-0">
-              <p className="text-[11px] font-semibold tracking-[0.12em] text-[#1C4D8D] uppercase">
-                Công bố điểm
-              </p>
-              <h2 className="mt-0.5 text-lg font-bold tracking-[-0.015em] text-[#0F2854]">
-                Chọn ca thi để công bố điểm
-              </h2>
-              <p className="mt-0.5 text-xs text-[#526D8F]">
-                Kiểm tra hậu kiểm, khóa điểm chính thức và xuất biên bản.
-              </p>
-            </div>
+      <header className={eoUi.pageHeader}>
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h2 className={eoUi.pageTitle}>Chọn ca thi để công bố điểm</h2>
+            <span className={eoUi.bannerPill}>{filteredShifts.length} ca</span>
           </div>
-          <button
-            type="button"
-            onClick={() => void load()}
-            disabled={loading}
-            className={eoUi.btnOutline}
-          >
-            <RefreshCw className={loading ? 'size-4 animate-spin' : 'size-4'} /> Làm mới
-          </button>
+          <p className={eoUi.pageSubtitle}>
+            Kiểm tra hậu kiểm, khóa điểm chính thức và xuất biên bản. Ưu tiên ca chờ công bố lên đầu danh sách.
+          </p>
         </div>
+        <button
+          type="button"
+          onClick={() => void load()}
+          disabled={loading}
+          className={cn(eoUi.bannerBtnOutline, 'shrink-0')}
+        >
+          <RefreshCw className={loading ? 'size-4 animate-spin' : 'size-4'} /> Làm mới
+        </button>
       </header>
 
       <section className={eoUi.card}>
-        <div className={cn(eoUi.cardHeader, 'flex flex-wrap items-center justify-between gap-3')}>
-          <div>
-            <div className="flex items-center gap-2">
-              <h2 className={eoUi.cardTitle}>Danh sách ca thi</h2>
-              <span className={eoUi.pillBrand}>{filteredShifts.length}</span>
-            </div>
-            <p className={eoUi.cardHint}>
-              Ưu tiên ca đã kết thúc chờ công bố điểm lên đầu danh sách
-            </p>
-          </div>
-        </div>
-
-        <div className="space-y-3 border-b border-[#4988C4]/18 bg-[#F7FBFF]/75 px-5 py-3.5">
+        <div className="space-y-3 border-b-[1.5px] border-[#7EAAD6] bg-[#F4F9FD] px-4 py-3.5 sm:px-5">
           <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
             <div className="relative min-w-0 flex-1">
               <SearchField
@@ -401,7 +382,9 @@ export function ExaminationOfficerGradeSelectorPage() {
                 options={semesterOptions}
                 onChange={handleSemesterChange}
                 className="w-full shrink-0 sm:w-56"
-                menuMinWidth={220}
+                menuMinWidth={240}
+                wrapOptions
+                buttonClassName={eoUi.filterButton}
               />
             ) : null}
           </div>
@@ -472,20 +455,26 @@ export function ExaminationOfficerGradeSelectorPage() {
           </div>
         ) : null}
 
-        <div className="grid gap-3.5 p-5 md:grid-cols-2 xl:grid-cols-3">
+        <div
+          key={`${statusFilter}-${semesterFilter}-${safePageNumber}`}
+          className={cn(eoUi.cardGridWell, 'eo-stagger grid gap-3.5 md:grid-cols-2 xl:grid-cols-3')}
+        >
           {loading && shifts.length === 0 ? (
-            <div className="col-span-full flex items-center justify-center gap-2 py-10 text-sm font-medium text-[#314C70]">
-              <LoaderCircle className="size-5 animate-spin text-[#1C4D8D]" aria-hidden="true" />
-              Đang tải danh sách ca thi…
+            <div className="col-span-full">
+              <ExamCardsSkeleton count={6} label="Đang tải danh sách ca thi…" />
             </div>
           ) : null}
           {pagedShifts.map((shift) => {
             const pubBadge = getPublicationBadge(shift)
             const sessionTitle = sessionsById.get(shift.sessionId)?.title
             const isReady = isShiftUnpublishedCompleted(shift)
+            const assignedCount = shift.assignedTicketsCount ?? 0
+            const maxSeats = shift.maxSeats ?? 24
+            const fillRatio = Math.min(100, Math.round((assignedCount / Math.max(1, maxSeats)) * 100))
             return (
               <article
                 key={shift.id}
+                {...eoSpotlightHandlers}
                 onClick={(event) => {
                   if (shouldIgnoreRowClick(event)) return
                   navigate(`/examination-officer/grades/${shift.id}`)
@@ -493,46 +482,66 @@ export function ExaminationOfficerGradeSelectorPage() {
                 className={cn(
                   eoUi.subCardInteractive,
                   isReady && eoUi.focusReady,
-                  'flex min-w-0 cursor-pointer flex-col justify-between p-4',
+                  'group flex min-w-0 cursor-pointer flex-col justify-between overflow-hidden',
                 )}
               >
-                <div className="min-w-0">
+                <div className="min-w-0 space-y-2.5 px-4 pt-4 pb-3">
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <h3 className="truncate text-[15px] font-semibold text-[#0F2854]">
+                      <h3 className="truncate text-[15px] font-bold text-[#0F2854]">
                         {shift.shiftName || shift.id}
                       </h3>
                       {sessionTitle ? (
-                        <p className="mt-0.5 truncate text-xs font-medium text-[#1C4D8D]">
+                        <p className="mt-0.5 truncate text-xs font-semibold text-[#1C4D8D]">
                           {sessionTitle}
                         </p>
                       ) : null}
                     </div>
                     <span className={`${pubBadge.className} shrink-0`}>{pubBadge.label}</span>
                   </div>
-                  <p className="mt-2.5 text-xs text-[#314C70]">
-                    Phòng <strong className="font-semibold text-[#0F2854]">{shift.roomLab}</strong>{' '}
+                  <p className="text-xs text-[#416084] tabular-nums">
+                    <strong className="font-semibold text-[#0F2854]">
+                      {formatRoomLabLabel(shift.roomLab)}
+                    </strong>{' '}
                     · {formatEoTimeRange(shift.startTime, shift.endTime)}
                   </p>
-                  <p className="mt-1.5 flex items-center gap-1.5 text-xs text-[#314C70]">
-                    <Users className="size-3.5 text-[#1C4D8D]" aria-hidden="true" />
-                    <span className="tabular-nums">
-                      {shift.assignedTicketsCount ?? 0}/{shift.maxSeats ?? 24} sinh viên
-                    </span>
-                  </p>
+                  <div className="space-y-1.5">
+                    <p className="flex items-center justify-between gap-1.5 text-xs text-[#416084]">
+                      <span className="inline-flex items-center gap-1.5 font-medium">
+                        <Users className="size-3.5 text-[#0E6B84]" aria-hidden="true" />
+                        <span className="tabular-nums">
+                          {assignedCount}/{maxSeats} sinh viên
+                        </span>
+                      </span>
+                      <span className="text-[11px] font-semibold text-[#1C4D8D] tabular-nums">
+                        {fillRatio}%
+                      </span>
+                    </p>
+                    <div className="h-1.5 overflow-hidden rounded-full bg-[#DCEBF7]">
+                      <div
+                        className={cn(
+                          'eo-bar-grow h-full rounded-full transition-[width] duration-300',
+                          shift.isGradesPublished ? 'bg-emerald-600' : 'bg-[#1C4D8D]',
+                        )}
+                        style={{ width: `${fillRatio}%` }}
+                      />
+                    </div>
+                  </div>
                 </div>
-                <Link
-                  to={`/examination-officer/grades/${shift.id}`}
-                  className={cn(
-                    isReady ? eoUi.btnPrimary : eoUi.btnOutline,
-                    'mt-4 h-9 w-full justify-between text-xs',
-                  )}
-                >
-                  <span>
-                    {shift.isGradesPublished ? 'Xem bảng điểm & xuất file' : 'Mở công bố điểm'}
-                  </span>
-                  <ArrowRight className="size-4" />
-                </Link>
+                <div className="border-t-[1.5px] border-[#8AB4DC] bg-[#ECF4FD] px-4 py-2.5">
+                  <Link
+                    to={`/examination-officer/grades/${shift.id}`}
+                    className={cn(
+                      isReady ? eoUi.btnPrimary : eoUi.btnOutline,
+                      'h-8.5 w-full justify-between text-xs',
+                    )}
+                  >
+                    <span>
+                      {shift.isGradesPublished ? 'Xem bảng điểm & xuất file' : 'Mở công bố điểm'}
+                    </span>
+                    <ArrowRight className={cn('size-4', eoUi.arrowGlide)} />
+                  </Link>
+                </div>
               </article>
             )
           })}

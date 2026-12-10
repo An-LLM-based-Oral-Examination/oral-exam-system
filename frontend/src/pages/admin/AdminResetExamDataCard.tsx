@@ -93,21 +93,21 @@ export function AdminResetExamDataCard({ onResetSuccess }: AdminResetExamDataCar
   return (
     <section
       aria-label="Dọn dữ liệu thi thật"
-      className={cn(adminUi.cardPadded, 'space-y-3.5 border-rose-300')}
+      className={cn(adminUi.card, 'border-rose-400')}
     >
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-        <div className="flex items-start gap-2.5">
-          <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-rose-600 text-white shadow-xs">
-            <ShieldAlert className="size-4" strokeWidth={2} aria-hidden="true" />
+      <div className="flex flex-col gap-3 border-b-[1.5px] border-rose-300 bg-[linear-gradient(180deg,#FEF2F2_0%,#FFF7F7_100%)] px-5 py-4 sm:flex-row sm:items-start sm:justify-between">
+        <div className="flex items-start gap-3">
+          <span className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-xl bg-[linear-gradient(135deg,#BE123C_0%,#F43F5E_100%)] text-white shadow-[0_6px_14px_-4px_rgba(190,18,60,0.42)]">
+            <ShieldAlert className="size-4.5" strokeWidth={2} aria-hidden="true" />
           </span>
           <div className="min-w-0">
             <p className="text-[11px] font-bold tracking-[0.08em] text-rose-700 uppercase">
               Bảo trì hệ thống
             </p>
-            <h2 className="mt-0.5 text-base font-bold tracking-[-0.01em] text-[#0F2854]">
+            <h2 className="mt-0.5 text-[15px] font-bold tracking-[-0.015em] text-[#0F2854]">
               Dọn dữ liệu thi thật (môi trường kiểm thử)
             </h2>
-            <p className="mt-1 text-xs leading-relaxed text-[#1E3A5F]">
+            <p className="mt-1 text-xs leading-relaxed text-[#3A5A80]">
               Xóa kỳ thi, ca thi, DSSV, bộ đề đã soạn/bàn giao, vé, bài nộp, điểm chấm, phúc khảo, nhật ký
               giám sát và hàng đợi lỗi của kỳ thi chính thức để kiểm thử lại từ đầu. Giữ nguyên tài khoản,
               môn học, CLO, khung đề, ngân hàng câu hỏi, Đề mẫu và lớp học.
@@ -130,64 +130,68 @@ export function AdminResetExamDataCard({ onResetSuccess }: AdminResetExamDataCar
         )}
       </div>
 
-      {isOpen && (
-        <form
-          onSubmit={(event) => void handleReset(event)}
-          className="space-y-2.5 rounded-xl border border-rose-300 bg-rose-50 p-3.5"
-        >
-          <label className="block text-sm font-semibold text-rose-800" htmlFor="reset-exam-confirm">
-            Hành động không thể hoàn tác. Gõ <code className="font-bold">{status.confirmationPhrase}</code>{' '}
-            để xác nhận:
-          </label>
-          <input
-            id="reset-exam-confirm"
-            className={adminUi.input}
-            value={confirmation}
-            onChange={(event) => setConfirmation(event.target.value)}
-            disabled={isSubmitting}
-            autoComplete="off"
-            placeholder={status.confirmationPhrase}
-          />
-          <div className="flex flex-wrap gap-2">
-            <button
-              type="submit"
-              className={cn(adminUi.btnMobileDanger, 'whitespace-nowrap')}
-              disabled={!canSubmit}
+      {(isOpen || problem || result) && (
+        <div className="space-y-3 bg-white p-5">
+          {isOpen && (
+            <form
+              onSubmit={(event) => void handleReset(event)}
+              className="eo-step-enter space-y-2.5 rounded-xl border-[1.5px] border-rose-300 bg-rose-50/90 p-4"
             >
-              {isSubmitting && <Loader2 className="size-4 animate-spin" aria-hidden="true" />}
-              {isSubmitting ? 'Đang dọn dữ liệu…' : 'Xác nhận xóa'}
-            </button>
-            <button
-              type="button"
-              className={cn(adminUi.btnMobileNeutral, 'whitespace-nowrap')}
-              disabled={isSubmitting}
-              onClick={() => {
-                setIsOpen(false)
-                setConfirmation('')
-              }}
-            >
-              Hủy
-            </button>
-          </div>
-        </form>
-      )}
+              <label className="block text-sm font-semibold text-rose-800" htmlFor="reset-exam-confirm">
+                Hành động không thể hoàn tác. Gõ <code className="font-bold">{status.confirmationPhrase}</code>{' '}
+                để xác nhận:
+              </label>
+              <input
+                id="reset-exam-confirm"
+                className={adminUi.input}
+                value={confirmation}
+                onChange={(event) => setConfirmation(event.target.value)}
+                disabled={isSubmitting}
+                autoComplete="off"
+                placeholder={status.confirmationPhrase}
+              />
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="submit"
+                  className={cn(adminUi.btnMobileDanger, 'whitespace-nowrap')}
+                  disabled={!canSubmit}
+                >
+                  {isSubmitting && <Loader2 className="size-4 animate-spin" aria-hidden="true" />}
+                  {isSubmitting ? 'Đang dọn dữ liệu…' : 'Xác nhận xóa'}
+                </button>
+                <button
+                  type="button"
+                  className={cn(adminUi.btnMobileNeutral, 'whitespace-nowrap')}
+                  disabled={isSubmitting}
+                  onClick={() => {
+                    setIsOpen(false)
+                    setConfirmation('')
+                  }}
+                >
+                  Hủy
+                </button>
+              </div>
+            </form>
+          )}
 
-      {problem && <AdminStateBanner problem={problem} />}
+          {problem && <AdminStateBanner problem={problem} />}
 
-      {result && (
-        <div role="status" className="rounded-xl border border-emerald-500 bg-emerald-50 p-3.5 text-sm text-emerald-900">
-          <p className="font-semibold">
-            Đã dọn {result.totalDeletedRows.toLocaleString('vi-VN')} dòng dữ liệu thi thật.
-          </p>
-          {deletedEntries.length > 0 && (
-            <ul className="mt-1.5 grid gap-x-4 gap-y-0.5 text-xs sm:grid-cols-2">
-              {deletedEntries.map(([table, count]) => (
-                <li key={table}>
-                  <span className="font-semibold text-emerald-950">{getResetTableLabel(table)}</span>:{' '}
-                  {count.toLocaleString('vi-VN')}
-                </li>
-              ))}
-            </ul>
+          {result && (
+            <div role="status" className="eo-step-enter rounded-xl border-[1.5px] border-emerald-500 bg-emerald-50 p-3.5 text-sm text-emerald-900">
+              <p className="font-semibold">
+                Đã dọn {result.totalDeletedRows.toLocaleString('vi-VN')} dòng dữ liệu thi thật.
+              </p>
+              {deletedEntries.length > 0 && (
+                <ul className="mt-1.5 grid gap-x-4 gap-y-0.5 text-xs sm:grid-cols-2">
+                  {deletedEntries.map(([table, count]) => (
+                    <li key={table}>
+                      <span className="font-semibold text-emerald-950">{getResetTableLabel(table)}</span>:{' '}
+                      {count.toLocaleString('vi-VN')}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
           )}
         </div>
       )}

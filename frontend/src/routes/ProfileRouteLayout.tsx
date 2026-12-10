@@ -1,4 +1,5 @@
 import { AppLayout } from '@/components/layout/AppLayout'
+import { AdminLayout } from '@/layouts/AdminLayout'
 import { ExaminationOfficerLayout } from '@/layouts/ExaminationOfficerLayout'
 import { Navigate } from 'react-router-dom'
 import { useAuth } from '@/hooks/useAuth'
@@ -11,5 +12,6 @@ export function ProfileRouteLayout() {
   if (!user) return <Navigate to="/login" replace />
   if (!role) return <Navigate to="/unauthorized" replace />
   if (role === 'ExaminationOfficer') return <ExaminationOfficerLayout />
+  if (role === 'Admin') return <AdminLayout />
   return <AppLayout />
 }

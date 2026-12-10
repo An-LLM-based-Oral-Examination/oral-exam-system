@@ -549,7 +549,7 @@ export function AdminImportUsersDialog({
             </div>
 
             {resultTab === 'created' ? (
-              <div className="max-h-72 overflow-auto rounded-xl border border-[#9EB7D2] bg-white">
+              <div className={cn(adminUi.innerCard, 'max-h-72 overflow-auto')}>
                 <table className={cn(adminUi.table, 'min-w-[680px]')}>
                   <thead className={adminUi.thead}>
                     <tr>
@@ -611,7 +611,7 @@ export function AdminImportUsersDialog({
             ) : commitResult.skippedRows.length === 0 ? (
               <div className={adminUi.infoBox}>Không có dòng nào bị bỏ qua.</div>
             ) : (
-              <div className="max-h-72 overflow-auto rounded-xl border border-[#9EB7D2] bg-white">
+              <div className={cn(adminUi.innerCard, 'max-h-72 overflow-auto')}>
                 <table className={cn(adminUi.table, 'min-w-[600px]')}>
                   <thead className={adminUi.thead}>
                     <tr>
@@ -729,7 +729,7 @@ export function AdminImportUsersDialog({
               </button>
             </div>
 
-            <div className="max-h-72 overflow-auto rounded-xl border border-[#9EB7D2] bg-white">
+            <div className={cn(adminUi.innerCard, 'max-h-72 overflow-auto')}>
               <table className={cn(adminUi.table, 'min-w-[700px]')}>
                 <thead className={adminUi.thead}>
                   <tr>
@@ -889,7 +889,7 @@ export function AdminImportUsersDialog({
               </label>
               <div
                 className={cn(
-                  'mt-1.5 rounded-xl border border-dashed border-[#7290B0] bg-[#f8fbfe] p-4 transition-colors',
+                  'mt-1.5 rounded-xl border-[1.5px] border-dashed border-[#5E8EC2] bg-[#EDF5FD] p-4 transition-colors',
                   fileError && 'border-rose-500 bg-rose-50',
                 )}
               >

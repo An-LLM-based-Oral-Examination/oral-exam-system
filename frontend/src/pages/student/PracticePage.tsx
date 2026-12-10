@@ -145,6 +145,7 @@ function isCompletedWithoutAnswers(item: PracticeHistoryItem) {
 }
 
 function getPracticeModeLabel(mode: PracticeHistoryItem['practiceMode']) {
+  if (mode === 'live_voice') return 'Phỏng vấn trực tiếp'
   return mode === 'per_question' ? 'Luyện từng câu' : 'Luyện trọn gói'
 }
 
@@ -152,10 +153,11 @@ export function PracticePage() {
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
   const { user } = useAuth()
+  const userId = user?.id ?? ''
   const [courses, setCourses] = useState<CourseDto[]>([])
   const [practiceHistory, setPracticeHistory] = useState<PracticeHistoryItem[]>([])
   const [selectedCourseId, setSelectedCourseId] = useState('')
-  const [feedbackMode, setFeedbackMode] = useState<PracticeMode>('PER_QUESTION')
+  const [feedbackMode, setFeedbackMode] = useState<Exclude<PracticeMode, 'LIVE_VOICE'>>('PER_QUESTION')
   const [selectedDifficulties, setSelectedDifficulties] = useState<PracticeDifficulty[]>(['medium'])
   const [minMixedQuestions, setMinMixedQuestions] = useState(DEFAULT_FULL_SESSION_MIN_QUESTIONS)
   const [maxMixedQuestions, setMaxMixedQuestions] = useState(DEFAULT_FULL_SESSION_MAX_QUESTIONS)
@@ -254,7 +256,7 @@ export function PracticePage() {
   }, [navigate, openPracticeScorecard, searchParams])
 
   const loadPracticeData = useCallback(async () => {
-    if (!user) return
+    if (!userId) return
     const epoch = ++loadEpochRef.current
     setIsLoadingData(true)
     setLoadError('')
@@ -262,7 +264,7 @@ export function PracticePage() {
     try {
       const [coursesResult, historyResult] = await Promise.allSettled([
         courseService.getEnrolledCourses(),
-        practiceService.getStudentHistory(user.id),
+        practiceService.getStudentHistory(userId),
       ])
       if (loadEpochRef.current !== epoch) return
       if (coursesResult.status === 'rejected') throw coursesResult.reason
@@ -300,7 +302,7 @@ export function PracticePage() {
     } finally {
       if (loadEpochRef.current === epoch) setIsLoadingData(false)
     }
-  }, [searchParams, user])
+  }, [searchParams, userId])
 
   useEffect(() => {
     const loadTimer = window.setTimeout(() => void loadPracticeData(), 0)
@@ -368,7 +370,7 @@ export function PracticePage() {
   }, [questionCount])
 
   useEffect(() => {
-    if (!user) return
+    if (!userId) return
     const loadConfigFn = practiceService.getRuntimeConfig
     if (typeof loadConfigFn !== 'function') return
 
@@ -401,7 +403,7 @@ export function PracticePage() {
     return () => {
       cancelled = true
     }
-  }, [user, selectedCourseId])
+  }, [userId, selectedCourseId])
 
   const updateFullSessionQuestionCount = (nextValue: number) => {
     if (!Number.isFinite(nextValue)) return
@@ -410,7 +412,7 @@ export function PracticePage() {
     setQuestionCountInput(String(clamped))
   }
 
-  const selectFeedbackMode = (mode: PracticeMode) => {
+  const selectFeedbackMode = (mode: Exclude<PracticeMode, 'LIVE_VOICE'>) => {
     setFeedbackMode(mode)
     if (mode === 'FULL_SESSION') {
       const clamped = Math.min(maxMixedQuestions, Math.max(minMixedQuestions, questionCountRef.current))
@@ -939,7 +941,7 @@ export function PracticePage() {
                         </div>
                       </div>
                       <div className="col-start-2 min-w-0 sm:col-start-3">
-                        {item.status === 'in_progress' ? (
+                        {item.status === 'in_progress' && item.practiceMode !== 'live_voice' ? (
                           <Link to={`/practice/session?session=${encodeURIComponent(item.sessionId)}`} className={cn(ds.outlineButton, 'h-9 min-h-9 rounded-lg px-3 text-xs')}>
                             <ArrowRight className="size-3" /> Tiếp tục
                           </Link>
@@ -1032,7 +1034,7 @@ export function PracticePage() {
                             ? 'Đang làm'
                             : isCompletedWithoutAnswers(item) ? 'Không trả lời' : 'Đang chấm'}
                   </span>
-                  {item.status === 'in_progress' && (
+                  {item.status === 'in_progress' && item.practiceMode !== 'live_voice' && (
                     <Link
                       to={`/practice/session?session=${encodeURIComponent(item.sessionId)}`}
                       onClick={() => setShowAllHistoryModal(false)}

@@ -216,6 +216,16 @@ export async function mountMediaMocks(page: Page): Promise<MediaFixture> {
 
       class E2eAudioContext {
         state = 'running'
+        currentTime = 0
+        destination = {}
+        audioWorklet = {
+          addModule: async (url: string): Promise<void> => {
+            const response = await fetch(url)
+            if (!response.ok) {
+              throw new Error(`AudioWorklet module load failed: HTTP ${response.status}`)
+            }
+          },
+        }
 
         createAnalyser(): E2eAudioAnalyser {
           return new E2eAudioAnalyser()
@@ -225,6 +235,43 @@ export async function mountMediaMocks(page: Page): Promise<MediaFixture> {
           return {
             connect: () => {},
             disconnect: () => {},
+          }
+        }
+
+        createGain(): { gain: { value: number }; connect: () => void; disconnect: () => void } {
+          return {
+            gain: { value: 1 },
+            connect: () => {},
+            disconnect: () => {},
+          }
+        }
+
+        createBuffer(
+          _channels: number,
+          length: number,
+          sampleRate: number,
+        ): { duration: number; copyToChannel: () => void } {
+          return {
+            duration: sampleRate > 0 ? length / sampleRate : 0,
+            copyToChannel: () => {},
+          }
+        }
+
+        createBufferSource(): {
+          buffer: unknown
+          onended: (() => void) | null
+          connect: () => void
+          disconnect: () => void
+          start: () => void
+          stop: () => void
+        } {
+          return {
+            buffer: null,
+            onended: null,
+            connect: () => {},
+            disconnect: () => {},
+            start: () => {},
+            stop: () => {},
           }
         }
 
@@ -239,9 +286,57 @@ export async function mountMediaMocks(page: Page): Promise<MediaFixture> {
         }
       }
 
+      class E2eAudioWorkletNode {
+        private muted = false
+        private timerId: number | null = null
+        port: {
+          onmessage: ((event: { data: unknown }) => void) | null
+          postMessage: (msg: unknown) => void
+        }
+
+        constructor() {
+          this.port = {
+            onmessage: null,
+            postMessage: (msg: unknown) => {
+              if (msg && typeof msg === 'object' && 'type' in msg) {
+                const record = msg as { type?: string; muted?: boolean }
+                if (record.type === 'set-muted') {
+                  this.muted = Boolean(record.muted)
+                }
+              }
+            },
+          }
+          this.timerId = window.setInterval(() => {
+            if (!this.port.onmessage) return
+            if (this.muted) {
+              this.port.onmessage({ data: { type: 'level', rms: 0 } })
+              return
+            }
+            const chunk = new Int16Array(1600)
+            this.port.onmessage({
+              data: {
+                type: 'pcm-chunk',
+                buffer: chunk.buffer,
+                rms: state.rmsLevel,
+              },
+            })
+          }, 120)
+        }
+
+        connect(): void {}
+
+        disconnect(): void {
+          if (this.timerId !== null) {
+            window.clearInterval(this.timerId)
+            this.timerId = null
+          }
+        }
+      }
+
       const globalWindow = window as unknown as Record<string, unknown>
       globalWindow.AudioContext = E2eAudioContext
       globalWindow.webkitAudioContext = E2eAudioContext
+      globalWindow.AudioWorkletNode = E2eAudioWorkletNode
 
       class E2eMediaRecorder {
         state: 'inactive' | 'recording' | 'paused' = 'inactive'

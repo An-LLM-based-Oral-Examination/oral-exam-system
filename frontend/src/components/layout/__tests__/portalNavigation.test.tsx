@@ -96,12 +96,55 @@ describe('portal navigation boundaries', () => {
 
     const links = screen.getAllByRole('link').map((link) => link.getAttribute('href'))
     expect(links).toEqual(
-      expect.arrayContaining(['/student/overview', '/classes', '/practice', '/mock-exam', '/exam']),
+      expect.arrayContaining([
+        '/student/overview',
+        '/classes',
+        '/practice',
+        '/practice/live',
+        '/mock-exam',
+        '/exam',
+      ]),
     )
     expect(links.some((path) => path?.startsWith('/lecturer/'))).toBe(false)
     expect(links.some((path) => path?.startsWith('/admin/'))).toBe(false)
     expect(links).not.toContain('/results')
     expect(links.some((path) => path?.startsWith('/examination-officer/'))).toBe(false)
+  })
+
+  it('highlights /practice/live and /practice mutually exclusively in student sidebar', () => {
+    const auth = createAuthValue('Student')
+    const { unmount } = render(
+      <AuthContext.Provider value={auth}>
+        <MemoryRouter initialEntries={['/practice/live']}>
+          <Sidebar
+            collapsed={false}
+            mobileOpen={false}
+            onCollapse={() => undefined}
+            onMobileClose={() => undefined}
+          />
+        </MemoryRouter>
+      </AuthContext.Provider>,
+    )
+
+    expect(screen.getByRole('link', { name: 'Phỏng vấn trực tiếp' })).toHaveClass('bg-[#1C4D8D]')
+    expect(screen.getByRole('link', { name: 'Luyện tập' })).not.toHaveClass('bg-[#1C4D8D]')
+    unmount()
+
+    render(
+      <AuthContext.Provider value={auth}>
+        <MemoryRouter initialEntries={['/practice/session?session=abc']}>
+          <Sidebar
+            collapsed={false}
+            mobileOpen={false}
+            onCollapse={() => undefined}
+            onMobileClose={() => undefined}
+          />
+        </MemoryRouter>
+      </AuthContext.Provider>,
+    )
+
+    expect(screen.getByRole('link', { name: 'Luyện tập' })).toHaveClass('bg-[#1C4D8D]')
+    expect(screen.getByRole('link', { name: 'Phỏng vấn trực tiếp' })).not.toHaveClass('bg-[#1C4D8D]')
   })
 
   it('examination officer navigation contains only MF-04 operations', () => {

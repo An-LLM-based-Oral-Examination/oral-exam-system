@@ -4,8 +4,8 @@ import { officialExamService } from '@/services/officialExam.service'
 import type { ShiftStaffCandidate } from '@/services/course.service'
 import type { ExamShift, ReassignExamShiftStaffResponse } from '@/types/officialExam.types'
 import { DialogFooter, FormDialog } from '@/design/overlays'
-import { ds } from '@/design/system'
 import { cn } from '@/lib/utils'
+import { eoUi } from './eoUi'
 import { toast } from '@/components/common/toastStore'
 import { userMessage } from '@/lib/userMessage'
 import { formatEoTimeRange, formatRoomLabLabel } from './eoFormatters'
@@ -238,7 +238,7 @@ function ReassignShiftStaffDialogContent({
         <DialogFooter variant="calm">
           <button
             type="button"
-            className={ds.outlineButton}
+            className={eoUi.btnOutline}
             onClick={handleClose}
             disabled={busy}
           >
@@ -248,7 +248,7 @@ function ReassignShiftStaffDialogContent({
             type="submit"
             form="eo-reassign-shift-staff-form"
             disabled={busy || loadingPools}
-            className={ds.primaryButton}
+            className={eoUi.btnPrimary}
           >
             {busy ? <LoaderCircle className="size-4 animate-spin" /> : <UserCog className="size-4" />}
             {busy ? 'Đang lưu…' : 'Lưu thay đổi nhân sự'}
@@ -262,30 +262,30 @@ function ReassignShiftStaffDialogContent({
         onSubmit={handleSubmit}
         className="space-y-4"
       >
-        <div className="rounded-xl border border-[#9EB7D2] bg-[#F4FBFD] p-3.5 text-xs text-[#1E3A5F]">
-          <p className="font-bold text-[#0F2854]">
+        <div className={cn(eoUi.insetBox, 'p-3.5 text-xs text-[#1E3A5F]')}>
+          <p className="font-semibold text-[#0F2854]">
             {target.shiftName || target.shiftId} · {formatRoomLabLabel(target.roomLab)}
           </p>
-          <p className="mt-1 font-medium">{formatEoTimeRange(target.startTime, target.endTime)}</p>
+          <p className="mt-1 font-medium tabular-nums">{formatEoTimeRange(target.startTime, target.endTime)}</p>
           <p className="mt-1.5 text-[11px] font-medium">
             Hiện tại: Giám thị{' '}
-            <strong className="text-[#0F2854]">{target.proctorName || 'Chưa phân công'}</strong> ·
+            <strong className="font-semibold text-[#0F2854]">{target.proctorName || 'Chưa phân công'}</strong> ·
             Giám khảo{' '}
-            <strong className="text-[#0F2854]">{target.examinerName || 'Chưa phân công'}</strong>
+            <strong className="font-semibold text-[#0F2854]">{target.examinerName || 'Chưa phân công'}</strong>
           </p>
         </div>
 
         {error ? (
           <div
             role="alert"
-            className="rounded-xl border border-[#f3c2c8] bg-[#fdecec] px-4 py-3 text-xs font-semibold text-[#a43d4b]"
+            className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-medium text-rose-700"
           >
             {error}
           </div>
         ) : null}
 
         {loadingPools ? (
-          <div className="flex items-center gap-2 text-xs font-semibold text-[#1E3A5F]">
+          <div className="flex items-center gap-2 text-xs font-medium text-[#64748B]">
             <LoaderCircle className="size-3.5 animate-spin text-[#1C4D8D]" aria-hidden="true" />
             Đang tải danh sách Giám thị &amp; Giám khảo khả dụng…
           </div>
@@ -293,13 +293,13 @@ function ReassignShiftStaffDialogContent({
 
         <div className="grid gap-3 sm:grid-cols-2">
           <label
-            className="grid min-w-0 gap-1.5 text-xs font-bold text-[#1E3A5F]"
+            className="grid min-w-0 gap-1.5 text-xs font-semibold text-[#334155]"
             htmlFor="reassign-shift-proctor"
           >
             Giám thị coi thi *
             <select
               id="reassign-shift-proctor"
-              className={ds.field}
+              className={eoUi.selectField}
               value={proctorUserId}
               disabled={busy}
               onChange={(event) => {
@@ -323,7 +323,7 @@ function ReassignShiftStaffDialogContent({
               ))}
             </select>
             {proctorUserId && busySchedule.busyStaffLabels.get(proctorUserId) ? (
-              <span className="flex items-start gap-1 text-[11px] font-semibold text-[#9a630a]">
+              <span className="flex items-start gap-1 text-[11px] font-medium text-amber-800">
                 <AlertTriangle className="mt-0.5 size-3 shrink-0" aria-hidden="true" />
                 <span>
                   Đang bận ca khác cùng giờ ({busySchedule.busyStaffLabels.get(proctorUserId)})
@@ -333,13 +333,13 @@ function ReassignShiftStaffDialogContent({
           </label>
 
           <label
-            className="grid min-w-0 gap-1.5 text-xs font-bold text-[#1E3A5F]"
+            className="grid min-w-0 gap-1.5 text-xs font-semibold text-[#334155]"
             htmlFor="reassign-shift-examiner"
           >
             Giám khảo hậu kiểm *
             <select
               id="reassign-shift-examiner"
-              className={ds.field}
+              className={eoUi.selectField}
               value={examinerUserId}
               disabled={busy}
               onChange={(event) => {
@@ -363,7 +363,7 @@ function ReassignShiftStaffDialogContent({
               ))}
             </select>
             {examinerUserId && busySchedule.busyStaffLabels.get(examinerUserId) ? (
-              <span className="flex items-start gap-1 text-[11px] font-semibold text-[#9a630a]">
+              <span className="flex items-start gap-1 text-[11px] font-medium text-amber-800">
                 <AlertTriangle className="mt-0.5 size-3 shrink-0" aria-hidden="true" />
                 <span>
                   Đang bận ca khác cùng giờ ({busySchedule.busyStaffLabels.get(examinerUserId)})
@@ -374,12 +374,12 @@ function ReassignShiftStaffDialogContent({
         </div>
 
         <label
-          className="grid gap-1.5 text-xs font-bold text-[#1E3A5F]"
+          className="grid gap-1.5 text-xs font-semibold text-[#334155]"
           htmlFor="reassign-shift-reason"
         >
           <span className="flex items-center justify-between gap-2">
             <span>Lý do điều chỉnh nhân sự (tùy chọn)</span>
-            <span className="font-mono text-[11px] text-[#1E3A5F]">
+            <span className="font-mono text-[11px] text-[#64748B]">
               {reason.trim().length}/{MAX_REASSIGN_REASON_LENGTH}
             </span>
           </span>
@@ -388,7 +388,7 @@ function ReassignShiftStaffDialogContent({
             rows={3}
             maxLength={550}
             disabled={busy}
-            className={cn(ds.field, 'min-h-20 py-2')}
+            className={cn(eoUi.textareaField, 'min-h-20 py-2')}
             placeholder="Ví dụ: Giảng viên phụ trách bận đột xuất, phân công giảng viên thay thế để tiếp tục hậu kiểm."
             value={reason}
             onChange={(event) => {

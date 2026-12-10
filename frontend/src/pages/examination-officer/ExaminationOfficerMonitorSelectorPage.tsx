@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowRight, LoaderCircle, RefreshCw, ScanSearch, Users } from 'lucide-react'
+import { ArrowRight, RefreshCw, ScanSearch, Users } from 'lucide-react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { classService } from '@/services/class.service'
 import { officialExamService } from '@/services/officialExam.service'
@@ -16,8 +16,11 @@ import { SearchField } from '@/components/common/SearchField'
 import { StatusTabs } from '@/components/common/StatusTabs'
 import {
   formatEoTimeRange,
+  formatRoomLabLabel,
   getShiftStatusMeta,
 } from '@/components/examination-officer/eoFormatters'
+import { eoSpotlightHandlers } from '@/components/examination-officer/eoMotion'
+import { ExamCardsSkeleton } from '@/components/examination-officer/PortalVipPrimitives'
 import { userMessage } from '@/lib/userMessage'
 
 const SELECTOR_PAGE_SIZE = 12
@@ -308,33 +311,28 @@ export function ExaminationOfficerMonitorSelectorPage() {
 
   return (
     <div className={eoUi.page}>
-      <section className={eoUi.card}>
-        <div
-          className={cn(
-            eoUi.cardHeader,
-            'flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between',
-          )}
-        >
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2">
-              <h2 className={eoUi.cardTitle}>Chọn ca thi để giám sát</h2>
-              <span className={eoUi.pillBrand}>{filteredShifts.length} ca</span>
-            </div>
-            <p className={eoUi.cardHint}>
-              Ưu tiên ca đang diễn ra và ca sắp bắt đầu gần nhất lên đầu danh sách.
-            </p>
+      <header className={eoUi.pageHeader}>
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h2 className={eoUi.pageTitle}>Chọn ca thi để giám sát</h2>
+            <span className={eoUi.bannerPill}>{filteredShifts.length} ca</span>
           </div>
-          <button
-            type="button"
-            onClick={() => void load()}
-            disabled={loading}
-            className={eoUi.btnOutline}
-          >
-            <RefreshCw className={loading ? 'size-4 animate-spin' : 'size-4'} /> Làm mới
-          </button>
+          <p className={eoUi.pageSubtitle}>
+            Ưu tiên ca đang diễn ra và ca sắp bắt đầu gần nhất lên đầu danh sách.
+          </p>
         </div>
+        <button
+          type="button"
+          onClick={() => void load()}
+          disabled={loading}
+          className={eoUi.bannerBtnOutline}
+        >
+          <RefreshCw className={loading ? 'size-4 animate-spin' : 'size-4'} /> Làm mới
+        </button>
+      </header>
 
-        <div className="space-y-3 border-b border-[#4988C4]/16 bg-[#F7FAFE] px-5 py-3.5">
+      <section className={eoUi.card}>
+        <div className="space-y-3 border-b-[1.5px] border-[#7EAAD6] bg-[#F4F9FD] px-4 py-3.5 sm:px-5">
           <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
             <div className="relative min-w-0 flex-1">
               <SearchField
@@ -355,7 +353,9 @@ export function ExaminationOfficerMonitorSelectorPage() {
                 options={semesterOptions}
                 onChange={handleSemesterChange}
                 className="w-full shrink-0 sm:w-56"
-                menuMinWidth={220}
+                menuMinWidth={240}
+                wrapOptions
+                buttonClassName={eoUi.filterButton}
               />
             ) : null}
           </div>
@@ -373,7 +373,7 @@ export function ExaminationOfficerMonitorSelectorPage() {
                 value: 'in_progress',
                 label: 'Đang diễn ra',
                 count: tabCounts.inProgress,
-                dotClass: 'bg-[#149674]',
+                dotClass: 'bg-emerald-600',
               },
               {
                 value: 'scheduled',
@@ -385,7 +385,7 @@ export function ExaminationOfficerMonitorSelectorPage() {
                 value: 'completed',
                 label: 'Đã kết thúc',
                 count: tabCounts.completed,
-                dotClass: 'bg-emerald-600',
+                dotClass: 'bg-[#8DA6C2]',
               },
               {
                 value: 'ALL',
@@ -399,7 +399,7 @@ export function ExaminationOfficerMonitorSelectorPage() {
         {semesterFallbackNotice ? (
           <div
             role="status"
-            className="mx-5 mt-4 rounded-xl border border-[#4988C4]/32 bg-[#F1F8FE] px-4 py-2.5 text-xs font-medium text-[#1C4D8D]"
+            className="mx-5 mt-4 rounded-xl border border-blue-200/80 bg-blue-50/60 px-4 py-2.5 text-xs font-medium text-[#1C4D8D]"
           >
             {semesterFallbackNotice}
           </div>
@@ -408,7 +408,7 @@ export function ExaminationOfficerMonitorSelectorPage() {
         {sessionsWarning ? (
           <div
             role="status"
-            className="mx-5 mt-4 rounded-xl border border-amber-500/35 bg-[#FFF9EB] px-4 py-2.5 text-xs font-medium text-[#8A5307]"
+            className="mx-5 mt-4 rounded-xl border border-amber-200 bg-amber-50/70 px-4 py-2.5 text-xs font-medium text-amber-800"
           >
             {sessionsWarning}
           </div>
@@ -417,7 +417,7 @@ export function ExaminationOfficerMonitorSelectorPage() {
         {error ? (
           <div
             role="alert"
-            className="mx-5 mt-4 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-rose-500/30 bg-[#FDF0F2] p-4 text-sm font-medium text-[#B8344B]"
+            className="mx-5 mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm font-medium text-rose-700"
           >
             <span>{error}</span>
             <button type="button" onClick={() => void load()} className={eoUi.btnOutline}>
@@ -426,66 +426,99 @@ export function ExaminationOfficerMonitorSelectorPage() {
           </div>
         ) : null}
 
-        <div className="grid gap-3 p-5 md:grid-cols-2 xl:grid-cols-3">
+        <div
+          key={`${statusFilter}-${semesterFilter}-${safePageNumber}`}
+          className={cn(eoUi.cardGridWell, 'eo-stagger grid gap-3.5 md:grid-cols-2 xl:grid-cols-3')}
+        >
           {loading && shifts.length === 0 ? (
-            <div className="col-span-full flex items-center justify-center gap-2 py-10 text-sm font-medium text-[#314C70]">
-              <LoaderCircle className="size-5 animate-spin text-[#1C4D8D]" aria-hidden="true" />
-              Đang tải danh sách ca thi…
+            <div className="col-span-full">
+              <ExamCardsSkeleton count={6} label="Đang tải danh sách ca thi…" />
             </div>
           ) : null}
           {pagedShifts.map((shift) => {
             const statusMeta = getShiftStatusMeta(shift.status)
             const sessionTitle = sessionsById.get(shift.sessionId)?.title
+            const isLive = shift.status.trim().toLowerCase() === 'in_progress'
+            const assignedCount = shift.assignedTicketsCount ?? 0
+            const maxSeats = shift.maxSeats ?? 24
+            const fillRatio = Math.min(100, Math.round((assignedCount / Math.max(1, maxSeats)) * 100))
             return (
               <article
                 key={shift.id}
+                {...eoSpotlightHandlers}
                 onClick={(event) => {
                   if (shouldIgnoreRowClick(event)) return
                   navigate(`/examination-officer/monitor/${shift.id}`)
                 }}
                 className={cn(
                   eoUi.subCardInteractive,
-                  'flex min-w-0 cursor-pointer flex-col justify-between p-4',
-                  shift.status.trim().toLowerCase() === 'in_progress' && eoUi.focusReady,
+                  'group flex min-w-0 cursor-pointer flex-col justify-between overflow-hidden',
+                  isLive && eoUi.focusReady,
                 )}
               >
-                <div className="min-w-0">
+                <div className="min-w-0 space-y-2.5 px-4 pt-4 pb-3">
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <h3 className="truncate font-semibold text-[#0F2854]">
+                      <h3 className="truncate text-[15px] font-bold text-[#0F2854]">
                         {shift.shiftName || shift.id}
                       </h3>
                       {sessionTitle ? (
-                        <p className="mt-0.5 truncate text-xs font-medium text-[#1C4D8D]">
+                        <p className="mt-0.5 truncate text-xs font-semibold text-[#1C4D8D]">
                           {sessionTitle}
                         </p>
                       ) : null}
                     </div>
-                    <span className={`${statusMeta.chipClass} shrink-0`}>{statusMeta.label}</span>
-                  </div>
-                  <p className="mt-2.5 text-xs text-[#526D8F] tabular-nums">
-                    Phòng <strong className="font-semibold text-[#0F2854]">{shift.roomLab}</strong> ·{' '}
-                    {formatEoTimeRange(shift.startTime, shift.endTime)}
-                  </p>
-                  <p className="mt-1.5 flex items-center gap-1.5 text-xs text-[#526D8F] tabular-nums">
-                    <Users className="size-3.5 text-[#1C4D8D]" aria-hidden="true" />
-                    <span>
-                      {shift.assignedTicketsCount ?? 0}/{shift.maxSeats ?? 24} sinh viên
+                    <span className={`${statusMeta.chipClass} shrink-0`}>
+                      {isLive ? (
+                        <span
+                          aria-hidden="true"
+                          className="eo-live-ring size-1.5 rounded-full bg-emerald-600 text-emerald-600"
+                        />
+                      ) : null}
+                      {statusMeta.label}
                     </span>
-                    {shift.isExamPublished ? (
-                      <span className={cn(eoUi.pillSuccess, 'ml-auto py-0 text-[11px]')}>
-                        Đề đã mở
-                      </span>
-                    ) : null}
+                  </div>
+                  <p className="text-xs text-[#416084] tabular-nums">
+                    <strong className="font-semibold text-[#0F2854]">
+                      {formatRoomLabLabel(shift.roomLab)}
+                    </strong>{' '}
+                    · {formatEoTimeRange(shift.startTime, shift.endTime)}
                   </p>
+                  <div className="space-y-1.5">
+                    <div className="flex items-center gap-1.5 text-xs text-[#416084] tabular-nums">
+                      <Users className="size-3.5 text-[#0E6B84]" aria-hidden="true" />
+                      <span className="font-medium">
+                        {assignedCount}/{maxSeats} sinh viên
+                      </span>
+                      {shift.isExamPublished ? (
+                        <span className={cn(eoUi.pillSuccess, 'ml-auto py-0 text-[11px]')}>
+                          Đề đã mở
+                        </span>
+                      ) : null}
+                    </div>
+                    <div className="h-1.5 overflow-hidden rounded-full bg-[#DCEBF7]">
+                      <div
+                        className={cn(
+                          'eo-bar-grow h-full rounded-full transition-[width] duration-300',
+                          isLive ? 'bg-emerald-600' : 'bg-[#1C4D8D]',
+                        )}
+                        style={{ width: `${fillRatio}%` }}
+                      />
+                    </div>
+                  </div>
                 </div>
-                <Link
-                  to={`/examination-officer/monitor/${shift.id}`}
-                  className={cn(eoUi.btnOutline, 'mt-4 h-9 w-full justify-between text-xs')}
-                >
-                  <span>Mở giám sát</span>
-                  <ArrowRight className="size-4" />
-                </Link>
+                <div className="border-t-[1.5px] border-[#8AB4DC] bg-[#ECF4FD] px-4 py-2.5">
+                  <Link
+                    to={`/examination-officer/monitor/${shift.id}`}
+                    className={cn(
+                      isLive ? eoUi.btnPrimary : eoUi.btnOutline,
+                      'h-8.5 w-full justify-between text-xs',
+                    )}
+                  >
+                    <span>Mở giám sát</span>
+                    <ArrowRight className={cn('size-4', eoUi.arrowGlide)} />
+                  </Link>
+                </div>
               </article>
             )
           })}

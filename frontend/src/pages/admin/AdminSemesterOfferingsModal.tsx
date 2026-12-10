@@ -133,7 +133,7 @@ export function AdminSemesterOfferingsModal({
           onDismiss={() => setProblem(null)}
         />
 
-        <div className="flex flex-col gap-3 rounded-xl border border-[#9EB7D2] bg-[#f4f8fc] p-3.5 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex flex-col gap-3 rounded-xl border-[1.5px] border-[#7EAAD6] bg-[#EDF5FD] p-3.5 sm:flex-row sm:items-center sm:justify-between">
           <span className="text-sm font-medium text-[#0F2854] tabular-nums">
             Đang chọn mở: <strong className="font-bold text-[#1C4D8D]">{selectedIds.size}</strong> /{' '}
             {items.length} môn học
@@ -158,7 +158,7 @@ export function AdminSemesterOfferingsModal({
           </div>
         </div>
 
-        <div className="overflow-hidden rounded-xl border border-[#9EB7D2] bg-white">
+        <div className="overflow-hidden rounded-xl border-[1.5px] border-[#7EAAD6] bg-white">
           {loading ? (
             <LoadingState label="Đang tải danh mục môn học…" className="min-h-48" />
           ) : problem && items.length === 0 ? null : items.length === 0 ? (
@@ -171,7 +171,7 @@ export function AdminSemesterOfferingsModal({
               />
             </div>
           ) : (
-            <div className="max-h-[42dvh] divide-y divide-[#CBD8E6] overflow-y-auto">
+            <div className="max-h-[42dvh] divide-y divide-[#A3C4E4] overflow-y-auto">
               {items.map((item) => {
                 const checked = selectedIds.has(item.courseId)
                 const disabled = !item.isCourseActive && !checked

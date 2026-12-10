@@ -2,6 +2,7 @@ import { Suspense } from 'react'
 import { Navigate, Outlet, Route, createRoutesFromElements } from 'react-router-dom'
 import { AdminDashboardRouteEntry } from '@/routes/AdminDashboardRouteEntry'
 import { AppLayout } from '@/components/layout/AppLayout'
+import { AdminLayout } from '@/layouts/AdminLayout'
 import { ExaminationOfficerLayout } from '@/layouts/ExaminationOfficerLayout'
 import { RoleRouteErrorBoundary, RouterErrorElement } from '@/components/common/ErrorBoundary'
 import { LegacyRoleRouteLayout } from '@/routes/LegacyRoleRouteLayout'
@@ -56,6 +57,7 @@ import {
   InClassExamSessionPage,
   PracticePage,
   PracticeSessionPage,
+  PracticeLiveSessionPage,
   MockExamPage,
   MockExamSessionPage,
   StudentOfficialExamsPage,
@@ -136,6 +138,7 @@ export const appRoutes = createRoutesFromElements(
             <Route path="/in-class-exam" element={<StudentInClassExamPage />} />
             <Route path="/practice" element={<PracticePage />} />
             <Route path="/practice/session" element={<PracticeSessionPage />} />
+            <Route path="/practice/live" element={<PracticeLiveSessionPage />} />
             <Route path="/mock-exam" element={<MockExamPage />} />
             <Route path="/exam" element={<StudentOfficialExamsPage />} />
             <Route path="/student/official-exam" element={<Navigate to="/exam" replace />} />
@@ -374,7 +377,7 @@ export const appRoutes = createRoutesFromElements(
       {/* Admin Portal: User management, academic catalog, configs, notifications, audit & MF-01/02/05 DLQ */}
       <Route element={<ProtectedRoute allowedRoles={['Admin']} />}>
         <Route path="/admin" element={<Navigate to={ROUTE_PATHS.admin.dashboard} replace />} />
-        <Route element={<AppLayout />}>
+        <Route element={<AdminLayout />}>
           <Route
             element={
               <RoleRouteErrorBoundary portalLabel="Cổng Quản trị viên">

@@ -19,7 +19,11 @@ import { cn } from '@/lib/utils'
 import { AdminPageHeader } from '@/pages/admin/components/AdminPageHeader'
 import { AdminStateBanner } from '@/pages/admin/components/AdminStateBanner'
 import { adminUi } from '@/pages/admin/components/adminUi'
-import { MF01_CONFIG_RULES } from '@/pages/admin/mf01ConfigRules'
+import {
+  ALL_PRACTICE_CONFIG_RULES,
+  LIVE_PRACTICE_CONFIG_RULES,
+  MF01_CONFIG_RULES,
+} from '@/pages/admin/mf01ConfigRules'
 import { adminService, type SystemConfigItem } from '@/services/admin.service'
 
 const CONFIG_QUERY_DEFAULTS = {
@@ -47,6 +51,7 @@ export function AdminConfigsPage() {
   const [listProblem, setListProblem] = useState<NormalizedProblem | null>(null)
   const [statusMessage, setStatusMessage] = useState('')
   const [isInitializing, setIsInitializing] = useState(false)
+  const [isInitializingLive, setIsInitializingLive] = useState(false)
   const requestIdRef = useRef(0)
 
   const [editConfig, setEditConfig] = useState<SystemConfigItem | null>(null)
@@ -92,17 +97,57 @@ export function AdminConfigsPage() {
     )
   }, [configs])
 
+  const missingLiveKeys = useMemo(() => {
+    return Object.keys(LIVE_PRACTICE_CONFIG_RULES).filter(
+      (key) => !configs.some((item) => item.key === key),
+    )
+  }, [configs])
+
   const filteredConfigs = useMemo(() => {
     const keyword = urlQuery.trim().toLowerCase()
     if (!keyword) return configs
     return configs.filter((c) => {
-      const rule = MF01_CONFIG_RULES[c.key]
+      const rule = ALL_PRACTICE_CONFIG_RULES[c.key]
       const matchesKey = c.key.toLowerCase().includes(keyword)
       const matchesLabel = (rule?.label ?? '').toLowerCase().includes(keyword)
       const desc = (c.description || rule?.description || '').toLowerCase()
       return matchesKey || matchesLabel || desc.includes(keyword)
     })
   }, [configs, urlQuery])
+
+  const handleInitializeLiveDefaults = async () => {
+    if (isInitializingLive || actionPendingRef.current || missingLiveKeys.length === 0) return
+    actionPendingRef.current = true
+    setIsInitializingLive(true)
+    setListProblem(null)
+    setStatusMessage('')
+    let initProblem: NormalizedProblem | null = null
+    try {
+      await Promise.all(
+        missingLiveKeys.map((key) => {
+          const rule = LIVE_PRACTICE_CONFIG_RULES[key]
+          return adminService.updateSystemConfig(key, {
+            value: rule.defaultValue,
+            description: rule.description,
+          })
+        }),
+      )
+      const msg = `Đã khởi tạo ${missingLiveKeys.length} tham số mặc định cho phỏng vấn trực tiếp.`
+      setStatusMessage(msg)
+    } catch (err: unknown) {
+      initProblem = extractProblemDetails(
+        err,
+        'Không thể khởi tạo các tham số mặc định cho phỏng vấn trực tiếp.',
+      )
+    } finally {
+      await loadConfigs()
+      if (initProblem) {
+        setListProblem(initProblem)
+      }
+      actionPendingRef.current = false
+      setIsInitializingLive(false)
+    }
+  }
 
   const handleInitializeDefaults = async () => {
     if (isInitializing || actionPendingRef.current || missingCanonicalKeys.length === 0) return
@@ -136,8 +181,11 @@ export function AdminConfigsPage() {
   }
 
   const handleOpenEdit = (config: SystemConfigItem) => {
+    const rule = ALL_PRACTICE_CONFIG_RULES[config.key]
     setEditConfig(config)
-    setConfigValue(config.value)
+    setConfigValue(
+      rule?.valueType === 'boolean' ? config.value.trim().toLowerCase() : config.value,
+    )
     setConfigDesc(config.description || '')
     setFieldErrors({})
     setDialogProblem(null)
@@ -147,10 +195,17 @@ export function AdminConfigsPage() {
     event.preventDefault()
     if (isUpdating || actionPendingRef.current || !editConfig) return
 
-    const trimmedVal = configValue.trim()
-    const rule = MF01_CONFIG_RULES[editConfig.key]
+    let trimmedVal = configValue.trim()
+    const rule = ALL_PRACTICE_CONFIG_RULES[editConfig.key]
 
-    if (rule) {
+    if (rule?.valueType === 'boolean') {
+      const normalizedBool = trimmedVal.toLowerCase()
+      if (normalizedBool !== 'true' && normalizedBool !== 'false') {
+        setFieldErrors({ value: 'Giá trị cấu hình phải là true hoặc false.' })
+        return
+      }
+      trimmedVal = normalizedBool
+    } else if (rule) {
       const num = Number.parseInt(trimmedVal, 10)
       if (Number.isNaN(num) || !/^-?\d+$/.test(trimmedVal)) {
         const msg = 'Giá trị cấu hình phải là một số nguyên hợp lệ.'
@@ -216,7 +271,7 @@ export function AdminConfigsPage() {
     }
   }
 
-  const activeRule = editConfig ? MF01_CONFIG_RULES[editConfig.key] : undefined
+  const activeRule = editConfig ? ALL_PRACTICE_CONFIG_RULES[editConfig.key] : undefined
 
   return (
     <div className={ds.page}>
@@ -256,6 +311,24 @@ export function AdminConfigsPage() {
                   <Plus className="size-4" strokeWidth={1.85} aria-hidden="true" />
                 )}
                 Khởi tạo {missingCanonicalKeys.length} tham số mặc định còn thiếu
+              </button>
+            ) : null}
+            {!loading && !listProblem && missingLiveKeys.length > 0 ? (
+              <button
+                type="button"
+                disabled={isInitializingLive}
+                onClick={() => void handleInitializeLiveDefaults()}
+                className={adminUi.btnSecondary}
+              >
+                {isInitializingLive ? (
+                  <LoaderCircle
+                    className="size-4 animate-spin motion-reduce:animate-none"
+                    aria-hidden="true"
+                  />
+                ) : (
+                  <Plus className="size-4" strokeWidth={1.85} aria-hidden="true" />
+                )}
+                Khởi tạo {missingLiveKeys.length} tham số phỏng vấn trực tiếp
               </button>
             ) : null}
           </>
@@ -349,7 +422,9 @@ export function AdminConfigsPage() {
                 </thead>
                 <tbody className={adminUi.tbody}>
                   {filteredConfigs.map((c) => {
-                    const rule = MF01_CONFIG_RULES[c.key]
+                    const rule = ALL_PRACTICE_CONFIG_RULES[c.key]
+                    const isBoolRule = rule?.valueType === 'boolean'
+                    const isBoolTrue = c.value.trim().toLowerCase() === 'true'
                     return (
                       <tr key={c.id} className={adminUi.tr}>
                         <td className="px-5 py-3.5">
@@ -361,14 +436,28 @@ export function AdminConfigsPage() {
                           </span>
                           {rule ? (
                             <span className="mt-1 block text-xs font-medium text-[#1E3A5F] tabular-nums">
-                              Miền: {rule.min} – {rule.max}
+                              {isBoolRule ? 'Giá trị: true / false' : `Miền: ${rule.min} – ${rule.max}`}
                             </span>
                           ) : null}
                         </td>
                         <td className="px-4 py-3.5">
-                          <span className="inline-flex rounded-lg border border-[#94b8da] bg-[#edf5fd] px-3 py-1 font-mono text-sm font-bold text-[#1C4D8D] tabular-nums">
-                            {c.value}
-                          </span>
+                          {isBoolRule ? (
+                            <span
+                              className={cn(
+                                'inline-flex items-center gap-1.5 rounded-lg border px-3 py-1 text-xs font-bold',
+                                isBoolTrue
+                                  ? 'border-[#b7e4cf] bg-[#e8f8f3] text-[#14765e]'
+                                  : 'border-[#f0c5c9] bg-[#fff5f6] text-[#a43c47]',
+                              )}
+                            >
+                              <span>{isBoolTrue ? 'Đang bật' : 'Đang tắt'}</span>
+                              <span className="font-mono opacity-80">({c.value.trim().toLowerCase()})</span>
+                            </span>
+                          ) : (
+                            <span className="inline-flex rounded-lg border border-[#94b8da] bg-[#edf5fd] px-3 py-1 font-mono text-sm font-bold text-[#1C4D8D] tabular-nums">
+                              {c.value}
+                            </span>
+                          )}
                         </td>
                         <td className="max-w-md px-4 py-3.5 text-sm leading-relaxed text-[#1E3A5F]">
                           {c.description || rule?.description || '—'}
@@ -395,9 +484,11 @@ export function AdminConfigsPage() {
             </div>
 
             {/* Mobile Card List */}
-            <div className="space-y-3 p-4 md:hidden">
+            <div className={cn(adminUi.cardWell, 'eo-stagger space-y-3 md:hidden')}>
               {filteredConfigs.map((c) => {
-                const rule = MF01_CONFIG_RULES[c.key]
+                const rule = ALL_PRACTICE_CONFIG_RULES[c.key]
+                const isBoolRule = rule?.valueType === 'boolean'
+                const isBoolTrue = c.value.trim().toLowerCase() === 'true'
                 return (
                   <article key={c.id} className={adminUi.mobileCard}>
                     <div className="flex items-start justify-between gap-2">
@@ -410,13 +501,26 @@ export function AdminConfigsPage() {
                         </p>
                         {rule ? (
                           <p className="mt-0.5 text-xs font-medium text-[#1E3A5F] tabular-nums">
-                            Miền hợp lệ: {rule.min} – {rule.max}
+                            {isBoolRule ? 'Giá trị: true / false' : `Miền hợp lệ: ${rule.min} – ${rule.max}`}
                           </p>
                         ) : null}
                       </div>
-                      <span className="shrink-0 rounded-lg border border-[#94b8da] bg-[#edf5fd] px-2.5 py-1 font-mono text-sm font-bold text-[#1C4D8D] tabular-nums">
-                        {c.value}
-                      </span>
+                      {isBoolRule ? (
+                        <span
+                          className={cn(
+                            'shrink-0 rounded-lg border px-2.5 py-1 text-xs font-bold',
+                            isBoolTrue
+                              ? 'border-[#b7e4cf] bg-[#e8f8f3] text-[#14765e]'
+                              : 'border-[#f0c5c9] bg-[#fff5f6] text-[#a43c47]',
+                          )}
+                        >
+                          {isBoolTrue ? 'Đang bật' : 'Đang tắt'}
+                        </span>
+                      ) : (
+                        <span className="shrink-0 rounded-lg border border-[#94b8da] bg-[#edf5fd] px-2.5 py-1 font-mono text-sm font-bold text-[#1C4D8D] tabular-nums">
+                          {c.value}
+                        </span>
+                      )}
                     </div>
 
                     <p className="mt-2.5 text-sm leading-relaxed text-[#1E3A5F]">
@@ -484,30 +588,52 @@ export function AdminConfigsPage() {
                 Giá trị cấu hình
                 {activeRule ? (
                   <span className="ml-1.5 text-xs font-medium text-[#1C4D8D] tabular-nums">
-                    (Miền hợp lệ: {activeRule.min} – {activeRule.max})
+                    {activeRule.valueType === 'boolean'
+                      ? '(true / false)'
+                      : `(Miền hợp lệ: ${activeRule.min} – ${activeRule.max})`}
                   </span>
                 ) : null}
               </label>
-              <input
-                id="config-value-input"
-                type={activeRule ? 'number' : 'text'}
-                min={activeRule?.min}
-                max={activeRule?.max}
-                step={activeRule ? '1' : undefined}
-                value={configValue}
-                onChange={(event) => {
-                  setConfigValue(event.target.value)
-                  setFieldErrors((prev) => ({ ...prev, value: undefined }))
-                }}
-                placeholder={activeRule ? `${activeRule.min} - ${activeRule.max}` : undefined}
-                aria-invalid={Boolean(fieldErrors.value)}
-                className={cn(
-                  ds.field,
-                  adminUi.input,
-                  'mt-1.5 font-mono font-semibold tabular-nums',
-                  fieldErrors.value && fieldInvalidClass,
-                )}
-              />
+              {activeRule?.valueType === 'boolean' ? (
+                <select
+                  id="config-value-input"
+                  value={configValue}
+                  onChange={(event) => {
+                    setConfigValue(event.target.value)
+                    setFieldErrors((prev) => ({ ...prev, value: undefined }))
+                  }}
+                  aria-invalid={Boolean(fieldErrors.value)}
+                  className={cn(
+                    adminUi.select,
+                    'mt-1.5',
+                    fieldErrors.value && fieldInvalidClass,
+                  )}
+                >
+                  <option value="true">Bật (true)</option>
+                  <option value="false">Tắt (false)</option>
+                </select>
+              ) : (
+                <input
+                  id="config-value-input"
+                  type={activeRule ? 'number' : 'text'}
+                  min={activeRule?.min}
+                  max={activeRule?.max}
+                  step={activeRule ? '1' : undefined}
+                  value={configValue}
+                  onChange={(event) => {
+                    setConfigValue(event.target.value)
+                    setFieldErrors((prev) => ({ ...prev, value: undefined }))
+                  }}
+                  placeholder={activeRule ? `${activeRule.min} - ${activeRule.max}` : undefined}
+                  aria-invalid={Boolean(fieldErrors.value)}
+                  className={cn(
+                    ds.field,
+                    adminUi.input,
+                    'mt-1.5 font-mono font-semibold tabular-nums',
+                    fieldErrors.value && fieldInvalidClass,
+                  )}
+                />
+              )}
               <FieldError message={fieldErrors.value} />
               {activeRule ? <p className={adminUi.helperText}>{activeRule.description}</p> : null}
             </div>
