@@ -268,7 +268,7 @@ describe('PracticePage — Dynamic Runtime Config Bounds (M1-3)', () => {
     expect(await screen.findByRole('radio', { name: /Luyện từng câu/i })).toBeInTheDocument()
     expect(screen.getByRole('radio', { name: /Luyện trọn gói/i })).toBeInTheDocument()
     expect(screen.queryByRole('radio', { name: /Phỏng vấn trực tiếp/i })).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /Xem điểm/i })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: /Xem điểm/i })).toBeInTheDocument()
     expect(screen.queryByRole('link', { name: /Tiếp tục/i })).not.toBeInTheDocument()
   })
 })
