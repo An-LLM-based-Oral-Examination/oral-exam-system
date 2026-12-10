@@ -19,7 +19,15 @@ function readSidebarCollapsedPreference(): boolean {
   }
 }
 
-export function AppLayout({ showSidebar = true }: { showSidebar?: boolean }) {
+export function AppLayout({
+  showSidebar = true,
+  canvasClassName,
+  headerClassName,
+}: {
+  showSidebar?: boolean
+  canvasClassName?: string
+  headerClassName?: string
+}) {
   const location = useLocation()
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(readSidebarCollapsedPreference)
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false)
@@ -63,7 +71,7 @@ export function AppLayout({ showSidebar = true }: { showSidebar?: boolean }) {
   }, [])
 
   return (
-    <div className="min-h-dvh bg-[#EFF4F9] text-[#0F2854]">
+    <div className={cn('min-h-dvh text-[#0F2854]', canvasClassName ?? 'bg-[#EFF4F9]')}>
       <a
         href="#portal-main-content"
         className="fixed top-3 left-3 z-[70] inline-flex min-h-11 -translate-y-20 items-center rounded-lg bg-[#1C4D8D] px-4 py-2 text-sm font-bold text-white shadow-lg transition-transform focus:translate-y-0 focus:outline-none motion-reduce:transition-none"
@@ -92,7 +100,10 @@ export function AppLayout({ showSidebar = true }: { showSidebar?: boolean }) {
             : 'pl-0',
         )}
       >
-        <Navbar onOpenSidebar={showSidebar ? () => setIsMobileSidebarOpen(true) : undefined} />
+        <Navbar
+          onOpenSidebar={showSidebar ? () => setIsMobileSidebarOpen(true) : undefined}
+          headerClassName={headerClassName}
+        />
 
         <main
           id="portal-main-content"
