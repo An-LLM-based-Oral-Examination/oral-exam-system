@@ -1085,12 +1085,14 @@ describe('ProductionHardeningEoProctor (#76)', () => {
       initialAttendance.seats[0].deviceId = null
       initialAttendance.seats[0].status = 'IN_PROGRESS'
       initialAttendance.seats[0].isCheckedIn = true
+      initialAttendance.seats[0].examStartedAt = '2026-11-20T08:05:00.000Z'
       initialAttendance.seats[0].violationCount = 1
 
       const lockedAttendance = buildAttendance('shift-only-1', 'Ca Duy Nhất Lab 301', 'in_progress', 1)
       lockedAttendance.seats[0].deviceId = null
       lockedAttendance.seats[0].status = 'LOCKED'
       lockedAttendance.seats[0].isCheckedIn = true
+      lockedAttendance.seats[0].examStartedAt = '2026-11-20T08:05:00.000Z'
       lockedAttendance.seats[0].violationCount = 4
 
       mockGetShiftAttendance
@@ -1103,7 +1105,7 @@ describe('ProductionHardeningEoProctor (#76)', () => {
 
       fireEvent.click(await screen.findByRole('button', { name: /#01/i }))
       const details = within(screen.getByRole('complementary', { name: 'Chi tiết thí sinh' }))
-      expect(details.getByText('Đang thi')).toBeInTheDocument()
+      expect(details.getByText('Đang làm bài')).toBeInTheDocument()
       expect(details.getByRole('button', { name: 'Báo cáo vi phạm' })).toBeEnabled()
       expect(screen.queryByRole('button', { name: /Đổi ghế/i })).not.toBeInTheDocument()
 

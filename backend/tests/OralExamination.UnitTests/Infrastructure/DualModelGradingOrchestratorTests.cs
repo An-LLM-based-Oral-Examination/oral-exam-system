@@ -1180,7 +1180,7 @@ public sealed class DualModelGradingOrchestratorTests
         var ptResult1 = await passthroughOrch.GradeAnswerAsync(CreateCouncilRequest(enableCouncil: false));
         ptResult1.Score.Should().Be(8.00m);
         openAiUnusedHandler.Calls.Should().BeEmpty();
-        geminiPassthroughHandler.Calls.Should().ContainSingle(c => c.Url.Contains("gemini-2.5-flash:generateContent"));
+        geminiPassthroughHandler.Calls.Should().ContainSingle(c => c.Url.Contains("gemini-3.8-flash:generateContent"));
 
         var disabledOptsOrch = CreateOrchestrator(
             geminiPassthroughHandler,

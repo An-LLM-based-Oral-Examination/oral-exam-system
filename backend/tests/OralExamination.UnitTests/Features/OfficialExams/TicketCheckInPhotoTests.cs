@@ -17,6 +17,7 @@ using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
 using OralExamination.Application.Features.OfficialExams;
 using OralExamination.Application.Features.OfficialExams.Commands.CheckInExamTicket;
+using OralExamination.Application.Features.OfficialExams.Commands.DirectCheckInVerification;
 using OralExamination.Application.Features.OfficialExams.Commands.LogAntiCheatEvent;
 using OralExamination.Application.Features.OfficialExams.Commands.UploadTicketCheckInPhoto;
 using OralExamination.Application.Features.OfficialExams.Common;
@@ -565,6 +566,7 @@ public sealed class TicketCheckInPhotoTests
     {
         await using var context = CreateDbContext();
         var (student, proctor, examiner, officer, shift, ticket) = await SeedOfficialScenarioAsync(context, ticketStatus: ExamTicketStatus.Scheduled);
+        shift.CheckInPhotoPolicy = CheckInPhotoPolicy.RequiredPhotoOnly;
 
         var structure = new ExamStructure
         {
@@ -715,7 +717,9 @@ public sealed class TicketCheckInPhotoTests
             CancellationToken.None);
         var obj426 = http426.Should().BeOfType<ObjectResult>().Subject;
         obj426.StatusCode.Should().Be(StatusCodes.Status426UpgradeRequired);
-        obj426.Value.Should().BeOfType<ProblemDetails>().Subject.Extensions["errorCode"].Should().Be("KIOSK_UPGRADE_REQUIRED");
+        var problem426 = obj426.Value.Should().BeOfType<ProblemDetails>().Subject;
+        problem426.Extensions["errorCode"].Should().Be("KIOSK_UPGRADE_REQUIRED");
+        problem426.Extensions["minimumSupportedVersion"].Should().Be("2.2.0");
 
         // Khi EnforceMinimumVersion = true mà thiếu hẳn header X-Kiosk-Version cũng bị chặn 426 (không được bypass)
         using var missingHeaderStream = new MemoryStream(ValidJpegBytes);
@@ -934,6 +938,8 @@ public sealed class TicketCheckInPhotoTests
         afterProctorTicket.ExamStartedAt.Should().BeNull();
 
         // 2. Khi RequireCheckInPhoto = true và chưa có ảnh -> CheckIn nhánh InProgress PHẢI chặn CHECK_IN_PHOTO_REQUIRED
+        shift.CheckInPhotoPolicy = CheckInPhotoPolicy.RequiredPhotoOnly;
+        await context.SaveChangesAsync();
         const string deviceId = "BYOD-PROCTOR-EARLY-0001";
         var strictCheckInHandler = new CheckInExamTicketCommandHandler(
             context,
@@ -956,6 +962,7 @@ public sealed class TicketCheckInPhotoTests
         var examSet2 = new ExamSet { Id = Guid.NewGuid(), CourseId = shift2.Session.CourseId, StructureId = structure2.Id, SetCode = "SET-PHOTO-PROCTOR-02", Status = ExamSetStatus.Official, IsActive = true };
         var sessionSet2 = new OfficialExamSessionSet { Id = Guid.NewGuid(), SessionId = shift2.SessionId, SemesterId = shift2.Session.SemesterId, CourseId = shift2.Session.CourseId, ExamSetId = examSet2.Id, StructureId = structure2.Id, SourceType = SessionSetSourceType.FromBank, HandedOverBy = officer2.Id, HandedOverAt = DateTime.UtcNow };
         shift2.Session.ExamStructureId = structure2.Id;
+        shift2.CheckInPhotoPolicy = CheckInPhotoPolicy.Disabled;
         ticket2.SessionSetId = sessionSet2.Id;
         permissiveContext.ExamStructures.Add(structure2);
         permissiveContext.ExamSets.Add(examSet2);
@@ -997,6 +1004,86 @@ public sealed class TicketCheckInPhotoTests
         allowedAfterPhoto.IsSuccess.Should().BeTrue(allowedAfterPhoto.Error);
         allowedAfterPhoto.Value.HasCheckInPhoto.Should().BeTrue();
         allowedAfterPhoto.Value.DeviceId.Should().Be(deviceId);
+    }
+
+    [Fact(DisplayName = "A02: Sinh viên yêu cầu đối chiếu, đúng Giám thị xác nhận, sau đó mới được check-in")]
+    public async Task DirectVerification_RequiresAssignedProctorConfirmationBeforeCheckIn()
+    {
+        await using var context = CreateDbContext();
+        var (student, proctor, examiner, officer, shift, ticket) = await SeedOfficialScenarioAsync(context);
+        shift.CheckInPhotoPolicy = CheckInPhotoPolicy.RequiredWithProctorFallback;
+        var structure = new ExamStructure
+        {
+            Id = Guid.NewGuid(),
+            CourseId = shift.Session.CourseId,
+            Name = "A02 Direct Verification Structure",
+            StructureKind = ExamStructureKind.Official,
+            TotalQuestions = 1,
+            DurationMinutes = 30,
+            IsActive = true
+        };
+        var examSet = new ExamSet
+        {
+            Id = Guid.NewGuid(),
+            CourseId = shift.Session.CourseId,
+            StructureId = structure.Id,
+            SetCode = "SET-A02-DIRECT-01",
+            Status = ExamSetStatus.Official,
+            IsActive = true
+        };
+        var sessionSet = new OfficialExamSessionSet
+        {
+            Id = Guid.NewGuid(),
+            SessionId = shift.SessionId,
+            SemesterId = shift.Session.SemesterId,
+            CourseId = shift.Session.CourseId,
+            ExamSetId = examSet.Id,
+            StructureId = structure.Id,
+            SourceType = SessionSetSourceType.FromBank,
+            HandedOverBy = officer.Id,
+            HandedOverAt = DateTime.UtcNow
+        };
+        shift.Session.ExamStructureId = structure.Id;
+        ticket.SessionSetId = sessionSet.Id;
+        context.ExamStructures.Add(structure);
+        context.ExamSets.Add(examSet);
+        context.OfficialExamSessionSets.Add(sessionSet);
+        await context.SaveChangesAsync();
+
+        var request = await new RequestDirectCheckInVerificationCommandHandler(context).Handle(
+            new RequestDirectCheckInVerificationCommand(student.Id, ticket.Id, "Camera laptop không cung cấp khung hình"),
+            CancellationToken.None);
+        request.IsSuccess.Should().BeTrue(request.Error);
+        request.Value.Status.Should().Be(DirectCheckInVerificationStatus.Pending);
+
+        var blocked = await new CheckInExamTicketCommandHandler(context, new CheckInExamTicketCommandValidator()).Handle(
+            new CheckInExamTicketCommand(student.Id, ticket.Id, "127.0.0.1", DateTime.UtcNow, "A02-DIRECT-DEVICE-0001", "1.0.0"),
+            CancellationToken.None);
+        blocked.IsSuccess.Should().BeFalse();
+        blocked.Error.Should().StartWith("CONFLICT: CHECK_IN_PHOTO_REQUIRED");
+
+        var wrongProctor = await new ConfirmDirectCheckInVerificationCommandHandler(context).Handle(
+            new ConfirmDirectCheckInVerificationCommand(examiner.Id, ticket.Id, null),
+            CancellationToken.None);
+        wrongProctor.IsSuccess.Should().BeFalse();
+        wrongProctor.Error.Should().Be(OfficialExamErrors.Forbidden);
+
+        var confirmed = await new ConfirmDirectCheckInVerificationCommandHandler(context).Handle(
+            new ConfirmDirectCheckInVerificationCommand(proctor.Id, ticket.Id, "Đã đối chiếu trực tiếp"),
+            CancellationToken.None);
+        confirmed.IsSuccess.Should().BeTrue(confirmed.Error);
+        confirmed.Value.Status.Should().Be(DirectCheckInVerificationStatus.Confirmed);
+
+        var allowed = await new CheckInExamTicketCommandHandler(context, new CheckInExamTicketCommandValidator()).Handle(
+            new CheckInExamTicketCommand(student.Id, ticket.Id, "127.0.0.1", DateTime.UtcNow, "A02-DIRECT-DEVICE-0001", "1.0.0"),
+            CancellationToken.None);
+        allowed.IsSuccess.Should().BeTrue(allowed.Error);
+        allowed.Value.DirectCheckInVerificationStatus.Should().Be(DirectCheckInVerificationStatus.Confirmed);
+        var directVerificationAuditCount = await context.AuditLogs.CountAsync(log =>
+            log.EntityId == ticket.Id
+            && (log.Action == "DIRECT_CHECK_IN_VERIFICATION_REQUESTED"
+                || log.Action == "DIRECT_CHECK_IN_VERIFICATION_CONFIRMED"));
+        directVerificationAuditCount.Should().Be(2);
     }
 
     [Theory(DisplayName = "PHOTO-17: Trước khi bài thi bắt đầu (ExamStartedAt=null), SV được chụp mới và chụp lại nhiều lần ở cả Scheduled & InProgress (Proctor điểm danh sớm)")]
@@ -1116,6 +1203,40 @@ public sealed class TicketCheckInPhotoTests
         preserved.CheckInPhotoSha256.Should().Be(originalSha);
         preserved.CheckInPhotoCapturedAt.Should().Be(originalCapturedAt);
         storage.VerifyNoOtherCalls();
+    }
+
+    [Fact(DisplayName = "PHOTO-19: Giám thị phân biệt sinh viên ở phòng chờ với sinh viên đã bắt đầu làm bài")]
+    public async Task GetShiftAttendance_ShouldSeparateWaitingToStartFromStartedExam()
+    {
+        await using var context = CreateDbContext();
+        var (_, proctor, _, _, shift, ticket) = await SeedOfficialScenarioAsync(
+            context,
+            ticketStatus: ExamTicketStatus.InProgress);
+        ticket.CheckedInAt = DateTime.UtcNow.AddMinutes(-1);
+        ticket.ExamStartedAt = null;
+        await context.SaveChangesAsync();
+
+        var handler = new GetShiftAttendanceQueryHandler(context);
+        var waiting = await handler.Handle(new GetShiftAttendanceQuery(shift.Id, proctor.Id), CancellationToken.None);
+
+        waiting.IsSuccess.Should().BeTrue(waiting.Error);
+        waiting.Value.CheckedInCount.Should().Be(1);
+        waiting.Value.WaitingToStartCount.Should().Be(1);
+        waiting.Value.InProgressCount.Should().Be(0);
+        var waitingSeat = waiting.Value.Seats.Should().ContainSingle(s => s.TicketId == ticket.Id).Subject;
+        waitingSeat.ExamStartedAt.Should().BeNull();
+
+        var startedAt = DateTime.UtcNow;
+        ticket.ExamStartedAt = startedAt;
+        await context.SaveChangesAsync();
+
+        var started = await handler.Handle(new GetShiftAttendanceQuery(shift.Id, proctor.Id), CancellationToken.None);
+
+        started.IsSuccess.Should().BeTrue(started.Error);
+        started.Value.WaitingToStartCount.Should().Be(0);
+        started.Value.InProgressCount.Should().Be(1);
+        started.Value.Seats.Should().ContainSingle(s => s.TicketId == ticket.Id)
+            .Which.ExamStartedAt.Should().Be(startedAt);
     }
 
     private static OfficialExamKioskController BuildKioskController(ISender sender, Guid studentId) => new(sender)

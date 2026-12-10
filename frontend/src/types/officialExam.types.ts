@@ -323,7 +323,13 @@ export interface ExamShift {
   maxSeats?: number
   assignedTicketsCount?: number
   remainingSeats?: number
+  checkInPhotoPolicy?: CheckInPhotoPolicy
 }
+
+export type CheckInPhotoPolicy =
+  | 'REQUIRED_WITH_PROCTOR_FALLBACK'
+  | 'REQUIRED_PHOTO_ONLY'
+  | 'DISABLED'
 
 export interface GetExamShiftsParams {
   sessionId?: string
@@ -341,6 +347,7 @@ export interface CreateExamShiftRequest {
   proctorUserId: string
   examinerUserId: string
   maxSeats?: number
+  checkInPhotoPolicy?: CheckInPhotoPolicy
 }
 
 export interface UpdateExamShiftRequest {
@@ -351,6 +358,7 @@ export interface UpdateExamShiftRequest {
   proctorUserId: string
   examinerUserId: string
   maxSeats?: number | null
+  checkInPhotoPolicy?: CheckInPhotoPolicy
 }
 
 export interface AssignExamTicketRequest {
@@ -845,6 +853,7 @@ export interface BatchOpenShiftsRequest {
   shiftGroupName: string
   startTime: string
   endTime: string
+  checkInPhotoPolicy?: CheckInPhotoPolicy
   rooms: BatchOpenExamShiftRoomRequest[]
 }
 

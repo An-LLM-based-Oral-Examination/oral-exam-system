@@ -198,6 +198,8 @@ export function ExaminationOfficerShiftMonitorPage() {
   const [showOverviewPanel, setShowOverviewPanel] = useState(false)
   const [confirmShiftAction, setConfirmShiftAction] = useState<OfficialShiftStatusValue | null>(null)
   const [statusBusy, setStatusBusy] = useState(false)
+  const [allowMultipleDisplays, setAllowMultipleDisplays] = useState(false)
+  const [environmentPolicyBusy, setEnvironmentPolicyBusy] = useState(false)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const loadEpochRef = useRef(0)
@@ -238,9 +240,13 @@ export function ExaminationOfficerShiftMonitorPage() {
     }
     setLoading(true)
     setError('')
-    const [attendanceResult, antiCheatResult, overviewResult] = await Promise.allSettled([
+    const environmentPolicyRequest = typeof officialExamService.getKioskEnvironmentPolicy === 'function'
+      ? officialExamService.getKioskEnvironmentPolicy(shiftId)
+      : Promise.resolve({ shiftId, allowMultipleDisplays: false })
+    const [attendanceResult, antiCheatResult, environmentPolicyResult, overviewResult] = await Promise.allSettled([
       proctorService.getShiftAttendance(shiftId),
       officialExamService.getAntiCheatLogs(shiftId, undefined, controller.signal),
+      environmentPolicyRequest,
       typeof officialExamService.getShiftOverview === 'function'
         ? officialExamService.getShiftOverview(shiftId, controller.signal)
         : Promise.resolve(null as ShiftOverview | null),
@@ -254,6 +260,9 @@ export function ExaminationOfficerShiftMonitorPage() {
     }
     if (antiCheatResult.status === 'fulfilled') {
       setAntiCheatLogs(antiCheatResult.value)
+    }
+    if (environmentPolicyResult.status === 'fulfilled') {
+      setAllowMultipleDisplays(environmentPolicyResult.value.allowMultipleDisplays)
     }
     if (overviewResult.status === 'fulfilled') {
       setOverview(overviewResult.value)
@@ -502,6 +511,27 @@ export function ExaminationOfficerShiftMonitorPage() {
     }
   }
 
+  const updateMultipleDisplayPolicy = async (nextValue: boolean) => {
+    if (!shiftId || environmentPolicyBusy) return
+    setEnvironmentPolicyBusy(true)
+    setError('')
+    try {
+      const updated = await officialExamService.updateKioskEnvironmentPolicy(shiftId, nextValue)
+      setAllowMultipleDisplays(updated.allowMultipleDisplays)
+      toast.success(
+        updated.allowMultipleDisplays
+          ? 'Đã cho phép nhiều màn hình cho ca thi này.'
+          : 'Đã khôi phục yêu cầu chỉ dùng một màn hình.',
+      )
+    } catch (policyError) {
+      const message = userMessage(policyError, 'Không thể cập nhật chính sách màn hình.')
+      setError(message)
+      toast.error(message)
+    } finally {
+      setEnvironmentPolicyBusy(false)
+    }
+  }
+
   return (
     <DialogScope name={attendance?.shiftName}>
       <div className="space-y-3.5">
@@ -625,6 +655,27 @@ export function ExaminationOfficerShiftMonitorPage() {
           {error}
         </div>
       ) : null}
+
+      <section className="rounded-2xl border border-[#9EB7D2] bg-white px-4 py-4 shadow-[0_6px_16px_rgba(15,40,84,0.06)]">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <p className="font-bold text-[#0F2854]">Cho phép nhiều màn hình</p>
+            <p className="mt-1 text-sm text-[#526781]">
+              Chỉ áp dụng cho ca thi này. Mặc định tắt; dùng khi trình diễn hoặc phòng thi đã được phê duyệt.
+            </p>
+          </div>
+          <label className="flex cursor-pointer items-center gap-2 font-semibold text-[#0F2854]">
+            <input
+              type="checkbox"
+              checked={allowMultipleDisplays}
+              disabled={environmentPolicyBusy || loading}
+              onChange={(event) => void updateMultipleDisplayPolicy(event.target.checked)}
+              className="size-5 accent-[#1C4D8D]"
+            />
+            {allowMultipleDisplays ? 'Đang cho phép' : 'Chỉ một màn hình'}
+          </label>
+        </div>
+      </section>
 
       {overview && showOverviewPanel ? (
         <ShiftOverviewPanel

@@ -13,4 +13,5 @@ public sealed record OpenExamShiftCommand(
     DateTime EndTime,
     Guid ProctorUserId,
     Guid ExaminerUserId,
-    int MaxSeats = OfficialExamRules.DefaultShiftCapacity) : IRequest<Result<ExamShiftResponse>>;
+    int MaxSeats = OfficialExamRules.DefaultShiftCapacity,
+    string CheckInPhotoPolicy = OralExamination.Domain.Enums.CheckInPhotoPolicy.RequiredWithProctorFallback) : IRequest<Result<ExamShiftResponse>>;

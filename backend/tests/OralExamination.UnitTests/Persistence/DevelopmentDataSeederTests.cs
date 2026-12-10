@@ -68,6 +68,42 @@ public class DevelopmentDataSeederTests
         (await context.MockExamSessions.CountAsync()).Should().Be(0);
     }
 
+    [Fact(DisplayName = "1b. SeedAsync preserves a legacy ENT001 row that occupies the canonical PRN231 ID")]
+    public async Task SeedAsync_Should_Resolve_Legacy_Course_Id_Collision_By_Code()
+    {
+        await using var context = CreateInMemoryContext();
+        context.Courses.Add(new Course
+        {
+            Id = DevelopmentDataSeeder.CoursePrn231Id,
+            Code = "ENT001",
+            Name = "Legacy ENT001",
+            Credits = 3,
+            HasFollowUp = true,
+            TranscriptBufferSeconds = 60,
+            MaxFollowUpQuestions = 2,
+            MaxMockExamsPerDay = 3,
+            ExamInputMode = ExamInputMode.VoiceWithTranscriptEdit,
+            IsActive = true,
+            CreatedAt = DateTime.UtcNow
+        });
+        await context.SaveChangesAsync();
+
+        await DevelopmentDataSeeder.SeedAsync(context);
+
+        var legacyEnt001 = await context.Courses.SingleAsync(c => c.Code == "ENT001");
+        var prn231 = await context.Courses.SingleAsync(c => c.Code == "PRN231");
+
+        legacyEnt001.Id.Should().Be(DevelopmentDataSeeder.CoursePrn231Id);
+        prn231.Id.Should().NotBe(DevelopmentDataSeeder.CoursePrn231Id);
+        (await context.Rubrics.AnyAsync(r => r.CourseId == prn231.Id && r.IsActive)).Should().BeTrue();
+
+        var courseCount = await context.Courses.CountAsync();
+        await DevelopmentDataSeeder.SeedAsync(context);
+        (await context.Courses.CountAsync()).Should().Be(courseCount);
+        (await context.Courses.CountAsync(c => c.Code == "PRN231")).Should().Be(1);
+        (await context.Courses.CountAsync(c => c.Code == "ENT001")).Should().Be(1);
+    }
+
     [Fact(DisplayName = "2. Retained course seeds preserve balanced questions, CLOs, rubrics and structures")]
     public async Task SeedAsync_Should_Seed_All_Retained_Courses_With_Balanced_Questions_Rubrics_And_Structures()
     {

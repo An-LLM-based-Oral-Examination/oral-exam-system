@@ -57,6 +57,7 @@ public sealed class GetMyWorkstationTicketQueryHandler : IRequestHandler<GetMyWo
             .AsNoTracking()
             .Include(item => item.Shift)
                 .ThenInclude(shift => shift.Session)
+                    .ThenInclude(session => session!.Course)
             .Include(item => item.SessionSet)
                 .ThenInclude(ss => ss!.ExamSet)
             .Include(item => item.SessionSet)
@@ -418,8 +419,14 @@ public sealed class GetMyWorkstationTicketQueryHandler : IRequestHandler<GetMyWo
             MediaPreCache: mediaPreCache,
             SubmittedQuestionItemIds: submittedQuestionItemIds,
             ExamCode: ticket.ExamCode,
+            CourseCode: ticket.Shift.Session?.Course?.Code,
+            CourseName: ticket.Shift.Session?.Course?.Name,
             HasCheckInPhoto: !string.IsNullOrWhiteSpace(ticket.CheckInPhotoObjectKey),
             CheckInPhotoCapturedAtUtc: ticket.CheckInPhotoCapturedAt,
-            RequireCheckInPhoto: _kioskSecurityOptions.RequireCheckInPhoto));
+            RequireCheckInPhoto: !string.Equals(ticket.Shift.CheckInPhotoPolicy, CheckInPhotoPolicy.Disabled, StringComparison.Ordinal),
+            CheckInPhotoPolicy: ticket.Shift.CheckInPhotoPolicy,
+            DirectCheckInVerificationStatus: ticket.DirectCheckInVerificationStatus,
+            DirectCheckInVerificationRequestedAtUtc: ticket.DirectCheckInVerificationRequestedAt,
+            DirectCheckInVerificationConfirmedAtUtc: ticket.DirectCheckInVerificationConfirmedAt));
     }
 }

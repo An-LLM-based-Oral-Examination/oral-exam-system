@@ -56,6 +56,7 @@ public class PostgresSchemaReconcilerTests
     private const string ReloadDbMigrationId = "20261207034558_ReloadDB";
     private const string TicketCheckInPhotoMigrationId = "20261207094247_AddTicketCheckInPhoto";
     private const string PracticeLiveVoiceMigrationId = "20261209091945_AddPracticeLiveVoiceMode";
+    private const string CheckInVerificationMigrationId = "20261210052744_AddShiftCheckInPhotoDirectVerificationAndFollowUpAttemptState";
 
     private static string LoadBaselineMigrationSource()
     {
@@ -184,7 +185,8 @@ public class PostgresSchemaReconcilerTests
             AssignedExamCodeMigrationId,
             ReloadDbMigrationId,
             TicketCheckInPhotoMigrationId,
-            PracticeLiveVoiceMigrationId);
+            PracticeLiveVoiceMigrationId,
+            CheckInVerificationMigrationId);
         postSql.Should().Contain("INSERT INTO question_review_request_items");
         postSql.Should().Contain("ON CONFLICT DO NOTHING;");
         postSql.Should().NotContain("__EFMigrationsHistory");

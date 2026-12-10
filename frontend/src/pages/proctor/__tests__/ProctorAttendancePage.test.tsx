@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { BrowserRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ProctorAttendancePage } from '../ProctorAttendancePage'
@@ -14,6 +14,7 @@ vi.mock('@/services/proctor.service', () => ({
     updateTicketAttendance: vi.fn(),
     recordViolation: vi.fn(),
     suspendTicket: vi.fn(),
+    confirmDirectCheckInVerification: vi.fn(),
   },
 }))
 
@@ -391,5 +392,96 @@ describe('ProctorAttendancePage — Room layout, BYOD device & realtime alerts',
     render(<ProctorAttendancePage />, { wrapper: BrowserRouter })
     expect(await screen.findByRole('heading', { name: 'Ca Chiều' })).toBeInTheDocument()
     expect(getShiftAttendance).toHaveBeenCalledWith('shift-scheduled-later')
+  })
+
+  it('distinguishes a checked-in student waiting in the lobby from a student who started the exam', async () => {
+    window.history.replaceState({}, '', '/proctor/attendance?shiftId=shift-cap')
+    const seats: ProctorSeatItem[] = createSeats(2)
+    seats[0] = {
+      ...seats[0],
+      status: 'IN_PROGRESS',
+      isCheckedIn: true,
+      checkedInAt: '2026-12-09T07:00:00.000Z',
+      examStartedAt: null,
+    }
+    seats[1] = {
+      ...seats[0],
+      seatNumber: 2,
+      ticketId: 'ticket-2',
+      studentId: 'student-2',
+      studentCode: 'SE170002',
+      fullName: 'Sinh viên đã bắt đầu',
+      examStartedAt: '2026-12-09T07:01:00.000Z',
+    }
+    getShiftAttendance.mockResolvedValue({
+      shiftId: 'shift-cap',
+      shiftName: 'Ca phân biệt trạng thái',
+      roomLab: 'Lab 302',
+      shiftStatus: 'IN_PROGRESS',
+      startTime: '2026-12-09T07:00:00.000Z',
+      endTime: '2026-12-09T08:30:00.000Z',
+      totalSeats: 2,
+      assignedTicketsCount: 2,
+      checkedInCount: 2,
+      waitingToStartCount: 1,
+      inProgressCount: 1,
+      submittedCount: 0,
+      suspendedCount: 0,
+      seats,
+    })
+
+    render(<ProctorAttendancePage />, { wrapper: BrowserRouter })
+
+    const room = await screen.findByRole('region', { name: 'Sơ đồ phòng thi' })
+    expect(within(room).getByText('Đang chờ bắt đầu')).toBeInTheDocument()
+    expect(within(room).getByText('Đang làm bài')).toBeInTheDocument()
+    expect(screen.getByText((_, element) => element?.textContent === 'Đang chờ 1')).toBeInTheDocument()
+    expect(screen.getByText((_, element) => element?.textContent === 'Đang làm bài 1')).toBeInTheDocument()
+  })
+
+  it('uses the system dialog to confirm direct identity verification', async () => {
+    window.history.replaceState({}, '', '/proctor/attendance?shiftId=shift-cap')
+    const seats: ProctorSeatItem[] = createSeats(1)
+    seats[0] = {
+      ...seats[0],
+      directCheckInVerificationStatus: 'PENDING',
+      directCheckInVerificationReason: 'Camera không khả dụng',
+    }
+    getShiftAttendance.mockResolvedValue({
+      shiftId: 'shift-cap',
+      shiftName: 'Ca đối chiếu trực tiếp',
+      roomLab: 'Lab 201',
+      shiftStatus: 'IN_PROGRESS',
+      startTime: '2026-12-09T07:00:00.000Z',
+      endTime: '2026-12-09T08:30:00.000Z',
+      totalSeats: 1,
+      assignedTicketsCount: 1,
+      checkedInCount: 0,
+      waitingToStartCount: 0,
+      inProgressCount: 0,
+      submittedCount: 0,
+      suspendedCount: 0,
+      seats,
+    })
+    vi.mocked(proctorService.confirmDirectCheckInVerification).mockResolvedValue({} as never)
+
+    render(<ProctorAttendancePage />, { wrapper: BrowserRouter })
+
+    const room = await screen.findByRole('region', { name: 'Sơ đồ phòng thi' })
+    expect(within(room).getByText('Cần đối chiếu')).toBeInTheDocument()
+    fireEvent.click(await screen.findByRole('button', { name: 'Xác nhận đã đối chiếu' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Xác nhận đối chiếu trực tiếp' })
+    expect(within(dialog).getByText(/Chỉ xác nhận sau khi đã đối chiếu đúng sinh viên/)).toBeInTheDocument()
+    fireEvent.change(within(dialog).getByLabelText('Ghi chú đối chiếu (không bắt buộc)'), {
+      target: { value: 'Đã đối chiếu thẻ sinh viên trực tiếp.' },
+    })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Xác nhận đã đối chiếu' }))
+
+    await waitFor(() => {
+      expect(proctorService.confirmDirectCheckInVerification).toHaveBeenCalledWith(
+        'ticket-1',
+        'Đã đối chiếu thẻ sinh viên trực tiếp.',
+      )
+    })
   })
 })

@@ -32,14 +32,14 @@ public partial class GeminiAiGradingService : IAiGradingService
     // Pin the default grading provider. A floating `*-latest` alias can change
     // behavior without a deployment and makes official-exam follow-up output
     // impossible to reproduce across test runs.
-    private const string DefaultGeminiModel = "gemini-2.5-flash";
-    private const string DefaultGeminiApiUrl = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent";
+    private const string DefaultGeminiModel = "gemini-3.8-flash";
+    private const string DefaultGeminiApiUrl = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent";
 
     private static readonly string[] FallbackApiUrls =
     [
-        "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",
+        "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent",
+        "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent",
         "https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-lite-latest:generateContent",
-        "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent",
         "https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent"
     ];
 

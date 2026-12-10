@@ -122,9 +122,9 @@ public class GeminiQuestionGenerationService : IAiQuestionGenerationService
             ?? _configuration["Gemini__FastModel"]
             ?? Environment.GetEnvironmentVariable("GEMINI_FAST_MODEL"));
 
+        AddIfValid("gemini-3.8-flash");
+        AddIfValid("gemini-3.5-flash-lite");
         AddIfValid("gemini-flash-lite-latest");
-        AddIfValid("gemini-3.1-flash-lite");
-        AddIfValid("gemini-2.5-flash");
         AddIfValid("gemini-flash-latest");
 
         return models;

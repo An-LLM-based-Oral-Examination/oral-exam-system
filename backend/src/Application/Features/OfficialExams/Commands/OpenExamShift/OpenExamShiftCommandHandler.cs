@@ -107,6 +107,7 @@ public sealed class OpenExamShiftCommandHandler : IRequestHandler<OpenExamShiftC
                     ProctorUserId = proctor.Id,
                     ExaminerUserId = examiner.Id,
                     Status = "scheduled",
+                    CheckInPhotoPolicy = request.CheckInPhotoPolicy,
                     CreatedAt = DateTime.UtcNow
                 };
                 _context.RealExamSessionShifts.Add(shift);
@@ -133,7 +134,8 @@ public sealed class OpenExamShiftCommandHandler : IRequestHandler<OpenExamShiftC
                         ? OfficialExamAttemptType.FinalExam
                         : session.ExamAttemptType,
                     AssignedTicketsCount: 0,
-                    RemainingSeats: shift.MaxSeats));
+                    RemainingSeats: shift.MaxSeats,
+                    CheckInPhotoPolicy: shift.CheckInPhotoPolicy));
             },
             cancellationToken);
     }
