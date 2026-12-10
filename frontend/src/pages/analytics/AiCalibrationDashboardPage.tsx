@@ -25,6 +25,7 @@ import { extractProblemDetails, type NormalizedProblem } from '@/lib/problemDeta
 import { cn } from '@/lib/utils'
 import { canonicalRole } from '@/routes/routeAccess'
 import { ROUTE_PATHS } from '@/routes/routePaths'
+import { adminUi } from '@/pages/admin/components/adminUi'
 import { analyticsService } from '@/services/analytics.service'
 import type {
   AiCalibrationResponse,
@@ -151,15 +152,12 @@ function triggerJsonDownload(filename: string, payload: unknown): void {
 export function AiCalibrationDashboardPage() {
   const { user } = useAuth()
   const role = user ? canonicalRole(user.role) : null
-  const isExaminationOfficer = role === 'ExaminationOfficer'
   const isDepartmentHead = role === 'DepartmentHead'
+  const isAdmin = role === 'Admin'
 
   const [semesterId, setSemesterId] = useState('')
   const [courseId, setCourseId] = useState('')
-  const [selectedScope, setSelectedScope] = useState<CalibrationScope>(() =>
-    isExaminationOfficer ? 'official' : 'all',
-  )
-  const [prevIsExaminationOfficer, setPrevIsExaminationOfficer] = useState(isExaminationOfficer)
+  const [selectedScope, setSelectedScope] = useState<CalibrationScope>('all')
   const [data, setData] = useState<AiCalibrationResponse | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<NormalizedProblem | null>(null)
@@ -168,12 +166,7 @@ export function AiCalibrationDashboardPage() {
   const loadAbortRef = useRef<AbortController | null>(null)
   const exportAbortRef = useRef<AbortController | null>(null)
 
-  if (prevIsExaminationOfficer !== isExaminationOfficer) {
-    setPrevIsExaminationOfficer(isExaminationOfficer)
-    setSelectedScope(isExaminationOfficer ? 'official' : 'all')
-  }
-
-  const effectiveRequestScope: CalibrationScope = isExaminationOfficer ? 'official' : selectedScope
+  const effectiveRequestScope: CalibrationScope = selectedScope
 
   const abortInFlightExport = useCallback(() => {
     if (exportAbortRef.current) {
@@ -241,18 +234,6 @@ export function AiCalibrationDashboardPage() {
     }
   }, [])
 
-  useEffect(() => {
-    if (exportAbortRef.current) {
-      exportAbortRef.current.abort()
-      exportAbortRef.current = null
-      const timer = window.setTimeout(() => {
-        setExporting(false)
-      }, 0)
-      return () => window.clearTimeout(timer)
-    }
-    return undefined
-  }, [isExaminationOfficer])
-
   const handleRefresh = () => {
     loadAbortRef.current?.abort()
     const controller = new AbortController()
@@ -264,9 +245,7 @@ export function AiCalibrationDashboardPage() {
     abortInFlightExport()
     setSemesterId('')
     setCourseId('')
-    if (!isExaminationOfficer) {
-      setSelectedScope('all')
-    }
+    setSelectedScope('all')
   }
 
   const handleExportGoldenSet = async () => {
@@ -305,14 +284,9 @@ export function AiCalibrationDashboardPage() {
     }
   }
 
-  const eyebrowLabel = isExaminationOfficer
-    ? 'CÁN BỘ KHẢO THÍ'
-    : isDepartmentHead
-      ? 'TRƯỞNG BỘ MÔN'
-      : 'QUẢN TRỊ HỆ THỐNG'
+  const eyebrowLabel = isDepartmentHead ? 'TRƯỞNG BỘ MÔN' : 'QUẢN TRỊ HỆ THỐNG'
 
-  const hasActiveFilter =
-    Boolean(semesterId) || Boolean(courseId) || (!isExaminationOfficer && selectedScope !== 'all')
+  const hasActiveFilter = Boolean(semesterId) || Boolean(courseId) || selectedScope !== 'all'
 
   const totalSamples = data?.summary.totalAuditedSamples ?? 0
   const maxBucketMae = Math.max(
@@ -345,7 +319,11 @@ export function AiCalibrationDashboardPage() {
       {/* Thanh bộ lọc và thao tác */}
       <section
         aria-label="Bộ lọc hiệu chuẩn điểm AI"
-        className="rounded-2xl border border-[#9EB7D2] bg-white p-4 shadow-[0_1px_0_#fff_inset,0_4px_12px_rgba(15,40,84,0.08)]"
+        className={
+          isAdmin
+            ? adminUi.cardPadded
+            : 'rounded-2xl border border-[#9EB7D2] bg-white p-4 shadow-[0_1px_0_#fff_inset,0_4px_12px_rgba(15,40,84,0.08)]'
+        }
       >
         <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
           <div className="grid flex-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -363,7 +341,7 @@ export function AiCalibrationDashboardPage() {
                   abortInFlightExport()
                   setSemesterId(event.target.value)
                 }}
-                className={ds.field}
+                className={isAdmin ? adminUi.select : ds.field}
                 disabled={loading && !data}
               >
                 <option value="">Tất cả học kỳ</option>
@@ -389,7 +367,7 @@ export function AiCalibrationDashboardPage() {
                   abortInFlightExport()
                   setCourseId(event.target.value)
                 }}
-                className={ds.field}
+                className={isAdmin ? adminUi.select : ds.field}
                 disabled={loading && !data}
               >
                 <option value="">Tất cả môn học</option>
@@ -402,43 +380,26 @@ export function AiCalibrationDashboardPage() {
             </div>
 
             <div className="space-y-1">
-              {isExaminationOfficer ? (
-                <>
-                  <span className="block text-xs font-bold text-[#0F2854]">Phạm vi dữ liệu</span>
-                  <div
-                    data-testid="eo-locked-scope"
-                    className="flex min-h-10 items-center justify-between gap-2 rounded-xl border border-[#9EB7D2] bg-[#F4FBFD] px-3 text-sm font-bold text-[#1C4D8D]"
-                  >
-                    <span>Thi chính thức</span>
-                    <span className="rounded-md bg-white px-2 py-0.5 text-[11px] font-semibold text-[#1E3A5F]">
-                      Cố định
-                    </span>
-                  </div>
-                </>
-              ) : (
-                <>
-                  <label
-                    htmlFor="calibration-scope-filter"
-                    className="block text-xs font-bold text-[#0F2854]"
-                  >
-                    Phạm vi dữ liệu
-                  </label>
-                  <select
-                    id="calibration-scope-filter"
-                    value={selectedScope}
-                    onChange={(event) => {
-                      abortInFlightExport()
-                      setSelectedScope(event.target.value as CalibrationScope)
-                    }}
-                    className={ds.field}
-                    disabled={loading && !data}
-                  >
-                    <option value="all">Tất cả</option>
-                    <option value="official">Thi chính thức</option>
-                    <option value="in_class">Kiểm tra trên lớp</option>
-                  </select>
-                </>
-              )}
+              <label
+                htmlFor="calibration-scope-filter"
+                className="block text-xs font-bold text-[#0F2854]"
+              >
+                Phạm vi dữ liệu
+              </label>
+              <select
+                id="calibration-scope-filter"
+                value={selectedScope}
+                onChange={(event) => {
+                  abortInFlightExport()
+                  setSelectedScope(event.target.value as CalibrationScope)
+                }}
+                className={isAdmin ? adminUi.select : ds.field}
+                disabled={loading && !data}
+              >
+                <option value="all">Tất cả</option>
+                <option value="official">Thi chính thức</option>
+                <option value="in_class">Kiểm tra trên lớp</option>
+              </select>
             </div>
           </div>
 
@@ -447,7 +408,7 @@ export function AiCalibrationDashboardPage() {
               type="button"
               onClick={handleRefresh}
               disabled={loading}
-              className={ds.outlineButton}
+              className={isAdmin ? adminUi.btnSecondary : ds.outlineButton}
             >
               <RefreshCw
                 className={cn('size-4', loading && 'animate-spin motion-reduce:animate-none')}
@@ -460,7 +421,7 @@ export function AiCalibrationDashboardPage() {
               type="button"
               onClick={() => void handleExportGoldenSet()}
               disabled={loading || exporting || totalSamples === 0}
-              className={ds.primaryButton}
+              className={isAdmin ? adminUi.btnPrimary : ds.primaryButton}
             >
               <Download className="size-4" aria-hidden="true" />
               {exporting ? 'Đang xuất JSON…' : 'Xuất Golden Set (JSON)'}
@@ -530,7 +491,7 @@ export function AiCalibrationDashboardPage() {
             className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-5"
           >
             {/* 1. QWK */}
-            <article className="flex flex-col justify-between rounded-2xl border border-[#9EB7D2] bg-white p-4 shadow-[0_6px_18px_rgba(15,40,84,0.06)]">
+            <article className={cn('flex flex-col justify-between rounded-2xl bg-white p-4 shadow-[0_6px_18px_rgba(15,40,84,0.06)]', isAdmin ? 'border-[1.5px] border-[#6392C4]' : 'border border-[#9EB7D2]')}>
               <div className="flex items-start justify-between gap-2">
                 <span className="text-xs font-bold tracking-[0.04em] text-[#1C4D8D] uppercase">
                   Hệ số đồng thuận QWK
@@ -566,7 +527,7 @@ export function AiCalibrationDashboardPage() {
             </article>
 
             {/* 2. MAE */}
-            <article className="flex flex-col justify-between rounded-2xl border border-[#9EB7D2] bg-white p-4 shadow-[0_6px_18px_rgba(15,40,84,0.06)]">
+            <article className={cn('flex flex-col justify-between rounded-2xl bg-white p-4 shadow-[0_6px_18px_rgba(15,40,84,0.06)]', isAdmin ? 'border-[1.5px] border-[#6392C4]' : 'border border-[#9EB7D2]')}>
               <div className="flex items-start justify-between gap-2">
                 <span className="text-xs font-bold tracking-[0.04em] text-[#1C4D8D] uppercase">
                   Sai số trung bình (MAE)
@@ -580,14 +541,14 @@ export function AiCalibrationDashboardPage() {
               </div>
               <p className="mt-2 text-xs text-[#1E3A5F]">
                 Trên {data.summary.totalAuditedSamples} bài đã hậu kiểm
-                {!isExaminationOfficer && data.effectiveScope === 'all'
+                {data.effectiveScope === 'all'
                   ? ` (${data.summary.officialSampleCount} thi chính thức · ${data.summary.inClassSampleCount} trên lớp)`
                   : ''}
               </p>
             </article>
 
             {/* 3. Mean Bias */}
-            <article className="flex flex-col justify-between rounded-2xl border border-[#9EB7D2] bg-white p-4 shadow-[0_6px_18px_rgba(15,40,84,0.06)]">
+            <article className={cn('flex flex-col justify-between rounded-2xl bg-white p-4 shadow-[0_6px_18px_rgba(15,40,84,0.06)]', isAdmin ? 'border-[1.5px] border-[#6392C4]' : 'border border-[#9EB7D2]')}>
               <div className="flex items-start justify-between gap-2">
                 <span className="text-xs font-bold tracking-[0.04em] text-[#1C4D8D] uppercase">
                   Độ lệch hệ thống
@@ -605,7 +566,7 @@ export function AiCalibrationDashboardPage() {
             </article>
 
             {/* 4. Agreement ±0.5 / ±1.0 */}
-            <article className="flex flex-col justify-between rounded-2xl border border-[#9EB7D2] bg-white p-4 shadow-[0_6px_18px_rgba(15,40,84,0.06)]">
+            <article className={cn('flex flex-col justify-between rounded-2xl bg-white p-4 shadow-[0_6px_18px_rgba(15,40,84,0.06)]', isAdmin ? 'border-[1.5px] border-[#6392C4]' : 'border border-[#9EB7D2]')}>
               <div className="flex items-start justify-between gap-2">
                 <span className="text-xs font-bold tracking-[0.04em] text-[#1C4D8D] uppercase">
                   Đồng thuận ±0,5đ / ±1,0đ
@@ -624,7 +585,7 @@ export function AiCalibrationDashboardPage() {
             </article>
 
             {/* 5. Override Rate & Suspicious Rate */}
-            <article className="flex flex-col justify-between rounded-2xl border border-[#9EB7D2] bg-white p-4 shadow-[0_6px_18px_rgba(15,40,84,0.06)]">
+            <article className={cn('flex flex-col justify-between rounded-2xl bg-white p-4 shadow-[0_6px_18px_rgba(15,40,84,0.06)]', isAdmin ? 'border-[1.5px] border-[#6392C4]' : 'border border-[#9EB7D2]')}>
               <div className="flex items-start justify-between gap-2">
                 <span className="text-xs font-bold tracking-[0.04em] text-[#1C4D8D] uppercase">
                   Tỷ lệ sửa điểm

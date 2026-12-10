@@ -1,4 +1,4 @@
-import { ds } from '@/design/system'
+import { eoUi } from './eoUi'
 
 export interface StatusMeta {
   label: string
@@ -67,16 +67,15 @@ export function getShiftStatusMeta(status?: string | null): StatusMeta {
     case 'in_progress':
       return {
         label: 'Đang diễn ra',
-        chipClass:
-          'inline-flex items-center rounded-full border border-[#edca8c] bg-[#fff8e7] px-2.5 py-0.5 text-xs font-bold text-[#946200]',
+        chipClass: eoUi.pillSuccess,
       }
     case 'completed':
-      return { label: 'Đã kết thúc', chipClass: ds.successChip }
+      return { label: 'Đã kết thúc', chipClass: eoUi.pillSuccess }
     case 'cancelled':
-      return { label: 'Đã hủy', chipClass: ds.dangerChip }
+      return { label: 'Đã hủy', chipClass: eoUi.pillDanger }
     case 'scheduled':
     default:
-      return { label: 'Đã lên lịch', chipClass: ds.infoChip }
+      return { label: 'Đã lên lịch', chipClass: eoUi.pillBrand }
   }
 }
 
@@ -85,30 +84,27 @@ export function getSessionStatusMeta(status?: string | null): StatusMeta {
     case 'in_progress':
       return {
         label: 'Đang diễn ra',
-        chipClass:
-          'inline-flex items-center rounded-full border border-[#edca8c] bg-[#fff8e7] px-2.5 py-0.5 text-xs font-bold text-[#946200]',
+        chipClass: eoUi.pillWarning,
       }
     case 'grading':
       return {
         label: 'Đang chấm bài',
-        chipClass:
-          'inline-flex items-center rounded-full border border-[#c4afe8] bg-[#f4effc] px-2.5 py-0.5 text-xs font-bold text-[#5a3b8c]',
+        chipClass: eoUi.pillBrand,
       }
     case 'auditing':
       return {
         label: 'Đang hậu kiểm',
-        chipClass:
-          'inline-flex items-center rounded-full border border-[#c4afe8] bg-[#f4effc] px-2.5 py-0.5 text-xs font-bold text-[#5a3b8c]',
+        chipClass: eoUi.pillBrand,
       }
     case 'concluded':
     case 'completed':
-      return { label: 'Đã kết thúc', chipClass: ds.successChip }
+      return { label: 'Đã kết thúc', chipClass: eoUi.pillSuccess }
     case 'cancelled':
-      return { label: 'Đã hủy', chipClass: ds.dangerChip }
+      return { label: 'Đã hủy', chipClass: eoUi.pillDanger }
     case 'scheduled':
-      return { label: 'Đã lên lịch', chipClass: ds.infoChip }
+      return { label: 'Đã lên lịch', chipClass: eoUi.pillBrand }
     default:
-      return { label: 'Chưa xác định', chipClass: ds.infoChip }
+      return { label: 'Chưa xác định', chipClass: eoUi.pillNeutral }
   }
 }
 
@@ -117,22 +113,21 @@ export function getTicketStatusMeta(status?: string | null): StatusMeta {
     case 'IN_PROGRESS':
       return {
         label: 'Đang thi',
-        chipClass:
-          'inline-flex items-center rounded-full border border-[#edca8c] bg-[#fff8e7] px-2 py-0.5 text-[11px] font-bold text-[#946200]',
+        chipClass: eoUi.pillWarning,
       }
     case 'SUBMITTED':
-      return { label: 'Đã nộp', chipClass: ds.infoChip }
+      return { label: 'Đã nộp', chipClass: eoUi.pillBrand }
     case 'AI_GRADED':
-      return { label: 'Đã chấm AI', chipClass: ds.infoChip }
+      return { label: 'Đã chấm AI', chipClass: eoUi.pillBrand }
     case 'AUDITED':
-      return { label: 'Đã hậu kiểm', chipClass: ds.successChip }
+      return { label: 'Đã hậu kiểm', chipClass: eoUi.pillSuccess }
     case 'PUBLISHED':
-      return { label: 'Đã công bố', chipClass: ds.successChip }
+      return { label: 'Đã công bố', chipClass: eoUi.pillSuccess }
     case 'LOCKED':
-      return { label: 'Đình chỉ', chipClass: ds.dangerChip }
+      return { label: 'Đình chỉ', chipClass: eoUi.pillDanger }
     case 'SCHEDULED':
     default:
-      return { label: 'Chưa vào thi', chipClass: ds.infoChip }
+      return { label: 'Chưa vào thi', chipClass: eoUi.pillNeutral }
   }
 }
 

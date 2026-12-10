@@ -1,5 +1,5 @@
 import { StrictMode } from 'react'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { Link, MemoryRouter, Route, Routes } from 'react-router-dom'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -1097,6 +1097,7 @@ describe('EO Design-System Dialogs (zero window.confirm / window.prompt)', () =>
     // 1. Mount directly at ?step=5 -> restores Tab 5 (Giám sát & Công bố) immediately (F5 behavior)
     render(
       <MemoryRouter initialEntries={['/examination-officer/exams/session-fe?step=5']}>
+        <Link to="/examination-officer/exams/session-re">Chuyển sang đợt khác</Link>
         <Routes>
           <Route
             path="/examination-officer/exams/:sessionId"
@@ -1112,13 +1113,16 @@ describe('EO Design-System Dialogs (zero window.confirm / window.prompt)', () =>
     expect(
       screen.getByRole('tab', { name: /Giám sát & Công bố/i }),
     ).toHaveAttribute('aria-selected', 'true')
+    // Không hiển thị nút mở đợt thi lại ngay bên trong chi tiết đợt thi khác
+    expect(screen.queryByRole('button', { name: /Mở Thi lại/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Mở Thi lần 1/i })).not.toBeInTheDocument()
 
-    // Open a dialog on session-fe, then switch via Thi lại link to session-re
+    // Open a dialog on session-fe, then navigate to session-re
     fireEvent.click(screen.getByRole('button', { name: 'Đổi trạng thái' }))
     expect(await screen.findByRole('dialog')).toBeInTheDocument()
 
-    // Click sibling attempt switcher link "Thi lại" (navigates to /examination-officer/exams/session-re without ?step=)
-    fireEvent.click(screen.getByRole('link', { name: 'Thi lại' }))
+    // Navigate to /examination-officer/exams/session-re without ?step=
+    fireEvent.click(screen.getByRole('link', { name: 'Chuyển sang đợt khác' }))
 
     // Dialog closes, step resets to Tab 1 (DSSV dự thi), and old FE shift disappears
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
@@ -1568,5 +1572,142 @@ describe('EO Design-System Dialogs (zero window.confirm / window.prompt)', () =>
     expect(roomSelect.value).toBe('Phòng 101')
     fireEvent.change(roomSelect, { target: { value: 'Phòng 102' } })
     expect(screen.getByText(/Đang bận cùng khung giờ.*Ca 1 - P102/i)).toBeInTheDocument()
+  })
+
+  it('renders Steps 2, 3, and 5 of ExaminationOfficerExamDetailPage with eoUi surfaces and interactive handlers/dialogs intact', async () => {
+    vi.mocked(officialExamService.getSessions).mockResolvedValue([
+      {
+        id: 'session-eo-ui',
+        courseId: 'course-1',
+        title: 'PRN231 · FE',
+        examDate: '2099-11-20',
+        hasFollowUp: false,
+        maxFollowUpQuestions: 2,
+        examInputMode: 'VoiceOnly',
+        transcriptBufferSeconds: 60,
+        status: 'scheduled',
+        blueprintDurationMinutes: 30,
+      },
+    ])
+    vi.mocked(officialExamService.getShifts).mockResolvedValue([
+      {
+        id: 'shift-step-sched',
+        sessionId: 'session-eo-ui',
+        shiftName: 'Ca 1',
+        roomLab: 'Phòng 101',
+        startTime: '2099-11-20T08:00:00.000Z',
+        endTime: '2099-11-20T09:00:00.000Z',
+        proctorUserId: 'p1',
+        examinerUserId: 'e1',
+        proctorName: 'Giám thị 1',
+        examinerName: 'Giám khảo 1',
+        status: 'scheduled',
+        isExamPublished: false,
+        isGradesPublished: false,
+        maxSeats: 24,
+        assignedTicketsCount: 12,
+      },
+      {
+        id: 'shift-step-pub',
+        sessionId: 'session-eo-ui',
+        shiftName: 'Ca 2',
+        roomLab: 'Phòng 102',
+        startTime: '2099-11-20T10:00:00.000Z',
+        endTime: '2099-11-20T11:00:00.000Z',
+        proctorUserId: 'p2',
+        examinerUserId: 'e2',
+        proctorName: 'Giám thị 2',
+        examinerName: 'Giám khảo 2',
+        status: 'completed',
+        isExamPublished: true,
+        isGradesPublished: true,
+        gradesPublishedAt: '2099-11-20T11:30:00.000Z',
+        maxSeats: 24,
+        assignedTicketsCount: 20,
+      },
+    ])
+    vi.mocked(examPreparationService.list).mockResolvedValue([
+      {
+        id: 'prep-eo-ui',
+        sessionId: 'session-eo-ui',
+        requiredSetCount: 2,
+        handedOverSetCount: 1,
+        deadline: '2099-11-18T10:00:00.000Z',
+        status: 'IN_PROGRESS',
+        handedOverSets: [],
+      } as never,
+    ])
+    vi.mocked(officialExamService.getExamSets).mockResolvedValue([
+      {
+        ...handedOverExamSet,
+        id: 'set-eo-ui-1',
+        sessionId: 'session-eo-ui',
+        questions: [{ id: 'q-1' }, { id: 'q-2' }],
+        handedOverAt: '2099-11-17T08:00:00.000Z',
+      } as never,
+    ])
+
+    const { container } = render(
+      <MemoryRouter initialEntries={['/examination-officer/exams/session-eo-ui?step=2']}>
+        <Routes>
+          <Route
+            path="/examination-officer/exams/:sessionId"
+            element={<ExaminationOfficerExamDetailPage />}
+          />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    // Step 2: eoUi card & interactive shift edit dialog
+    const step2Heading = await screen.findByRole(
+      'heading',
+      { name: /Bước 2 · Tạo Ca & Phòng thi/i },
+      { timeout: 3000 },
+    )
+    const step2Section = step2Heading.closest('section')
+    expect(step2Section).not.toBeNull()
+    expect(step2Section).toHaveClass('rounded-2xl')
+
+    const editButtons = await screen.findAllByRole('button', { name: 'Cập nhật ca' })
+    fireEvent.click(editButtons[0])
+    expect(await screen.findByRole('dialog')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /^Hủy$/i }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+
+    // Transition Step 2 -> Step 3 via action button
+    fireEvent.click(screen.getByRole('button', { name: /Sang Bước 3 · Yêu cầu đề/i }))
+    const step3Heading = await screen.findByRole('heading', {
+      name: /Bước 3 · Yêu cầu & Nhận bàn giao Bộ đề/i,
+    })
+    const step3Section = step3Heading.closest('section')
+    expect(step3Section).toHaveClass('rounded-2xl')
+    expect(screen.getByText('Đã gửi yêu cầu chuẩn bị đề cho Trưởng BM')).toBeInTheDocument()
+    expect(screen.getByText('BANK-PRN231-01')).toBeInTheDocument()
+
+    // Transition Step 3 -> Step 4 via action button, then Step 5 tab
+    fireEvent.click(screen.getByRole('button', { name: /Sang Bước 4 · Phân bổ & Phát đề/i }))
+    expect(
+      await screen.findByRole('heading', { name: /Bước 4 · Phân bổ thí sinh & Phát đề/i }),
+    ).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('tab', { name: /Giám sát & Công bố/i }))
+    const step5Heading = await screen.findByRole('heading', {
+      name: /Bước 5 · Điều khiển & Giám sát trực tiếp/i,
+    })
+    const gradesHeading = screen.getByRole('heading', {
+      name: /Công bố điểm & Xuất biên bản/i,
+    })
+    expect(step5Heading.closest('section')).toHaveClass('rounded-2xl')
+    expect(gradesHeading.closest('section')).toHaveClass('rounded-2xl')
+    expect(container.querySelector('table')).toBeInTheDocument()
+    expect(screen.getByText('Đã công bố')).toBeInTheDocument()
+    expect(screen.getByText('Chưa công bố')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /Xem bảng điểm/i })).toHaveAttribute(
+      'href',
+      '/examination-officer/grades/shift-step-pub',
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Đổi trạng thái' }))
+    expect(await screen.findByRole('dialog')).toBeInTheDocument()
   })
 })

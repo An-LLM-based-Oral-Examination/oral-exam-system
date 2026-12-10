@@ -2,6 +2,9 @@ using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using OralExamination.Application.Features.Practice.Commands.AbortLivePracticeSession;
+using OralExamination.Application.Features.Practice.Commands.CompleteLivePracticeSession;
+using OralExamination.Application.Features.Practice.Commands.CreateLivePracticeToken;
 using OralExamination.Application.Features.Practice.Commands.NextQuestion;
 using OralExamination.Application.Features.Practice.Commands.StartPracticeSession;
 using OralExamination.Application.Features.Practice.Commands.SubmitPracticeAnswer;
@@ -62,8 +65,128 @@ public class PracticeController : ControllerBase
             return UnauthorizedProblem();
         }
 
-        var result = await _sender.Send(new GetPracticeRuntimeConfigQuery(courseId), cancellationToken);
+        var result = await _sender.Send(new GetPracticeRuntimeConfigQuery(courseId, studentId), cancellationToken);
         return Ok(result.Value);
+    }
+
+    /// <summary>
+    /// Phát hành Ephemeral Token (Gemini 3.8 Live) và tạo phiên phỏng vấn phản biện trực tiếp MF-01.
+    /// </summary>
+    [HttpPost("live-sessions/token")]
+    public async Task<IActionResult> CreateLiveSessionToken(
+        [FromBody] CreateLivePracticeTokenRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        var studentId = GetCurrentUserId();
+        if (studentId == Guid.Empty)
+        {
+            return UnauthorizedProblem();
+        }
+
+        var result = await _sender.Send(
+            new CreateLivePracticeTokenCommand(studentId, request.CourseId, request.Difficulty, request.Persona),
+            cancellationToken);
+
+        if (!result.IsSuccess)
+        {
+            return MapLivePracticeProblem(result.Error);
+        }
+
+        return Ok(result.Value);
+    }
+
+    /// <summary>
+    /// Hoàn tất phiên phỏng vấn Live, lưu hội thoại (Zero-R2) và chấm Rubric cuối phiên.
+    /// </summary>
+    [HttpPost("live-sessions/{sessionId:guid}/complete")]
+    public async Task<IActionResult> CompleteLiveSession(
+        Guid sessionId,
+        [FromBody] CompleteLivePracticeSessionRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        var studentId = GetCurrentUserId();
+        if (studentId == Guid.Empty)
+        {
+            return UnauthorizedProblem();
+        }
+
+        var result = await _sender.Send(
+            new CompleteLivePracticeSessionCommand(
+                sessionId,
+                studentId,
+                request.Turns ?? new System.Collections.Generic.List<LivePracticeTurnDto>(),
+                request.DurationSeconds,
+                request.OffTopicStrikes,
+                request.TerminationReason ?? string.Empty),
+            cancellationToken);
+
+        if (!result.IsSuccess)
+        {
+            return MapLivePracticeProblem(result.Error);
+        }
+
+        return Ok(result.Value);
+    }
+
+    /// <summary>
+    /// Hủy phiên phỏng vấn Live (chỉ hoàn quota ngày khi <= 15s và chưa có lượt nói sinh viên).
+    /// </summary>
+    [HttpPost("live-sessions/{sessionId:guid}/abort")]
+    public async Task<IActionResult> AbortLiveSession(
+        Guid sessionId,
+        [FromBody] AbortLivePracticeSessionRequest? request,
+        CancellationToken cancellationToken = default)
+    {
+        var studentId = GetCurrentUserId();
+        if (studentId == Guid.Empty)
+        {
+            return UnauthorizedProblem();
+        }
+
+        var result = await _sender.Send(
+            new AbortLivePracticeSessionCommand(
+                sessionId,
+                studentId,
+                request?.Reason,
+                request?.HadAnyUserTurn ?? false),
+            cancellationToken);
+
+        if (!result.IsSuccess)
+        {
+            return MapLivePracticeProblem(result.Error);
+        }
+
+        return Ok(result.Value);
+    }
+
+    private IActionResult MapLivePracticeProblem(string error)
+    {
+        var (statusCode, title, detail) = error switch
+        {
+            var err when err.StartsWith("FORBIDDEN:", StringComparison.OrdinalIgnoreCase) =>
+                (StatusCodes.Status403Forbidden, "Forbidden", err["FORBIDDEN:".Length..].Trim()),
+            var err when err.StartsWith("NOT_FOUND:", StringComparison.OrdinalIgnoreCase) =>
+                (StatusCodes.Status404NotFound, "Not Found", err["NOT_FOUND:".Length..].Trim()),
+            var err when err.StartsWith("CONFLICT:", StringComparison.OrdinalIgnoreCase) =>
+                (StatusCodes.Status409Conflict, "Conflict", err["CONFLICT:".Length..].Trim()),
+            var err when err.StartsWith("UNPROCESSABLE:", StringComparison.OrdinalIgnoreCase) =>
+                (StatusCodes.Status422UnprocessableEntity, "Unprocessable Entity", err["UNPROCESSABLE:".Length..].Trim()),
+            var err when err.StartsWith("VALIDATION:", StringComparison.OrdinalIgnoreCase) =>
+                (StatusCodes.Status422UnprocessableEntity, "Unprocessable Entity", err["VALIDATION:".Length..].Trim()),
+            var err when err.StartsWith("QUOTA_EXCEEDED:", StringComparison.OrdinalIgnoreCase) =>
+                (StatusCodes.Status429TooManyRequests, "Too Many Requests", err["QUOTA_EXCEEDED:".Length..].Trim()),
+            var err when err.StartsWith("SERVICE_UNAVAILABLE:", StringComparison.OrdinalIgnoreCase) =>
+                (StatusCodes.Status503ServiceUnavailable, "Service Unavailable", err["SERVICE_UNAVAILABLE:".Length..].Trim()),
+            _ => (StatusCodes.Status400BadRequest, "Bad Request", error)
+        };
+
+        return StatusCode(statusCode, new ProblemDetails
+        {
+            Status = statusCode,
+            Title = title,
+            Detail = detail,
+            Type = "https://tools.ietf.org/html/rfc7807"
+        });
     }
 
     [HttpPost("sessions")]
@@ -542,3 +665,18 @@ public record SubmitPracticeAnswerRequest(
     bool IsFollowUp,
     Guid? ParentAnswerId
 );
+
+public sealed record CreateLivePracticeTokenRequest(
+    Guid CourseId,
+    string? Difficulty = null,
+    string? Persona = null);
+
+public sealed record CompleteLivePracticeSessionRequest(
+    System.Collections.Generic.List<LivePracticeTurnDto>? Turns,
+    int DurationSeconds,
+    int OffTopicStrikes,
+    string? TerminationReason);
+
+public sealed record AbortLivePracticeSessionRequest(
+    string? Reason = null,
+    bool HadAnyUserTurn = false);

@@ -255,4 +255,79 @@ describe('EO GradeSelector, MonitorSelector & DLQ UX upgrades', () => {
     fireEvent.click(screen.getByRole('tab', { name: /Tất cả/i }))
     await waitFor(() => expect(mockListDlq).toHaveBeenCalledWith(undefined))
   })
+
+  it('wraps SearchField with relative parent and applies rounded-xl eoUi.inputField in GradeSelector and MonitorSelector', async () => {
+    mockGetShifts.mockResolvedValue([makeShift({ id: 's-wrap-1', shiftName: 'Ca Kiểm Tra' })])
+
+    const { container: gradeContainer, unmount: unmountGrade } = render(
+      <MemoryRouter>
+        <ExaminationOfficerGradeSelectorPage />
+      </MemoryRouter>,
+    )
+
+    expect(await screen.findByText('Ca Kiểm Tra')).toBeInTheDocument()
+    const gradeSearch = gradeContainer.querySelector('input[type="search"]')
+    expect(gradeSearch).not.toBeNull()
+    expect(gradeSearch).toHaveClass('rounded-xl')
+    expect(gradeSearch?.parentElement).toHaveClass('relative')
+    unmountGrade()
+
+    const { container: monitorContainer } = render(
+      <MemoryRouter>
+        <ExaminationOfficerMonitorSelectorPage />
+      </MemoryRouter>,
+    )
+
+    expect(await screen.findByText('Ca Kiểm Tra')).toBeInTheDocument()
+    const monitorSearch = monitorContainer.querySelector('input[type="search"]')
+    expect(monitorSearch).not.toBeNull()
+    expect(monitorSearch).toHaveClass('rounded-xl')
+    expect(monitorSearch?.parentElement).toHaveClass('relative')
+  })
+
+  it('MonitorSelector reset button clears search query when search yields 0 matches', async () => {
+    mockGetShifts.mockResolvedValue([makeShift({ id: 's-search-1', shiftName: 'Ca Sáng PRN' })])
+
+    render(
+      <MemoryRouter>
+        <ExaminationOfficerMonitorSelectorPage />
+      </MemoryRouter>,
+    )
+
+    expect(await screen.findByText('Ca Sáng PRN')).toBeInTheDocument()
+    const searchInput = screen.getByRole('searchbox', { name: /Tìm kiếm ca thi/i }) as HTMLInputElement
+    fireEvent.change(searchInput, { target: { value: 'KHONG_KHOP_999' } })
+
+    expect(await screen.findByText('Không tìm thấy ca thi phù hợp')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Xem tất cả ca thi' }))
+
+    expect(searchInput.value).toBe('')
+    expect(await screen.findByText('Ca Sáng PRN')).toBeInTheDocument()
+  })
+
+  it('DlqPage clears previous tab tasks immediately when switching tabs and does not render EmptyState on error', async () => {
+    mockListDlq
+      .mockResolvedValueOnce([
+        {
+          id: 'dlq-pending-1',
+          taskType: 'OFFICIAL_GRADING',
+          payloadJson: JSON.stringify({ studentCode: 'SE180777' }),
+          errorMessage: 'Timeout',
+          retryCount: 3,
+          status: 'pending',
+          createdAt: '2026-11-20T09:00:00.000Z',
+          resolvedAt: null,
+        },
+      ])
+      .mockRejectedValueOnce(new Error('Network fail'))
+
+    render(<ExaminationOfficerDlqPage />)
+
+    expect(await screen.findByText('MSSV: SE180777')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('tab', { name: /Đã xử lý/i }))
+
+    expect(await screen.findByRole('alert')).toBeInTheDocument()
+    expect(screen.queryByText('MSSV: SE180777')).not.toBeInTheDocument()
+    expect(screen.queryByText('Không có bài chấm cần xử lý')).not.toBeInTheDocument()
+  })
 })

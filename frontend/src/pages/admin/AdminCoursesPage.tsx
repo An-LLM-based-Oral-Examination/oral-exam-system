@@ -30,6 +30,7 @@ import { AdminCourseClosModal } from '@/pages/admin/AdminCourseClosModal'
 import { AdminPageHeader } from '@/pages/admin/components/AdminPageHeader'
 import { AdminStateBanner } from '@/pages/admin/components/AdminStateBanner'
 import { adminUi } from '@/pages/admin/components/adminUi'
+import { eoSpotlightHandlers } from '@/components/examination-officer/eoMotion'
 import {
   adminService,
   type AcademicProgramItem,
@@ -61,6 +62,7 @@ type CourseField =
   | 'name'
   | 'credits'
   | 'maxMockExamsPerDay'
+  | 'maxLivePracticePerDay'
   | 'academicProgramId'
   | 'semesterId'
   | 'departmentHeadUserId'
@@ -69,6 +71,7 @@ const COURSE_FIELDS: readonly CourseField[] = [
   'name',
   'credits',
   'maxMockExamsPerDay',
+  'maxLivePracticePerDay',
   'academicProgramId',
   'semesterId',
   'departmentHeadUserId',
@@ -108,6 +111,7 @@ export function AdminCoursesPage() {
   const [courseName, setCourseName] = useState('')
   const [courseCreditsInput, setCourseCreditsInput] = useState('3')
   const [courseMaxMockInput, setCourseMaxMockInput] = useState('3')
+  const [courseMaxLiveInput, setCourseMaxLiveInput] = useState('')
   const [courseDescription, setCourseDescription] = useState('')
   const [courseProgramId, setCourseProgramId] = useState('')
   const [courseDeptHeadId, setCourseDeptHeadId] = useState('')
@@ -399,6 +403,7 @@ export function AdminCoursesPage() {
     setCourseName('')
     setCourseCreditsInput('3')
     setCourseMaxMockInput('3')
+    setCourseMaxLiveInput('')
     setCourseDescription('')
     setCourseProgramId(activeFilteredProgram)
     setCourseDeptHeadId('')
@@ -416,6 +421,11 @@ export function AdminCoursesPage() {
     setCourseName(c.name)
     setCourseCreditsInput(String(c.credits))
     setCourseMaxMockInput(String(c.maxMockExamsPerDay))
+    setCourseMaxLiveInput(
+      c.maxLivePracticePerDay !== null && c.maxLivePracticePerDay !== undefined
+        ? String(c.maxLivePracticePerDay)
+        : '',
+    )
     setCourseDescription(c.description || '')
     setCourseProgramId(c.academicProgramId || '')
     setCourseDeptHeadId(c.departmentHeadUserId || '')
@@ -436,12 +446,19 @@ export function AdminCoursesPage() {
     const trimmedName = courseName.trim()
     const creditsTrimmed = courseCreditsInput.trim()
     const maxMockTrimmed = courseMaxMockInput.trim()
+    const maxLiveTrimmed = courseMaxLiveInput.trim()
     const credits = /^-?\d+$/.test(creditsTrimmed)
       ? Number.parseInt(creditsTrimmed, 10)
       : Number.NaN
     const maxMock = /^-?\d+$/.test(maxMockTrimmed)
       ? Number.parseInt(maxMockTrimmed, 10)
       : Number.NaN
+    const maxLive =
+      maxLiveTrimmed === ''
+        ? null
+        : /^-?\d+$/.test(maxLiveTrimmed)
+          ? Number.parseInt(maxLiveTrimmed, 10)
+          : Number.NaN
 
     if (!trimmedCode) errors.code = 'Vui lòng nhập mã môn học.'
     if (!trimmedName) errors.name = 'Vui lòng nhập tên môn học.'
@@ -451,6 +468,10 @@ export function AdminCoursesPage() {
     if (Number.isNaN(maxMock) || maxMock < 1 || maxMock > 20) {
       errors.maxMockExamsPerDay =
         'Hạn ngạch thi thử mỗi ngày phải từ 1 đến 20 lượt.'
+    }
+    if (maxLive !== null && (Number.isNaN(maxLive) || maxLive < 0 || maxLive > 20)) {
+      errors.maxLivePracticePerDay =
+        'Hạn ngạch phỏng vấn trực tiếp phải là số nguyên từ 0 đến 20 (hoặc để trống dùng mặc định).'
     }
     if (!courseSemesterId.trim()) {
       errors.semesterId = 'Vui lòng chọn học kỳ áp dụng cho môn học.'
@@ -473,6 +494,12 @@ export function AdminCoursesPage() {
         !courseDeptHeadId.trim() &&
         Boolean(selectedCourseProgram?.departmentHeadUserId)
 
+      const shouldClearMaxLive =
+        Boolean(editingCourse) &&
+        maxLive === null &&
+        editingCourse?.maxLivePracticePerDay !== null &&
+        editingCourse?.maxLivePracticePerDay !== undefined
+
       const payload = {
         code: trimmedCode,
         name: trimmedName,
@@ -484,6 +511,11 @@ export function AdminCoursesPage() {
           : courseDeptHeadId.trim() || EMPTY_GUID,
         semesterId: courseSemesterId.trim(),
         maxMockExamsPerDay: maxMock,
+        ...(maxLive !== null
+          ? { maxLivePracticePerDay: maxLive }
+          : shouldClearMaxLive
+            ? { clearMaxLivePracticePerDay: true }
+            : {}),
         mockExamDurationMinutes: editingCourse?.mockExamDurationMinutes ?? 30,
         mockExamTotalQuestions: editingCourse?.mockExamTotalQuestions ?? 5,
         isActive: courseIsActive,
@@ -508,6 +540,8 @@ export function AdminCoursesPage() {
           name: 'name',
           credits: 'credits',
           maxMockExamsPerDay: 'maxMockExamsPerDay',
+          maxLivePracticePerDay: 'maxLivePracticePerDay',
+          clearMaxLivePracticePerDay: 'maxLivePracticePerDay',
           academicProgramId: 'academicProgramId',
           semesterId: 'semesterId',
           departmentHeadUserId: 'departmentHeadUserId',
@@ -648,8 +682,8 @@ export function AdminCoursesPage() {
       <section className={adminUi.card}>
         <div className={adminUi.sectionBar}>
           <div className="flex items-center gap-2.5">
-            <span className="flex size-8 items-center justify-center rounded-lg border border-[#9EB7D2] bg-white text-[#1C4D8D]">
-              <GraduationCap className="size-4" strokeWidth={1.85} aria-hidden="true" />
+            <span className="flex size-8 items-center justify-center rounded-lg bg-[linear-gradient(135deg,#1C4D8D_0%,#2563EB_100%)] text-white shadow-[0_5px_12px_-3px_rgba(37,99,235,0.42)]">
+              <GraduationCap className="size-4" strokeWidth={1.9} aria-hidden="true" />
             </span>
             <h2 className={adminUi.sectionTitle}>Chương trình đào tạo</h2>
             <span className={adminUi.sectionCount}>{programs.length}</span>
@@ -660,7 +694,7 @@ export function AdminCoursesPage() {
           </button>
         </div>
 
-        <div className="space-y-4 p-4 sm:p-5">
+        <div className={cn(adminUi.cardWell, 'space-y-4')}>
           <AdminStateBanner
             problem={programsProblem}
             onRetry={programsProblem ? () => void loadData() : undefined}
@@ -689,15 +723,19 @@ export function AdminCoursesPage() {
               />
             )
           ) : (
-            <div className="grid gap-3 md:grid-cols-2">
+            <div className="eo-stagger grid gap-3 md:grid-cols-2">
               {programs.map((program) => (
                 <article
                   key={program.id}
+                  {...eoSpotlightHandlers}
                   onClick={(event) => {
                     if (shouldIgnoreRowClick(event)) return
                     handleOpenEditProgram(program)
                   }}
-                  className="flex cursor-pointer flex-col justify-between gap-3 rounded-xl border border-[#94A3B8] bg-[#f7fafd] p-4 transition-colors duration-150 hover:border-[#4988C4] hover:bg-[#eef6fd] sm:flex-row sm:items-center"
+                  className={cn(
+                    adminUi.subCardInteractive,
+                    'group flex cursor-pointer flex-col justify-between gap-3 sm:flex-row sm:items-center',
+                  )}
                 >
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
@@ -760,8 +798,8 @@ export function AdminCoursesPage() {
       <section className={adminUi.card}>
         <div className={adminUi.sectionBar}>
           <div className="flex items-center gap-2.5">
-            <span className="flex size-8 items-center justify-center rounded-lg border border-[#9EB7D2] bg-white text-[#1C4D8D]">
-              <BookOpen className="size-4" strokeWidth={1.85} aria-hidden="true" />
+            <span className="flex size-8 items-center justify-center rounded-lg bg-[linear-gradient(135deg,#1C4D8D_0%,#0284C7_100%)] text-white shadow-[0_5px_12px_-3px_rgba(2,132,199,0.42)]">
+              <BookOpen className="size-4" strokeWidth={1.9} aria-hidden="true" />
             </span>
             <h2 className={adminUi.sectionTitle}>Danh sách môn học</h2>
             <span className={adminUi.sectionCount}>{filteredCourses.length}</span>
@@ -797,6 +835,8 @@ export function AdminCoursesPage() {
             options={semesterFilterOptions}
             onChange={(value) => setParams({ semester: value })}
             className="w-full sm:w-52"
+            menuMinWidth={240}
+            wrapOptions
             buttonClassName={adminUi.filterButton}
           />
 
@@ -806,6 +846,7 @@ export function AdminCoursesPage() {
             options={STATUS_FILTER_OPTIONS}
             onChange={(value) => setParams({ status: value })}
             className="w-full sm:w-48"
+            wrapOptions
             buttonClassName={adminUi.filterButton}
           />
 
@@ -867,7 +908,10 @@ export function AdminCoursesPage() {
             </div>
           )
         ) : (
-          <>
+          <div
+            key={`${programFilter}-${semesterFilter}-${statusFilter}`}
+            className="eo-panel-swap"
+          >
             {/* Desktop Table */}
             <div className="hidden overflow-x-auto md:block">
               <table className={adminUi.table}>
@@ -936,7 +980,13 @@ export function AdminCoursesPage() {
                           )}
                         </td>
                         <td className="px-2.5 py-3 text-[13px] font-semibold whitespace-nowrap text-[#1C4D8D] tabular-nums">
-                          {c.maxMockExamsPerDay} lượt/ngày (GMT+7)
+                          <span>{c.maxMockExamsPerDay} lượt/ngày (GMT+7)</span>
+                          {c.maxLivePracticePerDay !== null &&
+                          c.maxLivePracticePerDay !== undefined ? (
+                            <span className="mt-0.5 block text-xs font-medium text-[#14765e]">
+                              Live: {c.maxLivePracticePerDay} phiên/ngày
+                            </span>
+                          ) : null}
                         </td>
                         <td className="px-2.5 py-3 whitespace-nowrap">
                           <span className={cn(c.isActive ? adminUi.badgeSuccess : adminUi.badgeNeutral, 'whitespace-nowrap')}>
@@ -988,7 +1038,7 @@ export function AdminCoursesPage() {
             </div>
 
             {/* Mobile Card List */}
-            <div className="space-y-3 p-4 md:hidden">
+            <div className={cn(adminUi.cardWell, 'eo-stagger space-y-3 md:hidden')}>
               {filteredCourses.map((c) => {
                 const program = c.academicProgramId
                   ? programMap.get(c.academicProgramId)
@@ -1053,6 +1103,12 @@ export function AdminCoursesPage() {
                       <p className="font-mono font-semibold text-[#1C4D8D] tabular-nums">
                         Hạn ngạch thi thử: {c.maxMockExamsPerDay} lượt/ngày (GMT+7)
                       </p>
+                      {c.maxLivePracticePerDay !== null &&
+                      c.maxLivePracticePerDay !== undefined ? (
+                        <p className="font-mono text-xs font-semibold text-[#14765e] tabular-nums">
+                          Phỏng vấn Live: {c.maxLivePracticePerDay} phiên/ngày
+                        </p>
+                      ) : null}
                     </div>
 
                     <div
@@ -1090,7 +1146,7 @@ export function AdminCoursesPage() {
                 )
               })}
             </div>
-          </>
+          </div>
         )}
       </section>
 
@@ -1216,9 +1272,8 @@ export function AdminCoursesPage() {
                 }}
                 aria-invalid={Boolean(courseFieldErrors.departmentHeadUserId)}
                 className={cn(
-                  ds.field,
-                  adminUi.input,
-                  'mt-1.5 font-medium',
+                  adminUi.select,
+                  'mt-1.5',
                   courseFieldErrors.departmentHeadUserId && fieldInvalidClass,
                 )}
               >
@@ -1257,9 +1312,8 @@ export function AdminCoursesPage() {
                 }}
                 aria-invalid={Boolean(courseFieldErrors.academicProgramId)}
                 className={cn(
-                  ds.field,
-                  adminUi.input,
-                  'mt-1.5 font-medium',
+                  adminUi.select,
+                  'mt-1.5',
                   courseFieldErrors.academicProgramId && fieldInvalidClass,
                 )}
               >
@@ -1294,9 +1348,8 @@ export function AdminCoursesPage() {
                 }}
                 aria-invalid={Boolean(courseFieldErrors.semesterId)}
                 className={cn(
-                  ds.field,
-                  adminUi.input,
-                  'mt-1.5 font-medium',
+                  adminUi.select,
+                  'mt-1.5',
                   courseFieldErrors.semesterId && fieldInvalidClass,
                 )}
               >
@@ -1324,33 +1377,65 @@ export function AdminCoursesPage() {
             />
           </div>
 
-          <div className={adminUi.infoBox}>
-            <label htmlFor="course-max-mock" className={adminUi.label}>
-              Hạn ngạch thi thử mỗi ngày (1–20 lượt, GMT+7)
-            </label>
-            <input
-              id="course-max-mock"
-              type="number"
-              min={1}
-              max={20}
-              step={1}
-              value={courseMaxMockInput}
-              onChange={(event) => {
-                setCourseMaxMockInput(event.target.value)
-                setCourseFieldErrors((prev) => ({ ...prev, maxMockExamsPerDay: undefined }))
-              }}
-              aria-invalid={Boolean(courseFieldErrors.maxMockExamsPerDay)}
-              className={cn(
-                ds.field,
-                adminUi.input,
-                'mt-2 w-44 font-mono font-semibold tabular-nums',
-                courseFieldErrors.maxMockExamsPerDay && fieldInvalidClass,
-              )}
-            />
-            <FieldError message={courseFieldErrors.maxMockExamsPerDay} />
-            <p className={adminUi.helperText}>
-              Số câu, phân bổ Bloom và thời lượng thi thử do Trưởng bộ môn cấu hình ở mục Cấu trúc đề thi.
-            </p>
+          <div className={cn(adminUi.infoBox, 'space-y-3')}>
+            <div>
+              <label htmlFor="course-max-mock" className={adminUi.label}>
+                Hạn ngạch thi thử mỗi ngày (1–20 lượt, GMT+7)
+              </label>
+              <input
+                id="course-max-mock"
+                type="number"
+                min={1}
+                max={20}
+                step={1}
+                value={courseMaxMockInput}
+                onChange={(event) => {
+                  setCourseMaxMockInput(event.target.value)
+                  setCourseFieldErrors((prev) => ({ ...prev, maxMockExamsPerDay: undefined }))
+                }}
+                aria-invalid={Boolean(courseFieldErrors.maxMockExamsPerDay)}
+                className={cn(
+                  ds.field,
+                  adminUi.input,
+                  'mt-2 w-44 font-mono font-semibold tabular-nums',
+                  courseFieldErrors.maxMockExamsPerDay && fieldInvalidClass,
+                )}
+              />
+              <FieldError message={courseFieldErrors.maxMockExamsPerDay} />
+              <p className={adminUi.helperText}>
+                Số câu, phân bổ Bloom và thời lượng thi thử do Trưởng bộ môn cấu hình ở mục Cấu trúc đề thi.
+              </p>
+            </div>
+
+            <div className="border-t border-[#CBD8E6] pt-3">
+              <label htmlFor="course-max-live" className={adminUi.label}>
+                Hạn ngạch phỏng vấn trực tiếp mỗi ngày (0–20, để trống dùng mặc định)
+              </label>
+              <input
+                id="course-max-live"
+                type="number"
+                min={0}
+                max={20}
+                step={1}
+                value={courseMaxLiveInput}
+                onChange={(event) => {
+                  setCourseMaxLiveInput(event.target.value)
+                  setCourseFieldErrors((prev) => ({ ...prev, maxLivePracticePerDay: undefined }))
+                }}
+                placeholder="Mặc định hệ thống"
+                aria-invalid={Boolean(courseFieldErrors.maxLivePracticePerDay)}
+                className={cn(
+                  ds.field,
+                  adminUi.input,
+                  'mt-2 w-56 font-mono font-semibold tabular-nums',
+                  courseFieldErrors.maxLivePracticePerDay && fieldInvalidClass,
+                )}
+              />
+              <FieldError message={courseFieldErrors.maxLivePracticePerDay} />
+              <p className={adminUi.helperText}>
+                Để trống để áp dụng mức mặc định toàn trường (3 phiên/ngày). Nhập 0 để tắt phỏng vấn trực tiếp riêng cho môn này.
+              </p>
+            </div>
           </div>
 
           <label className="inline-flex min-h-11 items-center gap-2 text-sm font-medium text-[#0F2854]">
@@ -1419,9 +1504,8 @@ export function AdminCoursesPage() {
                 }}
                 aria-invalid={Boolean(assignHeadError)}
                 className={cn(
-                  ds.field,
-                  adminUi.input,
-                  'mt-1.5 font-medium',
+                  adminUi.select,
+                  'mt-1.5',
                   assignHeadError && fieldInvalidClass,
                 )}
               >
@@ -1493,9 +1577,8 @@ export function AdminCoursesPage() {
                 }}
                 aria-invalid={Boolean(assignProgramError)}
                 className={cn(
-                  ds.field,
-                  adminUi.input,
-                  'mt-1.5 font-medium',
+                  adminUi.select,
+                  'mt-1.5',
                   assignProgramError && fieldInvalidClass,
                 )}
               >
@@ -1609,9 +1692,8 @@ export function AdminCoursesPage() {
               }}
               aria-invalid={Boolean(programFieldErrors.departmentHeadUserId)}
               className={cn(
-                ds.field,
-                adminUi.input,
-                'mt-1.5 font-medium',
+                adminUi.select,
+                'mt-1.5',
                 programFieldErrors.departmentHeadUserId && fieldInvalidClass,
               )}
             >

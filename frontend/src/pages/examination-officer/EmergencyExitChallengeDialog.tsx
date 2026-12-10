@@ -3,7 +3,7 @@ import { Check, Clock3, Copy, Laptop, LoaderCircle, LogOut, ShieldAlert } from '
 import { officialExamService } from '@/services/officialExam.service'
 import type { IssueKioskEmergencyExitChallengeResponse } from '@/types/officialExam.types'
 import { DialogFooter, FormDialog } from '@/design/overlays'
-import { ds } from '@/design/system'
+import { eoUi } from '@/components/examination-officer/eoUi'
 import { cn } from '@/lib/utils'
 import { toast } from '@/components/common/toastStore'
 import { userMessage } from '@/lib/userMessage'
@@ -171,7 +171,7 @@ function EmergencyExitChallengeDialogContent({
           <DialogFooter variant="calm">
             <button
               type="button"
-              className={ds.outlineButton}
+              className={eoUi.btnOutline}
               onClick={() => {
                 setIssued(null)
                 setCopied(false)
@@ -185,7 +185,7 @@ function EmergencyExitChallengeDialogContent({
           <DialogFooter variant="calm">
             <button
               type="button"
-              className={ds.outlineButton}
+              className={eoUi.btnOutline}
               onClick={handleClose}
               disabled={busy}
             >
@@ -195,7 +195,7 @@ function EmergencyExitChallengeDialogContent({
               type="submit"
               form="eo-emergency-exit-form"
               disabled={busy}
-              className={ds.primaryButton}
+              className={eoUi.btnPrimary}
             >
               {busy ? (
                 <LoaderCircle className="size-4 animate-spin" />
@@ -208,9 +208,9 @@ function EmergencyExitChallengeDialogContent({
         )
       }
     >
-      <div className="space-y-3">
-        <div className="rounded-xl border border-[#CBD8E6] bg-[#F8FBFD] p-3.5 text-xs text-[#1E3A5F]">
-          <strong className="block text-sm text-[#0F2854]">
+      <div className="space-y-3.5">
+        <div className={cn(eoUi.insetBox, 'p-3.5 text-xs text-[#1E3A5F]')}>
+          <strong className="block text-sm font-semibold text-[#0F2854]">
             Ghế #{String(target.seatNumber).padStart(2, '0')} · {target.studentCode}
             {target.fullName ? ` — ${target.fullName}` : ''}
           </strong>
@@ -218,7 +218,7 @@ function EmergencyExitChallengeDialogContent({
             <Laptop className="size-3.5 shrink-0" aria-hidden="true" />
             Thiết bị hiện tại: {target.deviceId || 'Chưa gắn thiết bị'}
           </p>
-          <p className="mt-1.5 flex items-start gap-1.5 text-[11px] font-medium text-[#1E3A5F]">
+          <p className="mt-1.5 flex items-start gap-1.5 text-[11px] text-[#475569]">
             <ShieldAlert className="mt-0.5 size-3.5 shrink-0 text-[#1C4D8D]" aria-hidden="true" />
             Mã chỉ có hiệu lực 1 lần trong 120 giây cho đúng phiên Desktop Kiosk hiện tại và tự động
             thu hồi các mã chưa dùng trước đó.
@@ -226,29 +226,29 @@ function EmergencyExitChallengeDialogContent({
         </div>
 
         {issued ? (
-          <div className="space-y-3">
+          <div className="eo-step-enter space-y-3">
             <div
               className={cn(
-                'rounded-2xl border p-4',
+                'rounded-xl border-[1.5px] p-4',
                 isExpired
-                  ? 'border-[#f3c2c8] bg-[#fff5f6]'
-                  : 'border-[#9EB7D2] bg-[#F4FBFD]',
+                  ? 'border-rose-300 bg-rose-50/85'
+                  : 'border-[#729FCD] bg-[#E6F1FC]',
               )}
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs font-bold tracking-wide text-[#1E3A5F] uppercase">
+                <span className="text-xs font-semibold text-[#475569]">
                   Mã xác thực 1 lần
                 </span>
                 <span
                   role="timer"
                   aria-live="polite"
                   className={cn(
-                    'inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 font-mono text-xs font-bold tabular-nums',
+                    'inline-flex items-center gap-1 rounded-md border px-2.5 py-0.5 font-mono text-xs font-semibold tabular-nums',
                     isExpired
-                      ? 'border-[#f3c2c8] bg-[#fdecec] text-[#a43d4b]'
+                      ? 'border-rose-200 bg-rose-50 text-rose-700'
                       : remainingSeconds <= 30
-                        ? 'border-[#efd092] bg-[#fff7e6] text-[#94600e]'
-                        : 'border-[#b7e4cf] bg-[#e8f8f1] text-[#14765e]',
+                        ? 'border-amber-200 bg-amber-50 text-amber-800'
+                        : 'border-emerald-200 bg-emerald-50 text-emerald-800',
                   )}
                 >
                   <Clock3 className="size-3.5" aria-hidden="true" />
@@ -256,21 +256,21 @@ function EmergencyExitChallengeDialogContent({
                 </span>
               </div>
 
-              <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#CBD8E6] bg-white px-3.5 py-3">
+              <div className={cn(eoUi.innerCard, 'mt-3 flex flex-wrap items-center justify-between gap-2 px-3.5 py-3')}>
                 <code
                   data-testid="emergency-exit-challenge-code"
-                  className="min-w-0 flex-1 font-mono text-base font-black tracking-wider break-all text-[#0F2854]"
+                  className="min-w-0 flex-1 font-mono text-base font-bold tracking-wider break-all text-[#0F2854]"
                 >
                   {issued.challenge}
                 </code>
                 <button
                   type="button"
                   onClick={() => void handleCopyChallenge()}
-                  className={cn(ds.outlineButton, 'h-9 shrink-0 px-3 text-xs whitespace-nowrap')}
+                  className={cn(eoUi.btnOutline, 'h-9 shrink-0 px-3 text-xs whitespace-nowrap')}
                 >
                   {copied ? (
                     <>
-                      <Check className="size-3.5 text-[#14765e]" /> Đã sao chép
+                      <Check className="size-3.5 text-emerald-700" /> Đã sao chép
                     </>
                   ) : (
                     <>
@@ -281,12 +281,12 @@ function EmergencyExitChallengeDialogContent({
               </div>
 
               {isExpired ? (
-                <p role="alert" className="mt-2.5 text-xs font-semibold text-[#a43d4b]">
+                <p role="alert" className="mt-2.5 text-xs font-medium text-rose-700">
                   Mã thoát khẩn cấp đã hết thời hạn 120 giây. Hãy nhấn &ldquo;Cấp mã mới&rdquo; nếu
                   thí sinh vẫn cần thoát ứng dụng Kiosk.
                 </p>
               ) : (
-                <p className="mt-2.5 text-xs font-medium text-[#1E3A5F]">
+                <p className="mt-2.5 text-xs text-[#475569]">
                   Đọc hoặc nhập mã này tại hộp thoại <strong>Thoát khẩn cấp</strong> trên Desktop
                   Kiosk của thí sinh. Sau khi đóng cửa sổ này, mã sẽ không thể xem lại.
                 </p>
@@ -298,14 +298,14 @@ function EmergencyExitChallengeDialogContent({
             {error ? (
               <div
                 role="alert"
-                className="rounded-xl border border-[#f3c2c8] bg-[#fdecec] px-4 py-3 text-xs font-semibold text-[#a43d4b]"
+                className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-medium text-rose-700"
               >
                 {error}
               </div>
             ) : null}
 
             <label
-              className="grid gap-1.5 text-xs font-bold text-[#1E3A5F]"
+              className="grid gap-1.5 text-xs font-semibold text-[#334155]"
               htmlFor="emergency-exit-reason"
             >
               <span className="flex items-center justify-between gap-2">
@@ -313,7 +313,7 @@ function EmergencyExitChallengeDialogContent({
                 <span
                   className={cn(
                     'font-mono text-[11px]',
-                    trimmedLength > 0 && isLengthInvalid ? 'text-[#a43d4b]' : 'text-[#1E3A5F]',
+                    trimmedLength > 0 && isLengthInvalid ? 'text-rose-700' : 'text-[#64748B]',
                   )}
                 >
                   {trimmedLength}/{MAX_REASON_LENGTH}
@@ -324,9 +324,9 @@ function EmergencyExitChallengeDialogContent({
                 rows={4}
                 maxLength={550}
                 className={cn(
-                  ds.field,
+                  eoUi.textareaField,
                   'min-h-24 py-2',
-                  error && 'border-[#d66474] focus:border-[#a43d4b]',
+                  error && 'border-rose-400 focus:border-rose-600',
                 )}
                 placeholder="Ví dụ: Thiết bị thí sinh gặp sự cố micro không thu tiếng, cần thoát Kiosk để xử lý phần cứng dưới giám sát."
                 value={reason}

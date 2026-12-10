@@ -253,6 +253,7 @@ public partial class OralExamDbContext : DbContext, IApplicationDbContext
                 t.HasCheckConstraint("ck_courses_mock_duration", "mock_exam_duration_minutes > 0");
                 t.HasCheckConstraint("ck_courses_mock_questions", "mock_exam_total_questions > 0");
                 t.HasCheckConstraint("ck_courses_input_mode", "exam_input_mode IN ('VoiceOnly', 'VoiceWithTranscriptEdit')");
+                t.HasCheckConstraint("ck_courses_max_live_practice_per_day", "max_live_practice_per_day IS NULL OR (max_live_practice_per_day >= 0 AND max_live_practice_per_day <= 20)");
             });
             entity.HasKey(e => e.Id);
             entity.Property(e => e.Id).HasColumnName("id").HasDefaultValueSql("gen_random_uuid()");
@@ -271,6 +272,7 @@ public partial class OralExamDbContext : DbContext, IApplicationDbContext
             entity.Property(e => e.TranscriptBufferSeconds).HasColumnName("transcript_buffer_seconds").HasDefaultValue(60);
             entity.Property(e => e.MaxFollowUpQuestions).HasColumnName("max_follow_up_questions").HasDefaultValue(2);
             entity.Property(e => e.MaxMockExamsPerDay).HasColumnName("max_mock_exams_per_day").HasDefaultValue(3);
+            entity.Property(e => e.MaxLivePracticePerDay).HasColumnName("max_live_practice_per_day");
             entity.Property(e => e.MockExamDurationMinutes).HasColumnName("mock_exam_duration_minutes").HasDefaultValue(30);
             entity.Property(e => e.MockExamTotalQuestions).HasColumnName("mock_exam_total_questions").HasDefaultValue(5);
             entity.Property(e => e.MockExamDifficultyDistribution).HasColumnName("mock_exam_difficulty_distribution");
@@ -682,9 +684,14 @@ public partial class OralExamDbContext : DbContext, IApplicationDbContext
         {
             entity.ToTable("practice_sessions", t =>
             {
-                t.HasCheckConstraint("ck_practice_sessions_mode", "practice_mode IN ('per_question', 'full_session')");
+                t.HasCheckConstraint("ck_practice_sessions_mode", "practice_mode IN ('per_question', 'full_session', 'live_voice')");
                 t.HasCheckConstraint("ck_practice_sessions_status", "status IN ('in_progress', 'completed', 'abandoned', 'timed_out')");
                 t.HasCheckConstraint("ck_practice_sessions_score", "total_score IS NULL OR (total_score >= 0 AND total_score <= 10.00)");
+                t.HasCheckConstraint("ck_practice_sessions_live_persona", "live_persona IS NULL OR live_persona IN ('se_tech_lead', 'se_client', 'ent_examiner')");
+                t.HasCheckConstraint("ck_practice_sessions_live_duration", "live_duration_seconds IS NULL OR live_duration_seconds >= 0");
+                t.HasCheckConstraint("ck_practice_sessions_live_strikes", "live_off_topic_strikes >= 0");
+                t.HasCheckConstraint("ck_practice_sessions_live_termination", "live_termination_reason IS NULL OR live_termination_reason IN ('completed_by_student', 'time_limit_reached', 'idle_timeout', 'off_topic_terminated', 'prompt_injection_terminated', 'aborted', 'connection_lost')");
+                t.HasCheckConstraint("ck_practice_sessions_live_fields", "(practice_mode = 'live_voice') OR (live_persona IS NULL AND live_duration_seconds IS NULL AND live_termination_reason IS NULL AND live_transcript_json IS NULL AND live_off_topic_strikes = 0 AND live_quota_refunded = false)");
             });
             entity.HasKey(e => e.Id);
             entity.Property(e => e.Id).HasColumnName("id").HasDefaultValueSql("gen_random_uuid()");
@@ -698,8 +705,15 @@ public partial class OralExamDbContext : DbContext, IApplicationDbContext
             entity.Property(e => e.LastActivityAt).HasColumnName("last_activity_at").HasDefaultValueSql("CURRENT_TIMESTAMP");
             entity.Property(e => e.SelectedDifficulties).HasColumnName("selected_difficulties").HasColumnType("jsonb").HasDefaultValueSql("'[]'::jsonb");
             entity.Property(e => e.SelectedQuestionIdsJson).HasColumnName("selected_question_ids").HasColumnType("jsonb").HasDefaultValueSql("'[]'::jsonb");
+            entity.Property(e => e.LivePersona).HasColumnName("live_persona").HasMaxLength(32);
+            entity.Property(e => e.LiveDurationSeconds).HasColumnName("live_duration_seconds");
+            entity.Property(e => e.LiveOffTopicStrikes).HasColumnName("live_off_topic_strikes").HasDefaultValue(0).IsRequired();
+            entity.Property(e => e.LiveTerminationReason).HasColumnName("live_termination_reason").HasMaxLength(40);
+            entity.Property(e => e.LiveTranscriptJson).HasColumnName("live_transcript_json").HasColumnType("jsonb");
+            entity.Property(e => e.LiveQuotaRefunded).HasColumnName("live_quota_refunded").HasDefaultValue(false).IsRequired();
             entity.HasIndex(e => new { e.StudentId, e.StartedAt }).HasDatabaseName("ix_practice_sessions_student");
             entity.HasIndex(e => new { e.StudentId, e.Status, e.StartedAt }).HasDatabaseName("ix_practice_sessions_student_status");
+            entity.HasIndex(e => new { e.StudentId, e.CourseId, e.PracticeMode, e.StartedAt }).HasDatabaseName("ix_practice_sessions_student_course_mode_started");
             entity.HasIndex(e => e.CourseId).HasDatabaseName("ix_practice_sessions_course");
             entity.HasIndex(e => new { e.Status, e.LastActivityAt }).HasDatabaseName("ix_practice_sessions_last_activity");
 
@@ -1582,6 +1596,46 @@ public partial class OralExamDbContext : DbContext, IApplicationDbContext
                     Key = "SessionInactivityTimeoutMinutes",
                     Value = "5",
                     Description = "Thời gian timeout không tương tác của phiên luyện tập (phút)",
+                    UpdatedAt = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc)
+                },
+                new SystemConfig
+                {
+                    Id = Guid.Parse("00000000-0000-0000-0000-000000000033"),
+                    Key = "Practice:LiveEnabled",
+                    Value = "true",
+                    Description = "Bật/tắt chế độ luyện tập phỏng vấn phản biện trực tiếp (Gemini Live) toàn hệ thống",
+                    UpdatedAt = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc)
+                },
+                new SystemConfig
+                {
+                    Id = Guid.Parse("00000000-0000-0000-0000-000000000034"),
+                    Key = "Practice:LiveMaxSessionsPerCoursePerDay",
+                    Value = "3",
+                    Description = "Số phiên luyện phỏng vấn Live tối đa mỗi ngày theo từng môn học (0-20)",
+                    UpdatedAt = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc)
+                },
+                new SystemConfig
+                {
+                    Id = Guid.Parse("00000000-0000-0000-0000-000000000035"),
+                    Key = "Practice:LiveMaxDurationSeconds",
+                    Value = "300",
+                    Description = "Thời lượng tối đa cho mỗi phiên luyện phỏng vấn Live (60-600 giây)",
+                    UpdatedAt = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc)
+                },
+                new SystemConfig
+                {
+                    Id = Guid.Parse("00000000-0000-0000-0000-000000000036"),
+                    Key = "Practice:LiveIdleTimeoutSeconds",
+                    Value = "45",
+                    Description = "Thời gian im lặng tối đa trước khi tự ngắt phiên phỏng vấn Live (15-120 giây)",
+                    UpdatedAt = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc)
+                },
+                new SystemConfig
+                {
+                    Id = Guid.Parse("00000000-0000-0000-0000-000000000037"),
+                    Key = "Practice:LiveMaxOffTopicStrikes",
+                    Value = "2",
+                    Description = "Số lần cảnh báo lạc đề tối đa trước khi ngắt phiên phỏng vấn Live (1-5)",
                     UpdatedAt = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc)
                 }
             );

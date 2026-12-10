@@ -270,6 +270,7 @@ export function WaveformPlayer({
 }: WaveformPlayerProps) {
   const titleId = useId()
   const playerId = useId()
+  const playerRootRef = useRef<HTMLElement>(null)
   const audioRef = useRef<HTMLAudioElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const mountedRef = useRef(true)
@@ -285,7 +286,10 @@ export function WaveformPlayer({
   const [duration, setDuration] = useState(0)
   const [decodedDuration, setDecodedDuration] = useState(0)
   const [playbackRate, setPlaybackRate] = useState(1)
-  const [internalSelectedMarkerIdx, setInternalSelectedMarkerIdx] = useState<number | null>(null)
+  const [internalSelectedMarkerState, setInternalSelectedMarkerState] = useState<{
+    sourceKey: string
+    index: number | null
+  }>({ sourceKey: '', index: null })
   const [refreshed, setRefreshed] = useState<{
     sourceKey: string
     url: string
@@ -323,7 +327,11 @@ export function WaveformPlayer({
   const timelineDuration = Math.max(effectiveDuration, maxMarkerEnd)
 
   const resolvedSelectedMarkerIndex =
-    selectedMarkerIndex !== undefined ? selectedMarkerIndex : internalSelectedMarkerIdx
+    selectedMarkerIndex !== undefined
+      ? selectedMarkerIndex
+      : internalSelectedMarkerState.sourceKey === sourceKey
+        ? internalSelectedMarkerState.index
+        : null
   const activeMarker =
     resolvedSelectedMarkerIndex !== null &&
     resolvedSelectedMarkerIndex >= 0 &&
@@ -468,6 +476,15 @@ export function WaveformPlayer({
         return
       }
 
+      const openDialogs = Array.from(
+        document.querySelectorAll('[aria-modal="true"], [role="dialog"]'),
+      )
+      if (
+        openDialogs.some((dialog) => !playerRootRef.current || !dialog.contains(playerRootRef.current))
+      ) {
+        return
+      }
+
       const audio = audioRef.current
       if (!audio) return
 
@@ -541,7 +558,8 @@ export function WaveformPlayer({
           }
 
           clearFailedAudioUrl(safeNextUrl)
-          pendingResumeTimeRef.current = savedTime > 0 ? savedTime : null
+          pendingResumeTimeRef.current =
+            savedTime > 0 ? savedTime : pendingResumeTimeRef.current
           setRefreshed({ sourceKey, url: safeNextUrl, hashSha256: nextHash })
           setPlaybackErrorKey(null)
           setAudioUnreachableKey(null)
@@ -699,6 +717,10 @@ export function WaveformPlayer({
   }, [sourceKey, timelineMarkers])
 
   useEffect(() => {
+    pendingResumeTimeRef.current = null
+  }, [sourceKey])
+
+  useEffect(() => {
     if (audioRef.current) audioRef.current.playbackRate = playbackRate
   }, [playbackRate])
 
@@ -749,7 +771,7 @@ export function WaveformPlayer({
 
   const handleSelectMarker = (marker: EvidenceTimelineMarker, index: number, autoPlay = true) => {
     if (selectedMarkerIndex === undefined) {
-      setInternalSelectedMarkerIdx(index)
+      setInternalSelectedMarkerState({ sourceKey, index })
     }
     seekTo(marker.startSec, autoPlay)
     onMarkerSelect?.(marker, index)
@@ -808,6 +830,7 @@ export function WaveformPlayer({
 
   return (
     <section
+      ref={playerRootRef}
       aria-labelledby={titleId}
       className="overflow-hidden rounded-2xl border border-[#9EB7D2] bg-white shadow-[0_8px_22px_rgba(31,61,105,0.06)]"
     >

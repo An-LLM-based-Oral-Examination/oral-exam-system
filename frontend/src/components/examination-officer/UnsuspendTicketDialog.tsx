@@ -3,8 +3,8 @@ import { LoaderCircle, RotateCcw, ShieldCheck } from 'lucide-react'
 import { officialExamService } from '@/services/officialExam.service'
 import type { UnsuspendExamTicketResponse } from '@/types/officialExam.types'
 import { DialogFooter, FormDialog } from '@/design/overlays'
-import { ds } from '@/design/system'
 import { cn } from '@/lib/utils'
+import { eoUi } from './eoUi'
 import { toast } from '@/components/common/toastStore'
 import { userMessage } from '@/lib/userMessage'
 import { formatSuspensionReason } from './eoFormatters'
@@ -115,7 +115,7 @@ function UnsuspendTicketDialogContent({
         <DialogFooter variant="calm">
           <button
             type="button"
-            className={ds.outlineButton}
+            className={eoUi.btnOutline}
             onClick={handleClose}
             disabled={busy}
           >
@@ -125,7 +125,7 @@ function UnsuspendTicketDialogContent({
             type="submit"
             form="eo-unsuspend-ticket-form"
             disabled={busy}
-            className={ds.primaryButton}
+            className={eoUi.btnPrimary}
           >
             {busy ? (
               <LoaderCircle className="size-4 animate-spin" />
@@ -138,13 +138,13 @@ function UnsuspendTicketDialogContent({
       }
     >
       <form id="eo-unsuspend-ticket-form" onSubmit={handleSubmit} className="space-y-4">
-        <div className="rounded-xl border border-[#9EB7D2] bg-[#F4FBFD] p-3.5 text-xs text-[#1E3A5F]">
-          <strong className="block text-sm text-[#0F2854]">
+        <div className={cn(eoUi.insetBox, 'p-3.5 text-xs text-[#1E3A5F]')}>
+          <strong className="block text-sm font-semibold text-[#0F2854]">
             Ghế #{String(target.seatNumber).padStart(2, '0')} · {target.studentCode}
             {target.fullName ? ` — ${target.fullName}` : ''}
           </strong>
           {previousReason ? (
-            <p className="mt-1.5 rounded-lg border border-[#f3c2c8] bg-[#fff7f8] px-2.5 py-1.5 text-[11px] font-medium text-[#8f2d3c]">
+            <p className="mt-1.5 rounded-lg border border-rose-200 bg-rose-50/70 px-2.5 py-1.5 text-[11px] font-medium text-rose-800">
               Lý do đình chỉ trước đó: {previousReason}
             </p>
           ) : null}
@@ -153,7 +153,7 @@ function UnsuspendTicketDialogContent({
         {error ? (
           <div
             role="alert"
-            className="rounded-xl border border-[#f3c2c8] bg-[#fdecec] px-4 py-3 text-xs font-semibold text-[#a43d4b]"
+            className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-medium text-rose-700"
           >
             {error}
           </div>
@@ -161,15 +161,15 @@ function UnsuspendTicketDialogContent({
 
         {canReopen ? (
           <fieldset className="space-y-2">
-            <legend className="text-xs font-bold text-[#1E3A5F]">
+            <legend className="text-xs font-semibold text-[#334155]">
               Chế độ khôi phục sau khi gỡ đình chỉ
             </legend>
             <label
               className={cn(
-                'flex cursor-pointer items-start gap-2.5 rounded-xl border p-3 text-xs transition',
+                'flex cursor-pointer items-start gap-2.5 rounded-xl border-[1.5px] p-3 text-xs transition-colors duration-150',
                 reopenForExam
-                  ? 'border-[#1C4D8D] bg-[#E7F3FB] text-[#0F2854]'
-                  : 'border-[#CBD8E6] bg-white text-[#1E3A5F]',
+                  ? 'border-[#1C4D8D] bg-[#E2F0FC] text-[#0F2854] shadow-2xs'
+                  : 'border-[#7AA5D2] bg-white text-[#1E3A5F] hover:border-[#1C4D8D] hover:bg-[#F5FAFE]',
               )}
             >
               <input
@@ -181,10 +181,10 @@ function UnsuspendTicketDialogContent({
                 className="mt-0.5 accent-[#1C4D8D]"
               />
               <span>
-                <strong className="block font-bold text-[#0F2854]">
+                <strong className="block font-semibold text-[#0F2854]">
                   Mở lại phòng thi cho thí sinh làm tiếp
                 </strong>
-                <span className="mt-0.5 block text-[11px] font-medium text-[#1E3A5F]">
+                <span className="mt-0.5 block text-[11px] text-[#64748B]">
                   Ca thi vẫn đang mở trong khung giờ — khôi phục vé sang trạng thái đang thi để thí
                   sinh tiếp tục làm bài.
                 </span>
@@ -192,10 +192,10 @@ function UnsuspendTicketDialogContent({
             </label>
             <label
               className={cn(
-                'flex cursor-pointer items-start gap-2.5 rounded-xl border p-3 text-xs transition',
+                'flex cursor-pointer items-start gap-2.5 rounded-xl border-[1.5px] p-3 text-xs transition-colors duration-150',
                 !reopenForExam
-                  ? 'border-[#1C4D8D] bg-[#E7F3FB] text-[#0F2854]'
-                  : 'border-[#CBD8E6] bg-white text-[#1E3A5F]',
+                  ? 'border-[#1C4D8D] bg-[#E2F0FC] text-[#0F2854] shadow-2xs'
+                  : 'border-[#7AA5D2] bg-white text-[#1E3A5F] hover:border-[#1C4D8D] hover:bg-[#F5FAFE]',
               )}
             >
               <input
@@ -207,17 +207,17 @@ function UnsuspendTicketDialogContent({
                 className="mt-0.5 accent-[#1C4D8D]"
               />
               <span>
-                <strong className="block font-bold text-[#0F2854]">
+                <strong className="block font-semibold text-[#0F2854]">
                   Khôi phục bài nộp để chấm lại
                 </strong>
-                <span className="mt-0.5 block text-[11px] font-medium text-[#1E3A5F]">
+                <span className="mt-0.5 block text-[11px] text-[#64748B]">
                   Không mở lại phòng thi; đưa bài đã nộp vào hàng đợi chấm AI / Giám khảo hậu kiểm.
                 </span>
               </span>
             </label>
           </fieldset>
         ) : (
-          <div className="flex items-start gap-2 rounded-xl border border-[#b7e4cf] bg-[#effaf6] p-3 text-xs font-medium text-[#146c54]">
+          <div className="flex items-start gap-2 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs font-medium text-emerald-800">
             <ShieldCheck className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
             <span>
               Chế độ mặc định (ca thi đã kết thúc):{' '}
@@ -227,7 +227,7 @@ function UnsuspendTicketDialogContent({
         )}
 
         <label
-          className="grid gap-1.5 text-xs font-bold text-[#1E3A5F]"
+          className="grid gap-1.5 text-xs font-semibold text-[#334155]"
           htmlFor="unsuspend-ticket-reason"
         >
           <span className="flex items-center justify-between gap-2">
@@ -235,7 +235,7 @@ function UnsuspendTicketDialogContent({
             <span
               className={cn(
                 'font-mono text-[11px]',
-                trimmedLength > 0 && isLengthInvalid ? 'text-[#a43d4b]' : 'text-[#1E3A5F]',
+                trimmedLength > 0 && isLengthInvalid ? 'text-rose-700' : 'text-[#64748B]',
               )}
             >
               {trimmedLength}/{MAX_UNSUSPEND_REASON_LENGTH}
@@ -247,9 +247,9 @@ function UnsuspendTicketDialogContent({
             maxLength={550}
             disabled={busy}
             className={cn(
-              ds.field,
+              eoUi.textareaField,
               'min-h-24 py-2',
-              error && 'border-[#d66474] focus:border-[#a43d4b]',
+              error && 'border-rose-400 focus:border-rose-600',
             )}
             placeholder="Ví dụ: Xác minh lại biên bản giám thị cho thấy thí sinh bị cửa sổ hệ thống bật lên ngoài ý muốn, không có hành vi gian lận."
             value={reason}

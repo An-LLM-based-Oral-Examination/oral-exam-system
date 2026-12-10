@@ -33,6 +33,19 @@ vi.mock('@/layouts/ExaminationOfficerLayout', async () => {
       ),
   }
 })
+vi.mock('@/layouts/AdminLayout', async () => {
+  const { createElement } = await import('react')
+  const { Outlet } = await import('react-router-dom')
+  return {
+    AdminLayout: () =>
+      createElement(
+        'div',
+        null,
+        createElement('nav', { 'data-testid': 'portal-chrome' }, 'Sidebar'),
+        createElement(Outlet),
+      ),
+  }
+})
 
 // Mọi trang chủ của 6 vai trò đều ném lỗi lúc render.
 vi.mock('@/pages/student/StudentDashboardPage', () => ({

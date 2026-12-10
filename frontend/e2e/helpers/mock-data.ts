@@ -24,7 +24,7 @@ export const PORTAL_HOME_BY_ROLE: Record<CanonicalRole, string> = {
   Instructor: '/lecturer/dashboard',
   DepartmentHead: '/department-head/dashboard',
   ExaminationOfficer: '/examination-officer/dashboard',
-  Proctor: '/proctor/attendance',
+  Proctor: '/proctor',
   Admin: '/admin/dashboard',
 }
 

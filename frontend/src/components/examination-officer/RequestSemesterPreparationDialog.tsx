@@ -11,8 +11,8 @@ import type {
   SemesterEligibleExamCourse,
 } from '@/types/officialExam.types'
 import { DialogFooter, FormDialog } from '@/design/overlays'
-import { ds } from '@/design/system'
 import { cn } from '@/lib/utils'
+import { eoUi } from './eoUi'
 import { EmptyState } from '@/components/common/EmptyState'
 import { toast } from '@/components/common/toastStore'
 import { pickCurrentSemester, sortSemestersNewestFirst } from '@/lib/semester'
@@ -405,13 +405,13 @@ function RequestSemesterPreparationContent({
       onClose={() => !busy && onClose()}
       footer={
         <DialogFooter variant="calm">
-          <button type="button" className={ds.outlineButton} onClick={onClose} disabled={busy}>
+          <button type="button" className={eoUi.btnOutline} onClick={onClose} disabled={busy}>
             Hủy
           </button>
           <button
             type="submit"
             form="semester-exam-prep-form"
-            className={ds.primaryButton}
+            className={eoUi.btnPrimary}
             disabled={busy || loadingCourses || selectedIds.length === 0}
           >
             {busy ? <LoaderCircle className="size-4 animate-spin" /> : <Send className="size-4" />}
@@ -426,7 +426,7 @@ function RequestSemesterPreparationContent({
         onSubmit={(event) => void handleSubmit(event)}
         className="space-y-4"
       >
-        <p className="rounded-xl border border-[#bcd6ef] bg-[#F4FBFD] px-3.5 py-2.5 text-xs font-medium text-[#1E3A5F]">
+        <p className={cn(eoUi.insetBox, 'px-3.5 py-2.5 text-xs text-[#1E3A5F]')}>
           Bạn có thể gửi yêu cầu chuẩn bị đề sớm cho Trưởng Bộ môn ngay cả khi chưa xếp ca thi. Với
           các môn chưa mở đợt thi, hệ thống sẽ tự khởi tạo đợt thi ở trạng thái đã lên lịch trước
           khi gửi yêu cầu; lịch phòng và ca thi có thể bổ sung sau ở Bước 2.
@@ -435,14 +435,14 @@ function RequestSemesterPreparationContent({
         {error ? (
           <div
             role="alert"
-            className="rounded-xl border border-[#f3c2c8] bg-[#fdecec] px-4 py-3 text-xs font-semibold text-[#a43d4b]"
+            className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-medium text-rose-700"
           >
             {error}
           </div>
         ) : null}
 
         <div className="grid gap-3 sm:grid-cols-3">
-          <label htmlFor="semester-prep-semester" className="grid gap-1 text-xs font-bold text-[#0F2854]">
+          <label htmlFor="semester-prep-semester" className="grid gap-1.5 text-xs font-semibold text-[#334155]">
             Học kỳ *
             <select
               id="semester-prep-semester"
@@ -454,7 +454,7 @@ function RequestSemesterPreparationContent({
                 setDeselectedIds([])
                 setSetCountDraft(null)
               }}
-              className={ds.field}
+              className={eoUi.selectField}
             >
               {semesters.map((semester) => (
                 <option key={semester.id} value={semester.id}>
@@ -464,7 +464,7 @@ function RequestSemesterPreparationContent({
             </select>
           </label>
 
-          <label htmlFor="semester-prep-attempt" className="grid gap-1 text-xs font-bold text-[#0F2854]">
+          <label htmlFor="semester-prep-attempt" className="grid gap-1.5 text-xs font-semibold text-[#334155]">
             Đợt thi *
             <select
               id="semester-prep-attempt"
@@ -475,14 +475,14 @@ function RequestSemesterPreparationContent({
                 setDeselectedIds([])
                 setSetCountDraft(null)
               }}
-              className={ds.field}
+              className={eoUi.selectField}
             >
               <option value="FE">Thi lần 1</option>
               <option value="RE">Thi lại</option>
             </select>
           </label>
 
-          <label htmlFor="semester-prep-sets" className="grid gap-1 text-xs font-bold text-[#0F2854]">
+          <label htmlFor="semester-prep-sets" className="grid gap-1.5 text-xs font-semibold text-[#334155]">
             Số bộ đề / môn *
             <input
               id="semester-prep-sets"
@@ -492,13 +492,13 @@ function RequestSemesterPreparationContent({
               value={requiredSetCount}
               disabled={busy}
               onChange={(event) => setSetCountDraft(event.target.value)}
-              className={ds.field}
+              className={eoUi.inputField}
             />
           </label>
         </div>
 
         <div className="grid gap-3 sm:grid-cols-2">
-          <label htmlFor="semester-prep-deadline" className="grid gap-1 text-xs font-bold text-[#0F2854]">
+          <label htmlFor="semester-prep-deadline" className="grid gap-1.5 text-xs font-semibold text-[#334155]">
             Hạn bàn giao bộ đề *
             <input
               id="semester-prep-deadline"
@@ -506,10 +506,10 @@ function RequestSemesterPreparationContent({
               value={deadline}
               disabled={busy}
               onChange={(event) => setDeadline(event.target.value)}
-              className={ds.field}
+              className={eoUi.inputField}
             />
           </label>
-          <label htmlFor="semester-prep-notes" className="grid gap-1 text-xs font-bold text-[#0F2854]">
+          <label htmlFor="semester-prep-notes" className="grid gap-1.5 text-xs font-semibold text-[#334155]">
             Ghi chú gửi Trưởng Bộ môn
             <input
               id="semester-prep-notes"
@@ -519,14 +519,14 @@ function RequestSemesterPreparationContent({
               value={notes}
               disabled={busy}
               onChange={(event) => setNotes(event.target.value)}
-              className={ds.field}
+              className={eoUi.inputField}
             />
           </label>
         </div>
 
         <div className="space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="text-xs font-bold text-[#0F2854]">
+            <p className="text-xs font-semibold text-[#0F2854]">
               Danh sách môn học trong học kỳ ({selectedIds.length}/{requestableRows.length} môn cần gửi)
             </p>
             {requestableRows.length > 0 ? (
@@ -540,7 +540,7 @@ function RequestSemesterPreparationContent({
                       : [],
                   )
                 }
-                className="inline-flex items-center gap-1 text-xs font-bold text-[#1C4D8D] hover:underline"
+                className="inline-flex items-center gap-1 text-xs font-semibold text-[#1C4D8D] hover:underline"
               >
                 <Check className="size-3.5" />
                 {selectedIds.length === requestableRows.length ? 'Bỏ chọn tất cả' : 'Chọn tất cả'}
@@ -549,7 +549,7 @@ function RequestSemesterPreparationContent({
           </div>
 
           {loadingCourses ? (
-            <div className="flex items-center justify-center gap-2 py-6 text-sm text-[#1E3A5F]">
+            <div className="flex items-center justify-center gap-2 py-6 text-sm text-[#64748B]">
               <LoaderCircle className="size-4 animate-spin" /> Đang tải các môn mở trong học kỳ…
             </div>
           ) : rows.length === 0 ? (
@@ -569,12 +569,12 @@ function RequestSemesterPreparationContent({
                   <label
                     key={row.courseId}
                     className={cn(
-                      'flex items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 text-sm transition',
+                      'flex items-center justify-between gap-3 rounded-xl border-[1.5px] px-3.5 py-2.5 text-sm transition-colors duration-150',
                       isDisabledRow
-                        ? 'cursor-default border-[#CBD8E6] bg-[#F8FAFC] opacity-75'
+                        ? 'cursor-default border-[#9ABCE0] bg-[#EDF5FD] opacity-80'
                         : checked
-                          ? 'cursor-pointer border-[#4988C4] bg-[#EDF7FC]'
-                          : 'cursor-pointer border-[#CBD8E6] bg-white hover:border-[#4988C4]',
+                          ? 'cursor-pointer border-[#1C4D8D] bg-[#E2F0FC] shadow-2xs'
+                          : 'cursor-pointer border-[#7AA5D2] bg-white hover:border-[#1C4D8D] hover:bg-[#F5FAFE]',
                     )}
                   >
                     <div className="flex min-w-0 items-center gap-3">
@@ -586,29 +586,29 @@ function RequestSemesterPreparationContent({
                         className="size-4 shrink-0 accent-[#1C4D8D]"
                       />
                       <div className="min-w-0">
-                        <span className="font-bold text-[#0F2854]">{row.courseCode}</span>
-                        <span className="ml-2 text-xs font-medium text-[#1E3A5F]">
+                        <span className="font-semibold text-[#0F2854]">{row.courseCode}</span>
+                        <span className="ml-2 text-xs text-[#64748B]">
                           {row.courseName}
                         </span>
                       </div>
                     </div>
                     {row.existingPreparation ? (
-                      <span className={ds.successChip}>
+                      <span className={eoUi.pillSuccess}>
                         {formatPreparationStatusLabel(row.existingPreparation.status)} ·{' '}
                         {row.existingPreparation.requiredSetCount} đề
                       </span>
                     ) : row.isNonScheduled ? (
-                      <span className="inline-flex items-center rounded-full border border-[#CBD8E6] bg-[#F1F5F9] px-2.5 py-0.5 text-xs font-bold text-[#475569]">
+                      <span className={eoUi.pillNeutral}>
                         Đã qua giai đoạn chuẩn bị
                       </span>
                     ) : !row.existingSessionId ? (
-                      <span className={ds.infoChip}>Tự tạo đợt &amp; đặt đề sớm</span>
+                      <span className={eoUi.pillBrand}>Tự tạo đợt &amp; đặt đề sớm</span>
                     ) : row.activeShiftCount != null && row.activeShiftCount > 0 ? (
-                      <span className={ds.infoChip}>
+                      <span className={eoUi.pillBrand}>
                         {row.activeShiftCount} ca · Sẵn sàng gửi
                       </span>
                     ) : (
-                      <span className={ds.infoChip}>Đã mở đợt · Đặt đề sớm</span>
+                      <span className={eoUi.pillBrand}>Đã mở đợt · Đặt đề sớm</span>
                     )}
                   </label>
                 )

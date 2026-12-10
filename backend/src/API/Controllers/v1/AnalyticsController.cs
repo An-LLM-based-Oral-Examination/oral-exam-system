@@ -12,7 +12,7 @@ namespace API.Controllers.v1;
 
 [ApiController]
 [Route("api/v1/analytics")]
-[Authorize(Roles = "admin,department_head,examination_officer")]
+[Authorize(Roles = "admin,department_head")]
 public sealed class AnalyticsController(ISender sender) : ControllerBase
 {
     [HttpGet("ai-calibration")]

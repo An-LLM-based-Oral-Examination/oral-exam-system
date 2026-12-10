@@ -1,6 +1,6 @@
-import { render } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ExaminationOfficerLayout } from '../ExaminationOfficerLayout'
 import { useAuth } from '@/hooks/useAuth'
 import { useStudentNotifications } from '@/hooks/useStudentNotifications'
@@ -12,6 +12,37 @@ vi.mock('@/hooks/useAuth', () => ({
 vi.mock('@/hooks/useStudentNotifications', () => ({
   useStudentNotifications: vi.fn(),
 }))
+
+const originalInnerWidth = window.innerWidth
+const originalMatchMedia = window.matchMedia
+
+function mockResponsiveViewport(initialWidth: number) {
+  Object.defineProperty(window, 'innerWidth', {
+    configurable: true,
+    writable: true,
+    value: initialWidth,
+  })
+
+  Object.defineProperty(window, 'matchMedia', {
+    configurable: true,
+    writable: true,
+    value: vi.fn().mockImplementation((query: string) => ({
+      get matches() {
+        if (query === '(min-width: 768px)') {
+          return window.innerWidth >= 768
+        }
+        return false
+      },
+      media: query,
+      onchange: null,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    })),
+  })
+}
 
 describe('ExaminationOfficerLayout', () => {
   beforeEach(() => {
@@ -30,6 +61,19 @@ describe('ExaminationOfficerLayout', () => {
       markRead: vi.fn(),
       markAllRead: vi.fn(),
     } as never)
+  })
+
+  afterEach(() => {
+    Object.defineProperty(window, 'innerWidth', {
+      configurable: true,
+      writable: true,
+      value: originalInnerWidth,
+    })
+    Object.defineProperty(window, 'matchMedia', {
+      configurable: true,
+      writable: true,
+      value: originalMatchMedia,
+    })
   })
 
   it('passes active EO user id to useStudentNotifications and updates on account switch', () => {
@@ -53,6 +97,11 @@ describe('ExaminationOfficerLayout', () => {
     )
 
     expect(useStudentNotifications).toHaveBeenLastCalledWith(false, true, 'eo-user-1')
+    expect(screen.getByText('Tài khoản')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Hồ sơ & Đổi mật khẩu' })).toHaveAttribute(
+      'href',
+      '/profile',
+    )
 
     vi.mocked(useAuth).mockReturnValue({
       user: {
@@ -74,5 +123,58 @@ describe('ExaminationOfficerLayout', () => {
     )
 
     expect(useStudentNotifications).toHaveBeenLastCalledWith(false, true, 'eo-user-2')
+  })
+
+  it('keeps mobile drawer open on mobile-range resize (< 768px) and closes automatically on desktop resize (>= 768px)', () => {
+    mockResponsiveViewport(375)
+    vi.mocked(useAuth).mockReturnValue({
+      user: {
+        id: 'eo-mobile-1',
+        email: 'eo.mobile@fpt.edu.vn',
+        fullName: 'Cán bộ Khảo thí',
+        role: 'ExaminationOfficer',
+      },
+      hasRole: () => true,
+      logout: vi.fn(async () => undefined),
+    } as never)
+
+    const { container } = render(
+      <MemoryRouter initialEntries={['/examination-officer/dashboard']}>
+        <ExaminationOfficerLayout>
+          <div>Dashboard</div>
+        </ExaminationOfficerLayout>
+      </MemoryRouter>,
+    )
+
+    const openMenuButton = screen.getByRole('button', { name: 'Mở menu Khảo thí' })
+    const backdrop = container.querySelector(
+      'button[aria-label="Đóng menu Khảo thí"]',
+    ) as HTMLButtonElement | null
+    const sidebar = container.querySelector(
+      'aside[aria-label="Điều hướng Cán bộ Khảo thí"]',
+    ) as HTMLElement | null
+    expect(backdrop).not.toBeNull()
+    expect(sidebar).not.toBeNull()
+    expect(backdrop).toBeDisabled()
+    expect(sidebar).toHaveClass('-translate-x-full')
+
+    fireEvent.click(openMenuButton)
+    expect(backdrop).toBeEnabled()
+    expect(backdrop).toHaveAttribute('aria-hidden', 'false')
+    expect(sidebar).toHaveClass('translate-x-0')
+
+    // Mobile-range resize (< 768px, e.g. virtual keyboard / address bar change) must keep drawer open
+    Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 412 })
+    fireEvent(window, new Event('resize'))
+    expect(backdrop).toBeEnabled()
+    expect(backdrop).toHaveAttribute('aria-hidden', 'false')
+    expect(sidebar).toHaveClass('translate-x-0')
+
+    // Desktop-range resize (>= 768px) must automatically close mobileOpen
+    Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 1024 })
+    fireEvent(window, new Event('resize'))
+    expect(backdrop).toBeDisabled()
+    expect(backdrop).toHaveAttribute('aria-hidden', 'true')
+    expect(sidebar).toHaveClass('-translate-x-full')
   })
 })

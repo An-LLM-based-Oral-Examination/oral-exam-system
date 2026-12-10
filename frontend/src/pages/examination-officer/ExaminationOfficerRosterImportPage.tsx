@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowLeft, RefreshCw, UploadCloud } from 'lucide-react'
+import { ArrowLeft, RefreshCw } from 'lucide-react'
 import { Link, useParams } from 'react-router-dom'
 import { officialExamService } from '@/services/officialExam.service'
 import type { ExamSet, ExamShift, OfficialExamSession } from '@/types/officialExam.types'
-import { PageBanner } from '@/design/ui'
-import { ds } from '@/design/system'
+import { formatRoomLabLabel } from '@/components/examination-officer/eoFormatters'
+import { eoUi } from '@/components/examination-officer/eoUi'
 import { userMessage } from '@/lib/userMessage'
 import { getShiftCapacityMetrics } from '@/lib/shiftCapacity'
 import { BulkTicketImportPanel } from './BulkTicketImportPanel'
@@ -99,7 +99,7 @@ export function ExaminationOfficerRosterImportPage() {
 
     return [
       session?.title,
-      shift.roomLab ? `Phòng ${shift.roomLab}` : null,
+      shift.roomLab ? formatRoomLabLabel(shift.roomLab) : null,
       `${formatDateTime(shift.startTime)} – ${formatDateTime(shift.endTime)}`,
     ]
       .filter(Boolean)
@@ -112,34 +112,32 @@ export function ExaminationOfficerRosterImportPage() {
     : '/examination-officer/exams'
 
   return (
-    <div className={ds.page}>
-      <PageBanner
-        compact
-        icon={UploadCloud}
-        eyebrow="PHÁT VÉ HÀNG LOẠT"
-        title="Nhập danh sách và phát vé hàng loạt"
-        description={shiftDescription}
-      />
-
-      <div className="flex flex-wrap gap-2">
-        <Link to={backHref} className={ds.outlineButton}>
-          <ArrowLeft className="size-4" />{' '}
-          {resolvedSessionId ? 'Quay lại chi tiết đợt thi' : 'Quay lại danh sách kỳ thi'}
-        </Link>
-        <button
-          type="button"
-          onClick={() => void loadShift()}
-          disabled={isLoading}
-          className={ds.outlineButton}
-        >
-          <RefreshCw className={isLoading ? 'size-4 animate-spin' : 'size-4'} /> Làm mới ca thi
-        </button>
-      </div>
+    <div className={eoUi.page}>
+      <header className={eoUi.pageHeader}>
+        <div className="min-w-0">
+          <h2 className={eoUi.pageTitle}>Nhập danh sách và phát vé hàng loạt</h2>
+          <p className={eoUi.pageSubtitle}>{shiftDescription}</p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <Link to={backHref} className={eoUi.bannerBtnOutline}>
+            <ArrowLeft className="size-4" />{' '}
+            {resolvedSessionId ? 'Quay lại chi tiết đợt thi' : 'Quay lại danh sách kỳ thi'}
+          </Link>
+          <button
+            type="button"
+            onClick={() => void loadShift()}
+            disabled={isLoading}
+            className={eoUi.bannerBtnOutline}
+          >
+            <RefreshCw className={isLoading ? 'size-4 animate-spin' : 'size-4'} /> Làm mới ca thi
+          </button>
+        </div>
+      </header>
 
       {error ? (
         <div
           role="alert"
-          className="rounded-xl border border-[#f3c2c8] bg-[#fdecec] px-4 py-3 text-sm font-semibold text-[#a43d4b]"
+          className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-medium text-rose-700"
         >
           {error}
         </div>
@@ -148,7 +146,7 @@ export function ExaminationOfficerRosterImportPage() {
       {examSetsWarning ? (
         <div
           role="alert"
-          className="rounded-xl border border-[#f3d19a] bg-[#fff8ed] px-4 py-3 text-sm font-semibold text-[#8a5511]"
+          className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm font-medium text-amber-800"
         >
           {examSetsWarning}
         </div>
@@ -165,14 +163,11 @@ export function ExaminationOfficerRosterImportPage() {
                 ['Số chỗ còn lại', capacity.remainingSeats ?? '—'],
                 ['Bộ đề đã bàn giao', examSetsWarning ? '—' : handedOverSets.length],
               ].map(([label, value]) => (
-                <div
-                  key={String(label)}
-                  className="rounded-2xl border border-[#9EB7D2] bg-white px-4 py-3"
-                >
-                  <span className="block text-xs font-bold tracking-[0.06em] text-[#1E3A5F] uppercase">
-                    {label}
-                  </span>
-                  <strong className="mt-1 block text-2xl font-black text-[#0F2854]">{value}</strong>
+                <div key={String(label)} className={eoUi.statCardStatic}>
+                  <span className="block text-xs font-semibold text-[#3A5A80]">{label}</span>
+                  <strong className="mt-1 block text-2xl leading-tight font-bold tracking-[-0.02em] text-[#0F2854] tabular-nums">
+                    {value}
+                  </strong>
                 </div>
               ))
             })()}

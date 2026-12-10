@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { AlertTriangle, List } from 'lucide-react'
-import { ds } from '@/design/system'
 import { cn } from '@/lib/utils'
+import { eoUi } from './eoUi'
 import { normalizeRoomKey } from './shiftStaffHelpers'
 
 interface ExamRoomGroup {
@@ -167,7 +167,7 @@ export function ExamRoomSelect({
             required={required}
             disabled={disabled}
             aria-label={ariaLabel}
-            className={cn(ds.field, 'min-w-0 flex-1', className)}
+            className={cn(eoUi.inputField, 'min-w-0 flex-1', className)}
             value={value}
             onChange={(event) => onChange(event.target.value)}
             placeholder={placeholder}
@@ -177,7 +177,7 @@ export function ExamRoomSelect({
             type="button"
             disabled={disabled}
             onClick={() => setCustomMode(false)}
-            className="inline-flex h-10 shrink-0 items-center gap-1 rounded-xl border border-[#9EB7D2] bg-white px-2.5 text-xs font-bold text-[#1C4D8D] transition hover:bg-[#EAF4FB] disabled:opacity-50"
+            className={cn(eoUi.btnOutline, 'h-10 shrink-0 px-2.5 text-xs')}
             title="Chọn lại từ danh sách phòng"
           >
             <List className="size-3.5" aria-hidden="true" />
@@ -185,12 +185,12 @@ export function ExamRoomSelect({
           </button>
         </div>
         {isDuplicateInSameShift ? (
-          <p className="flex items-center gap-1 text-[11px] font-semibold text-[#a43d4b]">
+          <p className="flex items-center gap-1 text-[11px] font-medium text-rose-700">
             <AlertTriangle className="size-3 shrink-0" aria-hidden="true" />
             Phòng này đã được chọn ở một dòng khác trong cùng ca.
           </p>
         ) : isBusyInOtherShift ? (
-          <p className="flex items-center gap-1 text-[11px] font-semibold text-[#9a630a]">
+          <p className="flex items-center gap-1 text-[11px] font-medium text-amber-800">
             <AlertTriangle className="size-3 shrink-0" aria-hidden="true" />
             Phòng đang bận cùng khung giờ{busyOtherShiftDetail ? ` (${busyOtherShiftDetail})` : ''}.
           </p>
@@ -207,9 +207,9 @@ export function ExamRoomSelect({
         disabled={disabled}
         aria-label={ariaLabel}
         className={cn(
-          ds.field,
-          isDuplicateInSameShift && 'border-[#c84b61] bg-[#fff8f9]',
-          !isDuplicateInSameShift && isBusyInOtherShift && 'border-[#d49a2a] bg-[#fffdf5]',
+          eoUi.selectField,
+          isDuplicateInSameShift && 'border-rose-400 bg-rose-50/50',
+          !isDuplicateInSameShift && isBusyInOtherShift && 'border-amber-400 bg-amber-50/50',
           className,
         )}
         value={resolvedSelectValue}
@@ -247,12 +247,12 @@ export function ExamRoomSelect({
         <option value={CUSTOM_ROOM_SENTINEL}>+ Nhập tên phòng khác…</option>
       </select>
       {isDuplicateInSameShift ? (
-        <p className="flex items-center gap-1 text-[11px] font-semibold text-[#a43d4b]">
+        <p className="flex items-center gap-1 text-[11px] font-medium text-rose-700">
           <AlertTriangle className="size-3 shrink-0" aria-hidden="true" />
           Trùng phòng trong cùng ca thi.
         </p>
       ) : isBusyInOtherShift ? (
-        <p className="flex items-center gap-1 text-[11px] font-semibold text-[#9a630a]">
+        <p className="flex items-center gap-1 text-[11px] font-medium text-amber-800">
           <AlertTriangle className="size-3 shrink-0" aria-hidden="true" />
           Đang bận cùng khung giờ{busyOtherShiftDetail ? ` (${busyOtherShiftDetail})` : ''}.
         </p>

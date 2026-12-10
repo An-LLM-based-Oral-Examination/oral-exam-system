@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import {
-  AlertTriangle,
   CheckCircle2,
   LoaderCircle,
   RefreshCw,
@@ -10,9 +9,7 @@ import {
 } from 'lucide-react'
 import { deadLetterQueueService } from '@/services/deadLetterQueue.service'
 import type { DeadLetterQueueTask } from '@/types/deadLetterQueue.types'
-import { BannerFact, PageBanner } from '@/design/ui'
 import { DialogFooter, FormDialog } from '@/design/overlays'
-import { ds } from '@/design/system'
 import { cn } from '@/lib/utils'
 import { EmptyState } from '@/components/common/EmptyState'
 import { ListPagination } from '@/components/common/ListPagination'
@@ -25,6 +22,8 @@ import {
   formatDlqStatusLabel,
   formatDlqTaskTypeLabel,
 } from '@/components/examination-officer/eoFormatters'
+import { eoUi } from '@/components/examination-officer/eoUi'
+import { TableRowsSkeleton } from '@/components/examination-officer/PortalVipPrimitives'
 
 const DLQ_PAGE_SIZE = 20
 
@@ -82,6 +81,7 @@ type DlqStatusTab = 'pending' | 'resolved' | 'abandoned' | 'all'
 export function ExaminationOfficerDlqPage() {
   const [tasks, setTasks] = useState<DeadLetterQueueTask[]>([])
   const [status, setStatus] = useState<DlqStatusTab>('pending')
+  const [loadedStatus, setLoadedStatus] = useState<DlqStatusTab | null>(null)
   const [searchQuery, setSearchQuery] = useState('')
   const [pageNumber, setPageNumber] = useState(1)
   const [loading, setLoading] = useState(true)
@@ -104,8 +104,11 @@ export function ExaminationOfficerDlqPage() {
       )
       if (epoch !== loadEpochRef.current) return
       setTasks(nextTasks)
+      setLoadedStatus(status)
     } catch (requestError) {
       if (epoch !== loadEpochRef.current) return
+      setTasks([])
+      setLoadedStatus(null)
       const message = userMessage(requestError, 'Không thể tải danh sách bài chấm cần xử lý.')
       setError(message)
     } finally {
@@ -250,29 +253,29 @@ export function ExaminationOfficerDlqPage() {
   )
 
   return (
-    <div className={ds.page}>
-      <PageBanner
-        compact
-        icon={AlertTriangle}
-        eyebrow="CỔNG KHẢO THÍ"
-        title="Bài chấm cần xử lý"
-        description="Chấm lại hoặc xác nhận các bài thi chính thức gặp lỗi chấm tự động."
-        extras={
-          <BannerFact icon={ShieldCheck} tone="green">
-            Bảo toàn dữ liệu bài thi
-          </BannerFact>
-        }
-      />
+    <div className={eoUi.page}>
+      <header className={eoUi.pageHeader}>
+        <div className="min-w-0">
+          <h2 className={eoUi.pageTitle}>Bài chấm cần xử lý</h2>
+          <p className={eoUi.pageSubtitle}>
+            Chấm lại hoặc xác nhận các bài thi chính thức gặp lỗi chấm tự động.
+          </p>
+        </div>
+        <span className={cn(eoUi.pillSuccess, 'shrink-0 self-start px-3 py-1 sm:self-center')}>
+          <ShieldCheck className="size-3.5" aria-hidden="true" />
+          Bảo toàn dữ liệu bài thi
+        </span>
+      </header>
 
       {error ? (
         <div
           role="alert"
-          className="flex items-center justify-between gap-3 rounded-xl border border-[#f3c2c8] bg-[#fdecec] px-4 py-3 text-sm font-semibold text-[#a43d4b]"
+          className="flex items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-medium text-rose-700"
         >
           <span>{error}</span>
           <button
             type="button"
-            className={ds.outlineButton}
+            className={eoUi.btnOutline}
             onClick={() => void load()}
             disabled={loading || isAnyTaskBusy}
           >
@@ -281,31 +284,31 @@ export function ExaminationOfficerDlqPage() {
         </div>
       ) : null}
 
-      <section className={ds.section}>
+      <section className={eoUi.card}>
         <div
           className={cn(
-            ds.sectionHeader,
+            eoUi.cardHeader,
             'flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between',
           )}
         >
-          <div>
-            <h2 className={ds.sectionTitle}>Danh sách bài chấm cần xử lý</h2>
-            <p className={ds.sectionHint}>
+          <div className="min-w-0 flex-1">
+            <h3 className={eoUi.cardTitle}>Danh sách bài chấm cần xử lý</h3>
+            <p className={eoUi.cardHint}>
               Chỉ hiển thị các bài thuộc kỳ thi chính thức do Khảo thí phụ trách ({totalFilteredCount}
               /{tasks.length} mục).
             </p>
           </div>
-          <div className="flex w-full flex-wrap items-center gap-2 lg:w-auto">
-            <label className="relative block min-w-0 flex-1 sm:w-64 sm:flex-initial">
+          <div className="flex w-full shrink-0 flex-wrap items-center gap-2 lg:w-auto">
+            <label className="relative block min-w-0 flex-1 sm:w-72 sm:flex-initial">
               <span className="sr-only">Tìm kiếm theo MSSV, mã vé, mã bài nộp hoặc lỗi</span>
               <Search
-                className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-[#1E3A5F]"
+                className="pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2 text-[#526D8F]"
                 aria-hidden="true"
               />
               <input
                 type="search"
                 aria-label="Tìm bài chấm cần xử lý"
-                className={cn(ds.field, 'h-10 pl-9 text-xs')}
+                className={cn(eoUi.inputField, 'h-10 pl-10 text-xs')}
                 placeholder="Tìm MSSV, mã vé, bài nộp, lỗi…"
                 value={searchQuery}
                 onChange={(event) => {
@@ -316,7 +319,7 @@ export function ExaminationOfficerDlqPage() {
             </label>
             <button
               type="button"
-              className={cn(ds.outlineButton, 'shrink-0')}
+              className={cn(eoUi.btnOutline, 'shrink-0')}
               onClick={() => void load()}
               disabled={loading || isAnyTaskBusy}
             >
@@ -324,12 +327,17 @@ export function ExaminationOfficerDlqPage() {
             </button>
           </div>
         </div>
-        <div className="border-b border-[#CBD8E6] px-5 pt-3">
+        <div className="border-b-[1.5px] border-[#7EAAD6] bg-[#F4F9FD] px-5 py-3">
           <StatusTabs
+            variant="pills"
             label="Lọc trạng thái bài chấm"
             value={status}
             onChange={(nextStatus) => {
               if (isAnyTaskBusy) return
+              if (nextStatus !== status) {
+                setTasks([])
+                setLoadedStatus(null)
+              }
               setStatus(nextStatus)
               setPageNumber(1)
             }}
@@ -338,9 +346,9 @@ export function ExaminationOfficerDlqPage() {
                 value: 'pending',
                 label: 'Chờ xử lý',
                 count:
-                  status === 'pending'
+                  loadedStatus === 'pending'
                     ? tasks.length
-                    : status === 'all'
+                    : loadedStatus === 'all'
                       ? pendingCountInAll
                       : undefined,
                 dotClass: 'bg-rose-500',
@@ -349,9 +357,9 @@ export function ExaminationOfficerDlqPage() {
                 value: 'resolved',
                 label: 'Đã xử lý',
                 count:
-                  status === 'resolved'
+                  loadedStatus === 'resolved'
                     ? tasks.length
-                    : status === 'all'
+                    : loadedStatus === 'all'
                       ? resolvedCountInAll
                       : undefined,
                 dotClass: 'bg-emerald-600',
@@ -360,56 +368,56 @@ export function ExaminationOfficerDlqPage() {
                 value: 'abandoned',
                 label: 'Đã bỏ qua',
                 count:
-                  status === 'abandoned'
+                  loadedStatus === 'abandoned'
                     ? tasks.length
-                    : status === 'all'
+                    : loadedStatus === 'all'
                       ? abandonedCountInAll
                       : undefined,
-                dotClass: 'bg-slate-400',
+                dotClass: 'bg-[#8DA6C2]',
               },
               {
                 value: 'all',
                 label: 'Tất cả',
-                count: status === 'all' ? tasks.length : undefined,
+                count: loadedStatus === 'all' ? tasks.length : undefined,
               },
             ]}
           />
         </div>
         {loading ? (
-          <div className="p-8 text-center text-sm font-semibold text-[#1E3A5F]">
-            Đang tải danh sách bài chấm…
-          </div>
-        ) : totalFilteredCount === 0 ? (
-          <div className="p-6">
-            <EmptyState
-              compact
-              icon={CheckCircle2}
-              title={
-                searchQuery.trim()
-                  ? 'Không tìm thấy bài chấm phù hợp'
-                  : 'Không có bài chấm cần xử lý'
-              }
-              description={
-                searchQuery.trim()
-                  ? 'Thử xóa bộ lọc tìm kiếm hoặc kiểm tra lại mã vé / MSSV.'
-                  : 'Không có bài thi nào phù hợp với bộ lọc hiện tại.'
-              }
-            />
-          </div>
-        ) : (
-          <>
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-sm">
-                <thead className="bg-[#F4FBFD] text-xs font-bold tracking-[0.06em] text-[#1E3A5F] uppercase">
+          <TableRowsSkeleton rows={5} label="Đang tải danh sách bài chấm…" />
+        ) : error ? null : (
+          <div key={`${status}-${safePageNumber}`} className="eo-panel-swap">
+            {totalFilteredCount === 0 ? (
+              <div className="bg-[#DFECF9]/60 p-6">
+                <EmptyState
+                  compact
+                  icon={CheckCircle2}
+                  title={
+                    searchQuery.trim()
+                      ? 'Không tìm thấy bài chấm phù hợp'
+                      : 'Không có bài chấm cần xử lý'
+                  }
+                  description={
+                    searchQuery.trim()
+                      ? 'Thử xóa bộ lọc tìm kiếm hoặc kiểm tra lại mã vé / MSSV.'
+                      : 'Không có bài thi nào phù hợp với bộ lọc hiện tại.'
+                  }
+                />
+              </div>
+            ) : (
+              <>
+                <div className="overflow-x-auto">
+              <table className="w-full min-w-[820px] text-left text-sm">
+                <thead className={eoUi.tableHead}>
                   <tr>
-                    <th className="px-3 py-3">Bài chấm &amp; Ngữ cảnh</th>
-                    <th className="px-3 py-3">Nội dung sự cố</th>
-                    <th className="px-3 py-3 whitespace-nowrap">Thời điểm</th>
-                    <th className="px-3 py-3 whitespace-nowrap">Trạng thái</th>
-                    <th className="px-3 py-3 text-right whitespace-nowrap">Thao tác</th>
+                    <th className="px-5 py-3">Bài chấm &amp; Ngữ cảnh</th>
+                    <th className="px-5 py-3">Nội dung sự cố</th>
+                    <th className="px-5 py-3 whitespace-nowrap">Thời điểm</th>
+                    <th className="px-5 py-3 whitespace-nowrap">Trạng thái</th>
+                    <th className="px-5 py-3 text-right whitespace-nowrap">Thao tác</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[#CBD8E6]">
+                <tbody className={eoUi.tableBody}>
                   {pagedTasks.map(({ task, context }) => {
                     const hasContext = Boolean(
                       context.studentCode ||
@@ -419,21 +427,21 @@ export function ExaminationOfficerDlqPage() {
                     )
                     const isResolved = task.status.toLowerCase() === 'resolved'
                     return (
-                      <tr key={task.id} className="hover:bg-[#F8FBFD]">
-                        <td className="max-w-[220px] px-3 py-3 align-top" title={task.id}>
+                      <tr key={task.id} className={eoUi.tableRow}>
+                        <td className="max-w-[260px] px-5 py-3.5 align-middle" title={task.id}>
                           <p className="truncate font-semibold text-[#0F2854]">
                             {formatDlqTaskTypeLabel(task.taskType)}
                           </p>
                           {hasContext ? (
-                            <div className="mt-1.5 flex flex-wrap gap-1 text-[11px] font-semibold">
+                            <div className="mt-1.5 flex flex-wrap gap-1 text-[11px] font-medium">
                               {context.studentCode ? (
-                                <span className="rounded-md border border-[#9EB7D2] bg-[#F4FBFD] px-1.5 py-0.5 font-mono text-[#0F2854]">
+                                <span className="rounded-full border border-[#4988C4]/30 bg-[#EEF6FD] px-2 py-0.5 font-mono font-semibold text-[#0F2854]">
                                   MSSV: {context.studentCode}
                                 </span>
                               ) : null}
                               {context.ticketId ? (
                                 <span
-                                  className="rounded-md border border-[#CBD8E6] bg-white px-1.5 py-0.5 font-mono text-[#1E3A5F]"
+                                  className="rounded-full border border-[#4988C4]/22 bg-white px-2 py-0.5 font-mono text-[#314C70]"
                                   title={context.ticketId}
                                 >
                                   Vé: {formatShortId(context.ticketId)}
@@ -441,7 +449,7 @@ export function ExaminationOfficerDlqPage() {
                               ) : null}
                               {context.submissionId ? (
                                 <span
-                                  className="rounded-md border border-[#CBD8E6] bg-white px-1.5 py-0.5 font-mono text-[#1E3A5F]"
+                                  className="rounded-full border border-[#4988C4]/22 bg-white px-2 py-0.5 font-mono text-[#314C70]"
                                   title={context.submissionId}
                                 >
                                   Bài nộp: {formatShortId(context.submissionId)}
@@ -449,7 +457,7 @@ export function ExaminationOfficerDlqPage() {
                               ) : null}
                               {context.jobId ? (
                                 <span
-                                  className="rounded-md border border-[#CBD8E6] bg-white px-1.5 py-0.5 font-mono text-[#1E3A5F]"
+                                  className="rounded-full border border-[#4988C4]/22 bg-white px-2 py-0.5 font-mono text-[#314C70]"
                                   title={context.jobId}
                                 >
                                   Job: {formatShortId(context.jobId)}
@@ -459,37 +467,37 @@ export function ExaminationOfficerDlqPage() {
                           ) : null}
                         </td>
                         <td
-                          className="max-w-[215px] truncate px-3 py-3 font-medium text-[#1E3A5F]"
+                          className="max-w-[320px] truncate px-5 py-3.5 align-middle text-[#314C70] xl:max-w-[420px]"
                           title={task.errorMessage}
                         >
                           {task.errorMessage}
                         </td>
-                        <td className="px-3 py-3 whitespace-nowrap text-xs font-medium text-[#1E3A5F]">
+                        <td className="px-5 py-3.5 align-middle whitespace-nowrap text-xs text-[#526D8F] tabular-nums">
                           {formatDate(task.createdAt)}
                         </td>
-                        <td className="px-3 py-3 whitespace-nowrap">
+                        <td className="px-5 py-3.5 align-middle whitespace-nowrap">
                           <div className="flex flex-col items-start gap-1">
                             <span
                               className={
                                 isResolved
-                                  ? ds.successChip
+                                  ? eoUi.pillSuccess
                                   : task.status.toLowerCase() === 'abandoned'
-                                    ? ds.infoChip
-                                    : ds.dangerChip
+                                    ? eoUi.pillNeutral
+                                    : eoUi.pillDanger
                               }
                             >
                               {formatDlqStatusLabel(task.status)}
                             </span>
-                            <span className="text-[11px] font-semibold text-[#1E3A5F]">
+                            <span className="text-[11px] font-medium text-[#526D8F] tabular-nums">
                               Đã thử {task.retryCount} lần
                             </span>
                           </div>
                         </td>
-                        <td className="px-3 py-3 whitespace-nowrap">
+                        <td className="px-5 py-3.5 align-middle whitespace-nowrap">
                           <div className="flex justify-end gap-1.5">
                             <button
                               type="button"
-                              className={cn(ds.outlineButton, 'h-9 px-3 text-xs whitespace-nowrap')}
+                              className={cn(eoUi.btnOutline, 'h-9 px-3 text-xs whitespace-nowrap')}
                               onClick={() => void replay(task)}
                               disabled={isAnyTaskBusy || isResolved}
                             >
@@ -497,7 +505,7 @@ export function ExaminationOfficerDlqPage() {
                             </button>
                             <button
                               type="button"
-                              className={cn(ds.primaryButton, 'h-9 px-3 text-xs whitespace-nowrap')}
+                              className={cn(eoUi.btnPrimary, 'h-9 px-3 text-xs whitespace-nowrap')}
                               onClick={() => openResolveDialog(task)}
                               disabled={isAnyTaskBusy || isResolved}
                             >
@@ -512,8 +520,8 @@ export function ExaminationOfficerDlqPage() {
               </table>
             </div>
             {pageCount > 1 ? (
-              <div className="flex flex-col gap-2 border-t border-[#CBD8E6] bg-[#F8FBFD] sm:flex-row sm:items-center sm:justify-between">
-                <p className="px-5 pt-3 text-xs font-semibold text-[#1E3A5F] sm:py-3">
+              <div className="flex flex-col gap-2 border-t-[1.5px] border-[#8AB4DC] bg-[#F4F9FD] sm:flex-row sm:items-center sm:justify-between">
+                <p className="px-5 pt-3 text-xs font-medium text-[#416084] sm:py-3">
                   Hiển thị {pagedTasks.length}/{totalFilteredCount} bài chấm · Trang{' '}
                   {safePageNumber}/{pageCount}
                 </p>
@@ -525,7 +533,9 @@ export function ExaminationOfficerDlqPage() {
                 />
               </div>
             ) : null}
-          </>
+              </>
+            )}
+          </div>
         )}
       </section>
 
@@ -543,7 +553,7 @@ export function ExaminationOfficerDlqPage() {
           <DialogFooter variant="calm">
             <button
               type="button"
-              className={ds.outlineButton}
+              className={eoUi.btnOutline}
               onClick={closeResolveDialog}
               disabled={isAnyTaskBusy}
             >
@@ -552,7 +562,7 @@ export function ExaminationOfficerDlqPage() {
             <button
               type="submit"
               form="eo-dlq-resolve-form"
-              className={ds.primaryButton}
+              className={eoUi.btnPrimary}
               disabled={isAnyTaskBusy}
             >
               {isAnyTaskBusy ? <LoaderCircle className="size-4 animate-spin" /> : null}
@@ -566,13 +576,13 @@ export function ExaminationOfficerDlqPage() {
             {resolveApiError ? (
               <div
                 role="alert"
-                className="rounded-xl border border-[#f3c2c8] bg-[#fdecec] px-4 py-3 text-sm font-semibold text-[#a43d4b]"
+                className="rounded-xl border border-rose-500/30 bg-[#FDF0F2] px-4 py-3 text-sm font-medium text-[#B8344B]"
               >
                 {resolveApiError}
               </div>
             ) : null}
-            <div className="rounded-xl border border-[#CBD8E6] bg-[#F8FBFD] p-3 text-xs text-[#1E3A5F]">
-              <p className="font-bold text-[#0F2854]">
+            <div className={cn(eoUi.subCard, 'p-3.5 text-xs text-[#314C70]')}>
+              <p className="font-semibold text-[#0F2854]">
                 {formatDlqTaskTypeLabel(resolvingTask.taskType)} · Đã thử {resolvingTask.retryCount}{' '}
                 lần
               </p>
@@ -604,7 +614,11 @@ export function ExaminationOfficerDlqPage() {
               Ghi chú xử lý *
               <textarea
                 id="eo-dlq-resolve-notes"
-                className={cn(ds.field, 'mt-1.5 min-h-24 py-2', resolveNotesError && fieldInvalidClass)}
+                className={cn(
+                  eoUi.textareaField,
+                  'mt-1.5 min-h-24',
+                  resolveNotesError && fieldInvalidClass,
+                )}
                 placeholder="Nhập nguyên nhân hoặc biện pháp khắc phục đã thực hiện (tối thiểu 5 ký tự)…"
                 value={resolveNotes}
                 onChange={(event) => {

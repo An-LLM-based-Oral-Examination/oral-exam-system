@@ -248,7 +248,17 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
                     .FirstOrDefaultAsync(ct);
                 if (existingEval is not null)
                 {
-                    return (true, false, false, null, existingEval.FollowUpPrompt, currentSub.IsSuspicious, true, currentSub.TranscriptWhisper, false, false);
+                    return (
+                        true,
+                        false,
+                        false,
+                        null,
+                        existingEval.FollowUpPrompt,
+                        IsBlockingSuspicion(currentSub.IsSuspicious, currentSub.SuspiciousReason),
+                        true,
+                        currentSub.TranscriptWhisper,
+                        false,
+                        false);
                 }
 
                 var nowLockUtc = DateTime.UtcNow;
@@ -396,7 +406,7 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
                 var subSnap = await context.ExamQuestionSubmissions
                     .AsNoTracking()
                     .Where(s => s.Id == submission.Id)
-                    .Select(s => new { s.TranscriptWhisper, s.IsSuspicious, s.GeneratedFollowUpPrompt })
+                    .Select(s => new { s.TranscriptWhisper, s.IsSuspicious, s.SuspiciousReason, s.GeneratedFollowUpPrompt })
                     .FirstOrDefaultAsync(cancellationToken);
 
                 if (!string.IsNullOrWhiteSpace(subSnap?.GeneratedFollowUpPrompt))
@@ -456,7 +466,7 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
                 {
                     hasExistingEval = true;
                     existingEvalPrompt = evalSnap.FollowUpPrompt;
-                    existingEvalSuspicious = subSnap?.IsSuspicious ?? false;
+                    existingEvalSuspicious = IsBlockingSuspicion(subSnap?.IsSuspicious ?? false, subSnap?.SuspiciousReason);
                     break;
                 }
 
@@ -1305,5 +1315,18 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
             ? TicketSectionClockHelper.ResolveEffectiveExamDeadline(trackedTicket, trackedTicket.Shift)
             : null;
         return (shiftError, effectiveExamDeadline);
+    }
+
+    private static bool IsBlockingSuspicion(bool isSuspicious, string? suspiciousReason)
+    {
+        if (!isSuspicious)
+        {
+            return false;
+        }
+
+        var trimmed = suspiciousReason?.Trim();
+        return !(trimmed is not null
+            && trimmed.StartsWith("[QA_RANDOM_SAMPLE]", StringComparison.Ordinal)
+            && !trimmed.Contains('|'));
     }
 }

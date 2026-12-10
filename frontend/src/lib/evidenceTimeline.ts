@@ -45,7 +45,7 @@ export function isEditableKeyboardTarget(target: EventTarget | null, isSpaceKey:
   }
   if (
     target.closest(
-      'input, textarea, select, audio, video, [role="slider"], [contenteditable]:not([contenteditable="false"]), [role="textbox"], [role="combobox"]',
+      'input, textarea, select, audio, video, [role="slider"], [contenteditable]:not([contenteditable="false"]), [role="textbox"], [role="combobox"], [role="listbox"], [role="menu"], [role="option"], [role="menuitem"], [role="tab"], [role="tablist"]',
     )
   ) {
     return true
@@ -144,6 +144,14 @@ function buildNormalizedIndex(source: string): { text: string; map: number[] } {
   return { text, map }
 }
 
+function extendPastCombiningMarks(text: string, endExclusive: number): number {
+  let end = endExclusive
+  while (end < text.length && /[\u0300-\u036f]/.test(text[end])) {
+    end += 1
+  }
+  return end
+}
+
 export function findTranscriptHighlightRange(
   transcript: string,
   quote: string | null | undefined,
@@ -155,7 +163,10 @@ export function findTranscriptHighlightRange(
   const lowerQuote = cleanQuote.toLowerCase()
   const directIdx = lowerTranscript.indexOf(lowerQuote)
   if (directIdx >= 0) {
-    return { start: directIdx, end: directIdx + cleanQuote.length }
+    return {
+      start: directIdx,
+      end: extendPastCombiningMarks(transcript, directIdx + cleanQuote.length),
+    }
   }
 
   const normalizedTranscript = buildNormalizedIndex(transcript)
@@ -167,11 +178,11 @@ export function findTranscriptHighlightRange(
     const start = normalizedTranscript.map[normIdx]
     const lastIdx = normalizedTranscript.map[normIdx + normalizedQuote.length - 1]
     if (start !== undefined && lastIdx !== undefined) {
-      return { start, end: lastIdx + 1 }
+      return { start, end: extendPastCombiningMarks(transcript, lastIdx + 1) }
     }
   }
 
-  const words = normalizedQuote.split(' ').filter((w) => w.length >= 2)
+  const words = normalizedQuote.split(' ').filter((w) => w.length >= 1)
   if (words.length >= 5) {
     const prefix = words.slice(0, 5).join(' ')
     const prefixIdx = normalizedTranscript.text.indexOf(prefix)
@@ -183,7 +194,7 @@ export function findTranscriptHighlightRange(
       )
       const end = normalizedTranscript.map[endPos]
       if (start !== undefined && end !== undefined && end >= start) {
-        return { start, end: end + 1 }
+        return { start, end: extendPastCombiningMarks(transcript, end + 1) }
       }
     }
   }

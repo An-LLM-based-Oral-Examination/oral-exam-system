@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowRight, CalendarDays, LoaderCircle, RefreshCw, ScanSearch, Users } from 'lucide-react'
+import { ArrowRight, RefreshCw, ScanSearch, Users } from 'lucide-react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { classService } from '@/services/class.service'
 import { officialExamService } from '@/services/officialExam.service'
 import type { SemesterOption } from '@/types/class.types'
 import type { ExamShift, OfficialExamSession } from '@/types/officialExam.types'
-import { PageBanner, SectionHeader } from '@/design/ui'
-import { ds } from '@/design/system'
+import { eoUi } from '@/components/examination-officer/eoUi'
+import { cn } from '@/lib/utils'
 import { shouldIgnoreRowClick } from '@/lib/interactiveRow'
 import { pickCurrentSemester, sortSemestersNewestFirst } from '@/lib/semester'
 import { EmptyState } from '@/components/common/EmptyState'
@@ -16,8 +16,11 @@ import { SearchField } from '@/components/common/SearchField'
 import { StatusTabs } from '@/components/common/StatusTabs'
 import {
   formatEoTimeRange,
+  formatRoomLabLabel,
   getShiftStatusMeta,
 } from '@/components/examination-officer/eoFormatters'
+import { eoSpotlightHandlers } from '@/components/examination-officer/eoMotion'
+import { ExamCardsSkeleton } from '@/components/examination-officer/PortalVipPrimitives'
 import { userMessage } from '@/lib/userMessage'
 
 const SELECTOR_PAGE_SIZE = 12
@@ -307,36 +310,34 @@ export function ExaminationOfficerMonitorSelectorPage() {
   }
 
   return (
-    <div className={ds.page}>
-      <PageBanner
-        compact
-        icon={ScanSearch}
-        eyebrow="GIÁM SÁT PHÒNG THI"
-        title="Chọn ca thi để giám sát"
-        description="Theo dõi điểm danh, thiết bị dự thi và cảnh báo quy chế."
-      />
-      <section className={ds.section}>
-        <SectionHeader
-          icon={CalendarDays}
-          title="Danh sách ca thi"
-          badge={filteredShifts.length}
-          hint="Ưu tiên ca đang diễn ra và ca sắp bắt đầu gần nhất lên đầu danh sách"
-          action={
-            <button
-              type="button"
-              onClick={() => void load()}
-              disabled={loading}
-              className={ds.outlineButton}
-            >
-              <RefreshCw className={loading ? 'size-4 animate-spin' : 'size-4'} /> Làm mới
-            </button>
-          }
-        />
+    <div className={eoUi.page}>
+      <header className={eoUi.pageHeader}>
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h2 className={eoUi.pageTitle}>Chọn ca thi để giám sát</h2>
+            <span className={eoUi.bannerPill}>{filteredShifts.length} ca</span>
+          </div>
+          <p className={eoUi.pageSubtitle}>
+            Ưu tiên ca đang diễn ra và ca sắp bắt đầu gần nhất lên đầu danh sách.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => void load()}
+          disabled={loading}
+          className={eoUi.bannerBtnOutline}
+        >
+          <RefreshCw className={loading ? 'size-4 animate-spin' : 'size-4'} /> Làm mới
+        </button>
+      </header>
 
-        <div className="space-y-3 border-b border-[#CBD8E6] px-5 pt-3 pb-3">
+      <section className={eoUi.card}>
+        <div className="space-y-3 border-b-[1.5px] border-[#7EAAD6] bg-[#F4F9FD] px-4 py-3.5 sm:px-5">
           <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
-            <div className="min-w-0 flex-1">
+            <div className="relative min-w-0 flex-1">
               <SearchField
+                aria-label="Tìm kiếm ca thi"
+                className={eoUi.inputField}
                 value={search}
                 onChange={(event) => {
                   setSearch(event.target.value)
@@ -352,11 +353,14 @@ export function ExaminationOfficerMonitorSelectorPage() {
                 options={semesterOptions}
                 onChange={handleSemesterChange}
                 className="w-full shrink-0 sm:w-56"
-                menuMinWidth={220}
+                menuMinWidth={240}
+                wrapOptions
+                buttonClassName={eoUi.filterButton}
               />
             ) : null}
           </div>
           <StatusTabs
+            variant="pills"
             label="Lọc trạng thái ca thi"
             value={statusFilter}
             onChange={(nextStatus) => {
@@ -369,7 +373,7 @@ export function ExaminationOfficerMonitorSelectorPage() {
                 value: 'in_progress',
                 label: 'Đang diễn ra',
                 count: tabCounts.inProgress,
-                dotClass: 'bg-amber-500',
+                dotClass: 'bg-emerald-600',
               },
               {
                 value: 'scheduled',
@@ -381,7 +385,7 @@ export function ExaminationOfficerMonitorSelectorPage() {
                 value: 'completed',
                 label: 'Đã kết thúc',
                 count: tabCounts.completed,
-                dotClass: 'bg-emerald-600',
+                dotClass: 'bg-[#8DA6C2]',
               },
               {
                 value: 'ALL',
@@ -395,7 +399,7 @@ export function ExaminationOfficerMonitorSelectorPage() {
         {semesterFallbackNotice ? (
           <div
             role="status"
-            className="mx-5 mt-4 rounded-xl border border-[#9EB7D2] bg-[#F4FBFD] px-4 py-2.5 text-xs font-semibold text-[#1C4D8D]"
+            className="mx-5 mt-4 rounded-xl border border-blue-200/80 bg-blue-50/60 px-4 py-2.5 text-xs font-medium text-[#1C4D8D]"
           >
             {semesterFallbackNotice}
           </div>
@@ -404,35 +408,58 @@ export function ExaminationOfficerMonitorSelectorPage() {
         {sessionsWarning ? (
           <div
             role="status"
-            className="mx-5 mt-4 rounded-xl border border-[#f2d091] bg-[#fff9eb] px-4 py-2.5 text-xs font-semibold text-[#8c5a00]"
+            className="mx-5 mt-4 rounded-xl border border-amber-200 bg-amber-50/70 px-4 py-2.5 text-xs font-medium text-amber-800"
           >
             {sessionsWarning}
           </div>
         ) : null}
 
-        <div className="grid gap-3 p-5 md:grid-cols-2 xl:grid-cols-3">
+        {error ? (
+          <div
+            role="alert"
+            className="mx-5 mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm font-medium text-rose-700"
+          >
+            <span>{error}</span>
+            <button type="button" onClick={() => void load()} className={eoUi.btnOutline}>
+              <RefreshCw className="size-4" /> Thử lại
+            </button>
+          </div>
+        ) : null}
+
+        <div
+          key={`${statusFilter}-${semesterFilter}-${safePageNumber}`}
+          className={cn(eoUi.cardGridWell, 'eo-stagger grid gap-3.5 md:grid-cols-2 xl:grid-cols-3')}
+        >
           {loading && shifts.length === 0 ? (
-            <div className="col-span-full flex items-center justify-center gap-2 py-10 text-sm font-semibold text-[#1E3A5F]">
-              <LoaderCircle className="size-5 animate-spin text-[#1C4D8D]" aria-hidden="true" />
-              Đang tải danh sách ca thi…
+            <div className="col-span-full">
+              <ExamCardsSkeleton count={6} label="Đang tải danh sách ca thi…" />
             </div>
           ) : null}
           {pagedShifts.map((shift) => {
             const statusMeta = getShiftStatusMeta(shift.status)
             const sessionTitle = sessionsById.get(shift.sessionId)?.title
+            const isLive = shift.status.trim().toLowerCase() === 'in_progress'
+            const assignedCount = shift.assignedTicketsCount ?? 0
+            const maxSeats = shift.maxSeats ?? 24
+            const fillRatio = Math.min(100, Math.round((assignedCount / Math.max(1, maxSeats)) * 100))
             return (
               <article
                 key={shift.id}
+                {...eoSpotlightHandlers}
                 onClick={(event) => {
                   if (shouldIgnoreRowClick(event)) return
                   navigate(`/examination-officer/monitor/${shift.id}`)
                 }}
-                className="flex min-w-0 cursor-pointer flex-col justify-between rounded-xl border border-[#9EB7D2] bg-[#F8FBFD] p-4 transition hover:border-[#4988C4] hover:bg-[#EDF6FD]"
+                className={cn(
+                  eoUi.subCardInteractive,
+                  'group flex min-w-0 cursor-pointer flex-col justify-between overflow-hidden',
+                  isLive && eoUi.focusReady,
+                )}
               >
-                <div className="min-w-0">
+                <div className="min-w-0 space-y-2.5 px-4 pt-4 pb-3">
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <h3 className="truncate font-bold text-[#0F2854]">
+                      <h3 className="truncate text-[15px] font-bold text-[#0F2854]">
                         {shift.shiftName || shift.id}
                       </h3>
                       {sessionTitle ? (
@@ -441,28 +468,57 @@ export function ExaminationOfficerMonitorSelectorPage() {
                         </p>
                       ) : null}
                     </div>
-                    <span className={`${statusMeta.chipClass} shrink-0`}>{statusMeta.label}</span>
-                  </div>
-                  <p className="mt-2 text-xs font-medium text-[#1E3A5F]">
-                    Phòng <strong className="text-[#0F2854]">{shift.roomLab}</strong> ·{' '}
-                    {formatEoTimeRange(shift.startTime, shift.endTime)}
-                  </p>
-                  <p className="mt-1 flex items-center gap-1.5 text-xs font-medium text-[#1E3A5F]">
-                    <Users className="size-3.5 text-[#1C4D8D]" aria-hidden="true" />
-                    <span>
-                      {shift.assignedTicketsCount ?? 0}/{shift.maxSeats ?? 24} sinh viên
+                    <span className={`${statusMeta.chipClass} shrink-0`}>
+                      {isLive ? (
+                        <span
+                          aria-hidden="true"
+                          className="eo-live-ring size-1.5 rounded-full bg-emerald-600 text-emerald-600"
+                        />
+                      ) : null}
+                      {statusMeta.label}
                     </span>
-                    {shift.isExamPublished ? (
-                      <span className="ml-auto text-[11px] font-bold text-[#146c54]">
-                        Đề đã mở
-                      </span>
-                    ) : null}
+                  </div>
+                  <p className="text-xs text-[#416084] tabular-nums">
+                    <strong className="font-semibold text-[#0F2854]">
+                      {formatRoomLabLabel(shift.roomLab)}
+                    </strong>{' '}
+                    · {formatEoTimeRange(shift.startTime, shift.endTime)}
                   </p>
+                  <div className="space-y-1.5">
+                    <div className="flex items-center gap-1.5 text-xs text-[#416084] tabular-nums">
+                      <Users className="size-3.5 text-[#0E6B84]" aria-hidden="true" />
+                      <span className="font-medium">
+                        {assignedCount}/{maxSeats} sinh viên
+                      </span>
+                      {shift.isExamPublished ? (
+                        <span className={cn(eoUi.pillSuccess, 'ml-auto py-0 text-[11px]')}>
+                          Đề đã mở
+                        </span>
+                      ) : null}
+                    </div>
+                    <div className="h-1.5 overflow-hidden rounded-full bg-[#DCEBF7]">
+                      <div
+                        className={cn(
+                          'eo-bar-grow h-full rounded-full transition-[width] duration-300',
+                          isLive ? 'bg-emerald-600' : 'bg-[#1C4D8D]',
+                        )}
+                        style={{ width: `${fillRatio}%` }}
+                      />
+                    </div>
+                  </div>
                 </div>
-                <Link to={`/examination-officer/monitor/${shift.id}`} className={cnButton}>
-                  <span>Mở giám sát</span>
-                  <ArrowRight className="size-4" />
-                </Link>
+                <div className="border-t-[1.5px] border-[#8AB4DC] bg-[#ECF4FD] px-4 py-2.5">
+                  <Link
+                    to={`/examination-officer/monitor/${shift.id}`}
+                    className={cn(
+                      isLive ? eoUi.btnPrimary : eoUi.btnOutline,
+                      'h-8.5 w-full justify-between text-xs',
+                    )}
+                  >
+                    <span>Mở giám sát</span>
+                    <ArrowRight className={cn('size-4', eoUi.arrowGlide)} />
+                  </Link>
+                </div>
               </article>
             )
           })}
@@ -478,33 +534,24 @@ export function ExaminationOfficerMonitorSelectorPage() {
                     : 'Thử chuyển tab trạng thái, học kỳ hoặc từ khóa tìm kiếm.'
                 }
                 action={
-                  shifts.length > 0 && (statusFilter !== 'ALL' || semesterFilter !== 'ALL') ? (
+                  shifts.length > 0 &&
+                  (statusFilter !== 'ALL' || semesterFilter !== 'ALL' || Boolean(search.trim())) ? (
                     <button
                       type="button"
                       onClick={() => {
                         userPickedTabRef.current = true
                         setStatusFilter('ALL')
+                        setSearch('')
                         if (semesterFilter !== 'ALL') handleSemesterChange('ALL')
                         setPageNumber(1)
                       }}
-                      className={ds.outlineButton}
+                      className={eoUi.btnOutline}
                     >
                       Xem tất cả ca thi
                     </button>
                   ) : undefined
                 }
               />
-            </div>
-          ) : null}
-          {error ? (
-            <div
-              role="alert"
-              className="col-span-full flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#f3c2c8] bg-[#fdecec] p-4 text-sm font-semibold text-[#a43d4b]"
-            >
-              <span>{error}</span>
-              <button type="button" onClick={() => void load()} className={ds.outlineButton}>
-                <RefreshCw className="size-4" /> Thử lại
-              </button>
             </div>
           ) : null}
         </div>
@@ -520,6 +567,3 @@ export function ExaminationOfficerMonitorSelectorPage() {
     </div>
   )
 }
-
-const cnButton =
-  'mt-4 inline-flex min-h-10 w-full items-center justify-between gap-2 rounded-xl border border-[#4988C4] bg-white px-3 text-xs font-bold text-[#1C4D8D] transition hover:bg-[#E7F3FB] focus-visible:outline-2 focus-visible:outline-[#1C4D8D]'

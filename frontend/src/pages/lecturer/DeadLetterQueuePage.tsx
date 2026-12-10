@@ -321,7 +321,7 @@ export function DeadLetterQueuePage() {
         {isAdmin ? (
           <div className={adminUi.sectionBar}>
             <div className="flex min-w-0 items-start gap-3">
-              <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-[#1C4D8D] text-white">
+              <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-[linear-gradient(135deg,#1C4D8D_0%,#2563EB_100%)] text-white shadow-[0_5px_12px_-3px_rgba(37,99,235,0.42)]">
                 <AlertTriangle className="size-4" strokeWidth={2} aria-hidden="true" />
               </span>
               <div className="min-w-0">
@@ -338,6 +338,8 @@ export function DeadLetterQueuePage() {
                 options={flowOptions}
                 onChange={(nextFlow) => setParams({ flow: nextFlow })}
                 className="w-60 max-w-full shrink-0"
+                menuMinWidth={240}
+                wrapOptions
                 buttonClassName={adminUi.filterButton}
               />
               <FilterDropMenu
@@ -348,6 +350,8 @@ export function DeadLetterQueuePage() {
                   setParams({ status: nextStatus || 'all' })
                 }}
                 className={ds.filterStatus}
+                menuMinWidth={200}
+                wrapOptions
                 buttonClassName={adminUi.filterButton}
               />
               <button
@@ -431,7 +435,10 @@ export function DeadLetterQueuePage() {
             />
           </div>
         ) : (
-          <div className="divide-y divide-[#CBD8E6]">
+          <div
+            key={isAdmin ? `${status}-${flowType}` : undefined}
+            className={cn('divide-y', isAdmin ? 'eo-panel-swap divide-[#B5D0EA]' : 'divide-[#CBD8E6]')}
+          >
             {tasks.map((task) => {
               const normalizedStatus = task.status.trim().toLowerCase()
               const isActionAllowed =

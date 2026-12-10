@@ -168,12 +168,17 @@ app.UseAuthorization();
 app.MapControllers().Add(endpoint =>
 {
     var action = endpoint.Metadata.OfType<Microsoft.AspNetCore.Mvc.Controllers.ControllerActionDescriptor>().FirstOrDefault();
+    var routeRawText = (endpoint as Microsoft.AspNetCore.Routing.RouteEndpointBuilder)?.RoutePattern?.RawText;
     if (action is not null && (action.ControllerName == "Speech"
         || action.ActionName.Contains("Upload", StringComparison.OrdinalIgnoreCase)
         || action.ActionName.Contains("Generate", StringComparison.OrdinalIgnoreCase)
         || action.ActionName.Contains("FollowUp", StringComparison.OrdinalIgnoreCase)
         || action.ActionName.Contains("Import", StringComparison.OrdinalIgnoreCase)
-        || (action.ControllerName == "MockExams" && string.Equals(action.ActionName, "SubmitAnswer", StringComparison.OrdinalIgnoreCase))))
+        || (action.ControllerName == "MockExams" && string.Equals(action.ActionName, "SubmitAnswer", StringComparison.OrdinalIgnoreCase))
+        || (action.ControllerName == "Practice" && string.Equals(action.ActionName, "CompleteLiveSession", StringComparison.OrdinalIgnoreCase))
+        || (!string.IsNullOrWhiteSpace(routeRawText)
+            && routeRawText.Contains("/live-sessions/", StringComparison.OrdinalIgnoreCase)
+            && routeRawText.EndsWith("/complete", StringComparison.OrdinalIgnoreCase))))
         endpoint.Metadata.Add(new Microsoft.AspNetCore.Http.Timeouts.RequestTimeoutAttribute("expensive"));
 });
 app.MapHub<OralExamination.API.Hubs.PracticeHub>("/hubs/practice");

@@ -28,7 +28,7 @@ public class DomainEntitiesAndDbContextTests
     }
 
 
-    [Fact(DisplayName = "1. OralExamDbContext khởi tạo thành công và chứa đủ 52 thực thể trong Model")]
+    [Fact(DisplayName = "1. OralExamDbContext khởi tạo thành công và chứa đủ 53 thực thể trong Model")]
     public void DbContext_Must_Contain_Exactly_36_Entity_Types()
     {
         using var context = CreateDbContext();
@@ -101,7 +101,7 @@ public class DomainEntitiesAndDbContextTests
         }
     }
 
-    [Fact(DisplayName = "2. 52 Entities ánh xạ chính xác 100% tên bảng PostgreSQL theo chuẩn snake_case")]
+    [Fact(DisplayName = "2. 53 Entities ánh xạ chính xác 100% tên bảng PostgreSQL theo chuẩn snake_case")]
     public void Entities_Must_Map_To_Correct_Database_Tables()
     {
         using var context = CreateDbContext();
@@ -362,7 +362,13 @@ public class DomainEntitiesAndDbContextTests
         var allCheckConstraints = model.GetEntityTypes()
             .SelectMany(e => e.GetCheckConstraints())
             .ToList();
-        allCheckConstraints.Count.Should().Be(115, "64 core + 8 Wave 2 M1/M2 + 1 QuestionCuration + 24 MF-04 v3 + 18 MF-04 v4.1 check constraints");
+        allCheckConstraints.Count.Should().Be(121, "64 core + 8 Wave 2 M1/M2 + 1 QuestionCuration + 24 MF-04 v3 + 18 MF-04 v4.1 + 6 Phase 3 Live check constraints");
+        model.FindEntityType(typeof(PracticeSession))!.GetCheckConstraints()
+            .Single(c => c.Name == "ck_practice_sessions_mode").Sql.Should().Contain("'live_voice'");
+        model.FindEntityType(typeof(PracticeSession))!.GetCheckConstraints()
+            .Single(c => c.Name == "ck_practice_sessions_live_fields").Sql.Should().Contain("live_quota_refunded = false");
+        model.FindEntityType(typeof(Course))!.GetCheckConstraints()
+            .Single(c => c.Name == "ck_courses_max_live_practice_per_day").Sql.Should().Contain("max_live_practice_per_day <= 20");
         model.FindEntityType(typeof(OfficialExamSession))!.GetCheckConstraints()
             .Single(c => c.Name == "ck_official_sessions_reuse").Sql.Should().Be("reuse_percent BETWEEN 10 AND 50");
         model.FindEntityType(typeof(TicketSlotState))!.GetCheckConstraints()
@@ -945,6 +951,72 @@ public class DomainEntitiesAndDbContextTests
         {
             statusCheck!.Sql.Should().Contain($"'{status}'");
         }
+    }
+
+    [Fact(DisplayName = "18. Phase 3 Live Voice: Kiểm tra đủ 7 CHECK constraints, index ESR 4 cột, độ dài/kiểu cột và 5 SystemConfig mặc định")]
+    public void DbContext_Must_Configure_Phase3LiveVoiceConstraints_Index_Columns_And_SeededConfigs()
+    {
+        using var context = CreateDbContext();
+        var model = context.GetService<IDesignTimeModel>().Model;
+
+        var psEntity = model.FindEntityType(typeof(PracticeSession))!;
+        var psChecks = psEntity.GetCheckConstraints().ToDictionary(c => c.Name!, c => c.Sql!);
+        psChecks.Should().ContainKey("ck_practice_sessions_mode");
+        psChecks["ck_practice_sessions_mode"].Should().Be("practice_mode IN ('per_question', 'full_session', 'live_voice')");
+        psChecks.Should().ContainKey("ck_practice_sessions_live_persona");
+        psChecks["ck_practice_sessions_live_persona"].Should().Be("live_persona IS NULL OR live_persona IN ('se_tech_lead', 'se_client', 'ent_examiner')");
+        psChecks.Should().ContainKey("ck_practice_sessions_live_duration");
+        psChecks["ck_practice_sessions_live_duration"].Should().Be("live_duration_seconds IS NULL OR live_duration_seconds >= 0");
+        psChecks.Should().ContainKey("ck_practice_sessions_live_strikes");
+        psChecks["ck_practice_sessions_live_strikes"].Should().Be("live_off_topic_strikes >= 0");
+        psChecks.Should().ContainKey("ck_practice_sessions_live_termination");
+        psChecks["ck_practice_sessions_live_termination"].Should().Be("live_termination_reason IS NULL OR live_termination_reason IN ('completed_by_student', 'time_limit_reached', 'idle_timeout', 'off_topic_terminated', 'prompt_injection_terminated', 'aborted', 'connection_lost')");
+        psChecks.Should().ContainKey("ck_practice_sessions_live_fields");
+        psChecks["ck_practice_sessions_live_fields"].Should().Be("(practice_mode = 'live_voice') OR (live_persona IS NULL AND live_duration_seconds IS NULL AND live_termination_reason IS NULL AND live_transcript_json IS NULL AND live_off_topic_strikes = 0 AND live_quota_refunded = false)");
+
+        var courseEntity = model.FindEntityType(typeof(Course))!;
+        var courseQuotaCheck = courseEntity.GetCheckConstraints().Single(c => c.Name == "ck_courses_max_live_practice_per_day");
+        courseQuotaCheck.Sql.Should().Be("max_live_practice_per_day IS NULL OR (max_live_practice_per_day >= 0 AND max_live_practice_per_day <= 20)");
+
+        var esrIndex = psEntity.GetIndexes().SingleOrDefault(i => i.GetDatabaseName() == "ix_practice_sessions_student_course_mode_started");
+        esrIndex.Should().NotBeNull();
+        esrIndex!.Properties.Select(p => p.Name).Should().Equal(
+            nameof(PracticeSession.StudentId),
+            nameof(PracticeSession.CourseId),
+            nameof(PracticeSession.PracticeMode),
+            nameof(PracticeSession.StartedAt));
+
+        var livePersonaProp = psEntity.FindProperty(nameof(PracticeSession.LivePersona))!;
+        livePersonaProp.GetColumnName().Should().Be("live_persona");
+        livePersonaProp.GetMaxLength().Should().Be(32);
+
+        var liveTermProp = psEntity.FindProperty(nameof(PracticeSession.LiveTerminationReason))!;
+        liveTermProp.GetColumnName().Should().Be("live_termination_reason");
+        liveTermProp.GetMaxLength().Should().Be(40);
+
+        var liveTranscriptProp = psEntity.FindProperty(nameof(PracticeSession.LiveTranscriptJson))!;
+        liveTranscriptProp.GetColumnName().Should().Be("live_transcript_json");
+        liveTranscriptProp.FindAnnotation("Relational:ColumnType")!.Value.Should().Be("jsonb");
+
+        var liveQuotaRefundedProp = psEntity.FindProperty(nameof(PracticeSession.LiveQuotaRefunded))!;
+        liveQuotaRefundedProp.GetColumnName().Should().Be("live_quota_refunded");
+        liveQuotaRefundedProp.IsNullable.Should().BeFalse();
+
+        var maxLiveProp = courseEntity.FindProperty(nameof(Course.MaxLivePracticePerDay))!;
+        maxLiveProp.GetColumnName().Should().Be("max_live_practice_per_day");
+        maxLiveProp.IsNullable.Should().BeTrue();
+
+        var sysCfgEntity = model.FindEntityType(typeof(SystemConfig))!;
+        var seededLiveConfigs = sysCfgEntity.GetSeedData()
+            .Where(d => d.TryGetValue(nameof(SystemConfig.Key), out var k) && k is string s && s.StartsWith("Practice:Live", StringComparison.Ordinal))
+            .ToDictionary(d => (string)d[nameof(SystemConfig.Key)]!, d => ((Guid)d[nameof(SystemConfig.Id)]!, (string)d[nameof(SystemConfig.Value)]!));
+
+        seededLiveConfigs.Should().HaveCount(5);
+        seededLiveConfigs["Practice:LiveEnabled"].Should().Be((Guid.Parse("00000000-0000-0000-0000-000000000033"), "true"));
+        seededLiveConfigs["Practice:LiveMaxSessionsPerCoursePerDay"].Should().Be((Guid.Parse("00000000-0000-0000-0000-000000000034"), "3"));
+        seededLiveConfigs["Practice:LiveMaxDurationSeconds"].Should().Be((Guid.Parse("00000000-0000-0000-0000-000000000035"), "300"));
+        seededLiveConfigs["Practice:LiveIdleTimeoutSeconds"].Should().Be((Guid.Parse("00000000-0000-0000-0000-000000000036"), "45"));
+        seededLiveConfigs["Practice:LiveMaxOffTopicStrikes"].Should().Be((Guid.Parse("00000000-0000-0000-0000-000000000037"), "2"));
     }
 }
 

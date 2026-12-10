@@ -20,6 +20,7 @@ public sealed class CourseDto
     public int TranscriptBufferSeconds { get; set; }
     public int MaxFollowUpQuestions { get; set; }
     public int MaxMockExamsPerDay { get; set; } = 3;
+    public int? MaxLivePracticePerDay { get; set; }
     public int MockExamDurationMinutes { get; set; } = 30;
     public int MockExamTotalQuestions { get; set; } = 5;
     public string MockExamBloomDistribution { get; set; } = "{\"Remember\": 1, \"Understand\": 2, \"Apply\": 2}";

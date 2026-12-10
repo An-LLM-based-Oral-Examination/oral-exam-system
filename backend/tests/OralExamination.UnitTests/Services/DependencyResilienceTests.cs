@@ -294,7 +294,7 @@ public sealed class DependencyResilienceTests
         var clock = new ManualClock();
         using var resilience = new ExternalDependencyResilience(config, NullLogger<ExternalDependencyResilience>.Instance, clock);
 
-        // Gemini attempt timeout in production must survive 24s (slow AI generation/grading) and trip at 25s.
+        // Gemini attempt timeout in production must survive 34s (slow AI generation/grading) and trip at 35s.
         var geminiStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var geminiOp = resilience.ExecuteAsync(ExternalDependency.Gemini, async ct =>
         {
@@ -303,7 +303,7 @@ public sealed class DependencyResilienceTests
             return 1;
         }, retry: false);
         await geminiStarted.Task;
-        clock.Advance(TimeSpan.FromSeconds(24));
+        clock.Advance(TimeSpan.FromSeconds(34));
         Assert.False(geminiOp.IsCompleted);
         clock.Advance(TimeSpan.FromSeconds(2));
         var geminiError = await Assert.ThrowsAsync<HttpRequestException>(() => geminiOp);
@@ -407,8 +407,8 @@ public sealed class DependencyResilienceTests
 
         var gradingTask = grading.GradeAnswerAsync(request);
         await attempt1Started.Task;
-        // Advance past AttemptTimeoutSeconds (25s): Polly must cancel Attempt 1 and retry Attempt 2 without outer timeoutCts aborting.
-        clock.Advance(TimeSpan.FromSeconds(26));
+        // Advance past AttemptTimeoutSeconds (35s): Polly must cancel Attempt 1 and retry Attempt 2 without outer timeoutCts aborting.
+        clock.Advance(TimeSpan.FromSeconds(36));
 
         var result = await gradingTask;
         Assert.Equal(8.5m, result.Score);
